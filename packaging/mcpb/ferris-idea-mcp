@@ -1,0 +1,34 @@
+#!/bin/sh
+# Starts the MCP server of an installed Ferris IDEA: `ferris-idea mcp <project folder>` over stdio.
+# Part of the MCP Bundle (.mcpb) that scripts/mcpb/build.py writes; the bundle holds no copy of the
+# IDE itself. MCP clients start servers with a short PATH, so the usual install places are tried
+# by name after the program the user chose in the client and before PATH:
+#   1. FERRIS_IDEA_PROGRAM (the bundle's optional setting "Ferris IDEA program")
+#   2. the app in /Applications or ~/Applications (DMG or `brew install --cask`)
+#   3. Homebrew's and the system's bin folders, the Debian package's /usr/bin
+#   4. `ferris-idea` on PATH
+set -eu
+
+if [ $# -ne 1 ] || [ -z "$1" ]; then
+  echo "ferris-idea-mcp: give exactly one project folder" >&2
+  exit 64
+fi
+
+for candidate in \
+  "${FERRIS_IDEA_PROGRAM:-}" \
+  /Applications/FerrisIDEA.app/Contents/MacOS/ferris-idea \
+  "${HOME:-/nonexistent}/Applications/FerrisIDEA.app/Contents/MacOS/ferris-idea" \
+  /opt/homebrew/bin/ferris-idea \
+  /usr/local/bin/ferris-idea \
+  /usr/bin/ferris-idea \
+  "$(command -v ferris-idea 2>/dev/null || true)"; do
+  if [ -n "$candidate" ] && [ -f "$candidate" ] && [ -x "$candidate" ]; then
+    exec "$candidate" mcp "$1"
+  fi
+done
+
+echo "ferris-idea-mcp: Ferris IDEA is not installed. Install it first:" >&2
+echo "  macOS:  brew install --cask damiendrash/tap/ferris-idea" >&2
+echo "  Linux:  the .deb, AppImage or archive of https://github.com/DamienDrash/ferris-idea/releases/latest" >&2
+echo "Then restart the MCP client, or set \"Ferris IDEA program\" in the extension's settings." >&2
+exit 69

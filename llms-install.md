@@ -55,6 +55,12 @@ claude mcp add ferris-idea -- /Applications/FerrisIDEA.app/Contents/MacOS/ferris
 - No API key, account or environment variable is needed.
 - Ferris IDEA is tested with Claude Code; other MCP clients are expected to work with the entry
   above and are not tested yet.
+- Clients that install MCP Bundles (Claude Desktop and others) can instead install
+  `ferris-idea-mcp-<version>.mcpb` from the
+  [latest release](https://github.com/DamienDrash/ferris-idea/releases/latest) (from v1.5.1 on).
+  It asks for the project folder and starts the installed Ferris IDEA; it holds no copy of the
+  IDE, so step 1 still comes first. Its listing in the official MCP Registry is
+  `io.github.DamienDrash/ferris-idea`.
 - Do not add `--trust` on your own. It trusts the folder for this run, so the project's own code
   (build scripts, tests, run configurations) may run. Only the user decides that.
 

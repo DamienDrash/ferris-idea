@@ -141,9 +141,16 @@ fn java_total_time_timeline_and_events() {
         .find(|r| r.name == "Thread napper")
         .expect("napper thread");
     let hot = hot_spots(total);
+    // Older JDKs report the sleep in `Thread.sleep` or `Thread.afterSleep`; JDKs that hide those
+    // frames from stack traces (the GitHub runner's on 2026-12-01) report it in the method that
+    // slept, on the line of the `Thread.sleep` call.
     let sleep = hot
         .iter()
-        .find(|h| h.name == "Thread.sleep" || h.name == "Thread.afterSleep")
+        .find(|h| {
+            h.name == "Thread.sleep"
+                || h.name == "Thread.afterSleep"
+                || (h.name == "Waits.nap" && h.location == Some(("demo/Waits.java".into(), 10)))
+        })
         .unwrap_or_else(|| panic!("{hot:?}"));
     assert!(
         (0.35..0.6).contains(&sleep.self_cost),

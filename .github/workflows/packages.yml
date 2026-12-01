@@ -70,6 +70,9 @@ jobs:
     env:
       HOMEBREW_NO_AUTO_UPDATE: "1"
       HOMEBREW_NO_INSTALL_FROM_API: "1"
+      # `brew audit --online` asks the GitHub API; unauthenticated, the runner's shared address hit
+      # the rate limit on 2026-12-01. The job's own read-only token lifts it.
+      HOMEBREW_GITHUB_API_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

@@ -6,3 +6,4 @@
 
 mod git_ops;
 mod host;
+mod room_share;

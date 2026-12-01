@@ -297,6 +297,12 @@ pub trait Window: Send + Sync {
         let _ = call;
         drop(reply);
     }
+    /// How long ago the window last served its queue of requests; `None` when it cannot tell
+    /// (`SPEC-0319` v10 behaviour 55c: a call that got no answer says whether the window was
+    /// busy or suspended, or served requests but drew no frame for it).
+    fn since_served(&self) -> Option<std::time::Duration> {
+        None
+    }
     /// Lists or tidies the editor tabs and groups of the project window of `workspace`
     /// (`SPEC-0059` v9 behaviour 21, `SPEC-0112` v5 behaviour 11): `request` holds `action`,
     /// `group`, `path` and `to_group` as the tool `editor_tabs` takes them; the reply is the

@@ -1,0 +1,110 @@
+#!/usr/bin/env python3
+"""Flaky tests of a server CI run (ADR-0030, decision 16): read from nextest's JUnit report.
+
+    ci-flaky.py JUNIT DB SHA REF [--now EPOCH] [--days 7] [--times 3]
+
+With `retries = 1` in the `ci` profile a test that fails and then passes on its retry does not fail
+the run; nextest writes it to the JUnit report as a test case with a `flakyFailure` and without a
+`failure`. This script appends every such test to DB (the running list beside the results, one line
+per flaky run: `epoch<TAB>sha<TAB>ref<TAB>binary<TAB>test`; entries older than 30 days are dropped)
+and prints two lines for the result line:
+
+    flaky=<tests of this run, comma-separated, or nothing>
+    candidates=<tests flaky at least TIMES times in the last DAYS days, as test:count, or nothing>
+    failed=<number of tests that failed on every try>
+
+followed by a readable report for the log. Names are reduced to the characters a result line may
+carry, and each list is cut to about 300 characters (`+N` for the rest). A missing or unreadable
+report prints two empty lists, `failed=` and the reason.
+"""
+import os
+import re
+import sys
+import time
+import xml.etree.ElementTree as ET
+
+args = sys.argv[1:]
+if len(args) < 4:
+    sys.exit(__doc__)
+junit, db, sha, ref = args[:4]
+opts = args[4:]
+
+
+def opt(name, default):
+    return int(opts[opts.index(name) + 1]) if name in opts else default
+
+
+now = opt('--now', int(time.time()))
+days = opt('--days', 7)
+times = opt('--times', 3)
+KEEP = 30 * 86400
+
+
+def token(s):
+    """A name as the result line may carry it (no spaces or shell characters)."""
+    return re.sub(r'[^A-Za-z0-9._:/=+-]', '_', s)
+
+
+def cut(names, limit=300):
+    out, used = [], 0
+    for i, n in enumerate(names):
+        if used + len(n) + 1 > limit:
+            return ','.join(out) + f',+{len(names) - i}'
+        out.append(n)
+        used += len(n) + 1
+    return ','.join(out)
+
+
+flaky = []
+failed = 0
+try:
+    root = ET.parse(junit).getroot()
+    for case in root.iter('testcase'):
+        tags = {child.tag for child in case}
+        if 'flakyFailure' in tags and not tags & {'failure', 'error'}:
+            flaky.append((case.get('classname') or '?', case.get('name') or '?'))
+        elif tags & {'failure', 'error'}:
+            failed += 1
+except (OSError, ET.ParseError) as e:
+    print('flaky=')
+    print('candidates=')
+    print('failed=')
+    print(f'no flaky report: {e}')
+    sys.exit(0)
+
+kept = []
+try:
+    with open(db, encoding='utf-8') as f:
+        for line in f:
+            parts = line.rstrip('\n').split('\t')
+            if len(parts) == 5 and parts[0].isdigit() and now - int(parts[0]) < KEEP:
+                kept.append(parts)
+except OSError:
+    pass
+for binary, name in flaky:
+    kept.append([str(now), sha, ref, binary.replace('\t', ' '), name.replace('\t', ' ')])
+tmp = f'{db}.new.{os.getpid()}'
+with open(tmp, 'w', encoding='utf-8') as f:
+    for parts in kept:
+        f.write('\t'.join(parts) + '\n')
+os.replace(tmp, db)
+
+counts = {}
+for parts in kept:
+    if now - int(parts[0]) < days * 86400:
+        key = (parts[3], parts[4])
+        counts[key] = counts.get(key, 0) + 1
+candidates = sorted((k for k, c in counts.items() if c >= times), key=lambda k: (-counts[k], k))
+
+print('flaky=' + cut([token(n) for _, n in flaky]))
+print('candidates=' + cut([f'{token(n)}:{counts[(b, n)]}' for b, n in candidates]))
+print(f'failed={failed}')
+if flaky:
+    print(f'{len(flaky)} test(s) passed only on the retry (flaky, not failing the run):')
+    for b, n in flaky:
+        print(f'  {b} {n} (flaky {counts.get((b, n), 1)} time(s) in {days} days)')
+else:
+    print('no test passed only on its retry')
+for b, n in candidates:
+    print(f'quarantine candidate: {b} {n}, flaky {counts[(b, n)]} times in {days} days: '
+          'file an issue and add it to scripts/ci-quarantine.txt with it, or fix it')

@@ -63,6 +63,12 @@ pub fn install(cx: &mut App) {
         replies: HashMap::new(),
         advanced: HashMap::new(),
     });
+    crate::stay_awake(
+        ferris_idea_workbench::appearance::ide_settings(cx)
+            .ui
+            .driver
+            .external,
+    );
     semantics::on_frame(on_frame);
     semantics::on_stop(|source, _, cx| {
         stop(source, cx);
@@ -116,6 +122,7 @@ pub fn handle(call: UiCall, reply: oneshot::Sender<Reply>, cx: &mut App) {
         .ui
         .driver
         .external;
+    crate::stay_awake(external);
     let now = Instant::now();
     match call.kind {
         UiCallKind::Status => {
@@ -134,12 +141,20 @@ pub fn handle(call: UiCall, reply: oneshot::Sender<Reply>, cx: &mut App) {
             region,
             terminal_read,
         } => {
-            let result = screenshot(&call, locator.clone(), region, terminal_read, now, cx);
+            let captured = screenshot(&call, locator.clone(), region, terminal_read, now, cx);
             let facts = AuditFacts {
                 element: None,
                 effects: vec![ferris_idea_uidriver::Effect::None],
             };
-            let _ = reply.send(Reply { result, facts });
+            // Filling, cutting and encoding take seconds for a Retina window in a debug build and
+            // must not hold up the window's other calls and frames (`SPEC-0319` v10 behaviour
+            // 55d): the window's thread only draws and reads back the frame.
+            cx.background_executor()
+                .spawn(async move {
+                    let result = captured.and_then(Shot::finish);
+                    let _ = reply.send(Reply { result, facts });
+                })
+                .detach();
         }
         UiCallKind::Command {
             ref command,
@@ -298,6 +313,92 @@ fn begin_external(actor: &Actor, window: u64, now: Instant, cx: &mut App) -> Res
     Ok(())
 }
 
+/// The frame of a screenshot as read back, with what to fill and where to cut, before the work
+/// that runs off the window's thread (`SPEC-0319` v10 behaviour 55d).
+struct Shot {
+    pixels: Vec<u8>,
+    width: u32,
+    height: u32,
+    scale: f32,
+    /// Areas to fill, in logical window coordinates (behaviour 33).
+    masks: Vec<ferris_idea_uidriver::Rect>,
+    /// The element or region to cut out, in logical window coordinates.
+    cut: Option<ferris_idea_uidriver::Rect>,
+    /// How long drawing and reading back the frame took on the window's thread.
+    capture: std::time::Duration,
+}
+
+impl Shot {
+    /// The answer of `ui_screenshot`: the frame filled and cut, then the PNG with fast
+    /// compression (the client only stores it), with the time each step took.
+    fn finish(self) -> Result<serde_json::Value, UiError> {
+        let started = Instant::now();
+        let Self {
+            mut pixels,
+            width,
+            height,
+            scale,
+            masks,
+            cut,
+            capture,
+        } = self;
+        let masked = ferris_idea_uidriver::shot::fill(&mut pixels, width, height, scale, &masks);
+        let (pixels, width, height) = match cut {
+            None => (pixels, width, height),
+            Some(r) => ferris_idea_uidriver::shot::crop(&pixels, width, height, scale, &r)
+                .ok_or_else(|| UiError::invalid("invalid: the region lies outside the window"))?,
+        };
+        let shot = Self {
+            pixels,
+            width,
+            height,
+            scale,
+            masks: Vec::new(),
+            cut: None,
+            capture,
+        };
+        let filled = started.elapsed();
+        let mut answer = shot.encode()?;
+        answer["masked"] = json!(masked);
+        answer["timing_ms"] = json!({
+            "capture": capture.as_millis(),
+            "fill_and_cut": filled.as_millis(),
+            "encode": started.elapsed().saturating_sub(filled).as_millis(),
+        });
+        Ok(answer)
+    }
+
+    /// The PNG of the pixels as they are: the default compression with adaptive filters, as
+    /// the PNG crates are built optimised (`Cargo.toml`): 45 ms for a 2600 × 1802 window and a
+    /// third of the size of the fast setting, which took 0.3 to 0.5 s unoptimised
+    /// (`SPEC-0319` v10 behaviour 55d).
+    fn encode(self) -> Result<serde_json::Value, UiError> {
+        use base64::Engine as _;
+        let mut png = Vec::new();
+        image::ImageEncoder::write_image(
+            image::codecs::png::PngEncoder::new(&mut png),
+            &self.pixels,
+            self.width,
+            self.height,
+            image::ExtendedColorType::Rgba8,
+        )
+        .map_err(|e| {
+            UiError::new(
+                ErrorCode::Internal,
+                format!("internal: the screenshot could not be encoded: {e}"),
+                "",
+            )
+        })?;
+        Ok(json!({
+            "width": self.width,
+            "height": self.height,
+            "scale": self.scale,
+            "format": "png",
+            "png_base64": base64::engine::general_purpose::STANDARD.encode(&png),
+        }))
+    }
+}
+
 /// A screenshot of the window's own frame (`SPEC-0319` v7 behaviour 53): drawn anew when
 /// something changed — also while the window is covered and draws no frames of its own — then
 /// read back from an offscreen texture, never from the screen; secret fields, password inputs,
@@ -310,13 +411,13 @@ fn screenshot(
     terminal_read: bool,
     now: Instant,
     cx: &mut App,
-) -> Result<serde_json::Value, UiError> {
-    use base64::Engine as _;
+) -> Result<Shot, UiError> {
     let (handle, _) = route_window(call, cx)?;
     let window = handle.window_id().as_u64();
     let _ = now;
     // The tree of a frame drawn now names what to fill.
     semantics::set_consumer(Consumer::Driver, true);
+    let started = Instant::now();
     let captured = handle
         .update(cx, |_, w, cx| {
             w.refresh();
@@ -334,14 +435,14 @@ fn screenshot(
             "read the tree with ui_snapshot; the screen-recording permission is never requested",
         ));
     };
+    let capture = started.elapsed();
     let (width, height) = image.dimensions();
-    let mut pixels = image.into_raw();
+    let pixels = image.into_raw();
     let tree = semantics::tree(window);
     let masks = tree
         .as_deref()
         .map(|t| ferris_idea_uidriver::shot::masked_bounds(t, terminal_read))
         .unwrap_or_default();
-    let masked = ferris_idea_uidriver::shot::fill(&mut pixels, width, height, scale, &masks);
     let cut = match (&locator, region) {
         (Some(l), _) => {
             let Some(tree) = tree.as_deref() else {
@@ -386,34 +487,15 @@ fn screenshot(
         }
         (None, r) => r,
     };
-    let (pixels, width, height) = match cut {
-        None => (pixels, width, height),
-        Some(r) => ferris_idea_uidriver::shot::crop(&pixels, width, height, scale, &r)
-            .ok_or_else(|| UiError::invalid("invalid: the region lies outside the window"))?,
-    };
-    let mut png = Vec::new();
-    image::ImageEncoder::write_image(
-        image::codecs::png::PngEncoder::new(&mut png),
-        &pixels,
+    Ok(Shot {
+        pixels,
         width,
         height,
-        image::ExtendedColorType::Rgba8,
-    )
-    .map_err(|e| {
-        UiError::new(
-            ErrorCode::Internal,
-            format!("internal: the screenshot could not be encoded: {e}"),
-            "",
-        )
-    })?;
-    Ok(json!({
-        "width": width,
-        "height": height,
-        "scale": scale,
-        "masked": masked,
-        "format": "png",
-        "png_base64": base64::engine::general_purpose::STANDARD.encode(&png),
-    }))
+        scale,
+        masks,
+        cut,
+        capture,
+    })
 }
 
 /// A step that runs in the project's workbench.
@@ -1002,6 +1084,46 @@ fn deliver_window(window: &mut Window, cx: &mut App, inputs: &[Input]) -> Result
             "unsupported: scrolling and semantic requests at the window level come with the toolkit switch (ADR-0019, phase 3)",
             "click, hover, press keys or type text",
         ));
+    }
+    // A drag — moves with the button held — goes as the whole path: press on the first point,
+    // the moves, release on the last (SPEC-0319 v8 behaviour 16c).
+    if inputs.iter().any(|i| {
+        matches!(
+            i,
+            Input::PointerMove {
+                pressed: Some(_),
+                ..
+            }
+        )
+    }) {
+        if inputs.iter().any(|i| {
+            matches!(
+                i,
+                Input::PointerDown { button, .. } | Input::PointerUp { button, .. }
+                    if *button != Button::Left
+            )
+        }) {
+            return Err(UiError::new(
+                ErrorCode::Unsupported,
+                "unsupported: a drag with another button than the primary one",
+                "drag with the primary button",
+            ));
+        }
+        let path: Vec<(f32, f32)> = inputs
+            .iter()
+            .filter_map(|i| match i {
+                Input::PointerDown { x, y, .. } => Some((*x, *y)),
+                Input::PointerMove {
+                    x,
+                    y,
+                    pressed: Some(_),
+                    ..
+                } => Some((*x, *y)),
+                _ => None,
+            })
+            .collect();
+        crate::native_click::deliver_drag_in_process(window, cx, &path);
+        return Ok(());
     }
     // Pointer actions go to the window's own input handler in process (SPEC-0319 v7 behaviour
     // 16b): a click is the last press with its count and modifiers, a hover the last move.

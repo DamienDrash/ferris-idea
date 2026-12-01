@@ -1,14 +1,22 @@
 //! The Endpoints tool window (`SPEC-0103`): the HTTP endpoints declared in the project's code; Enter
-//! opens the declaration, "Request" writes a request for it into `.ferris-idea/generated-requests.http`.
+//! opens the declaration, a preview below the list shows the request of the selected row (v7
+//! behaviour 10), and "Generate Request" writes that same request into
+//! `.ferris-idea/generated-requests.http`.
 
 use std::path::{Path, PathBuf};
 
+use ferris_idea_languages::endpoint_request::{GeneratedRequest, RequestSources};
 use ferris_idea_languages::endpoints::{Endpoint, EndpointKind, project_endpoints};
 use gpui::{Context, EventEmitter, FocusHandle, KeyDownEvent, Window, div, prelude::*, px};
 
 use crate::palette::Palette;
 use crate::tips::Tipped;
 use crate::workbench_view::c;
+
+/// The height of a row of the list.
+const ROW_HEIGHT: f32 = 22.;
+/// The height of the request preview below the list (its title and eight lines).
+const PREVIEW_HEIGHT: f32 = 170.;
 
 /// The file generated requests are added to, workspace-relative.
 pub const GENERATED_REQUESTS: &str = ".ferris-idea/generated-requests.http";
@@ -25,9 +33,14 @@ pub enum EndpointsEvent {
 pub struct EndpointsView {
     root: PathBuf,
     list: Vec<Endpoint>,
+    /// The request of each row, read with the scan (`None` for a client row).
+    requests: Vec<Option<GeneratedRequest>>,
     selected: usize,
     loading: bool,
     focus: FocusHandle,
+    /// The list's scroll position: ↑ and ↓ keep the selected row in view, also when the preview
+    /// below leaves the list only a few rows (v7 behaviour 10).
+    scroll: gpui::ScrollHandle,
 }
 
 impl EventEmitter<EndpointsEvent> for EndpointsView {}
@@ -40,9 +53,11 @@ impl EndpointsView {
         let mut view = Self {
             root: root.to_path_buf(),
             list: Vec::new(),
+            requests: Vec::new(),
             selected: 0,
             loading: false,
             focus: cx.focus_handle(),
+            scroll: gpui::ScrollHandle::new(),
         };
         view.reload(cx);
         view
@@ -62,13 +77,18 @@ impl EndpointsView {
         cx.notify();
         let root = self.root.clone();
         // Only the project's own sources (SPEC-0103 v2 behaviour 5).
-        let task = cx
-            .background_executor()
-            .spawn(async move { project_endpoints(&root) });
+        let task = cx.background_executor().spawn(async move {
+            let list = project_endpoints(&root);
+            // The requests with the scan, so the preview follows the selection at once.
+            let mut sources = RequestSources::new(&root);
+            let requests = list.iter().map(|e| sources.request(e)).collect::<Vec<_>>();
+            (list, requests)
+        });
         cx.spawn(async move |this, cx| {
-            let list = task.await;
+            let (list, requests) = task.await;
             let _ = this.update(cx, |this, cx| {
                 this.list = list;
+                this.requests = requests;
                 this.loading = false;
                 this.selected = this.selected.min(this.list.len().saturating_sub(1));
                 cx.notify();
@@ -99,6 +119,15 @@ impl EndpointsView {
         }
     }
 
+    /// The request of the selected row as the preview shows it and Generate Request writes it
+    /// (`SPEC-0103` v7 behaviour 10); `None` for a client row or an empty list.
+    pub fn preview_text(&self) -> Option<String> {
+        self.requests
+            .get(self.selected)
+            .and_then(Option::as_ref)
+            .map(GeneratedRequest::text)
+    }
+
     /// Opens the selected endpoint's declaration (Enter, double click; behaviour 2).
     pub fn open_selected(&mut self, cx: &mut Context<Self>) {
         if let Some(e) = self.list.get(self.selected) {
@@ -112,7 +141,12 @@ impl EndpointsView {
         let Some(e) = self.list.get(self.selected) else {
             return Err("No endpoint selected".into());
         };
-        let Some(request) = request_text(&self.root, e) else {
+        // The request the preview shows, else read now (a row scanned before the requests).
+        let shown = self.requests.get(self.selected).cloned().flatten();
+        let Some(request) = shown
+            .map(|r| r.text())
+            .or_else(|| request_text(&self.root, e))
+        else {
             return Err(
                 "A client interface calls another service; there is no request for it".into(),
             );
@@ -137,6 +171,7 @@ impl EndpointsView {
         // The first and the last endpoint (`SPEC-0275` v19 behaviour 47).
         if let Some(to) = crate::list_nav::edge(&event.keystroke, n) {
             self.selected = to;
+            self.scroll.scroll_to_item(to);
             cx.stop_propagation();
             cx.notify();
             return;
@@ -148,6 +183,8 @@ impl EndpointsView {
             "escape" => cx.emit(EndpointsEvent::Hide),
             _ => return,
         }
+        // The rows are the list's children, so the selected one is scrolled into view.
+        self.scroll.scroll_to_item(self.selected);
         cx.stop_propagation();
         cx.notify();
     }
@@ -158,6 +195,12 @@ impl Render for EndpointsView {
         let p = Palette::current();
         let selected = self.selected;
         let rows = self.list.clone();
+        let preview = self.preview_text();
+        let rows_empty = self.list.is_empty();
+        let client_selected = self
+            .list
+            .get(selected)
+            .is_some_and(|e| e.kind == EndpointKind::Client);
         div()
             .id("endpoints-panel")
             .track_focus(&self.focus)
@@ -207,8 +250,10 @@ impl Render for EndpointsView {
                 div()
                     .id("endpoints-list")
                     .flex_1()
-                    .min_h_0()
+                    // At least three rows beside the preview.
+                    .min_h(px(3. * ROW_HEIGHT))
                     .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
                     .border_t_1()
                     .border_color(c(p.separator))
                     .px_1()
@@ -229,7 +274,7 @@ impl Render for EndpointsView {
                         );
                         div()
                             .id(("endpoint", i))
-                            .h(px(22.))
+                            .h(px(ROW_HEIGHT))
                             .flex()
                             .items_center()
                             .gap_2()
@@ -273,6 +318,76 @@ impl Render for EndpointsView {
                             }))
                     })),
             )
+            // The request of the selected row below the list (v7 behaviour 10, OBS-0037 EP8).
+            .when(!rows_empty, |d| {
+                d.child(
+                    div()
+                        .id("endpoints-preview")
+                        // A fixed height, as the reference's pane below the list: the list keeps
+                        // its rows when the selection moves to a request with or without a body,
+                        // and a longer request scrolls inside. In a low window the preview yields
+                        // first, down to its title and two lines.
+                        .h(px(PREVIEW_HEIGHT))
+                        .flex_shrink()
+                        .min_h(px(58.))
+                        .flex()
+                        .flex_col()
+                        .border_t_1()
+                        .border_color(c(p.separator))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .px_3()
+                                .h(px(26.))
+                                .child(div().text_color(c(p.ui_muted)).child("HTTP Request"))
+                                .child(div().flex_1())
+                                .when(preview.is_some(), |d| {
+                                    d.child(
+                                        div()
+                                            .id("endpoints-preview-open")
+                                            .px_2()
+                                            .rounded(px(4.))
+                                            .text_color(c(p.link))
+                                            .hover(|s| s.bg(c(p.tree_hover)))
+                                            .child("Open in Editor")
+                                            .on_click(cx.listener(
+                                                |this, _: &gpui::ClickEvent, _, cx| {
+                                                    let _ = this.generate_request(cx);
+                                                },
+                                            )),
+                                    )
+                                }),
+                        )
+                        .child(
+                            div()
+                                .id("endpoints-preview-text")
+                                .flex_1()
+                                .min_h_0()
+                                .overflow_y_scroll()
+                                .px_3()
+                                .pb_2()
+                                .bg(gpui::rgb(p.background))
+                                .text_color(gpui::rgb(p.text))
+                                .font_family(crate::fonts::editor_family())
+                                .text_size(px(12.))
+                                .children(match &preview {
+                                    Some(text) => text
+                                        .lines()
+                                        .map(|l| div().min_h(px(16.)).child(l.to_owned()))
+                                        .collect::<Vec<_>>(),
+                                    None => vec![div().text_color(c(p.ui_muted)).child(
+                                        if client_selected {
+                                            "A client interface calls another service; there is no request for it"
+                                        } else {
+                                            "Select an endpoint"
+                                        },
+                                    )],
+                                }),
+                        ),
+                )
+            })
     }
 }
 
@@ -293,13 +408,13 @@ mod tests {
         };
         assert_eq!(
             request_text(Path::new("/nonexistent"), &e).as_deref(),
-            Some("### read_user\nGET http://localhost:8000/users/{uid}\n")
+            Some("### read_user\nGET http://localhost:8000/users/{{uid}}\n")
         );
         // Several methods: the first; a client row: none (SPEC-0103 v4 behaviour 7).
         e.methods = vec!["POST".into(), "PUT".into()];
         assert_eq!(
             request_text(Path::new("/nonexistent"), &e).as_deref(),
-            Some("### read_user\nPOST http://localhost:8000/users/{uid}\n")
+            Some("### read_user\nPOST http://localhost:8000/users/{{uid}}\n")
         );
         e.kind = EndpointKind::Client;
         assert_eq!(request_text(Path::new("/nonexistent"), &e), None);

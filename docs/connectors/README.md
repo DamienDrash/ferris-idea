@@ -105,6 +105,45 @@ same warning through MCP and need a grant of their own. Every connection a plugi
 to a local log (`network-audit.jsonl` in the plugins folder) that never leaves your machine
 ([SPEC-0314](../specifications/SPEC-0314-plugin-network-capability.md)).
 
+### Encryption for plugin authors
+
+A connector plugin imports its network functions from the module `ferris-idea`. Ferris IDEA makes
+the TLS, with the checks of the connection's SSL mode (`verify-ca`, `verify-full`, the CA file), so
+a plugin never handles certificates. Which function a plugin may use follows the SSL mode the user
+chose; the plugin reads it from `ssl` and `plain` in its input.
+
+| Function | Use it for | Plain text |
+|---|---|---|
+| `net_connect(ptr, len)` | protocols without TLS | only for `disable`, or `prefer` on this machine |
+| `net_connect_tls(ptr, len)` | protocols that start with TLS (TDS 8, HTTPS) | never |
+| `net_connect_starttls(ptr, len, protocol)` | protocols that ask for TLS first: 1 PostgreSQL, 2 MySQL, 3 SQL Server (TDS 7) | never |
+
+`net_connect_starttls` needs the protocol in the manifest:
+
+```json
+{
+  "name": "My PostgreSQL connector",
+  "permissions": ["profile-network"],
+  "tls_upgrade": ["postgresql"],
+  "actions": [{ "id": "connect", "title": "Connect", "kind": "connector" }]
+}
+```
+
+Ferris IDEA then sends the protocol's request for TLS itself, checks the server's answer and makes
+the TLS before the plugin gets its handle; the plugin writes nothing before the TLS. After that
+the plugin speaks its protocol as usual:
+- PostgreSQL: send the StartupMessage.
+- MySQL: the first `net_recv` returns the server's greeting packet. Answer with
+  HandshakeResponse41, sequence 2, with the flags the greeting offers out of `LONG_PASSWORD`,
+  `LONG_FLAG`, `CONNECT_WITH_DB`, `PROTOCOL_41`, `SSL`, `TRANSACTIONS`, `SECURE_CONNECTION`,
+  `MULTI_RESULTS`, `PLUGIN_AUTH`, `PLUGIN_AUTH_LENENC_CLIENT_DATA` and `DEPRECATE_EOF`.
+- SQL Server: the first `net_recv` returns the server's PRELOGIN answer. Continue with LOGIN7.
+
+A server that refuses TLS gives `-8` and the connection is closed; it never continues in plain
+text. `-7` means the TLS handshake failed (certificate, host name or version). The protocol and the
+outcome are written to the plugin's network log. Named SQL Server instances and PostgreSQL's
+GSSAPI encryption are not available through `net_connect_starttls`.
+
 ## Share a definition
 
 **Share…** under the chosen system copies the definition and opens a prefilled GitHub issue from the

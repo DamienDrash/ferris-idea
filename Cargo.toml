@@ -4,7 +4,7 @@ members = ["crates/*"]
 exclude = ["fuzz", "vendor/gpui"]
 
 [workspace.package]
-version = "1.2.1"
+version = "1.5.0"
 edition = "2024"
 rust-version = "1.89"
 license = "Apache-2.0"
@@ -23,6 +23,7 @@ ferris-idea-ui = { path = "crates/ui" }
 ferris-idea-workbench = { path = "crates/workbench" }
 ferris-idea-debugger = { path = "crates/debugger" }
 ferris-idea-http = { path = "crates/http" }
+ferris-idea-http-script = { path = "crates/http-script" }
 ferris-idea-containers = { path = "crates/containers" }
 ferris-idea-profiler = { path = "crates/profiler" }
 ferris-idea-remote = { path = "crates/remote" }
@@ -39,6 +40,7 @@ ferris-idea-uidriver = { path = "crates/uidriver" }
 ferris-idea-sandbox = { path = "crates/sandbox" }
 ferris-idea-vault = { path = "crates/vault" }
 ferris-idea-claude-link = { path = "crates/claude-link" }
+ferris-idea-win-acl = { path = "crates/win-acl" }
 mysql_async = { version = "0.37", default-features = false, features = ["minimal-rust", "native-tls-tls"] }
 native-tls = "0.2"
 postgres-native-tls = "0.5"
@@ -73,6 +75,22 @@ all = { level = "warn", priority = -1 }
 # unoptimised, it took 29 s for a 605 MB debug build (`sha256sum`: 1.5 s), which made the remote
 # tests slow enough to time out under load; the digest is built optimised in every profile.
 [profile.dev.package.sha2]
+opt-level = 3
+
+# The PNG of a UI driver screenshot (SPEC-0319 v10 behaviour 55d): unoptimised, the filters and
+# the deflate of a Retina window took minutes in a debug build on a loaded Mac; optimised, a
+# fraction of a second. Built optimised in every profile, like the digest above.
+[profile.dev.package.png]
+opt-level = 3
+[profile.dev.package.fdeflate]
+opt-level = 3
+[profile.dev.package.miniz_oxide]
+opt-level = 3
+[profile.dev.package.crc32fast]
+opt-level = 3
+[profile.dev.package.adler2]
+opt-level = 3
+[profile.dev.package.simd-adler32]
 opt-level = 3
 
 # The UI toolkit with one addition: a pointer event delivered into a window in process, for the

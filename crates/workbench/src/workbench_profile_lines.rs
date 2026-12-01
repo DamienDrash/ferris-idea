@@ -15,10 +15,14 @@ impl WorkbenchView {
     pub(super) fn refresh_profile_lines(&mut self, cx: &mut Context<Self>) {
         self.profile_lines_refresh += 1;
         let refresh = self.profile_lines_refresh;
-        let run = self
+        let (run, total) = self
             .profiler
             .as_ref()
-            .and_then(|v| v.read(cx).shown_run().cloned());
+            .map(|v| {
+                let v = v.read(cx);
+                (v.shown_run().cloned(), v.total_time())
+            })
+            .unwrap_or_default();
         let Some(run) = run else {
             self.profile_lines.clear();
             self.push_profile_lines(cx);
@@ -27,7 +31,7 @@ impl WorkbenchView {
         let root = self.root.clone();
         let task = cx
             .background_executor()
-            .spawn(async move { crate::profile_lines_model::file_costs(&run, &root) });
+            .spawn(async move { crate::profile_lines_model::file_costs(&run, &root, total) });
         cx.spawn(async move |this, cx| {
             let costs = task.await;
             let _ = this.update(cx, |this, cx| {

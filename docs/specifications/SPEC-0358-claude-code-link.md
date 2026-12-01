@@ -1,6 +1,9 @@
 # SPEC-0358: Claude Code link
 
-- **Version:** 1 · **Date:** 2026-11-23
+- **Version:** 2 · **Date:** 2026-11-24 (v2: Send to Claude Code — the selection's lines as
+  `at_mentioned`, from the editor's menu, Tools › AI Assistant and MCP `claude_code_mention`;
+  the Claude Code terminal of SPEC-0160 v2 and SPEC-0357 v2 starts the link first; behaviour 24,
+  AK-16) · 2026-11-23 (v1)
 - **Sources:**
   - `OSS` `coder/claudecode.nvim` (MIT, Copyright 2025 Coder Technologies Inc.), commit
     `8bcc7bb816750405b624b4a4e05f9ef367715d1e`: `PROTOCOL.md` and the plugin's sources
@@ -156,6 +159,18 @@ What Claude Code expects, from the sources above:
 22. Unknown tools answer `-32601`; wrong arguments `-32602`; failures `-32000` with the reason.
     [STD]
 
+### Sending lines to Claude Code (v2)
+24. While Claude Code is connected to the project's link, the editor's context menu offers **Send to
+    Claude Code** right after Show Context Actions, and Tools › AI Assistant has it too
+    (`FerrisIDEA.SendToClaudeCode`). It sends `at_mentioned` with the active file's path and the
+    0-based first and last line of the selection (the caret's line without one; a selection that
+    ends at the start of a line does not take that line) to every initialized client; Claude Code
+    puts a reference to them into its prompt, and nothing reaches the model until the person sends
+    it. The status line says what was sent, or why nothing was: no open file, no client, a file
+    outside the project (behaviour 20). The MCP tool `claude_code_mention` (`path`, 1-based
+    `line_start`, optional `line_end`) does the same from the window's MCP server and needs no
+    right: it changes no file and runs nothing. [OSS, ADR-0008]
+
 ### State and display
 23. The status bar of a project window shows "Claude Code connected" while a client that sent
     `initialize` is connected to the project's link. The MCP tool `claude_code_link` answers the
@@ -201,10 +216,13 @@ What Claude Code expects, from the sources above:
   says "Claude Code connected"), a change it proposes opens as a diff in the window, and after
   Accept Claude Code's own edit succeeds and the file holds the change (hand test 2026-11-23,
   recorded in the pull request).
+- **AK-16** v2: with a connected client, the lines of a project file arrive as `at_mentioned` with
+  `filePath`, `lineStart`, `lineEnd` (ordered); without a client and for a file outside the project
+  nothing is sent; the editor's menu has Send to Claude Code only while a client is connected.
 
 ## Out of scope
-- `at_mentioned` (sending the selection to Claude Code from the editor's context menu) and the
-  Claude Code terminal tab itself (the AI settings' "terminal" mode, another change).
+- v1 left `at_mentioned` and the Claude Code terminal tab to other changes; v2 adds both
+  (behaviour 24; SPEC-0160 v2 behaviour 7, SPEC-0357 v2 behaviour 14).
 - `executeCode` (Jupyter notebooks).
 - Editing the proposal inside the diff viewer before accepting it.
 - Windows: the link does not start there until a private lock file can be made.

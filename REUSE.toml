@@ -1,0 +1,82 @@
+# Copyright and licence of every file, for files that cannot carry a header (REUSE specification
+# 3.3, https://reuse.software). A file's own SPDX header wins over this table; within the table a
+# later entry wins over an earlier one. Plain-language notes: LICENSING.md; upstream notices: NOTICE;
+# sources and commits of third-party material: docs/legal/PROVENANCE.md. Check: `reuse lint`.
+version = 1
+
+# Ferris IDEA's own code and documentation.
+[[annotations]]
+path = "**"
+SPDX-FileCopyrightText = "2026 Damien Frigewski"
+SPDX-License-Identifier = "Apache-2.0"
+
+# Keymaps, themes, colour schemes and New-UI icons copied unchanged from JetBrains/intellij-community.
+[[annotations]]
+path = [
+    "crates/ui/keymaps/$default.xml",
+    "crates/ui/keymaps/Mac OS X 10.5+.xml",
+    "crates/ui/themes/DefaultColorSchemesManager.xml",
+    "crates/ui/themes/IslandSchemeDark.xml",
+    "crates/ui/themes/ManyIslandsDark.theme.json",
+    "crates/ui/themes/ManyIslandsLight.theme.json",
+    "crates/ui/themes/PythonDarcula.xml",
+    "crates/ui/themes/PythonDefault.xml",
+    "crates/ui/themes/expUI_*",
+    "crates/ui/icons/breakpoints/**",
+    "crates/ui/icons/codeInsight/**",
+    "crates/ui/icons/debugger/**",
+    "crates/ui/icons/fileTypes/**",
+    "crates/ui/icons/general/**",
+    "crates/ui/icons/nodes/**",
+    "crates/ui/icons/run/**",
+    "crates/ui/icons/status/**",
+    "crates/ui/icons/toolwindows/**",
+]
+SPDX-FileCopyrightText = "JetBrains s.r.o. and contributors"
+SPDX-License-Identifier = "Apache-2.0"
+
+# The font JetBrains Mono, unchanged from release v2.304.
+[[annotations]]
+path = ["crates/workbench/fonts/*.ttf", "crates/workbench/fonts/OFL.txt"]
+SPDX-FileCopyrightText = "2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono)"
+SPDX-License-Identifier = "OFL-1.1"
+
+# The English Hunspell dictionaries and the word frequency classes made from SCOWL. The full
+# notices lie unchanged beside the files (README_en_US.txt, README_en_GB-ise.txt, SCOWL-Copyright.txt).
+[[annotations]]
+path = [
+    "crates/languages/dictionaries/*.dic",
+    "crates/languages/dictionaries/*.aff",
+    "crates/languages/dictionaries/en_frequency.txt",
+    "crates/languages/dictionaries/README_en_US.txt",
+    "crates/languages/dictionaries/README_en_GB-ise.txt",
+    "crates/languages/dictionaries/SCOWL-Copyright.txt",
+]
+SPDX-FileCopyrightText = "2000-2018 Kevin Atkinson and the other holders named in README_en_US.txt"
+SPDX-License-Identifier = "LicenseRef-SCOWL"
+
+# gpui 0.2.2, kept in vendor/ with the changes listed in vendor/gpui/FERRIS_IDEA.md. A file with its
+# own SPDX header (one file under Apache-2.0 OR MIT, from arboard) keeps it.
+[[annotations]]
+path = "vendor/gpui/**"
+SPDX-FileCopyrightText = "Zed Industries, Inc."
+SPDX-License-Identifier = "Apache-2.0"
+
+# The record of the vendored crate's origin and changes is Ferris IDEA's own text.
+[[annotations]]
+path = "vendor/gpui/FERRIS_IDEA.md"
+SPDX-FileCopyrightText = "2026 Damien Frigewski"
+SPDX-License-Identifier = "Apache-2.0"
+
+# Documents that quote SPDX tags as examples, and the generated list of third-party notices (which
+# quotes the dependencies' own tags): the quotes are text, not the licence of the document.
+[[annotations]]
+path = [
+    "THIRD-PARTY-NOTICES.md",
+    "docs/PUBLIC_REPOSITORY_PLAN.md",
+    "docs/adr/0038-open-source-licence-apache-2-0.md",
+    "docs/legal/APACHE_PORTING.md",
+]
+precedence = "override"
+SPDX-FileCopyrightText = "2026 Damien Frigewski"
+SPDX-License-Identifier = "Apache-2.0"

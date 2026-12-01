@@ -90,6 +90,10 @@ const USAGES: &[(&str, &str)] = &[
         "ferris-idea call <directory> <tool> [<json arguments>]",
     ),
     (
+        "capabilities",
+        "ferris-idea capabilities [--json] [<domain> | <id>]",
+    ),
+    (
         "agent-bench",
         "ferris-idea agent-bench [<tasks folder>] [--out <file>]",
     ),
@@ -138,7 +142,67 @@ fn help_text(command: Option<&str>) -> Option<String> {
     Some(format!("usage: {}\n", forms.join("\n       ")))
 }
 
+/// Keeps macOS from napping the process while external clients may drive the window
+/// (`SPEC-0319` v9 behaviour 55b): a minimized or hidden window's app is put to App Nap after a
+/// few idle minutes, and then not even its MCP server's calls reach the window (`status` and
+/// `screenshot` waited 180 s). Held while the setting is on, given back when it is off; idle
+/// system sleep stays allowed. Lives here, beside the other process calls of this file, because
+/// it needs an `unsafe` call and ADR-0036 D3 allows `unsafe` in `crates/app` only in the files listed
+/// by `crates/win-acl/tests/no_unsafe_elsewhere.rs`; the UI driver (`ui_driver.rs`) calls it.
+#[cfg(target_os = "macos")]
+pub(crate) fn stay_awake(on: bool) {
+    use objc2::rc::Retained;
+    use objc2::runtime::{NSObjectProtocol, ProtocolObject};
+    use objc2_foundation::{NSActivityOptions, NSProcessInfo, NSString};
+    thread_local! {
+        static ACTIVITY: std::cell::RefCell<Option<Retained<ProtocolObject<dyn NSObjectProtocol>>>> =
+            const { std::cell::RefCell::new(None) };
+    }
+    ACTIVITY.with(|a| {
+        let mut a = a.borrow_mut();
+        let info = NSProcessInfo::processInfo();
+        match (on, a.is_some()) {
+            (true, false) => {
+                *a = Some(info.beginActivityWithOptions_reason(
+                    NSActivityOptions::UserInitiatedAllowingIdleSystemSleep,
+                    &NSString::from_str("external clients may operate the Ferris IDEA window"),
+                ));
+            }
+            (false, true) => {
+                if let Some(activity) = a.take() {
+                    // SAFETY: `activity` is the object `beginActivityWithOptions:reason:` gave.
+                    unsafe { info.endActivity(&activity) };
+                }
+            }
+            _ => {}
+        }
+    });
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn stay_awake(_on: bool) {}
+
+/// The tiles of the Cockpit tool window: the saved choice beside the grant file, the session and
+/// test histories of the settings folder (SPEC-0351 v2 behaviour 21).
+fn cockpit_source(request: &ferris_idea_workbench::CockpitRequest) -> serde_json::Value {
+    ferris_idea_mcp::cockpit::for_window(
+        &request.settings.join(ferris_idea_core::GRANT_FILE),
+        &request.root,
+        Some(&ferris_idea_core::history_dir(&request.settings)),
+        request.refresh,
+        request.waiting_approvals,
+    )
+}
+
 fn main() -> ExitCode {
+    // The process of a response handler script (SPEC-0046 v7 behaviour 13): before anything else
+    // reads settings or the environment, so the sandboxed process touches nothing but its pipes.
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|a| a == "http-script")
+    {
+        return ferris_idea_http_script::child_main();
+    }
     let mut args = launch::without_launch_arguments(std::env::args().skip(1).collect());
     // Started from the app bundle (Finder, Dock) there is no command line (SPEC-0282 behaviour 7).
     if args.is_empty() && launch::started_from_bundle() {
@@ -153,6 +217,9 @@ fn main() -> ExitCode {
     // Ferris IDEA's own SSH hosts beside `~/.ssh/config` (SPEC-0121 v5 behaviour 1b): the product
     // uses the user's settings folder; tests set their own files or none.
     ferris_idea_remote::set_host_files(ferris_idea_remote::HostFiles::for_user());
+    // The Cockpit tool window computes its tiles with the MCP crate's cockpit (SPEC-0351 v2
+    // behaviour 21): the workbench does not depend on it.
+    ferris_idea_workbench::set_cockpit_source(cockpit_source);
     // `--trust` after `ui <folder>` or `mcp <folder>` trusts that folder for this run only
     // (SPEC-0278 behaviour 10).
     let trust_flag = matches!(args.first().map(String::as_str), Some("ui" | "mcp"))
@@ -232,6 +299,8 @@ fn main() -> ExitCode {
         [cmd, rest @ ..] if cmd == "agent-bench" => agent_bench_cli(rest),
         // The UI driver for scripts (SPEC-0319 behaviour 30).
         [cmd, rest @ ..] if cmd == "drive" => drive::drive_cli(rest),
+        // The capability registry (SPEC-0361 behaviour 15).
+        [cmd, rest @ ..] if cmd == "capabilities" => capabilities_cli(rest),
         [cmd, folder, tool, rest @ ..] if cmd == "call" && rest.len() <= 1 => {
             call_cli(folder, tool, rest.first().map(String::as_str))
         }
@@ -539,6 +608,66 @@ fn mcp(
 /// `ferris-idea call <folder> <tool> [<json>]`: one MCP tool call from a shell, with the rights and
 /// safe mode of `ferris-idea mcp` (SPEC-0281 behaviour 5). Exit 0 with the result on standard output,
 /// 1 when the tool refuses or fails, 2 for wrong arguments or a folder that cannot be opened.
+/// `ferris-idea capabilities [--json] [<domain> | <id>]` (`SPEC-0361` behaviour 15): the registry
+/// without a workspace, one line per capability or the JSON of the MCP tool `capabilities`.
+fn capabilities_cli(args: &[String]) -> ExitCode {
+    use ferris_idea_mcp::capabilities::{find, listed, registry};
+    let json = args.iter().any(|a| a == "--json");
+    let rest: Vec<&String> = args.iter().filter(|a| *a != "--json").collect();
+    let print = |v: serde_json::Value| {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&v).unwrap_or_else(|_| v.to_string())
+        );
+    };
+    let domains: Vec<&str> = ferris_idea_mcp::groups::Group::ALL
+        .iter()
+        .map(|g| ferris_idea_mcp::capabilities::domain(*g))
+        .collect();
+    let domain = match rest.as_slice() {
+        [] => None,
+        [name] if domains.contains(&name.as_str()) => Some(name.as_str()),
+        [name] => {
+            let Some(c) = find(name) else {
+                eprintln!(
+                    "error: no capability or domain `{name}`; the domains are {}",
+                    domains.join(", ")
+                );
+                return ExitCode::from(2);
+            };
+            print(listed(c, true));
+            return ExitCode::SUCCESS;
+        }
+        _ => {
+            eprintln!("usage: ferris-idea capabilities [--json] [<domain> | <id>]");
+            return ExitCode::from(2);
+        }
+    };
+    let chosen: Vec<_> = registry()
+        .iter()
+        .filter(|c| domain.is_none_or(|d| c.id.split('.').next() == Some(d)))
+        .collect();
+    if json {
+        let list: Vec<_> = chosen.iter().map(|c| listed(c, false)).collect();
+        print(serde_json::json!({"count": list.len(), "capabilities": list}));
+    } else {
+        for c in chosen {
+            let access = if c.changes.is_empty() {
+                "read"
+            } else {
+                "change"
+            };
+            let rights = if c.rights.is_empty() {
+                "-".to_owned()
+            } else {
+                c.rights.join(",")
+            };
+            println!("{}\t{}\t{access}\t{rights}", c.id, c.version);
+        }
+    }
+    ExitCode::SUCCESS
+}
+
 fn call_cli(folder: &str, tool: &str, arguments: Option<&str>) -> ExitCode {
     use ferris_idea_mcp::call::{Answer, call_once};
     let arguments = match arguments.map(serde_json::from_str::<serde_json::Value>) {

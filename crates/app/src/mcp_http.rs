@@ -7,7 +7,7 @@
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use ferris_idea_mcp::http::HttpServer;
 use ferris_idea_mcp::window::{
@@ -95,10 +95,17 @@ enum Request {
 type EditsReply =
     oneshot::Sender<Result<Vec<ferris_idea_editor::documents::DocumentEdited>, (PathBuf, String)>>;
 
-/// The window as its MCP server sees it: requests wait in a queue the window polls.
+/// The window as its MCP server sees it: requests wait in a queue the window serves on each turn
+/// of its loop; a new request starts a turn at once (`SPEC-0319` v10 behaviour 55c).
 #[derive(Default)]
 struct Bridge {
     queue: Mutex<VecDeque<Request>>,
+    /// Rung by each new request: the window's loop wakes without waiting for its timer, which
+    /// macOS may stretch for a window in the background.
+    doorbell: tokio::sync::Notify,
+    /// When the window's loop last turned, as milliseconds since `started`.
+    turned_ms: std::sync::atomic::AtomicU64,
+    started: OnceLock<std::time::Instant>,
 }
 
 impl Bridge {
@@ -107,6 +114,18 @@ impl Bridge {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .push_back(r);
+        self.doorbell.notify_one();
+    }
+
+    fn origin(&self) -> std::time::Instant {
+        *self.started.get_or_init(std::time::Instant::now)
+    }
+
+    /// Notes a turn of the window's loop.
+    fn turned(&self) {
+        let ms = u64::try_from(self.origin().elapsed().as_millis()).unwrap_or(u64::MAX);
+        self.turned_ms
+            .store(ms, std::sync::atomic::Ordering::Relaxed);
     }
 }
 
@@ -199,6 +218,12 @@ impl Window for Bridge {
         reply: oneshot::Sender<ferris_idea_uidriver::Reply>,
     ) {
         self.push(Request::Ui(call, reply));
+    }
+
+    fn since_served(&self) -> Option<std::time::Duration> {
+        let at = self.turned_ms.load(std::sync::atomic::Ordering::Relaxed);
+        let now = self.origin().elapsed();
+        Some(now.saturating_sub(std::time::Duration::from_millis(at)))
     }
 
     fn editor_tabs(
@@ -374,11 +399,17 @@ fn add(server: &HttpServer, bridge: &Arc<Bridge>, settings: Option<&Path>, root:
 /// Serves the queue on the window's thread: questions one at a time, pending work, quitting.
 fn serve_requests(bridge: Arc<Bridge>, cx: &mut App) {
     let asking = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    bridge.turned();
     cx.spawn(async move |cx| {
         loop {
-            cx.background_executor()
-                .timer(std::time::Duration::from_millis(100))
-                .await;
+            // A new request wakes the loop at once; the turn every 100 ms advances calls that
+            // wait for frames (SPEC-0319 v10 behaviour 55c).
+            let timer = cx
+                .background_executor()
+                .timer(std::time::Duration::from_millis(100));
+            let rung = bridge.doorbell.notified();
+            first_of(timer, rung).await;
+            bridge.turned();
             loop {
                 let next = {
                     let mut queue = bridge.queue.lock().unwrap_or_else(|e| e.into_inner());
@@ -400,6 +431,20 @@ fn serve_requests(bridge: Arc<Bridge>, cx: &mut App) {
         }
     })
     .detach();
+}
+
+/// Waits until the first of two futures is done.
+async fn first_of<A: std::future::Future, B: std::future::Future>(a: A, b: B) {
+    let mut a = std::pin::pin!(a);
+    let mut b = std::pin::pin!(b);
+    std::future::poll_fn(|cx| {
+        if a.as_mut().poll(cx).is_ready() || b.as_mut().poll(cx).is_ready() {
+            std::task::Poll::Ready(())
+        } else {
+            std::task::Poll::Pending
+        }
+    })
+    .await;
 }
 
 /// The next request to serve: a question waits while another one is shown (`SPEC-0053` behaviour

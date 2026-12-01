@@ -470,7 +470,8 @@ fn new_id(now_ms: u64) -> String {
     format!("{:013}-{hex}", now_ms.min(9_999_999_999_999))
 }
 
-/// Creates `dir` and its missing parents owner-only, and refuses a link in its place.
+/// Creates `dir` and its missing parents owner-only ([`crate::private_fs`]), and refuses a link
+/// in its place.
 fn private_dir(dir: &Path) -> std::io::Result<()> {
     if let Ok(meta) = std::fs::symlink_metadata(dir)
         && meta.file_type().is_symlink()
@@ -480,20 +481,7 @@ fn private_dir(dir: &Path) -> std::io::Result<()> {
             dir.display()
         )));
     }
-    let mut builder = std::fs::DirBuilder::new();
-    builder.recursive(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::DirBuilderExt;
-        builder.mode(0o700);
-    }
-    builder.create(dir)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
-    }
-    Ok(())
+    crate::private_fs::create_dir_all(dir)
 }
 
 /// The session ids of the workspace folder `dir`, oldest first; other files are left out.
@@ -672,6 +660,8 @@ pub struct SessionSummary {
     pub errors: u64,
     /// Calls that were refused.
     pub refused: u64,
+    /// Check gates that failed (`SPEC-0351` v2 behaviour 14).
+    pub gates_failed: u64,
     /// The summed duration of its calls.
     pub duration_ms: u64,
     /// Whether it reached a limit.
@@ -725,6 +715,7 @@ fn summarize(id: &str, path: &Path) -> std::io::Result<SessionSummary> {
                 }
             }
             Event::Truncated { .. } => s.truncated = true,
+            Event::CheckGate { passed: false, .. } => s.gates_failed += 1,
             _ => {}
         }
     })?;

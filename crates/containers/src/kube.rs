@@ -103,13 +103,13 @@ pub fn age(created: &str, now: i64) -> String {
     }
 }
 
-fn now() -> i64 {
+pub(crate) fn now() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs() as i64)
 }
 
-fn resource(item: &Value, now: i64) -> KubeResource {
+pub(crate) fn resource(item: &Value, now: i64) -> KubeResource {
     let kind = item
         .get("kind")
         .and_then(Value::as_str)
@@ -316,7 +316,7 @@ pub fn exec_object(kind: &str, name: &str) -> Result<String, KubeError> {
 }
 
 /// `name` is a valid Kubernetes object, context or namespace name for an argument.
-fn checked(name: &str) -> Result<&str, KubeError> {
+pub(crate) fn checked(name: &str) -> Result<&str, KubeError> {
     if !name.is_empty()
         && !name.starts_with('-')
         && name
@@ -346,7 +346,7 @@ impl Kubectl {
     }
 
     /// Runs `kubectl args…` with no input; stdout on success, stderr's last line as the error.
-    fn run(&self, args: &[&str]) -> Result<String, KubeError> {
+    pub(crate) fn run(&self, args: &[&str]) -> Result<String, KubeError> {
         let mut child = Command::new(&self.program)
             .args(args)
             .stdin(Stdio::null())
@@ -406,7 +406,7 @@ impl Kubectl {
         }
     }
 
-    fn json(&self, args: &[&str]) -> Result<Value, KubeError> {
+    pub(crate) fn json(&self, args: &[&str]) -> Result<Value, KubeError> {
         let out = self.run(args)?;
         serde_json::from_str(&out).map_err(|e| KubeError::Parse(e.to_string()))
     }

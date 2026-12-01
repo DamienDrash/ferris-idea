@@ -1,6 +1,10 @@
 # SPEC-0072: Code completion in the editor
 
-- **Version:** 21 · **Date:** 2026-11-19 (v21: among the names the server ranks alike, those declared in the file come first, then those declared in the project, and in a call position the callables; sort text made of a class and the label counts as that class; behaviours 56 and 57, AK-42; side-by-side comparison of 2026-11-19, F-038 gap PH1); 2026-11-18 (v20: the documentation of the item selected when the list opens or after it narrows is shown at once, behaviour 13, AK-41; side-by-side comparison of 2026-11-18, F-036/F-031 gap TC1); 2026-11-18 (v19: Tab or Enter on the name list of a template's place takes the name and goes on to the next place, behaviours 32 and 51; ⇧Tab at the first place stays in the template, behaviour 51; AK-40; OBS-0086 K2, K3); 2026-11-17 (v18: `complete_code` narrows by the typed prefix with the editor list's matcher and answers in pages, behaviour 55, AK-39; OBS-0081 L7; v17: the server's list is ranked before it is cut to the number asked for, behaviour 54, AK-38; headless check of F-038, OBS-0081); 2026-11-16 (v16 (v15 is taken by #878): Tab expands a Python live template named as typed, behaviour 53, AK-37 (behaviour 52 and AK-36 are taken by #878, AK-35 by #887); eleventh package of docs/research/KEYMAP_COVERAGE.md); 2026-11-16 (v15: in the `class` and `id` values of an HTML file the list opens while typing and the typed name includes `-`, behaviour 52, AK-36; OBS-0069 G1, with SPEC-0042 v22 behaviour 39); 2026-11-15 (v14: Insert Live Template, behaviour 50, and Next and Previous Template Variable, behaviour 51, AK-33 and AK-34; tenth package of docs/research/KEYMAP_COVERAGE.md); 2026-11-14 (v13: Class name completion, behaviour 48, and inserting a suggestion with a dot, behaviour 49, AK-31 and AK-32; eighth package of docs/research/KEYMAP_COVERAGE.md; v12: the documentation panel prefers the right side of the list and
+- **Version:** 23 · **Date:** 2026-11-26 (v23: Surround with Live Template offers the custom
+  folding comments around the selected lines, behaviour 58, AK-44; Dump Lookup Element Weights
+  copies the order keys of the open list, behaviour 59, AK-45; thirteenth package of
+  docs/research/KEYMAP_COVERAGE.md); 2026-11-24 (v22: Insert Live Template lists the templates named by an
+  abbreviation, sorted by it, behaviour 50, AK-43; OBS-0129 LT1); 2026-11-19 (v21: among the names the server ranks alike, those declared in the file come first, then those declared in the project, and in a call position the callables; sort text made of a class and the label counts as that class; behaviours 56 and 57, AK-42; side-by-side comparison of 2026-11-19, F-038 gap PH1); 2026-11-18 (v20: the documentation of the item selected when the list opens or after it narrows is shown at once, behaviour 13, AK-41; side-by-side comparison of 2026-11-18, F-036/F-031 gap TC1); 2026-11-18 (v19: Tab or Enter on the name list of a template's place takes the name and goes on to the next place, behaviours 32 and 51; ⇧Tab at the first place stays in the template, behaviour 51; AK-40; OBS-0086 K2, K3); 2026-11-17 (v18: `complete_code` narrows by the typed prefix with the editor list's matcher and answers in pages, behaviour 55, AK-39; OBS-0081 L7; v17: the server's list is ranked before it is cut to the number asked for, behaviour 54, AK-38; headless check of F-038, OBS-0081); 2026-11-16 (v16 (v15 is taken by #878): Tab expands a Python live template named as typed, behaviour 53, AK-37 (behaviour 52 and AK-36 are taken by #878, AK-35 by #887); eleventh package of docs/research/KEYMAP_COVERAGE.md); 2026-11-16 (v15: in the `class` and `id` values of an HTML file the list opens while typing and the typed name includes `-`, behaviour 52, AK-36; OBS-0069 G1, with SPEC-0042 v22 behaviour 39); 2026-11-15 (v14: Insert Live Template, behaviour 50, and Next and Previous Template Variable, behaviour 51, AK-33 and AK-34; tenth package of docs/research/KEYMAP_COVERAGE.md); 2026-11-14 (v13: Class name completion, behaviour 48, and inserting a suggestion with a dot, behaviour 49, AK-31 and AK-32; eighth package of docs/research/KEYMAP_COVERAGE.md; v12: the documentation panel prefers the right side of the list and
   stays inside the editor area on the left, behaviour 16, AK-35; second window check of 2026-11-14; v11: Enter and Tab of the list are the keymap actions
   `EditorChooseLookupItem` and `EditorChooseLookupItemReplace`, behaviour 47; v10 2026-11-12; v2: ⌥Esc on macOS, IMP-0032; v3: the list opens by itself while typing;
   v4: every row is one line, long details are cut off with an ellipsis; v5: icons, highlighted prefix,
@@ -374,7 +378,12 @@ editor.
     in the default one; Code › Insert Live Template…) asks for the suggestions at the caret as
     `CodeCompletion` does (behaviour 1) and shows only those the server marks as a template (kind
     `snippet`: rust-analyzer's `tfn`, `tmod`, jdtls's `sout`, `main`, …), in the server's order,
-    with the list's keys and filtering; Enter inserts one with its places (behaviour 18). Without a
+    with the list's keys and filtering (**v22:** sorted by the abbreviation, case ignored first and
+    then compared exactly, as the reference lists its templates; the label is an abbreviation
+    (letters, digits, `_`, `-`), optionally followed by a description in parentheses as
+    rust-analyzer writes it, `tfn (Test function)`; a snippet labelled with code instead, such as
+    jdtls's `System.out.println()` or `if else`, is left out, OBS-0129 LT1); Enter inserts one with
+    its places (behaviour 18). Without a
     template the status bar says "No live templates here", in a SQL file and in a file without a
     language too. Ferris IDEA has no template library of its own yet: the templates are the
     language server's (Out of scope). [OSS: id, key and title of the open platform; GEN]
@@ -449,6 +458,37 @@ editor.
     server's rank class and the order of behaviour 56: a server may rank a constant ahead of the
     functions (intelephense on Linux ranked `GROUPING` second for `gr`). They stay in the list.
     [F-038 PH1, GEN]
+58. **v23 – Surround with Live Template:** `SurroundWithLiveTemplate` (⌥⌘J in the bundled macOS
+    keymap, Ctrl+Alt+J in the default one; Code › Surround with Live Template…, after Surround
+    With…, SPEC-0124 v20 behaviour 21) shows a popup titled "Surround with Live Template" with
+    the templates that surround the selected lines, or the caret's line without a selection: a
+    selection that ends at the start of a line leaves that line out. Two templates, in this
+    order: "region...endregion Comments" writes `<line comment>region Description` above the
+    lines and `<line comment>endregion` below them; "<editor-fold...> Comments" writes
+    `<line comment> <editor-fold desc="Description">` and `<line comment> </editor-fold>`. Both
+    comment lines take the smallest indent of the lines that are not blank, and the line comment
+    of the file's language (`//`, `#`, `--`, …); "Description" is selected afterwards, so typing
+    names the region. The insertion is one edit, undone by one Undo. The lines fold as a custom
+    region (SPEC-0083 v8 behaviour 19). A file whose language has no line comment gets no popup;
+    the status says "No live templates to surround with in this file". The surround templates
+    are Ferris IDEA's own: the language servers' templates of behaviour 50 take no selection.
+    No MCP tool: an agent writes the two comment lines with the editing tools. [OSS: id and keys
+    of the ported keymaps; GEN: editors of the reference's family offer custom folding comments
+    under these two labels when surrounding code; which templates the popup holds is Ferris
+    IDEA's]
+59. **v23 – Dump Lookup Element Weights:** `DumpLookupElementWeights` (⌥⇧⌘W, Ctrl+Alt+Shift+W),
+    a developer's action without a menu item, puts on the clipboard one line per item of the
+    open completion list, in the list's order: position, label, how it matches the typed name
+    (`exact`, `exact, other case`, `prefix`, `fuzzy` with its score, `any` without a typed
+    name), whether it is callable at a call position (behaviour 57), whether the server
+    preselects it, the server's rank class and sort text (behaviour 56), where the project
+    declares the name and the label's length — the keys behaviours 3, 12, 23, 35, 56 and 57
+    order by. The status says "Weights of N suggestions copied to the clipboard"; without an
+    open list it says "Dump Lookup Element Weights needs an open completion list". One function
+    (`completion_filter::weights`) for the lines; no MCP tool, since `complete_code` already
+    returns the list in this order (behaviour 55). Deviation: the reference writes the weights
+    to its log; the clipboard is where a person or an agent can read them without a log viewer.
+    [OSS: id and keys of the ported keymaps; GEN]
 
 ## Acceptance criteria
 - **AK-1** Completion and definition on unsaved text that differs from the file on disk (integration
@@ -625,10 +665,27 @@ editor.
   `echo gr|eet("you");` lists `greet` first, marked `file`, and the functions before the
   constants (`crates/languages/tests/it/side_by_side_f038.rs::intelephense_ranks_the_files_function_first`,
   skipped without intelephense). Not checked in a window.
+- **AK-43 (v22, behaviour 50)** `completion_model::tests::live_templates_keep_snippets_only`: the
+  templates come sorted by abbreviation with case ignored first (`class`, `Foreach`, `fori`, `new`,
+  `sysout`); `System.out.println()` and `if else` are left out; rust-analyzer's
+  `tfn (Test function)` stays and sorts by `tfn`. The window test
+  `tenth_package_keymap::insert_live_template_lists_the_servers_templates` shows rust-analyzer's
+  templates under ⌘J.
+- **AK-44 (v23, behaviour 58)** `keymap_thirteenth_impl::tests::surround_templates_wrap_the_lines`:
+  both templates around three lines with a blank one take the smallest indent, select
+  "Description" and fold as a custom region (`folding::region_marker`); lines past the end change
+  nothing. Window test `thirteenth_package_keymap::alt_cmd_j_surrounds_with_a_region`: ⌥⌘J on a
+  Rust line lists the two templates, the region template surrounds the line with its indent,
+  typing replaces the description. Menu place: `menus::tests::surround_with_live_template_is_in_code`.
+- **AK-45 (v23, behaviour 59)** `completion_filter::tests::weights_name_the_keys_of_each_item`: one
+  line per item in the filtered order with the match, preselection, rank class and sort text; an
+  empty list gives none. The window test above: without a list the status says so. With a list:
+  by hand.
 
 ## Out of scope
 Parameter info (SPEC-0080), a live template library of Ferris IDEA's own with its settings page,
-Surround with Live Template (⌥⌘J) and expanding a template's abbreviation by Tab (v14), Ferris IDEA's own Java live and postfix templates (Java names are the
+surround templates other than the two custom folding comments (v23), expanding a template's
+abbreviation by Tab for languages other than Python (v14), Ferris IDEA's own Java live and postfix templates (Java names are the
 server's: `sysout` and `nnull`, reached from `.sout` and `.nn` by behaviour 24), suggestions with
 prefilled arguments (`toLowerCase(Locale.ROOT)`), sorting by usage, a scroll bar in the list,
 smart type completion for Python (the reference has none either, OBS-0021 item 10); the origin of

@@ -436,3 +436,138 @@ async fn agent_host_detect_lists_programs_and_adds_nothing() {
     let file = host_file(&root.with_extension("agent-permissions.toml"));
     assert!(!file.exists(), "detecting writes no configuration");
 }
+
+/// `SPEC-0348` v3 AK-10: `agent_host_list` answers the sign-in methods, then the modes, models
+/// and title; `agent_host_configure` switches the mode and answers what the agent reports.
+#[tokio::test]
+async fn modes_models_and_sign_in_over_mcp() {
+    let (mut client, root) = connect_exact(&[Grant::Agents], |s, _| s).await;
+    let file = host_file(&root.with_extension("agent-permissions.toml"));
+    std::fs::write(
+        file,
+        format!(
+            "[[agent]]\nid = \"v3\"\ncommand = \"/bin/sh\"\nargs = [\"{}/../core/tests/fixtures/fake-acp-agent-v3.sh\"]\n",
+            env!("CARGO_MANIFEST_DIR")
+        ),
+    )
+    .unwrap();
+    let started = json_text(
+        &client
+            .call("agent_host_start", json!({"agent": "v3", "dry_run": false}))
+            .await,
+    );
+    let id = started["hosted"]["id"].as_str().unwrap().to_owned();
+    let list = json_text(&client.call("agent_host_list", json!({})).await);
+    let h = &list["hosted"][0];
+    assert_eq!(h["needs_sign_in"], true, "{list}");
+    assert_eq!(h["auth_methods"][0]["id"], "browser");
+    assert_eq!(h["ide_tools"], false);
+    // Signing in is the person's, in the window; here the shared host stands in for it.
+    let host = ferris_idea_core::agent_host::shared(&root);
+    host.sign_in(&id, "browser").unwrap();
+    host.wait(&id, std::time::Duration::from_secs(10), |s| s.session_ready)
+        .unwrap();
+    let changed = json_text(
+        &client
+            .call("agent_host_configure", json!({"id": id, "mode": "code"}))
+            .await,
+    );
+    assert_eq!(changed["current_mode"], "code", "{changed}");
+    let refused = client
+        .call("agent_host_configure", json!({"id": id, "model": "huge"}))
+        .await;
+    assert!(is_error(&refused), "{refused}");
+    client
+        .call(
+            "agent_host_prompt",
+            json!({"id": id, "text": "Tidy the imports", "wait_seconds": 10}),
+        )
+        .await;
+    let list = json_text(&client.call("agent_host_list", json!({})).await);
+    let h = &list["hosted"][0];
+    assert_eq!(h["title"], "Tidy the imports", "{list}");
+    assert_eq!(h["models"].as_array().unwrap().len(), 2);
+    client.call("agent_host_stop", json!({"id": id})).await;
+    drop(host);
+}
+
+/// `SPEC-0349` v2 behaviour 6: an agent the person started in the window (no conductor among the
+/// callers) is read and stopped by a caller holding the `agents` right.
+#[tokio::test]
+async fn an_agent_started_in_the_window_is_steered_with_the_agents_right() {
+    let (mut client, root) = connect_exact(&[Grant::Agents], |s, _| s).await;
+    let host = ferris_idea_core::agent_host::shared(&root);
+    let def = ferris_idea_core::agent_host::AgentDef {
+        id: "fake".into(),
+        name: None,
+        command: "/bin/sh".into(),
+        args: vec![FAKE.into()],
+        env: Vec::new(),
+    };
+    let plan = ferris_idea_core::agent_host::plan(&def, &root, |n| std::env::var_os(n)).unwrap();
+    let id = host.start(&def, plan, 2).unwrap();
+    let read = client
+        .call(
+            "agent_host_read",
+            json!({"id": id, "wait_seconds": 5, "until": ["waiting_for_input"]}),
+        )
+        .await;
+    assert!(!is_error(&read), "the window's agent is read: {read}");
+    let stopped = client.call("agent_host_stop", json!({"id": id})).await;
+    assert!(!is_error(&stopped), "and stopped: {stopped}");
+    drop(host);
+}
+
+/// `SPEC-0357` v2 AK-9: `agent_host_list` answers the Claude Code sessions of the window, with the
+/// title masked and the mode Claude Code reports.
+#[tokio::test]
+async fn agent_host_list_answers_the_claude_code_sessions_of_the_window() {
+    let (mut client, root) = connect_exact(&[], |s, _| s).await;
+    let registry = ferris_idea_core::terminal_agents::shared(&root);
+    let settings = root.with_extension("terminal-agent-settings");
+    std::fs::create_dir_all(&settings).unwrap();
+    let started = registry
+        .start(
+            &settings,
+            ferris_idea_core::terminal_agents::Mode::Plan,
+            None,
+        )
+        .unwrap();
+    let events = started.args[1].replace(".settings.json", ".events");
+    std::fs::write(
+        &events,
+        "{\"hook_event_name\":\"UserPromptSubmit\",\"permission_mode\":\"plan\",\"prompt\":\"use API_TOKEN=abcdef0123456789abcdef now\"}\n",
+    )
+    .unwrap();
+    registry.poll(0);
+    // v3 behaviour 25: a session of an earlier run, offered to continue, title masked.
+    std::fs::create_dir_all(root.join(".ferris-idea")).unwrap();
+    std::fs::write(
+        root.join(".ferris-idea/claude-code-sessions.json"),
+        r#"[{"session":"earlier-1","title":"set API_TOKEN=abcdef0123456789abcdef","mode":"manual"},
+            {"session":"bad id","title":"x","mode":"manual"}]"#,
+    )
+    .unwrap();
+    let list = json_text(&client.call("agent_host_list", json!({})).await);
+    let earlier = list["resumable_sessions"].as_array().unwrap();
+    assert_eq!(earlier.len(), 1, "{list}");
+    assert_eq!(earlier[0]["session"], "earlier-1");
+    assert!(
+        !earlier[0]["title"]
+            .as_str()
+            .unwrap()
+            .contains("abcdef0123456789")
+    );
+    let t = &list["terminal_sessions"][0];
+    assert_eq!(t["id"], started.id, "{list}");
+    assert_eq!(t["state"], "working");
+    assert_eq!(t["reported_mode"], "plan");
+    assert_eq!(t["chosen_mode"], "Plan");
+    assert!(
+        !t["title"].as_str().unwrap().contains("abcdef0123456789"),
+        "the title is masked: {t}"
+    );
+    drop(started);
+    drop(registry);
+    let _ = std::fs::remove_dir_all(&settings);
+}

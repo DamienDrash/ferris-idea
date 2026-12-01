@@ -1,6 +1,10 @@
 # SPEC-0314: Network capability for WebAssembly connector plugins
 
-- **Version:** 2 · **Date:** 2026-11-16 (v2: the connection's SSL mode decides whether a plugin
+- **Version:** 3 · **Date:** 2026-11-24 (v3: `net_connect_starttls` — the host switches a new
+  connection to TLS with the protocol's own request (PostgreSQL, MySQL, SQL Server's TDS 7), sends
+  every byte before the TLS itself and gives the plugin only the decrypted stream; the manifest
+  declares the protocols; answer `-8`; audit `upgrade`; behaviours 1, 6, 7, 9, 11, AK-7; the project
+  owner's decision on PO-STATUS question 47); 2026-11-16 (v2: the connection's SSL mode decides whether a plugin
   gets a connection without TLS; elsewhere Ferris IDEA makes the TLS — `net_connect_tls`, answers `-6`
   and `-7`, `ssl` in the request, `tls` in the audit; behaviours 3, 4, 9, 10, AK-6, SPEC-0016 v4,
   IMP-0427); 2026-11-05 (v1)
@@ -9,7 +13,10 @@
   decision on PO-STATUS question 25 (2026-11-05), ADR-0007, ADR-0016, ADR-0020, ADR-0023 rule 7,
   ADR-0024, SPEC-0156, SPEC-0211, SPEC-0300, SPEC-0302; v2: STD (TLS 1.2, RFC 5246), SPEC-0016 v4,
   the coordinator's decision under rule 12 (PO-STATUS 2026-11-16: no plain text off the loopback
-  without the user's explicit `disable`), IMP-0427
+  without the user's explicit `disable`), IMP-0427;
+  v3: STD (PostgreSQL frontend/backend protocol: SSLRequest; MySQL client/server protocol:
+  Protocol::HandshakeV10 and Protocol::SSLRequest; MS-TDS: PRELOGIN and the TLS exchange inside it),
+  PO-STATUS question 47 (2026-11-24, "build it now")
 - **Feature matrix rows:** F-080, F-060
 
 ## Purpose
@@ -23,7 +30,9 @@ clear warning and decides.
    page: "connects to the host and port of a connection you pick"). An action of kind `connector` is
    a connector entry point. A manifest with a `connector` action that does not ask for
    `profile-network` is refused on loading. The manifest may name its `author` (one line, at most 80
-   characters). As with every permission, the user grants `profile-network` at install or in
+   characters). **v3:** a manifest may declare `tls_upgrade`, the protocols whose own TLS request
+   the plugin lets the host make (`postgresql`, `mysql`, `tds`; behaviour 11); an unknown name, or
+   `tls_upgrade` without `profile-network`, refuses the manifest on loading. As with every permission, the user grants `profile-network` at install or in
    Settings › Plugins. An update never grants it (SPEC-0211 behaviour 4). [ADR-0016, ADR-0024]
 2. **Connector definition.** `family = "plugin"` in a connector definition (SPEC-0300 behaviour 3)
    needs a `[plugin]` table:
@@ -85,9 +94,13 @@ clear warning and decides.
    - that it receives the connection's user name and password;
    - the connector's status (Beta, User or Imported) and what that status means;
    - "Ferris IDEA does not review the code of plugins. Allow it only if you trust the author."
+   - **v3**, for a manifest with `tls_upgrade`: "It switches its connections to TLS with the
+     <protocols> request; Ferris IDEA sends that request and makes the TLS." (protocols named
+     PostgreSQL, MySQL, SQL Server (TDS)).
 
    The object has `plugin`, `version`, `author`, `connector`, `status`, `host`, `port`,
-   `reviewed: false`, `receives_credentials: true`, `title` and `text`. [ADR-0024]
+   `reviewed: false`, `receives_credentials: true`, `title` and `text`; **v3:** also `tls_upgrade`,
+   the declared protocols (empty when none). [ADR-0024]
 7. **Window.** Test Connection in the connection dialog checks the user's grant for a plugin
    connector first. Without a grant it shows the warning as a modal dialog over the connection
    dialog:
@@ -98,7 +111,8 @@ clear warning and decides.
    - Cancel leaves the note "Not connected: plugin “<name>” was not allowed to connect."
 
    With a grant the test runs at once. Settings › Plugins lists each plugin's network grants as
-   `network: host:port (you|agents, <date>)`; ⇧Delete (⇧⌫) on the selected plugin revokes them.
+   `network: host:port (you|agents, <date>)` and, **v3**, for a manifest with `tls_upgrade`, the
+   line `TLS upgrade: <protocols> (request sent by Ferris IDEA)`; ⇧Delete (⇧⌫) on the selected plugin revokes them.
    [ADR-0009]
 8. **MCP.**
    - `list_connectors` returns `plugin` (the module or null), `warning` (the object of behaviour 6
@@ -120,7 +134,10 @@ clear warning and decides.
    in the log leaves the machine. The file holds no passwords and no payload. **v2:** `opened` and
    `closed` records carry `tls` (true when the host made TLS for the connection); a connection
    refused for want of TLS is `refused` with `error` "needs TLS"; a failed TLS handshake is `failed`
-   with `error`, the TLS library's reason. [ADR-0007, ADR-0023]
+   with `error`, the TLS library's reason. **v3:** every record of a `net_connect_starttls`
+   connection carries `upgrade` (`postgresql`, `mysql`, `tds`); a server that refuses TLS is
+   `failed` with `error` "the server refused TLS" or why its answer was not understood.
+   [ADR-0007, ADR-0023]
 10. **v2 – TLS by the connection's SSL mode (SPEC-0016 v4 behaviour 14, IMP-0427).** The host cannot
     see whether a plugin encrypts what it sends, so it decides by the connection the user picked.
     The caller hands the host the profile's SSL mode and CA file with the grant; the host itself
@@ -135,8 +152,57 @@ clear warning and decides.
       trusted roots; it is read when the call starts, and a file that cannot be read gives `-7`.
     A plugin learns from `plain` in its input which one to use. A protocol that turns TLS on inside
     its own messages (PostgreSQL's request for TLS, MySQL, SQL Server's TDS 7) cannot be spoken
-    through `net_connect_tls`; such a plugin reaches a server off the loopback only when the user
-    chose `disable`. [STD, GEN, rule 12]
+    through `net_connect_tls`; **v3:** such a plugin uses `net_connect_starttls` (behaviour 11).
+    [STD, GEN, rule 12]
+11. **v3 – TLS switched on inside the protocol (`net_connect_starttls`).** The weak point of any
+    switch to TLS on an open connection is the part before it: whatever travels there is plain
+    text, and the host cannot tell a protocol message from a password. So the plugin never writes
+    to the connection before its TLS:
+    - `net_connect_starttls(ptr, len, protocol: i32) -> i32` takes the target as `net_connect` does
+      and a protocol code: 1 PostgreSQL, 2 MySQL, 3 SQL Server (TDS 7). The protocol must be
+      declared in the manifest's `tls_upgrade` (behaviour 1), else `-5` and nothing is resolved. It
+      is allowed in every SSL mode, like `net_connect_tls`, and gives its answers (`-1` to `-5`,
+      `-7`) plus `-8`: the server refused TLS, or its answer to the request was not the protocol's.
+      After `-8` the connection is closed; there is no way back to plain text (no `prefer`
+      fallback).
+    - The host connects, sends the protocol's fixed request, reads the server's answer and runs the
+      TLS handshake with the checks of behaviour 10 (TLS 1.2 or newer; `verify-ca` checks the chain,
+      `verify-full` chain and host name; the profile's CA file replaces the system's roots). The
+      name checked and sent (SNI) is the profile's host, never one the plugin names. Only then does
+      the plugin get a handle; `net_send`, `net_recv` and `net_close` work on it as on a
+      `net_connect_tls` handle, and everything the plugin sends travels inside the TLS.
+    - **PostgreSQL:** the host sends the 8-byte SSLRequest (length 8, code 80877103) and reads
+      exactly one byte. `S` starts the handshake; `N`, `E` or anything else is `-8`. The handshake
+      reads from the socket itself, so bytes a server or an attacker put after `S` break it instead
+      of being taken for data from inside the TLS.
+    - **MySQL:** the host reads the server's greeting (one packet of at most 16 KiB, protocol 10).
+      A greeting without `CLIENT_SSL` or `CLIENT_PROTOCOL_41`, or an error packet, is `-8`. The host
+      answers with the 36-byte SSLRequest packet (sequence 1): the client flags are the server's
+      flags masked by a fixed set (`LONG_PASSWORD`, `LONG_FLAG`, `CONNECT_WITH_DB`, `PROTOCOL_41`,
+      `SSL`, `TRANSACTIONS`, `SECURE_CONNECTION`, `MULTI_RESULTS`, `PLUGIN_AUTH`,
+      `PLUGIN_AUTH_LENENC_CLIENT_DATA`, `DEPRECATE_EOF`), the largest packet 16 MiB, the character
+      set the server's own, the rest zero. The plugin chooses none of these bytes. The greeting
+      packet, header included, is the first thing `net_recv` returns on the handle; the plugin's
+      HandshakeResponse41 inside the TLS has sequence 2 and carries the same flags.
+    - **SQL Server (TDS 7.x):** the host sends a PRELOGIN packet of its own (VERSION zero,
+      ENCRYPTION `ENCRYPT_ON`, empty instance name, thread id zero, MARS off) and reads the
+      server's PRELOGIN answer (one packet of at most 4 KiB). `ENCRYPT_ON` or `ENCRYPT_REQ` starts
+      the handshake; `ENCRYPT_OFF`, `ENCRYPT_NOT_SUP` or an answer without the option is `-8`. The
+      handshake travels inside TDS PRELOGIN packets (type 18) both ways, as MS-TDS prescribes; once
+      it is done the TLS records go straight over TCP and the plugin's TDS packets (LOGIN7 on)
+      travel inside them. The server's PRELOGIN answer, header included, is the first thing
+      `net_recv` returns. Encrypting the login only (`ENCRYPT_OFF`) is never offered. TDS 8 (TLS
+      from the first byte) needs no upgrade: it is `net_connect_tls`.
+    - The plugin's budget of plain bytes is zero: no handle exists before the TLS. A plugin that
+      needs another first message (PostgreSQL's GSSENCRequest, the name of a SQL Server instance)
+      does not get it, since those bytes would be the plugin's own in plain text.
+
+    The upgrade needs no new permission: it reaches only the granted host and port, under the same
+    grant and `profile-network` as `net_connect_tls`, and is no weaker than it. What a manifest
+    declares in `tls_upgrade` is shown in the warning (behaviour 6), in Settings › Plugins
+    (behaviour 7) and through MCP (`list_connectors`, `test_connection` and `grant_plugin_network`
+    carry it in `warning`; `plugin_network` shows `upgrade` in the audit). [STD, GEN, rule 12,
+    ADR-0025]
 
 ## Acceptance criteria
 - **AK-1** Grant logic: granting, re-granting, holder separation, revoking by host and by plugin,
@@ -160,6 +226,19 @@ clear warning and decides.
   certificates (before anything is resolved) and for a server without TLS
   (`…::tls_made_by_the_host_checks_as_the_mode_says`). The request carries `ssl` and `plain`, never
   the CA file (`…::the_request_names_the_mode`).
+- **AK-7** (v3, behaviour 11) With WAT plugins and local stand-in servers for PostgreSQL, MySQL
+  and TDS that record every byte they receive: each upgrade reaches `pong` inside TLS with
+  `verify-full` and the CA file for `localhost`; before its TLS the stand-in received exactly the
+  protocol's request as the host builds it, and a secret the plugin sends after the upgrade is in
+  the stand-in's decrypted data but nowhere in the bytes on the wire; the MySQL greeting and the TDS
+  PRELOGIN answer come first from `net_recv`. A server that refuses TLS (`N`, a greeting without
+  `CLIENT_SSL`, `ENCRYPT_NOT_SUP`) gives `-8`, a `failed` record with `upgrade` and the error, and
+  the stand-in receives nothing after the request; `verify-full` with the right CA file but the
+  address `127.0.0.1` (a certificate for `localhost` only) gives `-7`; bytes a server puts after `S`
+  break the handshake (`-7`); a protocol the manifest does not declare gives `-5` and connects
+  nowhere (`network::tests::starttls_*`). A manifest with an unknown protocol, or with `tls_upgrade`
+  without `profile-network`, does not load; the warning and its object name the declared protocols
+  (`network::tests::tls_upgrade_is_declared_and_shown`).
 - **AK-5** Window self-test steps (written, run in the nightly window test): Test Connection on a
   plugin connector opens the warning with plugin, author, host and port, status and the review
   sentence, with Cancel selected; Escape cancels with the note; Tab and Enter allow, store a user
@@ -169,8 +248,9 @@ clear warning and decides.
 Database tool window sessions, the query console and introspection through plugins; UDP,
 listening sockets and connections to other hosts, which will not be added. v1 left TLS to the
 plugin; v2 makes it in the host (behaviour 10), and a plugin's own TLS over `net_connect` counts as
-no TLS, since the host cannot check it. Switching an open connection to TLS (STARTTLS) is not
-offered: the host could not tell the bytes before the switch from a password.
+no TLS, since the host cannot check it. v3 switches a new connection to TLS inside PostgreSQL, MySQL and TDS 7 (behaviour 11), but only
+with requests the host builds: a plugin never writes to a connection before its TLS, and another
+protocol needs a version of this specification that names its request.
 
 ## Known deviations from the reference
 The reference has no sandboxed connector plugins; its JDBC drivers run with the IDE's full rights.

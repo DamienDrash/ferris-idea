@@ -23,10 +23,18 @@ const MAX_FILES: usize = 5_000;
 const MAX_DEPTH: usize = 20;
 
 /// The source roots of `root`, relative to it with `/` separators; empty when it has a build file
-/// or when the project folder itself would be the only root.
+/// or when the project folder itself would be the only root. In a project of the reference IDE
+/// (`.idea` or `.ipr`) the source and test folders its modules declare come first
+/// (`SPEC-0042` v28 behaviour 17a); only without any is the search of behaviour 17 made.
 pub fn source_roots(root: &Path) -> Vec<String> {
     if BUILD_FILES.iter().any(|f| root.join(f).is_file()) {
         return Vec::new();
+    }
+    if let Some(project) = ferris_idea_core::read_idea_project(root) {
+        let declared = idea_source_roots(root, &project);
+        if !declared.is_empty() {
+            return declared;
+        }
     }
     let mut roots: Vec<PathBuf> = CONVENTION
         .iter()
@@ -70,6 +78,82 @@ pub fn source_roots(root: &Path) -> Vec<String> {
                 .join("/")
         })
         .collect()
+}
+
+/// The source and test folders the modules of a reference project declare, in module order, once
+/// each: folders below the project that exist, never the project folder itself (behaviour 17a).
+fn idea_source_roots(root: &Path, project: &ferris_idea_core::IdeaProject) -> Vec<String> {
+    use ferris_idea_core::SourceKind;
+    let mut roots: Vec<String> = Vec::new();
+    for folder in project
+        .modules
+        .iter()
+        .flat_map(|m| &m.content_roots)
+        .flat_map(|c| &c.sources)
+        .filter(|s| matches!(s.kind, SourceKind::Source | SourceKind::Test))
+    {
+        let dir = folder.dir.trim_end_matches('/');
+        if dir.is_empty()
+            || dir == "."
+            || dir.starts_with("..")
+            || dir.starts_with('$')
+            || Path::new(dir).is_absolute()
+            || !root.join(dir).is_dir()
+            || roots.iter().any(|r| r == dir)
+        {
+            continue;
+        }
+        roots.push(dir.to_owned());
+    }
+    roots
+}
+
+/// The jar files of a reference project's libraries, for jdtls's `java.project.referencedLibraries`
+/// (`SPEC-0042` v28 behaviour 17a): the class roots of the project libraries and of the modules' own
+/// libraries that are jar files inside the project or, for `$MAVEN_REPOSITORY$`, in the local Maven
+/// repository `maven_repo`; absolute paths outside both, other macros, folders and missing files
+/// are left out. Absolute paths, sorted, once each; empty with a build file or without `.idea`.
+pub fn referenced_libraries(root: &Path, maven_repo: Option<&Path>) -> Vec<String> {
+    if BUILD_FILES.iter().any(|f| root.join(f).is_file()) {
+        return Vec::new();
+    }
+    let Some(project) = ferris_idea_core::read_idea_project(root) else {
+        return Vec::new();
+    };
+    let classes = project.libraries.iter().flat_map(|l| &l.classes).chain(
+        project
+            .modules
+            .iter()
+            .flat_map(|m| &m.dependencies)
+            .filter(|d| d.kind == "module-library")
+            .flat_map(|d| &d.roots),
+    );
+    let mut jars = std::collections::BTreeSet::new();
+    for class in classes {
+        let path = if let Some(rest) = class.strip_prefix("$MAVEN_REPOSITORY$") {
+            match maven_repo {
+                Some(repo) => repo.join(rest.trim_start_matches('/')),
+                None => continue,
+            }
+        } else if class.starts_with('$')
+            || class.starts_with("..")
+            || Path::new(class.as_str()).is_absolute()
+        {
+            continue;
+        } else {
+            root.join(class)
+        };
+        if path.extension().is_some_and(|e| e == "jar") && path.is_file() {
+            jars.insert(path.to_string_lossy().into_owned());
+        }
+    }
+    jars.into_iter().collect()
+}
+
+/// The local Maven repository `$MAVEN_REPOSITORY$` stands for: `~/.m2/repository`, when it exists.
+pub fn local_maven_repository() -> Option<PathBuf> {
+    let repo = PathBuf::from(std::env::var_os("HOME")?).join(".m2/repository");
+    repo.is_dir().then_some(repo)
 }
 
 /// File in a workspace data folder recording the source roots it was created with.

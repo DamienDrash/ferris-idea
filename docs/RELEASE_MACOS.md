@@ -81,9 +81,15 @@ If notarization is not accepted, the script prints the submission ID; Apple's re
 
 ## Without a Developer ID
 
-`scripts/bundle-macos.sh` alone builds a bundle for the Mac it runs on, signed ad hoc. With
-`FERRIS_IDEA_SIGN_IDENTITY` set to any signing identity it signs with the hardened runtime, which is
-how the runtime is checked without the Developer ID; such a bundle is not distributed.
+`scripts/bundle-macos.sh` alone builds a test bundle for the Mac it runs on (window checks, hand
+tests, the window self-test). It is signed with the first "Apple Development" identity in the
+keychain, or with `FERRIS_IDEA_TEST_SIGN_IDENTITY` (name or SHA-1; `-` for ad hoc), without hardened
+runtime, entitlements or timestamp. Such a signature keeps the same designated requirement across
+rebuilds, so "Always Allow" on a keychain prompt of the test bundle (e.g. for a test database
+password) is asked once and not again after the next build. Without such an identity (CI, other
+Macs) the bundle is signed ad hoc and the script says so; macOS then asks again after every build.
+With `FERRIS_IDEA_SIGN_IDENTITY` set to any signing identity it signs with the hardened runtime,
+which is how the runtime is checked without the Developer ID; such a bundle is not distributed.
 
 ## Hardened runtime and entitlements
 

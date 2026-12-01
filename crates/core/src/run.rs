@@ -545,9 +545,9 @@ pub fn end_all_runs(grace: Duration) -> usize {
     while live_runs() > 0 && Instant::now() < until {
         std::thread::sleep(Duration::from_millis(20));
     }
+    #[cfg(unix)]
     {
         let ids = live();
-        #[cfg(unix)]
         for id in ids.iter() {
             signal_group(*id, nix::sys::signal::Signal::SIGKILL);
         }

@@ -31,6 +31,34 @@ fn re(cell: &'static OnceLock<Regex>, pattern: &str) -> &'static Regex {
     cell.get_or_init(|| Regex::new(pattern).expect("a valid pattern"))
 }
 
+/// Removes ANSI CSI escape sequences (such as colour codes from `cargo`/`rustc` when
+/// `CARGO_TERM_COLOR=always` is set) so compiler patterns match plain text.
+fn strip_ansi(line: &str) -> std::borrow::Cow<'_, str> {
+    if !line.contains('\x1b') {
+        return std::borrow::Cow::Borrowed(line);
+    }
+    let mut out = String::with_capacity(line.len());
+    let bytes = line.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == 0x1b && bytes.get(i + 1) == Some(&b'[') {
+            i += 2;
+            while i < bytes.len() && !(0x40..=0x7e).contains(&bytes[i]) {
+                i += 1;
+            }
+            if i < bytes.len() {
+                i += 1;
+            }
+        } else if let Some(ch) = line[i..].chars().next() {
+            out.push(ch);
+            i += ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+    std::borrow::Cow::Owned(out)
+}
+
 /// The problems of `output` (stdout and stderr together) and how many more there were.
 pub fn parse(output: &str) -> (Vec<BuildProblem>, usize) {
     static RUST_HEAD: OnceLock<Regex> = OnceLock::new();
@@ -73,7 +101,8 @@ pub fn parse(output: &str) -> (Vec<BuildProblem>, usize) {
     let lines: Vec<&str> = output.lines().collect();
     let mut i = 0;
     while i < lines.len() {
-        let line = lines[i].trim_end_matches('\r');
+        let cleaned = strip_ansi(lines[i].trim_end_matches('\r'));
+        let line = cleaned.as_ref();
         i += 1;
         if let Some(c) = rust_head.captures(line) {
             let message = c[2].to_owned();
@@ -93,11 +122,14 @@ pub fn parse(output: &str) -> (Vec<BuildProblem>, usize) {
                 column: None,
                 message,
             };
-            if let Some(at) = lines.get(i).and_then(|l| rust_at.captures(l)) {
-                p.file = Some(at[1].to_owned());
-                p.line = at[2].parse().ok();
-                p.column = at[3].parse().ok();
-                i += 1;
+            if let Some(next_raw) = lines.get(i) {
+                let next_clean = strip_ansi(next_raw.trim_end_matches('\r'));
+                if let Some(at) = rust_at.captures(next_clean.as_ref()) {
+                    p.file = Some(at[1].to_owned());
+                    p.line = at[2].parse().ok();
+                    p.column = at[3].parse().ok();
+                    i += 1;
+                }
             }
             push(p, &mut problems);
             continue;
@@ -242,5 +274,20 @@ src/main/java/a/D.java:5: error: ';' expected
         let output = "./a.go:1:1: x\n".repeat(MAX_PROBLEMS + 5);
         let (problems, more) = parse(&output);
         assert_eq!((problems.len(), more), (MAX_PROBLEMS, 5));
+    }
+
+    #[test]
+    fn colored_cargo_output_is_read() {
+        let output = "\u{1b}[1m\u{1b}[92m   Compiling\u{1b}[0m shop v0.1.0 (/tmp/shop)\n\
+\u{1b}[1m\u{1b}[91merror[E0425]\u{1b}[0m\u{1b}[1m: cannot find value `y` in this scope\u{1b}[0m\n\
+ \u{1b}[1m\u{1b}[94m--> \u{1b}[0msrc/main.rs:2:13\n\
+\u{1b}[1m\u{1b}[91merror\u{1b}[0m: could not compile `shop` (bin \"shop\") due to 1 previous error\n";
+        let (problems, more) = parse(output);
+        let got: Vec<String> = problems.iter().map(short).collect();
+        assert_eq!(
+            got,
+            ["error src/main.rs:2:13 cannot find value `y` in this scope"]
+        );
+        assert_eq!(more, 0);
     }
 }

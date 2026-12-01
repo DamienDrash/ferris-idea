@@ -1,6 +1,6 @@
 # Ferris IDEA design system (repository and documentation)
 
-**Status:** v2 · 2026-11-03 (brand package v1.1.5) · domain: README, docs, diagrams, social images, future website.
+**Status:** v3 · 2026-12-01 (badges, §8) · v2 · 2026-11-03 (brand package v1.1.5) · domain: README, docs, diagrams, social images, future website.
 The desktop application uses only the colour tokens, through its themes `Ferris IDEA Dark` and
 `Ferris IDEA Light` (ADR-0018, [APPLICATION_UI.md](APPLICATION_UI.md)); the rest of this file does not
 apply to it.
@@ -10,7 +10,7 @@ Machine-readable tokens: [`tokens.json`](tokens.json).
 
 Prefer minimal layouts, strong typography, clear hierarchy, generous whitespace, neutral
 backgrounds, one restrained accent, functional diagrams, authentic screenshots, consistent
-spacing. Avoid decorative gradients, badge walls, emoji headings, generic AI artwork, fake IDE
+spacing. Avoid decorative gradients, badges that are not true and checkable (§8), emoji headings, generic AI artwork, fake IDE
 screenshots, animation without purpose, and anything that imitates JetBrains or ArtCraft branding.
 
 ## 2. Colour tokens
@@ -109,10 +109,28 @@ their licence file. On GitHub the README uses GitHub's own fonts — only images
 
 ## 8. Badges
 
-At most three static, factual badges, each answering a question a reader has in the first seconds:
-stage (`status: 1.0`), license (`license: Apache-2.0`) and the verified desktop
-platform (`desktop: macOS (Apple Silicon)`). Raised from two on 2026-11-14: the platform badge
-stops a reader on another system before they try to build. Colours from the tokens (`success`
-for the stage since 1.0, earlier `warning`; `border-default` for the others), style `flat-square`, static shields.io URLs
-only. Each badge links to the README section that explains it. No badge carries a number that can go stale (version, tool count, tests). No CI, coverage,
-download or star badges unless the number is public and real. No logos in badges.
+Since 2026-12-01 (the project owner's decision for the project's reach) the number of badges is
+not limited. Every badge must be **true and verifiable**: what it shows exists today, and its link
+leads to where a reader can check it.
+
+- **Static, factual** (shields.io static URLs): stage (`status: 1.0`; `success` since 1.0, earlier
+  `warning`), license (`license: Apache-2.0`), the verified desktop platform
+  (`desktop: macOS (Apple Silicon)`), "MCP server". A static badge links to
+  the README section or document that explains it and carries no number that can go stale.
+- **Live** (the value is computed by the service at view time): the public repository's CI
+  workflow (GitHub's own badge), latest GitHub release, total GitHub release downloads, stars,
+  GitHub Sponsors. Only for the public repository, only for things that exist there, and linked
+  to the page the value comes from.
+- **Earned** (a third party has to grant or compute it first): the MCP Registry entry, the
+  OpenSSF Scorecard (`api.scorecard.dev`, once a Scorecard run has published results), OpenSSF
+  Best Practices, REUSE, listings in MCP directories and awesome lists, package channels. Added
+  only after the entry or project id exists and the check passes (`reuse lint` for REUSE); until
+  then the README holds an HTML comment in its place, never the badge.
+- **Never:** CI or coverage badges for a workflow that does not run on the public repository,
+  invented or hand-written counts (downloads, users, tools, tests), "passing" claims for checks
+  that did not run, badges for package channels that are not live, logos in badges.
+
+Style `flat-square`; colours of static badges from the tokens (`border-default` unless stated);
+live badges take a token colour where shields.io accepts one. Order in the README head: stage,
+CI, release, downloads, license, platform, MCP server; second row: the earned badges once they
+exist (MCP Registry, OpenSSF, REUSE, directories), stars, sponsor.

@@ -1631,7 +1631,16 @@ async fn java_creations(
         .flat_map(|(_, sites)| sites.iter().cloned())
         .collect();
     let mut added: Vec<(Value, Vec<Range>)> = Vec::new();
-    for creation in crate::java_calls::creations(&text, name.start_line, name.start_character) {
+    // An invocation the server did not report counts only when it names a record component (an
+    // implicitly declared accessor, which jdtls answers as a field, LSP `SymbolKind` 8); others
+    // are calls the server leaves out on purpose.
+    let creations = crate::java_calls::creations(&text, name.start_line, name.start_character)
+        .into_iter()
+        .map(|c| (c, false));
+    let invocations = crate::java_calls::invocations(&text, name.start_line, name.start_character)
+        .into_iter()
+        .map(|c| (c, true));
+    for (creation, accessor_only) in creations.chain(invocations) {
         if covered.contains(&creation.range) {
             continue;
         }
@@ -1650,6 +1659,9 @@ async fn java_creations(
         let Some(target) = items.as_array().and_then(|a| a.first()).cloned() else {
             continue;
         };
+        if accessor_only && target["kind"].as_u64() != Some(8) {
+            continue;
+        }
         let key = item_key(&target);
         match added.iter_mut().find(|(t, _)| item_key(t) == key) {
             Some((_, sites)) => sites.push(creation.range),

@@ -741,12 +741,7 @@ impl Vault {
         refuse_link(&path)?;
         let mut options = fs::OpenOptions::new();
         options.create(true).truncate(false).write(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-        let file = options.open(&path).map_err(io)?;
+        let file = private::open(&path, &mut options).map_err(io)?;
         file.lock().map_err(io)?;
         Ok(file)
     }
@@ -809,24 +804,96 @@ fn refuse_link(path: &Path) -> Result<(), VaultError> {
     }
 }
 
-fn private_dir(dir: &Path) -> Result<(), VaultError> {
-    refuse_link(dir)?;
-    if !dir.is_dir() {
-        let mut builder = fs::DirBuilder::new();
-        builder.recursive(true);
+/// Owner-only files and folders (`SPEC-0321` v6 behaviour 8a, ADR-0036 decisions 3.1 and 3.2):
+/// modes 0600 and 0700 on Unix, a protected list with one entry for the current user on Windows
+/// (`ferris-idea-win-acl`, ADR-0036 D3), refused elsewhere. The vault's copy of
+/// `ferris_idea_core::private_fs`, which it does not depend on.
+mod private {
+    use std::fs::{File, OpenOptions};
+    use std::io;
+    use std::path::Path;
+
+    #[cfg(not(any(unix, windows)))]
+    fn refused() -> io::Error {
+        io::Error::new(
+            io::ErrorKind::Unsupported,
+            "owner-only files and folders are not supported on this platform (ADR-0036)",
+        )
+    }
+
+    /// `dir` and its missing parents, owner-only.
+    pub(crate) fn create_dir_all(dir: &Path) -> io::Result<()> {
         #[cfg(unix)]
         {
-            use std::os::unix::fs::DirBuilderExt;
-            builder.mode(0o700);
+            use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+            std::fs::DirBuilder::new()
+                .recursive(true)
+                .mode(0o700)
+                .create(dir)?;
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
         }
-        builder.create(dir).map_err(io)?;
+        #[cfg(windows)]
+        {
+            ferris_idea_win_acl::create_private_dir_all(dir)
+        }
+        #[cfg(not(any(unix, windows)))]
+        {
+            let _ = dir;
+            Err(refused())
+        }
     }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).map_err(io)?;
+
+    /// The new file `path`, owner-only from the start.
+    pub(crate) fn create_new(path: &Path) -> io::Result<File> {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(path)
+        }
+        #[cfg(windows)]
+        {
+            ferris_idea_win_acl::create_private_file(path)
+        }
+        #[cfg(not(any(unix, windows)))]
+        {
+            let _ = path;
+            Err(refused())
+        }
     }
-    Ok(())
+
+    /// `path` opened with `options`; created owner-only, and on Windows made owner-only if it
+    /// exists.
+    pub(crate) fn open(path: &Path, options: &mut OpenOptions) -> io::Result<File> {
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::OpenOptionsExt::mode(options, 0o600);
+            options.open(path)
+        }
+        #[cfg(windows)]
+        {
+            match ferris_idea_win_acl::create_private_file(path) {
+                Ok(_) => {}
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(e) => return Err(e),
+            }
+            ferris_idea_win_acl::restrict_to_owner(path)?;
+            options.open(path)
+        }
+        #[cfg(not(any(unix, windows)))]
+        {
+            let _ = (path, options);
+            Err(refused())
+        }
+    }
+}
+
+fn private_dir(dir: &Path) -> Result<(), VaultError> {
+    refuse_link(dir)?;
+    private::create_dir_all(dir).map_err(io)
 }
 
 fn read_private(path: &Path) -> Result<Option<String>, VaultError> {
@@ -845,15 +912,8 @@ fn write_private(path: &Path, bytes: &[u8]) -> Result<(), VaultError> {
         "tmp-{}",
         data_encoding::HEXLOWER.encode(&crypto::random::<6>()?)
     ));
-    let mut options = fs::OpenOptions::new();
-    options.create_new(true).write(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
     let result = (|| {
-        let mut f = options.open(&tmp)?;
+        let mut f = private::create_new(&tmp)?;
         f.write_all(bytes)?;
         f.sync_all()?;
         fs::rename(&tmp, path)
@@ -869,12 +929,7 @@ fn append_private(path: &Path) -> Result<fs::File, VaultError> {
     refuse_link(path)?;
     let mut options = fs::OpenOptions::new();
     options.create(true).append(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    options.open(path).map_err(io)
+    private::open(path, &mut options).map_err(io)
 }
 
 #[cfg(test)]

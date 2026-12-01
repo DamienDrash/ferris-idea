@@ -233,6 +233,10 @@ pub enum ToolWindow {
     Bookmarks,
     /// TODO (`SPEC-0334`).
     Todo,
+    /// Tickets: the workspace's work items, read-only (`SPEC-0352` v2 behaviour 30).
+    Tickets,
+    /// Cockpit: the project's KPI tiles (`SPEC-0351` v2 behaviour 21).
+    Cockpit,
     /// Notifications: the status bar's notes of this window (`SPEC-0061` v17 behaviour 64).
     Notifications,
 }
@@ -242,7 +246,7 @@ impl ToolWindow {
     /// Control, Problems, Terminal, Services at the bottom), then Run and Debug, which register when
     /// they first exist (`SPEC-0061` v4 behaviour 13); then Structure and the former panels outside
     /// the layout (v7 behaviours 42 and 43).
-    pub const ALL: [ToolWindow; 24] = [
+    pub const ALL: [ToolWindow; 26] = [
         ToolWindow::Project,
         ToolWindow::Commit,
         ToolWindow::Git,
@@ -266,6 +270,8 @@ impl ToolWindow {
         ToolWindow::Remote,
         ToolWindow::Bookmarks,
         ToolWindow::Todo,
+        ToolWindow::Tickets,
+        ToolWindow::Cockpit,
         ToolWindow::Notifications,
     ];
 
@@ -312,6 +318,8 @@ impl ToolWindow {
             ToolWindow::Remote => "remote",
             ToolWindow::Bookmarks => "bookmarks",
             ToolWindow::Todo => "todo",
+            ToolWindow::Tickets => "tickets",
+            ToolWindow::Cockpit => "cockpit",
             ToolWindow::Notifications => "notifications",
         }
     }
@@ -349,6 +357,8 @@ impl ToolWindow {
             ToolWindow::Remote => "Remote Host",
             ToolWindow::Bookmarks => "Bookmarks",
             ToolWindow::Todo => "TODO",
+            ToolWindow::Tickets => "Tickets",
+            ToolWindow::Cockpit => "Cockpit",
             ToolWindow::Notifications => "Notifications",
         }
     }
@@ -379,6 +389,8 @@ impl ToolWindow {
             ToolWindow::Remote => "Remote.ToolWindow",
             ToolWindow::Bookmarks => "ActivateBookmarksToolWindow",
             ToolWindow::Todo => "ActivateTODOToolWindow",
+            ToolWindow::Tickets => "FerrisIDEA.Tickets",
+            ToolWindow::Cockpit => "FerrisIDEA.Cockpit",
             ToolWindow::Notifications => "ActivateNotificationsToolWindow",
         }
     }
@@ -411,6 +423,10 @@ impl ToolWindow {
             ToolWindow::Bookmarks => "ferris-idea/tag",
             // The open platform's TODO tool window icon (SPEC-0334 behaviour 13).
             ToolWindow::Todo => "toolwindows/todo",
+            // The bundled icons have none for tickets yet (SPEC-0352 v2 behaviour 30).
+            ToolWindow::Tickets => "ferris-idea/groupBy",
+            // The bundled icons have none for a cockpit (SPEC-0351 v2 behaviour 21).
+            ToolWindow::Cockpit => "ferris-idea/diagram",
             // SPEC-0061 v17 behaviour 64.
             ToolWindow::Notifications => "toolwindows/notifications",
         }
@@ -474,6 +490,8 @@ impl ToolWindow {
                 | ToolWindow::Remote
                 | ToolWindow::Bookmarks
                 | ToolWindow::Todo
+                | ToolWindow::Tickets
+                | ToolWindow::Cockpit
         )
     }
 
@@ -491,7 +509,7 @@ impl ToolWindow {
 /// 51): Project and Commit, Structure; Git, Problems, Terminal, Services, Run, Debug, Find and
 /// Find in Files at the bottom; Notifications (v17 behaviour 64), AI Chat, Database and Build on
 /// the right; then the windows off the sidebar.
-pub const DEFAULT_ORDER: [ToolWindow; 24] = [
+pub const DEFAULT_ORDER: [ToolWindow; 26] = [
     ToolWindow::Project,
     ToolWindow::Commit,
     ToolWindow::Structure,
@@ -516,6 +534,8 @@ pub const DEFAULT_ORDER: [ToolWindow; 24] = [
     ToolWindow::Remote,
     ToolWindow::Bookmarks,
     ToolWindow::Todo,
+    ToolWindow::Tickets,
+    ToolWindow::Cockpit,
 ];
 
 /// Version written into the layout file since `SPEC-0061` v10; files without it may be
@@ -594,7 +614,12 @@ impl ToolWindow {
             ToolWindow::Plugins => shared(None, &["refresh"]),
             // The scopes Project and Current File as content tabs (SPEC-0334 behaviour 14).
             ToolWindow::Problems | ToolWindow::Todo => shared(Some("scopes"), &[]),
-            ToolWindow::Structure | ToolWindow::Bookmarks => shared(None, &[]),
+            // Tickets draws Refresh and Show Closed itself (SPEC-0352 v2 behaviour 30), Cockpit
+            // Refresh and Customize (SPEC-0351 v2 behaviour 21).
+            ToolWindow::Structure
+            | ToolWindow::Bookmarks
+            | ToolWindow::Tickets
+            | ToolWindow::Cockpit => shared(None, &[]),
             // Clear All in the row below the header (SPEC-0061 v17 behaviour 64).
             ToolWindow::Notifications => shared(None, &["clear_all"]),
             // The former panels keep their own header row; Options and Hide sit at its right
@@ -1800,7 +1825,9 @@ mod tests {
                 Containers,
                 Profiler,
                 Remote,
-                Todo
+                Todo,
+                Tickets,
+                Cockpit
             ]
         );
         // SPEC-0061 v10 behaviour 51: AI Chat, Database and Build on the right.

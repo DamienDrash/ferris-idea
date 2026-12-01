@@ -152,8 +152,8 @@ fn an_item_is_written_as_mergeable_text_and_read_back() {
     assert!(loaded.problems.is_empty(), "{:?}", loaded.problems);
     let store_toml = std::fs::read_to_string(store.root().join("store.toml")).unwrap();
     assert!(store_toml.contains("kind = \"work-store\""));
-    // A newer format and a wrong kind are refused.
-    let newer = text.replace("format = 1", "format = 2");
+    // A newer format and a wrong kind are refused (format 2 holds planning fields, v4).
+    let newer = text.replace("format = 1", "format = 3");
     assert!(
         parse_item(&newer)
             .unwrap_err()
@@ -815,4 +815,148 @@ fn the_store_is_private_unless_the_user_chose_the_repository() {
     assert!(problem.unwrap().contains("inside the workspace"));
     assert!(save_store_choice(&inside, &root, StoreKind::Repository).is_err());
     let _ = std::fs::remove_dir_all(dir);
+}
+
+/// SPEC-0352 v3 AK-18 (model part): the kind changes with an event; an agent's change to a kind
+/// it may not create needs a person's confirmation.
+#[test]
+fn the_kind_changes_and_an_agent_needs_confirmation_for_epic() {
+    let dir = temp("kind");
+    let store = Store::new(&dir, StoreKind::Private);
+    let (_, id) = create(
+        &store,
+        NewItem::new(Kind::Task, "Plan"),
+        &agent(),
+        1_795_000_000,
+    );
+    let to = |kind: Kind| ItemChange {
+        kind: Some(kind),
+        ..Default::default()
+    };
+    update(&store, &id, to(Kind::Bug), &agent()).unwrap();
+    let plan = store
+        .plan_update(&store.load(), &id, to(Kind::Epic), &agent(), 1_795_000_100)
+        .unwrap();
+    assert_eq!(plan.approval_needed, ["changing the kind to `epic`"]);
+    assert!(store.apply(&plan, false).is_err());
+    update(&store, &id, to(Kind::Epic), &person()).unwrap();
+    let t = store.load().tickets.remove(0);
+    assert_eq!(t.item.kind, Kind::Epic);
+    let kinds: Vec<&str> = t.events.iter().map(|e| e.field.as_str()).collect();
+    assert_eq!(kinds, ["created", "kind", "kind"]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// SPEC-0352 v3 AK-15 and AK-16: one column per state, counts, hidden closed cards, WIP
+/// limits, swimlanes, and why a drop is refused.
+#[test]
+fn the_kanban_board_groups_counts_and_explains_refusals() {
+    use ferris_idea_core::tickets::board::{self, BoardSettings, Lanes};
+    let dir = temp("board");
+    let store = Store::new(&dir, StoreKind::Private);
+    let (_, a) = create(&store, NewItem::new(Kind::Bug, "A"), &person(), NOW);
+    let mut b_new = NewItem::new(Kind::Task, "B");
+    b_new.assignee = Some(agent());
+    let (_, b) = create(&store, b_new, &person(), NOW + 1);
+    let (_, c) = create(&store, NewItem::new(Kind::Task, "C"), &person(), NOW + 2);
+    let to = |s: State| ItemChange {
+        state: Some(s),
+        ..Default::default()
+    };
+    update(&store, &b, to(State::Ready), &person()).unwrap();
+    update(&store, &c, to(State::Ready), &person()).unwrap();
+    update(&store, &c, to(State::Cancelled), &person()).unwrap();
+    let loaded = store.load();
+    let open: Vec<_> = loaded
+        .tickets
+        .iter()
+        .filter(|t| t.item.state.is_open())
+        .collect();
+    let mut settings = BoardSettings::default();
+    settings.set_wip(State::Ready, 0).unwrap();
+    settings.set_wip(State::Proposed, 1).unwrap();
+    assert!(settings.set_wip(State::Done, 2).is_err());
+    assert!(settings.set_wip(State::Ready, 100).is_err());
+    let bd = board::board(&loaded.tickets, &open, false, &settings);
+    let states: Vec<State> = bd.columns.iter().map(|c| c.state).collect();
+    assert_eq!(states, board::COLUMNS);
+    let col = |s: State| bd.columns.iter().find(|c| c.state == s).unwrap();
+    assert_eq!(col(State::Proposed).count(), "1 / 1");
+    assert_eq!(col(State::Proposed).over_limit(), None);
+    assert_eq!(col(State::Ready).cards.len(), 1);
+    assert_eq!(col(State::Cancelled).hidden, 1);
+    assert!(col(State::Cancelled).cards.is_empty());
+    assert_eq!(bd.lanes, [""]);
+    // A filter hides cards but not the count; one item over the limit warns.
+    settings.set_wip(State::Ready, 1).unwrap();
+    settings.set_wip(State::Proposed, 0).unwrap();
+    update(&store, &a, to(State::Ready), &person()).unwrap();
+    let loaded = store.load();
+    let only_a: Vec<_> = loaded
+        .tickets
+        .iter()
+        .filter(|t| t.item.title == "A")
+        .collect();
+    settings.lanes = Lanes::Assignee;
+    let bd = board::board(&loaded.tickets, &only_a, true, &settings);
+    let ready = &bd.columns[1];
+    assert_eq!(
+        (ready.total, ready.cards.len(), ready.over_limit()),
+        (2, 1, Some(1))
+    );
+    assert_eq!(bd.lanes, ["Unassigned"]);
+    let all: Vec<_> = loaded.tickets.iter().collect();
+    let bd = board::board(&loaded.tickets, &all, true, &settings);
+    assert_eq!(bd.lanes, ["agent:claude-code 2.1", "Unassigned"]);
+    assert_eq!(bd.columns[8].cards.len(), 1);
+    settings.lanes = Lanes::Kind;
+    assert_eq!(
+        board::board(&loaded.tickets, &all, true, &settings).lanes,
+        ["task", "bug"]
+    );
+    // Refusals: the table, the guard, the own column.
+    let t = |id: &str| loaded.resolve(id).unwrap();
+    assert!(
+        board::refusal(t(&a), State::Done)
+            .unwrap()
+            .contains("it can go to")
+    );
+    assert_eq!(
+        board::refusal(t(&a), State::Assigned).unwrap(),
+        "`assigned` needs an assignee"
+    );
+    assert_eq!(board::refusal(t(&b), State::Assigned), None);
+    assert_eq!(board::refusal(t(&a), State::Ready).unwrap(), "");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// SPEC-0352 v3 AK-17: board settings per workspace beside the grant file; a file inside the
+/// workspace is ignored.
+#[test]
+fn board_settings_are_kept_per_workspace() {
+    use ferris_idea_core::tickets::board::{self, BoardSettings, Lanes, View};
+    let dir = temp("boards");
+    let (one, two) = (dir.join("one"), dir.join("two"));
+    std::fs::create_dir_all(&one).unwrap();
+    std::fs::create_dir_all(&two).unwrap();
+    let file = board::boards_file(&dir.join("agent-permissions.toml"));
+    let mut s = BoardSettings {
+        view: View::Board,
+        lanes: Lanes::Assignee,
+        ..BoardSettings::default()
+    };
+    s.set_wip(State::InProgress, 3).unwrap();
+    board::save_board_settings(&file, &one, &s).unwrap();
+    board::save_board_settings(&file, &two, &BoardSettings::default()).unwrap();
+    assert_eq!(board::load_board_settings(&file, &one), (s.clone(), None));
+    assert_eq!(
+        board::load_board_settings(&file, &two).0,
+        BoardSettings::default()
+    );
+    let inside = one.join("ticket-boards.toml");
+    assert!(board::save_board_settings(&inside, &one, &s).is_err());
+    let (read, problem) = board::load_board_settings(&inside, &one);
+    assert_eq!(read, BoardSettings::default());
+    assert!(problem.unwrap().contains("ignored"));
+    let _ = std::fs::remove_dir_all(&dir);
 }

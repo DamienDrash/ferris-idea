@@ -10,3 +10,5 @@
 # fix is merged. A test that fails every time is not flaky: fix it, or leave it out of the Linux
 # run with its reason (the build server's skip list). scripts/ci-quarantine.py checks this file
 # (it is part of scripts/check-docs.sh).
+test(=method_references_and_record_constructors)	fails on the build server in 8 runs since 2026-11-28 (123-156 s, jdtls answers late), passes on the Mac; split whole batches	2026-11-30	#1280
+test(=room_latency::another_persons_keystroke_arrives_within_the_budget)	p95 over the 100 ms budget on the loaded build server in 5 runs (median 5 ms), passes otherwise	2026-11-30	#1282

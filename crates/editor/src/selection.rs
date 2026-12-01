@@ -452,6 +452,22 @@ impl Carets {
             .unwrap_or(self.primary);
     }
 
+    /// A block selection from `from` to `to` beside the carets `kept`, as dragging with the mouse
+    /// shortcut of `EditorAddRectangularSelectionOnMouseDrag` makes it (`SPEC-0130` v4 behaviour
+    /// 7): the kept carets stay, those the block overlaps merge with it, and the block's last caret
+    /// is the primary one.
+    pub fn block_beside(&mut self, buf: &TextBuffer, kept: &[Caret], from: Position, to: Position) {
+        self.block(buf, from, to);
+        let last = self.primary();
+        self.carets.extend(kept.iter().copied());
+        self.normalize();
+        self.primary = self
+            .carets
+            .iter()
+            .position(|c| *c == last)
+            .unwrap_or(self.carets.len() - 1);
+    }
+
     /// Ends the whole-word matching of "add next occurrence": any command other than an
     /// occurrence command does (`SPEC-0025` v4 behaviour 4b).
     pub fn end_occurrence_row(&mut self) {
@@ -761,6 +777,19 @@ mod tests {
         b.block(&buf, Position::new(0, 1), Position::new(2, 4));
         assert_eq!(heads(&b), [(1, 4), (8, 9), (11, 14)]);
         assert_eq!(b.primary(), Caret::select(11, 14));
+
+        // SPEC-0130 v4 AK-7: a second block beside the carets there were; the block's last caret
+        // is primary and a kept caret inside the block merges with it.
+        let kept = b.carets().to_vec();
+        let mut both = b.clone();
+        both.block_beside(&buf, &kept, Position::new(0, 0), Position::new(1, 0));
+        assert_eq!(heads(&both), [(0, 0), (1, 4), (7, 7), (8, 9), (11, 14)]);
+        assert_eq!(both.primary().range(), 7..7);
+        let inside = vec![Caret::at(2)];
+        let mut merged = Carets::new(0);
+        merged.block_beside(&buf, &inside, Position::new(0, 1), Position::new(0, 4));
+        assert_eq!(heads(&merged), [(1, 4)]);
+        assert_eq!(merged.primary().range(), 1..4);
     }
 
     #[test]

@@ -1,6 +1,6 @@
 #!/bin/sh
-# Work-in-progress limit (AGENTS.md rule 14, decision of 2026-11-18): while FERRIS_IDEA_WIP_LIMIT
-# (default 6) code pull requests are open, the first push of a new code branch is refused. Free
+# Work-in-progress limit (AGENTS.md rule 14, decision of 2026-11-18, raised 2026-11-26): while FERRIS_IDEA_WIP_LIMIT
+# (default 12) code pull requests are open, the first push of a new code branch is refused. Free
 # agents take repair work instead: conflicts, red checks, review fix-ups of the open pull requests.
 #
 # Not limited: a branch that has an open pull request already (fixes go on), a branch whose change
@@ -10,7 +10,7 @@
 # FERRIS_IDEA_WIP_OVERRIDE=1 lets a push through (a fix of red main, work the Project Owner asked for).
 # Installed by scripts/install-hooks.sh.
 [ "${FERRIS_IDEA_WIP_OVERRIDE:-0}" = 1 ] && exit 0
-limit=${FERRIS_IDEA_WIP_LIMIT:-6}
+limit=${FERRIS_IDEA_WIP_LIMIT:-12}
 docs='^(docs/|changelog\.d/|[^/]+\.md$)'
 zero=0000000000000000000000000000000000000000
 open_json=""

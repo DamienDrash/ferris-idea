@@ -1,11 +1,16 @@
 //! Java programs under JDK Flight Recorder (`SPEC-0136`): the JVM records one execution sample per
 //! millisecond, and the JDK's own `jfr print` turns the recording into text, which becomes one call
-//! tree per thread.
+//! tree per thread. The recording's waiting, GC and thread events become total time, a timeline
+//! and an event list (`SPEC-0136` v4 behaviour 8, `SPEC-0120` v6 behaviours 13–15).
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use crate::model::{LineCosts, Profile, ProfileNode, Unit};
+use crate::timeline::{
+    EVENT_FRAMES, EventFrame, EventKind, Lane, MAX_EVENTS, ProfileEvent, Timeline, duration_ms,
+    midnight_offset, slices, time_of_day_ms,
+};
 
 /// JVM option that records execution samples every millisecond into `{out}` (JDK 17 or newer);
 /// the recorder's start-up messages are kept out of the program's output.
@@ -14,11 +19,14 @@ pub const RECORDING: [&str; 2] = [
     "-XX:StartFlightRecording=filename={out},settings=profile,jdk.ExecutionSample#period=1ms",
 ];
 
-/// Arguments of `jfr` that print the samples with their whole stacks.
+/// Arguments of `jfr` that print the samples and the events of `SPEC-0136` v4 behaviour 8 with
+/// their whole stacks.
 pub const PRINT: [&str; 5] = [
     "print",
     "--events",
-    "jdk.ExecutionSample",
+    "jdk.ExecutionSample,jdk.ThreadSleep,jdk.ThreadPark,jdk.JavaMonitorWait,jdk.JavaMonitorEnter,\
+jdk.FileRead,jdk.FileWrite,jdk.SocketRead,jdk.SocketWrite,jdk.GarbageCollection,jdk.ThreadStart,\
+jdk.ThreadEnd",
     "--stack-depth",
     "64",
 ];
@@ -61,23 +69,68 @@ fn frame(line: &str) -> Option<Frame> {
 /// A method in a calling context: name, package and source file (lines differ between samples).
 type Key = (String, Option<String>, Option<String>);
 
-/// A tree of methods with sample counts while reading.
-#[derive(Default)]
+/// A tree of methods with costs while reading.
+#[derive(Default, Clone)]
 struct Tree {
-    count: u64,
-    /// Samples per line; the busiest line is where the method's row jumps to.
-    lines: BTreeMap<u32, u64>,
+    count: f64,
+    /// Cost per line; the busiest line is where the method's row jumps to.
+    lines: BTreeMap<u32, f64>,
     children: BTreeMap<Key, Tree>,
 }
 
 impl Tree {
+    /// Adds `weight` along `stack` (innermost first).
+    fn add(&mut self, stack: &[Frame], weight: f64) {
+        self.count += weight;
+        let mut node = self;
+        for f in stack.iter().rev() {
+            let file = f.location.as_ref().map(|(file, _)| file.clone());
+            node = node
+                .children
+                .entry((f.name.clone(), f.package.clone(), file))
+                .or_default();
+            node.count += weight;
+            if let Some((_, line)) = &f.location {
+                *node.lines.entry(*line).or_default() += weight;
+            }
+        }
+    }
+
+    /// The tree with every cost times `factor`.
+    fn scaled(&self, factor: f64) -> Tree {
+        Tree {
+            count: self.count * factor,
+            lines: self.lines.iter().map(|(l, n)| (*l, n * factor)).collect(),
+            children: self
+                .children
+                .iter()
+                .map(|(k, t)| (k.clone(), t.scaled(factor)))
+                .collect(),
+        }
+    }
+
+    /// Adds `other`'s costs to this tree.
+    fn merge(&mut self, other: Tree) {
+        self.count += other.count;
+        for (l, n) in other.lines {
+            *self.lines.entry(l).or_default() += n;
+        }
+        for (k, t) in other.children {
+            self.children.entry(k).or_default().merge(t);
+        }
+    }
+
     fn node(self, (name, package, file): Key) -> ProfileNode {
-        let mut node = ProfileNode::leaf(&name, self.count as f64);
+        let mut node = ProfileNode::leaf(&name, self.count);
         node.module = package;
         let line = self
             .lines
             .iter()
-            .max_by_key(|(line, n)| (**n, std::cmp::Reverse(**line)))
+            .max_by(|(la, a), (lb, b)| {
+                a.partial_cmp(b)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+                    .then(lb.cmp(la))
+            })
             .map(|(line, _)| *line);
         node.location = file.zip(line);
         node.children = self.children.into_iter().map(|(k, t)| t.node(k)).collect();
@@ -85,63 +138,256 @@ impl Tree {
     }
 }
 
+/// One record of `jfr print`: `jdk.ThreadSleep { … }`.
+#[derive(Default)]
+struct Record {
+    event: String,
+    /// Time of day in ms.
+    start: Option<f64>,
+    duration: Option<f64>,
+    /// `sampledThread` or `eventThread`.
+    event_thread: Option<String>,
+    /// `thread` of thread start and end.
+    thread: Option<String>,
+    fields: BTreeMap<String, String>,
+    stack: Vec<Frame>,
+    /// A frame of the recorder itself (`jdk.jfr.`).
+    own: bool,
+}
+
+/// `"main" (javaThreadId = 1)` → `main`.
+fn thread_name(value: &str) -> Option<String> {
+    let rest = value.trim().strip_prefix('"')?;
+    Some(rest.split('"').next().unwrap_or("").to_owned())
+}
+
+/// Reads the records of `jfr print` one by one.
+fn records(text: &str) -> Vec<Record> {
+    let mut out = Vec::new();
+    let mut current: Option<Record> = None;
+    let mut in_stack = false;
+    for line in text.lines() {
+        let Some(r) = current.as_mut() else {
+            if !line.starts_with(' ')
+                && let Some(event) = line.trim_end().strip_suffix(" {")
+            {
+                current = Some(Record {
+                    event: event.trim().to_owned(),
+                    ..Record::default()
+                });
+                in_stack = false;
+            }
+            continue;
+        };
+        let t = line.trim();
+        if in_stack {
+            if t == "]" {
+                in_stack = false;
+            } else {
+                if t.starts_with("jdk.jfr.") {
+                    r.own = true;
+                }
+                if let Some(f) = frame(t) {
+                    r.stack.push(f);
+                }
+            }
+            continue;
+        }
+        if line.trim_end() == "}" {
+            out.extend(current.take());
+            continue;
+        }
+        if t == "stackTrace = [" {
+            in_stack = true;
+            continue;
+        }
+        let Some((key, value)) = t.split_once(" = ") else {
+            continue;
+        };
+        match key {
+            "startTime" => r.start = time_of_day_ms(value),
+            "duration" => r.duration = duration_ms(value),
+            "sampledThread" | "eventThread" => r.event_thread = thread_name(value),
+            "thread" => r.thread = thread_name(value),
+            _ => {
+                r.fields.insert(key.to_owned(), value.trim().to_owned());
+            }
+        }
+    }
+    out
+}
+
+/// The detail a row of the event list shows (behaviour 15).
+fn detail(kind: EventKind, fields: &BTreeMap<String, String>) -> String {
+    let get = |k: &str| {
+        fields
+            .get(k)
+            .map(|v| v.trim_matches('"').to_owned())
+            .filter(|v| !v.is_empty() && v != "N/A")
+    };
+    // `java.lang.Thread (classLoader = bootstrap)` → `java.lang.Thread`.
+    let class = |k: &str| get(k).map(|v| v.split(" (").next().unwrap_or("").to_owned());
+    let joined = |parts: Vec<Option<String>>, sep: &str| {
+        parts.into_iter().flatten().collect::<Vec<_>>().join(sep)
+    };
+    match kind {
+        EventKind::Gc => joined(vec![get("name"), get("cause")], " · "),
+        // The JDK writes the time in its own locale (`1,50 s`); the detail uses one form.
+        EventKind::Sleep => get("time")
+            .and_then(|t| duration_ms(&t))
+            .map(|ms| {
+                if ms >= 1000.0 {
+                    format!("for {:.2} s", ms / 1000.0)
+                } else {
+                    format!("for {ms:.0} ms")
+                }
+            })
+            .unwrap_or_default(),
+        EventKind::Park => class("parkedClass").unwrap_or_default(),
+        EventKind::MonitorWait | EventKind::MonitorEnter => {
+            class("monitorClass").unwrap_or_default()
+        }
+        EventKind::FileRead | EventKind::FileWrite => get("path").unwrap_or_default(),
+        EventKind::SocketRead | EventKind::SocketWrite => joined(
+            vec![get("host").or_else(|| get("address")), get("port")],
+            ":",
+        ),
+        EventKind::ThreadStart => get("parentThread")
+            .and_then(|p| thread_name(&format!("\"{p}")))
+            .map(|p| format!("from {p}"))
+            .unwrap_or_default(),
+        EventKind::ThreadEnd => String::new(),
+    }
+}
+
 /// Builds the profile from the text of `jfr print` ([`PRINT`]). Every sample counts one
 /// millisecond of its thread; samples of the recorder itself (`jdk.jfr.` frames, while it starts)
-/// are left out.
+/// are left out. With time stamps, the events give total time and the timeline
+/// (`SPEC-0120` v6 behaviours 13–15).
 pub fn parse_jfr(text: &str) -> Profile {
     let mut threads: BTreeMap<String, Tree> = BTreeMap::new();
-    let mut thread = String::new();
-    let mut stack: Vec<Frame> = Vec::new();
-    let mut in_stack = false;
-    let mut own = false;
     let mut total = 0u64;
     // Every line of a sample's stack, once per sample (SPEC-0136 v3 behaviour 7).
     let mut lines = LineCosts::default();
-    for line in text.lines() {
-        let t = line.trim();
-        if t == "jdk.ExecutionSample {" {
-            thread.clear();
-            stack.clear();
-            own = false;
-        } else if let Some(rest) = t.strip_prefix("sampledThread = \"") {
-            thread = rest.split('"').next().unwrap_or("").to_owned();
-        } else if t == "stackTrace = [" {
-            in_stack = true;
-        } else if in_stack && t == "]" {
-            in_stack = false;
-        } else if in_stack {
-            if t.starts_with("jdk.jfr.") {
-                own = true;
+    // The same per thread, and the lines of each thread's waits, for total time.
+    let mut thread_lines: BTreeMap<String, LineCosts> = BTreeMap::new();
+    let mut wait_lines: BTreeMap<String, LineCosts> = BTreeMap::new();
+    // Times of each thread's samples, the waiting time per thread, life events.
+    let mut sample_times: BTreeMap<String, Vec<f64>> = BTreeMap::new();
+    let mut waits: BTreeMap<String, Tree> = BTreeMap::new();
+    let mut waited: BTreeMap<String, f64> = BTreeMap::new();
+    let mut started: BTreeMap<String, f64> = BTreeMap::new();
+    let mut ended: BTreeMap<String, f64> = BTreeMap::new();
+    let mut events: Vec<ProfileEvent> = Vec::new();
+    let all = records(text);
+    let offset = midnight_offset(all.iter().filter_map(|r| r.start));
+    let at = |t: f64| if t < 43_200_000.0 { t + offset } else { t };
+    for r in all {
+        let start = r.start.map(at);
+        if r.event == "jdk.ExecutionSample" {
+            if r.stack.is_empty() || r.own {
+                continue;
             }
-            if let Some(f) = frame(t) {
-                stack.push(f);
-            }
-        } else if t == "}" && !stack.is_empty() && !own {
+            let thread = r.event_thread.unwrap_or_default();
             total += 1;
-            lines.add(
-                stack
+            let frames = || {
+                r.stack
                     .iter()
                     .rev()
-                    .map(|f| (f.name.as_str(), f.location.as_ref())),
-                1.0,
-            );
-            let mut node = threads.entry(thread.clone()).or_default();
-            node.count += 1;
-            // Frames come innermost first.
-            for f in stack.iter().rev() {
-                let file = f.location.as_ref().map(|(file, _)| file.clone());
-                node = node
-                    .children
-                    .entry((f.name.clone(), f.package.clone(), file))
-                    .or_default();
-                node.count += 1;
-                if let Some((_, line)) = &f.location {
-                    *node.lines.entry(*line).or_default() += 1;
-                }
+                    .map(|f| (f.name.as_str(), f.location.as_ref()))
+            };
+            lines.add(frames(), 1.0);
+            thread_lines
+                .entry(thread.clone())
+                .or_default()
+                .add(frames(), 1.0);
+            threads
+                .entry(thread.clone())
+                .or_default()
+                .add(&r.stack, 1.0);
+            if let Some(t) = start {
+                sample_times.entry(thread).or_default().push(t);
             }
-            stack.clear();
+            continue;
         }
+        let Some(kind) = EventKind::of_jfr(&r.event) else {
+            continue;
+        };
+        let Some(start) = start else {
+            continue;
+        };
+        let thread = match kind {
+            EventKind::ThreadStart | EventKind::ThreadEnd => r.thread.or(r.event_thread),
+            EventKind::Gc => None,
+            _ => r.event_thread,
+        };
+        let duration = r.duration.unwrap_or(0.0).max(0.0);
+        if let Some(name) = &thread {
+            match kind {
+                EventKind::ThreadStart => {
+                    started.insert(name.clone(), start);
+                }
+                EventKind::ThreadEnd => {
+                    ended.insert(name.clone(), start);
+                }
+                k if k.waits() => {
+                    waits
+                        .entry(name.clone())
+                        .or_default()
+                        .add(&r.stack, duration);
+                    wait_lines.entry(name.clone()).or_default().add(
+                        r.stack
+                            .iter()
+                            .rev()
+                            .map(|f| (f.name.as_str(), f.location.as_ref())),
+                        duration / 1000.0,
+                    );
+                    *waited.entry(name.clone()).or_default() += duration;
+                }
+                _ => {}
+            }
+        }
+        events.push(ProfileEvent {
+            kind,
+            thread,
+            start_ms: start,
+            duration_ms: duration,
+            detail: detail(kind, &r.fields),
+            frames: r
+                .stack
+                .iter()
+                .take(EVENT_FRAMES)
+                .map(|f| EventFrame {
+                    name: f.name.clone(),
+                    location: f.location.clone(),
+                    in_project: false,
+                })
+                .collect(),
+        });
     }
+    let first = sample_times
+        .values()
+        .flatten()
+        .copied()
+        .chain(events.iter().map(|e| e.start_ms))
+        .fold(f64::INFINITY, f64::min);
+    let timeline_and_total = first.is_finite().then(|| {
+        let last = sample_times
+            .values()
+            .flatten()
+            .copied()
+            .chain(events.iter().map(|e| e.start_ms + e.duration_ms))
+            .fold(first, f64::max);
+        total_and_timeline(
+            &threads,
+            (&thread_lines, &mut wait_lines),
+            (waits, &waited),
+            &sample_times,
+            (&started, &ended),
+            events,
+            (first, last),
+        )
+    });
     let mut roots: Vec<ProfileNode> = threads
         .into_iter()
         .map(|(name, t)| {
@@ -150,11 +396,11 @@ pub fn parse_jfr(text: &str) -> Profile {
             n
         })
         .collect();
-    roots.sort_by(|a, b| {
-        b.total
-            .partial_cmp(&a.total)
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
+    sort_roots(&mut roots);
+    let (total_time, timeline) = match timeline_and_total {
+        Some((p, t)) => (Some(Box::new(p)), Some(t)),
+        None => (None, None),
+    };
     Profile {
         engine: "JFR".into(),
         unit: Unit::Samples,
@@ -162,7 +408,117 @@ pub fn parse_jfr(text: &str) -> Profile {
         roots,
         notes: Vec::new(),
         lines: lines.finish(),
+        total_time,
+        timeline,
     }
+}
+
+fn sort_roots(roots: &mut [ProfileNode]) {
+    roots.sort_by(|a, b| {
+        b.total
+            .partial_cmp(&a.total)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+}
+
+/// Total time in seconds and the timeline (`SPEC-0120` v6 behaviours 13–15): each thread's life
+/// is its waits at their stacks plus the rest shared equally among its execution samples.
+fn total_and_timeline(
+    cpu: &BTreeMap<String, Tree>,
+    (cpu_lines, wait_lines): (
+        &BTreeMap<String, LineCosts>,
+        &mut BTreeMap<String, LineCosts>,
+    ),
+    (mut waits, waited): (BTreeMap<String, Tree>, &BTreeMap<String, f64>),
+    sample_times: &BTreeMap<String, Vec<f64>>,
+    (started, ended): (&BTreeMap<String, f64>, &BTreeMap<String, f64>),
+    mut events: Vec<ProfileEvent>,
+    (first, last): (f64, f64),
+) -> (Profile, Timeline) {
+    let span = (last - first).max(0.0);
+    let mut names: Vec<String> = cpu.keys().chain(waits.keys()).cloned().collect();
+    names.sort();
+    names.dedup();
+    let mut roots = Vec::new();
+    let mut lanes = Vec::new();
+    let mut lines = LineCosts::default();
+    for name in &names {
+        let start = started.get(name).copied().unwrap_or(first).max(first);
+        let end = ended
+            .get(name)
+            .copied()
+            .unwrap_or(last)
+            .min(last)
+            .max(start);
+        let wait = waited.get(name).copied().unwrap_or(0.0);
+        let samples = cpu.get(name).map(|t| t.count).unwrap_or(0.0);
+        let mut tree = Tree::default();
+        if samples > 0.0 {
+            let rest = (end - start - wait).max(0.0);
+            let factor = rest / samples / 1000.0;
+            tree.merge(cpu[name].scaled(factor));
+            if let Some(l) = cpu_lines.get(name) {
+                lines.merge(l.scaled(factor));
+            }
+        }
+        if let Some(w) = waits.remove(name) {
+            tree.merge(w.scaled(1.0 / 1000.0));
+        }
+        if let Some(l) = wait_lines.remove(name) {
+            lines.merge(l);
+        }
+        let mut node = tree.node((format!("Thread {name}"), None, None));
+        node.finish();
+        roots.push(node);
+        let times: Vec<f64> = sample_times
+            .get(name)
+            .map(|v| v.iter().map(|t| t - first).collect())
+            .unwrap_or_default();
+        lanes.push(Lane {
+            thread: name.clone(),
+            start_ms: start - first,
+            end_ms: end - first,
+            samples: samples as u64,
+            slices: slices(&times, span),
+            waited_ms: wait,
+        });
+    }
+    sort_roots(&mut roots);
+    lanes.sort_by(|a, b| {
+        a.start_ms
+            .partial_cmp(&b.start_ms)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| a.thread.cmp(&b.thread))
+    });
+    for e in &mut events {
+        e.start_ms -= first;
+    }
+    events.sort_by(|a, b| {
+        a.start_ms
+            .partial_cmp(&b.start_ms)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    let dropped = events.len().saturating_sub(MAX_EVENTS);
+    events.truncate(MAX_EVENTS);
+    let total = roots.iter().map(|r| r.total).sum();
+    (
+        Profile {
+            engine: "JFR".into(),
+            unit: Unit::Seconds,
+            total,
+            roots,
+            notes: Vec::new(),
+            lines: lines.finish(),
+            total_time: None,
+            timeline: None,
+        },
+        Timeline {
+            span_ms: span,
+            lanes,
+            events,
+            dropped,
+        },
+    )
 }
 
 /// Whether `program` starts a JVM directly.
@@ -207,6 +563,7 @@ pub fn jfr_tool(java: &str, env: &BTreeMap<String, String>) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::timeline::EventKind;
 
     const PRINTED: &str = "jdk.ExecutionSample {
   startTime = 15:17:40.299
@@ -278,6 +635,278 @@ jdk.ExecutionSample {
         let hot = crate::hot_spots(&p);
         assert_eq!(hot[0].name, "Busy.inner");
         assert_eq!(hot[0].self_cost, 2.0);
+    }
+
+    /// Two threads over 1 s: `main` runs 2 samples and waits 400 ms in `Thread.join`; `worker`
+    /// starts at 100 ms, sleeps 300 ms and runs 1 sample; one GC (SPEC-0120 v6, SPEC-0136 v4).
+    const EVENTS: &str = "jdk.ThreadStart {
+  startTime = 10:00:00.000
+  thread = \"main\" (javaThreadId = 1)
+  parentThread = N/A
+  eventThread = \"main\" (javaThreadId = 1)
+}
+
+jdk.ExecutionSample {
+  startTime = 10:00:00.050
+  sampledThread = \"main\" (javaThreadId = 1)
+  stackTrace = [
+    demo.Busy.inner(long) line: 6
+    demo.Busy.main(String[]) line: 15
+  ]
+}
+
+jdk.ThreadStart {
+  startTime = 10:00:00.100
+  thread = \"worker\" (javaThreadId = 17)
+  parentThread = \"main\" (javaThreadId = 1)
+  eventThread = \"main\" (javaThreadId = 1)
+  stackTrace = [
+    java.lang.Thread.start() line: 800
+    demo.Busy.main(String[]) line: 13
+  ]
+}
+
+jdk.ThreadSleep {
+  startTime = 10:00:00.100
+  duration = 300 ms
+  time = 300 ms
+  eventThread = \"worker\" (javaThreadId = 17)
+  stackTrace = [
+    java.lang.Thread.sleep(long)
+    demo.Busy.lambda$main$0() line: 10
+    java.lang.Thread.run() line: 840
+  ]
+}
+
+jdk.GarbageCollection {
+  startTime = 10:00:00.200
+  duration = 3,70 ms
+  gcId = 0
+  name = \"G1New\"
+  cause = \"G1 Evacuation Pause\"
+  sumOfPauses = 3,70 ms
+}
+
+jdk.JavaMonitorWait {
+  startTime = 10:00:00.500
+  duration = 0,4 s
+  monitorClass = java.lang.Thread (classLoader = bootstrap)
+  eventThread = \"main\" (javaThreadId = 1)
+  stackTrace = [
+    java.lang.Object.wait(long)
+    java.lang.Thread.join(long) line: 1313
+    demo.Busy.main(String[]) line: 19
+    ...
+  ]
+}
+
+jdk.ExecutionSample {
+  startTime = 10:00:00.450
+  sampledThread = \"main\" (javaThreadId = 1)
+  stackTrace = [
+    demo.Busy.inner(long) line: 6
+    demo.Busy.main(String[]) line: 15
+  ]
+}
+
+jdk.ExecutionSample {
+  startTime = 10:00:00.500
+  sampledThread = \"worker\" (javaThreadId = 17)
+  stackTrace = [
+    demo.Busy.inner(long) line: 6
+    demo.Busy.lambda$main$0() line: 11
+  ]
+}
+
+jdk.ThreadEnd {
+  startTime = 10:00:00.900
+  thread = \"worker\" (javaThreadId = 17)
+  eventThread = \"worker\" (javaThreadId = 17)
+}
+
+jdk.ThreadEnd {
+  startTime = 10:00:01.000
+  thread = \"main\" (javaThreadId = 1)
+  eventThread = \"main\" (javaThreadId = 1)
+}
+";
+
+    #[test]
+    fn events_give_total_time_a_timeline_and_an_event_list() {
+        let mut p = parse_jfr(EVENTS);
+        // CPU time as before: three samples.
+        assert_eq!(p.total, 3.0);
+        assert_eq!(p.unit, Unit::Samples);
+        let total = p.total_time.as_deref().expect("total time");
+        assert_eq!(total.unit, Unit::Seconds);
+        let thread = |name: &str| total.roots.iter().find(|r| r.name == name).unwrap();
+        // Each thread's total is its life: main 0–1000 ms, worker 100–900 ms.
+        let close = |a: f64, b: f64| (a - b).abs() < 1e-9;
+        assert!(close(thread("Thread main").total, 1.0));
+        assert!(close(thread("Thread worker").total, 0.8));
+        assert!(close(total.total, 1.8));
+        // main waited 400 ms in join; the other 600 ms go to its two samples in `inner`.
+        let main = &thread("Thread main").children[0];
+        assert_eq!(main.name, "Busy.main");
+        let join = main
+            .children
+            .iter()
+            .find(|c| c.name == "Thread.join")
+            .unwrap();
+        assert!(close(join.total, 0.4));
+        let inner = main
+            .children
+            .iter()
+            .find(|c| c.name == "Busy.inner")
+            .unwrap();
+        assert!(close(inner.total, 0.6));
+        // worker slept 300 ms; its one sample carries the rest, 500 ms.
+        let hot = crate::hot_spots(total);
+        let sleep = hot.iter().find(|h| h.name == "Thread.sleep").unwrap();
+        assert!(close(sleep.self_cost, 0.3));
+        assert_eq!(hot[0].name, "Busy.inner");
+        assert!(close(hot[0].self_cost, 1.1));
+        // Lines in total time: the sleeping and the joining line carry their waits, the loop
+        // its share of the rest (main 600 ms, worker 500 ms).
+        let lines = total.line_costs();
+        let line = |l: u32| {
+            lines
+                .iter()
+                .find(|c| c.file == "demo/Busy.java" && c.line == l)
+                .map(|c| c.total)
+                .unwrap_or(0.0)
+        };
+        assert!(close(line(10), 0.3), "{lines:?}");
+        assert!(close(line(19), 0.4), "{lines:?}");
+        assert!(close(line(6), 1.1), "{lines:?}");
+        assert!(close(line(11), 0.5), "{lines:?}");
+
+        let t = p.timeline.as_ref().expect("timeline");
+        assert!(close(t.span_ms, 1000.0));
+        let lanes: Vec<_> = t
+            .lanes
+            .iter()
+            .map(|l| {
+                (
+                    l.thread.as_str(),
+                    l.start_ms,
+                    l.end_ms,
+                    l.samples,
+                    l.waited_ms,
+                )
+            })
+            .collect();
+        assert_eq!(
+            lanes,
+            [
+                ("main", 0.0, 1000.0, 2, 400.0),
+                ("worker", 100.0, 900.0, 1, 300.0)
+            ]
+        );
+        assert_eq!(t.lanes[0].slices.iter().sum::<u32>(), 2);
+        assert_eq!(t.lanes[0].slices[10], 1, "the sample at 50 ms");
+        assert!((t.sample_share(&t.lanes[0]) - 2.0 / 3.0).abs() < 1e-9);
+        let rows: Vec<_> = t
+            .events
+            .iter()
+            .map(|e| {
+                (
+                    e.kind,
+                    e.thread.as_deref(),
+                    e.start_ms,
+                    e.duration_ms,
+                    e.detail.as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                (EventKind::ThreadStart, Some("main"), 0.0, 0.0, ""),
+                (
+                    EventKind::ThreadStart,
+                    Some("worker"),
+                    100.0,
+                    0.0,
+                    "from main"
+                ),
+                (EventKind::Sleep, Some("worker"), 100.0, 300.0, "for 300 ms"),
+                (
+                    EventKind::Gc,
+                    None,
+                    200.0,
+                    3.7,
+                    "G1New · G1 Evacuation Pause"
+                ),
+                (
+                    EventKind::MonitorWait,
+                    Some("main"),
+                    500.0,
+                    400.0,
+                    "java.lang.Thread"
+                ),
+                (EventKind::ThreadEnd, Some("worker"), 900.0, 0.0, ""),
+                (EventKind::ThreadEnd, Some("main"), 1000.0, 0.0, ""),
+            ]
+        );
+        // The frame of a row: the project's frame once marked, else the innermost with a line.
+        let sleep = &t.events[2];
+        assert_eq!(sleep.frame().unwrap().name, "Busy.lambda$main$0");
+        let root =
+            crate::project::tests::workspace("jfr-events", &["src/main/java/demo/Busy.java"]);
+        let mut index = crate::SourceIndex::new(&root);
+        p.mark_project(&mut |f| index.in_project(f));
+        let t = p.timeline.as_ref().unwrap();
+        assert!(t.events[4].in_project());
+        assert_eq!(
+            t.events[4].frame().unwrap().location,
+            Some(("demo/Busy.java".into(), 19))
+        );
+        assert!(!t.events[3].in_project(), "GC has no stack");
+        let total = p.total_time.as_deref().unwrap();
+        assert!(total.roots[0].children[0].in_project);
+        let _ = std::fs::remove_dir_all(&root);
+        // Stored and read back as it was; an older profile without the fields reads as before.
+        let json = serde_json::to_string(&p).unwrap();
+        assert_eq!(serde_json::from_str::<Profile>(&json).unwrap(), p);
+        let old = parse_jfr(PRINTED);
+        let mut plain = serde_json::to_value(&old).unwrap();
+        plain.as_object_mut().unwrap().remove("total_time");
+        plain.as_object_mut().unwrap().remove("timeline");
+        let read: Profile = serde_json::from_value(plain).unwrap();
+        assert!(read.total_time.is_none() && read.timeline.is_none());
+    }
+
+    #[test]
+    fn a_recording_past_midnight_and_the_event_cap() {
+        let mut text = String::from(
+            "jdk.ExecutionSample {\n  startTime = 23:59:59.900\n  sampledThread = \"main\" (javaThreadId = 1)\n  stackTrace = [\n    demo.A.run() line: 3\n  ]\n}\n\n",
+        );
+        for i in 0..(crate::timeline::MAX_EVENTS + 3) {
+            text.push_str(&format!(
+                "jdk.ThreadPark {{\n  startTime = 00:00:00.{:03}\n  duration = 10 us\n  parkedClass = java.util.concurrent.locks.ReentrantLock$NonfairSync (classLoader = bootstrap)\n  eventThread = \"main\" (javaThreadId = 1)\n}}\n\n",
+                i % 1000
+            ));
+        }
+        let p = parse_jfr(&text);
+        let t = p.timeline.unwrap();
+        assert_eq!(t.events.len(), crate::timeline::MAX_EVENTS);
+        assert_eq!(t.dropped, 3);
+        // The park events after midnight come after the sample before it.
+        assert!((t.events[0].start_ms - 100.0).abs() < 1e-6);
+        assert_eq!(
+            t.events[0].detail,
+            "java.util.concurrent.locks.ReentrantLock$NonfairSync"
+        );
+        assert!((t.span_ms - 1099.01).abs() < 1e-6);
+    }
+
+    #[test]
+    fn the_sleep_detail_has_one_form_whatever_the_locale() {
+        let fields = |t: &str| BTreeMap::from([("time".to_owned(), t.to_owned())]);
+        assert_eq!(detail(EventKind::Sleep, &fields("1,50 s")), "for 1.50 s");
+        assert_eq!(detail(EventKind::Sleep, &fields("300 ms")), "for 300 ms");
+        assert_eq!(detail(EventKind::Sleep, &fields("N/A")), "");
     }
 
     #[test]

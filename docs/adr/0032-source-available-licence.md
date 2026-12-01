@@ -7,7 +7,7 @@
   (licence of crates with ported code)
 - **Related:** [`LICENSE.md`](../../LICENSE.md), [`LICENSING.md`](../../LICENSING.md),
   [`TRADEMARKS.md`](../../TRADEMARKS.md), [`NOTICE`](../../NOTICE),
-  [`LICENSES/`](../../LICENSES/README.md), `THIRD-PARTY-NOTICES.md`, `deny.toml`,
+  [`LICENSES/`](../legal/THIRD_PARTY_LICENCES.md), `THIRD-PARTY-NOTICES.md`, `deny.toml`,
   [`docs/legal/APACHE_PORTING.md`](../legal/APACHE_PORTING.md)
 - This record is not legal advice. The points under "Open questions" need a lawyer or the Project
   Owner before the project is published. Publishing still needs its own approval (GO-4).

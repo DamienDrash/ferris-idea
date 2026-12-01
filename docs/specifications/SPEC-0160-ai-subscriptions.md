@@ -112,6 +112,11 @@ integration Claude Code uses while it runs in Ferris IDEA's terminal (selection,
 diagnostics, diffs in the editor) is specified separately; whether Codex's and Gemini CLI's
 providers allow their use behind the chat is not part of this decision.
 
+## Notes (2026-11-30)
+- Google account (Gemini CLI): Google no longer supports Gemini CLI for individual Gemini Code
+  Assist accounts and points to Antigravity (OBS-0130, hand test 220 step 3); with such an account
+  the subscription cannot answer.
+
 ## Known deviations from the reference
 The reference's AI Assistant uses its vendor's own subscription service; Ferris IDEA uses the plans of
 the model providers through their programs, or any OpenAI-compatible API. v2: the reference offers

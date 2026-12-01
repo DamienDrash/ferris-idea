@@ -658,3 +658,137 @@ fn remote_host_add_connect_files_terminal_and_remove_through_the_ui_driver(
     let _ = std::fs::remove_dir_all(&base);
     let _ = std::fs::remove_dir_all(root.parent().unwrap());
 }
+
+/// `SPEC-0253` v4 behaviour 10 and `SPEC-0319` v8 behaviour 16c (OBS-0118 N8), through the UI
+/// driver's `drag` against the test `sshd`: a project file dragged onto a folder row of the
+/// Remote Host list is uploaded into that folder; a host file dragged onto a project folder is
+/// downloaded there, but only with the right `write` the drop declares (the window asks, a denial
+/// writes nothing); a host file dragged onto a host folder is moved there.
+#[gpui::test]
+fn remote_drag_and_drop_through_the_ui_driver(cx: &mut TestAppContext) {
+    let _one = WINDOWS.lock().unwrap_or_else(|e| e.into_inner());
+    let _turn = ferris_idea_remote::testing::one_host_at_a_time();
+    ferris_idea_remote::testing::isolate_ssh();
+    ferris_idea_remote::testing::stretch_limits(4);
+    let base = std::env::temp_dir().join(format!("ferris-idea-f083dnd-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(base.join("session-home")).unwrap();
+    let base = base.canonicalize().unwrap();
+    let session_home = base.join("session-home");
+    let Some(host) = ferris_idea_remote::testing::TestHost::start_with_env(
+        &base.join("sshd"),
+        &[("HOME", &session_home.display().to_string())],
+    ) else {
+        eprintln!("skipped: no sshd or ssh-keygen");
+        return;
+    };
+    host.wait_ready(Duration::from_secs(300))
+        .expect("the test host lets a session in");
+    let folder = base.join("work");
+    std::fs::create_dir_all(folder.join("sub")).unwrap();
+    std::fs::write(folder.join("h.txt"), "from the host\n").unwrap();
+
+    let (root, settings) = project("f083d", true, &["ui", "ssh"]);
+    std::fs::write(root.join("up.txt"), "from the project\n").unwrap();
+    std::fs::create_dir_all(root.join("dl")).unwrap();
+    let mut w = window(&root, &settings, true, cx);
+    w.bench
+        .update(w.cx, |b, _| b.set_remote_ssh(host.target.extra.clone()));
+    let client = agent(&settings);
+    let (client, r) = command(
+        &mut w,
+        client,
+        json!({"command": "tool_window", "id": "remote", "op": "focus"}),
+    );
+    r.unwrap();
+    // Connect and show the work folder: the host, then its path, each with Enter.
+    let mut client = client;
+    for text in ["ferris-idea-test".to_owned(), folder.display().to_string()] {
+        let (c, r) = act(
+            &mut w,
+            client,
+            json!({"action": "type", "locator": {"id": "remote-field"}, "text": text, "clear": true}),
+        );
+        r.unwrap();
+        let (c, r) = act(
+            &mut w,
+            c,
+            json!({"action": "press", "locator": {"id": "remote-field"}, "keys": "enter"}),
+        );
+        r.unwrap();
+        client = c;
+        wait_remote(&mut w, "the host answers", |w| remote_place(w).is_some());
+    }
+    wait_remote(&mut w, "the work folder is shown", |w| {
+        remote_place(w).is_some_and(|p| Path::new(&p) == folder)
+            && remote_texts(w).iter().any(|t| t.contains("h.txt"))
+    });
+
+    // Upload: the project file onto the folder row `sub`.
+    let sub = remote_row(&mut w, "sub");
+    let (client, r) = act(
+        &mut w,
+        client,
+        json!({"action": "drag", "locator": {"id": "project-row-up.txt"}, "to": {"id": sub}}),
+    );
+    assert_eq!(effects(&r.unwrap()), ["none", "ssh"]);
+    wait(&mut w, 60, "up.txt is uploaded into sub", |_| {
+        folder.join("sub/up.txt").is_file()
+    });
+    assert_eq!(
+        std::fs::read_to_string(folder.join("sub/up.txt")).unwrap(),
+        "from the project\n"
+    );
+
+    // Download: the drop on a project folder writes into it, which needs `write`.
+    let h = remote_row(&mut w, "h.txt");
+    let (client, r, asked) = act_asked(
+        &mut w,
+        client,
+        json!({"action": "drag", "locator": {"id": h}, "to": {"id": "project-row-dl"}}),
+        "Deny",
+    );
+    assert!(
+        asked
+            .as_deref()
+            .is_some_and(|q| q.contains("the right \"write\"")),
+        "{asked:?}"
+    );
+    assert!(r.unwrap_err().starts_with("not_granted"));
+    pump(w.cx);
+    assert!(!root.join("dl/h.txt").exists(), "nothing written");
+    drop(client);
+    write_rights(&root, &settings, &["ui", "ssh", "write"]);
+    let client = agent(&settings);
+    let h = remote_row(&mut w, "h.txt");
+    let (client, r) = act(
+        &mut w,
+        client,
+        json!({"action": "drag", "locator": {"id": h}, "to": {"id": "project-row-dl"}}),
+    );
+    assert_eq!(effects(&r.unwrap()), ["write", "ssh"]);
+    wait(&mut w, 60, "h.txt is downloaded into dl", |_| {
+        root.join("dl/h.txt").is_file()
+    });
+    assert_eq!(
+        std::fs::read_to_string(root.join("dl/h.txt")).unwrap(),
+        "from the host\n"
+    );
+
+    // Move: the host file onto the host folder `sub`.
+    let h = remote_row(&mut w, "h.txt");
+    let sub = remote_row(&mut w, "sub");
+    let (_client, r) = act(
+        &mut w,
+        client,
+        json!({"action": "drag", "locator": {"id": h}, "to": {"id": sub}}),
+    );
+    assert_eq!(effects(&r.unwrap()), ["ssh"]);
+    wait(&mut w, 60, "h.txt moves into sub", |_| {
+        folder.join("sub/h.txt").is_file() && !folder.join("h.txt").exists()
+    });
+
+    drop(host);
+    let _ = std::fs::remove_dir_all(&base);
+    let _ = std::fs::remove_dir_all(root.parent().unwrap());
+}

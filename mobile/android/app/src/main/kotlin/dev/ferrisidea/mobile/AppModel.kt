@@ -13,27 +13,39 @@ import kotlinx.coroutines.withContext
 import uniffi.ferris_idea_mobile.MobileCore
 import uniffi.ferris_idea_mobile.PairedHostInfo
 import uniffi.ferris_idea_mobile.PairingInProgress
+import uniffi.ferris_idea_mobile.Reconnection
 import uniffi.ferris_idea_mobile.RemoteProject
 import uniffi.ferris_idea_mobile.VaultException
+import uniffi.ferris_idea_mobile.pairingLinkFromScan
 
-/** What the app shows (SPEC-0326 behaviour 9). */
+/** What the app shows (SPEC-0326 behaviours 9 and 24). */
 sealed interface Screen {
     data object Pair : Screen
 
+    data object Scan : Screen
+
     data class Digits(val pairing: PairingInProgress) : Screen
 
-    data class Open(val address: String) : Screen
-
     /**
-     * A project; `folders` is the path from the project's root to the folder shown, `file` an open
-     * file. `root` is read once: the project's calls lock its session while a request runs.
+     * A project; `tab` is Files, Search, Run or Git; `folders` is the path from the project's root
+     * to the folder shown, `file` an open file. `name` is read once: the project's calls lock its
+     * session while a request runs.
      */
     data class Files(
         val project: RemoteProject,
-        val root: String,
+        val name: String,
+        val tab: Tab = Tab.FILES,
         val folders: List<String> = listOf("."),
         val file: String? = null,
+        val line: UInt? = null,
     ) : Screen
+}
+
+enum class Tab(val label: String) {
+    FILES("Files"),
+    SEARCH("Search"),
+    RUN("Run"),
+    GIT("Git"),
 }
 
 /** The app's state. Calls into the core block, so they run on the IO dispatcher. */
@@ -45,6 +57,11 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     var error by mutableStateOf<String?>(null)
     var hosts by mutableStateOf<List<PairedHostInfo>>(emptyList())
         private set
+
+    var notice by mutableStateOf<String?>(null)
+
+    /** The open editor asks before it is left with unsaved changes (v4 behaviour 26). */
+    var leaveEditor: (() -> Boolean)? = null
 
     val vault = KeystoreVault(application)
     val core: MobileCore = MobileCore(vault, deviceName(application))
@@ -97,8 +114,19 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             return
         }
         refreshHosts()
-        screen = Screen.Open(pairing.address())
+        val address = pairing.address()
+        // Off the digits first: the screen reads them, and a closed pairing has none.
+        screen = Screen.Pair
         pairing.close()
+        open(address)
+    }
+
+    /** A scanned QR code: only a pairing link starts pairing (v4 behaviour 27). */
+    suspend fun scanned(text: String): Boolean {
+        val link = pairingLinkFromScan(text) ?: return false
+        screen = Screen.Pair
+        begin(link, "")
+        return true
     }
 
     suspend fun decline(pairing: PairingInProgress) {
@@ -109,9 +137,23 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         screen = Screen.Pair
     }
 
-    suspend fun open(address: String, folder: String) {
-        val project = run { core.openProject(address, folder) } ?: return
-        screen = Screen.Files(project, withContext(Dispatchers.IO) { project.root() })
+    /** Opens the folder the host serves; nothing to type (v4 behaviour 14). */
+    suspend fun open(address: String) {
+        val project = run { core.openProject(address, "") } ?: return
+        screen = Screen.Files(project, withContext(Dispatchers.IO) { project.name() })
+        refreshHosts()
+    }
+
+    /** Back in the foreground, or after a lost connection (v4 behaviour 15). */
+    suspend fun reconnect() {
+        val project = (screen as? Screen.Files)?.project ?: return
+        when (val done = run { project.reconnect() }) {
+            is Reconnection.Reopened ->
+                notice =
+                    if (done.kept.isEmpty()) "The host had ended the session; it was opened again."
+                    else "Changed on the host while you were away: ${done.kept.joinToString(", ")}"
+            else -> {}
+        }
     }
 
     suspend fun forget(address: String) {
@@ -136,10 +178,14 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 screen = Screen.Pair
                 Thread { s.pairing.decline(); s.pairing.close() }.start()
             }
-            is Screen.Open -> screen = Screen.Pair
+            is Screen.Scan -> screen = Screen.Pair
             is Screen.Files ->
                 when {
-                    s.file != null -> screen = s.copy(file = null)
+                    s.file != null -> {
+                        if (leaveEditor?.invoke() == false) return true
+                        screen = s.copy(file = null, line = null)
+                    }
+                    s.tab != Tab.FILES -> screen = s.copy(tab = Tab.FILES)
                     s.folders.size > 1 -> screen = s.copy(folders = s.folders.dropLast(1))
                     else -> {
                         screen = Screen.Pair

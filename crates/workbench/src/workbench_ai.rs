@@ -59,6 +59,16 @@ impl WorkbenchView {
                 }
                 crate::AiChatEvent::Apply(preview) => this.ai_apply(chat, preview, window, cx),
                 crate::AiChatEvent::Attach(kind) => this.ai_attach_kind(chat, *kind, window, cx),
+                // SPEC-0313 v3 behaviour 11: `@` chooses a file, "+" › Commit… lists commits.
+                crate::AiChatEvent::Mention => this.ai_attach_everywhere(
+                    crate::everywhere_model::Filter::Files,
+                    true,
+                    window,
+                    cx,
+                ),
+                crate::AiChatEvent::AttachCommit(hash) => {
+                    this.ai_attach_commit(chat, hash, window, cx)
+                }
                 crate::AiChatEvent::OpenFile(path) => {
                     // A file of the workspace the agent's turn changed (`SPEC-0357` behaviour 11).
                     if path.starts_with(&this.root) {
@@ -73,6 +83,56 @@ impl WorkbenchView {
                     }
                 }
                 crate::AiChatEvent::OpenClaudeCode => this.open_claude_code_terminal(window, cx),
+                // Claude Code as a terminal agent (`SPEC-0357` v2 behaviours 13–18).
+                crate::AiChatEvent::Agents(event) => match event {
+                    crate::agents_view::AgentsEvent::StartClaudeCode { mode, model } => {
+                        let started =
+                            this.start_claude_code_agent(*mode, model.clone(), window, cx);
+                        if let Some(agents) = chat.read(cx).agents_view() {
+                            agents.update(cx, |a, cx| a.started_claude_code(started, cx));
+                        }
+                    }
+                    // Continue a session of an earlier run (`SPEC-0357` v3 behaviour 25).
+                    crate::agents_view::AgentsEvent::ResumeClaudeCode(session) => {
+                        let saved = this
+                            .terminal_agents()
+                            .resumable()
+                            .into_iter()
+                            .find(|r| &r.session == session);
+                        let started = match saved {
+                            Some(r) => this.resume_claude_code_agent(
+                                ferris_idea_core::terminal_agents::Mode::from_arg(&r.mode)
+                                    .unwrap_or(ferris_idea_core::terminal_agents::Mode::Manual),
+                                r.model.clone(),
+                                Some(&r.session),
+                                window,
+                                cx,
+                            ),
+                            None => Err("that session is no longer offered".into()),
+                        };
+                        if let Some(agents) = chat.read(cx).agents_view() {
+                            agents.update(cx, |a, cx| a.started_claude_code(started, cx));
+                        }
+                    }
+                    crate::agents_view::AgentsEvent::StopTerminal(id) => {
+                        this.stop_claude_code_agent(id, cx)
+                    }
+                    crate::agents_view::AgentsEvent::ShowTerminal(id) => {
+                        this.show_claude_code_agent(id, window, cx)
+                    }
+                    // The open file or the selection as context of the next prompt
+                    // (`SPEC-0348` v3 behaviour 37).
+                    crate::agents_view::AgentsEvent::AttachContext(kind) => {
+                        let attached = this.agent_context(*kind, cx);
+                        if let Some(agents) = chat.read(cx).agents_view() {
+                            agents.update(cx, |a, cx| match attached {
+                                Ok((label, text)) => a.add_context(label, text, cx),
+                                Err(e) => a.set_note(e, cx),
+                            });
+                        }
+                    }
+                    crate::agents_view::AgentsEvent::OpenFile(_) => {}
+                },
                 crate::AiChatEvent::OpenLink(url) => {
                     // Only addresses the person confirmed, and only http and https (behaviour 7).
                     if crate::ai_markdown::openable(url) {
@@ -86,6 +146,37 @@ impl WorkbenchView {
         ));
         self.ai_chat = Some(view.clone());
         view
+    }
+
+    /// The active file or its selection as an attachment for an agent's prompt: a label (path
+    /// relative to the project, with lines for a selection) and the text (`SPEC-0348` v3
+    /// behaviour 37).
+    fn agent_context(
+        &self,
+        kind: crate::agents_view::ContextKind,
+        cx: &Context<Self>,
+    ) -> Result<(String, String), String> {
+        let (Some(editor), Some(path)) = (self.active_editor(), self.active_file()) else {
+            return Err("Open a file to attach it".into());
+        };
+        let rel = path
+            .strip_prefix(&self.root)
+            .unwrap_or(&path)
+            .display()
+            .to_string();
+        match kind {
+            crate::agents_view::ContextKind::File => Ok((rel, editor.read(cx).state.buffer.text())),
+            crate::agents_view::ContextKind::Selection => {
+                let sel = self
+                    .editor_selection(cx)
+                    .filter(|s| !s.text.is_empty())
+                    .ok_or("Select text to attach it")?;
+                Ok((
+                    format!("{rel} lines {}–{}", sel.start_line + 1, sel.end_line + 1),
+                    sel.text,
+                ))
+            }
+        }
     }
 
     /// Puts a code block of an answer at the active editor's caret, or in place of its selection,
@@ -242,6 +333,46 @@ impl WorkbenchView {
                 }
                 window.focus(&chat.read(cx).focus(cx));
             }
+            AttachKind::Files | AttachKind::Symbol => {
+                let filter = if kind == AttachKind::Files {
+                    crate::everywhere_model::Filter::Files
+                } else {
+                    crate::everywhere_model::Filter::Symbols
+                };
+                self.ai_attach_everywhere(filter, false, window, cx);
+            }
+            AttachKind::Commit => {
+                if self.ai_enabled(cx) {
+                    match crate::ai_context_model::commits(&self.root) {
+                        Some(list) => chat.update(cx, |c, cx| {
+                            c.show_commits(
+                                list.into_iter().map(|l| (l.hash, l.subject)).collect(),
+                                cx,
+                            )
+                        }),
+                        None => chat.update(cx, |c, cx| {
+                            c.note("The project has no Git commit to attach".into(), cx)
+                        }),
+                    }
+                } else {
+                    chat.update(cx, |c, cx| c.note(Self::ai_off_note().into(), cx));
+                }
+            }
+            AttachKind::Structure => {
+                if self.ai_enabled(cx) {
+                    let (text, n) = crate::ai_context_model::structure(&self.root);
+                    let (_, budget) = Self::ai_limits(cx);
+                    let label = format!(
+                        "Project structure · {n} file{}",
+                        if n == 1 { "" } else { "s" }
+                    );
+                    let a = ai_context::attachment(Source::Structure, label, "text", &text, budget);
+                    chat.update(cx, |c, cx| c.attach(a, cx));
+                } else {
+                    chat.update(cx, |c, cx| c.note(Self::ai_off_note().into(), cx));
+                }
+                window.focus(&chat.read(cx).focus(cx));
+            }
             AttachKind::Problems | AttachKind::Terminal | AttachKind::GitDiff => {
                 self.status = None;
                 match kind {
@@ -294,10 +425,138 @@ impl WorkbenchView {
         if self.ai_enabled(cx) {
             return false;
         }
-        self.status =
-            Some("The AI Assistant is off; switch it on in Settings › Tools › AI Assistant".into());
+        self.status = Some(Self::ai_off_note().into());
         cx.notify();
         true
+    }
+
+    fn ai_off_note() -> &'static str {
+        "The AI Assistant is off; switch it on in Settings › Tools › AI Assistant"
+    }
+
+    /// Opens Search Everywhere on `filter` to choose a file or symbol for the chat; the choice is
+    /// attached instead of opened, once (`SPEC-0313` v3 behaviour 11). `mention`: chosen from an
+    /// `@` typed in the field, which goes once a file is chosen.
+    pub fn ai_attach_everywhere(
+        &mut self,
+        filter: crate::everywhere_model::Filter,
+        mention: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.ai_refuse_when_off(cx) {
+            if let Some(chat) = self.ai_chat.clone()
+                && let Some(note) = self.status.take()
+            {
+                chat.update(cx, |c, cx| c.note(note, cx));
+            }
+            return;
+        }
+        self.open_everywhere(filter, window, cx);
+        self.everywhere_attach = Some(mention);
+        if let Some(v) = self.everywhere.clone() {
+            v.update(cx, |v, _| v.set_purpose(Some("Attach to Chat")));
+        }
+        cx.notify();
+    }
+
+    /// Attaches the file at `path` whole, or with `line` the declaration of the symbol there
+    /// (`SPEC-0313` v3 behaviour 11), and shows the chat.
+    pub(crate) fn ai_attach_place(
+        &mut self,
+        path: &std::path::Path,
+        line: Option<usize>,
+        mention: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let full = if path.is_absolute() {
+            path.to_path_buf()
+        } else {
+            self.root.join(path)
+        };
+        // The text the editor shows when the file is open, else the file on disk.
+        let text = match self.editors.get(&full) {
+            Some(e) => Some(e.read(cx).state.buffer.text()),
+            None => std::fs::read(&full)
+                .ok()
+                .and_then(|b| String::from_utf8(b).ok()),
+        };
+        let rel = full.strip_prefix(&self.root).unwrap_or(&full).to_path_buf();
+        let view = self.ensure_ai_chat(window, cx);
+        let Some(text) = text else {
+            view.update(cx, |c, cx| {
+                c.note(
+                    format!("{} is no text file; nothing attached", rel.display()),
+                    cx,
+                )
+            });
+            self.show_ai_chat = true;
+            window.focus(&view.read(cx).focus(cx));
+            cx.notify();
+            return;
+        };
+        let (code, first, last) = match line {
+            Some(l) => {
+                let lines = crate::ai_context_model::declaration_lines(&text, l);
+                let code = text
+                    .lines()
+                    .skip(lines.start)
+                    .take(lines.len().max(1))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                (code, lines.start + 1, lines.end.max(lines.start + 1))
+            }
+            None => (text.clone(), 1, text.lines().count().max(1)),
+        };
+        let (_, budget) = Self::ai_limits(cx);
+        let a = ai_context::attachment(
+            Source::Code,
+            format!("{}:{first}-{last}", rel.display()),
+            &ferris_idea_languages::LanguageId::detect(&full)
+                .map(|l| l.lsp_id().to_owned())
+                .unwrap_or_default(),
+            &code,
+            budget,
+        );
+        view.update(cx, |c, cx| {
+            if mention {
+                c.drop_mention(cx);
+            }
+            c.attach(a, cx);
+        });
+        self.show_ai_chat = true;
+        window.focus(&view.read(cx).focus(cx));
+        cx.notify();
+    }
+
+    /// Attaches the commit `hash` with its patch (`SPEC-0313` v3 behaviour 11).
+    fn ai_attach_commit(
+        &mut self,
+        chat: &Entity<crate::AiChatView>,
+        hash: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.ai_enabled(cx) {
+            chat.update(cx, |c, cx| c.note(Self::ai_off_note().into(), cx));
+            return;
+        }
+        let subject = crate::ai_context_model::commits(&self.root)
+            .and_then(|l| l.into_iter().find(|c| c.hash == hash))
+            .map(|c| c.subject)
+            .unwrap_or_default();
+        match crate::ai_context_model::commit_text(&self.root, hash) {
+            Some(text) => {
+                let (_, budget) = Self::ai_limits(cx);
+                let label = format!("Commit {hash} · {subject}");
+                let a = ai_context::attachment(Source::Commit, label, "diff", &text, budget);
+                chat.update(cx, |c, cx| c.attach(a, cx));
+            }
+            None => chat.update(cx, |c, cx| c.note(format!("Git has no commit {hash}"), cx)),
+        }
+        window.focus(&chat.read(cx).focus(cx));
+        cx.notify();
     }
 
     fn ai_limits(cx: &App) -> (usize, usize) {

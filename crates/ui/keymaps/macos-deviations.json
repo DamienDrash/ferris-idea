@@ -1,5 +1,19 @@
 [
   {
+    "action": "CallInlineCompletionAction",
+    "change": "add",
+    "shortcut": "alt shift BACK_SLASH",
+    "decided_by": "SPEC-0162",
+    "reason": "The reference declares this key with the action itself, not in the keymap files."
+  },
+  {
+    "action": "CallInlineCompletionAction",
+    "change": "add",
+    "shortcut": "control alt ENTER",
+    "decided_by": "IMP-0050",
+    "reason": "On German and other layouts the backslash is typed with Option and Shift and cannot be part of a shortcut."
+  },
+  {
     "action": "CheckinProject",
     "change": "add",
     "shortcut": "meta K",

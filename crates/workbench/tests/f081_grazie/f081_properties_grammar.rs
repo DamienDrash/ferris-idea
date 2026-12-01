@@ -122,6 +122,7 @@ fn context_actions(bench: &Bench, cx: &mut VisualTestContext) -> Vec<String> {
 /// and one ⌘Z brings it back.
 #[gpui::test]
 fn duplicate_key_remove_property_with_alt_enter(cx: &mut TestAppContext) {
+    let _serial = crate::serial();
     const TEXT: &str = "greeting=Hello\ngreeting=Hi \\\n  there\nother=1\n";
     let root = workspace("props", &[("messages.properties", TEXT)]);
     let (bench, cx) = window(&root, cx);
@@ -162,6 +163,7 @@ fn duplicate_key_remove_property_with_alt_enter(cx: &mut TestAppContext) {
 /// turns that rule off in the project's inspection profile.
 #[gpui::test]
 fn grammar_finding_ignore_and_disable_rule(cx: &mut TestAppContext) {
+    let _serial = crate::serial();
     const TEXT: &str = "Send an user the the file.\n";
     let root = workspace("grammar", &[("notes.txt", TEXT)]);
     let (bench, cx) = window(&root, cx);
@@ -231,6 +233,7 @@ fn grammar_finding_ignore_and_disable_rule(cx: &mut TestAppContext) {
 /// the common word first, then "Save to project dictionary".
 #[gpui::test]
 fn typo_suggestions_open_at_once(cx: &mut TestAppContext) {
+    let _serial = crate::serial();
     const TEXT: &str = "This tool prints a mesage to the console.\n";
     let root = workspace("typo", &[("notes.txt", TEXT)]);
     let (bench, cx) = window(&root, cx);
@@ -287,6 +290,7 @@ fn tree_rows(bench: &Bench, cx: &mut VisualTestContext) -> Vec<(String, String, 
 /// line with `#`.
 #[gpui::test]
 fn properties_files_are_coloured_and_commented(cx: &mut TestAppContext) {
+    let _serial = crate::serial();
     const TEXT: &str = "# Greetings\ngreeting = Hello\\tyou\n";
     let root = workspace("colours", &[("messages.properties", TEXT)]);
     let (bench, cx) = window(&root, cx);
@@ -331,6 +335,7 @@ fn properties_files_are_coloured_and_commented(cx: &mut TestAppContext) {
 /// Resource Bundle Editor.
 #[gpui::test]
 fn bundle_node_in_the_project_tree(cx: &mut TestAppContext) {
+    let _serial = crate::serial();
     hit_targets::enable();
     let root = workspace(
         "bundle",
@@ -398,6 +403,7 @@ fn bundle_node_in_the_project_tree(cx: &mut TestAppContext) {
 /// reference's bytes, the script keeping its mode —, and a second run changes nothing.
 #[gpui::test]
 fn update_copyright_over_the_whole_project(cx: &mut TestAppContext) {
+    let _serial = crate::serial();
     use std::os::unix::fs::PermissionsExt;
     let root = workspace(
         "copyright",

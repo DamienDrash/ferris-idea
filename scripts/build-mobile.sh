@@ -31,7 +31,7 @@ ios() {
   rm -rf "$out"
   mkdir -p "$out/headers"
   for t in aarch64-apple-ios aarch64-apple-ios-sim; do
-    cargo build -p ferris-idea-mobile "${flag[@]}" --target "$t"
+    cargo build -p ferris-idea-mobile ${flag[@]+"${flag[@]}"} --target "$t"
   done
   bindgen swift "$out"
   cp "$out"/ferris_idea_mobileFFI.h "$out/headers/"
@@ -65,7 +65,7 @@ android() {
   local out=mobile/android/generated
   rm -rf "$out"
   mkdir -p "$out/jniLibs/arm64-v8a"
-  cargo build -p ferris-idea-mobile "${flag[@]}" --target aarch64-linux-android "$@"
+  cargo build -p ferris-idea-mobile ${flag[@]+"${flag[@]}"} --target aarch64-linux-android "$@"
   cp "$target_dir/aarch64-linux-android/$profile/libferris_idea_mobile.so" "$out/jniLibs/arm64-v8a/"
   bindgen kotlin "$out/kotlin"
   echo "built: aarch64-linux-android -> $out"

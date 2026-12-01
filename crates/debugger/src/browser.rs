@@ -164,9 +164,14 @@ fn private_folder(path: &Path) -> Result<(), String> {
         Ok(meta) if !meta.is_dir() => Err(format!("{shown} is not a folder")),
         Ok(meta) => tighten(path, &meta),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            let mut builder = std::fs::DirBuilder::new();
             #[cfg(unix)]
-            std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+            let builder = {
+                let mut builder = std::fs::DirBuilder::new();
+                std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+                builder
+            };
+            #[cfg(not(unix))]
+            let builder = std::fs::DirBuilder::new();
             match builder.create(path) {
                 Ok(()) => Ok(()),
                 // Made at the same moment by another session: check what is there.

@@ -91,6 +91,23 @@ pub struct Palette {
     pub popup: Rgba,
     /// Border of popups (`Popup.borderColor`).
     pub popup_border: Rgba,
+    /// Header of a popup with tabs, such as Search Everywhere (`ComplexPopup.Header.background`;
+    /// the popup's background when the theme sets none; `SPEC-0060` v15, OBS-0122 L7).
+    pub popup_header: Rgba,
+    /// Background of dialogs such as Settings (`*.background`, the theme's dialog colour: light grey
+    /// in `Islands Light`, the island in `Islands Dark`; the island when the theme sets none;
+    /// `SPEC-0060` v15 behaviour 20, OBS-0122 L8).
+    pub dialog: Rgba,
+    /// The row of the current cell in a result grid (`Table.lightSelectionBackground`, else
+    /// `*.lightSelectionBackground`: pale blue in `Islands Light`); the current cell itself takes
+    /// [`Self::tree_selection`] (`SPEC-0060` v15 behaviour 20, OBS-0122 L10).
+    pub grid_row: Rgba,
+    /// Footer line of a popup with a hint or a path (`SearchEverywhere.Advertiser.background`,
+    /// `Popup.Advertiser.background`; the popup's background when the theme sets none; L7).
+    pub popup_footer: Rgba,
+    /// Background of the matched characters in a list of a popup (`SearchMatch.startBackground`;
+    /// the scheme's search result background when the theme sets none; OBS-0122 L6).
+    pub search_match: u32,
     /// Tooltip box, border, text and shortcut text (`ToolTip.*`, `SPEC-0294` behaviour 8).
     pub tooltip: ferris_idea_ui::tooltip::TooltipColors,
     /// The theme's accent: primary buttons, checked boxes, the project avatar
@@ -151,6 +168,19 @@ pub fn current_theme() -> ThemeId {
 /// Makes `id` the theme the views draw with; windows show it once they are drawn again.
 pub fn set_current_theme(id: ThemeId) {
     CURRENT.store(index(id), Ordering::Relaxed);
+}
+
+/// The zoom of every window in percent (`SPEC-0061` v20 behaviour 69), an application setting.
+static IDE_ZOOM: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(100);
+
+/// The zoom of the windows in percent, 100 for none.
+pub fn ide_zoom() -> u16 {
+    IDE_ZOOM.load(Ordering::Relaxed)
+}
+
+/// Sets the zoom of the windows; each window takes it once it is drawn again.
+pub fn set_ide_zoom(percent: u16) {
+    IDE_ZOOM.store(percent, Ordering::Relaxed);
 }
 
 /// Compact mode (`SPEC-0165`), an application setting like the theme.
@@ -537,6 +567,28 @@ impl Palette {
             ),
             popup,
             popup_border,
+            dialog: theme.color("*.background").unwrap_or(island),
+            grid_row: theme
+                .color("Table.lightSelectionBackground")
+                .or_else(|| theme.color("*.lightSelectionBackground"))
+                .unwrap_or_else(|| tint(0.06)),
+            // Optional in a theme: without them the popup is one colour (OBS-0122 L6, L7).
+            popup_header: theme
+                .color("ComplexPopup.Header.background")
+                .unwrap_or(popup),
+            popup_footer: theme
+                .color("SearchEverywhere.Advertiser.background")
+                .or_else(|| theme.color("Popup.Advertiser.background"))
+                .unwrap_or(popup),
+            search_match: theme
+                .color("SearchMatch.startBackground")
+                .map(|c| c.rgb)
+                .or_else(|| {
+                    scheme
+                        .attributes("TEXT_SEARCH_RESULT_ATTRIBUTES")
+                        .background
+                })
+                .unwrap_or_else(|| c("SELECTION_BACKGROUND", mix(bg, accent.rgb, 0.35))),
             tooltip: {
                 let background = r.ui(&["ToolTip.background", "Popup.background"], popup);
                 // Text of a tooltip without colours of its own: the text that reads on its box.
@@ -1086,6 +1138,36 @@ mod tests {
             };
             assert_eq!(notes, expected, "{id:?}");
         }
+    }
+
+    /// SPEC-0060 v15 AK-21 (OBS-0122 L6, L7): Search Everywhere's header and footer and the
+    /// match colour of popup lists come from the theme's open file: light grey and a pale yellow
+    /// in `Islands Light`, the popup's own colour and the dark theme's match colour in
+    /// `Islands Dark`, the scheme's search result where a theme names none.
+    #[test]
+    fn popup_header_footer_and_match_follow_the_theme() {
+        let light = Palette::bundled(ThemeId::IslandsLight);
+        assert_eq!(light.popup, opaque(0xffffff));
+        assert_eq!(light.popup_header, opaque(0xf7f8f9));
+        assert_eq!(light.popup_footer, opaque(0xf7f8f9));
+        assert_eq!(light.search_match, 0xfee6b1);
+        // Paler than the editor's search result, which Ferris IDEA drew until v15.
+        let editor = light
+            .scheme_background("TEXT_SEARCH_RESULT_ATTRIBUTES")
+            .unwrap();
+        assert_ne!(light.search_match, editor);
+        let dark = Palette::bundled(ThemeId::IslandsDark);
+        assert_eq!(dark.popup_header, dark.popup);
+        assert_eq!(dark.popup_footer, dark.popup);
+        assert_eq!(dark.search_match, 0xba9752);
+        // Dialogs: light grey with white fields in Islands Light, the island in Islands Dark.
+        assert_eq!(light.dialog, opaque(0xf7f8f9));
+        assert_eq!(light.island, opaque(0xffffff));
+        assert_eq!(dark.dialog, dark.island);
+        // Result grid (L10): the current row pale blue, the current cell the stronger selection.
+        assert_eq!(light.grid_row, opaque(0xe3ebfe));
+        assert_eq!(light.tree_selection, opaque(0xd0dffe));
+        assert_ne!(dark.grid_row, dark.island);
     }
 
     /// SPEC-0060 v10 AK-14: a light theme whose files lack most colours and spell others wrongly

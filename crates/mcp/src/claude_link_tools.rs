@@ -17,23 +17,39 @@ use crate::{IdeServer, json_result};
 #[rustfmt::skip]
 pub(crate) const TOOL_EFFECTS: &[ToolEffect] = &[
     tool("claude_code_link", &[], Dry::None, &[], &[]),
+    tool("claude_code_mention", &[], Dry::None, &[], &[]),
 ];
 
 /// The groups of this module's tools (`SPEC-0006` v58 behaviour 17; joined by `build.rs`).
 #[rustfmt::skip]
 pub(crate) const TOOL_GROUPS: &[(&str, crate::groups::Group)] = &[
     ("claude_code_link", crate::groups::Group::Ide),
+    ("claude_code_mention", crate::groups::Group::Ide),
 ];
 
 /// Where the untrusted text of this module's tools comes from (`SPEC-0006` v60 behaviour 25): the
 /// client's name and version are what Claude Code said of itself.
-pub(crate) const TOOL_CONTENT: &[(&str, &[crate::untrusted::Source])] =
-    &[("claude_code_link", &[crate::untrusted::Source::Agents])];
+pub(crate) const TOOL_CONTENT: &[(&str, &[crate::untrusted::Source])] = &[
+    ("claude_code_link", &[crate::untrusted::Source::Agents]),
+    ("claude_code_mention", &[]),
+];
 
 /// Arguments of `claude_code_link`.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ClaudeCodeLinkArgs {}
+
+/// Arguments of `claude_code_mention`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ClaudeCodeMentionArgs {
+    /// A file of the project: absolute, or relative to the project folder.
+    pub path: String,
+    /// First line, 1-based.
+    pub line_start: u32,
+    /// Last line, 1-based (default: `line_start`).
+    pub line_end: Option<u32>,
+}
 
 #[tool_router(router = claude_link_router, vis = "pub(crate)")]
 impl IdeServer {
@@ -82,5 +98,33 @@ impl IdeServer {
                 .collect::<Vec<_>>(),
             "hint": "connected clients are reported by the window's MCP server over HTTP",
         }))
+    }
+
+    #[tool(
+        description = "Send lines of a project file to Claude Code connected to this window (`at_mentioned`, SPEC-0358 v2 behaviour 24): `path`, `line_start`, optional `line_end` (1-based). Claude Code puts a reference into its prompt; nothing is sent to the model until the person sends it. Refused for files outside the project, without the window, or when Claude Code is not connected."
+    )]
+    async fn claude_code_mention(
+        &self,
+        Parameters(args): Parameters<ClaudeCodeMentionArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        let root = self.canonical_root()?;
+        if !ferris_idea_claude_link::installed() {
+            return Err(McpError::invalid_params(
+                "the Claude Code link runs in the window's process; use the window's MCP server",
+                None,
+            ));
+        }
+        let path = std::path::Path::new(&args.path);
+        let path = if path.is_absolute() {
+            path.to_path_buf()
+        } else {
+            root.join(path)
+        };
+        let start = args.line_start.max(1);
+        let end = args.line_end.unwrap_or(start).max(1);
+        match ferris_idea_claude_link::mention(&root, &path, start - 1, end - 1) {
+            Ok(clients) => json_result(json!({"sent": true, "clients": clients})),
+            Err(e) => Err(McpError::invalid_params(e, None)),
+        }
     }
 }

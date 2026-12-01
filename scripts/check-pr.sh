@@ -18,7 +18,7 @@
 # followed all the way; a crate that only has a dev-dependency on an affected crate is added itself).
 # The whole workspace is tested when the change touches the root Cargo.toml or Cargo.lock, the
 # toolchain, .cargo/, .config/, vendor/, a build script, the shared tests/ folder, or a file this
-# script cannot place. Documents only (docs/, changelog.d/, Markdown in the root):
+# script cannot place. Documents only (docs/, changelog.d/, roadmap.d/, Markdown in the root):
 # scripts/check-docs.sh alone; files no crate reads (scripts/, .github/, …): format and lints.
 # The selection is scripts/ci-select.py, which the server CI uses too. Every run ends with
 # scripts/spec-number.sh check: new specifications and ADRs take free numbers.

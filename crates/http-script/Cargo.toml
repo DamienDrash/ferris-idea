@@ -1,0 +1,44 @@
+[package]
+name = "ferris-idea-http-script"
+description = "Response handler scripts of request files: a sandboxed JavaScript engine in its own process and the approval store (SPEC-0046 v7 behaviour 13)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+# The script process for this crate's tests. The product runs the same code as `ferris-idea
+# http-script`, so the app bundle keeps one executable.
+name = "ferris-idea-http-script"
+path = "src/bin/ferris-idea-http-script.rs"
+test = false
+
+[features]
+# Runs scripts inside the calling process, for tests of other crates that cannot start the script
+# process. Never enabled in the product's build.
+in-process = []
+
+[dependencies]
+# The JavaScript engine: pure Rust, MIT OR Unlicense, maintained by the Boa project. Pinned: a new
+# version is reviewed before it runs scripts. No `boa_runtime`: the engine alone has no file,
+# network or process functions. Without default features: no Temporal, which reads the system's
+# time zone files.
+boa_engine = { version = "=0.22.0", default-features = false }
+serde.workspace = true
+serde_json = "1"
+sha2 = "0.10"
+# The memory of the script process, watched from outside (as the terminal crate does).
+sysinfo = { version = "0.31", default-features = false, features = ["system"] }
+ferris-idea-sandbox.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+# CPU and data limits of the script process; the same version as ferris-idea-sandbox.
+nix = { version = "0.28", default-features = false, features = ["resource"] }
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

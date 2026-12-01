@@ -26,8 +26,8 @@ pub mod testing;
 pub mod transport;
 
 pub use backend::{
-    Backend, BackendConfig, Call, Handler, Peer, Right, RoomLink, SessionHandle, StreamIn,
-    StreamOut, StreamSink,
+    Backend, BackendConfig, Call, Handler, Peer, Right, RoomLink, RoomSeat, SessionHandle,
+    StreamIn, StreamOut, StreamSink,
 };
 pub use client::{Connection, Inbound};
 pub use ot::{Op, TextOp};

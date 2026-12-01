@@ -55,6 +55,9 @@ pub enum ServicesEvent {
     StopForward(String),
     /// Open this forwarded local port in the browser.
     OpenForward(u16),
+    /// A person pressed Approve and Run on the waiting response handler (`SPEC-0096` v8
+    /// behaviour 10).
+    ApproveScript,
     /// The HTTP client environment to use from now on (`SPEC-0102` behaviour 3).
     Environment(Option<String>),
     /// Run this workbench action, e.g. Swap or Open Script of the Schema Diff tab (`SPEC-0110` v5
@@ -118,6 +121,8 @@ pub struct ConsoleRun {
     pub plan: Option<ferris_idea_database::Plan>,
     /// A schema comparison, shown in a "Schema Diff" tab (`SPEC-0110`).
     pub schema_diff: Option<SchemaDiffTab>,
+    /// The response handler of the shown response that waits for approval (`SPEC-0096` v8).
+    pub pending_script: Option<crate::http_model::PendingScript>,
 }
 
 /// What the Schema Diff tab shows (`SPEC-0110` behaviour 4).
@@ -290,6 +295,9 @@ pub struct ServicesView {
     response: Option<String>,
     plan: Option<ferris_idea_database::Plan>,
     schema_diff: Option<SchemaDiffTab>,
+    /// The response handler waiting for approval above the Response tab (`SPEC-0096` v8
+    /// behaviour 10).
+    pending_script: Option<crate::http_model::PendingScript>,
     /// The view the Plan tab shows: Tree, Diagram, Flame or Raw (`SPEC-0110` v13 behaviour 19).
     plan_mode: crate::plan_view_model::PlanMode,
     /// What the bars of the Flame view measure (v13 behaviour 19).
@@ -403,6 +411,7 @@ impl ServicesView {
             response: None,
             plan: None,
             schema_diff: None,
+            pending_script: None,
             plan_mode: crate::plan_view_model::PlanMode::Tree,
             flame_metric: crate::plan_view_model::FlameMetric::Total,
             plan_step: None,
@@ -967,6 +976,94 @@ impl ServicesView {
         cx.notify();
     }
 
+    /// The response handler waiting for approval, if any (`SPEC-0096` v8 behaviour 10).
+    pub fn pending_script(&self) -> Option<&crate::http_model::PendingScript> {
+        self.pending_script.as_ref()
+    }
+
+    /// Takes the waiting response handler out, once it is approved.
+    pub fn take_pending_script(&mut self) -> Option<crate::http_model::PendingScript> {
+        self.pending_script.take()
+    }
+
+    /// The lines of a response handler that ran after its approval go to Output; the Response
+    /// tab stays selected.
+    pub fn script_ran(&mut self, lines: Vec<(String, bool)>, cx: &mut Context<Self>) {
+        self.output.extend(lines);
+        cx.notify();
+    }
+
+    /// The banner above the response of a request whose handler waits for approval: what it is,
+    /// the script in full, and Approve and Run, reserved for the person (`SPEC-0096` v8
+    /// behaviour 10).
+    fn script_banner(
+        &self,
+        pending: &crate::http_model::PendingScript,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let p = Palette::current();
+        let message = format!(
+            "The response handler {} did not run. Scripts from request files run only after you approve them for this project; read it first.",
+            pending.name
+        );
+        div()
+            .id("services-script-banner")
+            .flex()
+            .flex_col()
+            .gap_1()
+            .px_3()
+            .py_2()
+            .bg(c(p.island))
+            .border_b_1()
+            .border_color(c(p.separator))
+            .child(
+                div().child(message.clone()).semantics(
+                    Semantics::new(Role::Label)
+                        .name(message)
+                        .test_id("services-script-message"),
+                ),
+            )
+            .child(
+                div()
+                    .id("services-script-text")
+                    .max_h(px(160.))
+                    .overflow_y_scroll()
+                    .px_2()
+                    .bg(rgb(p.console_background))
+                    .font(mono())
+                    .text_size(px(crate::fonts::EDITOR_FONT_SIZE))
+                    .children(pending.script.lines().map(|l| div().child(l.to_owned())))
+                    .semantics(
+                        Semantics::new(Role::Label)
+                            .name(pending.script.clone())
+                            .test_id("services-script-source"),
+                    ),
+            )
+            .child(
+                div().flex().child(
+                    div()
+                        .id("services-script-approve")
+                        .px_2()
+                        .rounded(px(4.))
+                        .border_1()
+                        .border_color(c(p.separator))
+                        .hover(|s| s.bg(c(p.tree_hover)))
+                        .child("Approve and Run")
+                        .on_click(cx.listener(|_, _: &gpui::ClickEvent, _, cx| {
+                            cx.emit(ServicesEvent::ApproveScript)
+                        }))
+                        // Approving code to run is the person's: UI automation may not press it.
+                        .semantics(
+                            Semantics::new(Role::Button)
+                                .name("Approve and Run")
+                                .test_id("services-script-approve")
+                                .action(AxAction::Click)
+                                .effects(&[Effect::Trust]),
+                        ),
+                ),
+            )
+    }
+
     /// The environment used for the last request, if any.
     pub fn environment(&self) -> Option<&str> {
         self.environment.as_deref()
@@ -1180,6 +1277,7 @@ impl ServicesView {
         self.response = run.response;
         self.plan = run.plan;
         self.schema_diff = run.schema_diff;
+        self.pending_script = run.pending_script;
         self.plan_mode = crate::plan_view_model::PlanMode::Tree;
         self.flame_metric = crate::plan_view_model::FlameMetric::Total;
         self.plan_step = None;
@@ -2851,6 +2949,11 @@ impl ServicesView {
                     .items_center()
                     .w(px(total))
                     .hover(|s| s.bg(c(p.tree_hover)))
+                    // The row of the current cell is pale blue, its number too (SPEC-0060 v15
+                    // behaviour 20, OBS-0122 L10).
+                    .when(cursor.is_some_and(|(cr, _)| cr == r), |d| {
+                        d.bg(c(p.grid_row))
+                    })
                     .child(cell(number_width).text_color(c(p.ui_dim)).child(number))
                     .children(widths.iter().enumerate().map(|(k, w)| {
                         let value = values.get(k).cloned().unwrap_or(None);
@@ -2891,8 +2994,11 @@ impl ServicesView {
                             .when(state == CellState::Deleted, |d| {
                                 d.bg(rgb(deleted)).line_through()
                             })
+                            // The current cell in the stronger selection colour, over a change's.
                             .when(here, |d| {
-                                d.border_1().border_color(c(p.tab_selected_border))
+                                d.bg(c(p.tree_selection))
+                                    .border_1()
+                                    .border_color(c(p.tab_selected_border))
                             })
                             .when(here && editing, |d| d.child(field.clone()))
                             .when(!(here && editing), |d| d.child(text))
@@ -5365,18 +5471,32 @@ impl Render for ServicesView {
             (None, None) if extra && self.schema_diff.is_some() => {
                 self.schema_diff_body(cx).into_any_element()
             }
-            (None, Some(text)) => div()
-                .id("services-response")
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
-                .px_3()
-                .py_1()
-                .bg(rgb(p.console_background))
-                .font(mono())
-                .text_size(px(crate::fonts::EDITOR_FONT_SIZE))
-                .children(text.lines().map(|l| div().child(l.to_owned())))
-                .into_any_element(),
+            (None, Some(text)) => {
+                let banner = self
+                    .pending_script
+                    .clone()
+                    .map(|s| self.script_banner(&s, cx));
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .children(banner)
+                    .child(
+                        div()
+                            .id("services-response")
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .px_3()
+                            .py_1()
+                            .bg(rgb(p.console_background))
+                            .font(mono())
+                            .text_size(px(crate::fonts::EDITOR_FONT_SIZE))
+                            .children(text.lines().map(|l| div().child(l.to_owned()))),
+                    )
+                    .into_any_element()
+            }
             (None, None) => div()
                 .id("services-output")
                 .flex_1()

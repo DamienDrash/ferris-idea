@@ -349,6 +349,11 @@ fn run_started(root: Option<PathBuf>, file: Option<PathBuf>, selftest: bool, cx:
     crate::mcp_http::install(discovery, cx);
     // Claude Code in a terminal connects to the window as its IDE (SPEC-0358).
     crate::claude_link::install(selftest, cx);
+    // Hosted agents the person gave the IDE's tools get this program's `mcp` (SPEC-0348 v3
+    // behaviour 35).
+    if let Ok(exe) = std::env::current_exe() {
+        ferris_idea_core::agent_host::set_ide_program(exe);
+    }
     // The UI driver's host (SPEC-0319): serves the window's MCP clients when the user allows it.
     crate::ui_driver::install(cx);
     if selftest {
@@ -13567,6 +13572,22 @@ fn ruby_steps() -> Vec<Step> {
 /// logs, restarting a deployment, switching context to one that refuses, removing with two
 /// presses of Delete.
 fn containers_steps() -> Vec<Step> {
+    #[cfg(unix)]
+    {
+        fake_engine_containers_steps()
+    }
+    #[cfg(not(unix))]
+    {
+        // The fake Docker engine listens on a Unix socket; its named-pipe twin waits for area 11
+        // of docs/architecture/WINDOWS_PORT.md.
+        eprintln!("containers steps skipped: the fake Docker engine is unavailable on this system");
+        Vec::new()
+    }
+}
+
+/// The containers steps against the fake Docker engine on a Unix socket.
+#[cfg(unix)]
+fn fake_engine_containers_steps() -> Vec<Step> {
     let texts = |b: &WorkbenchView, cx: &gpui::App| -> Vec<String> {
         b.containers_view()
             .map(|v| v.read(cx).texts())

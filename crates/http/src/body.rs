@@ -5,7 +5,7 @@ use std::io::Read;
 use std::path::{Component, Path};
 
 use crate::env::PRIVATE_ENV_FILE;
-use crate::file::ResolvedRequest;
+use crate::file::{Handler, ResolvedRequest};
 
 /// Largest file a `< path` body line may name, in bytes.
 pub const MAX_BODY_FILE: u64 = 16 * 1024 * 1024;
@@ -31,18 +31,53 @@ pub fn body_files(request: &ResolvedRequest) -> Vec<String> {
 /// [`MAX_BODY_FILE`] bytes, not the private environment file and nothing under `.git` or
 /// `.ferris-idea`. The error names the path and the rule.
 fn read_body_file(written: &str, dir: &Path, root: &Path) -> Result<String, String> {
+    read_project_file("body file", "sent", written, dir, root, MAX_BODY_FILE)
+}
+
+/// Largest response handler file (`> path`, `SPEC-0046` v7 behaviour 13), in bytes.
+pub const MAX_HANDLER_FILE: u64 = 64 * 1024;
+
+/// The text of a response handler (`SPEC-0046` v7 behaviour 13): the inline script, or the file
+/// it names under the rules of body files (behaviour 11) and at most [`MAX_HANDLER_FILE`] bytes.
+pub fn handler_script(handler: &Handler, dir: &Path, root: &Path) -> Result<String, String> {
+    match handler {
+        Handler::Inline { script } => Ok(script.clone()),
+        Handler::File { path } => {
+            read_project_file("handler file", "run", path, dir, root, MAX_HANDLER_FILE)
+        }
+    }
+}
+
+fn size_text(max: u64) -> String {
+    if max >= 1024 * 1024 {
+        format!("{} MiB", max / (1024 * 1024))
+    } else {
+        format!("{} KiB", max / 1024)
+    }
+}
+
+/// Reads the `label` `written` of a request file in `dir` of the project `root`: the rules of
+/// behaviour 11 with at most `max` bytes; `used` says what never happens to a refused file.
+fn read_project_file(
+    label: &str,
+    used: &str,
+    written: &str,
+    dir: &Path,
+    root: &Path,
+    max: u64,
+) -> Result<String, String> {
     let path = Path::new(written);
     if written.starts_with('~') || path.is_absolute() || written.starts_with(['/', '\\']) {
         return Err(format!(
-            "body file {written}: only paths relative to the request file are read"
+            "{label} {written}: only paths relative to the request file are read"
         ));
     }
     let file =
-        std::fs::canonicalize(dir.join(path)).map_err(|e| format!("body file {written}: {e}"))?;
+        std::fs::canonicalize(dir.join(path)).map_err(|e| format!("{label} {written}: {e}"))?;
     let root = std::fs::canonicalize(root).map_err(|e| format!("project folder: {e}"))?;
     let Ok(inside) = file.strip_prefix(&root) else {
         return Err(format!(
-            "body file {written} is outside the project; only files inside it are sent"
+            "{label} {written} is outside the project; only files inside it are {used}"
         ));
     };
     let kept = inside
@@ -51,35 +86,35 @@ fn read_body_file(written: &str, dir: &Path, root: &Path) -> Result<String, Stri
         || inside.file_name().is_some_and(|n| n == PRIVATE_ENV_FILE);
     if kept {
         return Err(format!(
-            "body file {written}: the private environment file and files under .git and .ferris-idea are never sent"
+            "{label} {written}: the private environment file and files under .git and .ferris-idea are never {used}"
         ));
     }
-    let opened = std::fs::File::open(&file).map_err(|e| format!("body file {written}: {e}"))?;
+    let opened = std::fs::File::open(&file).map_err(|e| format!("{label} {written}: {e}"))?;
     let meta = opened
         .metadata()
-        .map_err(|e| format!("body file {written}: {e}"))?;
+        .map_err(|e| format!("{label} {written}: {e}"))?;
     if !meta.is_file() {
-        return Err(format!("body file {written} is not a regular file"));
+        return Err(format!("{label} {written} is not a regular file"));
     }
-    if meta.len() > MAX_BODY_FILE {
+    if meta.len() > max {
         return Err(format!(
-            "body file {written} is larger than {} MiB",
-            MAX_BODY_FILE / (1024 * 1024)
+            "{label} {written} is larger than {}",
+            size_text(max)
         ));
     }
     let mut bytes = Vec::new();
     opened
-        .take(MAX_BODY_FILE + 1)
+        .take(max + 1)
         .read_to_end(&mut bytes)
-        .map_err(|e| format!("body file {written}: {e}"))?;
-    if bytes.len() as u64 > MAX_BODY_FILE {
+        .map_err(|e| format!("{label} {written}: {e}"))?;
+    if bytes.len() as u64 > max {
         return Err(format!(
-            "body file {written} is larger than {} MiB",
-            MAX_BODY_FILE / (1024 * 1024)
+            "{label} {written} is larger than {}",
+            size_text(max)
         ));
     }
     String::from_utf8(bytes).map_err(|_| {
-        format!("body file {written} is not UTF-8 text; binary body files are not supported")
+        format!("{label} {written} is not UTF-8 text; binary {label}s are not supported")
     })
 }
 

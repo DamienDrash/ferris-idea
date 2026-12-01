@@ -301,6 +301,15 @@ pub struct RoomView {
     own_role: Option<String>,
 }
 
+/// What a `room.run` means for the window (`SPEC-0323` v13 behaviour 75).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunNews {
+    /// The status line.
+    pub note: String,
+    /// The run to open read-only: its id and the console's title.
+    pub watch: Option<(String, String)>,
+}
+
 impl RoomView {
     /// A room seen by the session `own`, from `room.status`, at `now` (ms).
     pub fn from_status(own: &str, status: &Value, now: u64) -> Self {
@@ -406,6 +415,44 @@ impl RoomView {
         self.others
             .get(client)
             .map_or_else(|| client.to_owned(), Participant::shown_name)
+    }
+
+    /// What the window does with `room.run` (`SPEC-0323` v13 behaviour 75): a note naming the
+    /// person and the run, and the run to watch when that person is followed and it started.
+    /// Malformed notifications and the window's own runs give nothing.
+    pub fn run_news(&self, p: &Value) -> Option<RunNews> {
+        let client = p["client"].as_str()?;
+        let run = p["run"].as_str()?;
+        if client == self.own
+            || !run.starts_with('r')
+            || run.len() > 16
+            || !run[1..].chars().all(|c| c.is_ascii_digit())
+        {
+            return None;
+        }
+        let name: String = p["name"]
+            .as_str()?
+            .chars()
+            .map(|c| if c.is_control() { ' ' } else { c })
+            .take(80)
+            .collect();
+        let who = self.name_of(client);
+        match p["state"].as_str()? {
+            "running" => Some(RunNews {
+                note: format!("{who} started {name}"),
+                watch: (self.following() == Some(client))
+                    .then(|| (run.to_owned(), format!("{name} ({who})"))),
+            }),
+            "finished" => Some(RunNews {
+                note: if p["success"] == true {
+                    format!("{name} of {who} finished")
+                } else {
+                    format!("{name} of {who} failed")
+                },
+                watch: None,
+            }),
+            _ => None,
+        }
     }
 
     /// A notification of the room (`room.joined`, `room.presence`, `room.left`). Returns a note
@@ -856,6 +903,43 @@ mod tests {
         // Gone: no caret.
         room.event("room.left", &json!({"client": "c2"}), 9100);
         assert!(room.carets_in("a.txt", 100, 9100).is_empty());
+    }
+
+    /// SPEC-0323 v13 AK-47 (model part).
+    #[test]
+    fn a_run_of_the_followed_person_is_watched_and_others_are_told() {
+        let mut room = RoomView::from_status("c1", &status(), 0);
+        let started = json!({"run": "r3", "name": "app", "client": "c2", "state": "running"});
+        let news = room.run_news(&started).unwrap();
+        assert_eq!(news.note, "Bob Stone started app");
+        assert_eq!(news.watch, None, "not followed: only the note");
+        room.toggle_follow("c2", 0).unwrap();
+        let news = room.run_news(&started).unwrap();
+        assert_eq!(news.watch, Some(("r3".into(), "app (Bob Stone)".into())));
+        let mut done = started.clone();
+        done["state"] = json!("finished");
+        done["success"] = json!(false);
+        assert_eq!(
+            room.run_news(&done).unwrap().note,
+            "app of Bob Stone failed"
+        );
+        assert_eq!(room.run_news(&done).unwrap().watch, None);
+        // Own runs, odd ids, missing parts and control characters.
+        let mut own = started.clone();
+        own["client"] = json!("c1");
+        assert_eq!(room.run_news(&own), None);
+        for id in ["x1", "r1a", "r12345678901234567"] {
+            let mut odd = started.clone();
+            odd["run"] = json!(id);
+            assert_eq!(room.run_news(&odd), None, "{id}");
+        }
+        assert_eq!(room.run_news(&json!({"run": "r1", "client": "c2"})), None);
+        let mut tricky = started.clone();
+        tricky["name"] = json!("a\nb");
+        assert_eq!(
+            room.run_news(&tricky).unwrap().note,
+            "Bob Stone started a b"
+        );
     }
 
     #[test]

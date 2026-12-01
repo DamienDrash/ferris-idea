@@ -5,13 +5,14 @@
 
 pub mod agent_config;
 pub mod context;
+pub mod inline_parts;
 pub mod live;
 pub mod providers;
 pub mod subscription;
 
 use std::time::Duration;
 
-use ferris_idea_core::AiSettings;
+use ferris_idea_core::{AiSettings, CompletionApi};
 use ferris_idea_database::{SecretRef, SecretStore};
 use ferris_idea_http::{ResolvedRequest, parse_url, send_once, send_streaming};
 use serde::{Deserialize, Serialize};
@@ -179,6 +180,56 @@ pub fn stored_key(store: &dyn SecretStore, endpoint: &str) -> Option<String> {
     store.get(&r).ok().flatten().map(|s| s.expose().to_owned())
 }
 
+/// Public prefixes of providers' API keys, longest first, that a masked key may show
+/// (`SPEC-0138` v7 behaviour 13c). They name the kind of key and hold nothing secret.
+pub const KEY_PREFIXES: [&str; 10] = [
+    "sk-proj-", "sk-ant-", "nvapi-", "sk-or-", "pplx-", "gsk_", "xai-", "AIza", "sk-", "hf_",
+];
+
+/// Characters a key must have after its prefix before its last 4 are shown: a shorter key would
+/// be mostly given away (`SPEC-0138` v7 behaviour 13c).
+pub const MASK_MIN_REST: usize = 12;
+
+/// The key as the settings page shows it once stored: the provider's public prefix, "…" and the
+/// last 4 characters (`sk-ant-…a1b2`); a key shorter than [`MASK_MIN_REST`] after its prefix shows
+/// none of its own characters, an empty key gives `None`. Never more than the prefix and 4
+/// characters (`SPEC-0138` v7 behaviour 13c).
+pub fn masked_key(key: &str) -> Option<String> {
+    let key = key.trim();
+    if key.is_empty() {
+        return None;
+    }
+    let prefix = KEY_PREFIXES
+        .iter()
+        .find(|p| key.starts_with(*p) && key.len() > p.len())
+        .copied()
+        .unwrap_or("");
+    let rest: Vec<char> = key[prefix.len()..].chars().collect();
+    let tail: String = if rest.len() >= MASK_MIN_REST {
+        rest[rest.len() - 4..].iter().collect()
+    } else {
+        String::new()
+    };
+    Some(format!("{prefix}…{tail}"))
+}
+
+/// Whether the keychain holds a key for the endpoint, and the key masked (`SPEC-0138` v7
+/// behaviour 13c). Runs where the store may be asked (a background task in the window); the
+/// full key is dropped here and only the masked text is returned.
+pub fn stored_key_masked(store: &dyn SecretStore, endpoint: &str) -> (bool, Option<String>) {
+    match stored_key(store, endpoint) {
+        Some(key) => (true, masked_key(&key)),
+        None => (false, None),
+    }
+}
+
+/// Removes the endpoint's API key from the store (`SPEC-0138` v7 behaviour 13d); removing a
+/// missing key is no error. Runs where the store may be asked (a background task in the window).
+pub fn remove_key(store: &dyn SecretStore, endpoint: &str) -> Result<(), String> {
+    let r = key_ref(endpoint).map_err(|e| e.to_string())?;
+    store.delete(&r).map_err(|e| e.to_string())
+}
+
 /// The user message for `question` with the attached code in a fence.
 pub fn user_message(question: &str, attachment: Option<&Attachment>) -> Message {
     user_message_with(
@@ -293,13 +344,83 @@ fn chat_request(
     body: String,
     stream: bool,
 ) -> Result<ResolvedRequest, AiError> {
+    request_at(
+        settings,
+        key,
+        completions_url(&settings.endpoint),
+        body,
+        stream,
+    )
+}
+
+/// The settings inline completion uses (`SPEC-0157` v3 behaviour 6): its own model and endpoint
+/// in place of the chat's where they are set. With a subscription the endpoint is not used.
+pub fn completion_settings(settings: &AiSettings) -> AiSettings {
+    let mut s = settings.clone();
+    if !settings.completion_model.trim().is_empty() {
+        s.model = settings.completion_model.trim().to_owned();
+    }
+    if settings.subscription.is_empty() && !settings.completion_endpoint.trim().is_empty() {
+        s.endpoint = settings.completion_endpoint.trim().to_owned();
+    }
+    s
+}
+
+/// The key for inline completion: the one stored for the completion endpoint's host, which is the
+/// chat's key when it is on the chat's host; no second copy (`SPEC-0157` v3 behaviour 6).
+pub fn completion_key(store: &dyn SecretStore, settings: &AiSettings) -> Option<String> {
+    stored_key(store, &completion_settings(settings).endpoint)
+}
+
+/// Where the completion endpoint's key comes from, for the settings page: `chat` (the chat's
+/// host), `stored` (another host with a key in the keychain) or `none`.
+pub fn completion_key_source(settings: &AiSettings, stored: bool) -> &'static str {
+    let own = completion_settings(settings).endpoint;
+    let host = |e: &str| key_ref(e).ok().map(|r| r.account);
+    if settings.completion_endpoint.trim().is_empty() || host(&own) == host(&settings.endpoint) {
+        "chat"
+    } else if stored {
+        "stored"
+    } else {
+        "none"
+    }
+}
+
+/// `{endpoint}/completions`, the fill-in-the-middle form (`SPEC-0157` v3 behaviour 7).
+pub fn fim_url(endpoint: &str) -> String {
+    format!("{}/completions", endpoint.trim().trim_end_matches('/'))
+}
+
+/// The fill-in-the-middle request body: the code before the caret as `prompt`, after it as
+/// `suffix`; `varied` asks for another one than before with a higher temperature.
+pub fn fim_body(model: &str, before: &str, after: &str, varied: bool) -> String {
+    serde_json::json!({
+        "model": model,
+        "prompt": before,
+        "suffix": after,
+        "max_tokens": 128,
+        "temperature": if varied { 0.8 } else { 0.0 },
+        "stop": ["\n\n"],
+        "stream": false,
+    })
+    .to_string()
+}
+
+/// A request to `url` with the assistant's settings and key; refuses when the assistant is off or
+/// has no endpoint and model. Redirects are not followed, so the key goes only to that host.
+fn request_at(
+    settings: &AiSettings,
+    key: Option<&str>,
+    url: String,
+    body: String,
+    stream: bool,
+) -> Result<ResolvedRequest, AiError> {
     if !settings.enabled {
         return Err(AiError::Disabled);
     }
     if settings.endpoint.trim().is_empty() || settings.model.trim().is_empty() {
         return Err(AiError::NotConfigured);
     }
-    let url = completions_url(&settings.endpoint);
     parse_url(&url).map_err(|e| AiError::Endpoint(settings.endpoint.clone(), e.to_string()))?;
     let accept = if stream {
         "text/event-stream"
@@ -530,10 +651,20 @@ pub fn inline_alternative(
     after: &str,
     shown: &[String],
 ) -> Result<String, AiError> {
+    // Its own model and endpoint where set (SPEC-0157 v3 behaviour 6).
+    let settings = &completion_settings(settings);
     let start = before.chars().count().saturating_sub(INLINE_CONTEXT);
     let before_part: String = before.chars().skip(start).collect();
     let after_part: String = after.chars().take(INLINE_CONTEXT).collect();
     let (before_part, after_part) = masked_around_caret(&before_part, &after_part);
+    if settings.completion_api == CompletionApi::Fim && subscribed(settings, key)?.is_none() {
+        let answer = fim_answer(settings, key, &before_part, &after_part, !shown.is_empty())?;
+        return Ok(if shown.iter().any(|s| s.trim() == answer.trim()) {
+            String::new()
+        } else {
+            answer
+        });
+    }
     let mut prompt = format!("```{language}\n{before_part}<CURSOR>{after_part}\n```");
     if !shown.is_empty() {
         prompt.push_str("\n\nGive a different completion than each of these:\n");
@@ -577,6 +708,30 @@ fn masked_around_caret(before: &str, after: &str) -> (String, String) {
         end
     };
     (before, after)
+}
+
+/// The fill-in-the-middle answer at the caret (`SPEC-0157` v3 behaviour 7): `choices[0].text`,
+/// cleaned like a chat answer.
+fn fim_answer(
+    settings: &AiSettings,
+    key: Option<&str>,
+    before: &str,
+    after: &str,
+    varied: bool,
+) -> Result<String, AiError> {
+    let body = fim_body(settings.model.trim(), before, after, varied);
+    let request = request_at(settings, key, fim_url(&settings.endpoint), body, false)?;
+    let response = send_once(&request, Duration::from_secs(20))
+        .map_err(|e| AiError::Transport(e.to_string()))?;
+    let text = response.text.unwrap_or_default();
+    if !(200..300).contains(&response.status) {
+        return Err(status_error(response.status, &text, key));
+    }
+    let json: serde_json::Value = serde_json::from_str(&text).unwrap_or(serde_json::Value::Null);
+    let answer = json["choices"][0]["text"]
+        .as_str()
+        .ok_or_else(|| AiError::Answer(text.chars().take(200).collect()))?;
+    Ok(clean_completion(answer, before))
 }
 
 fn inline_answer(
@@ -675,6 +830,7 @@ pub mod fake {
                 let _ = reader.read_exact(&mut body);
                 s.body = String::from_utf8_lossy(&body).into_owned();
                 let models = s.line.contains("/models ");
+                let fim = s.line.contains("/completions ") && !s.line.contains("/chat/");
                 let stream = s.body.contains("\"stream\":true");
                 if let Ok(mut l) = log.lock() {
                     l.push(s);
@@ -699,6 +855,8 @@ pub mod fake {
                 }
                 let payload = if status == 200 && models {
                     serde_json::json!({"data": [{"id": "model-b"}, {"id": "model-a"}]})
+                } else if status == 200 && fim {
+                    serde_json::json!({"choices": [{"index": 0, "text": reply}]})
                 } else if status == 200 {
                     serde_json::json!({"choices": [{"message": {"role": "assistant", "content": reply}}]})
                 } else {
@@ -825,6 +983,92 @@ mod tests {
         let body = server.seen.lock().unwrap()[0].body.clone();
         assert!(body.contains("<CURSOR>") && body.contains("You complete code"));
         assert_eq!(clean_completion("    let a = 1", "    let a"), " = 1");
+    }
+
+    /// SPEC-0157 v3 AK-6: the own model and endpoint where set, the chat's otherwise; the key of
+    /// the chat's host or the one stored for another host, never a second copy.
+    #[test]
+    fn completion_uses_its_own_model_and_endpoint() {
+        let chat = fake::start("chat", 200).unwrap();
+        let own = fake::start(" + 1", 200).unwrap();
+        let mut s = on(&chat.endpoint);
+        assert_eq!(completion_settings(&s), s, "empty: the chat's");
+        assert_eq!(completion_key_source(&s, false), "chat");
+        s.completion_model = " small-coder ".into();
+        s.completion_endpoint = own.endpoint.clone();
+        let c = completion_settings(&s);
+        assert_eq!(
+            (c.model.as_str(), c.endpoint.as_str()),
+            ("small-coder", own.endpoint.as_str())
+        );
+        assert_eq!(completion_key_source(&s, true), "stored");
+        assert_eq!(completion_key_source(&s, false), "none");
+        let got = inline_completion(&s, Some("k-own"), "rust", "let y = x", ";").unwrap();
+        assert_eq!(got, " + 1");
+        assert!(
+            chat.seen.lock().unwrap().is_empty(),
+            "the chat endpoint is not asked"
+        );
+        let seen = own.seen.lock().unwrap()[0].clone();
+        assert!(seen.line.contains("/v1/chat/completions"), "{}", seen.line);
+        assert!(
+            seen.body.contains("\"model\":\"small-coder\""),
+            "{}",
+            seen.body
+        );
+        assert_eq!(seen.authorization.as_deref(), Some("Bearer k-own"));
+        // Another path of the chat's host takes the chat's key.
+        let mut same = on("http://127.0.0.1:9/v1");
+        same.completion_endpoint = "http://127.0.0.1:9/other/v1".into();
+        assert_eq!(completion_key_source(&same, false), "chat");
+        // A subscription keeps the program; only the model is taken.
+        let mut sub = s.clone();
+        sub.subscription = "claude".into();
+        assert_eq!(completion_settings(&sub).endpoint, chat.endpoint);
+        assert_eq!(completion_settings(&sub).model, "small-coder");
+    }
+
+    /// SPEC-0157 v3 AK-6: fill in the middle sends `prompt` and `suffix` to `/completions`,
+    /// masked, and reads `choices[0].text`; an error is named.
+    #[test]
+    fn fill_in_the_middle_sends_prompt_and_suffix() {
+        let server = fake::start(" a + b", 200).unwrap();
+        let mut s = on(&server.endpoint);
+        s.completion_api = CompletionApi::Fim;
+        let got = inline_completion(
+            &s,
+            None,
+            "python",
+            "TOKEN = \"ghp_FAKEFAKEFAKEFAKEFAKEFAKE0000\"\ndef add(a, b):\n    return",
+            "\n",
+        )
+        .unwrap();
+        assert_eq!(got, " a + b");
+        let seen = server.seen.lock().unwrap()[0].clone();
+        assert!(
+            seen.line.starts_with("POST /v1/completions "),
+            "{}",
+            seen.line
+        );
+        let body: serde_json::Value = serde_json::from_str(&seen.body).unwrap();
+        assert!(body["prompt"].as_str().unwrap().ends_with("    return"));
+        assert!(!seen.body.contains("FAKEFAKE"), "masked: {}", seen.body);
+        assert_eq!(body["suffix"], "\n");
+        assert_eq!(body["max_tokens"], 128);
+        assert_eq!(body["temperature"], 0.0);
+        assert_eq!(body["stop"], serde_json::json!(["\n\n"]));
+        assert!(!seen.body.contains("You complete code"), "no chat prompt");
+        // An alternative asks with a higher temperature and drops a repeat.
+        let again = inline_alternative(&s, None, "python", "x = ", "", &[" a + b".into()]).unwrap();
+        assert_eq!(again, "");
+        let body: serde_json::Value =
+            serde_json::from_str(&server.seen.lock().unwrap()[1].body).unwrap();
+        assert_eq!(body["temperature"], 0.8);
+        let refused = fake::start("no such path", 404).unwrap();
+        let mut r = on(&refused.endpoint);
+        r.completion_api = CompletionApi::Fim;
+        let e = inline_completion(&r, None, "rust", "x", "").unwrap_err();
+        assert!(e.to_string().contains("no such path"), "{e}");
     }
 
     #[test]
@@ -987,5 +1231,121 @@ mod tests {
                 message: "model not found".into()
             })
         );
+    }
+
+    #[test]
+    fn masked_key_shows_the_prefix_and_the_last_four() {
+        assert_eq!(
+            masked_key("sk-ant-api03-FAKEFAKEFAKEFAKEFAKEFAKEFAKEa1b2").as_deref(),
+            Some("sk-ant-…a1b2")
+        );
+        assert_eq!(
+            masked_key("sk-proj-FAKEFAKEFAKEFAKEWXYZ").as_deref(),
+            Some("sk-proj-…WXYZ")
+        );
+        assert_eq!(
+            masked_key("gsk_0123456789abcdef9z9z").as_deref(),
+            Some("gsk_…9z9z")
+        );
+        // Blanks around a pasted key are not part of it.
+        assert_eq!(
+            masked_key("  sk-FAKEFAKEFAKEFAKEQRST\n").as_deref(),
+            Some("sk-…QRST")
+        );
+    }
+
+    #[test]
+    fn masked_key_without_a_prefix_shows_only_the_last_four() {
+        assert_eq!(
+            masked_key("0123456789abcdefghijTAIL").as_deref(),
+            Some("…TAIL")
+        );
+        // A prefix-like start that is not a known one stays hidden.
+        assert_eq!(
+            masked_key("secret-0123456789abcdefLAST").as_deref(),
+            Some("…LAST")
+        );
+    }
+
+    #[test]
+    fn masked_key_of_a_short_key_shows_none_of_its_characters() {
+        assert_eq!(masked_key("sk-ant-abc123").as_deref(), Some("sk-ant-…"));
+        assert_eq!(masked_key("abcd").as_deref(), Some("…"));
+        assert_eq!(masked_key("x").as_deref(), Some("…"));
+        // Exactly the prefix: no key of its own, nothing of it shown as a prefix either.
+        assert_eq!(masked_key("sk-").as_deref(), Some("…"));
+        // One character below the minimum after the prefix.
+        assert_eq!(
+            masked_key("sk-ant-01234567890").as_deref(),
+            Some("sk-ant-…")
+        );
+        assert_eq!(
+            masked_key("sk-ant-FAKEFAKE89ab").as_deref(),
+            Some("sk-ant-…89ab")
+        );
+    }
+
+    #[test]
+    fn masked_key_of_an_empty_key_is_none() {
+        assert_eq!(masked_key(""), None);
+        assert_eq!(masked_key("   "), None);
+    }
+
+    #[test]
+    fn masked_key_never_holds_more_than_the_prefix_and_four_characters() {
+        let keys = [
+            "sk-ant-api03-FAKEFAKEFAKEFAKEFAKEFAKEFAKEa1b2",
+            "AIzaSyFAKEFAKEFAKEFAKEFAKEFAKEFAKEqrs",
+            "hf_ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+            "plain-key-without-any-known-prefix-1234",
+            "ключ-öäü-0123456789-ßßßß",
+            "sk-ant-abc",
+        ];
+        for key in keys {
+            let shown = masked_key(key).unwrap();
+            let prefix = KEY_PREFIXES
+                .iter()
+                .find(|p| shown.starts_with(*p))
+                .copied()
+                .unwrap_or("");
+            let own: String = shown[prefix.len()..]
+                .chars()
+                .filter(|c| *c != '…')
+                .collect();
+            assert!(own.chars().count() <= 4, "{shown}");
+            assert!(key.ends_with(&own), "{shown}");
+            assert!(
+                shown.chars().count() <= prefix.chars().count() + 5,
+                "{shown}"
+            );
+            assert_ne!(shown, key);
+        }
+        // Characters, not bytes: a key of multi-byte characters keeps whole ones.
+        assert_eq!(
+            masked_key("ключ-öäü-0123456789-ßßßß").as_deref(),
+            Some("…ßßßß")
+        );
+    }
+
+    #[test]
+    fn stored_key_masked_and_remove_key_use_the_store() {
+        let store = ferris_idea_database::MemoryStore::default();
+        let endpoint = "https://api.example.com/v1";
+        assert_eq!(stored_key_masked(&store, endpoint), (false, None));
+        store
+            .set(
+                &key_ref(endpoint).unwrap(),
+                &ferris_idea_database::Secret::new("sk-FAKEFAKEFAKEFAKEWXYZ"),
+            )
+            .unwrap();
+        assert_eq!(
+            stored_key_masked(&store, endpoint),
+            (true, Some("sk-…WXYZ".into()))
+        );
+        remove_key(&store, endpoint).unwrap();
+        assert_eq!(stored_key_masked(&store, endpoint), (false, None));
+        // Removing a missing key is no error; a bad endpoint is.
+        remove_key(&store, endpoint).unwrap();
+        assert!(remove_key(&store, "not a url").is_err());
     }
 }

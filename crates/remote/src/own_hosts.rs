@@ -329,23 +329,15 @@ pub fn own_hosts(files: &HostFiles) -> Vec<OwnHost> {
 fn write(files: &HostFiles, hosts: &[OwnHost]) -> Result<(), HostFileError> {
     let io = |e: std::io::Error| HostFileError::Io(e.to_string());
     let dir = files.own.parent().ok_or(HostFileError::NoFiles)?;
+    // Owner-only folder and file (`ferris_idea_core::private_fs`); where that cannot be done,
+    // nothing is written.
+    ferris_idea_core::private_fs::ensure_supported().map_err(io)?;
     std::fs::create_dir_all(dir).map_err(io)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).map_err(io)?;
-    }
+    ferris_idea_core::private_fs::restrict(dir).map_err(io)?;
     let tmp = dir.join(format!(".config.{}.tmp", std::process::id()));
     let _ = std::fs::remove_file(&tmp);
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
     let result = (|| {
-        let mut f = options.open(&tmp)?;
+        let mut f = ferris_idea_core::private_fs::create_new(&tmp)?;
         f.write_all(render(hosts, &files.user).as_bytes())?;
         f.sync_all()?;
         std::fs::rename(&tmp, &files.own)

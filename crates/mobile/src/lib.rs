@@ -1,11 +1,13 @@
 //! The shared core of the Ferris IDEA mobile apps (`ADR-0029`, `SPEC-0326`): pair with a machine
-//! running `ferris-idea serve --pair`, then list and read the files of its project.
+//! running `ferris-idea serve --pair`, then work on its project: list, read, edit and save files,
+//! and resume after the app was suspended (v4).
 //!
 //! The channel and the session are the desktop's (`ferris-idea-pairing`, `ferris-idea-session`); only
 //! the storage differs. Keys and pins never touch a file here: they go through [`SecretVault`],
 //! which the app implements with the platform keychain.
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -13,10 +15,26 @@ use ferris_idea_pairing::{
     Identity, PairError, PendingPairing, connect_pinned, fingerprint, parse_link, start_pairing,
     start_pairing_with_link,
 };
-use ferris_idea_session::{ClientSession, ErrorCode, RpcError};
+
+/// Sets the stream limits of v4 behaviour 22 on the session's connection.
+fn limit_streams(session: &ClientSession) {
+    if let Some(c) = session.connection() {
+        c.limit_streams(MAX_FILE_BYTES as usize, MAX_BUFFERED_BYTES as usize);
+    }
+}
+use ferris_idea_session::{ClientSession, ErrorCode, Reconnected, RpcError, Transport};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use zeroize::Zeroizing;
+
+mod editor;
+mod work;
+
+pub use editor::{ReloadOutcome, RemoteEditor, SaveOutcome};
+pub use work::{
+    GitFile, GitStatus, RemoteRun, RunConfigurations, RunOutput, SearchFile, SearchMatch,
+    SearchResult,
+};
 
 uniffi::setup_scaffolding!();
 
@@ -24,6 +42,10 @@ uniffi::setup_scaffolding!();
 pub const MAX_FILE_BYTES: u64 = 8 << 20;
 /// A file that does not arrive in this time ends the read.
 const STREAM_LIMIT: Duration = Duration::from_secs(60);
+/// What all streams of a connection may buffer together (`SPEC-0326` v4 behaviour 22).
+pub const MAX_BUFFERED_BYTES: u64 = 2 * MAX_FILE_BYTES;
+/// How long `reconnect` waits for the answer to a ping before it takes the connection as gone.
+const PING_LIMIT: Duration = Duration::from_secs(5);
 const IDENTITY: &str = "identity";
 const PINS: &str = "pins";
 
@@ -101,6 +123,23 @@ pub enum MobileError {
         /// Its size.
         size: u64,
     },
+    /// The file is not UTF-8 text, so it cannot be edited.
+    #[error("{0} is not text; the app edits UTF-8 text files only")]
+    NotText(String),
+    /// This device has no right to do this on the host.
+    #[error("{0}")]
+    NotGranted(String),
+    /// The editor is read-only: the host granted no `edit`.
+    #[error("{0} is read-only: the host did not grant this device `edit`")]
+    ReadOnly(String),
+    /// The file has a version from before a reconnection that differs from the host's.
+    #[error(
+        "{0} changed on the host while the app was away; overwrite the host's version or reload it"
+    )]
+    Unresolved(String),
+    /// Another client changed the document, so the undo history was cleared.
+    #[error("{0} was changed by someone else; the undo history was cleared")]
+    HistoryCleared(String),
 }
 
 impl From<VaultError> for MobileError {
@@ -124,6 +163,9 @@ impl From<RpcError> for MobileError {
     fn from(e: RpcError) -> Self {
         match e.code {
             ErrorCode::Unavailable => Self::Disconnected(e.message),
+            ErrorCode::NotGranted | ErrorCode::Denied => {
+                Self::NotGranted(format!("{}: {}", e.code.as_str(), e.message))
+            }
             _ => Self::Remote(format!("{}: {}", e.code.as_str(), e.message)),
         }
     }
@@ -136,6 +178,29 @@ pub struct PairedHostInfo {
     pub address: String,
     /// The fingerprint of its key.
     pub fingerprint: String,
+    /// The folder it served when the app last connected (v4); `None` before the first time.
+    pub folder: Option<String>,
+}
+
+/// How [`RemoteProject::reconnect`] ended (`SPEC-0326` v4 behaviour 15).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum Reconnection {
+    /// The connection was alive; nothing was done.
+    Alive,
+    /// The same session was resumed; missed events were replayed.
+    Resumed {
+        /// Edits sent again.
+        resent: u32,
+        /// The host's replay was gone, so open documents were read again.
+        resync: bool,
+    },
+    /// The host no longer had the session: a new one was opened.
+    Reopened {
+        /// Files whose edits went to the new session.
+        followed: Vec<String>,
+        /// Files changed on the host meanwhile: the phone's text stays as a local version.
+        kept: Vec<String>,
+    },
 }
 
 /// What an entry of a folder is.
@@ -176,6 +241,9 @@ pub struct RemoteFile {
 #[derive(Default, Serialize, Deserialize)]
 struct Pins {
     hosts: BTreeMap<String, String>,
+    /// The folder each host served last (not a secret; v4 behaviour 14).
+    #[serde(default)]
+    folders: BTreeMap<String, String>,
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -195,6 +263,27 @@ fn unhex32(text: &str) -> Option<[u8; 32]> {
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// A stream ended for passing the size limit is reported as a file that is too large.
+pub(crate) fn too_large(e: RpcError, path: &str) -> MobileError {
+    if e.code == ErrorCode::TooLarge {
+        MobileError::TooLarge {
+            path: path.to_owned(),
+            size: MAX_FILE_BYTES + 1,
+        }
+    } else {
+        e.into()
+    }
+}
+
+/// The pairing link in a scanned QR code, if it is one (v4 behaviours 25 and 27). Anything else
+/// is ignored by the scanner.
+#[uniffi::export]
+pub fn pairing_link_from_scan(text: String) -> Option<String> {
+    let text = text.trim();
+    (text.starts_with("ferris-idea-pair://v1/") && parse_link(text).is_some())
+        .then(|| text.to_owned())
 }
 
 /// The canonical `host:port` of a typed address. A phone has no `ssh`, so the SSH path of the
@@ -312,6 +401,7 @@ impl MobileCore {
                 Some(PairedHostInfo {
                     address: address.clone(),
                     fingerprint: fingerprint(&unhex32(key)?),
+                    folder: pins.folders.get(address).cloned(),
                 })
             })
             .collect())
@@ -323,55 +413,70 @@ impl MobileCore {
         let _guard = lock(&self.pins);
         let mut pins = self.load_pins()?;
         let removed = pins.hosts.remove(&address).is_some();
+        pins.folders.remove(&address);
         if removed {
             self.save_pins(&pins)?;
         }
         Ok(removed)
     }
 
-    /// Opens `folder`, the folder the host serves, on the paired host at `address`.
+    /// Opens the project of the paired host at `address`. `folder` may be empty: the host then
+    /// opens the one folder it serves (v4 behaviour 14), which is remembered for the host list.
     pub fn open_project(
-        &self,
+        self: Arc<Self>,
         address: String,
         folder: String,
     ) -> Result<Arc<RemoteProject>, MobileError> {
         let address = normalize_address(&address)?;
-        let pinned = {
-            let _guard = lock(&self.pins);
-            let pins = self.load_pins()?;
-            let key = pins
-                .hosts
-                .get(&address)
-                .ok_or_else(|| MobileError::NotPaired(address.clone()))?;
-            unhex32(key)
-                .ok_or_else(|| MobileError::Vault(format!("the pin of {address} is damaged")))?
-        };
-        let identity = self.identity()?;
         // A pin exists only after the host said it stored this device with its rights
         // (`SPEC-0321` behaviour 17), so a refusal is reported at once, also right after pairing.
-        let session = self.open_session(&address, &folder, &pinned, &identity)?;
+        let transport = self.channel(&address)?;
+        let session = ClientSession::open(
+            transport,
+            folder.trim(),
+            concat!("ferris-idea-mobile ", env!("CARGO_PKG_VERSION")),
+            &format!("paired://{address}"),
+            None,
+        )?;
+        limit_streams(&session);
+        self.remember_folder(&address, &session.info.root)?;
         Ok(Arc::new(RemoteProject {
+            core: self,
+            address,
             session: Mutex::new(session),
+            generation: AtomicU64::new(0),
         }))
     }
 }
 
 impl MobileCore {
-    fn open_session(
-        &self,
-        address: &str,
-        folder: &str,
-        pinned: &[u8; 32],
-        identity: &Identity,
-    ) -> Result<ClientSession, MobileError> {
-        let transport = connect_pinned(address, pinned, identity, &self.device)?;
-        Ok(ClientSession::open(
-            transport,
-            folder,
-            concat!("ferris-idea-mobile ", env!("CARGO_PKG_VERSION")),
-            &format!("paired://{address}"),
-            None,
-        )?)
+    /// A new channel to the pinned key of `address`. The device's key is read from the vault each
+    /// time; a project never keeps it (v4 behaviour 15).
+    fn channel(&self, address: &str) -> Result<Transport, MobileError> {
+        let pinned = {
+            let _guard = lock(&self.pins);
+            let pins = self.load_pins()?;
+            let key = pins
+                .hosts
+                .get(address)
+                .ok_or_else(|| MobileError::NotPaired(address.to_owned()))?;
+            unhex32(key)
+                .ok_or_else(|| MobileError::Vault(format!("the pin of {address} is damaged")))?
+        };
+        let identity = self.identity()?;
+        Ok(connect_pinned(address, &pinned, &identity, &self.device)?)
+    }
+
+    fn remember_folder(&self, address: &str, root: &str) -> Result<(), MobileError> {
+        let _guard = lock(&self.pins);
+        let mut pins = self.load_pins()?;
+        if !pins.hosts.contains_key(address)
+            || pins.folders.get(address).map(String::as_str) == Some(root)
+        {
+            return Ok(());
+        }
+        pins.folders.insert(address.to_owned(), root.to_owned());
+        self.save_pins(&pins)
     }
 
     /// This device's key, created on first use. A stored key that cannot be read is an error:
@@ -484,7 +589,28 @@ impl PairingInProgress {
 /// An open project on a paired host. Calls block; the app makes them off the main thread.
 #[derive(uniffi::Object)]
 pub struct RemoteProject {
+    core: Arc<MobileCore>,
+    address: String,
     session: Mutex<ClientSession>,
+    /// Counts the connections; a run attaches again after a change (v4 behaviour 20).
+    pub(crate) generation: AtomicU64,
+}
+
+impl RemoteProject {
+    /// The session after handling what arrived. Host notifications are dropped here: the app
+    /// asks for state when it needs it, and an unread list would only grow.
+    pub(crate) fn session(&self) -> MutexGuard<'_, ClientSession> {
+        let mut s = lock(&self.session);
+        s.pump(Duration::ZERO);
+        s.host_events.clear();
+        s.tree_events.clear();
+        s.log.clear();
+        s
+    }
+
+    pub(crate) fn may(&self, right: &str) -> bool {
+        lock(&self.session).info.rights.iter().any(|r| r == right)
+    }
 }
 
 #[uniffi::export]
@@ -501,7 +627,7 @@ impl RemoteProject {
 
     /// The entries of a folder, folders first; `.` is the project itself.
     pub fn list(&self, path: String) -> Result<Vec<RemoteEntry>, MobileError> {
-        let mut session = lock(&self.session);
+        let mut session = self.session();
         let entries = session.list(&path)?;
         Ok(entries
             .iter()
@@ -518,9 +644,59 @@ impl RemoteProject {
             .collect())
     }
 
+    /// The project folder's name.
+    pub fn name(&self) -> String {
+        let root = self.root();
+        root.rsplit(['/', '\\'])
+            .find(|p| !p.is_empty())
+            .unwrap_or(&root)
+            .to_owned()
+    }
+
+    /// The host's address.
+    pub fn address(&self) -> String {
+        self.address.clone()
+    }
+
+    /// Opens `path` for editing (v4 behaviours 16 to 18).
+    pub fn open_editor(self: Arc<Self>, path: String) -> Result<Arc<RemoteEditor>, MobileError> {
+        RemoteEditor::open(self, path)
+    }
+
+    /// After a suspension or a lost connection: resumes the session over a new channel, or opens
+    /// a new one when the host no longer has it (v4 behaviour 15).
+    pub fn reconnect(&self) -> Result<Reconnection, MobileError> {
+        let mut s = lock(&self.session);
+        if s.connected() && s.ping_within(PING_LIMIT).is_ok() {
+            return Ok(Reconnection::Alive);
+        }
+        let resumed = s.resume(self.core.channel(&self.address)?);
+        let done = match resumed {
+            Err(e) if e.code == ErrorCode::NotFound => {
+                s.replace_backend(self.core.channel(&self.address)?)?
+            }
+            other => other?,
+        };
+        limit_streams(&s);
+        s.log.clear();
+        self.generation.fetch_add(1, Ordering::SeqCst);
+        Ok(match done {
+            Reconnected::Resumed { resent, resync } => Reconnection::Resumed {
+                resent: u32::try_from(resent).unwrap_or(u32::MAX),
+                resync,
+            },
+            Reconnected::NewBackend { followed, kept } => Reconnection::Reopened { followed, kept },
+        })
+    }
+
+    /// Breaks the connection without ending the session, as a suspension does (self-tests).
+    pub fn drop_connection(&self) {
+        lock(&self.session).drop_connection();
+    }
+
     /// Reads one regular file of at most [`MAX_FILE_BYTES`].
     pub fn read_file(&self, path: String) -> Result<RemoteFile, MobileError> {
-        let session = lock(&self.session);
+        let session = self.session();
         let stat = session.call("fs.stat", json!({ "path": path }))?;
         if stat["kind"].as_str() != Some("file") {
             return Err(MobileError::NotAFile(path));
@@ -544,7 +720,15 @@ impl RemoteProject {
         let connection = session
             .connection()
             .ok_or_else(|| MobileError::Disconnected("no connection".to_owned()))?;
-        let bytes = connection.stream(stream, STREAM_LIMIT)?;
+        let bytes = connection
+            .stream(stream, STREAM_LIMIT)
+            .map_err(|e| too_large(e, &path))?;
+        if bytes.len() as u64 > MAX_FILE_BYTES {
+            return Err(MobileError::TooLarge {
+                path,
+                size: bytes.len() as u64,
+            });
+        }
         Ok(RemoteFile {
             path,
             size: bytes.len() as u64,
@@ -591,13 +775,32 @@ mod tests {
         assert_eq!(unhex32(&"g".repeat(64)), None);
     }
 
+    #[test]
+    fn only_pairing_links_are_taken_from_a_scan() {
+        let key = "ab".repeat(32);
+        let secret = "cd".repeat(32);
+        let link = format!("ferris-idea-pair://v1/10.0.0.2:47100?k={key}&s={secret}");
+        assert_eq!(
+            pairing_link_from_scan(format!(" {link}\n")),
+            Some(link.clone())
+        );
+        for other in [
+            "https://example.com".to_owned(),
+            "ferris-idea-pair://v1/broken".to_owned(),
+            link.replace("v1", "v9"),
+            String::new(),
+        ] {
+            assert_eq!(pairing_link_from_scan(other.clone()), None, "{other}");
+        }
+    }
+
     /// The exception to the workspace's `forbid(unsafe_code)` covers UniFFI's macros only.
     #[test]
     fn no_handwritten_unsafe_code() {
         let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/src");
         let word = ["uns", "afe"].concat();
         let words = [" ", "(", "{"].map(|end| format!("{word}{end}"));
-        for file in ["lib.rs", "bin/uniffi-bindgen.rs"] {
+        for file in ["lib.rs", "editor.rs", "work.rs", "bin/uniffi-bindgen.rs"] {
             let text = std::fs::read_to_string(format!("{dir}/{file}")).unwrap();
             let code: String = text
                 .lines()

@@ -88,6 +88,41 @@ pub(crate) fn selection_range(text: &str, request: &OpenRequest) -> Option<std::
 }
 
 impl WorkbenchView {
+    /// Send to Claude Code (`SPEC-0358` v2 behaviour 24): the lines of the active editor's
+    /// selection, or the caret's line, go to Claude Code connected to this project as
+    /// `at_mentioned`; Claude Code puts a reference into its prompt, which the person sends.
+    pub fn send_to_claude_code(&mut self, cx: &mut gpui::Context<Self>) {
+        let Some(sel) = self.editor_selection(cx) else {
+            self.status = Some("Send to Claude Code needs an open file".into());
+            cx.notify();
+            return;
+        };
+        // A selection that ends at the start of a line does not take that line.
+        let end = if sel.end_line > sel.start_line && sel.end_character == 0 {
+            sel.end_line - 1
+        } else {
+            sel.end_line
+        };
+        let (a, b) = (
+            u32::try_from(sel.start_line).unwrap_or(u32::MAX),
+            u32::try_from(end).unwrap_or(u32::MAX),
+        );
+        self.status = Some(
+            match ferris_idea_claude_link::mention(&self.root, &sel.path, a, b) {
+                Ok(_) => format!(
+                    "Sent {} lines {}–{} to Claude Code",
+                    sel.path
+                        .file_name()
+                        .map_or_else(String::new, |n| n.to_string_lossy().into_owned()),
+                    a + 1,
+                    b + 1
+                ),
+                Err(e) => format!("Not sent to Claude Code: {e}"),
+            },
+        );
+        cx.notify();
+    }
+
     /// The editor of `path` in any tab group of this window.
     fn claude_editor_of(&self, path: &Path) -> Option<Entity<EditorView>> {
         self.editors

@@ -1,8 +1,12 @@
 //! Ruby runtimes, requested version and Bundler (`SPEC-0185` AK-1, AK-2, AK-4) with fake folders.
 
-use std::path::{Path, PathBuf};
+#[cfg(unix)]
+use std::path::Path;
+use std::path::PathBuf;
 
-use ferris_idea_core::{RubySearch, read_bundle, ruby_environment};
+use ferris_idea_core::read_bundle;
+#[cfg(unix)]
+use ferris_idea_core::{RubySearch, ruby_environment};
 
 fn temp(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("ferris-idea-ruby-{name}-{}", std::process::id()));
@@ -11,6 +15,9 @@ fn temp(name: &str) -> PathBuf {
     dir.canonicalize().unwrap()
 }
 
+// The fake runtimes are Unix-shaped (`bin/ruby`, a symbolic link for the shim); Windows runtimes
+// (`ruby.exe`) follow with the Windows tests (docs/architecture/WINDOWS_PORT.md, phase W2).
+#[cfg(unix)]
 fn ruby_at(dir: &Path) -> PathBuf {
     let bin = dir.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
@@ -19,12 +26,14 @@ fn ruby_at(dir: &Path) -> PathBuf {
     exe
 }
 
+#[cfg(unix)]
 struct Fake {
     base: PathBuf,
     root: PathBuf,
     path_dir: PathBuf,
 }
 
+#[cfg(unix)]
 impl Fake {
     fn new(name: &str) -> Self {
         let base = temp(name);
@@ -75,12 +84,14 @@ impl Fake {
     }
 }
 
+#[cfg(unix)]
 impl Drop for Fake {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.base);
     }
 }
 
+#[cfg(unix)]
 #[test]
 fn runtimes_from_every_manager() {
     let f = Fake::new("managers");
@@ -108,6 +119,7 @@ fn runtimes_from_every_manager() {
     assert_eq!(env.reason.as_deref(), Some("first ruby on PATH"));
 }
 
+#[cfg(unix)]
 #[test]
 fn selection_by_version_file() {
     let f = Fake::new("select");
@@ -150,6 +162,7 @@ fn selection_by_version_file() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn mise_and_gemfile_requests() {
     let f = Fake::new("gemfile");

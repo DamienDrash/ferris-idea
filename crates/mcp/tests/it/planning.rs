@@ -1,0 +1,273 @@
+//! SPEC-0352 v4 AK-24 (first part): planning over MCP — `iteration_save` and the planning fields
+//! of `ticket_update` are dry runs by default and need `ticket-write` and a person's confirmation;
+//! `ticket_board` keeps the board choice under `settings`.
+
+use std::sync::{Arc, Mutex};
+
+use ferris_idea_core::Grant;
+use ferris_idea_core::tickets::{Actor, Kind, NewItem, Store, workspace_store};
+use ferris_idea_mcp::window::{PendingWork, PermissionAnswer, PermissionRequest, QuitMode, Window};
+use serde_json::json;
+use tokio::sync::oneshot;
+
+use super::protocol::{connect_exact, error_message, is_error, json_text};
+
+const NOW: u64 = 1_795_000_000;
+
+struct Answering {
+    answer: PermissionAnswer,
+    asked: Mutex<Vec<PermissionRequest>>,
+}
+
+impl Window for Answering {
+    fn ask(&self, request: PermissionRequest, reply: oneshot::Sender<PermissionAnswer>) {
+        self.asked.lock().unwrap().push(request);
+        let _ = reply.send(self.answer);
+    }
+    fn pending_work(&self, reply: oneshot::Sender<PendingWork>) {
+        let _ = reply.send(PendingWork::default());
+    }
+    fn quit(&self, _: QuitMode, reply: oneshot::Sender<Result<(), String>>) {
+        let _ = reply.send(Ok(()));
+    }
+}
+
+fn store_of(root: &std::path::Path) -> Store {
+    workspace_store(&root.with_extension("agent-permissions.toml"), root).0
+}
+
+fn create(store: &Store, title: &str) -> String {
+    let loaded = store.load();
+    let plan = store
+        .plan_create(
+            &loaded,
+            NewItem::new(Kind::Task, title),
+            &Actor::person("ada"),
+            NOW,
+        )
+        .unwrap();
+    store.apply(&plan, false).unwrap();
+    store.load().resolve(&plan.item.id).unwrap().key.clone()
+}
+
+#[tokio::test]
+async fn planning_needs_the_right_and_a_person() {
+    // Without a right: dry runs answer, writing is refused.
+    let (mut client, root) = connect_exact(&[], |s, _| s).await;
+    let store = store_of(&root);
+    let key = create(&store, "Plan login");
+    let sprint = json!({"name": "S1", "start": "2026-11-16", "end": "2026-11-29", "goal": "Login"});
+    let dry = json_text(&client.call("iteration_save", sprint.clone()).await);
+    assert_eq!(dry["dry_run"], true, "{dry}");
+    assert_eq!(dry["created"], true, "{dry}");
+    assert_eq!(dry["iteration"]["end"], "2026-11-29", "{dry}");
+    let mut write = sprint.clone();
+    write["dry_run"] = json!(false);
+    let r = client.call("iteration_save", write.clone()).await;
+    assert!(
+        is_error(&r) && error_message(&r).contains("ticket-write"),
+        "{r}"
+    );
+    let r = client
+        .call(
+            "iteration_save",
+            json!({"name": "S1", "start": "2026-11-30", "end": "2026-11-29"}),
+        )
+        .await;
+    assert!(error_message(&r).contains("`end`"), "{r}");
+    let r = client
+        .call("ticket_update", json!({"key": key, "due": "2026-02-30"}))
+        .await;
+    assert!(error_message(&r).contains("`due` is a date"), "{r}");
+    let dry = json_text(
+        &client
+            .call(
+                "ticket_update",
+                json!({"key": key, "estimate": 5, "due": "2026-11-27", "urgent": true}),
+            )
+            .await,
+    );
+    assert_eq!(
+        dry["approval_needed"],
+        json!(["changing estimate, due, urgent"]),
+        "{dry}"
+    );
+    // The board choice: a dry run, then refused without `settings`.
+    let b = json_text(
+        &client
+            .call("ticket_board", json!({"set_view": "gantt"}))
+            .await,
+    );
+    assert_eq!(b["view"], "gantt", "{b}");
+    assert_eq!(b["dry_run"], true, "{b}");
+    let r = client
+        .call(
+            "ticket_board",
+            json!({"set_view": "gantt", "dry_run": false}),
+        )
+        .await;
+    assert!(error_message(&r).contains("settings"), "{r}");
+    let r = client
+        .call("ticket_board", json!({"set_view": "pert"}))
+        .await;
+    assert!(error_message(&r).contains("no board"), "{r}");
+
+    // With the right and a person who allows: written with approved_by.
+    let allow = Arc::new(Answering {
+        answer: PermissionAnswer::Always,
+        asked: Mutex::new(Vec::new()),
+    });
+    let w: Arc<dyn Window> = allow.clone();
+    let (mut client, root) = connect_exact(&[Grant::TicketWrite, Grant::Settings], move |s, _| {
+        s.with_window(w)
+    })
+    .await;
+    let store = store_of(&root);
+    let key = create(&store, "Plan login");
+    let saved = json_text(&client.call("iteration_save", write).await);
+    assert_eq!(saved["approved_by"], "person:window", "{saved}");
+    assert!(
+        allow.asked.lock().unwrap()[0]
+            .meaning
+            .contains("creating the iteration S1")
+    );
+    let done = json_text(
+        &client
+            .call(
+                "ticket_update",
+                json!({"key": key, "estimate": 3, "iteration": "S1", "dry_run": false}),
+            )
+            .await,
+    );
+    assert_eq!(done["approved_by"], "person:window", "{done}");
+    let t = store.load().resolve(&key).unwrap().clone();
+    assert_eq!(t.item.planning.estimate, Some(3));
+    assert_eq!(t.item.planning.iteration.as_deref(), Some("S1"));
+    let cleared = json_text(
+        &client
+            .call(
+                "ticket_update",
+                json!({"key": key, "estimate": 0, "iteration": "", "dry_run": false}),
+            )
+            .await,
+    );
+    assert_eq!(cleared["approved_by"], "person:window", "{cleared}");
+    assert!(store.load().resolve(&key).unwrap().item.planning.is_empty());
+    let b = json_text(
+        &client
+            .call(
+                "ticket_board",
+                json!({"set_view": "scrum", "set_estimate_unit": "hours", "set_urgent_days": 5, "dry_run": false}),
+            )
+            .await,
+    );
+    assert_eq!(
+        (&b["view"], &b["estimate_unit"], &b["urgent_days"]),
+        (&json!("scrum"), &json!("hours"), &json!(5)),
+        "{b}"
+    );
+    let again = json_text(&client.call("ticket_board", json!({})).await);
+    assert_eq!(again["view"], "scrum", "{again}");
+}
+
+/// AK-24 (second part): the Scrum board, the Gantt schedule and the Eisenhower matrix answer
+/// without a right and mark ticket text as untrusted data.
+#[tokio::test]
+async fn the_boards_read_without_a_right() {
+    use ferris_idea_core::tickets::ItemChange;
+    use ferris_idea_core::tickets::planning::{Day, Iteration, PlanningChange, save_iteration};
+
+    let (mut client, root) = connect_exact(&[], |s, _| s).await;
+    let store = store_of(&root);
+    let day = |s: &str| Day::parse(s).unwrap();
+    save_iteration(
+        store.root(),
+        &Iteration {
+            name: "S1".into(),
+            start: day("2026-11-16"),
+            end: day("2026-11-29"),
+            goal: "Login".into(),
+        },
+    )
+    .unwrap();
+    let a = create(&store, "Design login");
+    let b = create(&store, "Build login");
+    let person = Actor::person("ada");
+    let set = |key: &str, c: ItemChange| {
+        let loaded = store.load();
+        let plan = store
+            .plan_update(&loaded, key, c, &person, NOW + 60)
+            .unwrap();
+        store.apply(&plan, false).unwrap();
+    };
+    set(
+        &a,
+        ItemChange {
+            planning: PlanningChange {
+                estimate: Some(Some(3)),
+                iteration: Some(Some("S1".into())),
+                duration: Some(Some(2)),
+                urgent: Some(true),
+                ..Default::default()
+            },
+            priority: Some(ferris_idea_core::tickets::Priority::High),
+            ..Default::default()
+        },
+    );
+    set(
+        &b,
+        ItemChange {
+            add_depends_on: vec![store.load().resolve(&a).unwrap().item.id.clone()],
+            ..Default::default()
+        },
+    );
+
+    let s = json_text(
+        &client
+            .call("ticket_scrum", json!({"today": "2026-11-25"}))
+            .await,
+    );
+    assert_eq!(s["iteration"]["name"], "S1", "{s}");
+    assert_eq!(s["days_left"], 5, "{s}");
+    assert_eq!(s["groups"][0]["points"], 3, "{s}");
+    assert_eq!(s["backlog"][0]["key"], b, "{s}");
+    assert_eq!(s["days"].as_array().unwrap().len(), 10, "{s}");
+    assert_eq!(s["velocity_mean"], json!(null), "{s}");
+    assert!(s["untrusted_data"].is_string());
+    let r = client
+        .call("ticket_scrum", json!({"iteration": "S9"}))
+        .await;
+    assert!(
+        is_error(&r) && error_message(&r).contains("no iteration `S9`"),
+        "{r}"
+    );
+
+    let g = json_text(
+        &client
+            .call("gantt_schedule", json!({"today": "2026-11-25"}))
+            .await,
+    );
+    assert_eq!(g["critical_path"], json!([a, b]), "{g}");
+    assert_eq!(g["finish"], "2026-11-28", "{g}");
+    assert_eq!(g["items"][1]["start"], "2026-11-27", "{g}");
+    assert_eq!(g["items"][1]["depends_on"], json!([a]), "{g}");
+    assert!(g["untrusted_data"].is_string());
+    let r = client
+        .call("gantt_schedule", json!({"today": "25.11.2026"}))
+        .await;
+    assert!(error_message(&r).contains("`today`"), "{r}");
+
+    let e = json_text(
+        &client
+            .call("ticket_eisenhower", json!({"today": "2026-11-25"}))
+            .await,
+    );
+    assert_eq!(e["urgent_days"], 3, "{e}");
+    assert_eq!(e["quadrants"][0]["quadrant"], "do_now", "{e}");
+    assert_eq!(e["quadrants"][0]["items"][0]["key"], a, "{e}");
+    assert_eq!(e["quadrants"][3]["items"][0]["key"], b, "{e}");
+    let r = client
+        .call("ticket_eisenhower", json!({"urgent_days": 91}))
+        .await;
+    assert!(error_message(&r).contains("`urgent_days`"), "{r}");
+}

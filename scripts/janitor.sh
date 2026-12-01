@@ -10,7 +10,7 @@
 #
 # Never touched: the main checkout, a worktree with uncommitted or untracked files (its build
 # folders aside), a branch checked out somewhere, `main`, `queue/*`, `schleuse/probe/*` (the
-# Schleuse removes those itself), a branch whose pull request is open, a branch whose pull
+# merge queue removes those itself), a branch whose pull request is open, a branch whose pull
 # request was closed without merging (listed, for a person to decide).
 # A branch counts as merged when merging it into main would leave main as it is, or when its pull
 # request is merged with the branch's tip as its head (no commit after the merge). Between 2026-10-30 and 2026-11-23 the clone grew to 39 worktrees

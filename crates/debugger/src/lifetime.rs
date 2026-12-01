@@ -118,14 +118,9 @@ fn signal(pid: u32, signal: Option<nix::sys::signal::Signal>) -> bool {
 }
 
 /// Whether `p` still runs (its id exists; the command line is checked before a kill).
+#[cfg(unix)]
 fn exists(p: &Started) -> bool {
-    #[cfg(unix)]
-    return signal(p.pid, None);
-    #[cfg(not(unix))]
-    {
-        let _ = p;
-        false
-    }
+    signal(p.pid, None)
 }
 
 /// Ends `processes`: `SIGTERM` to each that still runs the same command line, `SIGKILL` to those

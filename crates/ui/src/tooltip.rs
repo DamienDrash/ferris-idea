@@ -843,8 +843,10 @@ pub fn declared_text(name: &str, keymap: &Keymap, macos: bool) -> Option<String>
     })
 }
 
-/// The shared tooltip view on GPUI (behaviour 8).
-#[cfg(feature = "view")]
+/// The shared tooltip view on GPUI (behaviour 8). GPUI is a dependency only on macOS and Linux
+/// until its Windows backend is taken up (ADR-0036 phase W3), so elsewhere the view is left out
+/// even when the feature is on.
+#[cfg(all(feature = "view", any(target_os = "macos", target_os = "linux")))]
 pub mod view {
     use gpui::prelude::*;
     use gpui::{AnyView, App, Context, Window, canvas, div, px};

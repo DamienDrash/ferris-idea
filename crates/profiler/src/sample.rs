@@ -93,6 +93,8 @@ pub fn parse_sample(text: &str) -> Profile {
         roots,
         notes,
         lines: Vec::new(),
+        total_time: None,
+        timeline: None,
     }
 }
 

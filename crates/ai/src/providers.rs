@@ -591,7 +591,7 @@ pub fn load(file: &Path, workspace: &Path) -> Loaded {
     }
 }
 
-/// Writes `text` atomically with mode 0600.
+/// Writes `text` atomically, readable by its owner only (`ferris_idea_core::private_fs`).
 fn write_private(file: &Path, text: &str) -> Result<(), String> {
     let dir = file.parent().unwrap_or(Path::new("."));
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -600,13 +600,7 @@ fn write_private(file: &Path, text: &str) -> Result<(), String> {
         use std::io::Write as _;
         let mut options = std::fs::OpenOptions::new();
         options.write(true).create(true).truncate(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt as _;
-            options.mode(0o600);
-        }
-        let mut f = options
-            .open(&tmp)
+        let mut f = ferris_idea_core::private_fs::open(&tmp, &mut options)
             .map_err(|e| format!("{}: {e}", tmp.display()))?;
         f.write_all(text.as_bytes())
             .and_then(|()| f.sync_all())

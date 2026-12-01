@@ -25,6 +25,7 @@ public class Shop {
         List<Item> all = List.of(a, new Item(\"ink\", 1, 400));
         System.out.println(totalValue(all));
         Rec r = new Rec(\"x\", 1);
+        int c = r.cents();
         Function<String, Integer> f = String::length;
         Runnable run = new Runnable() { public void run() { new Rec(\"inner\", 0); } };
         Shop s = new Shop();
@@ -159,6 +160,31 @@ async fn method_references_and_record_constructors() {
     let println = short.iter().position(|n| *n == "println").unwrap();
     let runnable = short.iter().position(|n| *n == "Runnable").unwrap();
     assert!(println < rec && rec < runnable, "{names:?}");
+    // The implicitly declared accessor of a record component (`SPEC-0082` v9 AK-16).
+    let cents = short.iter().position(|n| *n == "cents").expect("cents");
+    assert_eq!(
+        short.iter().filter(|n| **n == "cents").count(),
+        1,
+        "{names:?}"
+    );
+    assert!(rec < cents && cents < runnable, "{names:?}");
+    let (line, _) = at(SHOP, "r.cents()", 0);
+    let column = SHOP
+        .lines()
+        .nth(line as usize)
+        .unwrap()
+        .find("r.cents()")
+        .unwrap() as u64;
+    assert_eq!(
+        tree.children[cents]
+            .call_sites
+            .iter()
+            .map(|r| (r.start_line, r.start_character))
+            .collect::<Vec<_>>(),
+        vec![(line, column)],
+        "{:?}",
+        tree.children[cents]
+    );
     let node = &tree.children[rec];
     let (rec_line, rec_character) = at(SHOP, "Rec(String", 0);
     assert_eq!(

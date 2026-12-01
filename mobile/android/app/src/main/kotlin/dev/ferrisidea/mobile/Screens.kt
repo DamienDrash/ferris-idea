@@ -1,7 +1,6 @@
 package dev.ferrisidea.mobile
 
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,12 +14,14 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -45,8 +46,6 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import uniffi.ferris_idea_mobile.EntryKind
 import uniffi.ferris_idea_mobile.RemoteEntry
-import uniffi.ferris_idea_mobile.RemoteFile
-import uniffi.ferris_idea_mobile.RemoteProject
 
 @Composable
 fun App(model: AppModel) {
@@ -54,21 +53,26 @@ fun App(model: AppModel) {
         Box(Modifier.safeDrawingPadding().imePadding()) {
             when (val s = model.screen) {
                 is Screen.Pair -> PairScreen(model)
+                is Screen.Scan -> ScanScreen(model)
                 is Screen.Digits -> DigitsScreen(model, s)
-                is Screen.Open -> OpenScreen(model, s.address)
-                is Screen.Files ->
-                    if (s.file != null) FileScreen(model, s.project, s.file)
-                    else FolderScreen(model, s)
+                is Screen.Files -> ProjectScreen(model, s)
             }
             if (model.busy) {
                 CircularProgressIndicator(Modifier.align(Alignment.Center))
+            }
+            model.notice?.let {
+                AlertDialog(
+                    onDismissRequest = { model.notice = null },
+                    confirmButton = { TextButton(onClick = { model.notice = null }) { Text("OK") } },
+                    text = { Text(it) },
+                )
             }
         }
     }
 }
 
 @Composable
-private fun Title(text: String, action: (@Composable () -> Unit)? = null) {
+internal fun Title(text: String, action: (@Composable () -> Unit)? = null) {
     Row(
         Modifier.fillMaxWidth().padding(16.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -80,13 +84,20 @@ private fun Title(text: String, action: (@Composable () -> Unit)? = null) {
 }
 
 @Composable
-private fun ErrorText(model: AppModel) {
+internal fun ErrorText(model: AppModel) {
+    val scope = rememberCoroutineScope()
     model.error?.let {
-        Text(
-            it,
-            color = MaterialTheme.colorScheme.error,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp).testTag("error"),
-        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                it,
+                color = MaterialTheme.colorScheme.error,
+                modifier =
+                    Modifier.weight(1f).padding(horizontal = 16.dp, vertical = 8.dp).testTag("error"),
+            )
+            if (model.screen is Screen.Files) {
+                TextButton(onClick = { scope.launch { model.reconnect() } }) { Text("Reconnect") }
+            }
+        }
     }
 }
 
@@ -100,6 +111,9 @@ private fun PairScreen(model: AppModel) {
         ErrorText(model)
         Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Pair with a computer", style = MaterialTheme.typography.titleMedium)
+            Button(onClick = { model.screen = Screen.Scan }, enabled = !model.busy) {
+                Text("Scan QR code")
+            }
             OutlinedTextField(
                 address,
                 { address = it },
@@ -139,12 +153,15 @@ private fun PairScreen(model: AppModel) {
             for (host in model.hosts) {
                 Row(
                     Modifier.fillMaxWidth()
-                        .clickable(enabled = !model.busy) { model.screen = Screen.Open(host.address) }
+                        .clickable(enabled = !model.busy) { scope.launch { model.open(host.address) } }
                         .padding(horizontal = 16.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(Modifier.weight(1f)) {
-                        Text(host.address)
+                        Text(host.folder ?: host.address)
+                        if (host.folder != null) {
+                            Text(host.address, style = MaterialTheme.typography.bodySmall)
+                        }
                         Text(
                             host.fingerprint,
                             fontFamily = FontFamily.Monospace,
@@ -201,29 +218,30 @@ private fun DigitsScreen(model: AppModel, s: Screen.Digits) {
     }
 }
 
+/** A project with its four tabs (v4 behaviour 24). */
 @Composable
-private fun OpenScreen(model: AppModel, address: String) {
-    val scope = rememberCoroutineScope()
-    var folder by rememberSaveable { mutableStateOf("") }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        Title("Open project")
-        ErrorText(model)
-        Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Project folder on $address", style = MaterialTheme.typography.titleMedium)
-            OutlinedTextField(
-                folder,
-                { folder = it },
-                label = { Text("/path/the/host/serves") },
-                singleLine = true,
-                enabled = !model.busy,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false),
-                modifier = Modifier.fillMaxWidth().testTag("folder"),
-            )
-            Button(
-                onClick = { scope.launch { model.open(address, folder) } },
-                enabled = folder.isNotBlank() && !model.busy,
-            ) {
-                Text("Open")
+private fun ProjectScreen(model: AppModel, s: Screen.Files) {
+    Column(Modifier.fillMaxSize()) {
+        Box(Modifier.weight(1f)) {
+            when {
+                s.file != null -> EditorScreen(model, s.project, s.file, s.line)
+                s.tab == Tab.FILES -> FolderScreen(model, s)
+                s.tab == Tab.SEARCH -> SearchScreen(model, s)
+                s.tab == Tab.RUN -> RunScreen(model, s.project)
+                else -> GitScreen(model, s.project)
+            }
+        }
+        if (s.file == null) {
+            NavigationBar {
+                for (tab in Tab.entries) {
+                    NavigationBarItem(
+                        selected = s.tab == tab,
+                        onClick = { model.screen = s.copy(tab = tab, folders = listOf(".")) },
+                        icon = {},
+                        label = { Text(tab.label) },
+                        modifier = Modifier.testTag("tab-${tab.name.lowercase()}"),
+                    )
+                }
             }
         }
     }
@@ -238,7 +256,7 @@ private fun FolderScreen(model: AppModel, s: Screen.Files) {
         model.run { s.project.list(path) }?.let { entries = it }
     }
     Column(Modifier.fillMaxSize()) {
-        Title(if (path == ".") s.root else path) {
+        Title(if (path == ".") s.name else path) {
             if (path == ".") {
                 TextButton(onClick = { scope.launch { model.close(s.project) } }) { Text("Close") }
             }
@@ -264,31 +282,6 @@ private fun FolderScreen(model: AppModel, s: Screen.Files) {
                             .padding(horizontal = 16.dp, vertical = 14.dp),
                 )
                 HorizontalDivider()
-            }
-        }
-    }
-}
-
-@Composable
-private fun FileScreen(model: AppModel, project: RemoteProject, path: String) {
-    var file by remember(project, path) { mutableStateOf<RemoteFile?>(null) }
-    LaunchedEffect(project, path) { file = model.run { project.readFile(path) } }
-    Column(Modifier.fillMaxSize()) {
-        Title(path)
-        ErrorText(model)
-        file?.let { f ->
-            SelectionContainer {
-                Text(
-                    f.text ?: "This file is not text (${f.size} bytes).",
-                    fontFamily = FontFamily.Monospace,
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier =
-                        Modifier.fillMaxSize()
-                            .verticalScroll(rememberScrollState())
-                            .horizontalScroll(rememberScrollState())
-                            .padding(16.dp)
-                            .testTag("file-text"),
-                )
             }
         }
     }

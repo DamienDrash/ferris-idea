@@ -71,6 +71,14 @@ struct State {
     history: Vec<String>,
     /// Last time handed out, so times always grow.
     clock: i128,
+    /// Networks (`SPEC-0119` v7): id, name, driver.
+    networks: Vec<(String, String, String)>,
+    /// Volume names.
+    volumes: Vec<String>,
+    /// Volumes mounted: container name, volume name.
+    mounts: Vec<(String, String)>,
+    /// Names of paused containers.
+    paused: Vec<String>,
 }
 
 fn now_nanos() -> i128 {
@@ -152,6 +160,20 @@ impl State {
     }
 }
 
+/// A one-entry ustar archive of `name` with `data`, as the engine's archive endpoint sends it.
+fn tar_of(name: &str, data: &[u8]) -> Vec<u8> {
+    let mut h = [0u8; 512];
+    h[..name.len()].copy_from_slice(name.as_bytes());
+    h[100..107].copy_from_slice(b"0000644");
+    h[124..135].copy_from_slice(format!("{:011o}", data.len()).as_bytes());
+    h[156] = b'0';
+    h[257..262].copy_from_slice(b"ustar");
+    let mut out = h.to_vec();
+    out.extend_from_slice(data);
+    out.resize(out.len().div_ceil(512) * 512 + 1024, 0);
+    out
+}
+
 fn chunk(body: &[u8]) -> Vec<u8> {
     let mut out = format!("{:x}\r\n", body.len()).into_bytes();
     out.extend_from_slice(body);
@@ -167,7 +189,20 @@ fn log_frame(stream: u8, t: i128, text: &str, timestamps: bool) -> Vec<u8> {
     }
 }
 
-fn container_json(c: &Fc, images: &[Fi]) -> String {
+fn container_json(c: &Fc, s: &State) -> String {
+    let images = &s.images;
+    let mounts: Vec<String> = s
+        .mounts
+        .iter()
+        .filter(|m| m.0 == c.name)
+        .map(|m| {
+            format!(
+                r#"{{"Type":"volume","Name":"{}","Destination":"/data"}}"#,
+                m.1
+            )
+        })
+        .collect();
+    let paused = s.paused.contains(&c.name);
     let network = &c.network;
     let image_id = images
         .iter()
@@ -180,22 +215,23 @@ fn container_json(c: &Fc, images: &[Fi]) -> String {
         (false, _) => "Exited (0) 1 second ago".to_owned(),
     };
     format!(
-        r#"{{"Id":"{}","Names":["/{}"],"Image":"{}","ImageID":"{image_id}","State":"{}","Status":"{status}","Ports":[{}],"Labels":{{{}}},"NetworkSettings":{{"Networks":{{"{network}":{{}}}}}}}}"#,
+        r#"{{"Id":"{}","Names":["/{}"],"Image":"{}","ImageID":"{image_id}","State":"{}","Status":"{status}","Ports":[{}],"Labels":{{{}}},"Mounts":[{}],"NetworkSettings":{{"Networks":{{"{network}":{{}}}}}}}}"#,
         c.id,
         c.name,
         c.image,
-        if c.running { "running" } else { "exited" },
+        match (c.running, paused) {
+            (true, true) => "paused",
+            (true, false) => "running",
+            _ => "exited",
+        },
         c.ports,
-        c.labels
+        c.labels,
+        mounts.join(",")
     )
 }
 
 fn containers_json(s: &State) -> String {
-    let items: Vec<String> = s
-        .containers
-        .iter()
-        .map(|c| container_json(c, &s.images))
-        .collect();
+    let items: Vec<String> = s.containers.iter().map(|c| container_json(c, s)).collect();
     format!("[{}]", items.join(","))
 }
 
@@ -368,6 +404,23 @@ fn first_containers(st: &mut State) {
             network: "bridge".into(),
         },
     ];
+    st.networks = ["bridge", "host", "none", "shop_default", "spare"]
+        .iter()
+        .enumerate()
+        .map(|(i, n)| {
+            let driver = match *n {
+                "host" | "none" => *n,
+                _ => "bridge",
+            };
+            (
+                format!("{i}{}", "f".repeat(15)),
+                (*n).to_owned(),
+                driver.to_owned(),
+            )
+        })
+        .collect();
+    st.volumes = vec!["web-data".into(), "keep".into(), "e".repeat(64)];
+    st.mounts = vec![("web".into(), "web-data".into())];
     st.images = vec![
         Fi {
             id: "sha256:cccccccccccc3333".into(),
@@ -460,6 +513,28 @@ fn serve(
                 }
                 let command = exec.1.join(" ");
                 let mut out = b"HTTP/1.1 200 OK\r\nContent-Type: application/vnd.docker.multiplexed-stream\r\n\r\n".to_vec();
+                // `ls -1Ap -- <path>` lists a small tree (`SPEC-0119` v7 behaviour 20).
+                if let Some(path) = command.strip_prefix("ls -1Ap -- ") {
+                    let (text, code) = match path {
+                        "/" => ("bin/\netc/\n.dockerenv\n", 0),
+                        "/etc" => ("nginx/\nhosts\n", 0),
+                        "/etc/nginx" => ("nginx.conf\n", 0),
+                        _ => ("", 1),
+                    };
+                    if code == 0 {
+                        out.extend(frame(1, text.as_bytes()));
+                    } else {
+                        out.extend(frame(
+                            2,
+                            format!("ls: {path}: No such file or directory\n").as_bytes(),
+                        ));
+                    }
+                    let _ = stream.write_all(&out);
+                    if let Some(e) = st.execs.iter_mut().find(|e| e.0 == id) {
+                        e.3 = Some(code);
+                    }
+                    continue;
+                }
                 out.extend(frame(1, format!("ran: {command}\n").as_bytes()));
                 out.extend(frame(2, b"note\n"));
                 let _ = stream.write_all(&out);
@@ -518,6 +593,8 @@ fn serve(
                 let json = containers_json(&State {
                     containers: list,
                     images: st.images.clone(),
+                    mounts: st.mounts.clone(),
+                    paused: st.paused.clone(),
                     ..State::default()
                 });
                 respond(&mut stream, "200 OK", json.as_bytes(), true)
@@ -631,6 +708,87 @@ fn serve(
                     false,
                 );
             }
+            ("GET", "/networks") => {
+                let list: Vec<serde_json::Value> = st
+                    .networks
+                    .iter()
+                    .map(|(id, name, driver)| {
+                        serde_json::json!({"Id": id, "Name": name, "Driver": driver, "Scope": "local"})
+                    })
+                    .collect();
+                let body = serde_json::json!(list).to_string();
+                respond(&mut stream, "200 OK", body.as_bytes(), false);
+            }
+            (m, p) if p.starts_with("/networks/") => {
+                let key = p.trim_start_matches("/networks/").to_owned();
+                let Some(at) = st
+                    .networks
+                    .iter()
+                    .position(|n| n.0.starts_with(&key) || n.1 == key)
+                else {
+                    let body = format!(r#"{{"message":"network {key} not found"}}"#);
+                    respond(&mut stream, "404 Not Found", body.as_bytes(), false);
+                    continue;
+                };
+                let (id, name, driver) = st.networks[at].clone();
+                if m == "DELETE" {
+                    st.networks.remove(at);
+                    st.emit("network", "destroy", &id, &name);
+                    respond(&mut stream, "204 No Content", b"", false);
+                    continue;
+                }
+                let attached: serde_json::Map<String, serde_json::Value> = st
+                    .containers
+                    .iter()
+                    .filter(|c| c.network == name)
+                    .map(|c| {
+                        let v = serde_json::json!({"Name": c.name, "IPv4Address": "172.18.0.2/16"});
+                        (c.id.clone(), v)
+                    })
+                    .collect();
+                let json = serde_json::json!({
+                    "Id": id, "Name": name, "Driver": driver, "Scope": "local", "Internal": false,
+                    "Attachable": false,
+                    "IPAM": {"Config": [{"Subnet": "172.18.0.0/16", "Gateway": "172.18.0.1"}]},
+                    "Containers": attached,
+                    "Labels": {"com.docker.compose.network": "default", "api_token": "test-only-not-a-secret"},
+                });
+                respond(&mut stream, "200 OK", json.to_string().as_bytes(), false);
+            }
+            ("GET", "/volumes") => {
+                let list: Vec<serde_json::Value> = st
+                    .volumes
+                    .iter()
+                    .map(|n| serde_json::json!({"Name": n, "Driver": "local"}))
+                    .collect();
+                let body = serde_json::json!({"Volumes": list, "Warnings": null}).to_string();
+                respond(&mut stream, "200 OK", body.as_bytes(), false);
+            }
+            (m, p) if p.starts_with("/volumes/") => {
+                let key = p.trim_start_matches("/volumes/").to_owned();
+                let Some(at) = st.volumes.iter().position(|n| *n == key) else {
+                    let body = format!(r#"{{"message":"get {key}: no such volume"}}"#);
+                    respond(&mut stream, "404 Not Found", body.as_bytes(), false);
+                    continue;
+                };
+                if m == "DELETE" {
+                    if st.mounts.iter().any(|x| x.1 == key) {
+                        let body = br#"{"message":"volume is in use"}"#;
+                        respond(&mut stream, "409 Conflict", body, false);
+                        continue;
+                    }
+                    st.volumes.remove(at);
+                    st.emit("volume", "destroy", &key, &key);
+                    respond(&mut stream, "204 No Content", b"", false);
+                    continue;
+                }
+                let json = serde_json::json!({
+                    "Name": key, "Driver": "local", "Scope": "local",
+                    "Mountpoint": format!("/var/lib/docker/volumes/{key}/_data"),
+                    "CreatedAt": "2026-11-24T08:00:00Z", "Labels": {},
+                });
+                respond(&mut stream, "200 OK", json.to_string().as_bytes(), false);
+            }
             _ if st.find(&target).is_none() => respond(
                 &mut stream,
                 "404 Not Found",
@@ -672,6 +830,47 @@ fn serve(
                     format!(r#"{{"Id":"{id}"}}"#).as_bytes(),
                     false,
                 );
+            }
+            ("GET", p) if p.contains("/archive?path=") => {
+                let path = query(p, "path").unwrap_or("").replace("%2F", "/");
+                let data: &[u8] = match path.as_str() {
+                    "/etc/hosts" => b"127.0.0.1 localhost\n",
+                    "/etc/nginx/nginx.conf" => b"worker_processes 1;\n",
+                    _ => {
+                        let body = format!(
+                            r#"{{"message":"Could not find the file {path} in container {target}"}}"#
+                        );
+                        respond(&mut stream, "404 Not Found", body.as_bytes(), false);
+                        continue;
+                    }
+                };
+                let name = path.rsplit('/').next().unwrap_or("");
+                respond(&mut stream, "200 OK", &tar_of(name, data), true);
+            }
+            ("GET", p) if p.ends_with("/top") => {
+                let running = st.find(&target).is_some_and(|c| c.running);
+                if !running {
+                    let body = format!(r#"{{"message":"container {target} is not running"}}"#);
+                    respond(&mut stream, "409 Conflict", body.as_bytes(), false);
+                    continue;
+                }
+                let body = br#"{"Titles":["UID","PID","CMD"],"Processes":[["root","1","nginx: master process"],["101","29","nginx: worker process"]]}"#;
+                respond(&mut stream, "200 OK", body, false);
+            }
+            ("POST", p) if p.ends_with("/pause") || p.ends_with("/unpause") => {
+                let running = st.find(&target).is_some_and(|c| c.running);
+                if !running {
+                    let body = format!(r#"{{"message":"Container {target} is not running"}}"#);
+                    respond(&mut stream, "409 Conflict", body.as_bytes(), false);
+                    continue;
+                }
+                let name = st.find(&target).map(|c| c.name.clone()).unwrap_or_default();
+                if p.ends_with("/unpause") {
+                    st.paused.retain(|n| *n != name);
+                } else if !st.paused.contains(&name) {
+                    st.paused.push(name);
+                }
+                respond(&mut stream, "204 No Content", b"", false);
             }
             ("GET", p) if p.contains("/logs?") => {
                 let timestamps = query(p, "timestamps") == Some("1");
@@ -953,6 +1152,40 @@ case "$*" in
       {{"kind":"Pod","metadata":{{"name":"web-7d9","namespace":"shop","creationTimestamp":"2026-11-01T10:00:00Z"}},"spec":{{"containers":[{{"image":"nginx:1.27","ports":[{{"containerPort":80}}]}}]}},"status":{{"phase":"Running","containerStatuses":[{{"ready":true,"restartCount":2,"state":{{"running":{{}}}}}}]}}}},
       {{"kind":"Deployment","metadata":{{"name":"web","namespace":"shop","creationTimestamp":"2026-11-01T10:00:00Z"}},"spec":{{"replicas":2}},"status":{{"readyReplicas":1}}}}
     ]}}' ;;
+  "get cronjobs,replicasets,replicationcontrollers -o json --context dev --namespace shop")
+    echo '{{"items":[
+      {{"kind":"CronJob","metadata":{{"name":"nightly","namespace":"shop","creationTimestamp":"2026-11-01T10:00:00Z"}},"spec":{{"schedule":"0 3 * * *"}},"status":{{}}}},
+      {{"kind":"ReplicaSet","metadata":{{"name":"web-5f6","namespace":"shop","creationTimestamp":"2026-11-01T10:00:00Z"}},"spec":{{"replicas":2}},"status":{{"readyReplicas":1}}}}
+    ]}}' ;;
+  "get ingresses,networkpolicies -o json --context dev --namespace shop")
+    echo '{{"items":[{{"kind":"Ingress","metadata":{{"name":"web","namespace":"shop","creationTimestamp":"2026-11-01T10:00:00Z"}},"spec":{{"ingressClassName":"traefik","rules":[{{"host":"shop.test"}}]}},"status":{{}}}}]}}' ;;
+  "get configmaps -o json --context dev --namespace shop")
+    echo '{{"items":[{{"kind":"ConfigMap","metadata":{{"name":"web-config","namespace":"shop","creationTimestamp":"2026-11-01T10:00:00Z"}},"data":{{"a":"1","b":"2"}}}}]}}' ;;
+  "get secrets -o go-template="*" --context dev --namespace shop")
+    printf 'db\tOpaque\t2026-11-01T10:00:00Z\tpassword user \n' ;;
+  "get persistentvolumeclaims -o json --context dev --namespace shop")
+    echo '{{"items":[{{"kind":"PersistentVolumeClaim","metadata":{{"name":"data","namespace":"shop"}},"spec":{{"storageClassName":"local-path"}},"status":{{"phase":"Bound","capacity":{{"storage":"1Gi"}},"accessModes":["ReadWriteOnce"]}}}}]}}' ;;
+  "get persistentvolumes,storageclasses -o json --context dev")
+    echo '{{"items":[{{"kind":"StorageClass","metadata":{{"name":"local-path"}},"provisioner":"rancher.io/local-path","reclaimPolicy":"Delete"}}]}}' ;;
+  "get customresourcedefinitions -o json --context dev")
+    echo 'Error from server (Forbidden): customresourcedefinitions is forbidden' >&2; exit 1 ;;
+  "get events -o json --context dev --namespace shop")
+    echo '{{"items":[
+      {{"kind":"Event","type":"Normal","reason":"Pulled","message":"pulled nginx","count":1,"involvedObject":{{"kind":"Pod","name":"web-7d9"}},"lastTimestamp":"2026-11-24T07:00:00Z"}},
+      {{"kind":"Event","type":"Warning","reason":"BackOff","message":"Back-off restarting","count":3,"involvedObject":{{"kind":"Pod","name":"web-7d9"}},"lastTimestamp":"2026-11-24T08:00:00Z"}}
+    ]}}' ;;
+  "get pod/web-7d9 -o json --context dev --namespace shop")
+    n=$(cat '{dir}/debug.name' 2>/dev/null)
+    echo '{{"apiVersion":"v1","kind":"Pod","metadata":{{"name":"web-7d9","namespace":"shop"}},"spec":{{"containers":[{{"name":"web","image":"nginx:1.27","env":[{{"name":"DB_PASSWORD","value":"test-only-not-a-secret"}},{{"name":"MODE","value":"dev"}}]}}]}},"status":{{"ephemeralContainerStatuses":[{{"name":"'"$n"'","state":{{"terminated":{{"exitCode":0}}}}}}]}}}}' ;; # ggignore
+  "get secret/db -o json --context dev --namespace shop")
+    echo '{{"apiVersion":"v1","kind":"Secret","metadata":{{"name":"db","namespace":"shop"}},"type":"Opaque","data":{{"password":"dGVzdC1vbmx5LW5vdC1hLXNlY3JldA=="}}}}' ;; # ggignore
+  "describe pod web-7d9 --context dev --namespace shop")
+    printf 'Name:         web-7d9\nNamespace:    shop\nContainers:\n  web:\n    Environment:\n      DB_PASSWORD:  test-only-not-a-secret\n      MODE:         dev\n' ;; # ggignore
+  "debug web-7d9 --image=busybox:1.36.1 --target=web --profile=general --container="*" --context dev --namespace shop -- "*)
+    for a in "$@"; do case "$a" in --container=*) echo "${{a#--container=}}" > '{dir}/debug.name' ;; esac; done
+    echo "Defaulting debug container name" >&2 ;;
+  "logs web-7d9 -c "*" --context dev --namespace shop")
+    echo "debug output" ;;
   "get deployments,statefulsets,daemonsets,jobs,pods,services -o json --context prod --namespace default")
     echo 'error: You must be logged in to the server (Unauthorized)' >&2; exit 1 ;;
   "logs web-7d9 --all-containers=true --prefix=false --tail="*" --context dev --namespace shop")
@@ -970,7 +1203,8 @@ case "$*" in
   *) echo "error: unknown call: $*" >&2; exit 1 ;;
 esac
 "#,
-        log = log.display()
+        log = log.display(),
+        dir = dir.display()
     );
     let path = dir.join("kubectl");
     std::fs::write(&path, script)?;

@@ -366,50 +366,35 @@ async fn server_usages_in(
     };
     let result = async {
         let params = o.position(line, character);
+        let ask = Asked {
+            root,
+            file,
+            text,
+            line,
+            character,
+            symbol,
+        };
+        let answered = ask
+            .definition(&mut o, &mut target, &params, left(), stop.clone())
+            .await?;
+        let mut references = params.clone();
+        references["context"] = json!({"includeDeclaration": false});
         match o
-            .ask_bounded(
-                "textDocument/definition",
-                params.clone(),
-                left().min(DEFINITION_WAIT),
-                stop.clone(),
-            )
+            .ask_bounded("textDocument/references", references, left(), stop.clone())
             .await
         {
             Ok(v) => {
                 let found = parse_locations(&v, &mut o.files);
-                target.declaration = project_only(root, found.clone()).into_iter().next();
-                if target.declaration.is_none() && found.is_empty() {
-                    // No answer: the declaration under the caret, from the syntax tree, so it is
-                    // not listed as a usage (`SPEC-0293` v12 behaviour 29).
-                    target.declaration =
-                        syntax_declaration(root, file, text, line, character, symbol);
+                // A server still loading the workspace (gopls under load) may answer the
+                // definition only after `DEFINITION_WAIT`; it has loaded it once it answered the
+                // references, so the declaration is asked again: on a usage the syntax tree has
+                // none, and without it the comment mentions are missing (`SPEC-0293` v12
+                // behaviour 30).
+                if !answered {
+                    ask.definition(&mut o, &mut target, &params, left(), stop.clone())
+                        .await?;
                 }
-                if target.declaration.is_none() {
-                    target.outside = outside_locations(&v)
-                        .into_iter()
-                        .next()
-                        .or_else(|| found.first().map(|l| l.path.display().to_string()));
-                }
-            }
-            Err(e @ LspError::Stopped(_)) => return Err(e),
-            Err(_) => {
-                target.declaration = syntax_declaration(root, file, text, line, character, symbol);
-            }
-        }
-        let mut params = params;
-        params["context"] = json!({"includeDeclaration": false});
-        match o
-            .ask_bounded("textDocument/references", params, left(), stop.clone())
-            .await
-        {
-            Ok(v) => {
-                let usages = usages_of(
-                    root,
-                    file,
-                    text,
-                    parse_locations(&v, &mut o.files),
-                    target.declaration.as_ref(),
-                );
+                let usages = usages_of(root, file, text, found, target.declaration.as_ref());
                 // Module, package, class and method from each file's symbols, within the
                 // deadline (v3 behaviour 14).
                 let mut asked = usages.clone();
@@ -449,6 +434,72 @@ async fn server_usages_in(
     .await;
     o.close().await;
     result
+}
+
+/// The place Find Usages was asked at.
+struct Asked<'a> {
+    root: &'a Path,
+    file: &'a Path,
+    text: Option<&'a str>,
+    line: u64,
+    character: u64,
+    symbol: &'a str,
+}
+
+impl Asked<'_> {
+    /// Sets the declaration and the outside place of `target` from the server's definition, asked
+    /// within `left` and at most [`DEFINITION_WAIT`]; `Ok(false)` when the server did not answer,
+    /// the declaration then from the syntax tree.
+    async fn definition(
+        &self,
+        o: &mut Opened,
+        target: &mut Target,
+        params: &serde_json::Value,
+        left: Duration,
+        stop: Option<Arc<AtomicBool>>,
+    ) -> Result<bool, LspError> {
+        let Self {
+            root,
+            file,
+            text,
+            line,
+            character,
+            symbol,
+        } = *self;
+        match o
+            .ask_bounded(
+                "textDocument/definition",
+                params.clone(),
+                left.min(DEFINITION_WAIT),
+                stop,
+            )
+            .await
+        {
+            Ok(v) => {
+                let found = parse_locations(&v, &mut o.files);
+                target.declaration = project_only(root, found.clone()).into_iter().next();
+                if target.declaration.is_none() && found.is_empty() {
+                    // No answer: the declaration under the caret, from the syntax tree, so it is
+                    // not listed as a usage (`SPEC-0293` v12 behaviour 29).
+                    target.declaration =
+                        syntax_declaration(root, file, text, line, character, symbol);
+                }
+                target.outside = None;
+                if target.declaration.is_none() {
+                    target.outside = outside_locations(&v)
+                        .into_iter()
+                        .next()
+                        .or_else(|| found.first().map(|l| l.path.display().to_string()));
+                }
+                Ok(true)
+            }
+            Err(e @ LspError::Stopped(_)) => Err(e),
+            Err(_) => {
+                target.declaration = syntax_declaration(root, file, text, line, character, symbol);
+                Ok(false)
+            }
+        }
+    }
 }
 
 /// The kind and context of each of `usages`, the lines read from `text` for `file` and from disk

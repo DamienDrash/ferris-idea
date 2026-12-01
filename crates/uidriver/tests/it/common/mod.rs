@@ -91,6 +91,16 @@ pub fn commit_window() -> Vec<El> {
                 .reserved(Reserved::Trust),
             r(800., 200., 120., 24.),
         ),
+        // An agent's request: approving is the person's decision, the element is no trust
+        // question (SPEC-0357 behaviour 9).
+        El(
+            Semantics::new(Role::Button)
+                .name("Allow once")
+                .test_id("agent-allow")
+                .action(ferris_idea_uidriver::AxAction::Click)
+                .effects(&[Effect::Trust]),
+            r(800., 240., 120., 24.),
+        ),
         El(
             Semantics::new(Role::Button)
                 .name("Mystery")
@@ -123,6 +133,16 @@ impl Keys for FakeKeys {
             "cmd-1" => vec!["ActivateProjectToolWindow".into()],
             "cmd-[" => vec!["Back".into()],
             "cmd-alt-y" => vec!["Synchronize".into()],
+            // The keymap's Enter, F4 and ⌘↩ (`SPEC-0319` v10 behaviour 56c).
+            "enter" => vec![
+                "EditorEnter".into(),
+                "EditorChooseLookupItem".into(),
+                "NextTemplateVariable".into(),
+                "Console.Execute".into(),
+                "DirDiffMenu.SynchronizeDiff".into(),
+            ],
+            "f4" => vec!["EditSource".into()],
+            "cmd-enter" => vec!["Console.Execute.Multiline".into()],
             _ => Vec::new(),
         }
     }

@@ -770,8 +770,8 @@ fn code_style_of_an_ipr_project() {
     assert_eq!(cs.file.as_deref(), Some("shop.ipr"));
     assert_eq!(cs.right_margin, Some(100));
     assert!(
-        !cs.applied,
-        "an .ipr code style is reported, not applied (gap CS3)"
+        cs.applied,
+        "an .ipr code style applies like the folder format's (v11, gap CS3)"
     );
     assert_eq!(cs.languages.len(), 1);
     assert_eq!(cs.languages[0].language, "JAVA");
@@ -783,8 +783,9 @@ fn code_style_of_an_ipr_project() {
     assert_eq!(plain.code_style, None);
 }
 
-/// SPEC-0049 v5 AK-14: HTTP request configurations of the reference become configurations with
-/// `http`; a position alone, a missing name in a file of several requests and a file outside the
+/// SPEC-0049 v13 AK-14: HTTP request configurations of the reference become configurations with
+/// `http`, keys left out at their defaults as the reference writes them (OBS-0127); a position past
+/// the last request, an unnamed request in a file of several requests and a file outside the
 /// project are listed with their reason.
 #[test]
 fn http_request_configurations_are_translated() {
@@ -802,8 +803,12 @@ fn http_request_configurations_are_translated() {
             "api | all",
             "one",
             "api | Liste",
+            "api | Ich",
             "api | by position",
-            "api | no name",
+            "api | first",
+            "api | every",
+            "api | past",
+            "mixed | no name",
             "outside"
         ]
     );
@@ -840,6 +845,26 @@ fn http_request_configurations_are_translated() {
         }),
         "keys from options, the only request of the file"
     );
+    let request = |name: &str| http(name).and_then(|h| h.request);
+    assert_eq!(
+        request("api | Ich").as_deref(),
+        Some("Ich"),
+        "executionIdentifier"
+    );
+    assert_eq!(
+        request("api | by position").as_deref(),
+        Some("Ich"),
+        "index 2 is 1-based"
+    );
+    assert_eq!(
+        request("api | first").as_deref(),
+        Some("Liste"),
+        "index 1 by default"
+    );
+    assert!(
+        http("api | every").is_some_and(|h| h.request.is_none()),
+        "no runType: every request"
+    );
     let all = p
         .run_configurations
         .iter()
@@ -847,8 +872,8 @@ fn http_request_configurations_are_translated() {
         .unwrap();
     assert_eq!(all.folder.as_deref(), Some("HTTP"));
     for (name, reason) in [
-        ("api | by position", "by position only"),
-        ("api | no name", "by position only"),
+        ("api | past", "past the last request"),
+        ("mixed | no name", "has no name"),
         ("outside", "lies outside the project"),
     ] {
         let r = p
@@ -871,7 +896,7 @@ fn http_request_configurations_are_translated() {
         );
     }
     let configs = idea_run_configs(&root);
-    assert_eq!(configs.len(), 3);
+    assert_eq!(configs.len(), 7);
     for c in &configs {
         assert!(c.command.is_empty() && c.http.is_some(), "{c:?}");
     }
@@ -1139,5 +1164,86 @@ fn data_sources_of_the_project() {
             linked.problems
         );
         assert!(!format!("{linked:?}").contains(MARK));
+    }
+}
+
+/// SPEC-0049 v12 AK-20 (gap R1): an Application configuration of a module that depends on
+/// another module of `.idea` alone compiles that module first, in the files the reference wrote
+/// for a two-module project (`app` depends on `core`, `core` on a project library); with a JDK
+/// on the machine the command runs and prints the greeting.
+#[test]
+fn an_application_compiles_the_modules_it_depends_on_first() {
+    let s = Scratch::new("deps-first");
+    s.write(
+        ".idea/modules.xml",
+        r#"<project version="4"><component name="ProjectModuleManager"><modules>
+<module fileurl="file://$PROJECT_DIR$/app/app.iml" filepath="$PROJECT_DIR$/app/app.iml" />
+<module fileurl="file://$PROJECT_DIR$/core/core.iml" filepath="$PROJECT_DIR$/core/core.iml" />
+</modules></component></project>"#,
+    );
+    s.write(
+        ".idea/misc.xml",
+        r#"<project version="4"><component name="ProjectRootManager" version="2" languageLevel="JDK_17" project-jdk-name="17" project-jdk-type="JavaSDK"><output url="file://$PROJECT_DIR$/out" /></component></project>"#,
+    );
+    s.write(
+        "app/app.iml",
+        r#"<module type="JAVA_MODULE" version="4"><component name="NewModuleRootManager" inherit-compiler-output="true"><exclude-output />
+<content url="file://$MODULE_DIR$"><sourceFolder url="file://$MODULE_DIR$/src" isTestSource="false" /></content>
+<orderEntry type="inheritedJdk" /><orderEntry type="sourceFolder" forTests="false" /><orderEntry type="module" module-name="core" />
+</component></module>"#,
+    );
+    s.write(
+        "core/core.iml",
+        r#"<module type="JAVA_MODULE" version="4"><component name="NewModuleRootManager" inherit-compiler-output="true"><exclude-output />
+<content url="file://$MODULE_DIR$"><sourceFolder url="file://$MODULE_DIR$/src" isTestSource="false" /><sourceFolder url="file://$MODULE_DIR$/test" isTestSource="true" /></content>
+<orderEntry type="inheritedJdk" /><orderEntry type="sourceFolder" forTests="false" /><orderEntry type="library" name="textpad" level="project" />
+</component></module>"#,
+    );
+    s.write(
+        ".idea/libraries/textpad.xml",
+        r#"<component name="libraryTable"><library name="textpad"><CLASSES><root url="file://$PROJECT_DIR$/lib/classes" /></CLASSES><JAVADOC /><SOURCES /></library></component>"#,
+    );
+    s.write(
+        ".idea/runConfigurations/Main.xml",
+        r#"<component name="ProjectRunConfigurationManager"><configuration name="Main" type="Application" factoryName="Application"><option name="MAIN_CLASS_NAME" value="app.Main" /><module name="app" /><method v="2"><option name="Make" enabled="true" /></method></configuration></component>"#,
+    );
+    s.write(
+        "app/src/app/Main.java",
+        "package app;\n\npublic class Main {\n    public static void main(String[] args) {\n        System.out.println(new core.Greeter().hello(\"world\"));\n    }\n}\n",
+    );
+    s.write(
+        "core/src/core/Greeter.java",
+        "package core;\n\npublic class Greeter {\n    public String hello(String name) {\n        return \"Hello, \" + name;\n    }\n}\n",
+    );
+    let p = read_idea_project(&s.0).unwrap();
+    let main = p
+        .run_configurations
+        .iter()
+        .find(|r| r.name == "Main")
+        .expect("Main");
+    let script = &main.command[2];
+    assert_eq!(
+        script,
+        "mkdir -p 'out/production/core' && javac -d 'out/production/core' -cp 'out/production/core:lib/classes' $(find 'core/src' -name '*.java') \
+         && mkdir -p 'out/production/app' && javac -d 'out/production/app' -cp 'out/production/app:out/production/core:lib/classes' $(find 'app/src' -name '*.java') \
+         && 'java' '-cp' 'out/production/app:out/production/core:lib/classes' 'app.Main'"
+    );
+    // With a JDK on the PATH the command runs as the reference's run did.
+    let has_javac = std::process::Command::new("javac")
+        .arg("-version")
+        .output()
+        .is_ok_and(|o| o.status.success());
+    if has_javac {
+        let out = std::process::Command::new("sh")
+            .args(["-c", script])
+            .current_dir(&s.0)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "Hello, world");
     }
 }

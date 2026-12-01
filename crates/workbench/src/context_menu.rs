@@ -674,6 +674,23 @@ pub fn with_sql_entries(mut menu: Vec<MenuEntry>, sql: bool) -> Vec<MenuEntry> {
     menu
 }
 
+/// Send the selection (or the caret's line) to Claude Code (`SPEC-0358` v2 behaviour 24).
+pub const SEND_TO_CLAUDE_CODE: &str = "FerrisIDEA.SendToClaudeCode";
+
+/// The editor's menu gets Send to Claude Code after Show Context Actions while Claude Code is
+/// connected to the project (`SPEC-0358` v2 behaviour 24); otherwise it stays as it is.
+pub fn with_claude_code_entry(mut menu: Vec<MenuEntry>, connected: bool) -> Vec<MenuEntry> {
+    if !connected {
+        return menu;
+    }
+    let at = menu
+        .iter()
+        .position(|e| matches!(e, MenuEntry::Item(i) if i.action == "ShowIntentionActions"))
+        .map_or(0, |i| i + 1);
+    menu.insert(at, item("Send to Claude Code", SEND_TO_CLAUDE_CODE, true));
+    menu
+}
+
 /// Send every request of the active request file (`SPEC-0096` v5 behaviour 8).
 pub const HTTP_RUN_ALL: &str = "FerrisIDEA.HttpRunAllRequests";
 
@@ -1492,6 +1509,23 @@ mod tests {
         assert!(!find(&root, "Cut").unwrap().enabled, "root");
         assert!(!find(&root, "Copy").unwrap().enabled, "root");
         assert!(find(&root, "Paste").unwrap().enabled, "paste into the root");
+    }
+
+    /// `SPEC-0358` v2 AK-16: Send to Claude Code only while Claude Code is connected.
+    #[test]
+    fn send_to_claude_code_follows_the_connection() {
+        let base = editor_menu(&EditorTarget {
+            selection: true,
+            runnable: None,
+            repository: false,
+            annotated: false,
+            debugging: false,
+        });
+        assert_eq!(with_claude_code_entry(base.clone(), false), base);
+        let with = with_claude_code_entry(base, true);
+        assert!(
+            matches!(&with[1], MenuEntry::Item(i) if i.action == SEND_TO_CLAUDE_CODE && i.enabled)
+        );
     }
 
     #[test]

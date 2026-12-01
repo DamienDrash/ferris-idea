@@ -37,7 +37,9 @@ ferris-idea-remote = { path = ".", features = ["test-host"] }
 ferris-idea-host.workspace = true
 tempfile = "3"
 ferris-idea-languages.workspace = true
-# The CPU time of the typing thread (SPEC-0317 v7 AK-10).
+
+[target."cfg(unix)".dev-dependencies]
+# The CPU time of the typing thread (SPEC-0317 v7 AK-10); `nix` is Unix-only (ADR-0036 phase W1).
 nix = { version = "0.28", default-features = false, features = ["time"] }
 
 [lints]

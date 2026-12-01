@@ -11,7 +11,9 @@ use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[cfg(unix)]
+use std::time::Instant;
 
 /// The switch (`SPEC-0328` behaviour 3): `off` never asks the shell, `force` asks it for every
 /// command, anything else decides by the start.

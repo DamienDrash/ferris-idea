@@ -29,6 +29,7 @@ jiff = "0.2"
 ferris-idea-editor.workspace = true
 ferris-idea-formats.workspace = true
 ferris-idea-http.workspace = true
+ferris-idea-http-script.workspace = true
 ferris-idea-languages.workspace = true
 ferris-idea-plugins.workspace = true
 ferris-idea-profiler.workspace = true
@@ -59,6 +60,8 @@ duckdb.workspace = true
 wat = "1"
 # known_hosts lines of the room link window test (SPEC-0323 v7).
 base64 = "0.22"
+# Approved response handler scripts run inside the test process (SPEC-0096 v8 AK-12).
+ferris-idea-http-script = { workspace = true, features = ["in-process"] }
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 gpui = { version = "0.2.2", default-features = false, features = ["font-kit", "runtime_shaders", "test-support"] }

@@ -12,11 +12,44 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use ferris_idea_uidriver::engine::{DEFAULT_MAX_NODES, DEFAULT_TIMEOUT, Op, Request, Target};
+
 use ferris_idea_uidriver::trace::audit_entry;
 use ferris_idea_uidriver::{Actor, ErrorCode, Grants, Locator, Reply, StopSource, UiError};
 
 use crate::IdeServer;
 use crate::window::{UiCall, UiCallKind};
+
+/// How long a screenshot may take (`SPEC-0319` v9 behaviour 55b).
+const SCREENSHOT_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// The answer to a call the window did not answer within `limit` (`SPEC-0319` v10 behaviour
+/// 55c): whether its thread served no request in that time (busy, or the system suspended a
+/// window in the background) or served requests but never got to this call's frame.
+fn no_answer(limit: Duration, since_served: Option<Duration>) -> UiError {
+    let secs = limit.as_secs();
+    let (why, hint) = match since_served {
+        Some(idle) if idle >= Duration::from_secs(2) => (
+            format!(
+                "the window's thread served no request for {} s: it is busy or the system suspended it",
+                idle.as_secs()
+            ),
+            "a long step (a screenshot of a large window, opening a tool window that loads much) may still be running; try again, or bring the window to the front",
+        ),
+        Some(_) => (
+            "the window serves requests but drew no frame that completed this call".to_owned(),
+            "check `drive status`; a call that waits for an element waits only until its own deadline",
+        ),
+        None => (
+            "the window did not answer".to_owned(),
+            "is the Ferris IDEA window still open?",
+        ),
+    };
+    UiError::new(
+        ErrorCode::DeadlineExceeded,
+        format!("deadline_exceeded: no answer within {secs} s: {why}"),
+        hint,
+    )
+}
 
 /// Arguments of `ui_snapshot`.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -408,10 +441,14 @@ impl IdeServer {
             },
             reply,
         );
-        match tokio::time::timeout(wait + Duration::from_secs(5), answer).await {
+        let limit = wait + Duration::from_secs(5);
+        match tokio::time::timeout(limit, answer).await {
             Ok(Ok(r)) => r,
             Ok(Err(_)) => unavailable("unavailable: the window could not serve the UI driver"),
-            Err(_) => unavailable("unavailable: the window did not answer in time"),
+            Err(_) => Reply {
+                result: Err(no_answer(limit, w.since_served())),
+                facts: Default::default(),
+            },
         }
     }
 
@@ -721,7 +758,9 @@ impl IdeServer {
                     region,
                     terminal_read: grants.has("terminal-read"),
                 },
-                DEFAULT_TIMEOUT,
+                // Drawing a window that drew nothing for minutes and encoding its PNG can take
+                // longer than an action (`SPEC-0319` v9 behaviour 55b).
+                SCREENSHOT_TIMEOUT,
             )
             .await;
         let outcome = match &reply.result {
@@ -904,5 +943,37 @@ impl IdeServer {
             }
             Err(e) => Err(mcp_error(&e)),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `SPEC-0319` v10 AK-23: a call without an answer says why, with the time the window's loop
+    /// stood still, and never as `unavailable`.
+    #[test]
+    fn a_call_without_an_answer_says_why() {
+        let busy = no_answer(Duration::from_secs(15), Some(Duration::from_secs(14)));
+        assert_eq!(busy.code, ErrorCode::DeadlineExceeded);
+        assert!(busy.message.contains("within 15 s"), "{}", busy.message);
+        assert!(
+            busy.message.contains("served no request for 14 s"),
+            "{}",
+            busy.message
+        );
+        let no_frame = no_answer(Duration::from_secs(15), Some(Duration::from_millis(80)));
+        assert_eq!(no_frame.code, ErrorCode::DeadlineExceeded);
+        assert!(
+            no_frame.message.contains("drew no frame"),
+            "{}",
+            no_frame.message
+        );
+        let unknown = no_answer(Duration::from_secs(65), None);
+        assert!(
+            unknown.message.contains("within 65 s"),
+            "{}",
+            unknown.message
+        );
     }
 }

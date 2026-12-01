@@ -189,6 +189,16 @@ pub fn notify_selection(root: &Path, selection: Option<Selection>) {
     }
 }
 
+/// Sends the lines `line_start` to `line_end` (0-based) of `path` to Claude Code connected to the
+/// project at `root` (`SPEC-0358` v2 behaviour 24); how many clients got it.
+pub fn mention(root: &Path, path: &Path, line_start: u32, line_end: u32) -> Result<usize, String> {
+    let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    match hub().links.get(&root) {
+        Some(link) => link.mention(path, line_start, line_end),
+        None => Err("Claude Code is not connected to this project".into()),
+    }
+}
+
 /// Stops every link and removes their lock files (the app quits).
 pub fn shutdown() {
     let links: Vec<LinkServer> = hub().links.drain().map(|(_, l)| l).collect();

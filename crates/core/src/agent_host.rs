@@ -122,6 +122,10 @@ pub struct HostConfig {
     /// Limits for agents that conduct agents (`SPEC-0349` behaviour 8).
     #[serde(default)]
     pub control: crate::agent_control::ControlLimits,
+    /// Ids of agents that get Ferris IDEA's own MCP server in their session (`SPEC-0348` v3
+    /// behaviour 35): the person's opt-in, per agent, in their own file.
+    #[serde(default)]
+    pub ide_tools: Vec<String>,
 }
 
 fn default_max_agents() -> u32 {
@@ -134,6 +138,7 @@ impl Default for HostConfig {
             max_agents: MAX_AGENTS_DEFAULT,
             agent: Vec::new(),
             control: crate::agent_control::ControlLimits::default(),
+            ide_tools: Vec::new(),
         }
     }
 }
@@ -234,7 +239,17 @@ impl HostConfig {
                 }
             }
         }
+        if let Some(id) = self.ide_tools.iter().find(|id| self.get(id).is_none()) {
+            return Err(format!(
+                "`ide_tools` names `{id}`, which is no agent of this file"
+            ));
+        }
         Ok(())
+    }
+
+    /// Whether agent `id` gets Ferris IDEA's tools (`SPEC-0348` v3 behaviour 35).
+    pub fn has_ide_tools(&self, id: &str) -> bool {
+        self.ide_tools.iter().any(|i| i == id)
     }
 
     /// The definition with this id.
@@ -310,6 +325,9 @@ pub struct SpawnPlan {
     pub cwd: PathBuf,
     /// The whole environment of the child.
     pub env: Vec<(String, OsString)>,
+    /// The MCP servers passed in `session/new` (`SPEC-0348` v3 behaviour 35); empty unless the
+    /// person gave this agent Ferris IDEA's tools.
+    pub mcp_servers: Vec<Value>,
 }
 
 impl SpawnPlan {
@@ -358,7 +376,42 @@ pub fn plan(
         args: def.args.clone(),
         cwd,
         env,
+        mcp_servers: Vec::new(),
     })
+}
+
+/// The `ferris-idea` program that serves MCP for hosted agents, set once by the app; tests set a
+/// stand-in.
+static IDE_PROGRAM: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// Names the `ferris-idea` program whose `mcp` command hosted agents get (`SPEC-0348` v3
+/// behaviour 35). The first call wins.
+pub fn set_ide_program(path: PathBuf) {
+    let _ = IDE_PROGRAM.set(path);
+}
+
+/// `plan` with Ferris IDEA's own MCP server when the configuration gives agent `def` the IDE's
+/// tools (`SPEC-0348` v3 behaviour 35): `ferris-idea mcp <workspace>` over stdio, with no
+/// environment of its own. The server applies the rights the person granted agents in this
+/// workspace; nothing more is passed.
+pub fn with_ide_tools(
+    mut plan: SpawnPlan,
+    def: &AgentDef,
+    config: &HostConfig,
+) -> Result<SpawnPlan, String> {
+    if !config.has_ide_tools(&def.id) {
+        return Ok(plan);
+    }
+    let program = IDE_PROGRAM
+        .get()
+        .ok_or("Ferris IDEA's MCP program is not known in this process")?;
+    plan.mcp_servers = vec![json!({
+        "name": "ferris-idea",
+        "command": program,
+        "args": ["mcp", plan.cwd],
+        "env": [],
+    })];
+    Ok(plan)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -441,6 +494,46 @@ pub struct PermissionOption {
     pub name: String,
     /// `allow_once`, `allow_always`, `reject_once`, `reject_always` or what the agent sent.
     pub kind: String,
+}
+
+/// A choice an agent offers: a session mode, a model or a way to sign in (`SPEC-0348` v3
+/// behaviours 32–34). Names and descriptions are the agent's (untrusted text).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Offer {
+    /// The agent's id of it.
+    pub id: String,
+    /// Its name.
+    pub name: String,
+    /// What it is, if the agent says.
+    pub description: String,
+}
+
+fn offers(list: &Value, id_key: &str) -> Vec<Offer> {
+    list.as_array()
+        .map(|a| {
+            a.iter()
+                .take(50)
+                .filter_map(|o| {
+                    let id = o[id_key].as_str()?.chars().take(200).collect::<String>();
+                    Some(Offer {
+                        name: o["name"]
+                            .as_str()
+                            .unwrap_or(&id)
+                            .chars()
+                            .take(200)
+                            .collect(),
+                        description: o["description"]
+                            .as_str()
+                            .unwrap_or("")
+                            .chars()
+                            .take(500)
+                            .collect(),
+                        id,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// A permission request waiting for an answer (behaviour 15).
@@ -617,6 +710,24 @@ pub struct AgentSnapshot {
     pub output_seq: u64,
     /// Notices of this agent, newest last.
     pub notices: Vec<Notice>,
+    /// The first line of the first prompt (`SPEC-0348` v3 behaviour 36).
+    pub title: Option<String>,
+    /// The session modes the agent offers and the one it reports in force (behaviour 32).
+    pub modes: Vec<Offer>,
+    /// See `modes`.
+    pub current_mode: Option<String>,
+    /// The models the agent offers and the one it reports in force (behaviour 33).
+    pub models: Vec<Offer>,
+    /// See `models`.
+    pub current_model: Option<String>,
+    /// The ways to sign in the agent offers (behaviour 34).
+    pub auth_methods: Vec<Offer>,
+    /// The session could not open until the person signs in (behaviour 34).
+    pub needs_sign_in: bool,
+    /// A sign-in through the agent failed; its methods are offered to try again (v3.1).
+    pub sign_in_retry: bool,
+    /// The agent got Ferris IDEA's own MCP server (behaviour 35).
+    pub ide_tools: bool,
 }
 
 #[derive(Debug, Default)]
@@ -649,6 +760,31 @@ struct Facts {
     refused: Vec<Refused>,
     /// The turn's changes are being recorded (behaviour 27).
     recording: bool,
+    /// v3 (behaviours 32–36).
+    title: Option<String>,
+    modes: Vec<Offer>,
+    current_mode: Option<String>,
+    models: Vec<Offer>,
+    current_model: Option<String>,
+    auth_methods: Vec<Offer>,
+    /// Why the session waits for a sign-in.
+    sign_in: Option<String>,
+    /// The method of the sign-in that runs (v3.1).
+    signing: Option<String>,
+    /// The last sign-in failed, in words (v3.1).
+    sign_in_failed: Option<String>,
+    /// The method the agent signed in through (v3.1).
+    signed_in: Option<String>,
+    /// Requests of the host other than the session's own, by id.
+    asked: std::collections::HashMap<u64, Asked>,
+}
+
+/// A request the host sent besides initialize, session/new and session/prompt (v3).
+#[derive(Debug, Clone)]
+enum Asked {
+    Mode(String),
+    Model(String),
+    SignIn(String),
 }
 
 impl Facts {
@@ -683,6 +819,16 @@ impl Facts {
             }
             _ => self.push(kind, chunk),
         }
+    }
+
+    /// Sign-in buttons apply (behaviour 34, v3.1): no session, none running, the agent alive
+    /// and not failed, and it asked for a sign-in.
+    fn needs_sign_in(&self) -> bool {
+        self.session.is_none()
+            && self.signing.is_none()
+            && self.fatal.is_none()
+            && !self.exited
+            && (self.sign_in.is_some() || self.sign_in_failed.is_some())
     }
 
     /// The state the facts say (behaviour 7), in this order.
@@ -730,6 +876,24 @@ impl Facts {
             );
         }
         if self.session.is_none() {
+            // The outcome of a sign-in through the agent (behaviour 34, v3.1).
+            if let Some(m) = &self.signing {
+                return (
+                    AgentState::Working,
+                    format!(
+                        "signing in through `{m}`: finish it where the agent opened it, its browser page or program"
+                    ),
+                );
+            }
+            if let Some(failed) = &self.sign_in_failed {
+                return (AgentState::WaitingForInput, failed.clone());
+            }
+            if let Some(why) = &self.sign_in {
+                return (
+                    AgentState::WaitingForInput,
+                    format!("sign in through the agent to open the session: {why}"),
+                );
+            }
             return (
                 AgentState::Working,
                 "starting: initialize and open the session".into(),
@@ -750,7 +914,12 @@ impl Facts {
         if self.turns == 0 {
             return (
                 AgentState::WaitingForInput,
-                "the session is open and waits for the first prompt".into(),
+                match &self.signed_in {
+                    Some(m) => format!(
+                        "signed in through `{m}`; the session is open and waits for the first prompt"
+                    ),
+                    None => "the session is open and waits for the first prompt".into(),
+                },
             );
         }
         (
@@ -772,6 +941,8 @@ struct Hosted {
     changed: Condvar,
     /// The turns' changes (behaviours 26–28). Locked after `facts` when both are needed.
     turns: Mutex<TurnLog>,
+    /// The MCP servers of its session (v3 behaviour 35).
+    mcp_servers: Vec<Value>,
 }
 
 /// The workspace recorded before the running turn and the changes of the ended turns.
@@ -875,7 +1046,28 @@ impl Hosted {
             exited: f.exited,
             output_seq: f.next_seq,
             notices: f.notices.iter().cloned().collect(),
+            title: f.title.clone(),
+            modes: f.modes.clone(),
+            current_mode: f.current_mode.clone(),
+            models: f.models.clone(),
+            current_model: f.current_model.clone(),
+            auth_methods: f.auth_methods.clone(),
+            needs_sign_in: f.needs_sign_in(),
+            sign_in_retry: f.needs_sign_in() && f.sign_in_failed.is_some(),
+            ide_tools: !self.mcp_servers.is_empty(),
         }
+    }
+
+    /// `session/new` for this agent's workspace and MCP servers.
+    fn session_new(&self, f: &mut Facts) -> Value {
+        let new_id = f.id();
+        f.new_id = Some(new_id);
+        json!({
+            "jsonrpc": "2.0",
+            "id": new_id,
+            "method": "session/new",
+            "params": {"cwd": self.root, "mcpServers": self.mcp_servers},
+        })
     }
 
     /// Writes messages to the agent, one per line. A write that fails marks the protocol failed.
@@ -1061,6 +1253,12 @@ impl Hosted {
                     f.push("tool_call", format!("{what} [{s}]"));
                 }
             }
+            Some("current_mode_update") => {
+                if let Some(m) = update["currentModeId"].as_str() {
+                    f.push("host", format!("the agent reports mode {m}"));
+                    f.current_mode = Some(m.chars().take(200).collect());
+                }
+            }
             Some("plan") => {
                 let items: Vec<String> = update["entries"]
                     .as_array()
@@ -1109,17 +1307,30 @@ impl Hosted {
                 ));
                 return;
             }
-            let new_id = f.id();
-            f.new_id = Some(new_id);
-            out.push(json!({
-                "jsonrpc": "2.0",
-                "id": new_id,
-                "method": "session/new",
-                "params": {"cwd": self.root, "mcpServers": []},
-            }));
+            f.auth_methods = offers(&result["authMethods"], "id");
+            let msg = self.session_new(f);
+            out.push(msg);
         } else if id.is_some() && id == f.new_id {
             f.new_id = None;
             if let Some(e) = error {
+                // Signed in, yet no session: asking for the sign-in again would not help
+                // (behaviour 34, v3.1).
+                if let Some(m) = &f.signed_in {
+                    let why =
+                        format!("signed in through `{m}`, but the agent opens no session: {e}");
+                    f.push("host", why.clone());
+                    f.fatal = Some(why);
+                    return;
+                }
+                // An agent that offers ways to sign in waits for the person (v3 behaviour 34).
+                if !f.auth_methods.is_empty() {
+                    f.push(
+                        "host",
+                        format!("opening the session failed: {e}; sign in through the agent"),
+                    );
+                    f.sign_in = Some(e);
+                    return;
+                }
                 f.fatal = Some(format!(
                     "opening the session failed: {e} (sign-in happens in the agent's own program; Ferris IDEA never passes credentials)"
                 ));
@@ -1128,6 +1339,14 @@ impl Hosted {
             match result["sessionId"].as_str() {
                 Some(s) if !s.is_empty() => {
                     f.session = Some(s.to_owned());
+                    f.sign_in = None;
+                    f.sign_in_failed = None;
+                    f.modes = offers(&result["modes"]["availableModes"], "id");
+                    f.current_mode = result["modes"]["currentModeId"].as_str().map(str::to_owned);
+                    f.models = offers(&result["models"]["availableModels"], "modelId");
+                    f.current_model = result["models"]["currentModelId"]
+                        .as_str()
+                        .map(str::to_owned);
                     f.push("host", "session open");
                 }
                 _ => f.fatal = Some("the agent opened a session without an id".into()),
@@ -1156,6 +1375,42 @@ impl Hosted {
                 }
             };
             f.last_stop_reason = Some(reason);
+        } else if let Some(asked) = id.and_then(|i| f.asked.remove(&i)) {
+            match (asked, error) {
+                (Asked::Mode(m), None) => {
+                    f.push("host", format!("mode set to {m}"));
+                    f.current_mode = Some(m);
+                }
+                (Asked::Model(m), None) => {
+                    f.push("host", format!("model set to {m}"));
+                    f.current_model = Some(m);
+                }
+                (Asked::SignIn(m), None) => {
+                    f.signing = None;
+                    f.sign_in_failed = None;
+                    f.signed_in = Some(m.clone());
+                    f.push(
+                        "host",
+                        format!("signed in through `{m}`; opening the session"),
+                    );
+                    let msg = self.session_new(f);
+                    out.push(msg);
+                }
+                (Asked::Mode(m), Some(e)) => {
+                    f.push("host", format!("the agent refused mode {m}: {e}"))
+                }
+                (Asked::Model(m), Some(e)) => {
+                    f.push("host", format!("the agent refused model {m}: {e}"))
+                }
+                (Asked::SignIn(m), Some(e)) => {
+                    f.signing = None;
+                    let why = format!(
+                        "signing in through `{m}` failed: {e}; try again or choose another way"
+                    );
+                    f.push("host", why.clone());
+                    f.sign_in_failed = Some(why);
+                }
+            }
         } else {
             f.confused = Some(format!(
                 "the agent answered a request the host never sent ({rpc_id})"
@@ -1396,6 +1651,7 @@ impl AgentHost {
             facts: Mutex::new(Facts::default()),
             changed: Condvar::new(),
             turns: Mutex::new(TurnLog::default()),
+            mcp_servers: plan.mcp_servers.clone(),
         });
         let init = {
             let mut f = lock(&h.facts);
@@ -1527,6 +1783,14 @@ impl AgentHost {
             f.prompt_id = Some(rpc);
             f.needs_input = None;
             f.refused.clear();
+            if f.title.is_none() {
+                let line = text
+                    .lines()
+                    .find(|l| !l.trim().is_empty())
+                    .unwrap_or("")
+                    .trim();
+                f.title = Some(line.chars().take(60).collect());
+            }
             f.push("prompt", text);
             lock(&h.turns).pending = Some((f.turns + 1, text.to_owned(), before));
             h.settle(&mut f);
@@ -1694,6 +1958,83 @@ impl AgentHost {
         Ok(done)
     }
 
+    /// Asks agent `id` to switch its session mode to `mode`, one the agent offers (`SPEC-0348`
+    /// v3 behaviour 32). The mode shown stays the one the agent reports until it confirms.
+    pub fn set_mode(&self, id: &str, mode: &str) -> Result<(), String> {
+        self.ask_session(id, mode, true)
+    }
+
+    /// Asks agent `id` to switch its model to `model`, one the agent offers (behaviour 33).
+    pub fn set_model(&self, id: &str, model: &str) -> Result<(), String> {
+        self.ask_session(id, model, false)
+    }
+
+    fn ask_session(&self, id: &str, value: &str, mode: bool) -> Result<(), String> {
+        let h = self.find(id)?;
+        let msg = {
+            let mut f = lock(&h.facts);
+            let offered = if mode { &f.modes } else { &f.models };
+            if !offered.iter().any(|o| o.id == value) {
+                return Err(format!(
+                    "agent `{id}` offers no {} `{value}`",
+                    if mode { "mode" } else { "model" }
+                ));
+            }
+            let Some(session) = f.session.clone() else {
+                return Err(format!("agent `{id}` has no open session"));
+            };
+            let rpc = f.id();
+            f.asked.insert(
+                rpc,
+                if mode {
+                    Asked::Mode(value.to_owned())
+                } else {
+                    Asked::Model(value.to_owned())
+                },
+            );
+            if mode {
+                json!({"jsonrpc": "2.0", "id": rpc, "method": "session/set_mode",
+                       "params": {"sessionId": session, "modeId": value}})
+            } else {
+                json!({"jsonrpc": "2.0", "id": rpc, "method": "session/set_model",
+                       "params": {"sessionId": session, "modelId": value}})
+            }
+        };
+        h.send(vec![msg]);
+        Ok(())
+    }
+
+    /// Signs in through agent `id`'s method `method` (`SPEC-0348` v3 behaviour 34): the agent
+    /// does the sign-in itself (its own browser page or program); Ferris IDEA passes no
+    /// credentials. On success the session is opened again.
+    pub fn sign_in(&self, id: &str, method: &str) -> Result<(), String> {
+        let h = self.find(id)?;
+        let msg = {
+            let mut f = lock(&h.facts);
+            if !f.auth_methods.iter().any(|o| o.id == method) {
+                return Err(format!("agent `{id}` offers no sign-in `{method}`"));
+            }
+            if f.session.is_some() {
+                return Err(format!("agent `{id}` is signed in already"));
+            }
+            if let Some(m) = &f.signing {
+                return Err(format!("agent `{id}` is signing in through `{m}` already"));
+            }
+            if !f.needs_sign_in() {
+                return Err(format!("agent `{id}` asks for no sign-in"));
+            }
+            let rpc = f.id();
+            f.asked.insert(rpc, Asked::SignIn(method.to_owned()));
+            f.signing = Some(method.to_owned());
+            f.push("host", format!("signing in through `{method}`"));
+            h.settle(&mut f);
+            json!({"jsonrpc": "2.0", "id": rpc, "method": "authenticate",
+                   "params": {"methodId": method}})
+        };
+        h.send(vec![msg]);
+        Ok(())
+    }
+
     /// Notices of every agent, oldest first.
     pub fn notices(&self) -> Vec<Notice> {
         let mut all: Vec<Notice> = self.list().into_iter().flat_map(|s| s.notices).collect();
@@ -1795,6 +2136,156 @@ mod tests {
             .map(|e| e.text.as_str())
             .collect::<Vec<_>>()
             .join("|")
+    }
+
+    fn sign_in_agent(host: &AgentHost, root: &Path) -> String {
+        let def = AgentDef {
+            id: "sign-in".into(),
+            name: None,
+            command: PathBuf::from("/bin/sh"),
+            args: vec![format!(
+                "{}/tests/fixtures/fake-acp-agent-sign-in.sh",
+                env!("CARGO_MANIFEST_DIR")
+            )],
+            env: vec![],
+        };
+        let p = plan(&def, root, |n| std::env::var_os(n)).unwrap();
+        let id = host.start(&def, p, 2).unwrap();
+        let s = settled(host, &id);
+        assert!(s.needs_sign_in && !s.sign_in_retry, "{s:?}");
+        id
+    }
+
+    /// `SPEC-0348` v3.1 AK-11 (hand test 220): the card shows the outcome of a sign-in through
+    /// the agent, and sign-in buttons only while they apply.
+    #[test]
+    fn sign_in_shows_its_outcome() {
+        let root = workspace();
+        let host = AgentHost::new(&root);
+        let id = sign_in_agent(&host, &root);
+        assert!(
+            host.sign_in(&id, "nope").is_err(),
+            "only the agent's own methods"
+        );
+        // A failed sign-in: try again, with the agent's message.
+        host.sign_in(&id, "refused").unwrap();
+        let s = host
+            .wait(&id, Duration::from_secs(10), |s| s.sign_in_retry)
+            .unwrap();
+        assert_eq!(s.state, AgentState::WaitingForInput);
+        assert!(s.needs_sign_in);
+        assert_eq!(
+            s.detail,
+            "signing in through `refused` failed: the sign-in page was closed; try again or choose another way"
+        );
+        // While a sign-in runs: Working, no buttons, no second sign-in.
+        host.sign_in(&id, "browser").unwrap();
+        let s = host.list().into_iter().find(|s| s.id == id).unwrap();
+        assert_eq!(s.state, AgentState::Working, "{s:?}");
+        assert!(
+            s.detail.starts_with("signing in through `browser`"),
+            "{}",
+            s.detail
+        );
+        assert!(!s.needs_sign_in && !s.sign_in_retry);
+        assert!(host.sign_in(&id, "browser").is_err());
+        // Signed in: ready, no buttons left.
+        let s = host
+            .wait(&id, Duration::from_secs(10), |s| s.session_ready)
+            .unwrap();
+        let s = if s.state == AgentState::WaitingForInput {
+            s
+        } else {
+            settled(&host, &id)
+        };
+        assert_eq!(s.state, AgentState::WaitingForInput);
+        assert_eq!(
+            s.detail,
+            "signed in through `browser`; the session is open and waits for the first prompt"
+        );
+        assert!(!s.needs_sign_in && !s.sign_in_retry);
+        assert!(host.sign_in(&id, "browser").is_err());
+        host.stop(&id).unwrap();
+
+        // Signed in, but the agent still opens no session: failed with its message.
+        let id = sign_in_agent(&host, &root);
+        host.sign_in(&id, "limited").unwrap();
+        let s = host
+            .wait(&id, Duration::from_secs(10), |s| {
+                s.state == AgentState::Failed
+            })
+            .unwrap();
+        assert_eq!(
+            s.detail,
+            "signed in through `limited`, but the agent opens no session: this agent no longer serves accounts of this kind"
+        );
+        assert!(!s.needs_sign_in && !s.sign_in_retry);
+        assert!(host.sign_in(&id, "browser").is_err());
+        let _ = host.stop(&id);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// `SPEC-0348` v3 AK-11–AK-13: an agent that needs a sign-in waits for the person, signs in
+    /// through its own method, then offers modes and models; switching shows what the agent
+    /// reports; the title is the first prompt's line; Ferris IDEA's MCP server goes to the agent
+    /// only when the configuration names it.
+    #[test]
+    fn sign_in_modes_models_title_and_ide_tools() {
+        let root = workspace();
+        let host = AgentHost::new(&root);
+        let def = AgentDef {
+            id: "v3".into(),
+            name: None,
+            command: PathBuf::from("/bin/sh"),
+            args: vec![format!(
+                "{}/tests/fixtures/fake-acp-agent-v3.sh",
+                env!("CARGO_MANIFEST_DIR")
+            )],
+            env: vec![],
+        };
+        let mut config = HostConfig::default();
+        let p = plan(&def, &root, |n| std::env::var_os(n)).unwrap();
+        let p = with_ide_tools(p, &def, &config).unwrap();
+        assert!(p.mcp_servers.is_empty(), "no tools without the opt-in");
+        config.ide_tools = vec!["v3".into()];
+        set_ide_program(PathBuf::from("/opt/ferris-idea/bin/ferris-idea"));
+        let p = with_ide_tools(p, &def, &config).unwrap();
+        assert_eq!(p.mcp_servers[0]["name"], "ferris-idea");
+        assert_eq!(p.mcp_servers[0]["args"][0], "mcp");
+        let id = host.start(&def, p, 2).unwrap();
+        let s = settled(&host, &id);
+        assert_eq!(s.state, AgentState::WaitingForInput, "{s:?}");
+        assert!(s.needs_sign_in && !s.session_ready);
+        assert!(s.detail.contains("sign in"), "{}", s.detail);
+        assert_eq!(s.auth_methods[0].id, "browser");
+        assert!(host.sign_in(&id, "password").is_err());
+        assert!(
+            host.prompt(&id, "hi").is_err(),
+            "no prompt before the session opens"
+        );
+        host.sign_in(&id, "browser").unwrap();
+        let s = host
+            .wait(&id, Duration::from_secs(10), |s| s.session_ready)
+            .unwrap();
+        assert!(!s.needs_sign_in && s.ide_tools);
+        assert_eq!(s.current_mode.as_deref(), Some("ask"));
+        assert_eq!(s.models.len(), 2);
+        assert!(host.set_mode(&id, "yolo").is_err(), "only offered modes");
+        host.set_mode(&id, "code").unwrap();
+        host.set_model(&id, "large").unwrap();
+        let s = host
+            .wait(&id, Duration::from_secs(10), |s| {
+                s.current_mode.as_deref() == Some("code")
+                    && s.current_model.as_deref() == Some("large")
+            })
+            .unwrap();
+        assert_eq!(s.current_mode.as_deref(), Some("code"));
+        host.prompt(&id, "Rename the parser\nmore").unwrap();
+        let s = settled(&host, &id);
+        assert_eq!(s.title.as_deref(), Some("Rename the parser"));
+        assert!(messages(&host, &id).contains("mcp:ferris-idea"));
+        host.stop(&id).unwrap();
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

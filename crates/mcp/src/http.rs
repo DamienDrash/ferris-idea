@@ -325,7 +325,7 @@ async fn handle(req: Request<Incoming>, shared: Arc<Shared>) -> Result<HttpRespo
     // word (its process ended, the connection closed, no `notifications/cancelled`, no `DELETE`)
     // ends its call at once, so a question for a right is withdrawn at once and nothing it would
     // have allowed runs (`SPEC-0053` v12 behaviour 8, OBS-0114 Q2).
-    let (parts, body) = req.into_parts();
+    let (mut parts, body) = req.into_parts();
     let Ok(body) = http_body_util::Limited::new(body, MAX_BODY_BYTES)
         .collect()
         .await
@@ -335,6 +335,13 @@ async fn handle(req: Request<Incoming>, shared: Arc<Shared>) -> Result<HttpRespo
             StatusCode::PAYLOAD_TOO_LARGE,
             "request body too large",
         ));
+    };
+    let body = match with_url_groups(parts.uri.query(), &body) {
+        Some(widened) => {
+            parts.headers.remove(hyper::header::CONTENT_LENGTH);
+            widened
+        }
+        None => body,
     };
     let ids = request_ids(&body);
     let session = parts.headers.get("mcp-session-id").cloned();
@@ -362,6 +369,45 @@ async fn handle(req: Request<Incoming>, shared: Arc<Shared>) -> Result<HttpRespo
         }
         .boxed()
     }))
+}
+
+/// The groups a session's URL names (`?tools=vcs,run`, `all`) as the `initialize` option of
+/// `SPEC-0006` v61 behaviour 18, for clients that keep the tool list of their start and never
+/// reload it after `notifications/tools/list_changed`. Only an `initialize` that names no groups
+/// itself takes them (`None`: the body stays as it came). The groups widen only what `tools/list`
+/// shows, never a right (behaviour 20); an unknown name fails the `initialize` as the option does.
+fn with_url_groups(query: Option<&str>, body: &[u8]) -> Option<Bytes> {
+    let groups = query?
+        .split('&')
+        .find_map(|pair| pair.strip_prefix("tools="))?
+        .replace("%2C", ",")
+        .replace("%2c", ",");
+    let mut message = serde_json::from_slice::<serde_json::Value>(body).ok()?;
+    if message.get("method").and_then(|m| m.as_str()) != Some("initialize") {
+        return None;
+    }
+    let experimental = message
+        .get_mut("params")?
+        .as_object_mut()?
+        .entry("capabilities")
+        .or_insert_with(|| serde_json::json!({}))
+        .as_object_mut()?
+        .entry("experimental")
+        .or_insert_with(|| serde_json::json!({}))
+        .as_object_mut()?;
+    if experimental.contains_key(crate::groups::INITIALIZE_OPTION) {
+        return None;
+    }
+    let names: Vec<&str> = groups
+        .split(',')
+        .map(str::trim)
+        .filter(|g| !g.is_empty())
+        .collect();
+    experimental.insert(
+        crate::groups::INITIALIZE_OPTION.to_owned(),
+        serde_json::json!({ "groups": names }),
+    );
+    serde_json::to_vec(&message).ok().map(Bytes::from)
 }
 
 /// The ids of the requests in a POST body (one message or a batch); notifications and responses

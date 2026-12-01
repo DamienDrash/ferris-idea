@@ -104,26 +104,19 @@ impl QueryHistory {
         Self { entries }
     }
 
-    /// Writes the history to `file`, one JSON object per line, readable by the user only.
+    /// Writes the history to `file`, one JSON object per line, readable by the user only
+    /// (`ferris_idea_core::private_fs`).
     pub fn save(&self, file: &Path) -> std::io::Result<()> {
+        ferris_idea_core::private_fs::ensure_supported()?;
         if let Some(dir) = file.parent() {
             std::fs::create_dir_all(dir)?;
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
-            }
+            ferris_idea_core::private_fs::restrict(dir)?;
         }
         let tmp = file.with_extension(format!("tmp-{}", std::process::id()));
         {
             let mut options = std::fs::OpenOptions::new();
             options.write(true).create(true).truncate(true);
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::OpenOptionsExt;
-                options.mode(0o600);
-            }
-            let mut out = options.open(&tmp)?;
+            let mut out = ferris_idea_core::private_fs::open(&tmp, &mut options)?;
             for e in &self.entries {
                 let line = serde_json::to_string(e).map_err(std::io::Error::other)?;
                 writeln!(out, "{line}")?;

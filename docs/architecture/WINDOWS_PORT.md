@@ -1,7 +1,8 @@
 # Windows port: inventory of what is Unix-only
 
-- **Status:** inventory for [ADR-0036](../adr/0036-windows-support.md) (proposed) · **Date:**
-  2026-11-18 · **Requested by:** the Project Owner (2026-11-18, "prepare Windows") · **Tracking:**
+- **Status:** inventory for [ADR-0036](../adr/0036-windows-support.md) (proposed); phase W1
+  (compile) started 2026-11-24, see [Compile check 2026-11-24](#compile-check-2026-11-24-w1-progress)
+  · **Date:** 2026-11-18 · **Requested by:** the Project Owner (2026-11-18, "prepare Windows") · **Tracking:**
   ROADMAP M6.14 (backends on every host) and the milestones proposed in ADR-0036
 - **Scope:** every crate of the workspace and `tests/`, at `main` @ `e6cd4d02`. Nothing was
   downloaded for it; no Windows SDK, compiler or image was installed.
@@ -64,6 +65,94 @@ Not reached because of the above: `languages`, `database`, `nosql`, `host`, `rem
 `session`'s dependants, `serve` (with `mcp`), `workbench`, `app`, `web`, `pairing`, `containers`,
 `vcs`, `ai`, `bench`, `hardening`. The cross build in `scripts/build-backends.sh` runs in a Docker
 container with MinGW and gets further (`ferris-idea-serve` without `mcp` builds there).
+
+### Compile check 2026-11-24 (W1 progress)
+
+Phase W1 started on the Project Owner's answer to PO-STATUS question 49 ("Jetzt vorbereiten").
+Still without any Microsoft tool: `scripts/windows-check.sh --all` checks each package alone for
+`x86_64-pc-windows-gnu` (libraries and programs, not tests) and sorts the result into "ok",
+"needs C" (a build script that compiles C or C++ stopped) and Rust errors. Without arguments the
+script checks the crates that compile today and fails if one of them breaks.
+
+| Result | Crates |
+|---|---|
+| ok (15) | `claude-link`, `core`, `debugger`, `editor`, `http`, `plugins`, `profiler`, `refactoring`, `sandbox`, `session`, `terminal`, `ui` (also with the feature `view`), `uidriver`, `vault`, `win-acl` (with its tests) |
+| needs C: `ring` only (rustls) | `ai`, `containers`, `database`, `formats`, `mcp`, `mobile`, `nosql`, `pairing`, `remote`, `serve`, `vcs`, `web`, `workbench` |
+| needs C: tree-sitter and grammars | `languages`, `bench`, `host` (with `ring`) |
+| needs C: SQLite, ODPI-C, `ring` | `ferris-idea` (app), `hardening` |
+| Rust errors | none in the crates reached; the Rust code of the "needs C" crates is not checked until their C dependencies build |
+
+Fixed for it: `session` (the two errors of 2026-11-18 were already gone on main: `write_private` and
+its siblings refuse off Unix since `SPEC-0321` v6 behaviour 8a); `ui` (the tooltip view needs GPUI,
+which is a dependency only on macOS and Linux, so it is left out elsewhere even with the feature
+`view`); `core` (`agent_detect` used `std::os::unix` unconditionally: four errors, new since
+2026-11-18); `remote` (`nix` moved to a `cfg(unix)` dev-dependency).
+
+**Crates with C code.** Checking them needs a C compiler for the target. Two ways, neither run:
+
+- MSVC through `cargo-xwin`, which downloads Microsoft's CRT and Windows SDK and needs the licence
+  acceptance of ADR-0036 C1 (`xwin --accept-license`); listed for the Project Owner, not run.
+- The MSVC Build Tools inside the Windows VM (WINDOWS_VM.md, the same consent).
+
+The MinGW container of `scripts/build-backends.sh` (LLVM-MinGW, no Microsoft licence) already
+compiles the C of `ferris-idea-serve` without `mcp`; it cannot build DuckDB, which is why MSVC
+stays the primary target.
+
+### First build in the Windows VM (2026-11-25)
+
+The first run with Microsoft's own tools, in the Windows 11 Arm64 VM of
+WINDOWS_VM.md: Windows 11 Pro 10.0.26300 (Arm64), Visual Studio Build
+Tools 2026 18.12 (MSVC 14.52 for Arm64 and x64, Clang 22.1.3 from the same installer),
+Rust 1.100.0, Git 2.56.1, `main` at `4ca2838f1`, target `aarch64-pc-windows-msvc`.
+
+| Check | Result |
+|---|---|
+| `cargo build` of the 15 crates of the list above | all 15 build |
+| `cargo check --workspace --keep-going` with MSVC only | stops at C code: `ring` needs `clang` on Arm64, the tree-sitter grammars pass `-Wno-unused-parameter`, which `cl.exe` rejects (D8021) |
+| the same with Visual Studio's LLVM (`clang`, `clang-cl` for C) | every C dependency builds (`ring`, tree-sitter and its grammars, SQLite, DuckDB, ODPI-C); **one crate left with Rust errors**: `containers` |
+| tests, normal user: `win-acl` (7 unit tests, 3 scan tests), `core` `private_fs`, `vault` (8), `web` `ak4` (TLS key with inherited rights) | all pass |
+| the same from an elevated PowerShell | all pass |
+| the same with `TMP` 282 characters long | all pass |
+
+Rust errors found, and what became of them:
+
+- `containers`: `src/fake.rs` (the stand-in Docker daemon for tests and the window self-test) used
+  `std::os::unix::net::UnixStream`/`UnixListener` without `cfg(unix)` (lines 6 and 454). **Fixed:**
+  the module `fake` exists on Unix only, and so do its users (the `containers` and `mcp` tests;
+  the window self-test's containers steps say on other systems that the fake Docker engine is
+  unavailable and run no steps). Windows' Docker listens on a named pipe; a named-pipe twin of the
+  fake waits for area 11.
+- `core` integration tests (`tests/it`): `java.rs` lines 72 and 76 and `ruby.rs` line 45 made
+  symbolic links with `std::os::unix::fs::symlink` without `cfg(unix)`, so the whole test binary
+  did not compile on Windows. **Fixed:** the tests with Unix-shaped fakes (`bin/java` behind
+  links, `bin/ruby` with a linked shim) run on Unix only; the `it` binary compiles for Windows
+  without warnings. Windows-shaped fakes (`java.exe`, `ruby.exe`) follow with the tests of phase W2.
+- Found while fixing: `debugger` integration tests (`jsdebug.rs` 486 and 487, `lldb.rs` 273) also
+  call `std::os::unix::fs::symlink` without `cfg(unix)`; open, phase W2.
+
+Warnings only Windows showed (code that is used on Unix only): unused import `Instant` in
+`core::shell_env` (line 14), unused variable `ids` in `core::run` (line 549), unused variable
+`other` in a `core::own_sources` unit test, `debugger` (`browser.rs` 167 needless `mut`,
+`lifetime.rs` 121 `exists` unused). **Fixed** with `cfg(unix)` on the code that only Unix uses;
+`core` and `debugger` (libraries and unit tests) now check for Windows without warnings. Left: the
+`debugger` unit-test helper `browser::scratch` is unused on Windows (W2).
+`crates/app/Cargo.toml` has no `[lints]` table, so the app does not inherit the workspace lints
+(cargo warns on every build). **Left as it is:** the workspace forbids `unsafe` code, and the app
+has `unsafe` blocks for process start-up and AppKit calls (the files `APP_FILES` of
+`crates/win-acl/tests/no_unsafe_elsewhere.rs` lists); `forbid` cannot be lifted per file, so
+`workspace = true` would not compile. An own `[lints]` table for the app (like `win-acl`'s, with
+`unsafe_code = "deny"` and a `SAFETY:` comment on every block) is a separate change.
+
+Not run yet: `cargo test --workspace`, the x64 target, the window (`gpui` on Windows, area 12).
+
+**Rerun with `main` at `ba9b9126a` (same day, after PR #1238).** `containers` and every other crate
+below the window now check: `serve`, `database`, `nosql`, `languages`, `host`, `pairing`, `remote`,
+`vcs`, `ai`, `web` and the rest. The only crate left is `workbench` (1117 errors), and with it
+`mcp` and `app` that depend on it: `gpui` is a dependency only on macOS and Linux, so every view
+(`editor_view`, `workbench_view`, `diff_view`, `terminal_view`, the `Render`/`IntoElement`
+implementations) is missing. That is area 12 and phase W3 (`gpui`'s Windows backend in a
+`cfg(target_os = "windows")` section), not a W1 fix. New Windows-only warnings: `host::term`
+field `pid`, `languages::java_debug` `START_PRIVATE`, `pairing::keys` `KEY_KIND` and variant `File`.
 
 ## Inventory by area
 
@@ -206,7 +295,7 @@ counterpart is an AppContainer or a restricted token inside a Job Object (ADR-00
 
 | What | Where | Windows mechanism | Security note |
 |---|---|---|---|
-| No installer | `packaging/` has only `icons/windows/ferris-idea.ico` | ZIP for test builds; MSI (WiX) or MSIX for releases (ADR-0036 decision 6) | per-user install below `%LOCALAPPDATA%\Programs` needs no administrator rights |
+| No installer | `packaging/` has only `icons/windows/ferris-idea.ico` | every release in two variants from one build (ADR-0036 decision 6, Project Owner 2026-11-25): **package** = per-user MSI (WiX), **standalone** = ZIP that runs without installing; test builds are the ZIP | neither needs administrator rights; same binaries, SHA-256 sums and signature or unsigned marking for both |
 | No updater | no self-update code in the workspace (ADR-0007: nothing calls home) | none in the product; updates through the installer or `winget` later | — |
 | Code signing | `scripts/bundle-macos.sh` signs ad hoc only | Authenticode; unsigned test builds are marked as such | SmartScreen warns on unsigned programs; costs money, the Project Owner decides |
 
@@ -226,9 +315,30 @@ These `cfg(not(unix))` branches compile on Windows and silently give less protec
 None may remain in a Windows build; a scan test should fail on a `cfg(not(unix))` branch that
 returns success without doing the work.
 
+**State 2026-11-24:** every row below now fails closed off Unix (refuses with "not supported on this
+platform yet") instead of dropping the protection; most were changed on main with `SPEC-0321` v6
+behaviour 8a, the rest in W1. W1 also found eleven places not in the table that set 0600/0700 only
+inside `#[cfg(unix)]` and wrote the file unprotected elsewhere: `core` (`agent_detect`,
+`agent_control`, `memory`, `session_history`), `database` (`history`, `duckdb`), `ai/providers`,
+`app/drive` (screenshots), `remote/own_hosts`, `languages/java_debug` (the bundle jdtls loads) and
+`vault`. They went through `ferris_idea_core::private_fs` (or the vault's own copy; it does not
+depend on `core`) and refused off Unix.
+
+**Owner-only ACLs (D3 decided 2026-11-24).** Those eleven places and the TLS key check
+(`web/src/tls.rs`) now use owner-only ACLs on Windows through the crate `ferris-idea-win-acl`
+(`crates/win-acl`): new files and folders are created with a protected DACL that has one entry,
+full control for the current user's SID, and that SID as owner; folders pass the entry on to what
+is made inside them. `private_fs` offers `create_new`, `open`, `create_dir_all`, `restrict` and
+`is_owner_only` (modes 0600/0700 on Unix, the ACLs on Windows, refused elsewhere). Where a library
+creates the file itself (DuckDB) or a folder already exists, the ACL is set right afterwards, as
+`chmod` does on Unix. The rows of the table below are not changed by this: each still fails
+closed until its own change. Still open: a scan test for the rule; `mcp/http.rs` `process_alive`
+and `claude-link` `process_alive` count every process as alive off Unix (stale files are kept, no
+protection is lost).
+
 | Place | What it does off Unix | Must do |
 |---|---|---|
-| `web/src/tls.rs:104` `check_key_permissions` | accepts any TLS key file | refuse a key others can read (owner-only ACL check) |
+| `web/src/tls.rs:104` `check_key_permissions` | accepted any TLS key file; done 2026-11-24: refused unless `is_owner_only` (owner, protected DACL, entries for the user only) | — |
 | `debugger/src/browser.rs:198` `tighten` | leaves the browser debug profile open | owner-only ACL |
 | `session/src/reattach.rs:61,68` `private_dir`, `append_private` | plain folder and file | owner-only ACL |
 | `session/src/replica.rs:416`, `workbench/src/workbench_remote_project.rs:177` | plain folder for remote replicas | owner-only ACL |
@@ -236,7 +346,7 @@ returns success without doing the work.
 | `remote/src/ssh.rs:457` | ignores the requested mode | owner-only ACL |
 | `mcp/src/http.rs:214,361` (`cfg(unix)` only) | discovery file with the token and its folder without protection | owner-only ACL |
 | `mcp/src/client.rs:72`, `mcp/src/http.rs:403` `alive` | every PID is alive | real check (area 5) |
-| `languages/src/java_debug.rs:210`, `host/src/dap.rs:432` | Java debug (jdtls) and the JavaScript debugger (js-debug) on an open loopback port | named pipe or secret (area 11) |
+| `languages/src/java_debug.rs:210`, `host/src/dap.rs:432` | Java debug (jdtls) and the JavaScript debugger (js-debug) on an open loopback port | named pipe or secret (area 11); refused off Unix since `SPEC-0322` v6 |
 
 Fallbacks that fail closed and may stay: the file stores of `database/src/secret.rs` and
 `pairing/src/keys.rs` (refused off Unix), `host/src/dap.rs:503` (no Unix socket: error).

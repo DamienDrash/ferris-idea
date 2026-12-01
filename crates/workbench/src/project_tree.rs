@@ -94,14 +94,46 @@ pub fn library_entries(root: &Path) -> Vec<String> {
         .and_then(|w| w.files().ok())
         .unwrap_or_default();
     let home = std::env::var_os("HOME").map(PathBuf::from);
-    ferris_idea_core::buildtools::library_entries(
+    let jdk_home = |feature: u32| {
+        ferris_idea_core::buildtools::jdk_home_for(root, feature)
+            .map(|h| crate::chrome::tilde(Path::new(&h), home.as_deref()))
+    };
+    let mut entries = ferris_idea_core::buildtools::library_entries(
         root,
         &ferris_idea_core::read_project(root, &files),
-        &|feature| {
-            ferris_idea_core::buildtools::jdk_home_for(root, feature)
-                .map(|h| crate::chrome::tilde(Path::new(&h), home.as_deref()))
-        },
-    )
+        &jdk_home,
+    );
+    if let Some(idea) = ferris_idea_core::read_idea_project(root) {
+        entries = with_idea_entries(entries, &idea, &jdk_home);
+    }
+    entries
+}
+
+/// `entries` with what a project of the reference IDE adds (`SPEC-0049` v12 behaviour 10a): its
+/// Java SDK as `< name >` with the JDK's folder when no toolchain is listed yet, and its libraries
+/// outside the project after the others.
+fn with_idea_entries(
+    mut entries: Vec<String>,
+    idea: &ferris_idea_core::IdeaProject,
+    jdk_home: &dyn Fn(u32) -> Option<String>,
+) -> Vec<String> {
+    let has_toolchain = entries.iter().any(|e| e.starts_with("< "));
+    if !has_toolchain
+        && let Some(sdk) = idea.sdk.as_deref().filter(|s| !s.trim().is_empty())
+        && idea.sdk_type.as_deref().is_none_or(|t| t == "JavaSDK")
+    {
+        let entry = match ferris_idea_core::java_feature(sdk).and_then(jdk_home) {
+            Some(path) => format!("< {sdk} > {path}"),
+            None => format!("< {sdk} >"),
+        };
+        entries.insert(0, entry);
+    }
+    for name in idea.external_library_names() {
+        if !entries.contains(&name) {
+            entries.push(name);
+        }
+    }
+    entries
 }
 
 /// The roles of the folders the project declares: those of its `.idea` modules (`SPEC-0049` v2
@@ -1880,6 +1912,54 @@ mod tests {
         assert_eq!(names(&t), ["b.txt"]);
         t.reveal_all(&[dir.join("a.txt"), dir.join("src/inner.rs")]);
         assert_eq!(names(&t), ["src/inner.rs", "a.txt"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `SPEC-0049` v12 AK-21 (gap EL1): External Libraries of a project of the reference IDE
+    /// shows its Java SDK with the JDK's folder and the libraries outside the project (the
+    /// downloaded JUnit5 module library), not the library whose jar lies in the project.
+    #[test]
+    fn external_libraries_of_an_idea_project() {
+        let dir =
+            std::env::temp_dir().join(format!("ferris-idea-tree-idea-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join(".idea/libraries")).unwrap();
+        std::fs::create_dir_all(dir.join("core")).unwrap();
+        std::fs::write(
+            dir.join(".idea/modules.xml"),
+            r#"<project version="4"><component name="ProjectModuleManager"><modules><module fileurl="file://$PROJECT_DIR$/core/core.iml" filepath="$PROJECT_DIR$/core/core.iml" /></modules></component></project>"#,
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join(".idea/misc.xml"),
+            r#"<project version="4"><component name="ProjectRootManager" version="2" languageLevel="JDK_17" project-jdk-name="17" project-jdk-type="JavaSDK"><output url="file://$PROJECT_DIR$/out" /></component></project>"#,
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join(".idea/libraries/textpad.xml"),
+            r#"<component name="libraryTable"><library name="textpad"><CLASSES><root url="jar://$PROJECT_DIR$/lib/textpad.jar!/" /></CLASSES></library></component>"#,
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("core/core.iml"),
+            r#"<module type="JAVA_MODULE" version="4"><component name="NewModuleRootManager" inherit-compiler-output="true"><content url="file://$MODULE_DIR$" /><orderEntry type="inheritedJdk" /><orderEntry type="library" name="textpad" level="project" /><orderEntry type="module-library" scope="TEST"><library name="JUnit5"><CLASSES><root url="jar://$MAVEN_REPOSITORY$/org/junit/jupiter/junit-jupiter/5.14.0/junit-jupiter-5.14.0.jar!/" /></CLASSES></library></orderEntry></component></module>"#,
+        )
+        .unwrap();
+        let idea = ferris_idea_core::read_idea_project(&dir).unwrap();
+        let home = |f: u32| (f == 17).then(|| "~/jdk-17".to_owned());
+        assert_eq!(
+            with_idea_entries(Vec::new(), &idea, &home),
+            ["< 17 > ~/jdk-17", "JUnit5"]
+        );
+        // Without a JDK found: the name alone; a toolchain of the build is kept and not doubled.
+        assert_eq!(
+            with_idea_entries(Vec::new(), &idea, &|_| None),
+            ["< 17 >", "JUnit5"]
+        );
+        assert_eq!(
+            with_idea_entries(vec!["< 21 > ~/jdk-21".into()], &idea, &home),
+            ["< 21 > ~/jdk-21", "JUnit5"]
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

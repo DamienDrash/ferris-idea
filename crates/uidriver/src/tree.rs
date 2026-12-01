@@ -147,7 +147,9 @@ impl Effect {
             Self::Remote => "fetch, pull and push Git remotes",
             Self::Ssh => "reach SSH hosts and their files",
             Self::Http => "send HTTP requests",
-            Self::Trust => "trust the project",
+            Self::Trust => {
+                "decide for the person: trust the project, approve an agent's request, add an agent program"
+            }
             Self::Quit => "quit Ferris IDEA while work is pending",
             Self::Ports => "forward ports of a remote project's host",
         }
@@ -171,6 +173,10 @@ pub enum Reserved {
     Secret,
     /// Reading the system clipboard (Paste and its variants).
     Clipboard,
+    /// Reaching a database through the window: connecting, opening table data, running SQL
+    /// (`SPEC-0319` v10 behaviour 56b). Agents read databases only through the MCP database tools,
+    /// whose permissions the person grants per connection.
+    Database,
 }
 
 impl Reserved {
@@ -183,6 +189,7 @@ impl Reserved {
             Self::Keychain => "keychain",
             Self::Secret => "secret",
             Self::Clipboard => "clipboard",
+            Self::Database => "database",
         }
     }
 }
@@ -250,6 +257,14 @@ pub struct Semantics {
     /// it has the focus, they take the effects declared on it and around it instead of their
     /// keymap actions' (`SPEC-0319` v7 behaviour 56).
     pub own_keys: Vec<String>,
+    /// The effects of a drop on it, when they differ from those of its actions (a folder row
+    /// whose click only selects, while a dropped file is written into the folder); `None`: its
+    /// declared effects apply (`SPEC-0319` v8 behaviour 16c).
+    pub drops: Option<Vec<Effect>>,
+    /// Opening it — a double click — is reserved for the user, while a single click only selects
+    /// it (a table row whose double click opens the table's data); `None`: a double click has its
+    /// declared effects (`SPEC-0319` v10 behaviour 16d).
+    pub opens: Option<Reserved>,
 }
 
 impl Semantics {
@@ -280,6 +295,8 @@ impl Semantics {
             modal: false,
             keyboard_shortcut: None,
             own_keys: Vec::new(),
+            drops: None,
+            opens: None,
         }
     }
 
@@ -414,6 +431,22 @@ impl Semantics {
         self.own_keys = keys.iter().map(|k| (*k).to_owned()).collect();
         self
     }
+
+    /// Declares what a drop on it does, when that differs from its actions' effects (see
+    /// [`Semantics::drops`]).
+    pub fn drops(mut self, effects: &[Effect]) -> Self {
+        let mut list: Vec<Effect> = effects.to_vec();
+        list.sort();
+        list.dedup();
+        self.drops = Some(list);
+        self
+    }
+
+    /// Opening it (a double click) is reserved for the user (see [`Semantics::opens`]).
+    pub fn opens_reserved(mut self, why: Reserved) -> Self {
+        self.opens = Some(why);
+        self
+    }
 }
 
 /// One node of a window's tree.
@@ -444,6 +477,10 @@ pub struct UiNode {
     pub overlay: bool,
     /// Keys its view handles itself before the keymap (see [`Semantics::own_keys`]).
     pub own_keys: Vec<String>,
+    /// The effects of a drop on it (see [`Semantics::drops`]).
+    pub drops: Option<Vec<Effect>>,
+    /// Opening it is reserved for the user (see [`Semantics::opens`]).
+    pub opens: Option<Reserved>,
     /// Position in paint order.
     pub order: usize,
 }
@@ -699,6 +736,13 @@ impl Tree {
             .last()
     }
 
+    /// The topmost visible element at `x`, `y` (the one painted last), if any.
+    pub fn topmost_at(&self, x: f32, y: f32) -> Option<&UiNode> {
+        self.iter()
+            .filter(|n| n.visible_bounds.is_some_and(|b| b.contains(x, y)))
+            .max_by_key(|n| n.order)
+    }
+
     /// Text of the node and its descendants, values of secret nodes left out.
     pub fn text_of(&self, id: ElementId, view: &View) -> String {
         let mut parts = Vec::new();
@@ -789,6 +833,9 @@ pub struct ElementInfo {
     /// Reserved for the user.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reserved: Option<Reserved>,
+    /// Opening it (a double click) is reserved for the user (`SPEC-0319` v10 behaviour 16d).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opens_reserved: Option<Reserved>,
 }
 
 impl ElementInfo {
@@ -839,6 +886,7 @@ impl ElementInfo {
             actions: node.action_names().into_iter().map(str::to_owned).collect(),
             effects: node.effects.clone(),
             reserved: node.reserved,
+            opens_reserved: node.opens,
         }
     }
 
@@ -991,6 +1039,8 @@ impl TreeBuilder {
                 text_class: sem.text_class,
                 overlay: sem.overlay,
                 own_keys: sem.own_keys,
+                drops: sem.drops,
+                opens: sem.opens,
                 order: 0,
             };
             match seen_ids.get(&id) {

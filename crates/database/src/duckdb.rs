@@ -33,6 +33,8 @@ pub(crate) fn initialise(path: &std::path::Path) -> Result<(), String> {
         return Err(format!("{} exists", fresh.display()));
     }
     let made = (|| {
+        // The file is made owner-only below; where that cannot be done, it is not made at all.
+        ferris_idea_core::private_fs::ensure_supported().map_err(|e| e.to_string())?;
         let config = Config::default()
             .access_mode(AccessMode::ReadWrite)
             .and_then(|c| c.enable_autoload_extension(false))
@@ -41,12 +43,7 @@ pub(crate) fn initialise(path: &std::path::Path) -> Result<(), String> {
         conn.execute_batch("checkpoint")
             .map_err(|e| e.to_string())?;
         drop(conn);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&fresh, std::fs::Permissions::from_mode(0o600))
-                .map_err(|e| e.to_string())?;
-        }
+        ferris_idea_core::private_fs::restrict(&fresh).map_err(|e| e.to_string())?;
         let placeholder = path.symlink_metadata().map_err(|e| e.to_string())?;
         if !placeholder.file_type().is_file() || placeholder.len() != 0 {
             return Err(format!("{} changed while it was made", path.display()));

@@ -1,6 +1,7 @@
 # SPEC-0124: Menu bar
 
-- **Version:** 19 · **Date:** 2026-11-15 (v19: shortcuts shown after the active keyboard layout,
+- **Version:** 20 · **Date:** 2026-11-26 (v20: the menu item of the thirteenth keymap package,
+  behaviour 21, AK-21); 2026-11-15 (v19: shortcuts shown after the active keyboard layout,
   behaviour 3a, AK-20, OBS-0055 M6; v18: the View, Navigate and Edit items of OBS-0055 with the
   shortcuts the reference shows, behaviour 20, AK-19); 2026-11-15 (v17: the menu item of the tenth keymap package, behaviour 19, AK-18); 2026-11-14 (v16: the menu items of the ninth keymap package, behaviour 18, AK-17; ninth package of docs/research/KEYMAP_COVERAGE.md; v15: the menu items of the eighth keymap package, behaviour 17, AK-16; eighth package of docs/research/KEYMAP_COVERAGE.md; v14: the menu items of the seventh keymap package, behaviour 16, AK-15; v13: the menu items of the sixth keymap package, behaviour 15, AK-14; v1: 2026-11-02, v2: 2026-11-03; v4: the actions added from the keymap coverage, behaviour 7; v5: the navigation actions from the keymap coverage, behaviour 8; v6 is the second keymap package (PR #679), written on another branch and not in this text until that branch is merged; v7: the Bookmarks submenu of Edit, behaviour 10; v8: File, Edit, Navigate, Refactor and Window follow the open platform's main-menu groups, behaviour 11; v9 is written on another branch (PR 690); v10: closing project windows in File, behaviour 13; v11: "Not offered" no longer names what has been built since — closing projects (v10, SPEC-0094 v3), the endpoint search (SPEC-0067 v9), named layouts (SPEC-0333) and the HTTP client's menu entry (SPEC-0096 v4); v12: the File Properties submenu of File, behaviour 14, SPEC-0336)
 - **Sources:** GEN (the reference has an application menu bar with File, Edit, View, Navigate,
@@ -200,6 +201,15 @@ reference.
       the bundled keymap files (OBS-0055 M2). Shortcuts after the German layout (OBS-0055 M6):
       behaviour 3a (v19).
 
+21. **Thirteenth keymap package (v20):** Code gains Surround with Live Template…
+    (`SurroundWithLiveTemplate`, SPEC-0072 v23 behaviour 58) after Surround With…; Find Action
+    finds it by this title. Dump Lookup Element Weights, Complete Command of Search Everywhere and
+    the added column selection by the mouse get no item. View › Appearance gains, after a
+    separator, the submenu Zoom IDE with Zoom In, Zoom Out and Reset Zoom (`ZoomInIdeAction`,
+    `ZoomOutIdeAction`, `ResetIdeScaleAction`, SPEC-0061 v20 behaviour 69). [OSS: title from
+    `ActionsBundle.properties`; the place beside Surround With… and the Zoom IDE labels are
+    Ferris IDEA's]
+
 ## Acceptance criteria
 - **AK-1** Keystroke conversion; every menu action has a handler; v2: data export is in the menu,
   and every menu action is found by Search Everywhere with either platform's keymap
@@ -271,6 +281,12 @@ reference.
   of ⌘Ö (⌘Ä) on that layout resolves to Back (Forward) in the macOS keymap
   (`menu_bar::tests::menu_shortcuts_follow_the_keyboard_layout`). The real menu bar on a German
   layout is checked in a window (not part of the tests).
+
+- **AK-21 (v20, behaviour 21)** The item stands after Surround With… in Code and Dump Lookup
+  Element Weights has none (`menus::tests::surround_with_live_template_is_in_code`); Zoom IDE
+  holds its three items (`menus::tests::zoom_ide_is_in_view_appearance`); the effects
+  are declared (`security::tests::thirteenth_package_actions_declare_their_effects`); the item is
+  carried out (`menu_bar::tests::every_menu_action_is_carried_out_somewhere`).
 
 ## Not offered (v11, v12)
 Functions that have a main-menu item in the open platform's groups or, by OBS-0041, in the reference, and that Ferris IDEA does not have. They get no menu item until an action exists; none is shown disabled.

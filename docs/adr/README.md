@@ -20,7 +20,7 @@
 | [0016](0016-plugins-as-wasm.md) | Plugins as sandboxed WebAssembly modules | accepted |
 | [0017](0017-ai-subscriptions-through-provider-clis.md) | Chat subscriptions through the providers' own command line programs | accepted |
 | [0018](0018-brand-palette-and-icon-in-the-app.md) | Brand palette and app icon in the desktop application | accepted (amends 0009, 0010 in part) |
-| [0019](0019-accessibility-path-for-gpui.md) | Accessibility path for the GPUI windows | proposed (interim rules apply now; upgrade is the project owner's decision) |
+| [0019](0019-accessibility-path-for-gpui.md) | Accessibility path for the GPUI windows | accepted 2026-11-26: upstream GPUI at a pinned commit ([migration plan](../architecture/GPUI_UPSTREAM_MIGRATION.md)); interim rules apply until the drawn dialogs are accessible |
 | [0020](0020-database-connectors.md) | Database connectors: protocol families, declarative definitions, ODBC as the generic route | accepted |
 | [0021](0021-ferris-idea-file-formats.md) | Ferris IDEA file formats: one envelope, own extensions for files that travel | accepted |
 | [0022](0022-non-relational-data-sources.md) | Non-relational data sources: document and key-value store families beside the SQL dialects | accepted |
@@ -28,7 +28,7 @@
 | [0024](0024-plugin-network-to-profile-host.md) | Network for WebAssembly connector plugins: only to the picked profile's host and port | accepted (amends 0016) |
 | [0025](0025-network-security-for-remote-connections.md) | Network security for remote connections: system SSH with strict host keys, Noise with pinned keys for paired channels, pairing with SAS, mandatory security tests | accepted (three questions with defaults for the Project Owner) |
 | [0026](0026-session-protocol-window-and-serve.md) | Session protocol between the window and `ferris-idea serve`: framed JSON-RPC with streams, backend-owned documents with server-sequenced operations, resumable sessions | accepted |
-| [0027](0027-ui-driver-and-semantic-tree.md) | UI driver and semantic interface tree: one AccessKit tree for screen readers and automation, locators by role and name, in-process input, off by default with right `ui` and emergency stop | accepted (phase 3 waits for ADR-0019) |
+| [0027](0027-ui-driver-and-semantic-tree.md) | UI driver and semantic interface tree: one AccessKit tree for screen readers and automation, locators by role and name, in-process input, off by default with right `ui` and emergency stop | accepted (phase 3 follows the GPUI migration of ADR-0019) |
 | [0028](0028-web-client-rendering.md) | Rendering of the web client: GPUI on `wasm32` as a hybrid with a DOM layer, conditional on a browser run (proposed, not decided) |
 | [0029](0029-mobile-rust-core-native-ui.md) | Mobile apps: one Rust core with UniFFI, native interfaces, keys in the platform store; App Store rules on running code checked, partly open |
 | [0030](0030-ci-strategy.md) | CI strategy: one full check per change on the merge result, on the server; passed trees remembered; authors run the targeted check |
@@ -38,4 +38,5 @@
 | [0034](0034-tickets-boards-and-project-cockpit.md) | Tickets, boards and the project cockpit: one work item for people, agents and the task graph; plain-text stores (private by default, repository or project room); boards as views; KPIs computed locally | proposed (ten open questions with defaults for the Project Owner) |
 | [0035](0035-tool-registry-and-number-reservations.md) | A tool module registers itself (build script finds routers, effects rows and open-files entries); traceability rows as fragments; specification and ADR numbers reserved before use | accepted |
 | [0036](0036-windows-support.md) | Windows support: `x86_64-pc-windows-msvc` first, owner-only ACLs instead of file modes, Job Objects, named pipes with a user check, phases from compile to installer; inventory in [WINDOWS_PORT.md](../architecture/WINDOWS_PORT.md) | proposed (seven consents and two decisions for the Project Owner) |
+| [0037](0037-capability-registry.md) | One capability registry: stable `domain.name` ids, versions `major.minor.0`, schemas, effects, rights, error codes and cancellation, generated from the tool modules and pinned by a snapshot that CI checks for compatibility | accepted 2026-11-25 (M10.1, M10.2; SPEC-0361) |
 | [0038](0038-open-source-licence-apache-2-0.md) | Open-source licence: Apache-2.0 for the project's own work; third-party parts keep their licences; name and logo stay reserved; CLA v1.2 | accepted 2026-11-25 (supersedes 0032, amends 0006) |

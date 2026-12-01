@@ -1,6 +1,6 @@
 # SPEC-0119: Docker and Kubernetes
 
-- **Version:** 6 · **Date:** 2026-11-23 (v6: text fields take the committed text of the text input, gap D6 of the OBS-0116 window addendum; images pulled from a field with progress, digest and a warning for untagged or `latest` references, removed with Delete twice and refused while used, image details with the containers that use them, MCP `docker_image`; gap D3 of OBS-0116; v5: live updates from the engine's events, followed and searched logs with earlier runs, container details with secret-looking values masked, MCP `docker_container inspect` and logs with `since`/`tail`/a pattern; gaps D1, D2 and D5 of the side-by-side OBS-0116; v4: AK-7, hand tests 46 and 170–173 with real keys against the reference environment's engine and cluster; v3: gaps and deviations from the side-by-side OBS-0029; v2, 2026-11-03: shell inside containers SPEC-0240, ports and port forwarding SPEC-0241, Compose SPEC-0242, engines and remote engines SPEC-0243; live tests against a real engine and cluster)
+- **Version:** 7 · **Date:** 2026-11-24 (v7: the gaps G1–G6 of OBS-0029 in the window and over MCP: networks, volumes and prune; pause, processes and files of a container; a tree with folding sections and a context menu; more Kubernetes kinds in sections; YAML, describe, saved logs and debug containers; v6: text fields take the committed text of the text input, gap D6 of the OBS-0116 window addendum; images pulled from a field with progress, digest and a warning for untagged or `latest` references, removed with Delete twice and refused while used, image details with the containers that use them, MCP `docker_image`; gap D3 of OBS-0116; v5: live updates from the engine's events, followed and searched logs with earlier runs, container details with secret-looking values masked, MCP `docker_container inspect` and logs with `since`/`tail`/a pattern; gaps D1, D2 and D5 of the side-by-side OBS-0116; v4: AK-7, hand tests 46 and 170–173 with real keys against the reference environment's engine and cluster; v3: gaps and deviations from the side-by-side OBS-0029; v2, 2026-11-03: shell inside containers SPEC-0240, ports and port forwarding SPEC-0241, Compose SPEC-0242, engines and remote engines SPEC-0243; live tests against a real engine and cluster)
 - **Sources:** GEN (IDEs list the containers and images of a Docker daemon and the workloads of a
   Kubernetes cluster, start, stop and restart them and show their logs; F-083), STD (Docker Engine
   API: `/version`, `/containers/json`, `/images/json`, `/containers/{id}/start|stop|restart|logs`,
@@ -8,10 +8,17 @@
   as a chunked stream of JSON lines and with `until` as history, `/containers/{id}/logs` with
   `follow`, `since`, `tail` and `timestamps`, `/containers/{id}/json`; RFC 3339 times; v6:
   `POST /images/create?fromImage=&tag=` (progress as JSON lines, `errorDetail`),
-  `/images/{name}/json`, `DELETE /images/{name}`, image references (repository, tag, digest); HTTP/1.1 with
+  `/images/{name}/json`, `DELETE /images/{name}`, image references (repository, tag, digest); v7:
+  `/networks`, `/networks/{id}`, `DELETE /networks/{id}`, `/volumes`, `/volumes/{name}`,
+  `DELETE /volumes/{name}`, `POST /containers/{id}/pause|unpause`, `/containers/{id}/top`,
+  `/containers/{id}/archive?path=` (a tar stream, POSIX ustar headers), the `Mounts` of the
+  container list; `kubectl get … -o json` for cron jobs, replica sets, replication controllers,
+  ingresses, network policies, config maps, persistent volume claims, persistent volumes,
+  storage classes, custom resource definitions and events, `-o go-template` (map keys without
+  values), `kubectl describe`, `kubectl debug` with ephemeral containers; YAML 1.2 block style; HTTP/1.1 with
   chunked bodies; `DOCKER_HOST`; `kubectl config view`, `get … -o json`, `logs`,
   `rollout restart`, `delete pod`; Kubernetes object status fields), SPEC-0053 (agent `run` right
-  and log), ADR-0008; OBS-0116 (gaps D1, D2, D3, D5), IMP-0384, IMP-0532
+  and log), ADR-0008; OBS-0116 (gaps D1, D2, D3, D5), IMP-0384, IMP-0532; v7: OBS-0029 (gaps G1–G6, L1–L8)
 - **Feature matrix rows:** F-083
 
 ## Purpose
@@ -106,6 +113,92 @@ leaving the IDE.
     `dry_run: false` needs the user-granted `run` right and is logged in
     `.ferris-idea/agent-log.jsonl`, like `docker_container`. [ADR-0008, SPEC-0053]
 
+### v7: gaps G1–G6 of OBS-0029
+15. **Networks (v7, G1):** a section `Networks (n)` after Images lists every network: name, driver,
+    scope and the number of containers attached; `bridge`, `host` and `none` are marked built-in.
+    Enter or `i` shows its details in the pane: id, driver, scope, internal, attachable, subnets
+    and gateways, the attached containers with their addresses, labels (masked as in behaviour 11);
+    `j` the inspect JSON. Delete pressed twice removes it; a built-in network, or one with attached
+    containers (named), is refused without asking the engine. [STD]
+16. **Volumes (v7, G1):** a section `Volumes (n)` lists every volume: name (an anonymous volume's
+    64-hex name cut to 12 characters and marked anonymous), driver and the containers that mount it
+    (from the container list's mounts). Enter or `i` shows driver, mount point, scope, creation
+    time, labels and the containers using it. Delete pressed twice removes it; a volume in use is
+    refused with the containers' names, without asking the engine. [STD]
+17. **Prune (v7, G1):** Delete on the heading of Containers, Images, Networks or Volumes names in the
+    header what a prune would remove (stopped containers outside Compose projects; untagged images
+    no container uses; networks that are not built-in and have no containers; anonymous volumes no
+    container mounts — named volumes are never pruned) with their count and names; Delete again
+    removes exactly those items one by one, never anything that was not listed, and reports each
+    failure. Nothing to prune says so and asks nothing. [STD]
+18. **Pause (v7, G2):** `z` pauses a running container and unpauses a paused one; the state shows
+    `paused`. [STD]
+19. **Processes (v7, G2):** `t` on a running container shows its processes in the pane as the
+    engine's `top` table (columns as the engine names them), searchable; a container that does not
+    run is named instead. [STD]
+20. **Files (v7, G2):** `b` on a running container shows its files in the pane, starting at `/`:
+    the path, then `..` and the entries, folders first with `/`, links marked `@`. The listing runs
+    `ls -1Ap -- <path>` inside the container without a shell (the path is checked: absolute, no
+    NUL, no line break). Enter on a folder (or ⌫ for its parent) lists it; Enter on a file shows
+    its first 256 KiB as text, read from the engine's archive of that one path (a tar stream whose
+    first entry is read; more is cut and said so; a binary file says so). A container without
+    `ls`, or one that does not run, is named. [STD]
+21. **Tree (v7, G3):** the headings are sections of a tree: Docker (engine) › Compose project ›
+    services › containers, other Compose groups, Containers, Images, Networks, Volumes;
+    Kubernetes (context / namespace) › Workloads, Network, Configuration, Storage, Custom
+    Resources, Events. ← on an unfolded heading folds it, on another row goes to its heading; → on
+    a folded heading unfolds it; Enter or a click on a section heading toggles it (on the Images
+    heading `p` still pulls); a folded heading keeps its count. Folding is kept across reads for
+    the session. Workloads, Network, Containers, Images and the Compose project start unfolded,
+    the other sections folded. A Kubernetes section other than Workloads is read the first time it is
+    unfolded, and again with F5 while unfolded. [GEN]
+22. **Context menu (v7, G3):** a secondary click on a row (it is selected first), ⇧F10 or the
+    context-menu key opens a menu of the row's actions, each with its key (the menu shows the
+    window's keys, it adds no other actions): for a container Logs, Details, Processes, Files,
+    Shell, Start, Stop, Restart, Pause or Unpause, Open in Browser, Copy Name, Copy ID, Remove…;
+    for an image, network or volume Details, Copy Name, Copy ID, Remove…; for a section heading
+    Fold or Unfold and Prune…; for a Compose service Up, Down, Scale…, Jump to Source, Logs; for a
+    Kubernetes object Logs, View YAML, Describe, Shell, Debug Container…, Forward Port, Restart,
+    Copy Name. Items that do not apply are disabled; Remove…, Prune…, scaling down and Debug
+    Container… ask as their keys do (the second press). Copy writes the name or the full id to the
+    clipboard. [GEN]
+23. **Kubernetes kinds (v7, G5):** Workloads adds cron jobs (schedule, suspended, active jobs, last
+    schedule age), replica sets and replication controllers (ready/wanted); Network lists
+    services, ingresses (class, hosts, address) and network policies; Configuration lists config
+    maps (number of keys) and secrets (type and key names; the values are never read: kubectl
+    prints only the keys through a template); Storage lists persistent volume claims
+    (status, capacity, access modes, storage class) and the cluster's persistent volumes and
+    storage classes; Custom Resources lists the cluster's CRDs (group, kind, scope, versions);
+    Events lists the namespace's last 100 events, newest first (type, reason, object, count,
+    message, age), warnings marked. A section the user may not read shows kubectl's message in
+    its place. [STD]
+24. **YAML and describe (v7, G6):** `y` on a Kubernetes object shows it as YAML in the pane (read
+    as JSON and written as block YAML by Ferris IDEA); `k` shows `kubectl describe` of it. Both are
+    searchable. In the YAML the values of a secret's `data` and `stringData`, a secret's
+    last-applied annotation, and environment values of secret-looking names (behaviour 11) are
+    `••••••`; the last-applied annotation of any other object is masked the same way inside; in the
+    describe text, `NAME: value` lines with secret-looking names are masked. [STD]
+25. **Saving a log (v7, G6):** ⌘S in the log pane opens a field with `<project>/<name>.log`; Enter
+    writes every line of the pane (all runs, not only the filtered ones) to that file (mode 0600;
+    an existing file needs Enter twice, the header names it); Escape cancels; the status line
+    names the file written. [GEN]
+26. **Debug container (v7, G6):** `g` on a pod asks first (the header says that an ephemeral
+    container stays in the pod until the pod is deleted); `g` again opens a terminal tab
+    `Debug: <pod>` running `kubectl debug -it <pod> --image=busybox:1.36.1 --target=<first
+    container> --profile=general --context <c> --namespace <n> -- sh`. The image is pinned, never
+    `latest`. [STD]
+27. **MCP (v7):** `docker_container` adds `pause` and `unpause` (dry run, `run`), `top` (read only),
+    `files` and `read_file` (`path`) — these two run in the container and read its data, so they
+    need the `run` right but change nothing; new tools `docker_network` and `docker_volume` with
+    `list`, `inspect` and `remove` (refused as in the window), and `docker_prune` with `kind`
+    (`containers`, `images`, `networks`, `volumes`), which names what would go; removals default to
+    `dry_run: true`, need `run` with `dry_run: false`, remove exactly the listed items and are
+    logged in `.ferris-idea/agent-log.jsonl`. `kubernetes_resources` lists one section of behaviour
+    23 (`section`: `workloads`, `network`, `configuration`, `storage`, `crds`, `events`);
+    `kubernetes_object` returns `yaml` or `describe` of one object, masked as in the window;
+    `kubernetes_debug` runs one command in a new ephemeral container of a pod (`image` pinned by
+    default, `target`), dry run by default, `run` right, logged. [ADR-0008, SPEC-0053]
+
 ## Acceptance criteria
 - **AK-1** Host discovery, HTTP responses plain and chunked, container fields and id checks, log
   frames; ages, pod/workload/service/job status, name checks; window rows and sizes (unit tests
@@ -172,9 +265,35 @@ leaving the IDE.
   events (key `a`, real text) and a word committed at once as the text they mean
   (`synthetic_text`, `commit_text`).
 
+- **AK-16 (v7)** Crate: networks, volumes, prune plans, pause, top, tar reading, file listings and
+  path checks (`networks::tests`, `files::tests`); against the fake engine a network and a volume
+  listed, inspected, removed and refused while used, prune removing exactly the plan, pause and
+  unpause, top, a folder listed and a file read (`crates/containers/tests/containers.rs`:
+  `networks_volumes_prune_pause_top_files`).
+- **AK-17 (v7)** Kubernetes: the new kinds parsed, secrets through the template without values,
+  YAML writing and masking, describe masking (`kube_more::tests`, `yaml::tests`); against the fake
+  kubectl each section, YAML, describe and the debug command line
+  (`kubernetes_sections_yaml_describe_debug`).
+- **AK-18 (v7)** MCP: previews, refusals without `run`, removals and prune of exactly the listed
+  items, pause, top, files, sections, YAML and describe masked, debug preview and run, Compose
+  scaling, log entries (`crates/mcp/tests/it/containers_g.rs`:
+  `docker_networks_volumes_prune_and_container_parts`,
+  `kubernetes_sections_objects_debug_and_compose_scale`).
+- **AK-19 (v7)** Window test with real keys against the fakes
+  (`crates/workbench/tests/it/containers_tree_f083.rs`): folding and unfolding with ←/→ and Enter,
+  a Kubernetes section read when unfolded, the context menu of a container with its keys and a
+  disabled item, Delete twice on a network and a volume (used: refused), prune of networks, `z`,
+  `t`, `b` with Enter into a folder and a file, `y`, `k`, ⌘S writing the log, `g` twice.
+- **AK-20 (v7)** Live against the reference environment's engine and k3s
+  (`crates/containers/tests/live.rs`): networks and volumes created, listed, removed; pause, top,
+  files; a cron job, config map and secret listed (no value read), YAML masked (also inside the
+  last-applied annotation), describe, a debug container's command (`docker_g_live`,
+  `kubernetes_g_live`).
+
 ## Out of scope
-Building images on their own, editing Kubernetes objects and applying manifests, Helm, events,
-metrics, Docker over TLS, Profiler and Remote Development (the other parts of F-083). Shell, ports,
+Building images on their own, editing Kubernetes objects and applying manifests, Helm,
+metrics, Docker over TLS, creating networks and volumes, attaching to a container's main process,
+Telepresence and Dev Containers (each needs its own decision), Profiler and Remote Development (the other parts of F-083). Shell, ports,
 Compose and remote engines: SPEC-0240 … SPEC-0243.
 
 ## Known deviations from the reference
@@ -182,13 +301,19 @@ v5: secret-looking values are masked in the details and the JSON and cannot be r
 reference shows them, OBS-0116 S2, IMP-0384); events from an SSH engine (SPEC-0243) end only with
 the next event after the window is hidden, as `ssh` gives no read timeout.
 
+v7 (choices of Ferris IDEA, to be compared side by side; weaknesses of the reference found there
+become IMP entries): prune lists what it removes and removes exactly that, named volumes never;
+secret values are never read from the cluster and are masked in YAML and describe; the debug image
+is pinned; the context menu shows the window's keys, each item with its key. Files are listed with
+`ls` inside a running container, not for stopped ones.
+
 Kubernetes goes through `kubectl` instead of a built-in API client, so authentication works exactly
-as on the command line. Actions are single keys in one window instead of a tree with context menus.
+as on the command line. Actions are single keys in a tree of sections, each also in a context menu.
 No standing `kubectl proxy` and no copy of the kubeconfig (IMP-0385, IMP-0386); no Docker program needed
 and no raw exception text (IMP-0383). The live path is tested against Docker Engine and k3s in Lima VMs; compared with the
 reference through its window and Ferris IDEA's MCP tools in OBS-0029, Ferris IDEA's window not yet.
 
-## Gaps found side by side (OBS-0029, v3; planned, not built)
+## Gaps found side by side (OBS-0029, v3; v7: G1–G6 are behaviours 15–27 and SPEC-0242 v5)
 - **G1** Networks and volumes; pulling an image. **G2** Container details: pause/unpause, files, processes, attach
   (details with environment, inspect JSON and masking: v5 behaviour 11).
 - **G3** A tree with context menus next to the single keys. **G4** Compose: scale a service, jump to its source.

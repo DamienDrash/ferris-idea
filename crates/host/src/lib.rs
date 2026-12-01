@@ -135,6 +135,43 @@ pub(crate) fn backend_of(call: &Call) -> Result<Backend, RpcError> {
         .ok_or_else(|| RpcError::new(ErrorCode::Unavailable, "the backend is ending"))
 }
 
+/// Whose a run or terminal of `owner` is for the caller (`SPEC-0323` v11 behaviours 68–71): the
+/// caller's own, another room member's (with that member's place), or neither. A guest of the
+/// room is told `not_granted`; output names paths, hosts and accounts.
+pub(crate) enum Whose {
+    Own,
+    Member(ferris_idea_session::RoomSeat),
+}
+
+pub(crate) fn whose(call: &Call, owner: &str, what: &str, id: &str) -> Result<Whose, RpcError> {
+    if owner == call.session.id() {
+        return Ok(Whose::Own);
+    }
+    let b = backend_of(call)?;
+    match b.room_seat(call.session.id()) {
+        Some(me) if me.guest => Err(RpcError::new(
+            ErrorCode::NotGranted,
+            "a guest of the room sees no runs or terminals of others",
+        )),
+        Some(_) => b
+            .room_seat(owner)
+            .filter(|s| !s.guest)
+            .map(Whose::Member)
+            .ok_or_else(|| RpcError::new(ErrorCode::NotFound, format!("no {what} {id}"))),
+        None => Err(RpcError::new(
+            ErrorCode::NotFound,
+            format!("no {what} {id}"),
+        )),
+    }
+}
+
+/// Whether the caller's session holds `right` now.
+pub(crate) fn holds(call: &Call, right: Right) -> bool {
+    call.session
+        .backend_now()
+        .is_some_and(|b| b.session_rights(call.session.id()).contains(&right))
+}
+
 /// Runs `future` on a runtime of its own (language questions are async).
 pub(crate) fn block_on<F: std::future::Future>(future: F) -> Result<F::Output, RpcError> {
     let rt = tokio::runtime::Builder::new_current_thread()

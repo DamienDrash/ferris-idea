@@ -116,7 +116,13 @@ pub fn prepare(run: &mut ProfileRun, root: &Path) {
     let mut index = SourceIndex::new(root);
     run.profile.mark_project(&mut |f| index.in_project(f));
     let mut sources = BTreeMap::new();
-    for cost in run.profile.line_costs() {
+    let total = run
+        .profile
+        .total_time
+        .as_ref()
+        .map(|t| t.line_costs())
+        .unwrap_or_default();
+    for cost in run.profile.line_costs().into_iter().chain(total) {
         if sources.contains_key(&cost.file) {
             continue;
         }
@@ -144,6 +150,9 @@ pub struct ViewSettings {
     /// "Only project code" (`SPEC-0120` v5 behaviour 12).
     #[serde(default)]
     pub only_project_code: bool,
+    /// "Total time" instead of "CPU time" (`SPEC-0120` v6 behaviour 13).
+    #[serde(default)]
+    pub total_time: bool,
 }
 
 /// The file of [`ViewSettings`] in a profile directory.
@@ -238,10 +247,15 @@ pub(crate) mod tests {
         assert_eq!(ViewSettings::load(&dir), ViewSettings::default());
         ViewSettings {
             only_project_code: true,
+            total_time: true,
         }
         .save(&dir)
         .unwrap();
         assert!(ViewSettings::load(&dir).only_project_code);
+        assert!(ViewSettings::load(&dir).total_time);
+        // A file of v5 without the time choice reads as CPU time.
+        fs::write(dir.join(VIEW_FILE), "{\"only_project_code\": true}").unwrap();
+        assert!(!ViewSettings::load(&dir).total_time);
         assert_eq!(workspace_of(&dir), Some(root.as_path()));
         assert_eq!(workspace_of(Path::new("/tmp/x")), None);
         let _ = fs::remove_dir_all(&root);

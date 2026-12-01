@@ -1,6 +1,6 @@
 # README structure
 
-**Status:** v3 · 2026-11-14 · the README is the product's front page. v1 (2026-10-31) derived the
+**Status:** v4 · 2026-12-01 (banner, badges per DESIGN_SYSTEM §8, Install section) · v3 · 2026-11-14 · the README is the product's front page. v1 (2026-10-31) derived the
 order from the ArtCraft family (analysis §4).
 v2 followed the project owner's brief of 2026-11-14: carry all the information a reader may want,
 say openly what the idea was, what the goal is now, how far the project is and what comes next,
@@ -24,7 +24,7 @@ what is inside.
 
 | # | Section | Content | Rule |
 |---|---|---|---|
-| 1 | Head block (centred) | symbol in a `<picture>` (72 px), H1, tagline, secondary line, ≤ 3 static badges that link to their sections, link row | link row only to things that exist |
+| 1 | Head block (centred) | banner in a `<picture>` (dark and light, since 2026-12-01; it carries the tagline), H1, line two of the tagline, badges per DESIGN_SYSTEM §8 (static ones link to their sections), link row | link row only to things that exist; every badge true and verifiable |
 | 2 | Hero image | main window, dark and light in one `<picture>` | real screenshot only; a slot comment until it exists |
 | 3 | Intro | three sentences: the IDE, "what we call an IDE AI harness" with three verbs an agent performs, who wrote it and what it targets; short independence line below | "open source" (Apache-2.0); the reference only as a target; the category is "our term" |
 | 4 | Status callout | `> [!WARNING]`: stage, no downloads, verified platform, rows compared side by side, no security review | no percentage against the reference on the first screen |
@@ -37,6 +37,7 @@ what is inside.
 | 11 | How It Is Built | who writes, reviews, decides; separated roles and their limit; how the reference is observed; open material; traceability as a rule; layers of checking; CI and what a green run does not prove; Rust facts (details) | rules written as rules |
 | 12 | Development Status | stage paragraph; numbers table with two columns; how each number was measured (details); the gap list | the home of every number, including the feature-presence score |
 | 13 | Platforms and Requirements | targets; verified machine; language tools | |
+| 13a | Install | one table *Channel · Command · Status*: direct download first, then the package managers | a channel that is not live carries Planned or In progress and no command; only live channels are Works |
 | 14 | Build from Source | requirements, numbered path, notes, what was verified for the page | no clone URL before the repository is public |
 | 15 | Configuration and Files | table *File · Place · Holds* and how to remove everything (details) | |
 | 16 | Documentation | map (details); Getting Help; Versioning | links resolve |
@@ -72,9 +73,11 @@ real host names, user names or paths; images in `docs/images/` under 1 MB each.
 
 - Works in light and dark mode: images through `<picture>` with a `prefers-color-scheme` source, or
   one image that reads on both. The wordmark and the horizontal logo are for dark surfaces only
-  and are not used in the README.
+  and are not used on their own in the README; the banner carries the wordmark in its own dark and
+  light variants (BRAND_GUIDELINES §4).
 - Only assets from `docs/design/assets/` and, once they exist, `docs/images/`. No external image
-  hosts except static shields.io badges.
+  hosts except the badge services of DESIGN_SYSTEM §8 (shields.io, github.com for the CI
+  badge, and an earned badge's own host once it is granted).
 - Every image has alt text; every screenshot has a caption with what is shown and the version.
 - Feature tables have at most three columns; the numbers table has two.
 - Callouts: one `[!WARNING]` at the top, one `[!CAUTION]` above the limits, `[!NOTE]` where a

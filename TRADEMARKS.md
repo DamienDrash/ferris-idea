@@ -12,8 +12,8 @@ applies to them.
 
 ## Policy
 
-The name **Ferris IDEA**, the symbol, the wordmark, the horizontal logo, the app icon, the avatar and
-the social preview (`docs/design/assets/`, `packaging/icons/`) identify this project. They are not
+The name **Ferris IDEA**, the symbol, the wordmark, the horizontal logo, the app icon, the avatar,
+the social preview and the README banner (`docs/design/assets/`, `packaging/icons/`) identify this project. They are not
 covered by the licence in [`LICENSE.md`](LICENSE.md): all rights in them are reserved. The Apache
 License 2.0 does not grant permission to use the licensor's trade names, trademarks, service marks or
 product names (section 6), so this page states the rules.
@@ -43,7 +43,7 @@ How to ask: see "Asking the licensor for another licence" in [`LICENSING.md`](LI
 
 The interface icons in `crates/ui/icons/ferris-idea/` are part of the software and under the
 project's licence. The icons, themes and keymaps taken from `JetBrains/intellij-community` are
-under the Apache License 2.0 ([`LICENSES/`](LICENSES/README.md)); that licence grants no rights in
+under the Apache License 2.0 ([`LICENSES/`](docs/legal/THIRD_PARTY_LICENCES.md)); that licence grants no rights in
 JetBrains' names or marks.
 
 ## Other parties' marks

@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 """Pairs the debug iOS or Android app with a real `ferris-idea-serve serve --pair` (SPEC-0326).
 
+Since v4 (behaviour 28) the app also searches, edits and saves <file in it>: the host grants
+`view,edit`, and when the app says `change-host-file` this script appends a line to the file on the
+host so that the app sees a conflict. The file is changed: use a throwaway project folder.
+
 The host runs under a pseudo-terminal, as `serve --pair` confirms digits only at a terminal. On
 macOS `--key-file` is ignored and a release build uses the login keychain, so this needs a debug
 build: only those keep the host's key in a file, here in a scratch folder.
@@ -38,7 +42,6 @@ def launch_ios(udid, address, code, folder, file_name, log):
         **os.environ,
         "SIMCTL_CHILD_FERRIS_IDEA_SELFTEST_ADDRESS": address,
         "SIMCTL_CHILD_FERRIS_IDEA_SELFTEST_CODE": code,
-        "SIMCTL_CHILD_FERRIS_IDEA_SELFTEST_FOLDER": folder,
         "SIMCTL_CHILD_FERRIS_IDEA_SELFTEST_FILE": file_name,
     }
     return subprocess.Popen(
@@ -57,8 +60,7 @@ def launch_android(serial, address, code, folder, file_name, log):
         stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
     )
     extras = []
-    for key, value in [("address", address), ("code", code), ("folder", folder),
-                       ("file", file_name)]:
+    for key, value in [("address", address), ("code", code), ("file", file_name)]:
         extras += ["--es", f"selftest_{key}", shlex.quote(value)]
     subprocess.run(adb + ["shell", "am", "start", "-n", f"{BUNDLE}/.MainActivity"] + extras,
                    check=True, stdout=subprocess.DEVNULL)
@@ -96,7 +98,7 @@ def main():
     master, slave = pty.openpty()
     host = subprocess.Popen(
         [serve, "serve", "--pair", "--listen", f"127.0.0.1:{port}", "--key-file",
-         "--grant", "view", folder],
+         "--grant", "view,edit", folder],
         stdin=slave, stdout=slave, stderr=slave, close_fds=True,
         env={**os.environ, "FERRIS_IDEA_CONFIG_DIR": state},
     )
@@ -109,6 +111,8 @@ def main():
     start = time.time()
     code = None
     lines = []
+    host_file = os.path.join(folder, file_name)
+    host_changed = False
     try:
         while time.time() - start < DEADLINE:
             if select.select([master], [], [], 0.2)[0]:
@@ -133,6 +137,10 @@ def main():
             log.flush()
             with open(log.name) as f:
                 lines = [l.strip() for l in f if "SELFTEST" in l or "FATAL" in l]
+            if not host_changed and any(l.endswith("change-host-file") for l in lines):
+                with open(host_file, "a") as f:
+                    f.write("changed on the host\n")
+                host_changed = True
             if any("PASS" in l or " FAIL" in l or "FATAL" in l for l in lines):
                 break
         if shot and any(l.endswith("PASS") for l in lines):
@@ -161,7 +169,11 @@ def main():
     digits = next((re.search(r"digits=(\d+)", l).group(1) for l in lines if "digits=" in l), None)
     same = digits is not None and digits == host_digits
     print(f"host digits match app digits: {same}")
-    passed = any(l.endswith("PASS") for l in lines) and same
+    with open(host_file) as f:
+        saved = f.read()
+    kept = saved.endswith("changed on the host\nafter reload\noffline\n")
+    print(f"host file has the edits, the host's line and the line typed offline: {kept}")
+    passed = any(l.endswith("PASS") for l in lines) and same and kept
     print("RESULT", "PASS" if passed else "FAIL")
     sys.exit(0 if passed else 1)
 

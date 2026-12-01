@@ -203,6 +203,63 @@ impl Filter {
     pub fn has_scope(self) -> bool {
         !matches!(self, Filter::Actions | Filter::Endpoints)
     }
+
+    /// The tab's command in the query field: `/` and the tab's label in small letters (`v14`
+    /// behaviour 24).
+    pub fn command(self) -> &'static str {
+        match self {
+            Filter::All => "/all",
+            Filter::Classes => "/classes",
+            Filter::Files => "/files",
+            Filter::Symbols => "/symbols",
+            Filter::Actions => "/actions",
+            Filter::Text => "/text",
+            Filter::Endpoints => "/endpoints",
+        }
+    }
+}
+
+/// The keymap action that completes a `/` command in the query field (Tab in the bundled keymaps,
+/// before `SearchEverywhere.NextTab`; v14 behaviour 24).
+pub const COMPLETE_COMMAND: &str = "SearchEverywhere.CompleteCommand";
+
+/// The tabs whose command starts with `query`, in the order of the tab row: a query of `/` and
+/// letters without a blank, in any case (v14 behaviour 24); none for any other query.
+pub fn matching_commands(query: &str) -> Vec<Filter> {
+    let typed = query.to_lowercase();
+    if !typed.starts_with('/') || typed.chars().any(char::is_whitespace) {
+        return Vec::new();
+    }
+    Filter::ALL
+        .into_iter()
+        .filter(|f| f.command().starts_with(&typed))
+        .collect()
+}
+
+/// The tab `SearchEverywhere.CompleteCommand` switches to for `query`: the first of the matching
+/// commands (v14 behaviour 24); `None` leaves the key to the next action of its chord.
+pub fn complete_command(query: &str) -> Option<Filter> {
+    matching_commands(query).first().copied()
+}
+
+/// The line the popup shows under a `/` query: the commands it may complete to, and Tab's part,
+/// or that no command starts so (v14 behaviour 24).
+pub fn command_hint(query: &str, key: &str) -> Option<String> {
+    let typed = query.to_lowercase();
+    if !typed.starts_with('/') || typed.chars().any(char::is_whitespace) {
+        return None;
+    }
+    let found = matching_commands(query);
+    Some(if found.is_empty() {
+        format!("No command starts with {query}")
+    } else {
+        let names: Vec<&str> = found.iter().map(|f| f.command()).collect();
+        format!(
+            "{} · {key} opens the {} tab",
+            names.join("  "),
+            found[0].label()
+        )
+    })
 }
 
 /// One row of the result list.
@@ -530,6 +587,42 @@ mod tests {
         }
         assert_eq!(popup_action(NEXT_GROUP), Some(PopupKey::NextGroup));
         assert_eq!(popup_action(PREV_GROUP), Some(PopupKey::PrevGroup));
+    }
+
+    /// SPEC-0067 v14 AK-14 (behaviour 24): the commands of the tabs, their completion in tab order
+    /// and in any case, the hint line, and Tab bound to the completion before the next tab in both
+    /// bundled keymaps.
+    #[test]
+    fn commands_complete_to_their_tab() {
+        use ferris_idea_ui::keymap::{Keymap, Keystroke};
+        assert_eq!(complete_command("/f"), Some(Filter::Files));
+        assert_eq!(complete_command("/FI"), Some(Filter::Files));
+        assert_eq!(complete_command("/"), Some(Filter::All));
+        assert_eq!(complete_command("/s"), Some(Filter::Symbols));
+        assert_eq!(complete_command("/e"), Some(Filter::Endpoints));
+        assert_eq!(complete_command("/actions"), Some(Filter::Actions));
+        // A blank, a query without the slash and an unknown command complete nothing.
+        assert_eq!(complete_command("/files x"), None);
+        assert_eq!(complete_command("files"), None);
+        assert_eq!(complete_command("/q"), None);
+        assert_eq!(matching_commands("/").len(), Filter::ALL.len());
+        assert_eq!(matching_commands("/a"), vec![Filter::All, Filter::Actions]);
+        assert_eq!(
+            command_hint("/a", "⇥").as_deref(),
+            Some("/all  /actions · ⇥ opens the All tab")
+        );
+        assert_eq!(
+            command_hint("/q", "⇥").as_deref(),
+            Some("No command starts with /q")
+        );
+        assert_eq!(command_hint("/files x", "⇥"), None);
+        assert_eq!(command_hint("main", "⇥"), None);
+        let tab = Keystroke::parse("TAB").expect("a keystroke");
+        for keymap in [Keymap::bundled_macos(), Keymap::bundled_default()] {
+            let bound = keymap.actions_for(&tab, None);
+            assert!(bound.contains(&COMPLETE_COMMAND), "{bound:?}");
+            assert!(bound.contains(&NEXT_TAB), "{bound:?}");
+        }
     }
 
     /// SPEC-0067 v7 AK-10: choosing and switching tabs follow the keymap; ⇧Enter, Up, Down and

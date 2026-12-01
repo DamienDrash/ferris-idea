@@ -1,9 +1,13 @@
 # Ferris IDEA roadmap
 
-**As of 2026-11-16 (main `4223536e`) · v0.20.0 · stage beta · quality gate QG-1 recorded as reached.** This is the
-roadmap for readers outside the project.
+**As of 2026-12-01 (main `b79db65f`) · version 1.5.0 · stage stable (1.0 for two workflows) ·
+AI-native phase open since 2026-11-24.** This is the roadmap for readers outside the project. It
+covers the next twelve months, December 2026 to December 2027, and what the project does not
+intend to do.
+
 It is written from the project's internal tracking and carries no dates for future work: the
-project does not promise delivery dates. Items use the status words of the
+project does not promise delivery dates. The order of the sections below is the order of priority
+the project owner set. Items use the status words of the
 [content style guide](docs/design/CONTENT_STYLE_GUIDE.md): Works, Experimental, In progress,
 Planned, Not planned. For a milestone, *Done* means its tasks are ticked with evidence.
 
@@ -28,16 +32,16 @@ Parity is the weighted sum of the shares. It measures feature presence by reason
 does not measure quality, effort or completeness inside a row, and the rows are coarse. The
 method and every row's evidence are in [PARITY.md](docs/research/PARITY.md) (German).
 
-| Group | Rows | Parity on 2026-11-16 |
+| Group | Rows | Parity on 2026-12-01 |
 |---|---|---|
-| IDE core | 18 | 94.0 % |
-| Languages | 11 | 96.6 % |
-| Database tools | 11 | 87.1 % |
-| Advanced functions | 17 | 87.7 % |
-| **All** | **57** | **91.8 %** |
-| Verified side by side (stage 4), share of the weight | | 75.4 % |
+| IDE core | 18 | 98.4 % |
+| Languages | 11 | 100.0 % |
+| Database tools | 11 | 100.0 % |
+| Advanced functions | 17 | 96.2 % |
+| **All** | **57** | **98.5 %** |
+| Verified side by side (stage 4), share of the weight | | 94.9 % |
 
-<sub>Measured with <code>scripts/parity.sh</code>.</sub>
+<sub>Measured with <code>scripts/parity.sh</code>. Functional tests from outside cover 55 of the 57 rows; the other 2 have a named reason.</sub>
 
 ## Milestones
 
@@ -50,86 +54,99 @@ the feature status words: Done, In progress, Planned, Not reached.
 | M0 | Legal analysis and research rules, in the first commit together with the first code | Done |
 | M1 | Repository, architecture, decision records | Done |
 | M2 | Reference environment for observation and comparison | Done |
-| M3 | IDE core: workspace, editor, search, window, settings, keymap | In progress (94.0 %) |
-| M4 | Language support: code insight, Python, JavaScript and TypeScript, Java and Kotlin, others, frameworks | In progress (96.6 %) |
-| M5 | Database tools | In progress (87.1 %) |
-| M6 | Advanced functions: debugger, Git, run and test, HTTP client, terminal, containers, remote, plugins, AI Assistant | In progress (87.7 %) |
-| M7 | Feature parity, verified against the reference | In progress (75.4 % of the weight verified) |
-| M8 | Stabilization: performance budgets, fuzz and soak tests, project trust, file formats | Done; hand tests of parts of it open, accessibility In progress |
-| M9 | Quality gate QG-1 | Done: recorded as reached on 2026-11-16, with named limits ([gate report](docs/quality/QG-1-REPORT.md)) |
-| M10–M15 | AI-native phase | Planned, after the database tools |
+| M3 | IDE core: workspace, editor, search, window, settings, keymap | In progress (98.4 %; look and feel still open) |
+| M4 | Language support: code insight, Python, JavaScript and TypeScript, Java and Kotlin, others, frameworks | Done by the parity measure (100 %) |
+| M5 | Database tools | Done by the parity measure (100 %) |
+| M6 | Advanced functions: debugger, Git, run and test, HTTP client, terminal, containers, remote, plugins, AI Assistant | In progress (96.2 %; remote debugging, every host type, collaboration, UI driver open) |
+| M7 | Feature parity, verified against the reference | In progress (94.9 % of the weight verified) |
+| M8 | Stabilization: performance budgets, fuzz and soak tests, project trust, file formats | Done except splitting very large source files; hand tests of parts of it open |
+| M9 | Quality gate QG-1 | Done: recorded as reached on 2026-11-16, with named limits ([gate report](docs/quality/QG-1-REPORT.md)); the project owner opened the AI-native phase on 2026-11-24 |
+| M10 | Headless core and capability layer | In progress: the capability registry is Done ([SPEC-0361](docs/specifications/SPEC-0361-capability-registry.md)) |
+| M11 | Hosting agents (MCP on the current revision, Agent Client Protocol) | Planned |
+| M12–M15 | Several agents, project organisation, knowledge graph, agent intelligence | Planned; first specifications exist |
 | M16 | Remote control of the local app from paired devices | In progress |
 | M17 | Mobile apps for iOS and Android | In progress |
 | M18 | Web IDE in the browser | Planned; its WebSocket endpoint is In progress |
-| M19 | Harness MVP: tool selection for agents, context packs, verification gates, change sets, agent host with visible agent states, local models, desktop sandbox, session history, benchmark, a heartbeat that wakes stalled agents, a task scheduler, memory layers, an encrypted vault from which agents use credentials without ever reading them | Planned, after 1.0 |
-| M20 | Project cockpit with KPIs per project, tickets for people and agents, boards to choose from (Kanban, Scrum, Scrumban, Gantt, Lean, to-do lists with Gantt) | Planned, after 1.0 |
+| M19 | Harness MVP: Ferris IDEA as the place where developers and the AI of their choice build software together ([ADR-0023](docs/adr/0023-ferris-idea-as-agent-harness.md)) | In progress: context packs and the task scheduler are Done |
+| M20 | Project cockpit, tickets for people and agents, boards to choose from | In progress: the decision record is Done ([ADR-0034](docs/adr/0034-tickets-boards-and-project-cockpit.md)), a first slice of tickets is on main |
 
-## Done: the quality gate
+## The next twelve months, in order of priority
 
-Quality gate QG-1 ([ADR-0015](docs/adr/0015-quality-gate-ai-native.md)) decides whether the classical
-IDE is complete enough to start the AI-native phase. The [gate report](docs/quality/QG-1-REPORT.md)
-records it as reached on 2026-11-16, each criterion with its limits:
+### 1. Finish the classical IDE (M3, M6, M7, M8)
 
-| Criterion | Result |
-|---|---|
-| Parity of at least 85 %, every row of weight 4 or 5 at stage 3 or higher | 90.2 % at the gate measurement; all 20 heavy rows at stage 4. Limit: 12 rows were rated stage 4 by the coordinating agent on 2026-11-14 and 2026-11-15; without them 84.1 % |
-| At least 50 % of the weight verified side by side | 73.1 % at the gate measurement; without the same ratings 52.6 % |
-| Tests green on macOS and Linux, 20 clean CI runs of `main` in a row | met: 20 of 20 on 2026-11-15, the macOS run with every headless performance budget green on 2026-11-16. Limit: the window self-test ran once per system |
-| Performance budgets | met in the macOS window run. Limit: a true cold start was never measured |
-| No blocking defect, no known data-loss bug | met. Limit: one unexplained window defect stays open |
-| Architecture readiness | met, with the writing paths that still go to the disk named |
-| The project owner's go | given in advance on 2026-11-05 and 2026-11-14, conditional on the other criteria |
+All **In progress**:
 
-## Now: the database tools
+- Look and feel: the remaining parts of the New UI themes, icons and metrics.
+- Remote debugging: debug adapters on the host through the backend, remote attach (JVM, debugpy,
+  lldb, Node) over forwarded ports, containers and pods as targets.
+- Every host type: backend builds for Linux, macOS and Windows, transports over SSH, Docker and
+  Kubernetes exec, WSL, and paired `ferris-idea serve --pair` for hosts without SSH.
+- Working together on one project in a room owned by `ferris-idea serve`; the server half exists,
+  the window part is open.
+- UI driver and semantic tree: one accessibility tree for screen readers and automation, locators
+  by role and name, MCP tools `ui_*` and `ferris-idea drive`.
+- Accessibility: the project decided on 2026-11-26 to move to upstream GPUI to get a screen-reader
+  tree ([ADR-0019](docs/adr/0019-accessibility-path-for-gpui.md)). Until then the window does not
+  support screen readers.
+- The open hand tests and the side-by-side comparisons of the rows that are not at stage 4.
+- Code health: split the two source files of about 30,000 lines each that most changes touch.
 
-Work in this phase, all **In progress**:
+### 2. Headless core and agent hosting (M10, M11)
 
-- The database group: script splitting, ER diagrams, database refactorings, schema comparison,
-  query plan and the newer dialects are at stage 3; they need a side-by-side comparison with a live
-  connection to reach stage 4. The defects a first comparison without a connection found in
-  Ferris IDEA are being fixed.
-- The open round of hand tests, and the recorded failures.
-- Keymap: 56 of the 419 actions of the open macOS keymap are missing.
-- Window proof for what is implemented without one: remote debugging, containers and pods as
-  project hosts, hosts without SSH, paired devices.
-- The window part of project rooms (working together on one project); the server half exists.
-- UI driver: pointer and semantic actions, screenshots, annotations for every view. Today external
-  clients can press keys, and two tool windows are annotated.
-- Accessibility: a tree for screen readers ([ADR-0019](docs/adr/0019-accessibility-path-for-gpui.md)).
+**Planned** unless marked:
 
-## Next: the harness, inside the current phase
+- Every MCP tool and window action behind the capability registry, coarse tools split into
+  `domain.verb` capabilities with a transition period for the old names (**In progress**).
+- `ferris-idea serve` as a headless service with workspaces, documents, sessions and an event
+  stream ([ADR-0012](docs/adr/0012-headless-core-capability-api.md)); several workspaces per process.
+- MCP on the current protocol revision (stateless, Streamable HTTP, tasks).
+- Agents as subprocesses over the Agent Client Protocol (Claude Code and Codex through adapters,
+  Gemini CLI natively), an adapter layer with each agent's capabilities and limits, and a hybrid
+  mode in which an agent's changes are attributed and offered as a preview
+  ([ADR-0013](docs/adr/0013-protocol-adapters.md)).
+- A CLI by domain and verb, and an SDK crate.
 
-**Planned.** These close gaps in what the agent side already offers and need no new architecture.
+### 3. The harness (M19)
 
-1. **Decide the open points of the rights model.** The project's own formatter and linter and the
-   language servers start under project trust alone; commit hooks run under `vcs-write`
-   (SPEC-0053, behaviour 14).
-2. **Untrusted-content marking on every tool** that returns project, terminal, database or web
-   content. Today 2 tool descriptions tell the agent not to follow instructions in the result, and
-   2 more mark plugin-supplied names as untrusted data.
-3. **A dry run for the writing tools that lack one.**
-4. **A harness benchmark.** A fixed task suite on the sample projects, each agent run twice (with
-   Ferris IDEA's tools, and with shell and files only), measuring success, turns, tokens, time and
-   reverted changes. Until it exists, the project makes no claim that its tools make agents better.
+**Planned** unless marked:
 
-## Later: the AI-native phase
+- Tool selection for agents: tool groups per task, tool search, unlocking step by step.
+- Verification gates per project (format, build, inspections, affected tests) as deterministic
+  code; a model cannot mark a gate as passed.
+- Change sets as the unit of work: diff preview, apply per file or hunk, revert through the local
+  history (**In progress**: model and MCP tools exist, the window view is missing,
+  [SPEC-0340](docs/specifications/SPEC-0340-change-sets.md)).
+- An agent host with a visible state per agent (working, waiting for approval, waiting for input,
+  idle, done, failed, unknown), agents that can drive other agents under rights and budgets, a
+  heartbeat that wakes stalled agents, memory layers, and an encrypted vault from which agents
+  receive handles, never secret values.
+- Local models (Ollama or llama.cpp), model choice per task, costs per key or subscription.
+- A desktop sandbox for agent processes (macOS Seatbelt, Linux Landlock or containers) with
+  outbound network blocked except an allow list.
+- Session history with replay, stored locally, without telemetry.
+- A benchmark of reproducible tasks with success rate, cost and duration per agent and model. Until
+  it exists, the project makes no claim that its tools make agents better.
 
-**Planned, after the database tools.** QG-1 opens this phase. The direction is described in
-[ADR-0023](docs/adr/0023-ferris-idea-as-agent-harness.md) (accepted on 2026-11-17) and
-[the vision](docs/architecture/AI_NATIVE_VISION.md). The rule stays that Ferris IDEA ships no agent
-loop and no model of its own.
+Done in this milestone: context packs `context_for`
+([SPEC-0339](docs/specifications/SPEC-0339-context-packs.md)) and the task scheduler.
 
-| Milestone | Content |
-|---|---|
-| M10 Headless core and capability layer | every tool and every window action through one registry with versioned schemas, declared effects, error codes and cancellation ([ADR-0012](docs/adr/0012-headless-core-capability-api.md)) |
-| M11 Hosting agents | Ferris IDEA starts an agent as a subprocess over the Agent Client Protocol, shows its plan, diffs and questions, and answers its permission requests by policy ([ADR-0013](docs/adr/0013-protocol-adapters.md)) |
-| Change sets and verification gates | an agent's edits as one reviewable, partly applicable, revertible unit; "done" only when format, build, inspections and affected tests pass, checked by code and not by the model |
-| Context packs | symbol, callers, diagnostics, related tests and recent changes within a token budget |
-| Tighter containment | per-command allow lists, policy files a team can review, a sandbox or worktree per agent session |
-| M12 Several agents | orchestration under grants and budgets ([ADR-0014](docs/adr/0014-orchestration-principles.md)) |
-| M13–M15 | project organisation by agents, a project knowledge graph, further agent functions |
+### 4. Several agents and project organisation (M12–M15, M20)
 
-## Remote, mobile, web
+**Planned**:
+
+- Identity, role, capability profile and right as separate models; structured agent messages and a
+  decision log ([SPEC-0360](docs/specifications/SPEC-0360-identities-roles-messages.md)).
+- A persistent task graph with deterministic state transitions
+  ([SPEC-0359](docs/specifications/SPEC-0359-task-graph.md)).
+- A worktree, runtime and test database per session; a merge queue that tests the merged state;
+  budgets, rate limits and an emergency stop ([ADR-0014](docs/adr/0014-orchestration-principles.md)).
+- Hierarchical teams with bounded delegation, cross-project tasks, a project knowledge graph with
+  origin and trust, and an agent register with measured run times, success rates and costs.
+- Tickets for people and agents, boards to choose from (Kanban, Scrum, Scrumban, Gantt, Lean,
+  to-do lists), a project cockpit with build, delivery, flow and agent KPIs, optional sync with
+  GitHub Issues, GitLab, Jira or Linear through their official APIs only, reports and export.
+
+### 5. Remote, mobile, web (M16–M18)
 
 Plan: [REMOTE_AND_MOBILE.md](docs/architecture/REMOTE_AND_MOBILE.md). Network rules for every path:
 [ADR-0025](docs/adr/0025-network-security-for-remote-connections.md).
@@ -137,29 +154,31 @@ Plan: [REMOTE_AND_MOBILE.md](docs/architecture/REMOTE_AND_MOBILE.md). Network ru
 | Item | State |
 |---|---|
 | Remote projects over SSH with `ferris-idea serve` on the host | Experimental |
-| Remote debugging; containers, pods, WSL and hosts without SSH as project hosts | In progress |
 | Paired devices: pairing, rights per device, device log, revoke | In progress |
 | Remote access to projects, runs, terminals and agent tasks from a paired device | Planned |
-| Mobile apps: pair, browse, read a file (simulator and emulator) | In progress |
-| Mobile apps: editing, search, run, debug, terminal, Git; a local mode | Planned |
+| Mobile apps: pair, browse, read and edit a file (simulator and emulator) | In progress |
+| Mobile apps: debugging, terminal, tests, Git, agents; a local offline mode | Planned |
 | WebSocket endpoint over TLS 1.3 in `ferris-idea serve` | In progress; never run in a real browser |
+| GPUI in the browser (WebGPU with WebGL2 fallback) as a time-boxed spike, else a lean TypeScript client | In progress (spike) |
 | Web client, workspaces from `devcontainer.json`, self-hosting | Planned |
 
 ## Platforms and distribution
 
 | Item | State |
 |---|---|
-| macOS (Apple Silicon) desktop window | Experimental |
+| macOS (Apple Silicon) desktop window | Works |
+| Signed and notarized macOS download on GitHub releases | Works (since v1.0.0) |
 | Linux desktop window: the window self-test passed once on a virtual X display | In progress |
-| Linux desktop window: verification on a real desktop | Planned |
-| Windows desktop window | Planned |
-| Signed and notarized macOS build, installers, updates | Planned; needs the owner's publication approval |
-| Published releases | Planned; none exist |
+| Linux release files (archives, AppImage, .deb) with build provenance from the public release workflow | In progress |
+| Package managers: Homebrew cask, AUR, Flathub | In progress |
+| Windows desktop window and Windows packages (Scoop, Chocolatey, winget) | Planned; there is no Windows build yet |
+| Automatic updates | Planned |
 
 ## Not planned
 
 - Loading the reference platform's JVM plugins. Plugins are WebAssembly modules.
 - Trial periods, license checks or telemetry in the product ([ADR-0007](docs/adr/0007-no-restrictions.md)).
+- An agent loop or a model of Ferris IDEA's own: the user brings the agent and the model.
 - Rebuilding the reference's AI assistant. Its open-source MCP server plugin served as a template
   for the first tool groups, and its MCP database tools were observed
   ([PROVENANCE.md](docs/legal/PROVENANCE.md), OBS-0004).

@@ -3,7 +3,9 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use ferris_idea_core::{JavaSearch, find_jdks, java_environment, java_requirements};
+#[cfg(unix)]
+use ferris_idea_core::find_jdks;
+use ferris_idea_core::{JavaSearch, java_environment, java_requirements};
 
 /// Skips a test whose tool is missing; with `FERRIS_IDEA_REQUIRE_TOOLS` set (CI) it fails instead.
 fn skip(reason: &str) {
@@ -31,6 +33,7 @@ impl Scratch {
     }
 
     /// A fake JDK home with `bin/java`, optionally `bin/javac`, and a `release` file.
+    #[cfg(unix)]
     fn jdk(&self, home: &str, version: &str, vendor: &str, compiler: bool) {
         self.write(&format!("{home}/bin/java"), "");
         if compiler {
@@ -53,6 +56,8 @@ impl Drop for Scratch {
     }
 }
 
+// Symbolic links stand in for SDKMAN's `current` and a `PATH` entry (Unix only for now).
+#[cfg(unix)]
 #[test]
 fn jdks_from_all_locations() {
     let s = Scratch::new("find");

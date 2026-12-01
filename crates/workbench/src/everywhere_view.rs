@@ -115,6 +115,8 @@ pub struct EverywhereView {
     /// Files, classes, symbols and text come from the host of a remote project (`SPEC-0318` v2
     /// detail 6); actions and the calculator stay the window's own.
     remote: Option<crate::workbench_view::HostCall>,
+    /// What a choice does instead of opening (`SPEC-0313` v3 behaviour 11).
+    purpose: Option<String>,
 }
 
 impl EventEmitter<EverywhereEvent> for EverywhereView {}
@@ -229,7 +231,24 @@ impl EverywhereView {
             scroll: UniformListScrollHandle::new(),
             _watch: watch,
             remote: None,
+            purpose: None,
         }
+    }
+
+    /// What choosing a row does when it is not opening it, shown first in the footer: "Attach to
+    /// Chat" while the AI chat chooses a file or symbol (`SPEC-0313` v3 behaviour 11).
+    pub fn set_purpose(&mut self, purpose: Option<&str>) {
+        self.purpose = purpose.map(str::to_owned);
+    }
+
+    /// The purpose shown in the footer, if any.
+    pub fn purpose(&self) -> Option<&str> {
+        self.purpose.as_deref()
+    }
+
+    /// The query as typed.
+    pub fn query_text(&self, cx: &gpui::App) -> String {
+        self.query.read(cx).state.buffer.text()
     }
 
     /// Replaces the query, as typing it does (the window self-test).
@@ -361,6 +380,15 @@ impl EverywhereView {
     /// The footer text: the selected hit's path with `~` for the home folder (v5 behaviour 11).
     pub fn footer(&self) -> String {
         let home = std::env::var_os("HOME").map(PathBuf::from);
+        let shown = self.footer_of_row(home.as_deref());
+        match &self.purpose {
+            Some(p) if shown.is_empty() => p.clone(),
+            Some(p) => format!("{p} · {shown}"),
+            None => shown,
+        }
+    }
+
+    fn footer_of_row(&self, home: Option<&Path>) -> String {
         match self.results.selected_row() {
             Some(Row::Action(a)) if a.id.starts_with(SETTINGS_PREFIX) => "Settings".into(),
             Some(Row::Action(a)) => a.id.clone(),
@@ -370,7 +398,7 @@ impl EverywhereView {
                 .map(|p| {
                     crate::chrome::shown_path(
                         &self.root.join(p),
-                        home.as_deref(),
+                        home,
                         self.remote_folders.as_ref(),
                     )
                 })
@@ -747,6 +775,11 @@ impl EverywhereView {
         )
         .map(|s| keymap.actions_for(&s, None))
         .unwrap_or_default();
+        // A `/` command is completed before the key's other actions (v14 behaviour 24).
+        if bound.contains(&crate::everywhere_model::COMPLETE_COMMAND) && self.complete_command(cx) {
+            cx.stop_propagation();
+            return;
+        }
         let Some(key) = crate::everywhere_model::popup_key(
             &k.key,
             m.shift,
@@ -773,9 +806,25 @@ impl EverywhereView {
         true
     }
 
+    /// `SearchEverywhere.CompleteCommand`: a query of `/` and the start of a tab's command opens
+    /// that tab with an empty query (v14 behaviour 24); false, changing nothing, for any other
+    /// query.
+    pub fn complete_command(&mut self, cx: &mut Context<Self>) -> bool {
+        let query = self.query.read(cx).state.buffer.text();
+        let Some(filter) = crate::everywhere_model::complete_command(&query) else {
+            return false;
+        };
+        self.query.update(cx, |q, cx| q.set_text("", cx));
+        self.set_filter(filter, cx);
+        true
+    }
+
     /// Carries out one of the popup's own keymap actions by id; false for any other id (v7
     /// behaviour 18).
     pub fn press(&mut self, id: &str, cx: &mut Context<Self>) -> bool {
+        if id == crate::everywhere_model::COMPLETE_COMMAND {
+            return self.complete_command(cx);
+        }
         let Some(key) = crate::everywhere_model::popup_action(id) else {
             return false;
         };
@@ -812,10 +861,9 @@ impl EverywhereView {
         if !on || positions.is_empty() {
             return div().flex_none().child(text.to_owned()).into_any_element();
         }
-        let p = Palette::current();
-        let bg = p
-            .scheme_background("TEXT_SEARCH_RESULT_ATTRIBUTES")
-            .unwrap_or(p.selection);
+        // The theme's match colour of popup lists, paler than the editor's search result in
+        // the light themes (`SPEC-0060` v15, OBS-0122 L6).
+        let bg = Palette::current().search_match;
         let bytes: Vec<usize> = text.char_indices().map(|(b, _)| b).collect();
         let byte = |i: usize| bytes.get(i).copied().unwrap_or(text.len());
         let highlights: Vec<(Range<usize>, gpui::HighlightStyle)> = positions
@@ -1150,12 +1198,15 @@ impl Render for EverywhereView {
         let query_lines = query_text.split('\n').count().clamp(1, 4) as f32;
         let empty_query = query_text.is_empty();
         let text_tab = self.filter == Filter::Text;
+        // Header and footer on the theme's header colour, light grey in Islands Light (L7).
         let header = div()
             .flex()
             .items_center()
             .gap_1()
             .px_2()
             .pt_2()
+            .pb_1()
+            .bg(c(p.popup_header))
             .children(Filter::ALL.map(|f| tab(f, cx)))
             .child(div().flex_1())
             .when(self.filter.has_scope(), |d| {
@@ -1270,6 +1321,15 @@ impl Render for EverywhereView {
         let endpoints_tab = self.filter == Filter::Endpoints;
         // The Endpoints tab also says so when the project has no endpoint at all.
         let no_endpoints = endpoints_tab && self.endpoints.as_ref().is_some_and(|e| e.is_empty());
+        // The commands a `/` query may complete to (v14 behaviour 24), named with Tab's key.
+        let command_hint = crate::everywhere_model::command_hint(
+            &query_text,
+            &crate::keymaps::current()
+                .shortcuts(crate::everywhere_model::COMPLETE_COMMAND)
+                .first()
+                .map(|s| s.display(cfg!(target_os = "macos")))
+                .unwrap_or_else(|| "Tab".into()),
+        );
         let nothing = row_count == 0 && (!empty_query || no_endpoints);
         let preview = if self.preview {
             self.ask_host_preview(cx);
@@ -1299,6 +1359,17 @@ impl Render for EverywhereView {
             .capture_key_down(cx.listener(Self::on_key))
             .child(header)
             .child(field)
+            .children(command_hint.map(|hint| {
+                div()
+                    .id("ew-command-hint")
+                    .border_t_1()
+                    .border_color(c(p.separator))
+                    .px_3()
+                    .py_1()
+                    .text_size(px(12.))
+                    .text_color(c(p.ui_muted))
+                    .child(hint)
+            }))
             .when(row_count > 0, |d| {
                 d.child(
                     div()
@@ -1364,6 +1435,7 @@ impl Render for EverywhereView {
                         .h(px(24.))
                         .border_t_1()
                         .border_color(c(p.separator))
+                        .bg(c(p.popup_footer))
                         .text_size(px(11.))
                         .text_color(c(p.ui_muted))
                         .child(

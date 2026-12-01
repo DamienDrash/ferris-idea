@@ -52,6 +52,8 @@ ignore = [
   { id = "RUSTSEC-2025-0052", reason = "2026-11-09 async-std: only through zed-async-tar, used by gpui_http_client's GitHub download helper; no Ferris IDEA crate calls gpui_http_client. Goes away only with a GPUI change." },
   { id = "RUSTSEC-2026-0441", reason = "2026-11-09 pin-utils: only through async-std, see RUSTSEC-2025-0052." },
   { id = "RUSTSEC-2025-0134", reason = "2026-11-09 rustls-pemfile: only through zed-reqwest in gpui_http_client; no Ferris IDEA crate calls gpui_http_client. Goes away only with a GPUI change." },
+  # Date and time, in the running product.
+  { id = "RUSTSEC-2026-0543", reason = "2026-11-26 chrono: informational (unmaintained), no known vulnerability and no maintained release; pulled in by arrow (Parquet/Arrow viewer), rmcp, schemars and tiberius, and used by ferris-idea-database for SQL date values. Revisit when the upstreams move to jiff or time, or when an advisory names a vulnerability." },
   # Not compiled on any platform we ship.
   { id = "RUSTSEC-2024-0384", reason = "2026-11-09 instant: only through fastrand 1.9 on wasm targets; absent from the macOS, Linux and Windows dependency trees." },
   # Compile-time proc macros: nothing of them is in the binary.

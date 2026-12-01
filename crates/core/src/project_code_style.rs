@@ -66,12 +66,13 @@ impl IdeaCodeStyle {
     }
 }
 
-/// The nearest folder at or above `file`'s folder that holds a `.idea` folder; the search stops
-/// after `stop` when one is given (a workspace root).
+/// The nearest folder at or above `file`'s folder that holds a `.idea` folder or, since
+/// `SPEC-0150` v7, an `.ipr` file; the search stops after `stop` when one is given (a workspace
+/// root).
 pub fn project_dir(file: &Path, stop: Option<&Path>) -> Option<PathBuf> {
     let mut dir = file.parent();
     while let Some(d) = dir {
-        if d.join(IDEA_DIR).is_dir() {
+        if d.join(IDEA_DIR).is_dir() || !crate::ideaproject::ipr_files(d).is_empty() {
             return Some(d.to_path_buf());
         }
         if stop.is_some_and(|s| s == d) {
@@ -94,16 +95,27 @@ pub fn change_stamp(file: &Path) -> Vec<Option<u64>> {
     let Some(dir) = project_dir(file, None) else {
         return Vec::new();
     };
-    ["codeStyleConfig.xml", "Project.xml"]
+    // The folder format's two files, else the `.ipr` that holds the scheme (v7).
+    let files: Vec<PathBuf> = if dir.join(IDEA_DIR).is_dir() {
+        ["codeStyleConfig.xml", "Project.xml"]
+            .iter()
+            .map(|name| dir.join(IDEA_DIR).join("codeStyles").join(name))
+            .collect()
+    } else {
+        crate::ideaproject::ipr_files(&dir)
+            .into_iter()
+            .take(1)
+            .map(|name| dir.join(name))
+            .collect()
+    };
+    files
         .iter()
-        .map(|name| {
-            std::fs::read(dir.join(IDEA_DIR).join("codeStyles").join(name))
-                .ok()
-                .map(|bytes| {
-                    let mut h = std::collections::hash_map::DefaultHasher::new();
-                    bytes.hash(&mut h);
-                    h.finish()
-                })
+        .map(|path| {
+            std::fs::read(path).ok().map(|bytes| {
+                let mut h = std::collections::hash_map::DefaultHasher::new();
+                bytes.hash(&mut h);
+                h.finish()
+            })
         })
         .collect()
 }
@@ -424,6 +436,44 @@ mod tests {
         assert_eq!(project_dir(&file, Some(&root.join("src"))), None);
         // A nested project with `.idea` but no scheme hides the outer one.
         std::fs::create_dir_all(root.join("src/.idea")).unwrap();
+        assert_eq!(
+            ProjectStyle::for_file(&file, None, "Java"),
+            ProjectStyle::default()
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// `SPEC-0150` v7 AK-11 (`SPEC-0049` v11, gap CS3): an `.ipr` project's scheme applies like
+    /// the folder format's; `.idea` hides the `.ipr`, and the stamp follows the `.ipr`.
+    #[test]
+    fn the_scheme_of_an_ipr_project_applies() {
+        let root = std::env::temp_dir().join(format!("ferris-idea-pcs-ipr-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        let ipr = |on: &str, indent: u32| {
+            format!(
+                r#"<project version="4"><component name="ProjectCodeStyleConfiguration"><code_scheme name="Project" version="173"><option name="RIGHT_MARGIN" value="100" /><codeStyleSettings language="JAVA"><indentOptions><option name="INDENT_SIZE" value="{indent}" /></indentOptions></codeStyleSettings></code_scheme><state><option name="USE_PER_PROJECT_SETTINGS" value="{on}" /></state></component></project>"#
+            )
+        };
+        std::fs::write(root.join("shop.ipr"), ipr("true", 2)).unwrap();
+        let file = root.join("src/A.java");
+        assert_eq!(project_dir(&file, None).as_deref(), Some(root.as_path()));
+        let p = ProjectStyle::for_file(&file, None, "Java");
+        assert_eq!((p.indent, p.right_margin), (Some(2), Some(100)));
+        let before = change_stamp(&file);
+        assert_eq!(before.len(), 1);
+        std::fs::write(root.join("shop.ipr"), ipr("true", 3)).unwrap();
+        assert_ne!(change_stamp(&file), before);
+        assert_eq!(ProjectStyle::for_file(&file, None, "Java").indent, Some(3));
+        // Switched off: nothing applies.
+        std::fs::write(root.join("shop.ipr"), ipr("false", 3)).unwrap();
+        assert_eq!(
+            ProjectStyle::for_file(&file, None, "Java"),
+            ProjectStyle::default()
+        );
+        // With `.idea` the `.ipr` is not read (SPEC-0049 v3 behaviour 12).
+        std::fs::write(root.join("shop.ipr"), ipr("true", 3)).unwrap();
+        std::fs::create_dir_all(root.join(".idea")).unwrap();
         assert_eq!(
             ProjectStyle::for_file(&file, None, "Java"),
             ProjectStyle::default()

@@ -1,6 +1,8 @@
 # SPEC-0130: Column selection with the mouse
 
-- **Version:** 3 · **Date:** 2026-11-16 (v3: the middle button drags a column selection, and ⌥⇧ with
+- **Version:** 4 · **Date:** 2026-11-26 (v4: ⌥⇧⌘ with the primary button adds a column selection
+  beside the carets there are, `EditorAddRectangularSelectionOnMouseDrag`, behaviour 7, AK-7;
+  thirteenth package of docs/research/KEYMAP_COVERAGE.md); 2026-11-16 (v3: the middle button drags a column selection, and ⌥⇧ with
   the middle button selects the rectangle from the caret to the click, behaviour 6; from the check of
   feature row F-012 without a screen); 2026-11-13 (v2: the two clicks are the keymap's mouse shortcuts of `EditorCreateRectangularSelectionOnMouseDrag` and `EditorAddOrRemoveCaret`, and a click on a caret removes it, behaviour 5; docs/research/KEYMAP_COVERAGE.md); 2026-11-02 (v1)
 - **Sources:** GEN (editors select a rectangle of text with ⌥-drag on macOS and Alt-drag
@@ -48,6 +50,17 @@ Edit the same columns of many lines at once, e.g. aligned values or a prefix in 
    mouse shortcuts are followed; input fields take neither. [OSS: ids and mouse shortcuts of the
    bundled keymaps; GEN]
 
+7. **Adding a rectangle (v4):** the mouse shortcut of `EditorAddRectangularSelectionOnMouseDrag`
+   (⌥⇧⌘ with the primary button in the bundled macOS keymap, Ctrl+Alt+Shift with it in the
+   default one) starts a column selection as behaviour 1 does, but the carets and selections there
+   were stay: the rectangle the drag stretches is added beside them, a caret or selection it
+   overlaps merges with it, and its last line's caret is the primary one. Releasing the button
+   ends it; another drag with the same shortcut adds the next rectangle. As in behaviour 5 the
+   editor asks the keymap in use which action the modifiers mean; input fields take none. Find
+   Action lists the action and answers that it is not available, as for the other two mouse
+   actions. No MCP tool, for the reason of behaviour 5. [OSS: id and mouse shortcuts of the
+   bundled keymaps; GEN: editors with several carets add a block of carets with a modifier held]
+
 ## Acceptance criteria
 - **AK-1** Block selections over lines of different lengths, in both directions (`selection::tests`
   of the editor core).
@@ -71,11 +84,16 @@ Edit the same columns of many lines at once, e.g. aligned values or a prefix in 
   at line 0 column 6, ⌥⇧ and a middle click at line 2 column 9 give the same rectangle; a plain
   primary click afterwards leaves one caret.
 
+- **AK-7 (v4, behaviour 7)** Unit test `keymaps::tests::added_column_selection_click` (⌥⇧⌘ with the
+  primary button means only the added rectangle in the macOS keymap, Ctrl+Alt+Shift in the default
+  one; ⌥⇧ does not); unit test `selection::tests::vertical_carets_and_block_selection` (a block
+  beside three kept selections keeps them, its last caret is primary; a kept caret inside the
+  block merges with it). In the window: by hand.
+
 ## Out of scope
 Column selection mode (⇧⌘8) for the keyboard, virtual space past the line ends (spaces are not
-inserted), tab characters counted as more than one column, adding a rectangle to the
-selections there are (`EditorAddRectangularSelectionOnMouseDrag`). Until v2 also the middle
-button (behaviour 6).
+inserted), tab characters counted as more than one column. Until v2 also the middle button (behaviour 6),
+until v4 adding a rectangle to the selections there are (behaviour 7).
 
 ## Known deviations from the reference
 Not compared side by side.

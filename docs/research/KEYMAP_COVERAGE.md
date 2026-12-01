@@ -33,25 +33,25 @@ The reference's macOS keymap binds **419** actions.
 
 | Result | Actions | Share of all | Share of the present ones |
 |---|---:|---:|---:|
-| same | 374 | 89.3 % | 99.7 % |
+| same | 383 | 91.4 % | 99.7 % |
 | different shortcut | 0 | 0.0 % | 0.0 % |
 | action exists without shortcut | 1 | 0.2 % | 0.3 % |
-| action missing | 44 | 10.5 % | — |
-| **action present** | **375** | **89.5 %** | 100.0 % |
+| action missing | 35 | 8.4 % | — |
+| **action present** | **384** | **91.6 %** | 100.0 % |
 
 Chords on which Ferris IDEA's keymap binds an action the reference keymap does not bind there: 5
-(table below). Shortcuts of Ferris IDEA on chords the reference keymap leaves free: 13.
+(table below). Shortcuts of Ferris IDEA on chords the reference keymap leaves free: 15.
 
 | Area | Bound in the reference | same | different shortcut | exists without shortcut | missing | present |
 |---|---:|---:|---:|---:|---:|---:|
-| editor | 154 | 143 | 0 | 0 | 11 | 92.9 % |
-| navigation | 105 | 102 | 0 | 1 | 2 | 98.1 % |
+| editor | 154 | 147 | 0 | 0 | 7 | 95.5 % |
+| navigation | 105 | 103 | 0 | 1 | 1 | 99.0 % |
 | refactoring | 13 | 12 | 0 | 0 | 1 | 92.3 % |
 | VCS | 32 | 27 | 0 | 0 | 5 | 84.4 % |
-| run/debug | 35 | 33 | 0 | 0 | 2 | 94.3 % |
+| run/debug | 35 | 34 | 0 | 0 | 1 | 97.1 % |
 | tool windows | 29 | 25 | 0 | 0 | 4 | 86.2 % |
 | database | 4 | 3 | 0 | 0 | 1 | 75.0 % |
-| other | 47 | 29 | 0 | 0 | 18 | 61.7 % |
+| other | 47 | 32 | 0 | 0 | 15 | 68.1 % |
 
 The area is assigned by the pattern of the action id (`RULES` in the script).
 
@@ -73,11 +73,13 @@ Every shortcut by which the bundled keymap differs from the upstream files
 
 | Action | Change | Shortcut | Decided by | Reason |
 |---|---|---|---|---|
+| `CallInlineCompletionAction` | add | `alt shift BACK_SLASH` | SPEC-0162 | The reference declares this key with the action itself, not in the keymap files. |
+| `CallInlineCompletionAction` | add | `control alt ENTER` | IMP-0050 | On German and other layouts the backslash is typed with Option and Shift and cannot be part of a shortcut. |
 | `CheckinProject` | add | `meta K` | SPEC-0063 | Commit has its key in the reference from the version control plugin's own declaration, which the keymap files do not hold. |
 | `CodeCompletion` | add | `alt ESCAPE` | IMP-0032 | macOS takes Control+Space to switch the input source on Macs with several keyboard layouts, so completion gets a second key; Control+Space stays. |
 | `ExternalSystem.ProjectRefreshAction` | add | `shift meta I` | SPEC-0100 | Sync of the changed build files has its key in the reference from the Maven and Gradle plugins, not from the keymap files. |
-| `Hotswap` | add | `control alt shift F9` | SPEC-0091 | Reload Changed Classes has no key in the keymap files; Ferris IDEA gives it a free one. |
 | `FerrisIDEA.Database.ShowDdl` | add | `alt shift meta D` | SPEC-0089 | An action of Ferris IDEA's own: the key of Edit Source already opens the properties in the Database tool window. |
+| `Hotswap` | add | `control alt shift F9` | SPEC-0091 | Reload Changed Classes has no key in the keymap files; Ferris IDEA gives it a free one. |
 | `MaximizeEditorInSplit` | add | `shift meta QUOTE` | SPEC-0059 | Shares the key of Maximize Tool Window; the focused part decides which of the two runs. |
 | `NextInlineCompletionSuggestionAction` | add | `alt CLOSE_BRACKET` | SPEC-0162 | The reference declares this key with the action itself, not in the keymap files. |
 | `NextInlineCompletionSuggestionAction` | add | `control alt PERIOD` | IMP-0050 | On German and other layouts the bracket keys are typed with Option and cannot be part of a shortcut. |
@@ -114,9 +116,11 @@ Free in the keymap files; the reference's plugins may still use them.
 | `alt CLOSE_BRACKET` | `NextInlineCompletionSuggestionAction` | SPEC-0162 |
 | `alt ESCAPE` | `CodeCompletion` | IMP-0032 |
 | `alt OPEN_BRACKET` | `PrevInlineCompletionSuggestionAction` | SPEC-0162 |
+| `alt shift BACK_SLASH` | `CallInlineCompletionAction` | SPEC-0162 |
 | `alt shift meta D` | `FerrisIDEA.Database.ShowDdl` | SPEC-0089 |
 | `alt shift meta P` | `ReformatWithPrettierAction` | SPEC-0123 |
 | `control alt COMMA` | `PrevInlineCompletionSuggestionAction` | IMP-0050 |
+| `control alt ENTER` | `CallInlineCompletionAction` | IMP-0050 |
 | `control alt PERIOD` | `NextInlineCompletionSuggestionAction` | IMP-0050 |
 | `control alt shift F10` | `StepOutOfBlock` | SPEC-0091 |
 | `control alt shift F9` | `Hotswap` | SPEC-0091 |
@@ -149,91 +153,83 @@ the deviations above say so.
 
 Bound in the reference's macOS keymap, no action in Ferris IDEA. The owner is the existing
 specification that would take the action, assigned by the id's pattern; nothing is implied about
-whether or when it is built.
+whether or when it is built. Where an action has no sensible counterpart in Ferris IDEA, the last
+column says why it is not planned (15 actions, `NOT_PLANNED` in the script); they still count as missing.
 
-### editor (11)
+### editor (7)
 
-| Action | Reference shortcuts | Would be owned by |
-|---|---|---|
-| `CodeFloatingToolbar.GotoNextMenu` | `TAB` | SPEC-0076 (context actions) |
-| `CodeFloatingToolbar.GotoPrevMenu` | `shift TAB` | SPEC-0076 (context actions) |
-| `CollapseExpandableComponent` | `shift ENTER`<br>`meta SUBTRACT`<br>`meta MINUS` | SPEC-0083 (folding in the editor); tree keys: SPEC-0275 |
-| `DumpLookupElementWeights` | `alt shift meta W` | SPEC-0072 (code completion) |
-| `EditorAddRectangularSelectionOnMouseDrag` | `mouse: meta alt shift button1` | SPEC-0057 (editor commands), SPEC-0058 (editor view) |
-| `EditorCreateRectangularSelection` | `mouse: alt shift button2` | SPEC-0057 (editor commands), SPEC-0058 (editor view) |
-| `EditorPasteFromX11` | `mouse: button2` | SPEC-0057 (editor commands), SPEC-0058 (editor view) |
-| `ExpandExpandableComponent` | `shift ENTER`<br>`meta ADD`<br>`meta EQUALS` | SPEC-0083 (folding in the editor); tree keys: SPEC-0275 |
-| `SelectVirtualTemplateElement` | `alt shift O` | no specification yet (live templates) |
-| `SurroundWithLiveTemplate` | `alt meta J` | no specification yet (live templates) |
-| `ToggleRenderedDocPresentation` | `control alt Q` | SPEC-0077 (quick documentation) |
+| Action | Reference shortcuts | Would be owned by | Not planned because |
+|---|---|---|---|
+| `CodeFloatingToolbar.GotoNextMenu` | `TAB` | SPEC-0076 (context actions) | — |
+| `CodeFloatingToolbar.GotoPrevMenu` | `shift TAB` | SPEC-0076 (context actions) | — |
+| `CollapseExpandableComponent` | `shift ENTER`<br>`meta SUBTRACT`<br>`meta MINUS` | SPEC-0083 (folding in the editor); tree keys: SPEC-0275 | — |
+| `EditorPasteFromX11` | `mouse: button2` | SPEC-0057 (editor commands), SPEC-0058 (editor view) | macOS has no primary selection to paste; the middle button starts a column selection (SPEC-0130 v3) |
+| `ExpandExpandableComponent` | `shift ENTER`<br>`meta ADD`<br>`meta EQUALS` | SPEC-0083 (folding in the editor); tree keys: SPEC-0275 | — |
+| `SelectVirtualTemplateElement` | `alt shift O` | no specification yet (live templates) | — |
+| `ToggleRenderedDocPresentation` | `control alt Q` | SPEC-0077 (quick documentation) | — |
 
-### navigation (2)
+### navigation (1)
 
-| Action | Reference shortcuts | Would be owned by |
-|---|---|---|
-| `EditSourceInNewWindow` | `shift F4` | SPEC-0071 (Go to Declaration and navigation) |
-| `SearchEverywhere.CompleteCommand` | `TAB` | SPEC-0067 (Search Everywhere popup) |
+| Action | Reference shortcuts | Would be owned by | Not planned because |
+|---|---|---|---|
+| `EditSourceInNewWindow` | `shift F4` | SPEC-0071 (Go to Declaration and navigation) | — |
 
 ### refactoring (1)
 
-| Action | Reference shortcuts | Would be owned by |
-|---|---|---|
-| `ChangeTypeSignature` | `shift meta F6` | SPEC-0113 (Change Signature) |
+| Action | Reference shortcuts | Would be owned by | Not planned because |
+|---|---|---|---|
+| `ChangeTypeSignature` | `shift meta F6` | SPEC-0113 (Change Signature) | — |
 
 ### VCS (5)
 
-| Action | Reference shortcuts | Would be owned by |
-|---|---|---|
-| `DirDiffMenu.SynchronizeDiff` | `ENTER` | SPEC-0084 (diff viewer) |
-| `DirDiffMenu.SynchronizeDiff.All` | `meta ENTER` | SPEC-0084 (diff viewer) |
-| `ShelveChanges.UnshelveWithDialog` | `shift meta U` | SPEC-0106 (stash; shelves have no specification yet) |
-| `ShelvedChanges.Rename` | `F2`<br>`shift F6` | SPEC-0106 (stash; shelves have no specification yet) |
-| `Vcs.MoveChangedLinesToChangelist` | `shift meta M` | SPEC-0063 (Commit tool window) |
+| Action | Reference shortcuts | Would be owned by | Not planned because |
+|---|---|---|---|
+| `DirDiffMenu.SynchronizeDiff` | `ENTER` | SPEC-0084 (diff viewer) | — |
+| `DirDiffMenu.SynchronizeDiff.All` | `meta ENTER` | SPEC-0084 (diff viewer) | — |
+| `ShelveChanges.UnshelveWithDialog` | `shift meta U` | SPEC-0106 (stash; shelves have no specification yet) | — |
+| `ShelvedChanges.Rename` | `F2`<br>`shift F6` | SPEC-0106 (stash; shelves have no specification yet) | — |
+| `Vcs.MoveChangedLinesToChangelist` | `shift meta M` | SPEC-0063 (Commit tool window) | changelists hold whole files, lines of one file in different lists are out of scope (SPEC-0335) |
 
-### run/debug (2)
+### run/debug (1)
 
-| Action | Reference shortcuts | Would be owned by |
-|---|---|---|
-| `RunAnything` | `gesture: dblClick ctrl control` | SPEC-0087 (Run tool window) |
-| `SwitchCoverage` | `alt meta F6` | SPEC-0088 (test results) |
+| Action | Reference shortcuts | Would be owned by | Not planned because |
+|---|---|---|---|
+| `SwitchCoverage` | `alt meta F6` | SPEC-0088 (test results) | — |
 
 ### tool windows (4)
 
-| Action | Reference shortcuts | Would be owned by |
-|---|---|---|
-| `ActivateNuGetToolWindow` | `alt meta 7` | SPEC-0061 (window chrome); the tool window itself has no specification yet |
-| `ActivateUnitTestsToolWindow` | `alt meta 8` | SPEC-0061 (window chrome); the tool window itself has no specification yet |
-| `ServiceView.GroupByContributor` | `control T` | SPEC-0119 (Services tool window) |
-| `ServiceView.ShowServices` | `shift meta T` | SPEC-0119 (Services tool window) |
+| Action | Reference shortcuts | Would be owned by | Not planned because |
+|---|---|---|---|
+| `ActivateNuGetToolWindow` | `alt meta 7` | SPEC-0061 (window chrome); the tool window itself has no specification yet | a tool window of the .NET IDE of the reference's family; Ferris IDEA has no .NET support |
+| `ActivateUnitTestsToolWindow` | `alt meta 8` | SPEC-0061 (window chrome); the tool window itself has no specification yet | a tool window of the .NET IDE of the reference's family; Ferris IDEA's tests run in the Run tool window (SPEC-0088) |
+| `ServiceView.GroupByContributor` | `control T` | SPEC-0119 (Services tool window) | — |
+| `ServiceView.ShowServices` | `shift meta T` | SPEC-0119 (Services tool window) | — |
 
 ### database (1)
 
-| Action | Reference shortcuts | Would be owned by |
-|---|---|---|
-| `Console.Execute` | `ENTER` | SPEC-0093 (SQL console) |
+| Action | Reference shortcuts | Would be owned by | Not planned because |
+|---|---|---|---|
+| `Console.Execute` | `ENTER` | SPEC-0093 (SQL console) | — |
 
-### other (18)
+### other (15)
 
-| Action | Reference shortcuts | Would be owned by |
-|---|---|---|
-| `CloseGotItTooltip` | `ESCAPE` | no owning specification yet |
-| `ContextHelp` | `shift meta F1` | no owning specification yet |
-| `DuplicatesForm.SendToLeft` | `meta 1` | no owning specification yet |
-| `DuplicatesForm.SendToRight` | `meta 2` | no owning specification yet |
-| `FileChooser.GoToParent` | `meta UP` | no specification yet (Ferris IDEA uses the system's file dialog) |
-| `FileChooser.GoToRoot` | `meta SLASH` | no specification yet (Ferris IDEA uses the system's file dialog) |
-| `FileChooser.GotoDesktop` | `meta D` | no specification yet (Ferris IDEA uses the system's file dialog) |
-| `FileChooser.GotoHome` | `meta 1` | no specification yet (Ferris IDEA uses the system's file dialog) |
-| `FileChooser.GotoModule` | `meta 3` | no specification yet (Ferris IDEA uses the system's file dialog) |
-| `FileChooser.GotoProject` | `meta 2` | no specification yet (Ferris IDEA uses the system's file dialog) |
-| `FileChooser.NewFolder` | `alt INSERT`<br>`meta N` | no specification yet (Ferris IDEA uses the system's file dialog) |
-| `FileChooser.TogglePathBar` | `meta P` | no specification yet (Ferris IDEA uses the system's file dialog) |
-| `ResetIdeScaleAction` | `control alt 0` | SPEC-0124 (menu bar), SPEC-0061 (window chrome) |
-| `ShowProjectStructureSettings` | `meta SEMICOLON` | SPEC-0105 (settings dialog) |
-| `TestGestureAction` | `gesture: dblClick meta 1` | no owning specification yet |
-| `UiInspector` | `mouse: control alt button1` | no owning specification yet |
-| `ZoomInIdeAction` | `control alt EQUALS` | SPEC-0124 (menu bar), SPEC-0061 (window chrome) |
-| `ZoomOutIdeAction` | `control alt MINUS` | SPEC-0124 (menu bar), SPEC-0061 (window chrome) |
+| Action | Reference shortcuts | Would be owned by | Not planned because |
+|---|---|---|---|
+| `CloseGotItTooltip` | `ESCAPE` | no owning specification yet | Ferris IDEA shows no Got It tooltips; its hints close with Escape themselves |
+| `ContextHelp` | `shift meta F1` | no owning specification yet | — |
+| `DuplicatesForm.SendToLeft` | `meta 1` | no owning specification yet | — |
+| `DuplicatesForm.SendToRight` | `meta 2` | no owning specification yet | — |
+| `FileChooser.GoToParent` | `meta UP` | no specification yet (Ferris IDEA uses the system's file dialog) | keys of the reference's own file dialog; Ferris IDEA shows the system's file dialog, which has its own keys |
+| `FileChooser.GoToRoot` | `meta SLASH` | no specification yet (Ferris IDEA uses the system's file dialog) | keys of the reference's own file dialog; Ferris IDEA shows the system's file dialog, which has its own keys |
+| `FileChooser.GotoDesktop` | `meta D` | no specification yet (Ferris IDEA uses the system's file dialog) | keys of the reference's own file dialog; Ferris IDEA shows the system's file dialog, which has its own keys |
+| `FileChooser.GotoHome` | `meta 1` | no specification yet (Ferris IDEA uses the system's file dialog) | keys of the reference's own file dialog; Ferris IDEA shows the system's file dialog, which has its own keys |
+| `FileChooser.GotoModule` | `meta 3` | no specification yet (Ferris IDEA uses the system's file dialog) | keys of the reference's own file dialog; Ferris IDEA shows the system's file dialog, which has its own keys |
+| `FileChooser.GotoProject` | `meta 2` | no specification yet (Ferris IDEA uses the system's file dialog) | keys of the reference's own file dialog; Ferris IDEA shows the system's file dialog, which has its own keys |
+| `FileChooser.NewFolder` | `alt INSERT`<br>`meta N` | no specification yet (Ferris IDEA uses the system's file dialog) | keys of the reference's own file dialog; Ferris IDEA shows the system's file dialog, which has its own keys |
+| `FileChooser.TogglePathBar` | `meta P` | no specification yet (Ferris IDEA uses the system's file dialog) | keys of the reference's own file dialog; Ferris IDEA shows the system's file dialog, which has its own keys |
+| `ShowProjectStructureSettings` | `meta SEMICOLON` | SPEC-0105 (settings dialog) | — |
+| `TestGestureAction` | `gesture: dblClick meta 1` | no owning specification yet | a test of the reference's own gesture handling, with no function for a user |
+| `UiInspector` | `mouse: control alt button1` | no owning specification yet | an inspector of the reference's own toolkit components; Ferris IDEA's window is read through its accessibility tree and UI driver (SPEC-0319) |
 
 ## Every action the reference's macOS keymap binds
 
@@ -315,7 +311,7 @@ whether or when it is built.
 | `Diff.ShowSettingsPopup` | VCS | `shift meta D` | same id | `shift meta D` | same |
 | `DirDiffMenu.SynchronizeDiff` | VCS | `ENTER` | — | — | action missing |
 | `DirDiffMenu.SynchronizeDiff.All` | VCS | `meta ENTER` | — | — | action missing |
-| `DumpLookupElementWeights` | editor | `alt shift meta W` | — | — | action missing |
+| `DumpLookupElementWeights` | editor | `alt shift meta W` | same id | `alt shift meta W` | same |
 | `DuplicatesForm.SendToLeft` | other | `meta 1` | — | — | action missing |
 | `DuplicatesForm.SendToRight` | other | `meta 2` | — | — | action missing |
 | `EditBreakpoint` | run/debug | `shift meta F8` | same id | `shift meta F8` | same |
@@ -323,7 +319,7 @@ whether or when it is built.
 | `EditSourceInNewWindow` | navigation | `shift F4` | — | — | action missing |
 | `EditorAddCaretPerSelectedLine` | editor | `alt shift G` | same id | `alt shift G` | same |
 | `EditorAddOrRemoveCaret` | editor | `mouse: alt shift button1` | same id | `mouse: alt shift button1` | same |
-| `EditorAddRectangularSelectionOnMouseDrag` | editor | `mouse: meta alt shift button1` | — | — | action missing |
+| `EditorAddRectangularSelectionOnMouseDrag` | editor | `mouse: meta alt shift button1` | same id | `mouse: meta alt shift button1` | same |
 | `EditorBackSpace` | editor | `BACK_SPACE`<br>`shift BACK_SPACE` | same id | `BACK_SPACE`<br>`shift BACK_SPACE` | same |
 | `EditorChooseLookupItem` | editor | `ENTER` | same id | `ENTER` | same |
 | `EditorChooseLookupItemDot` | editor | `control PERIOD` | same id | `control PERIOD` | same |
@@ -334,7 +330,7 @@ whether or when it is built.
 | `EditorCodeBlockStartWithSelection` | editor | `alt shift meta OPEN_BRACKET` | same id | `alt shift meta OPEN_BRACKET` | same |
 | `EditorCompleteStatement` | editor | `shift meta ENTER` | same id | `shift meta ENTER` | same |
 | `EditorContextInfo` | editor | `control shift Q` | same id | `control shift Q` | same |
-| `EditorCreateRectangularSelection` | editor | `mouse: alt shift button2` | — | — | action missing |
+| `EditorCreateRectangularSelection` | editor | `mouse: alt shift button2` | same id | `mouse: alt shift button2` | same |
 | `EditorCreateRectangularSelectionOnMouseDrag` | editor | `mouse: alt button1`<br>`mouse: button2` | same id | `mouse: alt button1`<br>`mouse: button2` | same |
 | `EditorCutLineEnd` | editor | `control K` | same id | `control K` | same |
 | `EditorDecreaseFontSizeGlobal` | editor | `control shift COMMA` | same id | `control shift COMMA` | same |
@@ -544,7 +540,7 @@ whether or when it is built.
 | `ReplaceInPath` | navigation | `shift meta R` | same id | `shift meta R` | same |
 | `Rerun` | run/debug | `meta R` | same id | `meta R` | same |
 | `RerunTests` | run/debug | `control meta R`<br>`alt shift R` | same id | `control meta R`<br>`alt shift R` | same |
-| `ResetIdeScaleAction` | other | `control alt 0` | — | — | action missing |
+| `ResetIdeScaleAction` | other | `control alt 0` | same id | `control alt 0` | same |
 | `ResizeToolWindowDown` | tool windows | `control alt DOWN` | same id | `control alt DOWN` | same |
 | `ResizeToolWindowLeft` | tool windows | `control alt LEFT` | same id | `control alt LEFT` | same |
 | `ResizeToolWindowRight` | tool windows | `control alt RIGHT` | same id | `control alt RIGHT` | same |
@@ -552,7 +548,7 @@ whether or when it is built.
 | `RestoreDefaultLayout` | tool windows | `shift F12` | same id | `shift F12` | same |
 | `Resume` | run/debug | `alt meta R`<br>`F9` | same id | `alt meta R`<br>`F9` | same |
 | `Run` | run/debug | `control R` | same id | `control R` | same |
-| `RunAnything` | run/debug | `gesture: dblClick ctrl control` | — | — | action missing |
+| `RunAnything` | run/debug | `gesture: dblClick ctrl control` | same id | `gesture: dblClick ctrl control` | same |
 | `RunClass` | run/debug | `control shift R` | same id | `control shift R` | same |
 | `RunInspection` | editor | `alt shift meta I` | same id | `alt shift meta I` | same |
 | `RunToCursor` | run/debug | `alt F9`<br>`mouse: Force touch` | same id | `alt F9`<br>`mouse: Force touch` | same |
@@ -560,7 +556,7 @@ whether or when it is built.
 | `SaveAll` | other | `meta S` | same id | `meta S` | same |
 | `SaveAs` | other | `shift meta S` | same id | `shift meta S` | same |
 | `SearchEverywhere` | navigation | `gesture: dblClick shift SHIFT` | same id | `gesture: dblClick shift SHIFT` | same |
-| `SearchEverywhere.CompleteCommand` | navigation | `TAB` | — | — | action missing |
+| `SearchEverywhere.CompleteCommand` | navigation | `TAB` | same id | `TAB` | same |
 | `SearchEverywhere.NavigateToNextGroup` | navigation | `PAGE_DOWN`<br>`meta DOWN` | same id | `PAGE_DOWN`<br>`meta DOWN` | same |
 | `SearchEverywhere.NavigateToPrevGroup` | navigation | `PAGE_UP`<br>`meta UP` | same id | `PAGE_UP`<br>`meta UP` | same |
 | `SearchEverywhere.NextTab` | navigation | `TAB` | same id | `TAB` | same |
@@ -598,7 +594,7 @@ whether or when it is built.
 | `Stop` | run/debug | `meta F2` | same id | `meta F2` | same |
 | `StopBackgroundProcesses` | run/debug | `shift meta F2` | same id | `shift meta F2` | same |
 | `SurroundWith` | editor | `alt meta T` | same id | `alt meta T` | same |
-| `SurroundWithLiveTemplate` | editor | `alt meta J` | — | — | action missing |
+| `SurroundWithLiveTemplate` | editor | `alt meta J` | same id | `alt meta J` | same |
 | `SwitchCoverage` | run/debug | `alt meta F6` | — | — | action missing |
 | `SwitchHeaderSource` | navigation | `F10` | same id | `F10` | same |
 | `Switcher` | navigation | `control TAB`<br>`control shift TAB` | same id | `control TAB`<br>`control shift TAB` | same |
@@ -656,5 +652,5 @@ whether or when it is built.
 | `XDebugger.NewWatch` | run/debug | `INSERT` | same id | `INSERT` | same |
 | `XDebugger.SetValue` | run/debug | `F2` | same id | `F2` | same |
 | `ZoomCurrentWindow` | other | `control meta EQUALS` | same id | `control meta EQUALS` | same |
-| `ZoomInIdeAction` | other | `control alt EQUALS` | — | — | action missing |
-| `ZoomOutIdeAction` | other | `control alt MINUS` | — | — | action missing |
+| `ZoomInIdeAction` | other | `control alt EQUALS` | same id | `control alt EQUALS` | same |
+| `ZoomOutIdeAction` | other | `control alt MINUS` | same id | `control alt MINUS` | same |

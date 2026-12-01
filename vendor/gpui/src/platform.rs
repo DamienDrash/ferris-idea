@@ -1,4 +1,4 @@
-// Modified by Ferris IDEA: adds PromptButton::Safe, prompt_focused_answer, withdraw_prompt and capture_frame (see ../FERRIS_IDEA.md).
+// Modified by Ferris IDEA: adds PromptButton::Safe, prompt_focused_answer, prompt_announcement, withdraw_prompt and capture_frame; the input method's places follow the window's zoom (see ../FERRIS_IDEA.md).
 mod app_menu;
 mod keyboard;
 mod keystroke;
@@ -949,8 +949,20 @@ impl PlatformInputHandler {
     }
 
     fn bounds_for_range(&mut self, range_utf16: Range<usize>) -> Option<Bounds<Pixels>> {
+        // Ferris IDEA change 11: the platform's coordinates are those of the unzoomed window.
         self.cx
-            .update(|window, cx| self.handler.bounds_for_range(range_utf16, window, cx))
+            .update(|window, cx| {
+                let zoom = window.zoom();
+                self.handler
+                    .bounds_for_range(range_utf16, window, cx)
+                    .map(|b| Bounds {
+                        origin: Point::new(b.origin.x * zoom, b.origin.y * zoom),
+                        size: Size {
+                            width: b.size.width * zoom,
+                            height: b.size.height * zoom,
+                        },
+                    })
+            })
             .ok()
             .flatten()
     }
@@ -979,8 +991,13 @@ impl PlatformInputHandler {
 
     #[allow(unused)]
     pub fn character_index_for_point(&mut self, point: Point<Pixels>) -> Option<usize> {
+        // Ferris IDEA change 11: the platform's point is in the unzoomed window.
         self.cx
-            .update(|window, cx| self.handler.character_index_for_point(point, window, cx))
+            .update(|window, cx| {
+                let zoom = window.zoom();
+                let at = Point::new(point.x / zoom, point.y / zoom);
+                self.handler.character_index_for_point(at, window, cx)
+            })
             .ok()
             .flatten()
     }
@@ -1431,6 +1448,39 @@ pub fn prompt_focused_answer(answers: &[PromptButton]) -> Option<usize> {
         .position(PromptButton::is_safe)
         .or_else(|| answers.iter().position(PromptButton::is_cancel))
         .or((!answers.is_empty()).then_some(0))
+}
+
+/// Ferris IDEA change (see ../FERRIS_IDEA.md, SPEC-0281 v5 behaviour 10): what a screen reader is
+/// asked to announce when a platform alert appears while its application is not the active one,
+/// where the screen reader would not read it on its own: the message, the detail and the answers
+/// in the order given, e.g.
+/// `Delete file "a.txt"? Deleted files stay in Local History. Buttons: Delete, Cancel.`
+/// Blank parts are left out; a message or detail without a closing mark gets a full stop.
+pub fn prompt_announcement(msg: &str, detail: Option<&str>, answers: &[PromptButton]) -> String {
+    fn sentence(text: &str) -> Option<String> {
+        let text = text.trim();
+        if text.is_empty() {
+            return None;
+        }
+        let closed = text.ends_with(['.', '?', '!', ':', '\u{2026}']);
+        Some(if closed {
+            text.to_string()
+        } else {
+            format!("{text}.")
+        })
+    }
+    let mut parts: Vec<String> = Vec::new();
+    parts.extend(sentence(msg));
+    parts.extend(detail.and_then(sentence));
+    let labels: Vec<&str> = answers
+        .iter()
+        .map(|answer| answer.label().trim())
+        .filter(|label| !label.is_empty())
+        .collect();
+    if !labels.is_empty() {
+        parts.push(format!("Buttons: {}.", labels.join(", ")));
+    }
+    parts.join(" ")
 }
 
 impl From<&str> for PromptButton {

@@ -155,6 +155,14 @@ pub(crate) fn check_manifest(manifest: &Manifest) -> Result<(), String> {
     {
         return Err("a connector action needs the permission profile-network".into());
     }
+    // A TLS upgrade is part of the network capability (SPEC-0314 v3 behaviour 1).
+    if !manifest.tls_upgrade.is_empty()
+        && !manifest
+            .permissions
+            .contains(&crate::Permission::ProfileNetwork)
+    {
+        return Err("tls_upgrade needs the permission profile-network".into());
+    }
     if manifest.author.chars().count() > 80 || manifest.author.contains('\n') {
         return Err("the author must be one line of at most 80 characters".into());
     }

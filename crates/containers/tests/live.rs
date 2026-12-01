@@ -372,3 +372,223 @@ fn kubernetes_live() {
     assert!(out.contains("restarted"), "{out}");
     kube_run(&k, &["delete", "namespace", ns, "--wait=false"], None);
 }
+
+/// SPEC-0119 v7 AK-20 (Docker) and SPEC-0242 v5: a Compose project with a named volume and its own
+/// network; networks and volumes listed with their users, removal refused while used; pause,
+/// processes and files of a container; scaling up and down; prune of exactly the plan.
+#[test]
+fn docker_g_live() {
+    use ferris_idea_containers::networks::PruneKind;
+    let Some(host) = engine() else {
+        eprintln!("skipped: FERRIS_IDEA_TEST_DOCKER not set or not reachable");
+        return;
+    };
+    let Some(cli) = ComposeCli::find(std::env::var_os("PATH").as_deref()) else {
+        eprintln!("skipped: no Compose CLI");
+        return;
+    };
+    let dir = scratch("g").join("ferris-idea-g");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("compose.yaml"),
+        "services:\n  app:\n    image: busybox:1.37\n    command: [\"sh\", \"-c\", \"echo up; sleep 3600\"]\n    volumes: [\"data:/data\"]\n    networks: [back]\nvolumes:\n  data: {}\nnetworks:\n  back: {}\n",
+    )
+    .unwrap();
+    let project = compose::detect(&dir).unwrap();
+    cli.run(&project, &host, ComposeAction::Up, None).unwrap();
+    let (net, vol) = ("ferris-idea-g_back", "ferris-idea-g_data");
+    let nets = host.networks().unwrap();
+    let n = nets
+        .iter()
+        .find(|n| n.name == net)
+        .expect("project network");
+    assert_eq!(n.containers, ["ferris-idea-g-app-1"]);
+    assert!(nets.iter().any(|n| n.name == "bridge" && n.built_in));
+    let v = host.volumes().unwrap();
+    let v = v.iter().find(|v| v.name == vol).expect("project volume");
+    assert_eq!(v.containers, ["ferris-idea-g-app-1"]);
+    assert!(
+        host.remove_volume(vol)
+            .unwrap_err()
+            .to_string()
+            .contains("used by")
+    );
+    assert!(
+        host.remove_network(net)
+            .unwrap_err()
+            .to_string()
+            .contains("attached")
+    );
+    assert!(host.remove_network("bridge").is_err());
+    let d = host.network_details(net).unwrap();
+    assert!(d.lines.iter().any(|(k, _)| k == "subnet"), "{d:?}");
+    let d = host.volume_details(vol).unwrap();
+    assert!(
+        d.lines
+            .iter()
+            .any(|(k, v)| k == "used by" && v.contains("app-1")),
+        "{d:?}"
+    );
+    // Pause, processes, files.
+    let app = "ferris-idea-g-app-1";
+    host.act(app, ContainerAction::Pause).unwrap();
+    assert_eq!(state(&host, app).as_deref(), Some("paused"));
+    host.act(app, ContainerAction::Unpause).unwrap();
+    assert_eq!(state(&host, app).as_deref(), Some("running"));
+    let top = host.top(app).unwrap();
+    assert!(
+        top.processes
+            .iter()
+            .any(|p| p.join(" ").contains("sleep 3600")),
+        "{top:?}"
+    );
+    let root = host.list_files(app, "/").unwrap();
+    assert!(root.iter().any(|e| e.name == "etc" && e.folder), "{root:?}");
+    assert!(root.iter().any(|e| e.name == "data" && e.folder));
+    let f = host.read_file(app, "/etc/hostname").unwrap();
+    assert!(!f.text.trim().is_empty() && !f.binary, "{f:?}");
+    let big = host.read_file(app, "/bin/busybox").unwrap();
+    assert!(big.binary && big.size > 0, "{big:?}");
+    // Scale up and down (SPEC-0242 v5).
+    cli.run(&project, &host, ComposeAction::Scale(2), Some("app"))
+        .unwrap();
+    let list = host.containers().unwrap();
+    assert_eq!(
+        compose::scaled_away(&list, "ferris-idea-g", "app", 1),
+        ["ferris-idea-g-app-2"]
+    );
+    cli.run(&project, &host, ComposeAction::Scale(1), Some("app"))
+        .unwrap();
+    assert!(state(&host, "ferris-idea-g-app-2").is_none());
+    let line = compose::service_line(&project, "app").unwrap();
+    assert_eq!(line.1, 2);
+    // Down keeps the named volume; it is never pruned, but removed by name.
+    cli.run(&project, &host, ComposeAction::Down, None).unwrap();
+    let plan = host.prune_plan(PruneKind::Volumes).unwrap();
+    assert!(!plan.items.iter().any(|i| i.0 == vol), "{plan:?}");
+    host.remove_volume(vol).unwrap();
+    assert!(!host.volumes().unwrap().iter().any(|v| v.name == vol));
+    let _ = std::fs::remove_dir_all(dir.parent().unwrap());
+}
+
+const MANIFEST_G: &str = r#"
+apiVersion: v1
+kind: Namespace
+metadata: {name: ferris-idea-g}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: settings, namespace: ferris-idea-g}
+data: {mode: dev, level: info}
+---
+apiVersion: v1
+kind: Secret
+metadata: {name: db, namespace: ferris-idea-g}
+stringData: {password: test-only-not-a-secret-live, user: app} # ggignore
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata: {name: nightly, namespace: ferris-idea-g}
+spec:
+  schedule: "0 3 * * *"
+  suspend: true
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          restartPolicy: Never
+          containers: [{name: job, image: "busybox:1.37", command: ["true"]}]
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: app, namespace: ferris-idea-g}
+spec:
+  containers:
+    - name: app
+      image: busybox:1.37
+      command: ["sh", "-c", "sleep 3600"]
+      env: [{name: API_TOKEN, value: test-only-not-a-secret-live}, {name: MODE, value: dev}] # ggignore
+"#;
+
+/// SPEC-0119 v7 AK-20 (Kubernetes): sections with a cron job, a config map and a secret whose
+/// values are never read; YAML and describe masked; a debug container's command line.
+#[test]
+fn kubernetes_g_live() {
+    use ferris_idea_containers::kube_more::{DEBUG_IMAGE, KubeSection};
+    let Some(k) = kubectl() else {
+        eprintln!("skipped: FERRIS_IDEA_TEST_KUBECONFIG not set or cluster not reachable");
+        return;
+    };
+    let context = k
+        .contexts()
+        .unwrap()
+        .into_iter()
+        .find(|c| c.current)
+        .unwrap()
+        .name;
+    kube_run(&k, &["apply", "-f", "-"], Some(MANIFEST_G));
+    kube_run(
+        &k,
+        &[
+            "wait",
+            "--for=condition=Ready",
+            "pod/app",
+            "-n",
+            "ferris-idea-g",
+            "--timeout=180s",
+        ],
+        None,
+    );
+    let ns = "ferris-idea-g";
+    let w = k.section(&context, ns, KubeSection::Workloads).unwrap();
+    let cj = w.iter().find(|r| r.kind == "CronJob").unwrap();
+    assert_eq!(cj.status, "Suspended");
+    let conf = k.section(&context, ns, KubeSection::Configuration).unwrap();
+    let secret = conf
+        .iter()
+        .find(|r| r.kind == "Secret" && r.name == "db")
+        .unwrap();
+    assert_eq!(secret.detail, "password, user");
+    assert!(!format!("{conf:?}").contains("test-only-not-a-secret-live"));
+    assert!(
+        conf.iter()
+            .any(|r| r.kind == "ConfigMap" && r.status == "2 keys")
+    );
+    k.section(&context, ns, KubeSection::Events).unwrap();
+    k.section(&context, ns, KubeSection::Storage).unwrap();
+    let crds = k.section(&context, ns, KubeSection::Crds).unwrap();
+    assert!(!crds.is_empty(), "k3s brings CRDs (traefik, helm)");
+    let y = k.object_yaml(&context, ns, "Secret", "db").unwrap();
+    assert!(
+        !y.contains("dGVzdC1vbmx5LW5vdC1hLXNlY3JldC1saXZl") && y.contains("password: ••••••"),
+        "{y}"
+    );
+    assert!(!y.contains("test-only-not-a-secret-live"), "{y}");
+    let y = k.object_yaml(&context, ns, "Pod", "app").unwrap();
+    assert!(
+        !y.contains("test-only-not-a-secret-live") && y.contains("value: dev"),
+        "{y}"
+    );
+    let d = k.describe_object(&context, ns, "Pod", "app").unwrap();
+    assert!(
+        !d.contains("test-only-not-a-secret-live") && d.contains("API_TOKEN"),
+        "{d}"
+    );
+    let target = k.first_container(&context, ns, "app").unwrap();
+    assert_eq!(target, "app");
+    let cmd = vec!["ps".to_owned()];
+    let out = k
+        .debug_run(
+            &context,
+            ns,
+            "app",
+            &target,
+            DEBUG_IMAGE,
+            "ferris-debug-1",
+            &cmd,
+            Duration::from_secs(180),
+        )
+        .unwrap();
+    assert!(out.output.contains("sleep 3600"), "{out:?}");
+    kube_run(&k, &["delete", "namespace", ns, "--wait=false"], None);
+}

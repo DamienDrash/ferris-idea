@@ -4,8 +4,8 @@
 //! each statement is sent as its own batch, so session options (`SET …`) stay in force for the
 //! next one; a statement with a variable or control of flow holds the rest of its batch
 //! (`SPEC-0005` v6 behaviour 11a). Every result set of a batch is an outcome of its own
-//! (`SPEC-0116` v5 behaviour 3). Statements that change rows go through `sp_executesql` to learn
-//! the row count.
+//! (`SPEC-0116` v5 behaviour 3). Statements that change rows run as plain batches too and read
+//! their row count from `@@ROWCOUNT` at the end of the batch (v11).
 
 use std::sync::Arc;
 
@@ -284,10 +284,23 @@ fn refusal(sql: &str, read_only: bool) -> Option<DbError> {
 /// row count. A failure ends the list, after the sets read before it.
 async fn execute(conn: &mut Conn, sql: &str) -> Vec<Outcome> {
     if classify(sql, Dialect::SqlServer) == StatementClass::ModifyData && !returns_rows(sql) {
-        return vec![match conn.execute(sql, &[]).await {
-            Ok(result) => Outcome::UpdateCount(result.total()),
-            Err(e) => Outcome::Error(to_db_error(e, sql)),
-        }];
+        // A plain batch of the session, not `sp_executesql`, whose scope of its own would hide the
+        // statement from a later `SCOPE_IDENTITY()`; the row count is read at the end of the same
+        // batch (`SPEC-0116` v11 behaviour 3). The `;` on a
+        // line of its own ends the statement even after a trailing `--` comment (and a `MERGE`
+        // that needs one); an empty statement leaves `@@ROWCOUNT` as it is.
+        let counted = format!("{sql}\n;\nselect cast(@@ROWCOUNT as bigint)");
+        let (sets, error) = result_sets(conn, &counted).await;
+        if let Some(e) = error {
+            return vec![Outcome::Error(e)];
+        }
+        let count = sets
+            .last()
+            .and_then(|(_, rows)| rows.first())
+            .and_then(|row| row.first().cloned().flatten())
+            .and_then(|n| n.parse::<u64>().ok())
+            .unwrap_or(0);
+        return vec![Outcome::UpdateCount(count)];
     }
     let (sets, error) = result_sets(conn, sql).await;
     let mut out: Vec<Outcome> = sets

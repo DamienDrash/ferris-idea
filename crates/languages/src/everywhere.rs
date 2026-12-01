@@ -345,6 +345,7 @@ pub const UNBOUND_ACTIONS: &[&str] = &[
     "Spring.GotoBean",
     "FerrisIDEA.AiChat",
     "FerrisIDEA.AiExplainCode",
+    "FerrisIDEA.SendToClaudeCode",
     "FerrisIDEA.AiExplainTerminal",
     "FerrisIDEA.AiAttachTerminalSelection",
     "FerrisIDEA.AiAttachTerminalCommand",
@@ -365,6 +366,10 @@ pub const UNBOUND_ACTIONS: &[&str] = &[
     "Profiler.ProfileMemory",
     "Profiler.AttachToProcess",
     "Remote.ToolWindow",
+    // The Tickets tool window (SPEC-0352 v2 behaviour 30).
+    "FerrisIDEA.Tickets",
+    // The Cockpit tool window (SPEC-0351 v2 behaviour 21).
+    "FerrisIDEA.Cockpit",
     "Remote.OpenTerminal",
     // Remote Development… (SPEC-0317 v3 behaviour 1).
     "Remote.OpenProject",
@@ -387,6 +392,8 @@ pub const UNBOUND_ACTIONS: &[&str] = &[
     "FerrisIDEA.StopUiAutomation",
     // Every request of a `.http` file (SPEC-0096 v5 behaviour 8).
     "FerrisIDEA.HttpRunAllRequests",
+    // The window's HTTP cookies and script globals (SPEC-0096 v8 behaviour 11).
+    "FerrisIDEA.HttpClearCookies",
     "About",
     // Window › Minimize and Zoom have keys only in the macOS keymap (SPEC-0124 v3 behaviour 6).
     "MinimizeCurrentWindow",
@@ -417,6 +424,18 @@ pub struct ActionHit {
 /// Everywhere matches and shows the title, so "Show History" finds `LocalHistory.ShowHistory`
 /// first, as Find Action does in the reference (hand test 6 of round 4).
 pub const ACTION_TITLES: &[(&str, &str, &str)] = &[
+    // SPEC-0072 v23 behaviour 59: not in a menu.
+    (
+        "DumpLookupElementWeights",
+        "Dump Lookup Element Weights",
+        "Code Completion",
+    ),
+    // SPEC-0067 v14 behaviour 24: a key of the popup.
+    (
+        "SearchEverywhere.CompleteCommand",
+        "Complete Command",
+        "Search Everywhere",
+    ),
     // SPEC-0323 v8 behaviour 54: the project room's comments.
     ("Room.AddComment", "Add Comment", "Editor"),
     // SPEC-0127 v15 behaviour 32: not in a menu.

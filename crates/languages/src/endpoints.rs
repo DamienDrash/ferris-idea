@@ -774,31 +774,19 @@ pub fn default_port(root: &Path, framework: &str) -> u16 {
     })
 }
 
-/// The request that tries `e` (behaviour 3): its first method (GET for a mapping without one) and
-/// the URL on the framework's port, path parameters as they are. `None` for a client row: its
-/// path is served by another service, whose address the scan does not know.
+/// The request line that tries `e` (behaviour 3, v7 behaviour 9): its first method (GET for a
+/// mapping without one) and the URL on the framework's port with path variables as `{{name}}` and
+/// the query parameters the handler declares. `None` for a client row: its path is served by
+/// another service, whose address the scan does not know.
 pub fn request(root: &Path, e: &Endpoint) -> Option<(String, String)> {
-    if e.kind == EndpointKind::Client {
-        return None;
-    }
-    let method = e.methods.first().map_or("GET", String::as_str);
-    let port = default_port(root, e.framework);
-    Some((
-        method.to_owned(),
-        format!("http://localhost:{port}{}", e.path),
-    ))
+    crate::endpoint_request::generated_request(root, e).map(|r| (r.method, r.url))
 }
 
-/// The request as text for a request file: a `###` title (the handler, else methods and path) and
-/// the request line. `None` for a client row.
+/// The request as text for a request file: a `###` title (the handler, else methods and path),
+/// the request line and, for a handler that takes a body, `Content-Type` and a JSON body (v7
+/// behaviour 9). `None` for a client row.
 pub fn request_text(root: &Path, e: &Endpoint) -> Option<String> {
-    let (method, url) = request(root, e)?;
-    let title = if e.handler.is_empty() {
-        format!("{} {}", e.method_label(), e.path).trim().to_owned()
-    } else {
-        e.handler.clone()
-    };
-    Some(format!("### {title}\n{method} {url}\n"))
+    crate::endpoint_request::generated_request(root, e).map(|r| r.text())
 }
 
 /// A row found by [`search_endpoints`], with the characters that matched (`SPEC-0067` v9

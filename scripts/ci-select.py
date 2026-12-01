@@ -17,7 +17,7 @@ on a changed crate, directly or through others, is affected too (normal and buil
 followed all the way; a crate that only has a dev-dependency on an affected crate is added itself).
 The whole workspace is tested when the change touches the root Cargo.toml or Cargo.lock, the
 toolchain, .cargo/, .config/ (the test runner's settings), vendor/, a build script, the shared
-tests/ folder, or a file this script cannot place. Documents only (docs/, changelog.d/, Markdown in
+tests/ folder, or a file this script cannot place. Documents only (docs/, changelog.d/, roadmap.d/, Markdown in
 the root): mode docs. Files no crate builds from or reads (scripts/, .github/, …): mode lint (format
 and lints, no tests).
 """
@@ -117,7 +117,7 @@ for f in files:
                     direct_only.add(crate)
             break
     else:
-        if f.startswith(('docs/', 'changelog.d/')) or ('/' not in f and f.endswith('.md')):
+        if f.startswith(('docs/', 'changelog.d/', 'roadmap.d/')) or ('/' not in f and f.endswith('.md')):
             docs.append(f)
         elif f.startswith(NO_CRATE_DIRS) or f in NO_CRATE or name.startswith('LICENSE'):
             no_crate.append(f)

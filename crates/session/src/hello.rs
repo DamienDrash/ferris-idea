@@ -14,7 +14,7 @@ pub const MAJOR: u32 = 1;
 /// `minor` in `session.hello`; a backend without one predates this check. A newer backend serves a
 /// superset (removing anything raises the major), so only an older one is refused. Over SSH the
 /// backend is meant to be the window's own build, so a lower `minor` means a stale file.
-pub const MINOR: u32 = 1;
+pub const MINOR: u32 = 2;
 
 /// The majors this backend accepts: the current one and the previous one, once there is one.
 pub fn supported_majors() -> Vec<u32> {

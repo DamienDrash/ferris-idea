@@ -1,0 +1,245 @@
+# Installs the package manifests in packaging/ (written by scripts/packaging/generate.py from a
+# published release) the way users would, and runs the installed program: the Homebrew cask on
+# macOS, the AUR package in an Arch Linux container, the Flatpak on Linux, Scoop, Chocolatey and
+# winget on Windows. A manager whose manifest the current release does not have is skipped
+# (docs/PACKAGING.md). Rules as for ci.yml: GitHub-hosted runners, no secrets, read-only token,
+# every `uses:` pinned to a full commit id with its release tag in a comment.
+name: Packages
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "packaging/homebrew/**"
+      - "packaging/aur/**"
+      - "packaging/flatpak/**"
+      - "packaging/scoop/**"
+      - "packaging/chocolatey/**"
+      - "packaging/winget/**"
+      - "scripts/packaging/**"
+      - ".github/workflows/packages.yml"
+  pull_request:
+    paths:
+      - "packaging/homebrew/**"
+      - "packaging/aur/**"
+      - "packaging/flatpak/**"
+      - "packaging/scoop/**"
+      - "packaging/chocolatey/**"
+      - "packaging/winget/**"
+      - "scripts/packaging/**"
+      - ".github/workflows/packages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  manifests:
+    name: Generator tests and which manifests exist
+    runs-on: ubuntu-24.04
+    outputs:
+      cask: ${{ steps.which.outputs.cask }}
+      aur: ${{ steps.which.outputs.aur }}
+      flatpak: ${{ steps.which.outputs.flatpak }}
+      scoop: ${{ steps.which.outputs.scoop }}
+      chocolatey: ${{ steps.which.outputs.chocolatey }}
+      winget: ${{ steps.which.outputs.winget }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 -I scripts/packaging/generate_test.py
+      - id: which
+        run: |
+          has() { if [ -e "$2" ]; then echo "$1=true"; else echo "$1=false"; fi; }
+          {
+            has cask packaging/homebrew/Casks/ferris-idea.rb
+            has aur packaging/aur/PKGBUILD
+            has flatpak packaging/flatpak/io.github.DamienDrash.FerrisIDEA.json
+            has scoop packaging/scoop/ferris-idea.json
+            has chocolatey packaging/chocolatey/ferris-idea.nuspec
+            if ls packaging/winget/*/*.installer.yaml >/dev/null 2>&1; then echo winget=true; else echo winget=false; fi
+          } | tee -a "$GITHUB_OUTPUT"
+
+  cask:
+    name: Homebrew cask
+    needs: manifests
+    if: needs.manifests.outputs.cask == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 30
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_INSTALL_FROM_API: "1"
+      # `brew audit --online` asks the GitHub API; unauthenticated, the runner's shared address hit
+      # the rate limit on 2026-12-01. The job's own read-only token lifts it.
+      HOMEBREW_GITHUB_API_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Local tap with the generated cask
+        run: |
+          brew tap-new --no-git local/test
+          brew trust local/test # Homebrew asks before loading code from a third-party tap
+          tap="$(brew --repository)/Library/Taps/local/homebrew-test"
+          mkdir -p "$tap/Casks"
+          cp packaging/homebrew/Casks/ferris-idea.rb "$tap/Casks/"
+      - name: Style, audit, install, Gatekeeper, run, uninstall
+        run: |
+          brew style local/test/ferris-idea
+          brew audit --cask --strict --online local/test/ferris-idea
+          brew install --cask local/test/ferris-idea
+          spctl -a -vv /Applications/FerrisIDEA.app
+          want=$(sed -n 's/^  version "\(.*\)"/\1/p' packaging/homebrew/Casks/ferris-idea.rb)
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' /Applications/FerrisIDEA.app/Contents/Info.plist)" = "$want"
+          ferris-idea --version | tee version.txt
+          grep -q "^ferris-idea $want" version.txt
+          brew uninstall --cask --zap local/test/ferris-idea
+          test ! -e /Applications/FerrisIDEA.app
+
+  aur:
+    name: AUR (ferris-idea-bin, x86_64)
+    needs: manifests
+    if: needs.manifests.outputs.aur == 'true'
+    runs-on: ubuntu-24.04
+    container: archlinux:base-devel
+    timeout-minutes: 30
+    steps:
+      - name: Tools
+        run: pacman -Syu --noconfirm --needed git sudo namcap
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build user (makepkg refuses root)
+        run: |
+          useradd -m builder
+          echo 'builder ALL=(ALL) NOPASSWD: /usr/bin/pacman' > /etc/sudoers.d/builder
+          mkdir -p /build
+          cp -R packaging/aur /build/pkg
+          chown -R builder: /build/pkg
+      - name: .SRCINFO matches the PKGBUILD
+        working-directory: /build/pkg
+        run: sudo -u builder makepkg --printsrcinfo | diff -u .SRCINFO -
+      - name: Build, check, install, run
+        working-directory: /build/pkg
+        run: |
+          sudo -u builder makepkg --syncdeps --noconfirm
+          namcap PKGBUILD ./*.pkg.tar.zst || true # advisory: findings are printed, not fatal
+          pacman -U --noconfirm ./*.pkg.tar.zst
+          want=$(sed -n 's/^pkgver=//p' PKGBUILD)
+          ferris-idea --version | tee version.txt
+          grep -q "^ferris-idea $want" version.txt
+          pacman -R --noconfirm ferris-idea-bin
+
+  flatpak:
+    name: Flatpak (x86_64)
+    needs: manifests
+    if: needs.manifests.outputs.flatpak == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Tools and runtime
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q flatpak flatpak-builder appstream desktop-file-utils
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+      - name: Desktop entry and metainfo
+        run: |
+          desktop-file-validate packaging/flatpak/io.github.DamienDrash.FerrisIDEA.desktop
+          appstreamcli validate --no-net packaging/flatpak/io.github.DamienDrash.FerrisIDEA.metainfo.xml
+      - name: Build, install, run
+        run: |
+          flatpak-builder --user --install-deps-from=flathub --install --force-clean \
+            "$RUNNER_TEMP/flatpak-build" packaging/flatpak/io.github.DamienDrash.FerrisIDEA.json
+          want=$(python3 -I -c 'import re,sys; print(re.search(r"<release version=\"([^\"]+)\"", open(sys.argv[1]).read()).group(1))' \
+            packaging/flatpak/io.github.DamienDrash.FerrisIDEA.metainfo.xml)
+          flatpak run io.github.DamienDrash.FerrisIDEA --version | tee version.txt
+          grep -q "^ferris-idea $want" version.txt
+      - name: Flathub linter (advisory)
+        continue-on-error: true
+        run: |
+          flatpak install --user -y --noninteractive flathub org.flatpak.Builder
+          flatpak run --command=flatpak-builder-lint org.flatpak.Builder manifest packaging/flatpak/io.github.DamienDrash.FerrisIDEA.json
+
+  scoop:
+    name: Scoop
+    needs: manifests
+    if: needs.manifests.outputs.scoop == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Scoop and the manifest, run
+        shell: pwsh
+        run: |
+          Invoke-RestMethod -Uri https://get.scoop.sh -OutFile install-scoop.ps1
+          .\install-scoop.ps1 -RunAsAdmin
+          $env:PATH = "$env:USERPROFILE\scoop\shims;$env:PATH"
+          scoop install .\packaging\scoop\ferris-idea.json
+          if ($LASTEXITCODE) { exit 1 }
+          $v = (Get-Content packaging\scoop\ferris-idea.json | ConvertFrom-Json).version
+          $out = ferris-idea --version
+          if ($out -notmatch "^ferris-idea $([regex]::Escape($v))") { throw "unexpected version: $out" }
+      - name: checkver finds the current release
+        shell: pwsh
+        run: |
+          $checkver = "$env:USERPROFILE\scoop\apps\scoop\current\bin\checkver.ps1"
+          & $checkver -App ferris-idea -Dir packaging\scoop
+
+  chocolatey:
+    name: Chocolatey
+    needs: manifests
+    if: needs.manifests.outputs.chocolatey == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Pack, install, run, uninstall
+        shell: pwsh
+        run: |
+          choco pack packaging\chocolatey\ferris-idea.nuspec --outputdirectory $env:RUNNER_TEMP
+          if ($LASTEXITCODE) { exit 1 }
+          choco install ferris-idea --source $env:RUNNER_TEMP -y --no-progress
+          if ($LASTEXITCODE) { exit 1 }
+          $v = ([xml](Get-Content packaging\chocolatey\ferris-idea.nuspec)).package.metadata.version
+          $out = ferris-idea --version
+          if ($out -notmatch "^ferris-idea $([regex]::Escape($v))") { throw "unexpected version: $out" }
+          choco uninstall ferris-idea -y
+          if ($LASTEXITCODE) { exit 1 }
+
+  winget:
+    name: winget
+    needs: manifests
+    if: needs.manifests.outputs.winget == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Validate the newest manifest
+        shell: pwsh
+        run: |
+          $dir = Get-ChildItem packaging\winget -Directory | Sort-Object { [version]$_.Name } | Select-Object -Last 1
+          "WINGET_DIR=$($dir.FullName)" >> $env:GITHUB_ENV
+          winget validate --manifest $dir.FullName
+          if ($LASTEXITCODE) { exit 1 }
+      - name: Installer downloads with the stated hash
+        shell: pwsh
+        run: |
+          $y = Get-Content "$env:WINGET_DIR\DamienDrash.FerrisIDEA.installer.yaml" -Raw
+          foreach ($m in [regex]::Matches($y, 'InstallerUrl: (\S+)\s+InstallerSha256: (\S+)')) {
+            $url = $m.Groups[1].Value; $hash = $m.Groups[2].Value
+            Invoke-WebRequest $url -OutFile installer.bin
+            if ((Get-FileHash installer.bin -Algorithm SHA256).Hash -ne $hash) { throw "hash mismatch: $url" }
+            "ok $url"
+          }
+      # `winget install --manifest` is not run: it can stall on hosted runners after the download.
+      # Microsoft's pipeline installs every submission to winget-pkgs itself.

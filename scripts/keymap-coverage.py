@@ -36,6 +36,27 @@ MAPPED = {
     "ToggleFindInSelection": ("`ToggleInSelection` (SPEC-0065)", "ToggleInSelection", []),
 }
 
+# Missing actions Ferris IDEA does not plan to carry out, with the reason: the action has no
+# sensible counterpart in Ferris IDEA (F-018, thirteenth keymap package). They stay counted as
+# missing; the reason is shown next to them.
+NOT_PLANNED = {
+    "EditorPasteFromX11": "macOS has no primary selection to paste; the middle button starts a column selection (SPEC-0130 v3)",
+    "FileChooser.GoToParent": "keys of the reference's own file dialog; Ferris IDEA shows the system's file dialog, which has its own keys",
+    "FileChooser.GoToRoot": "keys of the reference's own file dialog; Ferris IDEA shows the system's file dialog, which has its own keys",
+    "FileChooser.GotoDesktop": "keys of the reference's own file dialog; Ferris IDEA shows the system's file dialog, which has its own keys",
+    "FileChooser.GotoHome": "keys of the reference's own file dialog; Ferris IDEA shows the system's file dialog, which has its own keys",
+    "FileChooser.GotoModule": "keys of the reference's own file dialog; Ferris IDEA shows the system's file dialog, which has its own keys",
+    "FileChooser.GotoProject": "keys of the reference's own file dialog; Ferris IDEA shows the system's file dialog, which has its own keys",
+    "FileChooser.NewFolder": "keys of the reference's own file dialog; Ferris IDEA shows the system's file dialog, which has its own keys",
+    "FileChooser.TogglePathBar": "keys of the reference's own file dialog; Ferris IDEA shows the system's file dialog, which has its own keys",
+    "ActivateNuGetToolWindow": "a tool window of the .NET IDE of the reference's family; Ferris IDEA has no .NET support",
+    "ActivateUnitTestsToolWindow": "a tool window of the .NET IDE of the reference's family; Ferris IDEA's tests run in the Run tool window (SPEC-0088)",
+    "TestGestureAction": "a test of the reference's own gesture handling, with no function for a user",
+    "UiInspector": "an inspector of the reference's own toolkit components; Ferris IDEA's window is read through its accessibility tree and UI driver (SPEC-0319)",
+    "CloseGotItTooltip": "Ferris IDEA shows no Got It tooltips; its hints close with Escape themselves",
+    "Vcs.MoveChangedLinesToChangelist": "changelists hold whole files, lines of one file in different lists are out of scope (SPEC-0335)",
+}
+
 # Actions that leave a chord to another action bound to it (`yields_to` in
 # `crates/ui/src/keymap.rs`, SPEC-0071 v10 behaviour 16): on such a chord the action neither runs
 # nor shows the key, so the chord does not count as one of its shortcuts.
@@ -232,6 +253,11 @@ def build():
     def carried(action):
         return f'"{action}"' in sources
 
+    for action in NOT_PLANNED:
+        if action not in reference:
+            raise ValueError(f"{action} is not planned but the reference keymap does not bind it")
+        if carried(action):
+            raise ValueError(f"{action} is not planned but Ferris IDEA carries it out")
     rows = []
     for action in sorted(reference):
         area, owner = area_and_owner(action)
@@ -405,7 +431,8 @@ def build():
     w("")
     w("Bound in the reference's macOS keymap, no action in Ferris IDEA. The owner is the existing")
     w("specification that would take the action, assigned by the id's pattern; nothing is implied about")
-    w("whether or when it is built.")
+    w("whether or when it is built. Where an action has no sensible counterpart in Ferris IDEA, the last")
+    w(f"column says why it is not planned ({sum(1 for r in rows if r['status'] == 'action missing' and r['action'] in NOT_PLANNED)} actions, `NOT_PLANNED` in the script); they still count as missing.")
     for area in AREAS:
         part = [r for r in rows if r["area"] == area and r["status"] == "action missing"]
         w("")
@@ -414,10 +441,10 @@ def build():
         if not part:
             w("None.")
             continue
-        w("| Action | Reference shortcuts | Would be owned by |")
-        w("|---|---|---|")
+        w("| Action | Reference shortcuts | Would be owned by | Not planned because |")
+        w("|---|---|---|---|")
         for r in part:
-            w(f"| `{r['action']}` | {code(r['ref'])} | {r['owner']} |")
+            w(f"| `{r['action']}` | {code(r['ref'])} | {r['owner']} | {NOT_PLANNED.get(r['action'], '—')} |")
     w("")
     w("## Every action the reference's macOS keymap binds")
     w("")

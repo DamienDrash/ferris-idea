@@ -8,6 +8,9 @@
 //! - The outgoing calls of a method leave out `new R(…)` when `R`'s constructor is not written in
 //!   the source (a record's canonical constructor). [`creations`] lists the `new` expressions of a
 //!   method's body, so the caller can add the ones the server did not report.
+//! - They also leave out calls of a record component's implicitly declared accessor (`r.name()`,
+//!   `SPEC-0082` v9; OBS-0127). [`invocations`] lists the method invocations of a body; the caller
+//!   keeps those the server did not report and answers as a record component.
 //!
 //! Positions are 0-based lines and characters counted in Unicode scalar values, as in
 //! [`crate::insight`].
@@ -102,6 +105,37 @@ fn offset_of(text: &str, line: u64, character: u64) -> usize {
 /// Expressions inside the body of an anonymous or local class are left out: they belong to that
 /// class's members, not to this one.
 pub fn creations(text: &str, line: u64, character: u64) -> Vec<Creation> {
+    body_calls(text, line, character, |node| {
+        if node.kind() == "object_creation_expression" {
+            node.child_by_field_name("type").and_then(simple_name)
+        } else {
+            None
+        }
+    })
+}
+
+/// The method invocations (`r.name()`, `size()`) of the Java method or constructor whose name
+/// starts at (`line`, `character`) in `text`, in source order, each with the start of the invoked
+/// method's name; like [`creations`] without the bodies of anonymous and local classes. The caller
+/// asks the server about those it did not report: an implicitly declared record accessor
+/// (`SPEC-0082` v9 behaviour 19).
+pub fn invocations(text: &str, line: u64, character: u64) -> Vec<Creation> {
+    body_calls(text, line, character, |node| {
+        if node.kind() == "method_invocation" {
+            node.child_by_field_name("name")
+        } else {
+            None
+        }
+    })
+}
+
+/// The expressions of a method or constructor body for which `name_of` gives a name node.
+fn body_calls(
+    text: &str,
+    line: u64,
+    character: u64,
+    name_of: impl for<'t> Fn(tree_sitter::Node<'t>) -> Option<tree_sitter::Node<'t>>,
+) -> Vec<Creation> {
     let mut parser = tree_sitter::Parser::new();
     if parser
         .set_language(&tree_sitter_java::LANGUAGE.into())
@@ -137,10 +171,7 @@ pub fn creations(text: &str, line: u64, character: u64) -> Vec<Creation> {
         if node.kind() == "class_body" {
             continue;
         }
-        if node.kind() == "object_creation_expression"
-            && let Some(ty) = node.child_by_field_name("type")
-            && let Some(name) = simple_name(ty)
-        {
+        if let Some(name) = name_of(node) {
             let (s, e, n) = (
                 node.start_position(),
                 node.end_position(),
@@ -255,5 +286,27 @@ mod tests {
         // On a type's name or a field there is no member to look into.
         assert!(creations(text, 1, 11).is_empty());
         assert!(creations(text, 0, 6).is_empty());
+    }
+
+    #[test]
+    fn invocations_of_a_method_body() {
+        let text = "class Shop {\n    record Rec(String name) {}\n    void main(Rec r) {\n        String n = r.name();\n        size(r.name().length());\n        Runnable run = new Runnable() { public void run() { hidden(); } };\n    }\n}\n";
+        let found: Vec<(u64, u64, u64, u64)> = invocations(text, 2, 9)
+            .iter()
+            .map(|c| {
+                (
+                    c.range.start_line,
+                    c.range.start_character,
+                    c.name_line,
+                    c.name_character,
+                )
+            })
+            .collect();
+        // `r.name()`, then `size(…)`, `r.name().length()` and the inner `r.name()`, in source
+        // order of their starts; nothing from the anonymous class.
+        assert_eq!(
+            found,
+            vec![(3, 19, 3, 21), (4, 8, 4, 8), (4, 13, 4, 22), (4, 13, 4, 15),],
+        );
     }
 }

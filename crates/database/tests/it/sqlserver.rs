@@ -240,3 +240,53 @@ async fn routines_and_triggers() {
     );
     let _ = s.run_script(drop, OnError::Continue).await;
 }
+
+/// SPEC-0116 v11 AK-15 (OBS-0127 X4): a statement that changes rows runs in the session's own
+/// scope, so `SCOPE_IDENTITY()` names it in the next statement and a `#temp` table stays readable; the
+/// row counts stay exact.
+#[tokio::test]
+async fn changed_rows_stay_in_the_session_scope() {
+    let Some(s) = session(false).await else {
+        return;
+    };
+    let drop = "if object_id('ide_scope_t') is not null drop table ide_scope_t;";
+    let _ = s.run_script(drop, OnError::Continue).await;
+    let script =
+        "create table ide_scope_t (id int identity(1,1) primary key, name nvarchar(10) not null);
+insert into ide_scope_t(name) values (N'a'), (N'b'), (N'c'); -- three rows
+select scope_identity() as last_id;
+update ide_scope_t set name = N'z' where name = N'none';
+select id, name into #ide_scope_tmp from ide_scope_t where id > 1;
+select count(*) as n from #ide_scope_tmp;
+insert into ide_scope_t(name) values (null);
+";
+    let run = s.run_script(script, OnError::Continue).await;
+    let outcomes: Vec<&Outcome> = run.outcomes.iter().map(|o| &o.outcome).collect();
+    assert!(
+        matches!(outcomes[1], Outcome::UpdateCount(3)),
+        "{outcomes:?}"
+    );
+    assert_eq!(
+        rows(outcomes[2]),
+        vec![vec![Some("3".to_owned())]],
+        "{outcomes:?}"
+    );
+    assert!(
+        matches!(outcomes[3], Outcome::UpdateCount(0)),
+        "{outcomes:?}"
+    );
+    assert!(
+        matches!(outcomes[4], Outcome::UpdateCount(_)),
+        "{outcomes:?}"
+    );
+    assert_eq!(
+        rows(outcomes[5]),
+        vec![vec![Some("2".to_owned())]],
+        "{outcomes:?}"
+    );
+    assert!(
+        matches!(outcomes[6], Outcome::Error(e) if e.message.contains("NULL")),
+        "{outcomes:?}"
+    );
+    let _ = s.run_script(drop, OnError::Continue).await;
+}

@@ -25,6 +25,35 @@ pub struct RawRequest {
     /// target that was left out (behaviour 9), a setting that could not be read, a line in the
     /// headers that is not a header.
     pub notes: Vec<String>,
+    /// The response handler after the body (behaviour 13): it runs only with the approval of a
+    /// person for this project.
+    pub handler: Option<Handler>,
+}
+
+/// A response handler script of a request (`SPEC-0046` v7 behaviour 13).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Handler {
+    /// `> {% … %}`: the script between the marks.
+    Inline {
+        /// The script text.
+        script: String,
+    },
+    /// `> path`: a script file, relative to the request file.
+    File {
+        /// The path as written.
+        path: String,
+    },
+}
+
+impl Handler {
+    /// How notes and the window name it: "script" or the file's path.
+    pub fn describe(&self) -> String {
+        match self {
+            Self::Inline { .. } => "script".into(),
+            Self::File { path } => path.clone(),
+        }
+    }
 }
 
 /// Settings of one request (behaviour 10).
@@ -121,27 +150,36 @@ fn take_unsupported(body: &mut Vec<&str>) -> Option<String> {
         body.pop();
         return Some(note);
     }
+    None
+}
+
+/// Takes the response handler off the end of `body` (`SPEC-0046` v7 behaviour 13): `> {% … %}`
+/// over one or several lines, or `> path` naming a `.js` or `.mjs` file.
+fn take_handler(body: &mut Vec<&str>) -> Option<Handler> {
+    let last = body.last()?.trim();
     if last.ends_with("%}")
         && let Some(start) = body
             .iter()
             .rposition(|l| l.trim_start().starts_with("> {%"))
     {
+        let text = body[start..].join("\n");
+        let script = text
+            .trim()
+            .strip_prefix("> {%")
+            .and_then(|t| t.strip_suffix("%}"))
+            .unwrap_or_default()
+            .trim_matches(['\n', '\r'])
+            .to_owned();
         body.truncate(start);
-        return Some(
-            "The response handler script was not run: scripts in request files are not supported."
-                .to_owned(),
-        );
+        return Some(Handler::Inline { script });
     }
     if let Some(path) = last.strip_prefix("> ")
         && !path.trim().contains(char::is_whitespace)
         && (path.trim().ends_with(".js") || path.trim().ends_with(".mjs"))
     {
-        let note = format!(
-            "The response handler {} was not run: scripts are not supported.",
-            path.trim()
-        );
+        let path = path.trim().to_owned();
         body.pop();
-        return Some(note);
+        return Some(Handler::File { path });
     }
     None
 }
@@ -311,6 +349,7 @@ pub fn parse(text: &str) -> RequestFile {
         // Trailing blank and comment lines belong to the next separator; response handlers and
         // response targets after the body are never sent (behaviour 9).
         let mut left_out = Vec::new();
+        let mut handler = None;
         loop {
             while body_lines
                 .last()
@@ -318,9 +357,20 @@ pub fn parse(text: &str) -> RequestFile {
             {
                 body_lines.pop();
             }
-            match take_unsupported(&mut body_lines) {
-                Some(note) => left_out.push(note),
-                None => break,
+            if let Some(note) = take_unsupported(&mut body_lines) {
+                left_out.push(note);
+            } else if let Some(h) = take_handler(&mut body_lines) {
+                // One handler per request runs: the last one written (behaviour 13).
+                if handler.is_none() {
+                    handler = Some(h);
+                } else {
+                    left_out.push(format!(
+                        "The response handler {} was left out: only the last handler of a request runs.",
+                        h.describe()
+                    ));
+                }
+            } else {
+                break;
             }
         }
         notes.extend(left_out.into_iter().rev());
@@ -333,6 +383,7 @@ pub fn parse(text: &str) -> RequestFile {
             body: body_lines.join("\n"),
             settings: std::mem::take(&mut settings),
             notes: std::mem::take(&mut notes),
+            handler,
         });
     }
     RequestFile {
@@ -928,23 +979,44 @@ http://{{host}}/health
         assert_eq!(bad.notes.len(), 3, "{:?}", bad.notes);
         assert!(bad.notes[0].contains("@timeout soon"));
 
+        // The handler is taken out of the body and kept for approval (v7 behaviour 13).
+        let inline = |script: &str| {
+            Some(Handler::Inline {
+                script: script.to_owned(),
+            })
+        };
         let handler = by("handler");
         assert_eq!(handler.body, "", "the script is never sent");
-        assert_eq!(handler.notes.len(), 1);
-        assert!(handler.notes[0].contains("not run"));
+        assert!(handler.notes.is_empty());
+        assert_eq!(
+            handler.handler,
+            inline(" client.test(\"x\", function() {}); ")
+        );
         let long = by("long handler");
         assert_eq!(long.body, "kept body");
-        assert_eq!(long.notes.len(), 2);
-        assert!(long.notes[0].contains("not run") && long.notes[1].contains("out.json"));
+        assert_eq!(long.handler, inline("  client.log(response.body);"));
+        assert_eq!(long.notes.len(), 1);
+        assert!(long.notes[0].contains("out.json"));
         let close = by("handler without blank line");
         assert_eq!(close.headers, [("Accept".into(), "*/*".into())]);
-        assert_eq!((close.body.as_str(), close.notes.len()), ("", 1));
+        assert_eq!((close.body.as_str(), close.notes.len()), ("", 0));
+        assert_eq!(close.handler, inline(" x "));
         let target = by("target and reference");
         assert_eq!(target.body, "");
         assert!(target.notes[0].contains("./saved.json"));
         assert!(target.notes[1].contains("./previous.200.json"));
         assert_eq!(by("handler file").body, "");
-        assert!(by("handler file").notes[0].contains("./check.js"));
+        assert_eq!(
+            by("handler file").handler,
+            Some(Handler::File {
+                path: "./check.js".into()
+            })
+        );
+        assert!(by("handler file").notes.is_empty());
+        assert_eq!(by("a quote stays").handler, None);
+        let two = parse("GET http://h/\n\n> {% a %}\n> {% b %}\n");
+        assert_eq!(two.requests[0].handler, inline(" b "));
+        assert!(two.requests[0].notes[0].contains("only the last handler"));
         // Text that only looks similar is a body.
         assert_eq!(
             by("a quote stays").body,

@@ -1,0 +1,394 @@
+//! The Cockpit tool window (`SPEC-0351` v2 behaviours 21 and 22): Refresh and Customize, the
+//! chosen tiles in a grid in the saved order, each a panel with its title in the muted colour,
+//! its main value, a sparkline of its weekly series in the accent colour and its hints in the
+//! warning colour (the sentence stands on the tile, so colour is never the only sign), or "Not
+//! enough data" with the reason; the selected tile's values, definition and sources as plain
+//! text. What the tiles are is [`crate::cockpit_model`]; the workbench computes them in the
+//! background (`workbench_cockpit.rs`).
+
+use ferris_idea_core::cockpit_settings::CockpitSettings;
+use ferris_idea_ui::tooltip::Control;
+use gpui::{Context, EventEmitter, FocusHandle, Window, div, prelude::*, px};
+use serde_json::Value;
+
+use crate::cockpit_model::{COMPUTING, CockpitModel, PERIODS, TILES, TileView, detail, sparkline};
+use crate::palette::{Palette, Status};
+use crate::semantics::{Annotated, AxAction, Effect, Role, Semantics};
+use crate::tips::Tipped;
+use crate::workbench_view::c;
+
+static REFRESH: Control = Control::new("cockpit-refresh", "Refresh")
+    .detail("Computes the cockpit again; fetches connected pull requests");
+static CUSTOMIZE: Control =
+    Control::new("cockpit-customize", "Customize").detail("Chooses the tiles and the period");
+
+/// What the window asks the workbench to do.
+#[derive(Debug, Clone, PartialEq)]
+pub enum CockpitEvent {
+    /// Compute again; `true` when the person pressed Refresh.
+    Refresh(bool),
+    /// Save the choice of Customize, then compute again.
+    Save(CockpitSettings),
+}
+
+/// The Cockpit tool window.
+pub struct CockpitToolView {
+    model: CockpitModel,
+    focus: FocusHandle,
+}
+
+impl EventEmitter<CockpitEvent> for CockpitToolView {}
+
+impl CockpitToolView {
+    /// The window before its first computation, with the saved choice.
+    pub fn new(settings: CockpitSettings, cx: &mut Context<Self>) -> Self {
+        let mut model = CockpitModel::default();
+        model.set_settings(settings);
+        Self {
+            model,
+            focus: cx.focus_handle(),
+        }
+    }
+
+    /// Focus handle of the window.
+    pub fn focus(&self) -> FocusHandle {
+        self.focus.clone()
+    }
+
+    /// What the window shows.
+    pub fn model(&self) -> &CockpitModel {
+        &self.model
+    }
+
+    /// Sets what a computation answered.
+    pub fn set_answer(&mut self, answer: &Value, cx: &mut Context<Self>) {
+        self.model.set_answer(answer);
+        cx.notify();
+    }
+
+    /// Selects the tile at `index`.
+    pub fn select(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.model.select(index);
+        cx.notify();
+    }
+
+    /// Opens or closes Customize.
+    pub fn set_customizing(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.model.set_customizing(on);
+        cx.notify();
+    }
+
+    /// Shows or hides a tile in Customize and saves the choice.
+    pub fn toggle_tile(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.model.toggle_tile(id);
+        cx.emit(CockpitEvent::Save(self.model.settings().clone()));
+        cx.notify();
+    }
+
+    /// Sets the period in Customize and saves the choice.
+    pub fn set_period(&mut self, days: u32, cx: &mut Context<Self>) {
+        self.model.set_period(days);
+        cx.emit(CockpitEvent::Save(self.model.settings().clone()));
+        cx.notify();
+    }
+
+    fn button(
+        &self,
+        id: String,
+        title: String,
+        on: bool,
+        cx: &mut Context<Self>,
+        click: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+    ) -> gpui::Stateful<gpui::Div> {
+        let p = Palette::current();
+        div()
+            .id(gpui::SharedString::from(id.clone()))
+            .h(px(22.))
+            .px(px(6.))
+            .flex()
+            .flex_none()
+            .items_center()
+            .rounded(px(4.))
+            .text_color(c(p.ui_muted))
+            .when(on, |d| d.bg(c(p.tree_selection)))
+            .hover(|s| s.bg(c(p.toolbar_hover)))
+            .child(title.clone())
+            .semantics(
+                Semantics::new(Role::Button)
+                    .name(title)
+                    .test_id(id)
+                    .selected(on)
+                    .action(AxAction::Click)
+                    .effects(&[Effect::None]),
+            )
+            .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
+                window.focus(&this.focus);
+                click(this, cx);
+            }))
+    }
+
+    fn tile(&self, i: usize, t: &TileView, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let p = Palette::current();
+        let on = self.model.selected_index() == Some(i);
+        let warn = c(p.status_text(Status::Warning));
+        let bars = sparkline(&t.series);
+        div()
+            .id(("cockpit-tile", i))
+            .w(px(210.))
+            .h(px(118.))
+            .p_2()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .overflow_hidden()
+            .rounded(px(6.))
+            .border_1()
+            .border_color(c(if on { p.focus } else { p.separator }))
+            .bg(c(p.popup))
+            .child(div().text_color(c(p.ui_muted)).child(t.title.clone()))
+            .child(match &t.main {
+                Some(v) => div()
+                    .text_color(c(p.ui_text))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .child(v.clone()),
+                None => div()
+                    .text_color(c(p.ui_dim))
+                    .whitespace_normal()
+                    .child(format!(
+                        "Not enough data: {}",
+                        t.reason.clone().unwrap_or_default()
+                    )),
+            })
+            .when(!bars.is_empty(), |d| {
+                d.child(
+                    div()
+                        .id(("cockpit-sparkline", i))
+                        .h(px(22.))
+                        .flex()
+                        .items_end()
+                        .gap(px(2.))
+                        .children(bars.into_iter().map(move |b| {
+                            let h = b.map_or(2.0, |v| 3.0 + v * 19.0);
+                            div().w(px(6.)).h(px(h)).bg(c(if b.is_some() {
+                                p.accent
+                            } else {
+                                p.separator
+                            }))
+                        })),
+                )
+            })
+            .children(
+                t.hints
+                    .iter()
+                    .map(move |h| div().text_color(warn).whitespace_normal().child(h.clone())),
+            )
+            .semantics(
+                Semantics::new(Role::ListItem)
+                    .name(t.label())
+                    .test_id(format!("cockpit-tile-{}", t.id))
+                    .selected(on)
+                    .action(AxAction::Click)
+                    .effects(&[Effect::None]),
+            )
+            .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
+                window.focus(&this.focus);
+                this.select(i, cx);
+            }))
+    }
+
+    /// The selected tile's values, definition and sources as plain text (behaviour 21).
+    fn detail(&self) -> impl IntoElement + use<> {
+        let p = Palette::current();
+        let Some(t) = self.model.selected_tile() else {
+            return div().id("cockpit-detail");
+        };
+        div()
+            .id("cockpit-detail")
+            .w(px(320.))
+            .flex_none()
+            .h_full()
+            .px_3()
+            .py_2()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .overflow_y_scroll()
+            .border_l_1()
+            .border_color(c(p.separator))
+            .child(
+                div()
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .child(t.title.clone()),
+            )
+            .children(detail(t).into_iter().map(move |(head, lines)| {
+                div()
+                    .flex()
+                    .flex_col()
+                    .child(div().pt_1().text_color(c(p.ui_dim)).child(head))
+                    .children(
+                        lines
+                            .into_iter()
+                            .map(|l| div().whitespace_normal().child(l)),
+                    )
+            }))
+            .semantics(
+                Semantics::new(Role::Group)
+                    .name(t.title.clone())
+                    .test_id("cockpit-detail"),
+            )
+    }
+
+    /// Customize: the tiles to show and the period (behaviour 21); thresholds over MCP.
+    fn customize(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let p = Palette::current();
+        let chosen = self.model.chosen();
+        let period = self.model.period_days();
+        let tiles: Vec<_> = TILES
+            .iter()
+            .map(|(id, title)| {
+                let on = chosen.iter().any(|t| t == id);
+                let id = *id;
+                self.button(
+                    format!("cockpit-choose-{id}"),
+                    format!("{} {title}", if on { "☑" } else { "☐" }),
+                    on,
+                    cx,
+                    move |this, cx| this.toggle_tile(id, cx),
+                )
+            })
+            .collect();
+        let periods: Vec<_> = PERIODS
+            .iter()
+            .map(|&d| {
+                self.button(
+                    format!("cockpit-period-{d}"),
+                    format!("{d} days"),
+                    d == period,
+                    cx,
+                    move |this, cx| this.set_period(d, cx),
+                )
+            })
+            .collect();
+        div()
+            .id("cockpit-customize-panel")
+            .flex_none()
+            .px_2()
+            .py_1()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .border_b_1()
+            .border_color(c(p.separator))
+            .child(div().flex().flex_wrap().gap_1().children(tiles))
+            .child(
+                div()
+                    .flex()
+                    .gap_1()
+                    .items_center()
+                    .child(div().text_color(c(p.ui_dim)).child("Period"))
+                    .children(periods),
+            )
+            .child(
+                div()
+                    .text_color(c(p.ui_dim))
+                    .child("Thresholds are set with the MCP tool cockpit_settings"),
+            )
+            .semantics(
+                Semantics::new(Role::Group)
+                    .name("Customize")
+                    .test_id("cockpit-customize-panel"),
+            )
+    }
+}
+
+impl Render for CockpitToolView {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = Palette::current();
+        let tiles: Vec<TileView> = self.model.tiles().to_vec();
+        let customizing = self.model.customizing();
+        let refresh = self
+            .button(
+                REFRESH.name.into(),
+                REFRESH.title.into(),
+                false,
+                cx,
+                |_, cx| cx.emit(CockpitEvent::Refresh(true)),
+            )
+            .tip(&REFRESH);
+        let customize = self
+            .button(
+                CUSTOMIZE.name.into(),
+                CUSTOMIZE.title.into(),
+                customizing,
+                cx,
+                move |this, cx| this.set_customizing(!customizing, cx),
+            )
+            .tip(&CUSTOMIZE);
+        let message = if !self.model.computed() {
+            Some(COMPUTING.to_owned())
+        } else {
+            self.model.error().map(str::to_owned)
+        };
+        let grid: Vec<_> = tiles
+            .iter()
+            .enumerate()
+            .map(|(i, t)| self.tile(i, t, cx))
+            .collect();
+        div()
+            .id("cockpit-tool-window")
+            .track_focus(&self.focus)
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(c(p.island))
+            .overflow_hidden()
+            .child(
+                div()
+                    .flex_none()
+                    .px_2()
+                    .py_1()
+                    .flex()
+                    .gap_1()
+                    .items_center()
+                    .child(refresh)
+                    .child(customize),
+            )
+            .when(customizing, |d| d.child(self.customize(cx)))
+            .when_some(message, |d, text| {
+                d.child(
+                    div()
+                        .id("cockpit-message")
+                        .flex_none()
+                        .px_3()
+                        .py_1()
+                        .text_color(c(p.ui_dim))
+                        .child(text),
+                )
+            })
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .child(
+                        div()
+                            .id("cockpit-grid")
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .p_2()
+                            .flex()
+                            .flex_wrap()
+                            .gap_2()
+                            .overflow_y_scroll()
+                            .children(grid)
+                            .semantics(
+                                Semantics::new(Role::List)
+                                    .name("Cockpit tiles")
+                                    .test_id("cockpit-grid"),
+                            ),
+                    )
+                    .child(self.detail()),
+            )
+    }
+}

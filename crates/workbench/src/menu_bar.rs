@@ -554,6 +554,7 @@ mod tests {
             include_str!("workbench_keymap_ninth.rs"),
             include_str!("workbench_keymap_tenth.rs"),
             include_str!("workbench_keymap_eleventh.rs"),
+            include_str!("workbench_keymap_thirteenth.rs"),
             include_str!("workbench_tabs.rs"),
             include_str!("tabs.rs"),
             include_str!("editor_view.rs"),

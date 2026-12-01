@@ -1,8 +1,9 @@
 # SPEC-0313: Terminal, run output and problems in the AI chat, with consent
 
-- **Version:** 2 · **Date:** 2026-11-15 (v1 2026-11-05; v2: a long chip wraps and keeps its ×;
-  assignments inside a quoted word are masked — found by the re-check of hand tests 213 and 214
-  without a screen)
+- **Version:** 3 · **Date:** 2026-11-26 (v1 2026-11-05; v2 2026-11-15: a long chip wraps and keeps
+  its ×; assignments inside a quoted word are masked — found by the re-check of hand tests 213 and
+  214 without a screen; v3: "+" attaches files chosen by name, a symbol's declaration, a commit and
+  the project's structure, `@` in the question field chooses a file — OBS-0130 A23)
 - **Sources:** ADR-0023 rule 15 (the assistant sees what the person sees, with consent; the
   read-only part and "Explain with AI" belong to F-082 and may be built before QG-1, the project owner's
   approval of 2026-11-05) and rule 7 (untrusted content, no secrets, read-only first, local audit),
@@ -129,6 +130,37 @@ without secrets leaving the machine. The assistant can suggest a command, which 
     SPEC-0138, SPEC-0143 and SPEC-0160 alike. While the assistant is off, the attach, explain and
     share entries are shown disabled and nothing is read; nothing is sent. No telemetry
     (ADR-0007). [ADR-0007]
+11. **(v3) More to attach** (OBS-0130 A23). "+" (SPEC-0138 v4 behaviour 9) also lists
+    **Files…**, **Symbol…**, **Commit…** and **Project Structure**, and `@` typed at the start
+    of the question field or after a space chooses a file. Nothing is read before the choice;
+    each choice becomes a chip like every attachment — masked (behaviour 6), within the budget
+    (behaviour 7), visible and removable before anything goes. [GEN, OBS-0130]
+    - **Files…** and `@` open Search Everywhere (SPEC-0067) on its Files tab with "Attach to
+      Chat" in its footer; the chosen file is attached whole as `path:1-n`, the path relative to
+      the project (IMP-0586), ↩ and ⇧↩ alike. Its other tabs work too: a symbol or class chosen
+      there is attached as with Symbol…. Escape attaches nothing. After a choice from `@` the `@`
+      typed is taken out of the field; after Escape it stays as typed. A file that is no UTF-8
+      text is not attached and the chat says so. Opening Search Everywhere afterwards for itself
+      opens files again (the attach mode ends with each choice or Escape).
+    - **Symbol…** opens it on the Symbols tab; the chosen symbol's **declaration** is attached:
+      from its line to the end of its block — the brace that closes the first one opened on or
+      after that line (braces inside string literals not counted), or, for code without braces,
+      the lines below indented deeper (blank lines inside kept) — at most 400 lines, as
+      `path:a-b`.
+    - **Commit…** lists the 20 newest commits of `HEAD` in the "+" list (short hash, subject, a
+      line each); one click attaches `git show --stat --patch --no-color` of it as a chip
+      "Commit 1a2b3c4 · subject" in the `diff` language. Without a repository or a commit the chat
+      says so.
+    - **Project Structure** attaches the project's file names as an indented tree, one chip
+      "Project structure · N files": the files Git tracks or would add (`git ls-files --cached
+      --others --exclude-standard`), outside a repository the files of the folder without hidden
+      folders, `target`, `node_modules` and build output; cut to the budget. It goes only on this
+      click: the project tree never goes along by itself (IMP-0580).
+    - **Images** are not attached (a deliberate deviation): a picture of the screen can show a
+      secret that the masking of behaviour 6 cannot find, and the chat's request is text so that
+      it works with every endpoint and subscription program (behaviour 10).
+    - `ai_assistant` names the new chips' sources (`code` for files and symbols, `commit`,
+      `structure`) with label and size, never their text (behaviour 9).
 
 ## Acceptance criteria
 - **AK-1** Masking: every pattern of behaviour 6 masked with what it keeps; ordinary text, hashes,
@@ -163,10 +195,25 @@ without secrets leaving the machine. The assistant can suggest a command, which 
   (`crates/workbench/tests/it/ai_assistant_handtests.rs`:
   `hand_tests_213_and_214_terminal_run_problems_and_diff_in_the_chat`); masking inside quoted words
   (`context::tests::secret_named_assignments_keep_the_name`).
+- **AK-9** (v3) The declaration of a symbol in Rust, Java and Python, braces inside string
+  literals not counted, and the 400-line cap; the structure as an
+  indented tree without hidden folders and build output; the commit list parsed from `git log`
+  (`crates/workbench/src/ai_context_model.rs` unit tests `declaration_lines_end_with_the_block`,
+  `the_structure_is_an_indented_tree`, `commits_are_read_from_git_log`).
+- **AK-10** (v3) Window test without a screen against a fake endpoint
+  (`crates/workbench/tests/it/chat_attachments_obs0130.rs`:
+  `plus_and_at_attach_files_symbols_commits_and_the_structure`): "+" › Files… opens Search
+  Everywhere on Files with "Attach to Chat", typing a name and ↩ attaches the file, Search
+  Everywhere opened again for itself opens a file; `@` in the field opens it, the chosen file is
+  attached and the `@` taken out, Escape keeps the `@`; Symbol… attaches a function's declaration;
+  Commit… lists two commits of a test repository and one click attaches it; Project Structure
+  attaches the tree without `target`; nothing is sent before Enter, and the question carries the
+  chips with a secret of a chosen `.env` masked; `ai_assistant`'s state names the sources.
 
 ## Out of scope
 Running commands for the person and approvals for it (ADR-0023 rule 15, M11); hosted agents and
-their terminals (ACP, M11); debugger state as an attachment; a live stream of a tab into the chat;
+their terminals (ACP, M11); debugger state as an attachment; images (behaviour 11); rules,
+instructions and UI context as attachments; a live stream of a tab into the chat;
 selecting lines in the Run console; secret detection by entropy alone; masking the editor's own
 display.
 
@@ -174,3 +221,6 @@ display.
 The reference's AI features are not examined (RESEARCH_BOUNDARIES). Secrets are masked before any
 attachment leaves the IDE, and a terminal is only read by the person's action, per attachment or
 while shared with a visible marker (IMP-0299). Suggested commands are typed, never run.
+Compared side by side in OBS-0130 (R9): files, symbols, commits and the project structure are
+attached as visible chips on the person's choice, and the project tree goes only then (IMP-0580);
+images are left out on purpose (behaviour 11).

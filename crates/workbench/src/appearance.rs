@@ -157,6 +157,7 @@ pub fn apply_saved_settings(cx: &mut App) {
     ferris_idea_languages::grazie::set_grammar_settings(&settings.editor.grammar);
     prepare_spelling();
     crate::palette::set_compact_mode(settings.appearance.compact_mode);
+    crate::palette::set_ide_zoom(settings.appearance.ide_zoom);
     // The editor colour scheme apart from the theme (SPEC-0337 behaviour 4).
     crate::palette::set_editor_scheme(&settings.appearance.editor_scheme);
     // Git over SSH to Azure DevOps and own ProxyCommands (ADR-0025 section 1a).
@@ -229,6 +230,7 @@ pub fn set_ide_settings(
     ferris_idea_languages::grazie::set_grammar_settings(&settings.editor.grammar);
     prepare_spelling();
     crate::palette::set_compact_mode(settings.appearance.compact_mode);
+    crate::palette::set_ide_zoom(settings.appearance.ide_zoom);
     crate::palette::set_editor_scheme(&settings.appearance.editor_scheme);
     ferris_idea_remote::set_azure_classic_kex(settings.git.ssh.allow_classic_kex_for_azure_devops);
     ferris_idea_remote::set_own_proxy_command(settings.ssh.allow_own_proxy_command);

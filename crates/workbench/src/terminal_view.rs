@@ -103,6 +103,9 @@ pub struct TerminalView {
     /// command Ferris IDEA types into a new tab, such as a sign-in (`SPEC-0160` behaviour 1) or
     /// Insert into Terminal (`SPEC-0313` behaviour 8), goes to the program once it runs.
     pending: Vec<u8>,
+    /// Kept as long as the terminal lives: the guard of a Claude Code session ends that session
+    /// when the terminal goes (`SPEC-0357` v2 behaviour 16).
+    held: Vec<Box<dyn std::any::Any>>,
 }
 
 /// Input kept for a program that has not started yet, at most.
@@ -234,6 +237,7 @@ impl TerminalView {
             link_note: None,
             close_on_exit: false,
             pending: Vec::new(),
+            held: Vec::new(),
         }
     }
 
@@ -945,6 +949,11 @@ impl TerminalView {
     /// Visible text, for tests.
     pub fn text(&self) -> String {
         self.session.as_ref().map(Session::text).unwrap_or_default()
+    }
+
+    /// Keeps `value` as long as the terminal lives (`SPEC-0357` v2 behaviour 16).
+    pub fn hold(&mut self, value: Box<dyn std::any::Any>) {
+        self.held.push(value);
     }
 
     /// Sends `text` to the program as if typed (for tests).

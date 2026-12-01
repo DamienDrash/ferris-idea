@@ -1892,6 +1892,8 @@ impl WorkbenchView {
                 // A change of the room: an open Room History loads again (`SPEC-0323` v9
                 // behaviour 62).
                 "room.changed" => self.room_history_changed(),
+                // Another member's run started or ended (`SPEC-0323` v13 behaviour 75).
+                "room.run" => self.room_run_event(&p, cx),
                 _ => {}
             }
         }

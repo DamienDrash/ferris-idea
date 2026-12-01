@@ -1,6 +1,6 @@
 # SPEC-0116: More dialects — MariaDB and SQL Server
 
-- **Version:** 10 · **Date:** 2026-11-23 (v10: SQL Server decimals keep their scale, scale 0 without a
+- **Version:** 11 · **Date:** 2026-11-24 (v11: a statement that changes rows runs as a plain batch of the session, so `SCOPE_IDENTITY()` in a later batch sees it, behaviour 3, AK-15 — OBS-0127 X4); 2026-11-23 (v10: SQL Server decimals keep their scale, scale 0 without a
   point, behaviour 16, AK-14 — OBS-0120 X3); 2026-11-19 (v9: the SSL modes of SQL Server are checked against a TDS 7 handshake
   stood up in the test process, so `require`, `verify-ca` and `verify-full` are shown to work on macOS
   and Linux without the SQL Server VM; no change of behaviour, AK-13 — F-060); 2026-11-17 (v8: SQL Server's procedures, functions and triggers in the catalog with
@@ -58,6 +58,11 @@ SQLite: connect, run scripts, browse, complete, edit results, compare schemas, e
    fails, the result sets before it are kept and the error follows them; the server sends the
    columns of a query that fails while it runs, so that query is an empty result before the
    error. [STD]
+   **v11:** a statement that changes rows runs as a plain batch of the session like every other
+   one, never wrapped in a call of its own (`sp_executesql` opens a scope of its own, and a later
+   `SCOPE_IDENTITY()` was empty); its row count comes from `@@ROWCOUNT` read at the end of the same batch, which is not
+   an outcome of its own. As in `sqlcmd` and in the reference, `SCOPE_IDENTITY()` in a later batch
+   of the same session names the identity value of that statement. [STD; OBS-0127]
 4. **Read-only SQL Server profiles:** SQL Server has no read-only session, so a read-only profile
    refuses every statement that is not known to only read (SPEC-0012 classes), except `SET`
    options. [DOC]
@@ -238,6 +243,11 @@ SQLite: connect, run scripts, browse, complete, edit results, compare schemas, e
 - **AK-14 (v10, behaviour 16)** Unit `sqlserver::tests::decimals_keep_their_scale`; live
   (`tests/it/dialect_numbers_live.rs` `numbers_in_edited_cells_and_their_scale`): `DECIMAL(38,0)` 4 is
   `4`, `DECIMAL(8,2)` reads `0.05`, `-0.50`, `4.00` on SQL Server, PostgreSQL, MySQL and MariaDB.
+- **AK-15 (v11, behaviour 3)** Live against SQL Server 2022 (`tests/it/sqlserver.rs`
+  `changed_rows_stay_in_the_session_scope`): an `INSERT` of three rows reports 3, an `UPDATE` of none
+  0; `SELECT SCOPE_IDENTITY()` in the next statement names the last identity value; a `#t` made by
+  `SELECT … INTO` is readable in the next statement; an `INSERT` that fails reports its error and no
+  row count.
 
 ## Out of scope
 Oracle (no pure-Rust driver without the proprietary client libraries), Windows and Azure AD

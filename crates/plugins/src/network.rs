@@ -3,7 +3,9 @@
 //! picked, and nowhere else, after a grant per plugin and host. Every connection is written to a
 //! local audit log that never leaves the machine. v2: the connection's SSL mode decides whether a
 //! connection without TLS is allowed; elsewhere the host makes the TLS itself (`SPEC-0314` v2
-//! behaviour 10, `SPEC-0016` v4 behaviour 14).
+//! behaviour 10, `SPEC-0016` v4 behaviour 14). v3: `net_connect_starttls` switches a new
+//! connection to TLS inside PostgreSQL, MySQL or TDS, with every byte before the TLS sent by the
+//! host (`SPEC-0314` v3 behaviour 11, [`crate::starttls`]).
 
 use std::io::{Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs};
@@ -12,6 +14,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
+use crate::starttls::{self, TlsUpgrade, Wire};
 use crate::{Manifest, Permission, Plugin, PluginError};
 
 /// File in the plugins folder with the network grants.
@@ -42,6 +45,9 @@ pub const NET_BAD: i32 = -5;
 pub const NET_NEEDS_TLS: i32 = -6;
 /// `net_connect_tls` answer: the TLS handshake failed, or the CA file could not be read.
 pub const NET_TLS_FAILED: i32 = -7;
+/// `net_connect_starttls` answer: the server refused TLS, or its answer to the protocol's request
+/// was not the protocol's; the connection is closed (`SPEC-0314` v3 behaviour 11).
+pub const NET_TLS_REFUSED: i32 = -8;
 
 /// The SSL mode of the connection a plugin call serves, as profiles write it (`SPEC-0016`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -302,6 +308,9 @@ pub struct NetAccess {
     pub audit: Option<PathBuf>,
     /// What the connection's SSL mode allows (`SPEC-0314` v2 behaviour 10).
     pub tls: NetTls,
+    /// The protocols whose TLS request the host may make; the host takes them from the plugin's
+    /// manifest when the call starts (`SPEC-0314` v3 behaviour 11).
+    pub upgrades: Vec<TlsUpgrade>,
 }
 
 /// One line of the audit log (`SPEC-0314` behaviour 9).
@@ -332,6 +341,9 @@ pub struct AuditRecord {
     /// Why a connection was refused for want of TLS or its TLS failed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// The protocol whose TLS request the host made (`net_connect_starttls`, `SPEC-0314` v3).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upgrade: Option<TlsUpgrade>,
 }
 
 /// The last `limit` audit records of `dir`, oldest first; only plugin `plugin`'s when given.
@@ -365,7 +377,7 @@ fn append(file: &Path, record: &AuditRecord) {
 /// A plugin's socket: plain, or inside TLS the host made.
 enum Stream {
     Plain(TcpStream),
-    Tls(Box<native_tls::TlsStream<TcpStream>>),
+    Tls(Box<native_tls::TlsStream<Wire>>),
 }
 
 impl Stream {
@@ -390,7 +402,7 @@ impl Stream {
             }
             Stream::Tls(s) => {
                 let _ = s.shutdown();
-                let _ = s.get_ref().shutdown(std::net::Shutdown::Both);
+                let _ = s.get_ref().tcp().shutdown(std::net::Shutdown::Both);
             }
         }
     }
@@ -406,15 +418,27 @@ struct Connection {
     target: String,
     sent: u64,
     received: u64,
+    /// What the server said before the TLS, which `net_recv` returns first.
+    preamble: Vec<u8>,
+    upgrade: Option<TlsUpgrade>,
+}
+
+/// How `net_connect*` opens a connection.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum How {
+    Plain,
+    Tls,
+    Upgrade(TlsUpgrade),
 }
 
 /// What one audit line says besides plugin, holder and time.
-#[derive(Default)]
+#[derive(Default, Clone, Copy)]
 struct Entry<'a> {
     address: Option<SocketAddr>,
     bytes: Option<(u64, u64)>,
     tls: Option<bool>,
     error: Option<&'a str>,
+    upgrade: Option<TlsUpgrade>,
 }
 
 /// The sockets of one call; whatever is still open closes (and is logged) when the call ends.
@@ -452,32 +476,63 @@ impl Sockets {
                 received: entry.bytes.map(|b| b.1),
                 tls: entry.tls,
                 error: entry.error.map(str::to_owned),
+                upgrade: entry.upgrade,
             },
         );
     }
 
     /// `net_connect` (`SPEC-0314` behaviour 3): no TLS, where the connection's SSL mode allows it.
     pub(crate) fn connect(&mut self, text: &str) -> i32 {
-        self.open_to(text, false)
+        self.open_to(text, How::Plain)
     }
 
     /// `net_connect_tls` (`SPEC-0314` v2 behaviours 3 and 10): TLS the host makes.
     pub(crate) fn connect_tls(&mut self, text: &str) -> i32 {
-        self.open_to(text, true)
+        self.open_to(text, How::Tls)
     }
 
-    fn open_to(&mut self, text: &str, tls: bool) -> i32 {
+    /// `net_connect_starttls` (`SPEC-0314` v3 behaviour 11): the protocol's request for TLS sent
+    /// by the host, then TLS the host makes; only for a protocol the manifest declares.
+    pub(crate) fn connect_starttls(&mut self, text: &str, protocol: i32) -> i32 {
+        let Some(access) = &self.access else {
+            return NET_NO_ACCESS;
+        };
+        match TlsUpgrade::from_code(protocol) {
+            Some(p) if access.upgrades.contains(&p) => self.open_to(text, How::Upgrade(p)),
+            _ => {
+                let shown: String = text.chars().take(300).collect();
+                let error = format!("protocol {protocol} is not declared in `tls_upgrade`");
+                let entry = Entry {
+                    error: Some(&error),
+                    ..Entry::default()
+                };
+                self.log(&shown, "refused", entry);
+                NET_BAD
+            }
+        }
+    }
+
+    fn open_to(&mut self, text: &str, how: How) -> i32 {
         let Some(access) = self.access.clone() else {
             return NET_NO_ACCESS;
         };
+        let upgrade = match how {
+            How::Upgrade(p) => Some(p),
+            How::Plain | How::Tls => None,
+        };
+        let tls = how != How::Plain;
+        let refused = Entry {
+            upgrade,
+            ..Entry::default()
+        };
         let shown: String = text.chars().take(300).collect();
         let Some(asked) = Target::parse(text) else {
-            self.log(&shown, "refused", Entry::default());
+            self.log(&shown, "refused", refused);
             return NET_BAD;
         };
         if asked != access.target {
             // Nothing is resolved for a target that is not the profile's.
-            self.log(&asked.label(), "refused", Entry::default());
+            self.log(&asked.label(), "refused", refused);
             return NET_REFUSED;
         }
         if !tls && !access.tls.allows_plain(&access.target) {
@@ -494,7 +549,7 @@ impl Sockets {
             return NET_NEEDS_TLS;
         }
         if self.open.iter().flatten().count() >= MAX_CONNECTIONS {
-            self.log(&asked.label(), "refused", Entry::default());
+            self.log(&asked.label(), "refused", refused);
             return NET_TOO_MANY;
         }
         let connector = if tls {
@@ -507,6 +562,7 @@ impl Sockets {
                         "failed",
                         Entry {
                             error,
+                            upgrade,
                             ..Entry::default()
                         },
                     );
@@ -521,35 +577,69 @@ impl Sockets {
             .map(Iterator::collect)
             .unwrap_or_default();
         for address in addresses {
-            if let Ok(stream) = TcpStream::connect_timeout(&address, CONNECT_TIMEOUT) {
+            if let Ok(mut stream) = TcpStream::connect_timeout(&address, CONNECT_TIMEOUT) {
                 let _ = stream.set_read_timeout(Some(IO_TIMEOUT));
                 let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
                 let _ = stream.set_nodelay(true);
+                let failed = |sockets: &Self, error: &str, code: i32| {
+                    let entry = Entry {
+                        address: Some(address),
+                        tls: Some(true),
+                        error: Some(error),
+                        upgrade,
+                        ..Entry::default()
+                    };
+                    sockets.log(&asked.label(), "failed", entry);
+                    code
+                };
+                // Before the TLS only the host's own request travels (behaviour 11).
+                let mut preamble = Vec::new();
+                if let Some(protocol) = upgrade {
+                    let said = starttls::negotiate(protocol, &mut stream);
+                    if !matches!(said, Ok(Ok(_))) {
+                        let _ = stream.shutdown(std::net::Shutdown::Both);
+                    }
+                    match said {
+                        Ok(Ok(said)) => preamble = said,
+                        Ok(Err(refusal)) => return failed(self, &refusal, NET_TLS_REFUSED),
+                        Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => {
+                            let error = format!("{}: it closed the connection", starttls::REFUSED);
+                            return failed(self, &error, NET_TLS_REFUSED);
+                        }
+                        Err(e) => return failed(self, &e.to_string(), NET_FAILED),
+                    }
+                }
                 let stream = match &connector {
                     None => Stream::Plain(stream),
-                    Some(c) => match c.connect(&access.target.host, stream) {
-                        Ok(s) => Stream::Tls(Box::new(s)),
-                        Err(e) => {
-                            let error = match e {
+                    Some(c) => {
+                        let wire = match upgrade {
+                            Some(p) => Wire::for_upgrade(stream, p),
+                            None => Wire::plain(stream),
+                        };
+                        let made = c
+                            .connect(&access.target.host, wire)
+                            .map_err(|e| match e {
                                 native_tls::HandshakeError::Failure(e) => e.to_string(),
                                 native_tls::HandshakeError::WouldBlock(_) => {
                                     "the TLS handshake did not finish".into()
                                 }
-                            };
-                            let entry = Entry {
-                                address: Some(address),
-                                tls: Some(true),
-                                error: Some(&error),
-                                ..Entry::default()
-                            };
-                            self.log(&asked.label(), "failed", entry);
-                            return NET_TLS_FAILED;
+                            })
+                            .and_then(|mut s| {
+                                s.get_mut()
+                                    .handshake_done()
+                                    .map(|()| s)
+                                    .map_err(|e| e.to_string())
+                            });
+                        match made {
+                            Ok(s) => Stream::Tls(Box::new(s)),
+                            Err(error) => return failed(self, &error, NET_TLS_FAILED),
                         }
-                    },
+                    }
                 };
                 let entry = Entry {
                     address: Some(address),
                     tls: Some(stream.tls()),
+                    upgrade,
                     ..Entry::default()
                 };
                 self.log(&asked.label(), "opened", entry);
@@ -559,6 +649,8 @@ impl Sockets {
                     target: asked.label(),
                     sent: 0,
                     received: 0,
+                    preamble,
+                    upgrade,
                 };
                 let slot = self.open.iter().position(Option::is_none);
                 let handle = match slot {
@@ -574,7 +666,7 @@ impl Sockets {
                 return i32::try_from(handle).unwrap_or(NET_BAD);
             }
         }
-        self.log(&asked.label(), "failed", Entry::default());
+        self.log(&asked.label(), "failed", refused);
         NET_FAILED
     }
 
@@ -605,6 +697,12 @@ impl Sockets {
         let Some(c) = self.conn(handle) else {
             return Err(NET_BAD);
         };
+        if !c.preamble.is_empty() {
+            let n = max.min(MAX_RECV).min(c.preamble.len());
+            let first: Vec<u8> = c.preamble.drain(..n).collect();
+            c.received += n as u64;
+            return Ok(first);
+        }
         let mut buf = vec![0; max.min(MAX_RECV)];
         match c.stream.read(&mut buf) {
             Ok(n) => {
@@ -631,6 +729,7 @@ impl Sockets {
             bytes: Some((c.sent, c.received)),
             tls: Some(c.stream.tls()),
             error: None,
+            upgrade: c.upgrade,
         };
         self.log(&c.target, "closed", entry);
         0
@@ -677,6 +776,19 @@ pub struct NetworkWarning {
     pub lines: Vec<String>,
     /// Title and lines as one text.
     pub text: String,
+    /// The protocols whose TLS request the host makes for it (`SPEC-0314` v3 behaviour 6).
+    pub tls_upgrade: Vec<TlsUpgrade>,
+}
+
+/// The line of a manifest's `tls_upgrade` in Settings › Plugins, if it declares any
+/// (`SPEC-0314` v3 behaviour 7).
+pub fn tls_upgrade_line(manifest: &Manifest) -> Option<String> {
+    (!manifest.tls_upgrade.is_empty()).then(|| {
+        format!(
+            "TLS upgrade: {} (request sent by Ferris IDEA)",
+            starttls::upgrade_labels(&manifest.tls_upgrade)
+        )
+    })
 }
 
 /// What the status of a plugin connector means, for the warning.
@@ -720,7 +832,8 @@ pub fn network_warning(
         || "the host and port of the connection you pick".to_owned(),
         Target::label,
     );
-    let lines = vec![
+    let tls_upgrade = manifest.map(|m| m.tls_upgrade.clone()).unwrap_or_default();
+    let mut lines = vec![
         format!("{who} wants to connect to {place}."),
         format!(
             "It gets network access to {} only, and receives the connection's user name and password.",
@@ -734,6 +847,12 @@ pub fn network_warning(
         "Ferris IDEA does not review the code of plugins. Allow it only if you trust the author."
             .into(),
     ];
+    if !tls_upgrade.is_empty() {
+        lines.push(format!(
+            "It switches its connections to TLS with the {} request; Ferris IDEA sends that request and makes the TLS.",
+            starttls::upgrade_labels(&tls_upgrade)
+        ));
+    }
     let text = std::iter::once(title.clone())
         .chain(lines.iter().cloned())
         .collect::<Vec<_>>()
@@ -752,6 +871,7 @@ pub fn network_warning(
         title,
         lines,
         text,
+        tls_upgrade,
     }
 }
 
@@ -931,6 +1051,7 @@ pub fn readiness(
         audit: Some(dir.join(NETWORK_AUDIT)),
         // The strictest until `run_connector` takes the connection's mode.
         tls: NetTls::default(),
+        upgrades: Vec::new(),
     };
     Readiness::Ready(Box::new(plugin), access, warning)
 }
@@ -1132,6 +1253,7 @@ mod tests {
                     mode: NetMode::Prefer,
                     ca_file: None,
                 },
+                upgrades: Vec::new(),
             }),
             ..crate::Access::default()
         };
@@ -1250,6 +1372,7 @@ mod tests {
                 holder: Holder::User,
                 audit: Some(dir.join(NETWORK_AUDIT)),
                 tls: NetTls { mode, ca_file },
+                upgrades: Vec::new(),
             }),
             ..crate::Access::default()
         }
@@ -1503,6 +1626,7 @@ mod tests {
             holder: Holder::User,
             audit: None,
             tls: NetTls::default(),
+            upgrades: Vec::new(),
         };
         let (local, kept) = prepared(&request, access("127.0.0.1"));
         assert!(local.plain);
@@ -1516,5 +1640,552 @@ mod tests {
         assert_eq!(json["plain"], false);
         assert!(json.get("ca_file").is_none(), "{json}");
         assert_eq!(NetTls::default().mode, NetMode::VerifyFull);
+    }
+
+    // SPEC-0314 v3 behaviour 11, AK-7: TLS switched on inside the protocol.
+
+    /// What a probe sends inside the TLS: a stand-in for a password.
+    const PROBE_SECRET: &[u8] = b"ping:s3cret-pa55word";
+    const SECRET_PART: &[u8] = b"s3cret-pa55word";
+
+    /// A connector plugin declaring `declared` in `tls_upgrade` whose action calls
+    /// `net_connect_starttls` with `code` on the target of its input, sends [`PROBE_SECRET`] and
+    /// answers what came back, or `E<n>`. With `preamble` it reads the server's first words before
+    /// it sends, and answers them too when `Some(true)`.
+    fn probe_starttls(declared: &str, code: i32, preamble: Option<bool>) -> Vec<u8> {
+        let manifest = format!(
+            r#"{{"name":"Upgrade probe","version":"1.0","author":"Ferris IDEA tests","permissions":["profile-network"],"tls_upgrade":["{declared}"],"actions":[{{"id":"connect","title":"Connect","kind":"connector"}}]}}"#
+        );
+        let read = "(local.set $p (call $recv (local.get $h) (i32.const 4096)))";
+        let (first, answer) = match preamble {
+            // The two answers lie next to each other in memory: one text.
+            Some(true) => (
+                read,
+                "(i64.add (local.get $p) (i64.and (local.get $r) (i64.const 0xffffffff)))",
+            ),
+            Some(false) => (read, "(local.get $r)"),
+            None => ("", "(local.get $r)"),
+        };
+        let wat = format!(
+            r#"(module
+  (import "ferris-idea" "net_connect_starttls" (func $connect (param i32 i32 i32) (result i32)))
+  (import "ferris-idea" "net_send" (func $send (param i32 i32 i32) (result i32)))
+  (import "ferris-idea" "net_recv" (func $recv (param i32 i32) (result i64)))
+  (import "ferris-idea" "net_close" (func $close (param i32) (result i32)))
+  (memory (export "memory") 1)
+  (global $next (mut i32) (i32.const 1024))
+  (data (i32.const 0) "{data}")
+  (data (i32.const 600) "{secret}")
+  (func (export "ferris_idea_alloc") (param $n i32) (result i32)
+    (local $q i32)
+    (local.set $q (global.get $next))
+    (global.set $next (i32.add (global.get $next) (local.get $n)))
+    (local.get $q))
+  (func (export "ferris_idea_manifest") (result i64) (i64.const {len}))
+  (func (export "ferris_idea_run") (param i32 i32 i32 i32) (result i64)
+    (local $h i32) (local $r i64) (local $p i64)
+    (local.set $h (call $connect (local.get 2) (local.get 3) (i32.const {code})))
+    (if (i32.lt_s (local.get $h) (i32.const 0))
+      (then
+        (i32.store8 (i32.const 700) (i32.const 69))
+        (i32.store8 (i32.const 701) (i32.sub (i32.const 48) (local.get $h)))
+        (return (i64.or (i64.shl (i64.const 700) (i64.const 32)) (i64.const 2)))))
+    {first}
+    (drop (call $send (local.get $h) (i32.const 600) (i32.const {secret_len})))
+    (local.set $r (call $recv (local.get $h) (i32.const 64)))
+    (drop (call $close (local.get $h)))
+    {answer}))"#,
+            data = manifest.replace('"', "\\\""),
+            len = manifest.len(),
+            secret = std::str::from_utf8(PROBE_SECRET).unwrap(),
+            secret_len = PROBE_SECRET.len(),
+        );
+        wat::parse_str(wat).unwrap()
+    }
+
+    /// Every byte a stand-in received: before its TLS, on the wire in all, and inside the TLS.
+    #[derive(Default)]
+    struct Seen {
+        before: Vec<u8>,
+        wire: Vec<u8>,
+        plain: Vec<u8>,
+    }
+
+    /// The stand-in's socket, recording what it reads.
+    struct Tap {
+        tcp: std::net::TcpStream,
+        wire: Vec<u8>,
+    }
+
+    impl Read for Tap {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let n = self.tcp.read(buf)?;
+            self.wire.extend_from_slice(&buf[..n]);
+            Ok(n)
+        }
+    }
+
+    impl Write for Tap {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.tcp.write(buf)
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            self.tcp.flush()
+        }
+    }
+
+    impl Tap {
+        fn grab(&mut self, n: usize) -> Vec<u8> {
+            let mut buf = vec![0; n];
+            let _ = self.read_exact(&mut buf);
+            buf
+        }
+
+        /// Reads until the client closes.
+        fn drain(&mut self) {
+            let mut buf = [0; 512];
+            while matches!(self.read(&mut buf), Ok(n) if n > 0) {}
+        }
+    }
+
+    #[derive(Clone, Copy, PartialEq)]
+    enum Answer {
+        /// Agrees to TLS.
+        Tls,
+        /// Refuses TLS.
+        Refuse,
+        /// PostgreSQL only: `S`, then plain bytes before the TLS.
+        Inject,
+    }
+
+    /// A MySQL greeting (all bytes ASCII, so a probe can answer it as text), with or without
+    /// `CLIENT_SSL`.
+    fn mysql_greeting(ssl: bool) -> Vec<u8> {
+        let mut p = vec![10];
+        p.extend_from_slice(b"8.4.0-standin\0");
+        p.extend_from_slice(&[7, 0, 0, 0]);
+        p.extend_from_slice(b"abcdefgh\0");
+        p.extend_from_slice(&[0x0d, if ssl { 0x0a } else { 0x02 }]);
+        p.extend_from_slice(&[45, 2, 0, 0x08, 0x00, 21]);
+        p.extend_from_slice(&[0; 10]);
+        p.extend_from_slice(b"ijklmnopqrst\0caching_sha2_password\0");
+        let mut packet = vec![u8::try_from(p.len()).unwrap(), 0, 0, 0];
+        packet.extend_from_slice(&p);
+        packet
+    }
+
+    /// A TDS PRELOGIN answer with encryption `encryption` (all bytes ASCII).
+    fn tds_answer(encryption: u8) -> Vec<u8> {
+        let payload = [
+            0x00, 0, 11, 0, 6, 0x01, 0, 17, 0, 1, 0xff, 16, 0, 4, 0, 0, 0, encryption,
+        ];
+        let mut packet = vec![0x04, 0x01, 0, 26, 0, 0, 1, 0];
+        packet.extend_from_slice(&payload);
+        packet
+    }
+
+    /// The TLS handshake of a TDS stand-in: inside PRELOGIN packets both ways.
+    fn tds_handshake(conn: &mut rustls::ServerConnection, tap: &mut Tap) -> std::io::Result<()> {
+        let send = |conn: &mut rustls::ServerConnection, tap: &mut Tap| {
+            let mut out = Vec::new();
+            while conn.wants_write() {
+                conn.write_tls(&mut out)?;
+            }
+            let mut packet = vec![0x12, 0x01, 0, 0, 0, 0, 1, 0];
+            packet[2..4].copy_from_slice(&u16::try_from(out.len() + 8).unwrap().to_be_bytes());
+            packet.extend_from_slice(&out);
+            tap.write_all(&packet)
+        };
+        while conn.is_handshaking() {
+            if conn.wants_write() {
+                send(conn, tap)?;
+            } else {
+                let mut header = [0; 8];
+                tap.read_exact(&mut header)?;
+                assert_eq!(header[0], 0x12, "the handshake travels in PRELOGIN packets");
+                let len = usize::from(u16::from_be_bytes([header[2], header[3]]));
+                let mut payload = vec![0; len - 8];
+                tap.read_exact(&mut payload)?;
+                let mut rest = &payload[..];
+                while !rest.is_empty() {
+                    conn.read_tls(&mut rest)?;
+                    conn.process_new_packets().map_err(std::io::Error::other)?;
+                }
+            }
+        }
+        // TLS 1.2: the server's last flight is still part of the handshake.
+        if conn.wants_write() {
+            send(conn, tap)?;
+        }
+        Ok(())
+    }
+
+    /// A stand-in server for `protocol` on 127.0.0.1 with `pki`'s certificate, for one connection;
+    /// with TLS it reads [`PROBE_SECRET`] and answers `pong`.
+    fn stand_in(
+        pki: &TestPki,
+        protocol: TlsUpgrade,
+        answer: Answer,
+    ) -> (u16, std::thread::JoinHandle<Seen>) {
+        let provider = std::sync::Arc::new(rustls::crypto::ring::default_provider());
+        let key = rustls::pki_types::PrivateKeyDer::Pkcs8(pki.key.clone().into());
+        let mut config = rustls::ServerConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(pki.chain.clone(), key)
+            .unwrap();
+        config.send_tls13_tickets = 0;
+        let config = std::sync::Arc::new(config);
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let t = std::thread::spawn(move || {
+            let Ok((tcp, _)) = listener.accept() else {
+                return Seen::default();
+            };
+            let _ = tcp.set_read_timeout(Some(Duration::from_secs(20)));
+            let mut tap = Tap {
+                tcp,
+                wire: Vec::new(),
+            };
+            let refuse = answer == Answer::Refuse;
+            let before = match protocol {
+                TlsUpgrade::Postgresql => {
+                    let before = tap.grab(8);
+                    let said: &[u8] = match answer {
+                        Answer::Tls => b"S",
+                        Answer::Refuse => b"N",
+                        Answer::Inject => b"Sinjected plain text",
+                    };
+                    let _ = tap.write_all(said);
+                    before
+                }
+                TlsUpgrade::Mysql => {
+                    let _ = tap.write_all(&mysql_greeting(!refuse));
+                    if refuse { Vec::new() } else { tap.grab(36) }
+                }
+                TlsUpgrade::Tds => {
+                    let before = tap.grab(47);
+                    let _ = tap.write_all(&tds_answer(if refuse { 0x02 } else { 0x01 }));
+                    before
+                }
+            };
+            let mut seen = Seen {
+                before,
+                ..Seen::default()
+            };
+            if refuse {
+                tap.drain();
+                seen.wire = tap.wire;
+                return seen;
+            }
+            let mut conn = rustls::ServerConnection::new(config).unwrap();
+            if protocol == TlsUpgrade::Tds && tds_handshake(&mut conn, &mut tap).is_err() {
+                seen.wire = tap.wire;
+                return seen;
+            }
+            let mut tls = rustls::StreamOwned::new(conn, tap);
+            let mut plain = vec![0; PROBE_SECRET.len()];
+            if tls.read_exact(&mut plain).is_ok() {
+                seen.plain = plain;
+                let _ = tls.write_all(b"pong");
+                let _ = tls.flush();
+            }
+            let mut tap = tls.sock;
+            tap.drain();
+            seen.wire = tap.wire;
+            seen
+        });
+        (port, t)
+    }
+
+    /// What the host sends MySQL's stand-in before the TLS: the greeting's flags masked by the
+    /// host's, 16 MiB, the server's character set.
+    fn expected_mysql_request() -> Vec<u8> {
+        let mut r = vec![32, 0, 0, 1, 0x0d, 0x0a, 0x08, 0x00, 0, 0, 0, 1, 45];
+        r.extend_from_slice(&[0; 23]);
+        r
+    }
+
+    fn contains(haystack: &[u8], needle: &[u8]) -> bool {
+        haystack.windows(needle.len()).any(|w| w == needle)
+    }
+
+    /// The PKI of the upgrade tests and its CA file in `dir`.
+    fn upgrade_pki(dir: &Path) -> (TestPki, PathBuf) {
+        let pki = test_pki("Ferris IDEA upgrade test CA");
+        let ca = dir.join("ca.pem");
+        std::fs::write(&ca, &pki.ca_pem).unwrap();
+        (pki, ca)
+    }
+
+    /// Runs `plugin` against `target` under `mode` with `ca`.
+    fn run_probe(
+        plugin: &Plugin,
+        dir: &Path,
+        target: &Target,
+        mode: NetMode,
+        ca: Option<&Path>,
+    ) -> String {
+        plugin
+            .run_in(
+                "connect",
+                &target.label(),
+                crate::FUEL,
+                access_with(dir, target, mode, ca.map(Path::to_path_buf)),
+            )
+            .unwrap()
+    }
+
+    /// AK-7: each protocol's upgrade reaches `pong` inside TLS with `verify-full`; the stand-in got
+    /// only the host's request before the TLS and the secret nowhere in plain text; the server's
+    /// first words come first from `net_recv`; the audit names the upgrade.
+    #[test]
+    fn starttls_sends_only_the_hosts_request_before_the_tls() {
+        let dir = temp("starttls");
+        let (pki, ca) = upgrade_pki(&dir);
+        let greeting = String::from_utf8(mysql_greeting(true)).unwrap();
+        let cases = [
+            (
+                "postgresql",
+                1,
+                TlsUpgrade::Postgresql,
+                None,
+                starttls::PG_SSL_REQUEST.to_vec(),
+            ),
+            (
+                "mysql",
+                2,
+                TlsUpgrade::Mysql,
+                Some(greeting),
+                expected_mysql_request(),
+            ),
+            (
+                "tds",
+                3,
+                TlsUpgrade::Tds,
+                // Its answer is no text (0xff ends the options); the probe only skips it, so
+                // `pong` shows that it came first.
+                Some(String::new()),
+                starttls::tds_prelogin(),
+            ),
+        ];
+        for (name, code, protocol, first, request) in cases {
+            let preamble = first.as_ref().map(|f| !f.is_empty());
+            let first = first.unwrap_or_default();
+            let plugin = Plugin::from_bytes(
+                &dir.join("netprobe.wasm"),
+                &probe_starttls(name, code, preamble),
+            )
+            .unwrap();
+            assert_eq!(plugin.manifest.tls_upgrade, [protocol]);
+            let (port, server) = stand_in(&pki, protocol, Answer::Tls);
+            let target = Target::new("localhost", port);
+            let answer = run_probe(&plugin, &dir, &target, NetMode::VerifyFull, Some(&ca));
+            assert_eq!(answer, format!("{first}pong"), "{name}");
+            let seen = server.join().unwrap();
+            assert_eq!(
+                seen.before, request,
+                "{name}: only the host's request before the TLS"
+            );
+            assert_eq!(seen.plain, PROBE_SECRET, "{name}");
+            assert!(seen.wire.starts_with(&request), "{name}");
+            assert!(
+                !contains(&seen.wire, SECRET_PART),
+                "{name}: the secret went in plain text"
+            );
+            // The first byte after the request is TLS (a handshake record), for TDS inside a
+            // PRELOGIN packet.
+            let next = &seen.wire[request.len()..];
+            match protocol {
+                TlsUpgrade::Tds => assert_eq!((next[0], next[8]), (0x12, 0x16), "{name}"),
+                _ => assert_eq!(next[0], 0x16, "{name}"),
+            }
+        }
+        let log = audit_records(&dir, Some("netprobe"), 100);
+        let outcomes: Vec<&str> = log.iter().map(|r| r.outcome.as_str()).collect();
+        assert_eq!(
+            outcomes,
+            ["opened", "closed", "opened", "closed", "opened", "closed"]
+        );
+        assert!(log.iter().all(|r| r.tls == Some(true)));
+        let upgrades: Vec<_> = log.iter().map(|r| r.upgrade).collect();
+        assert_eq!(
+            upgrades,
+            [
+                Some(TlsUpgrade::Postgresql),
+                Some(TlsUpgrade::Postgresql),
+                Some(TlsUpgrade::Mysql),
+                Some(TlsUpgrade::Mysql),
+                Some(TlsUpgrade::Tds),
+                Some(TlsUpgrade::Tds)
+            ]
+        );
+        let json = serde_json::to_value(&log[0]).unwrap();
+        assert_eq!(json["upgrade"], "postgresql");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// AK-7: a server that refuses TLS gets `-8` and nothing after the request, never plain text;
+    /// a certificate for another name is `-7`, as are plain bytes after PostgreSQL's `S`.
+    #[test]
+    fn starttls_never_falls_back_to_plain_text() {
+        let dir = temp("starttls-refused");
+        let (pki, ca) = upgrade_pki(&dir);
+        for (name, code, protocol, request) in [
+            (
+                "postgresql",
+                1,
+                TlsUpgrade::Postgresql,
+                starttls::PG_SSL_REQUEST.to_vec(),
+            ),
+            ("mysql", 2, TlsUpgrade::Mysql, Vec::new()),
+            ("tds", 3, TlsUpgrade::Tds, starttls::tds_prelogin()),
+        ] {
+            let plugin = Plugin::from_bytes(
+                &dir.join("netprobe.wasm"),
+                &probe_starttls(name, code, None),
+            )
+            .unwrap();
+            let (port, server) = stand_in(&pki, protocol, Answer::Refuse);
+            let target = Target::new("localhost", port);
+            // Even `disable`, where plain text is allowed, gets no plain connection from a
+            // refused upgrade.
+            assert_eq!(
+                run_probe(&plugin, &dir, &target, NetMode::Disable, None),
+                "E8",
+                "{name}"
+            );
+            let seen = server.join().unwrap();
+            assert_eq!(seen.wire, request, "{name}: nothing after the request");
+        }
+        let log = audit_records(&dir, Some("netprobe"), 100);
+        assert_eq!(log.len(), 3);
+        assert!(log.iter().all(|r| {
+            r.outcome == "failed"
+                && r.upgrade.is_some()
+                && r.error
+                    .as_deref()
+                    .is_some_and(|e| e.starts_with("the server refused TLS"))
+        }));
+        assert!(
+            log[1].error.as_deref().unwrap().contains("CLIENT_SSL"),
+            "{log:?}"
+        );
+        assert!(log[2].error.as_deref().unwrap().contains("ENCRYPT_NOT_SUP"));
+
+        let plugin = Plugin::from_bytes(
+            &dir.join("netprobe.wasm"),
+            &probe_starttls("postgresql", 1, None),
+        )
+        .unwrap();
+        // The certificate is for `localhost`: the address fails `verify-full`, passes `verify-ca`.
+        let (port, server) = stand_in(&pki, TlsUpgrade::Postgresql, Answer::Tls);
+        let address = Target::new("127.0.0.1", port);
+        assert_eq!(
+            run_probe(&plugin, &dir, &address, NetMode::VerifyFull, Some(&ca)),
+            "E7"
+        );
+        assert!(!contains(&server.join().unwrap().wire, SECRET_PART));
+        let (port, server) = stand_in(&pki, TlsUpgrade::Postgresql, Answer::Tls);
+        let address = Target::new("127.0.0.1", port);
+        assert_eq!(
+            run_probe(&plugin, &dir, &address, NetMode::VerifyCa, Some(&ca)),
+            "pong"
+        );
+        server.join().unwrap();
+        // Plain bytes after `S` break the handshake instead of reaching the plugin.
+        let (port, server) = stand_in(&pki, TlsUpgrade::Postgresql, Answer::Inject);
+        let target = Target::new("localhost", port);
+        assert_eq!(
+            run_probe(&plugin, &dir, &target, NetMode::Require, None),
+            "E7"
+        );
+        assert!(!contains(&server.join().unwrap().wire, SECRET_PART));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// AK-7: a protocol the manifest does not declare is `-5` and connects nowhere.
+    #[test]
+    fn starttls_needs_the_declared_protocol() {
+        let dir = temp("starttls-undeclared");
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let target = Target::new("127.0.0.1", listener.local_addr().unwrap().port());
+        for code in [1, 3, 0, 9] {
+            let plugin = Plugin::from_bytes(
+                &dir.join("netprobe.wasm"),
+                &probe_starttls("mysql", code, None),
+            )
+            .unwrap();
+            assert_eq!(
+                run_probe(&plugin, &dir, &target, NetMode::Disable, None),
+                "E5"
+            );
+        }
+        assert!(listener.accept().is_err(), "nothing connected");
+        let log = audit_records(&dir, Some("netprobe"), 100);
+        assert_eq!(log.len(), 4);
+        assert!(log.iter().all(|r| {
+            r.outcome == "refused"
+                && r.address.is_none()
+                && r.error
+                    .as_deref()
+                    .is_some_and(|e| e.contains("tls_upgrade"))
+        }));
+        // Without network access for the call, nothing at all.
+        let plugin = Plugin::from_bytes(
+            &dir.join("netprobe.wasm"),
+            &probe_starttls("mysql", 2, None),
+        )
+        .unwrap();
+        let answer = plugin
+            .run_in(
+                "connect",
+                &target.label(),
+                crate::FUEL,
+                crate::Access::default(),
+            )
+            .unwrap();
+        assert_eq!(answer, "E1");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// AK-7: `tls_upgrade` loads only with known protocols and `profile-network`; the warning, its
+    /// object and Settings › Plugins name the protocols.
+    #[test]
+    fn tls_upgrade_is_declared_and_shown() {
+        let dir = temp("tls-upgrade-manifest");
+        let unknown = probe_starttls("oracle", 1, None);
+        assert!(Plugin::from_bytes(&dir.join("x.wasm"), &unknown).is_err());
+        let manifest: Manifest = serde_json::from_str(
+            r#"{"name":"Acme PG","version":"2.0","author":"Acme","tls_upgrade":["postgresql","tds"],"actions":[]}"#,
+        )
+        .unwrap();
+        let refused = crate::extensions::check_manifest(&manifest).unwrap_err();
+        assert!(refused.contains("tls_upgrade needs the permission profile-network"));
+        let w = network_warning(Some(&manifest), "acmepg", "Acme PG", "user", None);
+        assert_eq!(w.tls_upgrade, [TlsUpgrade::Postgresql, TlsUpgrade::Tds]);
+        assert_eq!(
+            w.lines.last().unwrap(),
+            "It switches its connections to TLS with the PostgreSQL or SQL Server (TDS) request; Ferris IDEA sends that request and makes the TLS."
+        );
+        assert!(w.text.ends_with("makes the TLS."));
+        let json = serde_json::to_value(&w).unwrap();
+        assert_eq!(
+            json["tls_upgrade"],
+            serde_json::json!(["postgresql", "tds"])
+        );
+        assert_eq!(
+            tls_upgrade_line(&manifest).as_deref(),
+            Some("TLS upgrade: PostgreSQL or SQL Server (TDS) (request sent by Ferris IDEA)")
+        );
+        // Without it nothing changes.
+        let plain: Manifest = serde_json::from_str(r#"{"name":"P","actions":[]}"#).unwrap();
+        assert!(tls_upgrade_line(&plain).is_none());
+        let w = network_warning(Some(&plain), "p", "P", "user", None);
+        assert_eq!(w.lines.len(), 4);
+        assert!(w.tls_upgrade.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

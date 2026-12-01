@@ -101,13 +101,30 @@ fn check_key_permissions(key: &Path) -> Result<(), TlsError> {
     Ok(())
 }
 
-/// Without POSIX modes who may read the key cannot be checked yet, so no key is accepted
-/// (`SPEC-0321` v6 behaviour 8a): never a weaker check than on Unix.
-#[cfg(not(unix))]
+/// On Windows the key must be owner-only as `ferris-idea-win-acl` checks it: owned by the current
+/// user, a protected access control list, entries for that user only (ADR-0036 D3). Never a weaker
+/// check than on Unix.
+#[cfg(windows)]
+fn check_key_permissions(key: &Path) -> Result<(), TlsError> {
+    match ferris_idea_win_acl::is_owner_only(key) {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(TlsError(format!(
+            "the key {} is readable by others; allow only its owner (icacls \"{}\" /inheritance:r \
+             /grant:r \"%USERNAME%:F\", and make yourself its owner)",
+            key.display(),
+            key.display()
+        ))),
+        Err(_) => Err(TlsError(format!("cannot read the key {}", key.display()))),
+    }
+}
+
+/// Where neither POSIX modes nor Windows access lists exist, who may read the key cannot be
+/// checked, so no key is accepted (`SPEC-0321` v6 behaviour 8a).
+#[cfg(not(any(unix, windows)))]
 fn check_key_permissions(key: &Path) -> Result<(), TlsError> {
     Err(TlsError(format!(
         "the key {} cannot be checked for other readers: TLS keys are not supported on this \
-         platform yet",
+         platform",
         key.display()
     )))
 }
@@ -200,5 +217,21 @@ mod tests {
         std::fs::write(&cert, "x").unwrap();
         let e = load_server_config(&cert, &key).unwrap_err().to_string();
         assert!(e.contains("readable by others"), "{e}");
+    }
+
+    /// The same check on Windows: inherited rights are refused, an owner-only list passes it.
+    #[cfg(windows)]
+    #[test]
+    fn ak4_a_key_with_inherited_rights_refuses_the_start_on_windows() {
+        let dir = tempfile::tempdir().unwrap();
+        let key = dir.path().join("k.pem");
+        std::fs::write(&key, "x").unwrap();
+        let cert = dir.path().join("c.pem");
+        std::fs::write(&cert, "x").unwrap();
+        let e = load_server_config(&cert, &key).unwrap_err().to_string();
+        assert!(e.contains("readable by others"), "{e}");
+        ferris_idea_win_acl::restrict_to_owner(&key).unwrap();
+        let e = load_server_config(&cert, &key).unwrap_err().to_string();
+        assert!(!e.contains("readable by others"), "{e}");
     }
 }

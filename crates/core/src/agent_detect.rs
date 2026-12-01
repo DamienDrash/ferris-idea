@@ -40,9 +40,18 @@ pub struct Found {
     pub configured: bool,
 }
 
+#[cfg(unix)]
 fn executable(p: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt;
     std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+}
+
+/// Off Unix no agent is found yet: a lookup that honours `PATHEXT` and never searches the project
+/// comes with ADR-0036 phase W2 (decision 3.4).
+#[cfg(not(unix))]
+fn executable(p: &Path) -> bool {
+    let _ = p;
+    false
 }
 
 /// The folders searched: those of `path` (the value of `PATH`), then `~/.local/bin`,
@@ -165,16 +174,12 @@ pub fn add(file: &Path, found: &Found) -> Result<String, String> {
     Ok(id)
 }
 
-/// Writes `bytes` to `file` through a new file of mode 0600 renamed over it.
+/// Writes `bytes` to `file` through a new owner-only file renamed over it
+/// ([`crate::private_fs`]).
 fn write_private(file: &Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
-    use std::os::unix::fs::OpenOptionsExt;
     let tmp = file.with_extension(format!("tmp-{}", std::process::id()));
-    let written = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&tmp)
+    let written = crate::private_fs::create_new(&tmp)
         .and_then(|mut f| {
             f.write_all(bytes)?;
             f.sync_all()
@@ -186,7 +191,7 @@ fn write_private(file: &Path, bytes: &[u8]) -> std::io::Result<()> {
     written
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;

@@ -101,6 +101,12 @@ pub struct Container {
     pub compose_dir: Option<String>,
     /// Networks the container is attached to.
     pub networks: Vec<String>,
+    /// Named volumes it mounts (`SPEC-0119` v7 behaviour 16).
+    #[serde(default)]
+    pub volumes: Vec<String>,
+    /// Its number within its Compose service (`SPEC-0242` v5 behaviour 10).
+    #[serde(default)]
+    pub compose_number: Option<u32>,
 }
 
 /// An image.
@@ -128,6 +134,10 @@ pub enum ContainerAction {
     Restart,
     /// Remove it (also when running).
     Remove,
+    /// Pause a running container (`SPEC-0119` v7 behaviour 18).
+    Pause,
+    /// Unpause a paused container.
+    Unpause,
 }
 
 impl ContainerAction {
@@ -138,6 +148,8 @@ impl ContainerAction {
             ContainerAction::Stop => "stopped",
             ContainerAction::Restart => "restarted",
             ContainerAction::Remove => "removed",
+            ContainerAction::Pause => "paused",
+            ContainerAction::Unpause => "unpaused",
         }
     }
 }
@@ -841,6 +853,8 @@ impl DockerHost {
             ContainerAction::Stop => ("POST", format!("/containers/{id}/stop?t=10")),
             ContainerAction::Restart => ("POST", format!("/containers/{id}/restart?t=10")),
             ContainerAction::Remove => ("DELETE", format!("/containers/{id}?force=1")),
+            ContainerAction::Pause => ("POST", format!("/containers/{id}/pause")),
+            ContainerAction::Unpause => ("POST", format!("/containers/{id}/unpause")),
         };
         match self.request(method, &path)? {
             // 304: already started or stopped.
@@ -973,6 +987,18 @@ fn container(c: &Value) -> Container {
             .and_then(Value::as_object)
             .map(|n| n.keys().cloned().collect())
             .unwrap_or_default(),
+        volumes: c
+            .get("Mounts")
+            .and_then(Value::as_array)
+            .map(|ms| {
+                ms.iter()
+                    .filter(|m| m.get("Type").and_then(Value::as_str) == Some("volume"))
+                    .filter_map(|m| m.get("Name").and_then(Value::as_str))
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default(),
+        compose_number: label("com.docker.compose.container-number").and_then(|n| n.parse().ok()),
     }
 }
 

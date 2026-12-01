@@ -20,6 +20,7 @@ pub mod changelist_model;
 pub mod chrome;
 pub mod close_model;
 pub mod closed_history;
+pub mod cockpit_model;
 pub mod code_preview;
 pub mod commit_model;
 pub mod completion_model;
@@ -93,6 +94,7 @@ pub mod room_history_model;
 pub mod room_join_model;
 pub mod room_model;
 pub mod room_share_model;
+pub mod run_anything_model;
 pub mod run_debug_actions;
 pub mod run_editor_model;
 pub mod run_list_model;
@@ -108,6 +110,8 @@ pub mod status_note_model;
 pub mod structure_model;
 pub mod tabs;
 pub mod test_tree_model;
+pub mod tickets_edit;
+pub mod tickets_model;
 pub mod tips;
 pub mod title_bar;
 pub mod todo_model;
@@ -131,6 +135,8 @@ mod branches_view;
 mod build_tools_view;
 pub mod bundle_editor;
 pub mod choice_view;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+mod cockpit_view;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod commit_view;
 pub mod committed_text;
@@ -195,6 +201,8 @@ mod tab_list_view;
 mod table_session;
 mod themes_view;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
+mod tickets_view;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 mod todo_view;
 mod vcs_ops_view;
 
@@ -229,6 +237,9 @@ pub use bookmarks_view::{BookmarkEvent, BookmarksPopup, BookmarksToolView};
 pub use branches_view::{BranchesEvent, BranchesView};
 pub use build_tools_view::{BuildToolsEvent, BuildToolsView};
 pub use choice_view::{ChoiceEvent, ChoiceView};
+pub use cockpit_model::{CockpitRequest, CockpitSource, set_cockpit_source};
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub use cockpit_view::{CockpitEvent, CockpitToolView};
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 pub use commit_view::{CommitEvent, CommitView};
 pub use connection_dialog::{
@@ -301,6 +312,8 @@ pub use tab_list_view::{TabListEvent, TabListRow, TabListView};
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 pub use terminal_view::{TerminalView, set_local_shell};
 pub use themes_view::{ThemesEvent, ThemesView};
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub use tickets_view::{FormField, TicketsEvent, TicketsToolView};
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 pub use todo_view::{TodoEvent, TodoToolView};
 pub use usages_view::{UsagesEvent, UsagesView};

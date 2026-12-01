@@ -653,7 +653,11 @@ impl Resolved {
             return Ok(Vec::new());
         }
         let dir = data_dir(root);
-        crate::java_roots::prepare_workspace_data(&dir, &crate::java_roots::source_roots(root))
+        // The libraries of a reference project count like the roots: other ones, other data
+        // (`SPEC-0042` v28 behaviour 17a).
+        let mut stamp = crate::java_roots::source_roots(root);
+        stamp.extend(self.referenced_libraries(root));
+        crate::java_roots::prepare_workspace_data(&dir, &stamp)
             .map_err(|e| LspError::Io(format!("jdtls workspace data {}: {e}", dir.display())))?;
         let mut args = vec![
             // Eclipse's project files stay in the data folder, not in the user's project
@@ -715,6 +719,29 @@ impl Resolved {
     /// allows it (`SPEC-0278` behaviour 9). jdtls in a `root` without a build file gets the inferred
     /// Java source roots (`SPEC-0042` v8 behaviour 17).
     pub fn initialization_options(&self, root: &Path) -> serde_json::Value {
+        self.initialization_options_with(root, crate::java_roots::local_maven_repository())
+    }
+
+    /// The jars of a reference project's libraries for jdtls in a trusted project; none in safe
+    /// mode, where the project's own jars are not handed to the server (`SPEC-0042` v28 behaviour
+    /// 17a).
+    fn referenced_libraries(&self, root: &Path) -> Vec<String> {
+        self.referenced_libraries_with(root, crate::java_roots::local_maven_repository())
+    }
+
+    fn referenced_libraries_with(&self, root: &Path, maven: Option<PathBuf>) -> Vec<String> {
+        if self.safe || self.candidate.program != "jdtls" {
+            return Vec::new();
+        }
+        crate::java_roots::referenced_libraries(root, maven.as_deref())
+    }
+
+    /// [`Resolved::initialization_options`] with the local Maven repository `maven`.
+    fn initialization_options_with(
+        &self,
+        root: &Path,
+        maven: Option<PathBuf>,
+    ) -> serde_json::Value {
         match self.candidate.program {
             "typescript-language-server" => {
                 // No syntax-only server: it answers references and signature help with nothing
@@ -750,6 +777,12 @@ impl Resolved {
                 let roots = crate::java_roots::source_roots(root);
                 if !roots.is_empty() {
                     settings["java"]["project"] = serde_json::json!({"sourcePaths": roots});
+                }
+                // The jars of a reference project's libraries (`SPEC-0042` v28 behaviour 17a).
+                let libraries = self.referenced_libraries_with(root, maven);
+                if !libraries.is_empty() {
+                    settings["java"]["project"]["referencedLibraries"] =
+                        serde_json::json!(libraries);
                 }
                 serde_json::json!({
                     "settings": settings,

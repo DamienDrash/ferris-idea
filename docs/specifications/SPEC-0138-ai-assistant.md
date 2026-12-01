@@ -1,11 +1,15 @@
 # SPEC-0138: AI Assistant with an endpoint of the user's choice
 
-- **Version:** 4 · **Date:** 2026-11-15 (v1 2026-11-02; v2: the keychain is read and written off the
+- **Version:** 7 · **Date:** 2026-11-30 (v1 2026-11-02; v2: the keychain is read and written off the
   UI thread, OBS-0026 L26; v3: an endpoint's error never shows the key, the conversation follows
   the newest message — found by the re-check of hand test 64 without a screen; v4: the chat drawn
   anew after the project owner's look at it with a real model, OBS-0063 A1–A6: Markdown, code blocks with
   actions and Apply as a previewed diff, the open file offered as a context chip, "+", a field of
-  several lines with Send and Stop, Explain Code with the focus in the chat)
+  several lines with Send and Stop, Explain Code with the focus in the chat; v5: a chip equal to
+  one already attached is not added again, so Explain Code with a selection sends it once — OBS-0130
+  A21; v6: Regenerate of the newest answer, the earlier answers kept to step through — OBS-0130 A22; v7: every text field of the settings
+  page has Apply and Revert and shows when it is not applied, a stored key is shown masked with
+  Replace and Remove — the project owner's finding in hand test 220, IMP-0592)
 - **Sources:** GEN (IDEs offer an optional AI assistant: a chat tool window, questions about the
   selected code, "explain code"; F-082 — the reference's own AI service is not examined, its terms
   differ, RESEARCH_BOUNDARIES), STD (OpenAI-compatible Chat Completions API as offered by local
@@ -36,6 +40,9 @@ goes decided by the user alone. Ferris IDEA ships no provider, no account and no
    the keychain…" or "storing the API key in the keychain…" with "(if the system asks for keychain
    access, allow it)", and the window draws again when it becomes active (SPEC-0108 v4 behaviour 12).
    The model list is fetched after the key is stored. [STD, SPEC-0108, OBS-0026 L26]
+   **v7:** Enter is no longer the only way to apply and the key no longer vanishes without a
+   trace: behaviour 13. Enter in any of the page's text fields still applies every field of the
+   page that is not applied.
 2. **Sending:** only when switched on with endpoint and model; otherwise the chat names what is
    missing. One request per question to `{endpoint}/chat/completions` with a short system prompt,
    the conversation so far and the question; no streaming; timeout 120 s. The key goes only to that
@@ -46,6 +53,9 @@ goes decided by the user alone. Ferris IDEA ships no provider, no account and no
 3. **Attachments:** code is attached visibly ("Attached: src/a.rs:3-9 (7 lines)") before it is
    sent: opening the chat with a selection attaches it; Escape removes it; the question sends it
    as a fenced block with the file label and language. Nothing else from the project is sent.
+   **v5:** a chip with the same label and the same text as one already attached is not added a
+   second time (OBS-0130 A21: Explain Code with a selection showed the chat, which attached the
+   selection, and then attached it again, so the code went out twice).
 4. **AI Chat window** (`FerrisIDEA.AiChat`, Tools › AI Assistant, View › Tool Windows): status line
    with model and endpoint, the conversation (You / AI), "Waiting for the answer…", errors, the
    question field (Enter sends, Shift+Enter is a line break), New Chat; Escape and ⇧Esc hide it.
@@ -56,6 +66,7 @@ goes decided by the user alone. Ferris IDEA ships no provider, no account and no
    **v4:** Explain Code is available wherever the focus is in the window, the chat's field
    included, as long as an editor is open (OBS-0063 A6; the menu bar asks the focused element's
    path, which reaches the window's handler).
+   **v5:** with a selection the code is attached and sent exactly once (behaviour 3 v5).
 6. **MCP:** `ai_assistant` returns `enabled`, `endpoint`, `model`, `key_stored` and `ready`,
    never the key. Agents cannot switch the assistant on, change its endpoint or send through it;
    `set_ide_settings` does not touch it. [ADR-0008]
@@ -105,6 +116,65 @@ goes decided by the user alone. Ferris IDEA ships no provider, no account and no
     line". **Send** next to it (dimmed while the field is empty). While an answer arrives the
     button is **Stop** and the line says "● Answering… N s — Esc stops"; Stop keeps what came so
     far (SPEC-0157 behaviour 2).
+12. **(v6) Regenerate** (OBS-0130 A22): the newest answer, once finished or stopped, has
+    **Regenerate** beside Copy; when the newest question got no answer (an error, a stop before
+    the first piece) the button stands under the error. It asks again with one request: the
+    conversation up to and including that question **as it was sent** — the chips' text as it
+    went then (already masked and cut to the budget), not read anew — and nothing else: the
+    waiting chips, the offered file, shared tabs and the question field stay untouched and go
+    with the next question. The new answer streams in place of the shown one and can be stopped
+    like any answer (behaviour 11). The earlier answers to that question are kept: **‹** and **›**
+    beside "2 / 3" step through them, and the answer shown is the one a follow-up question
+    carries. A failed regeneration leaves the answer shown before and names the error. Only the
+    newest answer can be regenerated, since the follow-ups after an older one were asked with it;
+    a new question or New Chat forgets the earlier answers. Regenerate is refused like a question
+    when the assistant is off, unconfigured or Claude's plan is set to the Terminal (behaviour 2,
+    SPEC-0160 v2 behaviour 6). `ai_assistant` reports `answers` (the conversation's answers) and
+    `answer_variants` (the answers kept for the newest question, at least 1 once there is one),
+    never their text; agents cannot regenerate (behaviour 6). [GEN, OBS-0130]
+
+13. **(v7) Apply, Revert and the stored key** (hand test 220, the project owner on 2026-11-30;
+    IMP-0592). Applies to every text field of Settings › Tools › AI Assistant — Endpoint, Model,
+    API key, and the completion's own model and endpoint where SPEC-0157 v3 adds them:
+    a. Each field has an **Apply** button beside it, active only while the field's text (without
+       leading and trailing blanks) differs from the saved value — for the API key: while
+       something is typed. Apply takes that field alone; the key's Apply also takes a changed
+       Endpoint first, since the key belongs to the endpoint's host and must never go to the
+       host saved before. Enter in a field applies every field not applied (behaviour 1).
+    b. A field that differs is marked beside its label with a dot and "not applied", and has
+       **Revert** beside Apply. Revert, or **Escape** in the field, drops the change: the field
+       shows the saved value again (the key field empties) and Escape leaves the field. Escape in
+       a field without change only leaves it, and the next Escape closes Settings, as before. Tab
+       leaves a field and keeps the change, still marked.
+    c. While the keychain holds a key for the saved endpoint and no new one is being typed, the
+       API key row shows the key **masked** in place of the field: the provider's public prefix
+       when the key starts with a known one (`sk-ant-`, `sk-proj-`, `sk-or-`, `sk-`, `gsk_`,
+       `xai-`, `pplx-`, `nvapi-`, `hf_`, `AIza`), "…", and the key's last 4 characters, e.g.
+       `sk-ant-…a1b2`, then "in the keychain for host:port". A key with fewer than 12 characters
+       after the prefix shows no characters of its own ("sk-…", or "…" without a prefix), so a
+       short key is never mostly shown. The masked text never holds more than the prefix and 4
+       characters; the full key is never shown again, never logged, never written to
+       `settings.toml` and never in an accessibility label or value. It is read from the
+       keychain in the background (behaviour 1 v2) and masked there; only the masked text stays
+       in memory.
+    d. Beside the masked key: **Replace** shows the field again, empty and with the focus in it
+       (Escape or Revert returns to the masked key without change); **Remove** asks first
+       ("Remove the API key for host:port from the keychain?" with Remove and Cancel; Escape
+       cancels) and then deletes the keychain entry in the background.
+    e. A short confirmation stands beside the key row: "Key stored in the keychain" after Apply
+       or Enter stored a key, "Key removed" after Remove, or the store's error in words (never
+       the key).
+    f. The API key field shows a dot per character while typing and copies nothing (SPEC-0108);
+       in the semantic tree it is a secret text field reserved for the person (SPEC-0319
+       behaviour 33). Remove is reserved for the person as a keychain action; agents read only
+       `key_stored` (behaviour 6).
+    g. Keyboard: after the page's rows, ↓ reaches one row per field; Enter on a field's row puts
+       the focus in the field, on the API key row with a stored key Enter is Replace and Delete
+       is Remove, whose question Enter confirms and Escape cancels. Every button has a name and
+       a test id in the semantic tree (`settings-ai-apply-<label>`, `settings-ai-revert-<label>`,
+       `settings-ai-key-masked`, `settings-ai-key-replace`, `settings-ai-key-remove`,
+       `settings-ai-key-remove-confirm`, `settings-ai-key-remove-cancel`,
+       `settings-ai-key-confirmation`, `settings-ai-unsaved-<label>`). [GEN, SPEC-0108, SPEC-0319]
 
 ## Acceptance criteria
 - **AK-1** Refusals when off, unconfigured or with a bad URL; message with attachment; request
@@ -153,13 +223,42 @@ goes decided by the user alone. Ferris IDEA ships no provider, no account and no
   character wide and covers no other word or chip (C1); a Python line wider than the chat shows
   the bar that it goes on, a short shell block does not (C3).
 - **AK-10** (v4) Hand test: with a real model, how the chat looks (project owner, OBS-0063 repeated).
+- **AK-11** (v5) Attaching the same chip twice keeps one; a chip with the same label and other text
+  is added (`context::tests::the_same_chip_is_attached_once`); Explain Code with a selection sends
+  the selected code once (window test `hand_tests_64_and_69_endpoint_key_explain_and_errors`).
+- **AK-13** (v7) Masking: a key with a known prefix shows prefix, "…" and the last 4
+  characters; a key without a prefix only "…" and 4; a short key (fewer than 12 characters after
+  the prefix) no characters of its own; an empty key nothing; the masked text never holds more
+  than the prefix and 4 characters of the key, and multi-byte characters are counted as
+  characters (unit tests `ferris_idea_ai::tests::masked_key_*`).
+- **AK-14** (v7) Window test without a screen against a fake endpoint, with keys in the test
+  secrets folder, never the keychain (`crates/workbench/tests/it/ai_settings_apply.rs`): Apply is
+  inactive on a saved field and active after typing, the field is marked "not applied"; Apply
+  saves the model alone; Revert and Escape bring back the saved value; the key's Apply stores the
+  key and shows it masked with "Key stored in the keychain" and the full key in no drawn text,
+  no semantic node and not in `settings.toml`; Replace empties the field and Escape returns to
+  the masked key; Remove asks, Cancel keeps the key, Remove deletes it and says "Key removed";
+  the key's Apply with a changed endpoint stores the key for the new host.
 
 ## Out of scope
-Inline completion, commit messages, several providers at once, provider-specific APIs other than
+Inline completion, commit messages, several providers at once, rating answers (thumbs: no
+telemetry, ADR-0007), regenerating an older answer than the newest, provider-specific APIs other than
 the OpenAI-compatible one, the reference's AI service; selecting text inside an answer (Copy
 copies a block or the whole answer); images and HTML in answers.
 
 ## Known deviations from the reference
 The reference's assistant uses its vendor's service with its own account; Ferris IDEA talks to an
-endpoint the user names and ships none. Not compared side by side (the reference's AI is not
-examined).
+endpoint the user names and ships none. Compared side by side through the reference's own
+OpenAI-compatible provider in OBS-0130:
+- One request per question with the chips the person attached and no tool definitions; the
+  reference sends about ten (helper requests with the project tree, a main request with 47 tools
+  and a system text that guesses the project's languages) (IMP-0580, IMP-0581).
+- The open file is only offered (behaviour 9); the reference attaches it by default.
+- Regenerate keeps the earlier answers to step through and sends exactly what went the first time
+  (behaviour 12); rating an answer is left out, since a rating would go to the vendor (ADR-0007).
+- (v7) Every field of the settings page has Apply and Revert, shows when it is not applied, and
+  a stored key is shown masked with Replace and Remove (behaviour 13); only Enter applied before,
+  and the key field emptied without a visible trace (IMP-0592, hand test 220).
+- Escape stops an answer (SPEC-0157 behaviour 2); in the reference it only moves the focus
+  (IMP-0582). Stream pieces without optional fields are read; the reference fails on them and shows
+  only a stack trace (IMP-0583).

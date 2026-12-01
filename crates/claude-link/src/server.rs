@@ -217,6 +217,35 @@ impl LinkServer {
         lock(&self.shared.clients).iter().any(|c| c.initialized)
     }
 
+    /// Sends `at_mentioned` for the lines `line_start` to `line_end` (0-based) of `path` to every
+    /// initialized client (`SPEC-0358` v2 behaviour 24): Claude Code puts a reference to them into
+    /// its prompt, which the person sends. The path must lie in the project. Answers how many
+    /// clients got it.
+    pub fn mention(&self, path: &Path, line_start: u32, line_end: u32) -> Result<usize, String> {
+        let path = crate::paths::inside(&self.shared.workspace, path)?;
+        if !path.is_file() {
+            return Err("the file does not exist".into());
+        }
+        let (a, b) = (line_start.min(line_end), line_start.max(line_end));
+        let message = json!({
+            "jsonrpc": "2.0",
+            "method": "at_mentioned",
+            "params": {"filePath": path, "lineStart": a, "lineEnd": b},
+        })
+        .to_string();
+        let clients = lock(&self.shared.clients);
+        let mut sent = 0;
+        for c in clients.iter().filter(|c| c.initialized) {
+            if c.outbox.send(message.clone()).is_ok() {
+                sent += 1;
+            }
+        }
+        if sent == 0 {
+            return Err("Claude Code is not connected to this project".into());
+        }
+        Ok(sent)
+    }
+
     /// The window's selection now (behaviour 14): kept as the latest, and sent as
     /// `selection_changed` to every initialized client when it differs from the one sent last.
     pub fn notify_selection(&self, selection: Option<Selection>) {

@@ -63,6 +63,17 @@ pub enum Body {
     Image(Box<ferris_idea_containers::images::ImageDetails>),
     /// Why the details could not be read.
     Failed(String),
+    /// A folder of a running container (`SPEC-0119` v7 behaviour 20).
+    Files {
+        /// The container.
+        container: String,
+        /// The folder.
+        path: String,
+        /// Its entries, or why they could not be listed.
+        entries: Result<Vec<ferris_idea_containers::files::FileEntry>, String>,
+        /// The row the keys are on: 0 is `..`, then the entries.
+        cursor: usize,
+    },
 }
 
 /// What a key did in the pane.
@@ -76,6 +87,10 @@ pub enum PaneKey {
     Leave,
     /// Open this address.
     Open(String),
+    /// List a folder (`true`) or show a file of the files pane: container, path.
+    Browse(String, String, bool),
+    /// ⌘S in a log: save it (`SPEC-0119` v7 behaviour 25).
+    Save,
 }
 
 /// The pane.
@@ -151,6 +166,24 @@ impl Pane {
             Err(e) => Body::Failed(e),
         };
         Self::with(title, body, false)
+    }
+
+    /// A folder of `container` with its entries (behaviour 20).
+    pub fn files(
+        container: String,
+        path: String,
+        entries: Result<Vec<ferris_idea_containers::files::FileEntry>, String>,
+    ) -> Self {
+        Self::with(
+            format!("Files: {container}"),
+            Body::Files {
+                container,
+                path,
+                entries,
+                cursor: 0,
+            },
+            false,
+        )
     }
 
     /// The image the details are of (its first tag, else its short id).
@@ -230,6 +263,26 @@ impl Pane {
                 .into_iter()
                 .filter_map(|(t, k)| mark(t, k))
                 .collect(),
+            Body::Files { path, entries, .. } => {
+                let mut out = vec![
+                    (path.clone(), PaneRowKind::Heading),
+                    ("..".to_owned(), PaneRowKind::Line),
+                ];
+                match entries {
+                    Ok(list) => out.extend(list.iter().map(|e| {
+                        (
+                            if e.folder {
+                                format!("{}/", e.name)
+                            } else {
+                                e.name.clone()
+                            },
+                            PaneRowKind::Line,
+                        )
+                    })),
+                    Err(e) => out.push((e.clone(), PaneRowKind::Line)),
+                }
+                out.into_iter().filter_map(|(t, k)| mark(t, k)).collect()
+            }
         };
         (rows, error)
     }
@@ -294,8 +347,13 @@ impl Pane {
             .collect()
     }
 
-    /// The row the current match is in.
+    /// The row the current match is in (in the files pane: the row the keys are on).
     pub fn current_row(&self) -> Option<usize> {
+        if let Body::Files { cursor, .. } = &self.body
+            && self.search.pattern.is_empty()
+        {
+            return Some(cursor + 1);
+        }
         let (rows, _) = self.rows();
         Self::match_rows(&rows).get(self.current).copied()
     }
@@ -398,12 +456,54 @@ impl Pane {
             return PaneKey::Handled;
         }
         if platform {
-            return if key == "f" {
-                self.searching = true;
-                PaneKey::Handled
-            } else {
-                PaneKey::Unhandled
+            return match key {
+                "f" => {
+                    self.searching = true;
+                    PaneKey::Handled
+                }
+                "s" if matches!(self.body, Body::Logs { .. }) => PaneKey::Save,
+                _ => PaneKey::Unhandled,
             };
+        }
+        if let Body::Files {
+            container,
+            path,
+            entries,
+            cursor,
+        } = &mut self.body
+        {
+            let count = entries.as_ref().map_or(0, Vec::len);
+            match key {
+                "up" => *cursor = cursor.saturating_sub(1),
+                "down" => *cursor = (*cursor + 1).min(count),
+                "backspace" => {
+                    return PaneKey::Browse(
+                        container.clone(),
+                        ferris_idea_containers::files::parent(path),
+                        true,
+                    );
+                }
+                "enter" => {
+                    let target = match (*cursor, entries) {
+                        (0, _) => (ferris_idea_containers::files::parent(path), true),
+                        (i, Ok(list)) => match list.get(i - 1) {
+                            Some(e) => {
+                                (ferris_idea_containers::files::join(path, &e.name), e.folder)
+                            }
+                            None => return PaneKey::Handled,
+                        },
+                        _ => return PaneKey::Handled,
+                    };
+                    return PaneKey::Browse(container.clone(), target.0, target.1);
+                }
+                _ => {}
+            }
+            if matches!(key, "up" | "down") {
+                let row = *cursor + 1;
+                self.scroll
+                    .scroll_to_item(row, gpui::ScrollStrategy::Center);
+                return PaneKey::Handled;
+            }
         }
         let top = self.top_line();
         match key {

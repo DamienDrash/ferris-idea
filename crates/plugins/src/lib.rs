@@ -23,7 +23,9 @@
 //! `ferris-idea.net_connect`, `net_connect_tls`, `net_send`, `net_recv` and `net_close` reach only the
 //! host and port of the connection the user picked, after a grant per plugin and host; every
 //! connection is logged locally. A connection without TLS only where the connection's SSL mode
-//! allows plain text, elsewhere TLS the host makes (`SPEC-0314` v2 behaviour 10).
+//! allows plain text, elsewhere TLS the host makes (`SPEC-0314` v2 behaviour 10);
+//! `net_connect_starttls` switches to TLS inside PostgreSQL, MySQL or TDS with the protocol's request
+//! sent by the host, for the protocols the manifest declares in `tls_upgrade` (`SPEC-0314` v3).
 
 use std::path::{Path, PathBuf};
 
@@ -32,6 +34,7 @@ mod files;
 mod network;
 mod review;
 mod run_configs;
+mod starttls;
 
 pub use extensions::{
     CompleteContext, CompleteItem, CompleteResult, FileType, MAX_ITEMS, MAX_KEYWORDS, MAX_ROWS,
@@ -47,10 +50,10 @@ pub use files::{
 pub use network::{
     AuditRecord, CONNECT_TIMEOUT, ConnectorAnswer, ConnectorRequest, Holder, IO_TIMEOUT,
     MAX_CONNECTIONS, MAX_RECV, NET_BAD, NET_FAILED, NET_NEEDS_TLS, NET_NO_ACCESS, NET_REFUSED,
-    NET_TLS_FAILED, NET_TOO_MANY, NETWORK_AUDIT, NETWORK_GRANTS, NetAccess, NetMode, NetTls,
-    NetworkGrant, NetworkWarning, Readiness, Target, audit_records, grant_network, is_loopback,
-    network_granted, network_grants, network_warning, now_rfc3339, readiness, revoke_network,
-    status_meaning,
+    NET_TLS_FAILED, NET_TLS_REFUSED, NET_TOO_MANY, NETWORK_AUDIT, NETWORK_GRANTS, NetAccess,
+    NetMode, NetTls, NetworkGrant, NetworkWarning, Readiness, Target, audit_records, grant_network,
+    is_loopback, network_granted, network_grants, network_warning, now_rfc3339, readiness,
+    revoke_network, status_meaning, tls_upgrade_line,
 };
 pub use review::{Review, ReviewKind, compare_versions, install_reviewed, review, update_grants};
 pub use run_configs::{
@@ -58,6 +61,7 @@ pub use run_configs::{
     RunAllowances, RunConfigContext, RunType, SuggestedCommand, allow, check_suggestion,
     forget_plugin, load_allowances, revoke, run_permissions_file, run_types,
 };
+pub use starttls::{TlsUpgrade, upgrade_labels};
 
 use serde::{Deserialize, Serialize};
 use wasmi::{Config, Engine, Linker, Module, Store, StoreLimits, StoreLimitsBuilder};
@@ -366,6 +370,10 @@ pub struct Manifest {
     /// File types it declares (`SPEC-0210` behaviour 3).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub file_types: Vec<FileType>,
+    /// Protocols whose own TLS request the host makes for `net_connect_starttls` (`SPEC-0314` v3
+    /// behaviours 1 and 11).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tls_upgrade: Vec<TlsUpgrade>,
 }
 
 /// A loaded plugin.
@@ -575,6 +583,21 @@ fn network_functions(
                 return NET_BAD;
             };
             caller.data_mut().sockets.connect_tls(&text)
+        },
+    )?;
+    linker.func_wrap(
+        module,
+        "net_connect_starttls",
+        |mut caller: wasmi::Caller<'_, Host>, ptr: i32, len: i32, protocol: i32| -> i32 {
+            if caller.data().access.network.is_none() {
+                return NET_NO_ACCESS;
+            }
+            let Some(text) =
+                bytes_of(&caller, ptr, len, 1024).and_then(|b| String::from_utf8(b).ok())
+            else {
+                return NET_BAD;
+            };
+            caller.data_mut().sockets.connect_starttls(&text, protocol)
         },
     )?;
     linker.func_wrap(
@@ -796,6 +819,11 @@ impl Plugin {
         }
         if input.len() > MAX_TEXT {
             return Err(PluginError::Failed(name, "the input is too large".into()));
+        }
+        let mut access = access;
+        if let Some(network) = access.network.as_mut() {
+            // Only what the manifest declares, whatever the caller passed (`SPEC-0314` v3).
+            network.upgrades.clone_from(&self.manifest.tls_upgrade);
         }
         let mut call = Call::new(&name, &self.file(), &self.module, fuel, access)?;
         let export = exported("ferris_idea_run", |n| {

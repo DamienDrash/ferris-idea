@@ -1,6 +1,8 @@
 # SPEC-0087: Run widget and Run tool window
 
-- **Version:** 11 · **Date:** 2026-11-19 (v11: a run of an HTTP request configuration (SPEC-0047 v6 behaviour 17)
+- **Version:** 12 · **Date:** 2026-11-26 (v12: Run Anything — Control tapped twice runs a typed
+  command line, a configuration or a command run before, behaviour 20, AK-14; thirteenth package
+  of docs/research/KEYMAP_COVERAGE.md); 2026-11-19 (v11: a run of an HTTP request configuration (SPEC-0047 v6 behaviour 17)
   shows the requests and responses in its tab, behaviour 19, AK-13; no open pull request changed this spec when v11
   was written); 2026-11-14 (v10: Send EOF (`SendEOF`) ends the input of the program of the selected tab; a program started for the Run tool window has an open standard input for it, behaviour 18, AK-12; seventh package of docs/research/KEYMAP_COVERAGE.md; v9: instances and folders in the Run tool window and the run widget's list, checked in the window; v8: the chooser opened for debugging, the keymap's `ChooseDebugConfiguration`; v7: typing filters the rows of the list; v6: list entries for editing and the current file, row actions, temporary configurations, run window toolbar, quoted command line, a start that cannot happen says why; v5: modified documents are saved before anything starts; v4: Stop asks the program to end first; v2: configurations detected from build files; v3: the run
   widget's list only selects)
@@ -147,6 +149,29 @@ Start the project's programs and tests from the window and watch them run.
     environment; then per request what SPEC-0047 behaviour 17 lists, as the lines arrive, a refusal or a
     connection error in the error colour; the closing line has the exit code. Stop, Rerun, Clear and the instance
     rule are unchanged. [own design]
+20. **v12 – Run Anything:** `RunAnything` — Control tapped alone twice within 400 ms, the gesture
+    the bundled keymaps give it (a tap counts as for the double Shift of SPEC-0067 behaviour 1:
+    Control pressed while no other modifier is held and released before any key, so ⌃A twice is
+    no gesture), or the action from Find Action — opens the popup "Run Anything": a field and,
+    below it, rows with their kind dimmed at the right. A text that is not blank is the first
+    row, "Run command", so Enter runs exactly what was typed and never a longer command that
+    starts with it; then the run configurations whose names hold the text ("Run
+    configuration"), then the command lines run from Run Anything before in this window, newest
+    first, at most 20 ("Recent command"); case is ignored, an empty field lists all. Up and Down
+    move, Enter or a click runs the row, Escape closes. A configuration starts as from the run
+    widget (behaviour 1, with its before-launch tasks and its instance rule). A command line is
+    split as a POSIX shell splits it, without expanding anything (`$HOME` stays as written, no
+    pipes or globs: for those, run `sh -c '…'`), and runs in the project folder as a temporary
+    configuration named by the line (SPEC-0327 behaviour 9), in a Run tab of its own; several
+    may run at once. A line that cannot be split (an open quote) or is empty starts nothing and
+    the status says why. In a remote project a typed command is refused ("Run Anything runs
+    typed commands on this machine only; in a remote project use the Terminal"); configurations
+    run on the host as from the widget. No MCP tool: agents run configurations with the run
+    tools, and the UI driver refuses `RunAnything` (SPEC-0319 behaviour 49: any command line).
+    Deviation: the reference also completes commands of its build tools and other providers in
+    the list; Ferris IDEA offers the configurations and the commands run before. [OSS: id and
+    gesture of the ported keymaps; GEN: IDEs offer a popup to run any command by a double tap of
+    a modifier]
 
 ## Acceptance criteria
 - **AK-1** Streaming runs report the command, stdout and stderr lines in order, the exit code, a stop that
@@ -210,6 +235,14 @@ Start the project's programs and tests from the window and watch them run.
   `HTTP request` command line, the request and response lines as output and a refusal on the error stream, then
   the end with the exit code (`crates/core/tests/it/run_http.rs`: `the_streamed_run_reports_the_requests`). In a
   window and on screen: not checked.
+- **AK-14 (v12, behaviour 20)** `run_anything_model::tests::typed_command_first_then_configurations_and_recent`
+  (the typed line first, matching configurations and recent commands, case ignored, the recent
+  list once per command, newest first, at most 20); `run_anything_impl::tests::a_typed_line_runs_as_given`
+  (split as given, nothing expanded, several at once, empty and broken lines refused); in a window
+  of the test harness (`thirteenth_package_keymap.rs::run_anything_runs_a_typed_command`): Run
+  Anything from Find Action lists `echo` first for `echo hi`, Enter starts it in the Run tool
+  window and the next popup lists it as a recent command. The double Control on a real keyboard:
+  by hand (open).
 
 ## Out of scope
 Debugging (SPEC-0039), text typed to the program (v10: only the end of input is sent, behaviour 18), ANSI colours in the output, clickable file links, the test tree

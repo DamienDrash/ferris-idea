@@ -47,6 +47,12 @@ pub enum RemoteEvent {
     Create(String, bool),
     /// Rename the first path to the second.
     Rename(String, String),
+    /// Upload this file of the project into this folder of the host (a drop, `SPEC-0253` v4
+    /// behaviour 10).
+    Upload(std::path::PathBuf, String),
+    /// Move the first path of the host to the second (a drop inside the list); the folder shown
+    /// stays (`SPEC-0253` v4 behaviour 10).
+    Move(String, String),
     /// Ask before deleting this path (the workbench counts what it holds).
     AskDelete(String),
     /// Delete this path; `true` with everything inside.
@@ -123,6 +129,35 @@ enum Row {
     Recent(ferris_idea_remote::RecentRemote),
     /// Open the folder shown as a remote project.
     OpenHere(String),
+}
+
+/// An entry of the Remote Host list being dragged (`SPEC-0253` v4 behaviour 10): its path on
+/// the connected host and whether it is a folder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteDrag {
+    /// Absolute path on the host.
+    pub path: String,
+    /// A folder.
+    pub dir: bool,
+}
+
+/// A file or folder of the Project tree being dragged (`SPEC-0253` v4 behaviour 10).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectDrag(pub std::path::PathBuf);
+
+/// What follows the pointer while an entry is dragged: its name.
+pub struct DragGhost(pub String);
+
+impl Render for DragGhost {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let p = Palette::current();
+        div()
+            .px_2()
+            .py(px(2.))
+            .rounded(px(4.))
+            .bg(c(p.tree_selection))
+            .child(self.0.clone())
+    }
 }
 
 /// The window.
@@ -763,6 +798,18 @@ impl RemoteView {
     }
 
     /// Shows why the last request failed.
+    /// An entry of this list dropped into `into`: moved there under its name, unless it is
+    /// already there or `into` is the entry itself or lies inside it (`SPEC-0253` v4 behaviour
+    /// 10). A name taken in `into` is refused by the move itself, nothing is replaced.
+    pub fn drop_remote(&mut self, drag: &RemoteDrag, into: &str, cx: &mut Context<Self>) {
+        match move_target(drag, into) {
+            Ok(Some(to)) => cx.emit(RemoteEvent::Move(drag.path.clone(), to)),
+            Ok(None) => {}
+            Err(why) => self.show_error(why, cx),
+        }
+    }
+
+    /// Shows `error` in the list's status line.
     pub fn show_error(&mut self, error: String, cx: &mut Context<Self>) {
         self.asked = None;
         self.busy = None;
@@ -1545,6 +1592,19 @@ impl Render for RemoteView {
             .child(
                 div()
                     .id("remote-list")
+                    // A drop below the rows goes into the folder shown (`SPEC-0253` v4
+                    // behaviour 10).
+                    .when_some(self.place.as_ref().map(|(_, f)| f.clone()), |d, shown| {
+                        let shown_remote = shown.clone();
+                        d.on_drop(cx.listener(move |this, drag: &RemoteDrag, _, cx| {
+                            this.drop_remote(drag, &shown_remote, cx);
+                        }))
+                        .on_drop(cx.listener(
+                            move |_, drag: &ProjectDrag, _, cx| {
+                                cx.emit(RemoteEvent::Upload(drag.0.clone(), shown.clone()));
+                            },
+                        ))
+                    })
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
@@ -1577,8 +1637,39 @@ impl Render for RemoteView {
                             }
                             _ => None,
                         };
+                        // An entry can be dragged; a folder, the entries in a folder and ".."
+                        // take a drop into that folder (`SPEC-0253` v4 behaviour 10).
+                        let shown = self.place.as_ref().map(|(_, f)| f.clone());
+                        let (dragged, into) = match &row {
+                            Row::Entry(e, folder, _) => {
+                                let path = ferris_idea_remote::join(folder, &e.name);
+                                let dir = e.kind == EntryKind::Dir;
+                                let into = if dir { path.clone() } else { folder.clone() };
+                                (Some((RemoteDrag { path, dir }, e.name.clone())), Some(into))
+                            }
+                            Row::Up => (None, shown.as_deref().map(ferris_idea_remote::parent)),
+                            _ => (None, None),
+                        };
                         div()
                             .id(("remote-row", i))
+                            .when_some(dragged, |d, (drag, name)| {
+                                d.on_drag(drag, move |_, _, _, cx| {
+                                    let name = name.clone();
+                                    cx.new(|_| DragGhost(name))
+                                })
+                            })
+                            .when_some(into, |d, into| {
+                                let hover = c(p.tree_hover);
+                                let into_remote = into.clone();
+                                d.drag_over::<RemoteDrag>(move |s, _, _, _| s.bg(hover))
+                                    .drag_over::<ProjectDrag>(move |s, _, _, _| s.bg(hover))
+                                    .on_drop(cx.listener(move |this, drag: &RemoteDrag, _, cx| {
+                                        this.drop_remote(drag, &into_remote, cx);
+                                    }))
+                                    .on_drop(cx.listener(move |_, drag: &ProjectDrag, _, cx| {
+                                        cx.emit(RemoteEvent::Upload(drag.0.clone(), into.clone()));
+                                    }))
+                            })
                             .relative()
                             .h(px(22.))
                             .flex()
@@ -1677,6 +1768,21 @@ pub fn expand<T: 'static>(
         });
     })
     .detach();
+}
+
+/// Where a dragged entry goes when dropped into `into`: `None` when it is already there, an
+/// error when `into` is the entry itself or inside it (`SPEC-0253` v4 behaviour 10).
+fn move_target(drag: &RemoteDrag, into: &str) -> Result<Option<String>, String> {
+    let from = drag.path.trim_end_matches('/');
+    let into_t = into.trim_end_matches('/');
+    let name = from.rsplit('/').next().unwrap_or(from);
+    if drag.dir && (into_t == from || into_t.starts_with(&format!("{from}/"))) {
+        return Err(format!("Cannot move {from} into itself"));
+    }
+    if ferris_idea_remote::parent(from).trim_end_matches('/') == into_t {
+        return Ok(None);
+    }
+    Ok(Some(ferris_idea_remote::join(into, name)))
 }
 
 /// Row of entry `name` of the folder shown (depth 0; `SPEC-0253` behaviour 4).
@@ -1780,6 +1886,33 @@ fn keys(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `SPEC-0253` v4 behaviour 10: a drop moves under the entry's name, does nothing in its own
+    /// folder, and refuses a folder dropped into itself or below itself.
+    #[test]
+    fn a_dropped_entry_moves_under_its_name() {
+        let file = RemoteDrag {
+            path: "/home/u/p/a.txt".into(),
+            dir: false,
+        };
+        assert_eq!(
+            move_target(&file, "/home/u/p/src"),
+            Ok(Some("/home/u/p/src/a.txt".into()))
+        );
+        assert_eq!(move_target(&file, "/home/u/p"), Ok(None));
+        assert_eq!(move_target(&file, "/home/u/p/"), Ok(None));
+        let dir = RemoteDrag {
+            path: "/home/u/p/src".into(),
+            dir: true,
+        };
+        assert!(move_target(&dir, "/home/u/p/src").is_err());
+        assert!(move_target(&dir, "/home/u/p/src/deep").is_err());
+        assert_eq!(
+            move_target(&dir, "/home/u/p/srcx"),
+            Ok(Some("/home/u/p/srcx/src".into()))
+        );
+        assert_eq!(move_target(&dir, "/"), Ok(Some("/src".into())));
+    }
 
     /// SPEC-0028 v8 AK-15: the list's shortcuts take Ctrl outside macOS, and its help says so.
     #[test]

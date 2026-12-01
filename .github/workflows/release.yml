@@ -24,8 +24,9 @@
 #
 # Started by hand, `action` chooses:
 #   dry-run    builds every file as for a tag and only attaches them to the workflow run
-#   draft      as for a pushed tag, for the draft of `tag` (v<version> or v<version>-<suffix>); a tag
-#              that was not pushed is not created: the draft only names it
+#   draft      as for a pushed tag, for the draft of `tag` (v<version> or v<version>-<suffix>). For a
+#              tag that was not pushed (a test), create the draft first with the maintainer's own
+#              login: the run's token may not create a release for a missing tag
 #   finalize   step 3 for the draft of `tag`; `publish` only for a pushed tag vX.Y.Z
 #
 # Not built here: Windows (no Windows backend of the window yet, docs/architecture/WINDOWS_PORT.md).
@@ -239,14 +240,15 @@ jobs:
           if [ "$EXISTS" = true ]; then
             # A draft can still change: a second run of this job replaces its own files.
             gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber assets/*
-          elif [ "$GITHUB_EVENT_NAME" = push ]; then
-            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
-              --title "Ferris IDEA $TAG" --notes-file notes.md assets/*
           else
-            # Started by hand: the draft names the tag without creating it (finalize publishes only a
-            # draft whose tag was pushed).
-            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" \
-              --title "Ferris IDEA $TAG" --notes-file notes.md assets/*
+            # Only for a pushed tag: the run's token may not create a release whose tag does not
+            # exist yet (GitHub answers 403). For a test draft started by hand, the maintainer
+            # creates the draft first: gh release create <tag> --draft --target <commit>.
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
+              --title "Ferris IDEA $TAG" --notes-file notes.md assets/* || {
+              echo "::error::no release $TAG and no such tag: push the tag, or create the draft first (gh release create $TAG --draft --target <commit>)"
+              exit 1
+            }
           fi
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,assets \
             --jq '"draft: \(.isDraft)", (.assets[] | "  \(.name)  \(.size)")'

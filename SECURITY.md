@@ -64,6 +64,10 @@ gh attestation verify <file> --repo DamienDrash/ferris-idea
 sha256sum -c --ignore-missing SHA256SUMS
 ```
 
+The attestation is also a file of the release, `ferris-idea-<version>.intoto.jsonl` (and
+`ferris-idea-mcp-<version>.mcpb.intoto.jsonl` for the MCP bundle), for a check without the GitHub
+API: `gh attestation verify <file> --repo DamienDrash/ferris-idea --bundle <that file>`.
+
 ## Scope
 
 In scope, with the documents that state the intended behaviour:

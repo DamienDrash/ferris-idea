@@ -1,0 +1,110 @@
+# Advisories of Cargo.lock that OSV-Scanner (and with it the OpenSSF Scorecard) reports but that do
+# not apply to the program Ferris IDEA ships. Every entry names why. Reviewed 2026-12-01 with
+# OSV-Scanner 2.7.1; the matching cargo-deny decisions, with their dates, are in deny.toml.
+#
+# Rules: an advisory with a fixed release is fixed by updating, not listed here (2026-12-01:
+# curve25519-dalek 5.1.0, snow 0.10.3, Flask >= 3.1.3 in the test project). An entry goes when the
+# crate leaves Cargo.lock or a fix reaches the crate that pulls it in. Check:
+#   osv-scanner scan source -r .
+# Unlike cargo-deny, this file matches the advisory id for every version of the crate, so a new
+# vulnerable path of the same crate needs a new review.
+
+# --- Unmaintained (informational, no known vulnerability), already accepted in deny.toml ---
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2025-0052"
+reason = "async-std unmaintained: only through zed-async-tar in gpui_http_client's download helper, which no Ferris IDEA crate calls. Goes with a GPUI change."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0441"
+reason = "pin-utils unmaintained: only through async-std, see RUSTSEC-2025-0052."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2025-0134"
+reason = "rustls-pemfile unmaintained: only through zed-reqwest in gpui_http_client, which no Ferris IDEA crate calls."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0543"
+reason = "chrono unmaintained, no known vulnerability and no maintained successor release; pulled in by arrow, rmcp, schemars and tiberius. Revisit when an advisory names a vulnerability."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2024-0384"
+reason = "instant unmaintained: only through fastrand 1.9 on wasm targets; not in the macOS, Linux or Windows build."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2024-0436"
+reason = "paste unmaintained: compile-time macro only (metal, rav1e, pulp, oracle); nothing of it is in the binary."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0173"
+reason = "proc-macro-error2 unmaintained: compile-time macro only, through stacksafe-macro in GPUI."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0374"
+reason = "basic-toml unmaintained: only through askama_derive 0.16.1 (newest), which reads its template configuration at compile time; nothing of it is in the binary."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0206"
+reason = "rustybuzz unmaintained: through cosmic-text (GPUI, Linux) and usvg 0.45 (GPUI); input is installed system fonts, not project content."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0192"
+reason = "ttf-parser unmaintained: same paths and same limit as RUSTSEC-2026-0206."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0371"
+reason = "zbus_names unmaintained (merged into zbus 6): through zbus 5 in ashpd and oo7, Linux only; GPUI and the pairing key store share the release."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0370"
+reason = "zvariant unmaintained: same path as RUSTSEC-2026-0371."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0372"
+reason = "zvariant_derive unmaintained: same path as RUSTSEC-2026-0371."
+
+# --- Unsound APIs in code that is not compiled into the program ---
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0183"
+reason = "git2 0.20.4 Remote::list: git2 is only in the dev-dependency graph (gpui_util's test-support feature, which calls Repository::init); `cargo tree -i git2 -e normal,build` is empty. Ferris IDEA's Git support uses gix. The fix (0.21) needs a GPUI release."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0184"
+reason = "git2 0.20.4 BlameHunk signatures: same as RUSTSEC-2026-0183; Blame::blame_buffer is never called."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0574"
+reason = "heapless 0.8.0: only through faster-hex 0.10.1 (gix-hash), which uses heapless::{String, Vec} only under cfg(not(feature = \"alloc\")); our build enables alloc and std, so no heapless code is compiled. The affected sorted_linked_list API is never used. Goes when gix moves to faster-hex 2."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0575"
+reason = "heapless Spsc::peek: not compiled, see RUSTSEC-2026-0574."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0576"
+reason = "heapless IndexMap::truncate: not compiled, see RUSTSEC-2026-0574."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0577"
+reason = "heapless panicking Drop: not compiled, see RUSTSEC-2026-0574."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0578"
+reason = "heapless SortedLinkedList::zeroize: not compiled, see RUSTSEC-2026-0574."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0579"
+reason = "heapless Deque TryFrom: not compiled, see RUSTSEC-2026-0574."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0580"
+reason = "heapless pool race: not compiled, see RUSTSEC-2026-0574."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0581"
+reason = "heapless Deque::make_contiguous: not compiled, see RUSTSEC-2026-0574."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0582"
+reason = "heapless IndexMap::insert: not compiled, see RUSTSEC-2026-0574."

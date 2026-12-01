@@ -171,8 +171,9 @@ def cask(rel, dmgs):
         url = url_tail % a
         arch = {"universal": "", "arm64": "  depends_on arch: :arm64\n",
                 "x86_64": "  depends_on arch: :x86_64\n"}[a]
-    # Homebrew's style check (Homebrew/OSDependsOn) wants macOS-only casks to say so.
-    depends = f"  depends_on :macos\n{arch}\n"
+    # Homebrew's style check wants macOS-only casks to say so (Homebrew/OSDependsOn), and its
+    # depends_on stanzas sorted by their key: arch before macos (Cask/StanzaOrder).
+    depends = f"{arch}  depends_on :macos\n\n"
     return f'''# {HEADER}
 cask "ferris-idea" do
 {head}

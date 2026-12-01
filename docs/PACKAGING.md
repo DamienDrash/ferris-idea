@@ -67,9 +67,15 @@ behaviour 16); the files then lose `-unsigned` and get a `.minisig`.
    The DMG is not in `SHA256SUMS` and has no GitHub attestation: Apple's notarization ticket and its
    own `.sha256` file stand for it.
 4. The maintainer publishes the draft.
-5. `python3 -I scripts/packaging/generate.py vX.Y.Z` writes the manifests below from the published
-   release (next section); a pull request with them starts the **Packages** workflow.
-6. With the Packages workflow green, the manifests go to their places (table below).
+5. Publishing the release starts two workflows of the public repository ("After a release" below):
+   **Manifests after a release** writes the manifests from the published release and offers them
+   as the branch `packaging/vX.Y.Z` (with a Packages run and, where allowed, a pull request) and
+   updates the tap; **MCP bundle and registry** attaches the MCP Bundle and publishes the version
+   to the MCP Registry. By hand the same is `python3 -I scripts/packaging/generate.py vX.Y.Z`.
+6. With the Packages workflow green, the manifests go to their places (table below). The next
+   version's cut in the development repository runs `generate.py` for the newest public release
+   too, so an export never carries manifests older than that release: the cask's `brew audit`
+   fails as soon as a newer release exists than the one it names.
 
 ## Manifests
 
@@ -121,6 +127,43 @@ and Scoop, Chocolatey and `winget validate` on Windows. A manager without a mani
 - **winget:** a pull request that adds `manifests/d/DamienDrash/FerrisIDEA/<version>/` with the four
   files of `packaging/winget/<version>/` (for example `wingetcreate submit packaging/winget/<version>`).
   winget does not need a signed installer; SmartScreen warns on first start of an unsigned one.
+
+## After a release
+
+Two workflows of the public repository start when a release is published. Both can be run by hand
+for a tag (Actions tab, "Run workflow").
+
+**Manifests after a release** (`.github/workflows/manifests.yml`) runs `generate.py` for the tag
+with the run's read-only token and compares the result with `main`. When the manifests differ, it
+
+- pushes them as the branch `packaging/<tag>` and starts the Packages workflow on that branch;
+- opens a pull request from it, if the repository lets workflows open pull requests (Settings ›
+  Actions › General › "Allow GitHub Actions to create and approve pull requests"). That setting is
+  off, so the run's summary links the branch instead. A pull request opened by a workflow does not
+  start the required checks by itself; the maintainer closes and reopens it once;
+- copies the cask into the tap `DamienDrash/homebrew-tap`, if the repository secret
+  `HOMEBREW_TAP_TOKEN` exists: a fine-grained token with "Contents: read and write" on that one
+  repository and nothing else, made by the maintainer. Without the secret the job says what to
+  copy by hand. The tap's own test installs the cask after every push.
+
+The development repository gets the manifests like any accepted outside change (the public
+repository is a one-way export), and its next version cut regenerates them anyway.
+
+**MCP bundle and registry** (`.github/workflows/mcp-bundle.yml`) builds
+`ferris-idea-mcp-<v>.mcpb` with `scripts/mcpb/build.py`, checks its manifest with the MCP Bundle
+tool (`@anthropic-ai/mcpb validate`), attaches it, its `.sha256` file and its build provenance to the
+release, and publishes [`server.json`](../server.json) with the bundle's URL and SHA-256 to the
+official [MCP Registry](https://registry.modelcontextprotocol.io/v0/servers?search=io.github.DamienDrash/ferris-idea)
+as `io.github.DamienDrash/ferris-idea`. The Registry login is the run's GitHub OIDC token; no key or
+password is involved, and the `mcp-publisher` program is checked with cosign before it runs.
+
+The bundle holds **no copy of the IDE**: the launcher `packaging/mcpb/ferris-idea-mcp`, the
+manifest, the icon and the licence. The launcher starts `ferris-idea mcp <project folder>` of the
+Ferris IDEA the user installed (DMG or cask on macOS; `.deb`, AppImage or archive on Linux), or of
+the program named in the bundle's setting "Ferris IDEA program". The macOS program is signed and
+notarized only inside its app, so a copy outside it would not pass Gatekeeper. The zip is
+reproducible: the same version gives the same SHA-256, which is why the committed `server.json`
+can carry the bundle's checksum before the release exists.
 
 ## Notes
 

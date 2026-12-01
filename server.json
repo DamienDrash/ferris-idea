@@ -8,12 +8,12 @@
     "url": "https://github.com/DamienDrash/ferris-idea",
     "source": "github"
   },
-  "version": "1.5.0",
+  "version": "1.5.1",
   "packages": [
     {
       "registryType": "mcpb",
-      "identifier": "https://github.com/DamienDrash/ferris-idea/releases/download/v1.5.0/ferris-idea-mcp-1.5.0-macos-arm64.mcpb",
-      "fileSha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "identifier": "https://github.com/DamienDrash/ferris-idea/releases/download/v1.5.1/ferris-idea-mcp-1.5.1.mcpb",
+      "fileSha256": "0c1a411f49c69c6981153407abc9de6bca97ddb2a749aad5c35ea40fc20aa197",
       "transport": {
         "type": "stdio"
       }

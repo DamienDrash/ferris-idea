@@ -22,6 +22,8 @@
   <a href="#what-an-agent-can-do-with-it"><img alt="MCP server" src="https://img.shields.io/badge/MCP-server-4C566A?style=flat-square"></a>
   <br>
   <a href="https://registry.modelcontextprotocol.io/v0/servers?search=io.github.DamienDrash/ferris-idea"><img alt="Official MCP Registry: io.github.DamienDrash/ferris-idea" src="https://img.shields.io/badge/MCP%20Registry-io.github.DamienDrash%2Fferris--idea-4C566A?style=flat-square"></a>
+  <a href="https://lobehub.com/mcp/damiendrash-ferris-idea"><img alt="Listed on LobeHub MCP" src="https://lobehub.com/badge/mcp/damiendrash-ferris-idea"></a>
+  <a href="https://glama.ai/mcp/servers/DamienDrash/ferris-idea"><img alt="DamienDrash/ferris-idea MCP server on Glama" src="https://glama.ai/mcp/servers/DamienDrash/ferris-idea/badges/score.svg"></a>
   <a href="https://scorecard.dev/viewer/?uri=github.com/DamienDrash/ferris-idea"><img alt="OpenSSF Scorecard" src="https://api.scorecard.dev/projects/github.com/DamienDrash/ferris-idea/badge"></a>
   <a href="https://www.bestpractices.dev/projects/17348"><img alt="OpenSSF Best Practices" src="https://www.bestpractices.dev/projects/17348/badge"></a>
   <a href="https://github.com/DamienDrash/ferris-idea/actions/workflows/reuse.yml"><img alt="REUSE compliance check" src="https://github.com/DamienDrash/ferris-idea/actions/workflows/reuse.yml/badge.svg?branch=main"></a>

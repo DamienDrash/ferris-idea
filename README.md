@@ -63,7 +63,7 @@ database tooling.
 > [!WARNING]
 > **Version 1.0 (v1.0.0), for two workflows.** A signed and notarized download for macOS on Apple
 > Silicon is on the [latest release](https://github.com/DamienDrash/ferris-idea/releases/latest);
-> elsewhere you build it from source. The window is verified on macOS on Apple Silicon only. Of 57 feature rows, 37 are checked side by side against the reference; many newer
+> unsigned Linux packages are there too, on Windows you build it from source. The window is verified on macOS on Apple Silicon only. Of 57 feature rows, 37 are checked side by side against the reference; many newer
 > features have only automated tests. No external security review. Every known gap:
 > [Development Status](#development-status).
 
@@ -980,8 +980,9 @@ What is missing or weak:
   the headless tests run, and the window self-test passed once in a virtual machine on a virtual
   X display ([report](docs/quality/QG-1-LINUX-WINDOW.md)); the window on a real Linux desktop is
   not verified. There is no Windows desktop build.
-- **One download.** The DMG is for macOS on Apple Silicon only. There are no Linux or Windows
-  packages and no auto-update.
+- **Signed download for macOS only.** The DMG for macOS on Apple Silicon is signed and notarized.
+  The Linux packages (since v1.5.1) are unsigned, covered by `SHA256SUMS` and build provenance;
+  the window is verified on macOS only. There are no Windows packages and no auto-update.
 - **You install the language tools.** Language servers and debug adapters are not bundled.
 - **Database tools are the weakest group** in the score (87.1 %): six of its eleven rows are not
   yet compared side by side. 28 of 41 connectors were never run against the real system.
@@ -1008,7 +1009,8 @@ What is missing or weak:
 ## Platforms and Requirements
 
 The [latest release](https://github.com/DamienDrash/ferris-idea/releases/latest) has a signed and
-notarized DMG for macOS on Apple Silicon. On every other platform, build from source.
+notarized DMG for macOS on Apple Silicon and, since v1.5.1, unsigned Linux packages for x86_64 and
+aarch64 (portable archive, AppImage, Debian package). On Windows, build from source.
 
 | Target | State |
 |---|---|
@@ -1041,6 +1043,7 @@ is missing.
 |---|---|---|
 | Direct download, macOS on Apple Silicon | the signed and notarized DMG on the [latest release](https://github.com/DamienDrash/ferris-idea/releases/latest); open it and drag Ferris IDEA to Applications | Works |
 | Build from source, macOS on Apple Silicon (other systems: [Platforms](#platforms-and-requirements)) | [Build from Source](#build-from-source) | Works |
+| Direct download, Linux x86_64 and aarch64 | AppImage, `.deb` or portable archive on the [latest release](https://github.com/DamienDrash/ferris-idea/releases/latest); unsigned, check with `SHA256SUMS` and `gh attestation verify` | Works (the window is verified on macOS only) |
 | Homebrew (tap `damiendrash/tap`), macOS on Apple Silicon | `brew install --cask damiendrash/tap/ferris-idea` (the notarized app, and the `ferris-idea` command) | Works |
 | winget (`DamienDrash.FerrisIDEA`), Windows | — | Planned |
 | Scoop (bucket `DamienDrash/scoop-bucket`), Windows | — | Planned |

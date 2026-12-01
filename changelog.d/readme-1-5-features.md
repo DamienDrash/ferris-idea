@@ -1,0 +1,2 @@
+### Changed
+- The README explains what is new in 1.5 with four animations recorded from the real window of the v1.5.1 release build (Tickets boards, Move to on Kanban, inline completion word by word, Zoom IDE), shows the stage as "stage: stable" instead of "status: 1.0", and brings every section to v1.5.1: feature rows compared side by side are marked Works, new areas for tickets and agents, counts of tools, rights and rows, install channels and the missing Windows build (#PR)

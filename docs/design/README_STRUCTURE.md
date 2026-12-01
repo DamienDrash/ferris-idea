@@ -1,6 +1,6 @@
 # README structure
 
-**Status:** v4 · 2026-12-01 (banner, badges per DESIGN_SYSTEM §8, Install section) · v3 · 2026-11-14 · the README is the product's front page. v1 (2026-10-31) derived the
+**Status:** v5 · 2026-12-01 (section 6a What's New with demo animations; stage badge) · v4 · 2026-12-01 (banner, badges per DESIGN_SYSTEM §8, Install section) · v3 · 2026-11-14 · the README is the product's front page. v1 (2026-10-31) derived the
 order from the ArtCraft family (analysis §4).
 v2 followed the project owner's brief of 2026-11-14: carry all the information a reader may want,
 say openly what the idea was, what the goal is now, how far the project is and what comes next,
@@ -30,6 +30,7 @@ what is inside.
 | 4 | Status callout | `> [!WARNING]`: stage, no downloads, verified platform, rows compared side by side, no security review | no percentage against the reference on the first screen |
 | 5 | Highlights | about eight bullets, each a capability and a status word | |
 | 6 | Use It, or Not Yet | who should try it, who should not yet | in the reader's terms |
+| 6a | What's New in X.Y | the features of the newest minor versions, a paragraph each with its status word, animations of the real window from `docs/media/demos/`, then a short list of the rest | animations only from the real application, driven by `ferris-idea drive` or recorded from the window, with a caption naming the build and the commands; replaced at the next minor version |
 | 7 | What an Agent Can Do with It | definition in two paragraphs; permission-alert image; Mermaid diagram; Try It in Five Minutes (build, connect, client-neutral configuration, ways in, five steps with captures, more examples in details); How It Differs; What an Agent Can Use (details); What Keeps You in Control; What the Model Does Not Cover under `> [!CAUTION]`; What Leaves Your Machine | real output only, edits to it named in the caption; known gaps named as gaps; each limit with its planned fix; no tool counts of other products |
 | 8 | Features | status legend with what Works does not mean; summary table; database image; one `<details>` per area with *Feature · Status · Notes* | one status word per row, never "Works to Experimental" |
 | 9 | Remote Development | status table; `> [!NOTE]` on the unaudited composition; what the code is written to enforce, as short paragraphs in details | never "secure", "quantum-safe", "audited", "enforces" as an absolute |
@@ -67,7 +68,9 @@ content is removed together with the sentence that leads to it.
 
 Capture rules: themes Ferris IDEA Dark and Ferris IDEA Light only, never the dark theme taken from the
 open platform files; window 1440×900 exported at 2×; the same sample project in every image; no
-real host names, user names or paths; images in `docs/images/` under 1 MB each.
+real host names, user names or paths; images in `docs/images/` under 1 MB each; animations in
+`docs/media/demos/` as animated WebP under 3 MB each, with a README there that says how they were
+made.
 
 ## Rendering rules for GitHub
 
@@ -75,7 +78,7 @@ real host names, user names or paths; images in `docs/images/` under 1 MB each.
   one image that reads on both. The wordmark and the horizontal logo are for dark surfaces only
   and are not used on their own in the README; the banner carries the wordmark in its own dark and
   light variants (BRAND_GUIDELINES §4).
-- Only assets from `docs/design/assets/` and, once they exist, `docs/images/`. No external image
+- Only assets from `docs/design/assets/`, `docs/images/` and `docs/media/demos/`. No external image
   hosts except the badge services of DESIGN_SYSTEM §8 (shields.io, github.com for the CI
   badge, and an earned badge's own host once it is granted).
 - Every image has alt text; every screenshot has a caption with what is shown and the version.

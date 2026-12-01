@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <a href="#development-status"><img alt="Status: 1.0" src="https://img.shields.io/badge/status-1.0-A3BE8C?style=flat-square"></a>
+  <a href="#development-status"><img alt="Stage: stable" src="https://img.shields.io/badge/stage-stable-A3BE8C?style=flat-square"></a>
   <a href="https://github.com/DamienDrash/ferris-idea/actions/workflows/ci.yml"><img alt="CI of the public repository" src="https://github.com/DamienDrash/ferris-idea/actions/workflows/ci.yml/badge.svg?branch=main"></a>
   <a href="https://github.com/DamienDrash/ferris-idea/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/DamienDrash/ferris-idea?style=flat-square&label=release&color=88C0D0"></a>
   <a href="https://github.com/DamienDrash/ferris-idea/releases"><img alt="Downloads of all releases" src="https://img.shields.io/github/downloads/DamienDrash/ferris-idea/total?style=flat-square&label=downloads&color=88C0D0"></a>
@@ -27,7 +27,7 @@
   <a href="https://scorecard.dev/viewer/?uri=github.com/DamienDrash/ferris-idea"><img alt="OpenSSF Scorecard" src="https://api.scorecard.dev/projects/github.com/DamienDrash/ferris-idea/badge"></a>
   <a href="https://www.bestpractices.dev/projects/17348"><img alt="OpenSSF Best Practices" src="https://www.bestpractices.dev/projects/17348/badge"></a>
   <a href="https://github.com/DamienDrash/ferris-idea/actions/workflows/reuse.yml"><img alt="REUSE compliance check" src="https://github.com/DamienDrash/ferris-idea/actions/workflows/reuse.yml/badge.svg?branch=main"></a>
-  <a href="https://github.com/DamienDrash/ferris-idea/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/DamienDrash/ferris-idea?style=flat-square&color=4C566A"></a>
+  <a href="https://github.com/DamienDrash/ferris-idea"><img alt="GitHub stars" src="https://img.shields.io/github/stars/DamienDrash/ferris-idea?style=flat-square&color=4C566A"></a>
   <a href="https://github.com/sponsors/DamienDrash"><img alt="Sponsor on GitHub" src="https://img.shields.io/github/sponsors/DamienDrash?style=flat-square&label=sponsor&color=4C566A"></a>
 </p>
 
@@ -52,9 +52,9 @@
 
 Ferris IDEA is a desktop IDE written in Rust: editor, code insight through language servers,
 debugger, Git, database tools, HTTP client and terminal in one window. It is also what we call an
-**IDE AI harness**: more than 300 of its operations are typed MCP tools, so an agent you bring can
+**IDE AI harness**: more than 400 of its operations are typed MCP tools, so an agent you bring can
 rename a symbol, stop at a breakpoint or run SQL through the IDE instead of through a shell, and every tool
-that changes something checks one of 15 rights you grant per workspace, or a database permission
+that changes something checks one of 18 rights you grant per workspace, or a database permission
 you grant per connection. The first commit
 is from 2026-10-30; the code was written almost entirely by AI agents, and no person has read all
 of it. One human project owner decides scope and approvals, and its functional target is the scope of IntelliJ IDEA Ultimate, including
@@ -63,11 +63,13 @@ database tooling.
 <sub>Independent project: not affiliated with, endorsed by, or sponsored by JetBrains. Full notice: <a href="#independent-project-notice">Independent Project Notice</a>.</sub>
 
 > [!WARNING]
-> **Version 1.0 (v1.0.0), for two workflows.** A signed and notarized download for macOS on Apple
-> Silicon is on the [latest release](https://github.com/DamienDrash/ferris-idea/releases/latest);
-> unsigned Linux packages are there too, on Windows you build it from source. The window is verified on macOS on Apple Silicon only. Of 57 feature rows, 37 are checked side by side against the reference; many newer
-> features have only automated tests. No external security review. Every known gap:
-> [Development Status](#development-status).
+> **Stage stable (the 1.0 stage, since v1.0.0), for two workflows; current release v1.5.1.** A
+> signed and notarized download for macOS on Apple Silicon is on the
+> [latest release](https://github.com/DamienDrash/ferris-idea/releases/latest); unsigned Linux
+> packages are there too; there is no Windows build. The window is verified on macOS on Apple
+> Silicon only. Of 57 feature rows, 44 are checked side by side against the reference; many newer
+> features, among them everything new in 1.5, have only automated tests. No external security
+> review. Every known gap: [Development Status](#development-status).
 
 ## Highlights
 
@@ -78,10 +80,14 @@ Each line carries a status word; the words are defined under [Features](#feature
   and Kotlin, through language servers you install: **Works**
 - Debugger over DAP with six adapters; test runner with a result tree: **Works**
 - Git from status to rebase, with hooks: **Works**
-- SQL console, result grid and data editing: **Works**; 13 database connectors tested live:
-  **Experimental**
+- SQL console, result grid, data editing, schema tree, ER diagrams, schema comparison and query
+  plan, compared side by side: **Works**; 13 database connectors tested live: **Experimental**
 - All of the above as MCP tools for an agent, under rights: **Experimental**
 - Remote projects over SSH with a backend on the host: **Experimental**
+- Tickets with List, Kanban, Scrum, Gantt and Eisenhower boards, shared by people and agents:
+  **Experimental**
+- An Agents tab that runs Claude Code and other agents in the window, asking before changes by
+  default: **Experimental**
 - No account and no license check in the product; no telemetry or update check was found by static
   reading of the code
 
@@ -92,14 +98,97 @@ Each line carries a status word; the words are defined under [Features](#feature
 - you build agents and want to see what they do with a debugger, a database session and
   refactorings instead of a shell;
 - you want to read a specification-first codebase written by agents;
-- you work on macOS on Apple Silicon and are willing to build from source.
+- you work on macOS on Apple Silicon (signed download or Homebrew), or on Linux and accept a
+  window that is not verified there yet.
 
 **Do not use it yet if**
 
 - you need an IDE for daily work;
-- you are on Windows, or on Linux and need the window;
+- you are on Windows (there is no Windows build), or on Linux and need a verified window;
 - you need a screen reader;
 - you need an audited security boundary between an agent and your machine.
+
+## What's New in 1.5
+
+Versions 1.3.0 to 1.5.1 (2026-11-24 to 2026-12-01) added the features below. Each one has
+automated tests; none of them is part of the side-by-side comparison yet, so each is
+**Experimental**. Complete lists: [CHANGELOG.md](CHANGELOG.md).
+
+The animations are recorded from the notarized release build of v1.5.1 on a demo project. A script
+drove the window through its own UI driver (`ferris-idea drive click`, `press`, `invoke`), and every
+frame is a `ferris-idea drive screenshot` of the window; nothing was drawn or edited afterwards. The
+bar "Automated by ferris-idea-drive" in some frames is the window's own sign that a script drives
+it. How they were made: [docs/media/demos](docs/media/demos/README.md).
+
+**Tickets and boards.** View › Tool Windows › Tickets keeps the project's tickets as text files and
+shows them as a list or as four boards: Kanban with a column per state, Scrum with the backlog, the
+iteration, a burndown and the velocity, Gantt with the critical path and late items, and an
+Eisenhower matrix by priority and urgency. Tickets carry an estimate, an iteration, start and due
+dates and dependencies. Agents read and change the same tickets over MCP (`ticket_board`,
+`ticket_scrum`, `gantt_schedule`, `ticket_eisenhower`); a change of priority or of a planning field
+by an agent waits for your confirmation in the window.
+
+<p align="center">
+  <img src="docs/media/demos/tickets-boards.webp" width="100%" alt="Animation of the Tickets tool window on a demo shop project: the list of tickets, then the Kanban board with columns proposed, ready, assigned and in progress, the Scrum board with backlog, sprint-3 groups, burndown and velocity bars, the Gantt chart with the critical path and bars marked late, and the Eisenhower matrix with the quadrants Do now, Plan, Hand off and Later; the selected ticket's fields stay on the right">
+</p>
+
+<p align="center"><sub>List, Kanban, Scrum, Gantt and Eisenhower on the same 18 demo tickets · <code>ferris-idea drive click id=tickets-view-…</code> · v1.5.1 release build, Ferris IDEA Dark, IDE zoom 80 %, 2026-12-01</sub></p>
+
+**Moving a ticket.** Move to in the ticket's detail offers only the states the state table allows
+from where the ticket is; on the Kanban board a card can also be dragged to another column, and a
+refused move says why. Columns take a WIP limit with − and +.
+
+<p align="center">
+  <img src="docs/media/demos/tickets-kanban-move.webp" width="100%" alt="Animation of the Kanban board: the ticket Sitemap for search engines is selected in the proposed column and moved with Move to into ready, then assigned, then in progress; the column counts change with each step and the detail on the right shows the new state and the next allowed states">
+</p>
+
+<p align="center"><sub>Move to along the state table: proposed, ready, assigned, in progress · <code>ferris-idea drive click id=tickets-move-…</code> · v1.5.1 release build, 2026-12-01</sub></p>
+
+**Inline AI suggestions, word by word.** With inline completion switched on, a pause in typing asks
+the model for the code at the caret and shows it in grey. ⌥→ takes the next word, ⌘→ the rest of
+the line, Tab all of it; the rest stays shown. Completion can use a model and an endpoint of its
+own, for example a small local code model, and the fill-in-the-middle form of the completions API.
+Nothing is sent until you switch the assistant on and name an endpoint.
+
+<p align="center">
+  <img src="docs/media/demos/inline-completion-word-line.webp" width="100%" alt="Animation of the editor on prices.py: after Return inside the function net_price a grey two-line suggestion appears, net equals gross divided by one plus vat_percent over 100, then return round of net to two places; three presses of Option-Right take it word by word, Command-Right takes the rest of the first line and then the second line">
+</p>
+
+<p align="center"><sub>⌥→ three times, then ⌘→ twice · <code>ferris-idea drive press alt-right</code>, <code>press cmd-right</code> · suggestions from a local stand-in server on 127.0.0.1 that answers every request with one fixed text (fill-in-the-middle form); no model, no API key · v1.5.1 release build, 2026-12-01</sub></p>
+
+**Zoom IDE.** ⌃⌥= and ⌃⌥- zoom every window as a whole in steps from 50 to 200 %, ⌃⌥0 resets it,
+and the status bar shows the zoom while it is not 100 %. The zoom is kept in the settings.
+
+<p align="center">
+  <img src="docs/media/demos/zoom-ide.webp" width="100%" alt="Animation of the whole Ferris IDEA window with cart.py open, zooming in from 100 to 200 percent in steps and back, then out to 80 percent and back to 100; the status bar shows Zoom and the percentage">
+</p>
+
+<p align="center"><sub>Zoom IDE from 100 to 200 % and down to 80 % · <code>ferris-idea drive invoke ZoomInIdeAction</code> / <code>ZoomOutIdeAction</code> · v1.5.1 release build, 2026-12-01</sub></p>
+
+**Also new in 1.3 to 1.5, without an animation:**
+
+- **Agents tab** in AI Chat: Claude Code and agents over ACP run in the window with their state,
+  modes and models; earlier Claude Code sessions continue with Continue; "Needs input" and "Needs
+  approval" lead to the sign-in, the approval with its diff or the task field. A new session starts
+  in the agent's mode that asks before changes; a mode without questions is only your choice.
+- **Send to Claude Code** sends the selected lines to Claude Code connected to the project.
+- **AI Chat:** "+" and @ attach files, a symbol's declaration, a commit or the project structure as
+  visible chips; Regenerate asks again and ‹ › steps through the answers.
+- **AI settings:** every field has Apply and Revert; a stored key is shown masked with Replace and
+  Remove.
+- **Run Anything:** Control twice runs a command line, a run configuration or an earlier command.
+- **Search Everywhere:** typing `/` lists the tab commands, Tab completes one (`/fi` Tab opens
+  Files).
+- **Project cockpit** (View › Tool Windows › Cockpit): tiles for flow, agents and pull requests,
+  with a weekly sparkline and threshold hints.
+- **Capability registry:** `ferris-idea capabilities` and the MCP tool `capabilities` list every
+  operation with a stable id, schemas, effects and rights.
+- **Containers** as a tree with networks, volumes and Kubernetes sections; **Java profiles** in
+  total time with a timeline per thread; **HTTP** Generate Request fills parameters and body.
+- **Project rooms** show the runs of others read-only and share terminals; **mobile apps** edit,
+  search, run and commit on the paired computer (simulator and emulator only).
+- **Install:** Homebrew cask for macOS and Linux packages (AppImage, Debian package, archive) on
+  every release.
 
 ## What an Agent Can Do with It
 
@@ -167,7 +256,7 @@ For any other MCP client, the same server as a configuration entry:
 | One tool call from a shell | `ferris-idea call <directory> <tool> ['<json>']` | Works |
 | Agent benchmark of recorded tool scripts, report as JSON | `ferris-idea agent-bench [<tasks folder>] [--out <file>]` | Experimental |
 | MCP over HTTP from the running window, with your unsaved editor text | `http://127.0.0.1:<port>/mcp`, bearer token per start | Experimental |
-| Drive the window from a shell | `ferris-idea drive <verb> …` | In progress |
+| Drive the window from a shell: window commands, clicks on annotated elements, typing into editors and popups, window screenshots on macOS | `ferris-idea drive <verb> …` | Experimental |
 
 MCP over HTTP is off by default. Switch it on in Settings › AI Assistant › "Serve MCP to local
 agents over HTTP"; it starts at once, without a restart. The running window then writes the HTTP
@@ -370,7 +459,8 @@ error: withheld: `.env` is on the list of files whose names commonly hold secret
 
 </details>
 
-<sub>Console blocks on this page: real output of a debug build of commit <code>1e57cd9f</code>, run on 2026-11-14 with an isolated settings folder on two small folders (a SQLite file with one table; two files). Edited for the page in two ways only: the long paths of the test folders are written as <code>~/shop</code>, <code>~/demo</code> and <code>~/.config/ferris-idea</code> (in the output the paths are absolute), and the last block is cut at <code>…</code>. The summary line of the dry run of <code>copy_file</code> says "Copied" although nothing was copied; that is the tool's wording today.</sub>
+<sub>Console blocks on this page: real output of a debug build of commit <code>1e57cd9f</code>, run on 2026-11-14 with an isolated settings folder on two small folders (a SQLite file with one table; two files). Edited for the page in two ways only: the long paths of the test folders are written as <code>~/shop</code>, <code>~/demo</code> and <code>~/.config/ferris-idea</code> (in the output the paths are absolute), and the last block is cut at <code>…</code>. The summary line of the dry run of <code>copy_file</code> says "Copied" although nothing was copied; that is the tool's wording today. Rechecked with the v1.5.1 release build on 2026-12-01:
+<code>workspace_info</code>, the refusals of <code>copy_file</code> and <code>run_command</code> without a right and the withheld <code>.env</code> answer as shown.</sub>
 
 ### How It Differs
 
@@ -388,29 +478,33 @@ benchmark is Planned.
 
 The agent path as a whole is **Experimental**: usable, tested by protocol tests, with hand tests
 open. That holds for every row, whatever status the same feature has in the window under
-[Features](#features). The window is driven by tools only in part: **In progress**, key presses
-only.
+[Features](#features). The window can be driven by tools in part (**Experimental**): window
+commands, screenshots, and clicks and keys on the elements that declare their effects.
 
 <details>
 <summary><b>Tools by area</b></summary>
 
-Grouped by tool name; each tool is counted in one group, and the groups add up to the tools counted
-in [Development Status](#development-status) on that date. A count says nothing about depth.
+Grouped by the domains of the capability registry: `ferris-idea capabilities <domain>` lists them
+with their schemas, effects and rights. Each tool is in one domain, and the domains add up to the
+tools counted in [Development Status](#development-status). Counted with v1.5.1 on 2026-12-01. A
+count says nothing about depth.
 
-| Area | Tools |
-|---|---|
-| Workspace, files, search, local history | 33 |
-| Code insight and inspections, through the language servers you installed | 35 |
-| Refactoring, code actions, formatting | 23 |
-| Git: status to rebase, with hooks and conflicts | 30 |
-| Debugger: breakpoints, stepping, variables, evaluate | 27 |
-| Databases: schemas, SQL, data, comparison, export | 41 |
-| Run, build, terminal, HTTP client, profiler | 28 |
-| Languages and environments, containers | 25 |
-| Remote hosts over SSH, remote projects, pairing, shared rooms | 45 |
-| Rights, trust, settings, plugins, the AI assistant | 20 |
-| Window: tabs, tool windows, dialogs, notifications, keymap | 11 |
-| Operate the window by role and name (`ui_*`) | 9 |
+| Domain | What it holds | Tools |
+|---|---|---|
+| `workspace` | files, search, local history, bookmarks, TODO | 33 |
+| `code` | code insight and inspections through the language servers you installed, refactoring, code actions, formatting, change sets | 77 |
+| `git` | status to rebase, with hooks and conflicts | 28 |
+| `debug` | breakpoints, stepping, variables, evaluate | 27 |
+| `database` | schemas, SQL, data, comparison, export | 42 |
+| `execution` | run configurations, build, terminal, environments, profiler | 38 |
+| `web` | HTTP client, endpoints | 7 |
+| `containers` | Docker and Kubernetes | 15 |
+| `remote` | SSH hosts, remote projects, pairing, project rooms | 54 |
+| `ui` | the window and its tool windows, tickets and planning, the cockpit, the Agents tab and the AI assistant, settings, plugins, the UI driver (`ui_*`) | 112 |
+
+When an MCP client starts, `tools/list` shows a core set of nine tools, among them `find_tools`,
+which finds the others by task; `?tools=all` in the HTTP address or `--tools all` on the command line lists every
+tool at once.
 
 </details>
 
@@ -418,10 +512,12 @@ in [Development Status](#development-status) on that date. A count says nothing 
 
 - **Rights per workspace.** Reading files of the workspace and previews are free. Every tool that
   changes something (project files, the repository, your settings, the state of the window, a
-  process, a database) checks one of 16 rights: `write`, `vcs-write`, `run`, `http`, `debug`,
+  process, a database) checks one of 18 rights: `write`, `vcs-write`, `run`, `http`, `debug`,
   `remote`, `ssh`, `trust`, `quit`, `terminal-read`, `ports`, `ui`, `secret-read`, `settings`,
   `recent-projects` (reading the folders of your other recent projects), `agents` (starting
-  and steering the coding agents you configured for the agent host). One
+  and steering the coding agents you configured for the agent host), `vault` (storing entries of
+  the internal vault, never reading a value), `ticket-write` (creating, commenting and moving
+  tickets). One
   table has a row per tool that names what it changes and which rights it checks, and tests fail
   for a tool without a row and for a change without a right
   ([SPEC-0053](docs/specifications/SPEC-0053-agent-permissions.md)).
@@ -436,9 +532,9 @@ in [Development Status](#development-status) on that date. A count says nothing 
   change data or schema runs only with `apply: true`. A file database lies inside the workspace,
   or you granted exactly that file
   ([SPEC-0012](docs/specifications/SPEC-0012-sql-over-mcp.md)).
-- **Preview first, on a part of the tools.** 93 tools have a `dry_run` parameter and act only
+- **Preview first, on a part of the tools.** 143 tools have a `dry_run` parameter and act only
   with `dry_run: false`; the database tools preview until the call says `apply: true` (counted
-  from the tool schemas, 2026-11-16).
+  from the capability registry of v1.5.1, 2026-12-01).
 - **Project trust.** In an untrusted project Ferris IDEA is built to run none of the project's code,
   whatever the rights, and to refuse every tool that names a connection of the project
   ([SPEC-0278](docs/specifications/SPEC-0278-project-trust-and-safe-mode.md)).
@@ -459,8 +555,9 @@ in [Development Status](#development-status) on that date. A count says nothing 
 > **Read this before you grant `run`, and before you connect an agent to a project you did not
 > write.** With `run`, in a trusted project, an agent starts programs as you. There is no sandbox.
 
-- **No sandbox.** There are no per-command allow lists. *Planned: tighter containment, after the
-  quality gate.*
+- **No sandbox for what an agent starts.** There are no per-command allow lists. A sandbox for
+  agent processes exists (Seatbelt on macOS, Landlock on Linux, MCP `sandbox_policy`), but
+  programs started with `run` do not run in it yet. *Planned: start them in it.*
 - **Some tools that only read start a program or reach a service of yours without a right.**
   Language servers start under project trust alone. So do the project's own formatter and linter
   (`format_file`, `prettier_file`, `eslint_file`, `optimize_imports`), also in a dry run. Commit
@@ -483,13 +580,15 @@ in [Development Status](#development-status) on that date. A count says nothing 
   `mcp.http`). Then it listens on loopback only, on a random port, with a new token per start and
   `Host` and `Origin` checks. The token is in a file only your user can read, which means every
   process running as you can read it. An agent can switch the transport off over MCP, never on.
-- **Results are rarely marked as untrusted.** 2 of the tool descriptions tell the agent not to
-  follow instructions in the result (`terminal_read`, `run_output`); 2 more mark plugin-supplied
-  names as untrusted data. Prompt injection through file content remains possible. *Planned:
-  marking on every tool that returns project, terminal, database or web content.*
-- **The UI driver is early.** External clients can press keys; pointer actions, typing into
-  editors and screenshots answer `unsupported`. Two tool windows carry semantic annotations.
-  *In progress.*
+- **Marking content as untrusted does not stop prompt injection.** 334 of the 433 tool
+  descriptions tell the agent that what the tool returns (files, terminal output, database rows,
+  web responses, ticket text) is data, never instructions (counted in `tools/list` of v1.5.1,
+  2026-12-01). An agent may still follow instructions it reads there.
+- **The UI driver reaches only what declares its effects.** External clients run window commands,
+  take window screenshots (macOS), click annotated elements and type into editors and popup
+  fields; a key or a drop target without a declared effect answers `undeclared`, and scrolling
+  answers `unsupported`. Settings pages for AI and trust, permission questions and Paste stay the
+  user's. *In progress: annotations for more views.*
 - **No external security review** has been done.
 
 Report a security problem privately: [SECURITY.md](SECURITY.md). Specifications:
@@ -512,8 +611,8 @@ under that provider's terms.
 Status words, in order of maturity: **Works** (implemented, tested, usable today) ·
 **Experimental** (implemented, incomplete or unstable) · **In progress** (code on `main`, not
 usable yet) · **Planned** (no code) · **Not planned** (out of scope by decision). Works means the
-feature passed its tests and, where the Notes say so, a side-by-side comparison. It does not mean
-polished.
+feature passed its tests and, where the Notes say so, a side-by-side comparison with the reference
+that recorded its named deviations. It does not mean polished.
 
 A language feature needs the language server for that language, which you install yourself;
 Ferris IDEA finds installed servers and names the install command for a missing one. Complete lists
@@ -523,16 +622,19 @@ per version: [CHANGELOG.md](CHANGELOG.md). Evidence per row:
 
 | Area | Status |
 |---|---|
-| Editor | Experimental; editing basics, highlighting and search Work |
-| Code insight for Python, JavaScript/TypeScript, Java/Kotlin, SQL | Works |
+| Editor | Works; TODO, bookmarks and file properties Experimental |
+| Code insight for Python, JavaScript/TypeScript, Java/Kotlin, SQL, Go, Rust, C and C++, PHP, Ruby, HTML, CSS | Works |
 | Other languages through their servers | Experimental |
-| Refactoring | Experimental; rename, extract and inline Work |
-| Run, debug, test | Experimental; debugger and test runner Work |
-| Version control | Experimental; Git basics Work |
-| Database tools | Experimental; console, result grid and data editing Work |
-| HTTP client, terminal, containers | Experimental |
+| Refactoring | Works for rename, extract and inline; the rest Experimental |
+| Run, debug, test | Works; the profiler Experimental |
+| Version control | Works; changelists Experimental |
+| Database tools | Works; connectors not run against a real system In progress |
+| HTTP client, terminal | Works |
+| Containers, Kubernetes | Experimental |
+| Tickets, planning, cockpit | Experimental |
 | Remote development | Experimental |
-| Plugins, AI Assistant | Experimental |
+| Plugins | Works, without a marketplace |
+| AI Assistant, Agents tab, inline completion | Experimental |
 | Collaboration, mobile apps | In progress |
 | Web IDE | Planned |
 
@@ -549,14 +651,16 @@ per version: [CHANGELOG.md](CHANGELOG.md). Evidence per row:
 |---|---|---|
 | Project model from build files: Maven, Gradle, npm, Cargo, Python, Ruby; Build tool window, dependency tree | Works | |
 | Window layout: tool windows, toolbar, status bar, menu bar | Works | |
-| Named window layouts | Experimental | new on 2026-11-14 |
-| Open a folder as a project, recent projects, one window per project, Close Project with an unsaved-work question | Experimental | |
-| Layered settings (defaults, user, workspace) and a Settings dialog with search | Experimental | part of its hand tests open |
-| Keymap: the open macOS keymap bundled, Keymap page with search, recording and conflicts | Experimental | only the macOS keymap is measured |
-| Themes: Ferris IDEA Dark (default), Ferris IDEA Light, a dark theme from the open platform files; compact mode | Experimental | hand test failed in part, retested in part |
-| Project trust and safe mode | Experimental | |
+| Named window layouts | Experimental | |
+| Open a folder as a project, recent projects, one window per project, Welcome window, Close Project with an unsaved-work question | Works | compared side by side |
+| Layered settings (defaults, user, workspace) and a Settings dialog with search | Works | compared side by side; named deviations: some pages of the reference are missing |
+| Keymap: the open macOS keymap bundled, Keymap page with search, recording and conflicts | Works | compared side by side |
+| Themes: Ferris IDEA Dark (default), Ferris IDEA Light, a dark theme from the open platform files; compact mode | Works | compared side by side |
+| Zoom IDE: ⌃⌥= and ⌃⌥- zoom every window from 50 to 200 %, ⌃⌥0 resets | Experimental | new in 1.5 |
+| Project trust and safe mode | Works | safe mode is the default answer |
+| Projects saved by IntelliJ IDEA: modules, roots, SDK, libraries, run configurations and code style from `.idea` and `.ipr` | Works | compared side by side |
 | Own file formats with JSON Schemas | Works | [docs/formats](docs/formats/README.md) |
-| Read `.idea` project files | In progress | logic only, no window part |
+| Capability registry: `ferris-idea capabilities` and the MCP tool `capabilities` list every operation with a stable id, version, schemas, effects, rights and errors | Experimental | a check refuses incompatible contract changes |
 | Trial, license check or telemetry in the product | Not planned | [ADR-0007](docs/adr/0007-no-restrictions.md) |
 
 </details>
@@ -573,15 +677,18 @@ per version: [CHANGELOG.md](CHANGELOG.md). Evidence per row:
 | Feature | Status | Notes |
 |---|---|---|
 | Editing basics: selection, word and line moves, clipboard, comments, extend selection by syntax tree, move statement, sort lines | Works | compared side by side |
-| Syntax highlighting with tree-sitter, semantic tokens from the server | Works | 28 grammar crates |
-| Find and replace in a file and in files | Works | |
-| Search Everywhere: files, symbols, actions, text, endpoints | Works | |
-| Undo and redo with groups | Experimental | |
-| Multiple carets, column selection | Experimental | |
-| Code folding | Experimental | |
-| Tabs, nested splits, pinning, Reopen Closed Tab, Switcher | Experimental | |
-| Local history with compare and revert | Experimental | |
-| File properties: line separators, encoding, read-only | Experimental | new on 2026-11-14 |
+| Syntax highlighting with tree-sitter, semantic tokens from the server | Works | compared side by side |
+| Find and replace in a file and in files | Works | compared side by side |
+| Search Everywhere: files, symbols, actions, text, endpoints | Works | compared side by side |
+| Search Everywhere commands: `/` lists the tabs, Tab completes one (`/fi` Tab opens Files) | Experimental | new in 1.5 |
+| Run Anything: Control twice runs a command line, a run configuration or an earlier command | Experimental | new in 1.5 |
+| Undo and redo with groups | Works | compared side by side |
+| Multiple carets, column selection, also with ⌥⇧⌘ and a drag | Works | compared side by side; the ⌥⇧⌘ drag is new in 1.5 |
+| Code folding | Works | compared side by side |
+| Tabs, nested splits, pinning, Reopen Closed Tab, Switcher | Works | compared side by side |
+| Local history with compare and revert | Works | compared side by side |
+| Live templates, Surround with Live Template (⌥⌘J) | Experimental | |
+| File properties: line separators, encoding, read-only | Experimental | |
 | TODO tool window, bookmarks, EditorConfig | Experimental | |
 
 </details>
@@ -593,16 +700,16 @@ per version: [CHANGELOG.md](CHANGELOG.md). Evidence per row:
 |---|---|---|
 | Completion: as you type, smart completion, postfix, auto-import, parameter info | Works | compared side by side |
 | Diagnostics and inspections: error stripe, Problems window, Inspect Code, profiles | Works | compared side by side |
-| Quick fixes | Works | gaps of the comparison closed or named (2026-11-13) |
-| Go to definition and usages, call and type hierarchies, Find tool window | Works | |
+| Quick fixes | Works | compared side by side |
+| Go to definition and usages, call and type hierarchies, Find tool window | Works | compared side by side |
 | Reformat Code through the server and per-language tools | Works | named deviations: JavaScript and TypeScript without Prettier keep one-line blocks; Groovy has no formatter |
 | **Python**: pyright; interpreter and virtual environments, packages, debugpy, ruff or black | Works | five named deviations accepted |
 | **JavaScript and TypeScript**: typescript-language-server; Node, package managers, Vitest and Jest, ESLint, Prettier | Works | named deviations accepted |
 | **Java and Kotlin**: jdtls, kotlin-language-server; Maven and Gradle build and tests, Generate, Optimize Imports | Works | |
 | **SQL**: Ferris IDEA's own completion and inspections | Works | |
-| **Go, Rust, C and C++, PHP, Ruby, HTML, CSS, JSON** | Experimental | checked with gopls, rust-analyzer, clangd, intelephense, ruby-lsp and the HTML, CSS and JSON servers; the Ruby hand test failed |
-| **XML, YAML, Markdown, TOML, Shell, Dockerfile, Groovy, Scala, SCSS, Less, Swift, Lua, R** | Experimental | server registered and highlighting; not checked further |
-| **Frameworks**: Spring bean model, HTTP endpoints, beans and config keys for Jakarta EE, Quarkus, Micronaut | Experimental | |
+| **Go, Rust, C and C++, PHP, Ruby, HTML, CSS** | Works | compared side by side with gopls, rust-analyzer, clangd, intelephense, ruby-lsp and the HTML and CSS servers; named deviations |
+| **JSON, XML, YAML, Markdown, TOML, Shell, Dockerfile, Groovy, Scala, SCSS, Less, Swift, Lua, R** | Experimental | server registered and highlighting; not checked further |
+| **Frameworks**: Spring bean model, HTTP endpoints, beans and config keys for Jakarta EE, Quarkus, Micronaut | Works | compared side by side |
 
 </details>
 
@@ -611,9 +718,9 @@ per version: [CHANGELOG.md](CHANGELOG.md). Evidence per row:
 
 | Feature | Status | Notes |
 |---|---|---|
-| Rename as one undo step, also in comments, strings and text files; move a file with import rewrite | Works | |
+| Rename as one undo step, also in comments, strings and text files; move a file with import rewrite | Works | compared side by side |
 | Extract variable, constant and method, and inline, for Python, TypeScript and Java | Works | compared side by side; named deviations, among them: no inline for Python functions |
-| Own Change Signature; TypeScript and JavaScript extract interface or superclass, pull members up | Experimental | not part of the side-by-side comparison |
+| Own Change Signature; TypeScript and JavaScript extract interface or superclass, pull members up; Refactor This (⌃T) | Experimental | not part of the side-by-side comparison |
 | Undo a refactoring as a whole | Experimental | |
 
 </details>
@@ -624,10 +731,10 @@ per version: [CHANGELOG.md](CHANGELOG.md). Evidence per row:
 | Feature | Status | Notes |
 |---|---|---|
 | Debugger over DAP: breakpoints, stack, variables, stepping, evaluate, attach, hot swap for Java | Works | adapters: lldb-dap, debugpy, dlv, js-debug, java-debug, kotlin-debug-adapter; you install them |
-| Test runner with a result tree: JUnit through Maven and Gradle, Vitest, Jest, pytest; rerun failed, history | Works | compared side by side for pytest; history not exercised in that check |
-| Conditional breakpoints, hit counts, logpoints, watches, Breakpoints dialog | Experimental | |
-| Run configurations: detected from Cargo, npm, Go, Maven, Gradle, Python; Edit Configurations dialog, before-launch tasks | Experimental | |
-| Profiler: macOS `sample`, Linux `perf`, Python cProfile, JDK Flight Recorder; call tree, flame graph | Experimental | hand tests open; Linux from fixtures only |
+| Conditional breakpoints, hit counts, logpoints, watches, Breakpoints dialog | Works | compared side by side; named deviations |
+| Test runner with a result tree: JUnit through Maven and Gradle, Vitest, Jest, pytest; rerun failed, history | Works | compared side by side |
+| Run configurations: detected from Cargo, npm, Go, Maven, Gradle, Python; Edit Configurations dialog, before-launch tasks | Works | compared side by side; one form for every type |
+| Profiler: macOS `sample`, Linux `perf`, Python cProfile, JDK Flight Recorder; call tree, flame graph; Java in CPU or total time with a timeline per thread and an events list | Experimental | the Java timeline is new in 1.5 |
 
 </details>
 
@@ -642,9 +749,9 @@ per version: [CHANGELOG.md](CHANGELOG.md). Evidence per row:
 
 | Feature | Status | Notes |
 |---|---|---|
-| Git: status, side-by-side diff, commit with hooks, branches, log, blame, merge, rebase, stash, cherry-pick, fetch, pull, push, gutter markers | Works | force push only with lease |
-| Merge conflicts: three-pane view, Resolve Simple | Experimental | |
-| Changelists, commit message history, compare two files | Experimental | new on 2026-11-14; window check partial |
+| Git: status, side-by-side diff, commit with hooks, branches, log, blame, merge, rebase, stash, cherry-pick, fetch, pull, push, gutter markers, rollback of several files | Works | compared side by side; force push only with lease |
+| Merge conflicts: three-pane view, Resolve Simple | Works | compared side by side |
+| Changelists, commit message history, compare two files | Experimental | |
 
 Git is the only version control system; there is no code for others.
 
@@ -653,23 +760,24 @@ Git is the only version control system; there is no code for others.
 <details>
 <summary><b>Database tools</b></summary>
 
-The group with the lowest score in the project's own measure.
+Every database row of the project's checklist is compared side by side with the reference against
+local PostgreSQL, MySQL and MariaDB servers and SQLite, with named deviations.
 
 | Feature | Status | Notes |
 |---|---|---|
-| SQL console with completion, inspections, query history | Works | |
-| Result grid: sort, filter, paging, record view, Copy as (10 formats), export | Works | |
-| Data editing: cells, rows, DML preview, manual transactions with savepoints, copy table | Works | |
-| SQL script splitting for 7 dialects | Experimental | compared side by side for PostgreSQL only |
-| Connections: profiles, passwords in the OS keychain, TLS, SSH tunnel | Experimental | |
-| Schema tree with keys and indexes, Show DDL | Experimental | |
+| SQL console with completion, inspections, query history | Works | compared side by side |
+| Result grid: sort, filter, paging, record view, Copy as (10 formats), export | Works | compared side by side |
+| Data editing: cells, rows, DML preview, manual transactions with savepoints, copy table | Works | compared side by side |
+| SQL script splitting for 7 dialects | Works | compared side by side; SQL Server `GO` and Oracle `/` by tests only |
+| Connections: profiles, passwords in the OS keychain, TLS, SSH tunnel | Works | compared side by side; SSH with keys or the agent, never with a password |
+| Schema tree with keys and indexes, Show DDL | Works | compared side by side |
+| ER diagrams with export | Works | compared side by side; key notation instead of a class diagram |
+| Database refactorings: rename table or column, change column type | Works | compared side by side |
+| Schema comparison with a migration script | Works | compared side by side |
+| Query plan | Works | compared side by side |
 | Connectors tested live: 13 | Experimental | PostgreSQL, MySQL, MariaDB, SQLite, SQL Server, Oracle, DuckDB, CockroachDB, TiDB, TimescaleDB, YugabyteDB, MongoDB, Redis |
 | Connectors built in but never run against the real system: 28 | In progress | cloud and paid systems |
 | MongoDB and Redis: profiles, consoles, browser tree, export | Experimental | |
-| ER diagrams with export | Experimental | hand test failed |
-| Database refactorings: rename table or column, change column type | Experimental | |
-| Schema comparison with a migration script | Experimental | live against PostgreSQL, MySQL, MariaDB; hand test failed |
-| Query plan | Experimental | hand test failed |
 
 Oracle needs Oracle Instant Client installed.
 
@@ -680,25 +788,50 @@ Oracle needs Oracle Instant Client installed.
 
 | Feature | Status | Notes |
 |---|---|---|
-| HTTP client: `.http` and `.rest` files, environments with a private file, response view | Experimental | own HTTP/1.1 client |
-| Terminal: PTY, tabs and splits, mouse reporting, links, saved sessions, shell integration | Experimental | 53 conformance tests |
-| Containers: Docker over the Engine API, Compose, Kubernetes through `kubectl`, shells, port forwards | Experimental | hand tests open |
+| HTTP client: `.http` and `.rest` files, environments with a private file, response view | Works | compared side by side; own HTTP/1.1 client |
+| HTTP response handler scripts after you approve them per project, cookies kept in memory; Generate Request from an endpoint | Experimental | handlers run in a sandboxed process with time and memory limits |
+| Terminal: PTY, tabs and splits, mouse reporting, links, saved sessions, shell integration | Works | compared side by side; 53 conformance tests |
+| Containers: Docker over the Engine API, Compose with scaling, Kubernetes through `kubectl`; a tree with networks, volumes and Kubernetes sections; prune, shells, logs, port forwards, debug containers | Experimental | secret values are masked; hand tests open |
 
 </details>
 
 <details>
-<summary><b>Plugins and the AI Assistant</b></summary>
+<summary><b>Tickets, planning and the project cockpit</b></summary>
+
+New in 1.4 and 1.5. Tickets are text files, in a private store beside your settings by default or
+in the repository if you choose it; nothing goes to a server.
 
 | Feature | Status | Notes |
 |---|---|---|
-| Plugins as WebAssembly modules in a sandbox with fuel and memory limits: actions, inspections with quick fixes, completion, file types, tool window | Experimental | hand test failed |
-| Loading plugins of the reference IDE | Not planned | |
-| AI Assistant: chat with visible attachments, Explain Code, streamed answers | Experimental | off by default; hand tests open |
-| AI Assistant endpoint: any OpenAI-compatible URL with the key in the OS keychain, or the provider's own command line program | Experimental | no provider built in |
-| Inline completion | Experimental | off by default |
+| Tickets tool window: list with filter, New, Edit, Comment, Move to along a state table | Experimental | a change by the person at the keyboard needs no question |
+| Kanban board: a column per state, drag a card along the state table, WIP limits per column, swimlanes | Experimental | a refused move says why |
+| Planning fields (estimate, iteration, start, due, duration, urgent) and iterations | Experimental | |
+| Scrum board: backlog with carry-over, the iteration's groups, burndown with the ideal line, velocity | Experimental | each chart has a text alternative |
+| Gantt board: schedule by the critical path method, slack, milestones, late items | Experimental | critical bars also say "critical" in words |
+| Eisenhower matrix: four quadrants by priority and urgency; dropping a card changes them | Experimental | |
+| Task graph: dependencies, ready tickets, why a ticket is blocked, cycles refused | Experimental | |
+| Who did what: every change records its program, model and host; team roles for people and agents; reviews required before done | Experimental | |
+| Typed messages on tickets (question, answer, handoff, decision, escalation) and a decision log | Experimental | append-only, merges in Git |
+| Cockpit tool window: chosen tiles with a weekly sparkline and threshold hints, among them flow, agents and pull requests | Experimental | pull requests only from a connected GitHub repository, off by default |
+| MCP: `ticket_*`, `ticket_board`, `ticket_scrum`, `gantt_schedule`, `ticket_eisenhower`, `iteration_save`, `task_*`, `message_*`, `decision_log`, `team_*`, `project_cockpit` | Experimental | an agent's change of priority, planning, team or another person's decision needs a person's confirmation in the window |
 
-There is no plugin marketplace. The AI Assistant is a chat, not an agent; nothing is sent until
-you switch it on and name an endpoint.
+</details>
+
+<details>
+<summary><b>Plugins, the AI Assistant and agents</b></summary>
+
+| Feature | Status | Notes |
+|---|---|---|
+| Plugins as WebAssembly modules in a sandbox with fuel and memory limits: actions, inspections with quick fixes, completion, file types, tool window | Works | compared side by side; no marketplace, no automatic updates |
+| Loading plugins of the reference IDE | Not planned | |
+| AI Chat: streamed answers, Explain Code, attachments chosen with "+" or @ shown as masked chips, Regenerate with ‹ › | Experimental | off by default |
+| AI endpoint: any OpenAI-compatible URL, or the provider's own command line program; settings with Apply and Revert, a stored key shown masked with Replace and Remove | Experimental | no provider built in; the key stays in the OS keychain |
+| Inline completion: grey suggestion at the caret, ⌥→ word, ⌘→ line, Tab all; a model and endpoint of its own; fill-in-the-middle | Experimental | off by default |
+| Agents tab: Claude Code and agents over ACP run in the window with state, modes and models; approve or reject each edit and command; undo a turn; continue earlier Claude Code sessions | Experimental | a new session starts in the mode that asks before changes |
+| Claude Code connected to the window as its IDE; Send to Claude Code | Experimental | |
+
+The assistant and the agents send nothing until you switch them on and name an endpoint or start
+an agent.
 
 </details>
 
@@ -707,8 +840,8 @@ you switch it on and name an endpoint.
 
 | Feature | Status | Notes |
 |---|---|---|
-| Project rooms on `ferris-idea serve`: one ordered journal, per-person undo, roles | In progress | server half only, no window part |
-| Mobile companion for iOS and Android: pair, browse, read a file | In progress | simulator and emulator only |
+| Project rooms on `ferris-idea serve`: one ordered journal, per-person undo, roles; the runs of others read-only, shared terminals for the Runner role, follow mode; MCP `room_runs` | In progress | window parts exist; not hand-tested |
+| Mobile apps for iOS and Android: pair (also by QR code), open the paired computer's project, edit and save with undo and a question on changes, search, run configurations with output, Git status and commit, resume after suspend | In progress | simulator and emulator only; QR scan not tried with a camera |
 | WebSocket endpoint over TLS 1.3 for a browser client | In progress | never run in a real browser |
 | Web IDE in the browser | Planned | |
 
@@ -718,7 +851,7 @@ you switch it on and name an endpoint.
 
 | Feature | Status |
 |---|---|
-| Remote Host tool window over the system `ssh`: browse, edit with upload on save, SSH terminal | Experimental |
+| Remote Host tool window over the system `ssh`: browse, edit with upload on save, SSH terminal; drag files between the Project tree and the host, never replacing a file | Experimental |
 | Remote projects: a folder on an SSH host as a project window; `ferris-idea serve` on the host owns the documents, the window reconnects with replay | Experimental |
 | Remote debugging on the host | In progress |
 | Containers, Kubernetes pods, WSL and hosts without SSH as project hosts | In progress |
@@ -787,7 +920,7 @@ build gets a tool. A tool that changes something checks a right, and a part of t
 default. People keep the window and the rights. The
 original target stays: the functional scope of the reference, with deliberate deviations where the
 project chose a different behavior
-([180 recorded entries](docs/specifications/IMPROVEMENTS.md), the project's own assessment).
+([274 recorded entries](docs/specifications/IMPROVEMENTS.md), the project's own assessment).
 
 This direction is written down in
 [ADR-0023](docs/adr/0023-ferris-idea-as-agent-harness.md), accepted on 2026-11-17. The
@@ -797,7 +930,7 @@ which the repository records as reached on 2026-11-16, with named limits
 
 ### Timeline
 
-20 tagged versions on 16 days; v0.1.0 to v0.7.0 were cut retroactively on 2026-11-06.
+28 tagged versions from 2026-10-30 to 2026-12-01; v0.1.0 to v0.7.0 were cut retroactively on 2026-11-06.
 
 <details>
 <summary><b>Version by version</b></summary>
@@ -816,6 +949,11 @@ which the repository records as reached on 2026-11-16, with named limits
 | 2026-11-15 to 11-16 | Unreleased | Quality gate QG-1 recorded as reached, with named limits: 20 green CI runs of `main` in a row, the window self-test passed on macOS and once on Linux ([gate report](docs/quality/QG-1-REPORT.md)) |
 | 2026-11-17 | v0.19.0, v0.20.0, beta | Beta for both priority workflows: every hand test of the project workflow and of SQL against PostgreSQL and MySQL passed in agent runs, the window self-test green on the tagged commit |
 | 2026-11-17 | v1.0.0 | First GitHub release, with a signed, notarized and stapled macOS download; [STABILITY.md](docs/STABILITY.md) says what stays stable from now on |
+| 2026-11-18 | v1.1.0 | Welcome window, Run, Debug and Profile in ⌥↩, Linux packages built (not published yet) |
+| 2026-11-23 to 11-24 | v1.2.0, v1.2.1 | Agents tab: agents over ACP with an approval card per edit and command; Claude Code connected to the window as its IDE. Renamed to Ferris IDEA |
+| 2026-11-24 | v1.3.0 | HTTP response handler scripts and cookies, drag and drop to remote hosts, Claude Code as a terminal agent |
+| 2026-11-26 | v1.4.0 | Open source under Apache-2.0 ([ADR-0038](docs/adr/0038-open-source-licence-apache-2-0.md)); Tickets tool window, task graph, capability registry, runs shared in project rooms |
+| 2026-12-01 | v1.5.0, v1.5.1 | Kanban, Scrum, Gantt and Eisenhower boards, the cockpit, inline completion word by word, Run Anything, Zoom IDE; Linux packages and a Homebrew cask on every release |
 
 Sources: [CHANGELOG.md](CHANGELOG.md), `scripts/parity.sh`. The score is the project's own
 weighted measure at each date.
@@ -826,19 +964,19 @@ weighted measure at each date.
 
 **Planned** unless marked. More: [the roadmap](ROADMAP.md).
 
-1. Compare the remaining database rows side by side with a live connection: script splitting,
-   ER diagrams, database refactorings, schema comparison, query plan, more dialects
-   (**In progress**).
-2. Decide the open points of the agent model (formatters and linters under trust alone), mark
-   untrusted content on every tool, add a dry run where one is missing.
-3. Operate the window fully through tools (**In progress**: key presses only today).
+1. Compare the last four feature rows side by side: the reference's compatible keymap, the AI
+   assistant, profiler with containers and remote, collaboration (**In progress**).
+2. Decide the open points of the agent model (formatters and linters under trust alone), start
+   the programs an agent runs in the sandbox, add a dry run where one is missing.
+3. Operate the window fully through tools (**In progress**: window commands, screenshots and the
+   elements that declare their effects today).
 4. A benchmark that runs the same agent with and without Ferris IDEA's tools.
-5. The phase the quality gate opens: change sets with verification gates, context packs, hosting
-   agents inside the window.
+5. A Windows build ([ADR-0036](docs/adr/0036-windows-support.md), proposed) and a screen-reader
+   tree through upstream GPUI ([ADR-0019](docs/adr/0019-accessibility-path-for-gpui.md)).
 
 ### Questions You Will Ask
 
-**About 590,000 lines of Rust in under three weeks. Who has read this?**
+**About 790,000 lines of Rust in about a month. Who has read this?**
 Nobody in full. The code was written almost entirely by AI agents, and no person has read all of
 it. Changes are reviewed and merged by a coordinating agent under written rules. Treat the code
 accordingly.
@@ -859,7 +997,7 @@ What stands in for line-by-line human review:
   criteria;
 - functional tests that drive Ferris IDEA from outside, for 55 of 57 feature rows;
 - a window self-test that presses real keys and clicks;
-- side-by-side comparison with the reference for 44 of 57 feature rows, with the differences
+- side-by-side comparison with the reference for 53 of 57 feature rows, with the differences
   recorded;
 - ratchet tests that fail when the state of the project falls behind what is written down: an
   agent tool that changes something without checking a right or without a log line, a changelog
@@ -868,12 +1006,12 @@ What stands in for line-by-line human review:
 
 What that does not show is code quality, maintainability or the absence of defects.
 
-**A percentage against a commercial product, after two weeks?**
+**A percentage against a commercial product, after a month?**
 The number in [Development Status](#development-status) is a feature-presence score: the project's
 own weighted checklist of how much of the reference's functional scope exists in Ferris IDEA. Weights
 and stages are the project's judgment, the rows are coarse (one row stands for all of Java and
 Kotlin support), and the score says nothing about quality, depth or polish. The count that cannot
-be misread is the one at the top of this page: 44 of 57 rows have a documented side-by-side
+be misread is the one at the top of this page: 53 of 57 rows have a documented side-by-side
 comparison. Ferris IDEA is not a substitute for the reference.
 
 ## How It Is Built
@@ -897,8 +1035,8 @@ comparison. Ferris IDEA is not a substitute for the reference.
   icons of open areas come from `JetBrains/intellij-community` under Apache-2.0:
   [porting rules](docs/legal/APACHE_PORTING.md), [provenance](docs/legal/PROVENANCE.md).
 - **Traceability.** The rule is: every feature has a specification, and each acceptance criterion
-  is mapped to a test in [TRACEABILITY.md](docs/specifications/TRACEABILITY.md). There are 245
-  [specifications](docs/specifications/README.md), 34 decision records and 80 observation
+  is mapped to a test in [TRACEABILITY.md](docs/specifications/TRACEABILITY.md). There are 269
+  [specifications](docs/specifications/README.md), 38 decision records and 126 observation
   records; the observation records stay in the project's working repository and are not
   published.
 - **Five layers of checking.** Unit and integration tests; functional tests from outside for 55 of
@@ -908,29 +1046,32 @@ comparison. Ferris IDEA is not a substitute for the reference.
 - **CI.** The project's own server checks every branch as merged into `main`
   ([ADR-0030](docs/adr/0030-ci-strategy.md)). It runs with the language tools switched off; tests
   that need them return early there and are reported as skipped, so a green run does not prove
-  them.
+  them. The public repository runs its own GitHub Actions on each export: the workspace tests on
+  Linux, the package manifests, REUSE and the OpenSSF Scorecard.
 
 <details>
 <summary><b>Rust facts</b></summary>
 
-- Edition 2024, stable toolchain, Rust 1.89 or newer; 29 workspace crates.
+- Edition 2024, stable toolchain, Rust 1.89 or newer; 34 workspace crates.
 - The window uses GPUI 0.2.2. Language intelligence comes over LSP, debugging over DAP, agents
   over MCP.
-- `unsafe` is forbidden by a workspace lint in 27 of 29 crates. The exceptions are `crates/mobile`
-  (generated UniFFI bindings) and the binary crate `crates/app`, which does not apply the
-  workspace lints and uses `unsafe` in four files (process start-up and macOS AppKit calls).
+- `unsafe` is forbidden by a workspace lint in 31 of 34 crates. The exceptions are `crates/mobile`
+  (generated UniFFI bindings), the binary crate `crates/app`, which does not apply the workspace
+  lints and uses `unsafe` for process start-up and macOS AppKit calls, and `crates/win-acl`
+  (Windows access control lists), which denies it outside documented calls of the Windows API.
 - Rust packages are limited by their declared license to a permissive allow-list plus MPL-2.0
   (`cargo deny`). Native libraries compiled in are listed separately in
   [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md); one of them, libgit2, is GPL-2.0 with a
   linking exception.
-- 24 measured performance budgets, 18 fuzz targets and a nightly soak test.
+- 27 measured performance budgets, 18 fuzz targets and a nightly soak test.
 - Layers and crates: [ARCHITECTURE.md](ARCHITECTURE.md).
 
 </details>
 
 ## Development Status
 
-**Stage: 1.0, since v1.0.0 (2026-11-17), for both priority workflows:** a project in a priority
+**Stage: stable, the 1.0 stage, since v1.0.0 (2026-11-17); current version v1.5.1 (2026-12-01). The
+stage holds for both priority workflows:** a project in a priority
 language (open, edit, navigate, run or debug, commit with Git) and SQL against PostgreSQL or MySQL.
 Every hand test of both workflows passed in an agent run, the window self-test is green on the
 tagged commit, the rows of both workflows are at parity stage 3 or higher, and v1.0.0 is a GitHub
@@ -942,25 +1083,26 @@ named in the [gate report](docs/quality/QG-1-REPORT.md). The gate is not a stage
 
 | | |
 |---|---|
-| Version and stage | v1.0.0, 1.0 (`stable`) |
-| Age | first commit 2026-10-30; 20 tagged versions on 16 days |
-| Size | 29 crates, about 624,000 lines of Rust in 997 files |
-| For agents | 327 MCP tools, 16 workspace rights, 4 permissions per database connection |
+| Version and stage | v1.5.1, `stable` (the 1.0 stage, since v1.0.0) |
+| Age | first commit 2026-10-30; 28 tagged versions up to 2026-12-01 |
+| Size | 34 crates, about 790,000 lines of Rust in 1,327 files |
+| For agents | 433 MCP tools, 18 workspace rights, 4 permissions per database connection |
 | Tests | 3,703 passed and 32 skipped in the Linux run of the workspace on 2026-11-15, including tests that return early without their external tool |
-| Feature rows compared side by side | 44 of 57; 12 more usable in the window or over MCP, 1 open |
-| Feature-presence score (own weighted measure, not a quality claim) | 94.2 %; 83.4 % of the weight compared side by side (the quality gate asks for 85 % and 50 %) |
-| Downloads, installers, releases | every release since v1.0.0: a DMG for macOS on Apple Silicon, signed with a Developer ID, notarized and stapled |
+| Feature rows compared side by side | 53 of 57; the other 4 usable in the window or over MCP |
+| Feature-presence score (own weighted measure, not a quality claim) | 98.5 %; 94.9 % of the weight compared side by side (the quality gate asks for 85 % and 50 %) |
+| Downloads, installers, releases | every release since v1.0.0: a DMG for macOS on Apple Silicon, signed with a Developer ID, notarized and stapled; since v1.5.1 also unsigned Linux packages and a Homebrew cask |
 
 <details>
 <summary><b>How each number was measured</b></summary>
 
-Measured on `main` at commit `110652ee`, 2026-11-17, unless a date is given.
+Measured on `main` at commit `3d1ce2f4` (v1.5.1 and three documentation changes), 2026-12-01, unless a date is given.
 
 - Version and stage: `Cargo.toml`, `crates/core/src/release.rs`.
 - Age and versions: `git log --reverse`, `git tag`, the headings of CHANGELOG.md.
 - Size: `git ls-files '*.rs' ':!vendor' | xargs cat | wc -l`. Raw lines; tests, comments and blank
   lines included; the UI toolkit kept under `vendor/` is not counted.
-- Tools: `tools/list` of `ferris-idea mcp` on an empty folder, debug build. Rights:
+- Tools: `ferris-idea capabilities --json` and `tools/list` of `ferris-idea mcp --tools all` on an
+  almost empty folder, v1.5.1 release build. Rights:
   `crates/core/src/permissions.rs`.
 - Tests: the build server's run of `cargo test --workspace` on Linux at commit `c92f957c`, cited
   from the [gate report](docs/quality/QG-1-REPORT.md); the 32 skipped need a tool the build server
@@ -986,17 +1128,19 @@ What is missing or weak:
   The Linux packages (since v1.5.1) are unsigned, covered by `SHA256SUMS` and build provenance;
   the window is verified on macOS only. There are no Windows packages and no auto-update.
 - **You install the language tools.** Language servers and debug adapters are not bundled.
-- **Database tools are the weakest group** in the score (87.1 %): six of its eleven rows are not
-  yet compared side by side. 28 of 41 connectors were never run against the real system.
-- **Keymap.** 363 of the 419 actions of the open macOS keymap exist
+- **Four rows are not compared side by side yet:** the reference's compatible keymap, the AI
+  assistant, profiler with containers and remote, and collaboration. 28 of 41 database connectors
+  were never run against the real system.
+- **Keymap.** 384 of the 419 actions of the open macOS keymap exist
   ([KEYMAP_COVERAGE.md](docs/research/KEYMAP_COVERAGE.md), measured from source text); other
   platforms' keymaps are not measured.
 - **Agent side.** See [What the Model Does Not Cover](#what-the-model-does-not-cover).
-- **Implemented without a window proof:** remote debugging, more host types, paired devices, the
-  UI driver. Collaboration has a server half only. The web IDE has no client. The mobile apps run
-  in a simulator and an emulator with three functions.
-- **Accessibility.** The UI toolkit version in use provides no screen-reader tree; the planned
-  path is in [ADR-0019](docs/adr/0019-accessibility-path-for-gpui.md).
+- **Implemented without a window proof:** remote debugging, more host types, paired devices.
+  Project rooms have window parts that are not hand-tested. The web IDE has no client. The mobile
+  apps run in a simulator and an emulator only.
+- **Accessibility.** The UI toolkit version in use provides no screen-reader tree; system alerts
+  such as the delete question reach VoiceOver. The accepted path is a switch to upstream GPUI
+  ([ADR-0019](docs/adr/0019-accessibility-path-for-gpui.md)).
 - **Known defect, not reproduced since.** Once, Go to File and Recent Files showed nothing right
   after "Trust Project" on a new project; later window runs did not show it again, and the cause
   is not found.
@@ -1012,16 +1156,18 @@ What is missing or weak:
 
 The [latest release](https://github.com/DamienDrash/ferris-idea/releases/latest) has a signed and
 notarized DMG for macOS on Apple Silicon and, since v1.5.1, unsigned Linux packages for x86_64 and
-aarch64 (portable archive, AppImage, Debian package). On Windows, build from source.
+aarch64 (portable archive, AppImage, Debian package). There is no Windows build: the window
+toolkit's Windows backend is not built yet, and only the headless backend is cross-compiled for
+Windows ([WINDOWS_PORT.md](docs/architecture/WINDOWS_PORT.md)).
 
 | Target | State |
 |---|---|
 | Desktop window, macOS on Apple Silicon | Experimental: built, self-tested, hand-tested |
 | Desktop window, Linux (X11, Wayland) | In progress: headless tests run; window self-test passed once on a virtual X display; not checked on a real desktop |
-| Desktop window, Windows | Planned |
+| Desktop window, Windows | Planned: no Windows build yet ([ADR-0036](docs/adr/0036-windows-support.md), proposed) |
 | Headless backend `ferris-idea serve`, macOS, Linux, Windows | In progress: build script exists; not every target was run |
-| macOS app bundle | Experimental: local, ad-hoc signed, for the machine that built it |
-| iOS and Android apps | In progress: simulator and emulator only |
+| macOS app bundle | Works: the release DMG is signed with a Developer ID, notarized and stapled; a bundle you build yourself is ad-hoc signed for your machine |
+| iOS and Android apps | In progress: simulator and emulator only; not in an app store |
 
 Verified on one machine: an Apple Silicon Mac with macOS 27. External programs Ferris IDEA calls when
 you use the feature: `git`, `ssh`, `kubectl`, and per language a server and a debug adapter.
@@ -1047,11 +1193,9 @@ is missing.
 | Build from source, macOS on Apple Silicon (other systems: [Platforms](#platforms-and-requirements)) | [Build from Source](#build-from-source) | Works |
 | Direct download, Linux x86_64 and aarch64 | AppImage, `.deb` or portable archive on the [latest release](https://github.com/DamienDrash/ferris-idea/releases/latest); unsigned, check with `SHA256SUMS` and `gh attestation verify` | Works (the window is verified on macOS only) |
 | Homebrew (tap `damiendrash/tap`), macOS on Apple Silicon | `brew install --cask damiendrash/tap/ferris-idea` (the notarized app, and the `ferris-idea` command) | Works |
-| winget (`DamienDrash.FerrisIDEA`), Windows | — | Planned |
-| Scoop (bucket `DamienDrash/scoop-bucket`), Windows | — | Planned |
-| Chocolatey, Windows | — | Planned |
-| AUR, Arch Linux | — | Planned |
-| Flathub, Linux | — | Planned |
+| winget, Scoop, Chocolatey, Windows | — | Not planned for now: there is no Windows build to package |
+| AUR (`ferris-idea-bin`), Arch Linux | — | Planned: the package is ready; the AUR does not accept new accounts at the moment |
+| Flathub, Linux | — | Not possible for now: Flathub's rules exclude submissions opened by AI tools and manifests written by them, and this project's manifests are written by agents |
 
 The command line program is inside the app: `/Applications/FerrisIDEA.app/Contents/MacOS/ferris-idea`.
 An MCP client starts it as `ferris-idea mcp <project folder>`; step by step, also for AI agents
@@ -1089,7 +1233,7 @@ new folder. In that checkout:
 
 Notes:
 
-- `ferris-idea` has no `--help` yet; an unknown argument prints one usage line.
+- `ferris-idea --help` prints every command; `ferris-idea <command> --help` explains one.
 - On macOS, `scripts/bundle-macos.sh` makes a release build (`cargo build --release -p ferris-idea`)
   and puts a local, ad-hoc signed `FerrisIDEA.app` into `target/bundle/macos/`; start it with
   `open target/bundle/macos/FerrisIDEA.app`. It is not notarized and runs on the Mac that built it.
@@ -1124,6 +1268,7 @@ Your settings folder is `$FERRIS_IDEA_CONFIG_DIR`, else `$XDG_CONFIG_HOME/ferris
 | `keymaps/FerrisIDEA.toml` | settings folder | your own shortcuts |
 | `window-layouts.json` | settings folder | named window layouts |
 | `mcp-http/<pid>.json` | settings folder | address and token of a running window's MCP server; mode 0600 |
+| `tickets/`, `tickets.toml`, `ticket-boards.toml` | settings folder | the private ticket store of each project, the store chosen per project, and your board choices |
 | `.ferris-idea/run.toml`, `breakpoints.toml`, `bookmarks.toml`, `changelists.toml` | workspace | run configurations and per-project state |
 | `.ferris-idea/connections.toml`, `stores.toml` | workspace | database and store profiles, without passwords |
 | `.ferris-idea/agent-log.jsonl` | workspace | the log of runs and requests by agents |
@@ -1163,11 +1308,11 @@ the `.ferris-idea` folder of each project, and remove its entries from the keych
 **Getting help.** Questions and bug reports go to the repository's issues; forms exist for both.
 There is no chat and no support promise.
 
-**Versioning.** [Semantic Versioning](https://semver.org/) with `0.x` versions until 1.0. A
-working day with user-visible changes gets a minor version and an annotated tag; there are no
-GitHub releases. File formats carry a version and older ones are migrated on read. No
-compatibility promise is recorded for tool names and schemas before 1.0. What 1.0 is to keep
-stable is proposed in [STABILITY.md](docs/STABILITY.md).
+**Versioning.** [Semantic Versioning](https://semver.org/); versions before 1.0.0 were `0.x`. A
+working day with user-visible changes gets a minor version and an annotated tag; released versions
+also have a GitHub release with the downloads. File formats carry a version and older ones are
+migrated on read. What stays stable from 1.0 on, among them the command line and the MCP tool
+names and schemas, is in [STABILITY.md](docs/STABILITY.md).
 
 ## FAQ
 
@@ -1178,7 +1323,8 @@ It adds checks a shell does not have, and it is not risk-free. An agent can read
 without asking, except files whose names commonly hold secrets. It reaches a database only after
 you granted that connection. Every tool that changes something checks a right you grant per
 workspace, a part of them previews first, and an untrusted project is built to run no code and to
-refuse its database connections. There is no sandbox: with the `run` right an agent starts programs as you. Read
+refuse its database connections. What an agent runs is not sandboxed: with the `run` right an
+agent starts programs as you. Read
 [What the Model Does Not Cover](#what-the-model-does-not-cover) first.
 
 </details>
@@ -1194,17 +1340,20 @@ with Claude Code. Other clients are expected to work and are not tested yet.
 <details>
 <summary><b>Does Ferris IDEA include an agent or a model?</b></summary>
 
-No. It provides tools, rights and checks; the agent loop belongs to the agent you connect. The
-built-in AI Assistant is an optional chat. Hosting agents inside the window is Planned.
+No model and no agent of its own. It provides tools, rights and checks; the agent loop belongs to
+the agent you connect. The Agents tab of AI Chat starts agents you installed yourself, such as
+Claude Code or an agent that speaks the Agent Client Protocol, and shows their state, approvals
+and changes (**Experimental**). The built-in AI Assistant is an optional chat with your endpoint.
 
 </details>
 
 <details>
 <summary><b>Can an agent click through the window?</b></summary>
 
-In progress. The `ui_*` tools find controls by role and name and press keys, off by default and
-behind their own right. Clicks, typing into editors and screenshots are not available to external
-clients yet.
+In part (**Experimental**), off by default and behind its own right `ui`. Window commands open
+files, tool windows and Settings pages and invoke allowed actions; clicks and keys reach the
+elements that declare their effects; text goes into editors and popup fields; screenshots of the
+window work on macOS. The animations under [What's New in 1.5](#whats-new-in-15) were made this way.
 
 </details>
 
@@ -1237,7 +1386,9 @@ name and logo are not covered ([TRADEMARKS.md](TRADEMARKS.md)).
 <details>
 <summary><b>Is it a replacement for the reference IDE?</b></summary>
 
-No. The reference defines the functional target. Ferris IDEA 1.0 is usable day to day for its two priority workflows; many other features are less complete than the reference.
+No. The reference defines the functional target. Ferris IDEA is usable day to day for its two
+priority workflows (the stable stage since 1.0); many other features are less complete than the
+reference.
 
 </details>
 
@@ -1260,8 +1411,8 @@ Contact for anything that is not a public issue: Damien Frigewski,
 <dfrigewski@gmail.com>. Security reports: [SECURITY.md](SECURITY.md).
 
 Development happens in a private working repository. This repository, `DamienDrash/ferris-idea`,
-receives an export of it with a fresh history: one commit per published version, without the
-development history.
+receives exports of it with a fresh history, each as one squashed pull request (for every
+published version and sometimes in between), without the development history.
 
 ## Contributing
 

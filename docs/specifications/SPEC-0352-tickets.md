@@ -1,9 +1,34 @@
 # SPEC-0352: Tickets for people and agents — data model, storage, agent rights, search
 
-- **Version:** 1 · **Date:** 2026-11-18
+- **Version:** 4 · **Date:** 2026-11-25 (v4: planning fields `estimate`, `iteration`, `start`,
+  `due`, `duration` and `urgent`, iterations as files of the store, the choice of board per
+  workspace, and three more boards over the same items: Scrum (backlog, iteration, burndown and
+  burnup, velocity, carry-over), Gantt (schedule by the critical path method over the
+  dependencies, slack, the critical path highlighted, milestones, late items) and the Eisenhower
+  matrix; MCP `ticket_scrum`, `gantt_schedule`, `ticket_eisenhower`, `iteration_save`, the new
+  fields in `ticket_update` and the board choice in `ticket_board`; behaviours 56–75, AK-19 to
+  AK-25); 2026-11-24 (v3: editing in the Tickets window by a person — New, Edit
+  of kind, title, priority, assignee, labels and description, Comment, Move to along the transition
+  table, saving only the fields the person changed — and the first board, Kanban: one column per
+  state, drag between columns as a change of state through the table with refused moves explained,
+  WIP limits per column as a warning, swimlanes by assignee or kind, the list's filter and Show
+  Closed shared, board settings in the user's settings folder, the MCP tool `ticket_board` and
+  `kind` in `ticket_update`; behaviours 37–55, AK-13 to AK-18); 2026-11-24 (v2: a first Tickets tool
+  window, read-only: the workspace store's items newest first with key, kind, title, state, priority
+  and assignee, open items by default with Show Closed, a typed filter that uses the search of
+  behaviour 24, the selected item's fields, description and comments as plain text beside the list,
+  reloading while it is shown, notes for problems and the store; opened from View › Tool Windows,
+  Find Action and the MCP tool `tool_windows`; behaviours 30–37, AK-10 to AK-12); 2026-11-18 (v1)
 - **Sources:** `GEN` (issue trackers and task graphs: kinds, states with a transition table,
   priority, assignee, labels, comments, dependencies, links to version control; time-ordered
-  identifiers; line-oriented text formats that merge well); `STD` (UUID version 7 of RFC 9562,
+  identifiers; line-oriented text formats that merge well; v3: the boards of hosted trackers and
+  IDE task boards as their public documentation describes them — one column per status with its
+  count and an optional limit, swimlanes by a field, a card moved to another column changes its
+  status; v4: Scrum, Gantt and Eisenhower boards as common planning practice and the public
+  documentation of hosted trackers describe them — a ranked backlog, time-boxed iterations,
+  remaining and finished work per day, velocity as finished estimates per iteration, the
+  critical path method with earliest and latest start and slack, milestones as zero-length
+  items, the four quadrants of importance and urgency); `STD` (UUID version 7 of RFC 9562,
   Crockford Base32, JSON Lines, TOML 1.0, Git's built-in `union` merge driver); ADR-0034 (tickets,
   boards and the project cockpit, accepted with this spec), ADR-0014 rule 2 (task graph),
   ADR-0021 (envelope; amended by ADR-0034 decision 3), ADR-0023 rules 7 and 12 (untrusted content),
@@ -18,8 +43,10 @@ People and agents need one place for the work of a project: a person writes a bu
 what it found, both comment and move the item along, and the task graph of M12.2 later works from
 the same items. This spec fixes the work item (ADR-0034 decision 1) as format 1: its fields, its
 states and their transition table, its files on disk, who may change what, and how items are
-found. It covers the ticket model, its store, full-text search and the MCP tools; boards, the
-cockpit and the window's ticket views follow in M20.3 and M20.4.
+found. It covers the ticket model, its store, full-text search, the MCP tools and (v2) a
+Tickets tool window, read-only in v2; v3 adds editing by a person in the window and the first
+board, Kanban (M20.3); v4 adds the planning fields, iterations and the Scrum, Gantt and
+Eisenhower boards (M20.3). The cockpit follows in M20.4 (SPEC-0351).
 
 ## Behaviour
 
@@ -180,8 +207,8 @@ cockpit and the window's ticket views follow in M20.3 and M20.4.
     state of each dependency, its children (items whose parent it is), its comments in time order
     and its last 100 events. [ADR-0008]
 28. `ticket_create` (kind, title, description, priority, labels, assignee, parent, depends_on,
-    links, criteria), `ticket_comment` (key, text) and `ticket_update` (key; title, description,
-    state, priority, assignee or `""` to clear it, add/remove labels, parent or `""`, add/remove
+    links, criteria), `ticket_comment` (key, text) and `ticket_update` (key; kind (v3), title,
+    description, state, priority, assignee or `""` to clear it, add/remove labels, parent or `""`, add/remove
     dependencies, add/remove links, criteria) answer what they would write with `dry_run`
     defaulting to true, including `approval_needed` (the reasons of behaviour 19); `dry_run:
     false` needs `ticket-write` and, when `approval_needed` is not empty, the person's
@@ -189,6 +216,266 @@ cockpit and the window's ticket views follow in M20.3 and M20.4.
 29. `ticket_store` answers the store in use, both stores' folders, whether a repository store
     exists in the project, and with `store` changes the choice (behaviour 15); `dry_run` defaults
     to true. [ADR-0034 decision 2]
+
+### The Tickets tool window (v2)
+30. **Tickets** is a tool window of the layout (id `tickets`, action `FerrisIDEA.Tickets`, title
+    "Tickets"), docked at the bottom and off the sidebar by default like TODO; it is reached from
+    View › Tool Windows, Find Action and the MCP tool `tool_windows`. It uses the shared header;
+    its toolbar has Refresh and Show Closed. [ADR-0034 decision 9, ADR-0009]
+31. The window reads the workspace's store (behaviour 15) in the background, never on the UI
+    thread, when it is shown, on Refresh and every five seconds while it is shown; a hidden
+    window reads nothing. The selection stays on the same item across reloads while that item
+    is still listed. [GEN]
+32. The list shows one row per item, newest first (behaviour 25): the key, the kind, the title,
+    the state, the priority unless `normal`, and the assignee when there is one. An item whose
+    state is not verified (behaviour 13) shows its state followed by "unverified". By default
+    only open items are listed (behaviour 25 `open`); Show Closed lists every item. [GEN]
+33. **Filter:** typing in the list builds a filter query shown in a line above the rows
+    ("Filter: <query>"); Backspace removes the last character and Escape clears it. While the
+    query is not empty the rows are the hits of the search of behaviour 24 with the same Show
+    Closed setting, in the search's ranking. [GEN]
+34. **Detail:** beside the list the selected item shows its key and title, then kind, state,
+    priority, assignee, labels, created and created by, dependencies by key, then the
+    description and the comments in time order, each with its author and time. All ticket text
+    is shown as plain text: it is not rendered as Markdown, no link in it is followed or
+    fetched, and nothing in it is run (behaviour 23). ↑/↓, Home and End move the selection.
+    [ADR-0034 decision 6]
+35. **Empty and problems:** without items the window says that there are none and in which
+    store (private or repository) they would be; with a filter that finds nothing it says so.
+    The problems of reading the store and the choice (behaviours 9, 12, 26) are shown as notes
+    below the list. [GEN]
+36. **Remote projects:** on a project opened over SSH the window says that tickets of remote
+    projects are not shown in this version and reads nothing. [ADR-0025]
+37. In v2 the window changed nothing. From v3 a person edits in it (behaviours 38–45) and moves
+    items on the board (behaviours 46–55); agents keep the MCP tools (behaviour 28). [ADR-0034
+    decision 9]
+
+### Editing in the window (v3)
+38. **A person acts.** Every change made in the window is the person's: its actor is
+    `person:<the user's login name on this machine>`, or `person:me` when there is none that
+    behaviour 5 accepts. Behaviour 19 concerns agents, so a person in the window creates items of
+    every kind, sets every priority, assigns anyone, edits every title and description and moves
+    items to `done` and `cancelled` without a further question. Every change still goes through
+    the same model as the MCP tools: the transition table and its guards (behaviour 3), the
+    bounds (8), the references (7), the secret check (17), the event log (12) and the writes
+    through a rename (14); a refused change writes nothing. [ADR-0034 decisions 1 and 5]
+39. **New** in the toolbar opens a form in place of the detail: kind (the closed list of
+    behaviour 2, default `task`) and priority (behaviour 4, default `normal`) as choices, then
+    fields for title, assignee, labels and description. Create writes the item in `proposed`,
+    selects it and closes the form; Cancel and Escape close it without writing. [GEN]
+40. **Edit** in the toolbar opens the same form filled with the selected item. Save writes only
+    the fields the person changed since the form opened, each as one event (behaviour 12), onto
+    the item as it is on disk then: a change of another field made meanwhile (by an agent, another
+    window or a merge) is kept. When a field the person changed was also changed on disk
+    meanwhile, Save writes nothing and says which field changed and by whom, so the person
+    reopens Edit. [GEN, ADR-0034 decision 3]
+41. **Fields of the form:** the title is one line; labels are words separated by spaces or
+    commas; the assignee is a name (a person), `person:<name>` or `agent:<name>`, and an empty
+    field clears it. A value the model refuses (behaviours 5, 8, 17) stays in the form with a
+    note naming the field; a secret is named by its field, never shown back. [GEN]
+42. **Comment:** a field under the detail; Enter adds its text as a comment of the selected item
+    (behaviour 11) and empties the field; an empty field writes nothing. [GEN]
+43. **Move to:** the detail shows one button per state the selected item may go to (behaviour 3),
+    in the order of the table. A guard that refuses (`assigned` without an assignee, `done` with
+    an unmet criterion) shows its reason as a note and writes nothing. [GEN]
+44. Writes run off the UI thread, one at a time (a click while one runs is ignored); afterwards
+    the window reads the store again and keeps the selection (behaviour 31). On a remote project
+    the window offers no editing (behaviour 36). [GEN, ADR-0025]
+45. The form and the detail show ticket text as plain text only (behaviour 34); nothing typed or
+    read is rendered, followed or run. [ADR-0034 decision 6]
+
+### The Kanban board (v3)
+46. **List and Board:** a toolbar choice switches the window between the list (behaviours 32–34)
+    and the board. Both show the same items: the typed filter (behaviour 33) and Show Closed apply
+    to both, and the selected item and its detail with Move to (behaviour 43) stay beside the
+    board. [ADR-0034 decision 7]
+47. **Columns** are the states of behaviour 3 in the table's order: proposed, ready, assigned,
+    in progress, in review, blocked, done, failed, cancelled. The board invents no state, so a
+    column means the same on every board and for every agent (ADR-0034 decision 1). A column's
+    header shows its state, the number of the store's items in that state and its WIP limit when
+    one is set (`4 / 3`). Cards stand in the list's order (behaviours 25, 24). The columns of
+    `done`, `failed` and `cancelled` show their cards only with Show Closed; without it they show
+    how many cards are hidden and still take drops. [GEN, ADR-0034 decisions 1 and 7]
+48. **A card** shows the key, the kind, the title, the priority unless `normal`, the assignee and
+    "unverified" for an unverified state (behaviour 13), as plain text. Clicking it selects it.
+    [GEN]
+49. **Moving a card:** dragging a card onto another column changes the item's state to that
+    column's state as the person (behaviour 38). While a card is dragged, the columns its state
+    may go to are marked and the others dimmed. A drop on a column the table does not allow, or
+    one whose guard refuses, writes nothing and shows the reason as a note, for example
+    "`proposed` cannot go to `done`; it can go to: ready, blocked, cancelled". A drop on its own
+    column does nothing. Without a pointer, Move to in the detail (behaviour 43) does the same.
+    Reordering cards inside a column (`rank`) is not part of v3. [GEN, ADR-0034 decision 1]
+50. **WIP limits:** each column of an open state may have a limit from 1 to 99, set by a person
+    with − and + in its header (− at 1 removes it). The count is the number of the store's items
+    in that state, whatever the filter hides. A column above its limit shows its header in the
+    palette's warning colour with "over the limit by n"; the limit never refuses a move. [GEN,
+    ADR-0034 decision 7]
+51. **Swimlanes:** a toolbar choice of None (default), Assignee or Kind groups the cards of every
+    column into rows: by assignee in the order of their names with "Unassigned" last, or by kind
+    in the order of behaviour 2. A lane without cards is not shown. [GEN]
+52. **Board settings** — List or Board, the swimlane choice and the WIP limits — are the
+    person's own (ADR-0034 decision 7): kept in `ticket-boards.toml` beside the grant file,
+    `[[workspace]]` with `path`, `view`, `swimlanes` and a table `wip` of state and limit,
+    written through a rename. A file of that name inside the workspace is ignored (ADR-0031).
+    Shared board definitions in the store's `boards/` folder come later. [ADR-0034 decision 7,
+    ADR-0031]
+53. **MCP `ticket_board`** answers the board: per column its state, the number of items in the
+    state, the WIP limit, `over_limit`, and its cards (key, id, kind, title, priority, assignee,
+    `state_verified`, lane) under the filters of `ticket_list` plus `query` and `show_closed`,
+    at most `limit` cards per column (default 50, at most 200) with the column's total; the lanes
+    for the chosen swimlanes; the store and `untrusted_data`. Reading needs no right. With
+    `set_wip` (state and limit, 0 removes it) or `set_swimlanes` it changes the user's board
+    settings: a dry run unless `dry_run: false`, which needs the `settings` right and writes the
+    line of the agent log. An agent moves a card with `ticket_update` and `state`, with its right
+    and the confirmations of behaviour 19. [ADR-0008, ADR-0034 decision 9]
+54. **Look and feel** follow ADR-0009: columns are panels on the window's background with the
+    header in the muted text colour, cards are rounded panels with the list's hover and
+    selection colours, states have no colours of their own, and a dragged card follows the
+    pointer. Every control has a name and a test id in the semantic tree. [ADR-0009]
+55. **Ticket text on the board** is plain text (behaviour 45). What is dragged is only the item's
+    id; a drop on another window or program carries nothing. [ADR-0034 decision 6]
+
+### Planning fields and iterations (v4)
+56. **Planning fields** of a work item, each optional:
+    - `estimate`: a whole number from 1 to 999 in the workspace's unit (behaviour 59), points by
+      default;
+    - `iteration`: the name of an iteration of the same store (behaviour 58);
+    - `start` and `due`: calendar dates `YYYY-MM-DD`; `due` is not before `start`;
+    - `duration`: a whole number of calendar days from 1 to 365, used by the Gantt board when an
+      item has no `due`;
+    - `urgent`: `true` or absent, for the Eisenhower matrix.
+
+    They are written in `item.toml` after `created_by` in this order, one per line, and each
+    change is one event of the log (behaviour 12) with the field's name. A value out of bounds, a
+    date that is not a calendar date, `due` before `start` and an iteration the store does not
+    have are refused naming the field. An item without them is written exactly as in format 1;
+    an item with any of them is written with `format = 2`, so a Ferris IDEA that knows only format
+    1 refuses it with the ADR-0021 message about a newer format instead of misreading it. These
+    are the fields the next slice of SPEC-0359 reads for deadlines and estimates. [ADR-0034
+    decisions 1 and 7, ADR-0021, SPEC-0359 Out of scope]
+57. **Rights:** a person sets every planning field in the window's form (behaviours 39–41: fields
+    Estimate, Iteration, Start, Due, Duration and Urgent) without a question. An agent sets them
+    with `ticket_update` and `ticket-write`, and every change of a planning field by an agent
+    needs a person's confirmation in the window for that call, as a change of priority does
+    (behaviour 19): they decide what is worked on when. [ADR-0034 decision 5 (`ticket-triage`,
+    not granted by default), rule 12]
+58. **Iterations** (sprints) are files of the store, `<store>/iterations/<name>.toml` with the
+    ADR-0021 envelope `kind = "work-iteration"`, `format = 1` and `name`, `start`, `end` (dates,
+    `end` not before `start`, at most 92 days apart) and an optional `goal` (one line of at most
+    200 characters). A name follows the rules of a label (behaviour 8). A person creates and
+    changes them in the Scrum board; an agent with `iteration_save` (behaviour 72). Iterations are
+    never deleted by a tool; a file removed by hand leaves its items naming an unknown iteration,
+    which the window and the tools report as a problem. In the repository store they are shared
+    with the items. [ADR-0034 decisions 2 and 7]
+59. **The board of a workspace** is a toolbar choice of List, Kanban, Scrum, Gantt and Eisenhower,
+    kept as `view` (`list`, `board` for Kanban as in v3, `scrum`, `gantt`, `eisenhower`) in the
+    person's `ticket-boards.toml` (behaviour 52) with two more keys: `estimate_unit` (`points` or
+    `hours`, only a label: no conversion) and `urgent_days` (0 to 90, default 3, behaviour 70).
+    Every board shows the same items under the same typed filter, Show Closed where it applies,
+    and the same detail with Edit and Move to; switching the board never changes an item.
+    [ADR-0034 decision 7]
+60. **Today** is the machine's calendar date in UTC; days of burndown, velocity, schedule and
+    urgency are UTC days. Tests and tools take a given date. [GEN]
+
+### The Scrum board (v4)
+61. **Backlog:** the open items (behaviour 25) of kinds other than `epic` and `milestone` that
+    have no iteration, or whose iteration has ended (carry-over, marked "from <name>"), in the
+    order priority (critical first), then age (older first), then key. Each row shows its
+    estimate or "–". The sum of estimates and the number of unestimated items stand above it.
+    [GEN, ADR-0034 decision 7]
+62. **The iteration:** a choice of the store's iterations by start date, the current one (today
+    between `start` and `end`) chosen first, else the next to start, else the last. It shows the
+    name, the dates, the goal and the days left, and its items in three groups — to do
+    (`proposed`, `ready`, `assigned`, `blocked`), in progress (`in_progress`, `in_review`), done
+    (`done`; `failed` and `cancelled` only with Show Closed) — each with its sum of estimates.
+    Dragging a backlog row onto the iteration, or "Plan into" in the detail, sets the item's
+    `iteration` as the person; dragging it back clears it. New Iteration and Edit Iteration open a
+    form for name, start, end and goal. [GEN]
+63. **Burndown and burnup** of the chosen iteration, per day from its `start` to the earlier of
+    `end` and today: *remaining* = the estimates of its items not `done` at the end of that day,
+    *done* = the estimates of its items `done` at the end of that day, *scope* = the estimates of
+    all its items. The state at the end of a day is the last state the event log reached by then
+    (the `created` line, then `state` lines); an item created later does not count before its
+    creation. Membership is the item's iteration now (deviation D7). The burndown shows the ideal
+    line from the first day's scope to zero on `end`. Unestimated items count 0 and are named.
+    [GEN, ADR-0034 decision 7]
+64. **Velocity:** for each ended iteration (`end` before today), the estimates of its items that
+    were `done` at the end of its `end` day; the board shows the last six as bars and the mean of
+    the last three as the velocity, or "not enough data" before the first ended iteration.
+    Items of an ended iteration that are still open are its carry-over (behaviour 61).
+    [GEN, ADR-0034 decision 7]
+65. Items with an unverified state (behaviour 13) are left out of burndown, burnup and velocity
+    and counted beside them, as the cockpit does (ADR-0034 decision 3). [ADR-0034 decision 3]
+
+### The Gantt board (v4)
+66. **Rows:** the items of the filter that are not `cancelled` and are not epics, by earliest
+    start, then key. Every dependency is finish-to-start without lag. An item's *duration* in
+    days is `due − start + 1` when both are set, else `duration`, else 1; a `milestone` lasts 0
+    days. Items in a cycle of dependencies (SPEC-0359 behaviour 3) are not scheduled; they are
+    listed with the cycle's keys. [GEN, ADR-0034 decision 7]
+67. **Schedule by the critical path method:** a `done` item is fixed from its first entry into
+    `in_progress` (else its `start`, else its creation day) to the day it reached `done`. An
+    unfinished item's *earliest start* is the latest of today, its `start` and the earliest finish
+    of each dependency; its *earliest finish* is the earliest start plus the duration. The
+    project's finish is the latest earliest finish. Going back from it, an item's *latest finish*
+    is the earliest of the project's finish and the latest start of each item that depends on
+    it; *latest start* = latest finish − duration; *slack* = latest start − earliest start. An
+    unfinished item with slack 0 is *critical*; the *critical path* is the longest chain of
+    critical items along dependencies, from the item to do first to the last, ties broken by key.
+    This is SPEC-0359's critical path weighted by durations; `task_graph` keeps counting steps
+    until SPEC-0359 takes durations over. [STD (critical path method), SPEC-0359 behaviour 7]
+68. **Late items:** an unfinished item whose earliest finish lies after its `due` is "late by
+    n days"; the schedule never moves `due`, it shows the conflict. A `start` in the past of an
+    unfinished item that has not started counts from today. [GEN]
+69. **Display:** a day scale over the rows with the months, a line at today, a bar from earliest
+    start to earliest finish per item with its key and title, a diamond for a milestone, an arrow
+    for each dependency, and the slack as a thin trailing line. Critical bars and arrows of the
+    critical path use the palette's error colour and say "critical" in their accessible name and
+    tooltip, so colour is not the only sign; late items say "late by n days". Selecting a bar
+    selects the item; dates are changed in Edit (behaviour 57). [ADR-0009, GEN]
+
+### The Eisenhower matrix (v4)
+70. **Quadrants** over the open items of the filter, kinds other than `epic` and `milestone`:
+    *important* = priority `high` or `critical`; *urgent* = `urgent` set, or `due` within
+    `urgent_days` days from today (or past). The quadrants are "Do now" (important and urgent),
+    "Plan" (important, not urgent), "Hand off" (urgent, not important) and "Later" (neither),
+    each sorted as the backlog (behaviour 61) with its count. [GEN, ADR-0034 decision 7]
+71. **Moving a card** to another quadrant changes the item as the person: into an important
+    quadrant raises a priority below `high` to `high`, into an unimportant one lowers `high` or
+    `critical` to `normal`; into an urgent quadrant sets `urgent`, into a not urgent one clears
+    it. A card urgent only by its `due` cannot move to a not urgent quadrant: the drop writes
+    nothing and says "urgent by its due date <date>; change the date in Edit". [GEN]
+
+### MCP and look and feel (v4)
+72. **MCP tools** (ADR-0008), all reading without a right and with `untrusted_data`:
+    - `ticket_scrum`: the backlog (paged, `limit` default 50 at most 200), the iterations, the
+      chosen iteration (`iteration`, default as in behaviour 62) with its groups and sums, its
+      burndown and burnup per day, the velocity of the last six ended iterations with the mean,
+      the unestimated and unverified counts;
+    - `gantt_schedule`: per scheduled item its key, title, kind, state, duration, earliest and
+      latest start and finish, slack, `critical`, `late_by`, `milestone`; the critical path as
+      keys, the project's finish, the cycles left out; `today` optional;
+    - `ticket_eisenhower`: the four quadrants with their cards and counts, `urgent_days` from the
+      settings unless given;
+    - `iteration_save`: creates or changes an iteration (name, start, end, goal); a dry run unless
+      `dry_run: false`, which needs `ticket-write` and a person's confirmation in the window for
+      that call;
+    - `ticket_update` gains `estimate`, `iteration`, `start`, `due`, `duration` and `urgent` (an
+      empty value or 0 clears it), with the confirmation of behaviour 57;
+    - `ticket_board` gains `set_view` (list, board, scrum, gantt, eisenhower), `set_estimate_unit`
+      and `set_urgent_days`, under the `settings` right as in behaviour 53.
+    [ADR-0008, ADR-0034 decision 9]
+73. **Look and feel** follow ADR-0009 as the Kanban board does (behaviour 54): panels on the
+    window's background, header text in the muted colour, lines and bars in the palette's text
+    and accent colours, warnings in the warning colour, no colours of their own for states.
+    Charts have a text alternative: each chart's accessible description names its values per day
+    or iteration. Every control has a name and a test id in the semantic tree. [ADR-0009]
+74. Ticket text stays plain text on every board (behaviour 45); dragging carries only the item's
+    id (behaviour 55). [ADR-0034 decision 6]
+75. **Performance:** the boards are computed from the loaded store without further file reads;
+    a schedule, burndown or matrix of 2,000 items is computed in under 100 ms on the reference
+    machine, so switching boards does not wait. [GEN]
 
 ## Acceptance criteria
 - **AK-1** Given a new store, when an item is created, updated and commented, then `item.toml`
@@ -222,14 +509,88 @@ cockpit and the window's ticket views follow in M20.3 and M20.4.
   `ticket-write`, refuse a secret in the text, refuse a change that needs confirmation without a
   window or on Deny, write it on Allow Once, and `ticket_store` needs `settings` and the
   confirmation to choose the repository store (behaviours 15, 17, 18, 19, 22, 23, 26–29).
+- **AK-10** Given a store with open, closed and unverified items, when the window's model lists
+  them, then open items come newest first with key, kind, title, state, priority unless normal
+  and assignee, unverified states are marked, Show Closed adds the closed ones, and the
+  selection stays on its item across a reload (behaviours 31, 32).
+- **AK-11** Given a typed filter, when it holds several terms in any case, then the rows are the
+  search hits in ranking order with the Show Closed setting; Backspace and Escape shorten and
+  clear it; an empty result, an empty store (naming the store) and a remote project each give
+  their message, and reading problems are notes (behaviours 33, 35, 36).
+- **AK-12** Given the window in the workbench, when it is opened from its action, then it lists
+  the items of the workspace store, the detail shows the selected item's description and
+  comments as plain text, and the tool window is known to `tool_windows` as `tickets`
+  (behaviours 30, 34).
+
+- **AK-13** Given a store and a person's actor, when the window's editing creates an item of
+  kind `epic` with priority `high`, edits its title and labels, comments, and moves it along the
+  table to `cancelled`, then each is written without a question and with the person as actor,
+  only changed fields become events, a guard or a secret is refused naming its reason or field
+  with nothing written, and a field changed meanwhile on disk is kept unless the person changed
+  the same field, which is refused naming it (behaviours 38–43).
+- **AK-14** Given the window in the workbench, when a person uses New, Edit, Comment and Move to,
+  then the files of the store hold the change, the list shows it and the selection stays on the
+  item (behaviours 39–44).
+- **AK-15** Given items in several states, when the board is built with and without Show Closed,
+  a filter and swimlanes, then there is one column per state in the table's order, counts count
+  every item of the state, closed columns hide their cards without Show Closed and say how many,
+  a column above its WIP limit warns, and lanes group by assignee or kind in their order
+  (behaviours 46–48, 50, 51).
+- **AK-16** Given the board, when a card is dropped on an allowed column, on a column the table
+  forbids and on `assigned` without an assignee, then the first changes the state as the person
+  and the others write nothing and explain why (behaviour 49).
+- **AK-17** Given the settings folder, when the view, the swimlanes and WIP limits are saved and
+  read again, then they come back per workspace, and a `ticket-boards.toml` inside the workspace
+  is ignored (behaviour 52).
+- **AK-18** Given an MCP client, when it calls `ticket_board`, then it gets columns, counts,
+  limits and cards with `untrusted_data` without a right; `set_wip` is a dry run by default and
+  needs `settings` for `dry_run: false`; `ticket_update` with `kind` changes the kind, and an
+  agent's change to `epic` needs a person's confirmation (behaviours 19, 28, 53).
+
+- **AK-19** Given an item, when the planning fields are set, changed and cleared, then
+  `item.toml` writes them in their order with `format = 2` only while one is set, each change is
+  one event, values out of bounds, a non-date, `due` before `start` and an unknown iteration are
+  refused naming the field, and an agent's change needs a person's confirmation (behaviours 56,
+  57).
+- **AK-20** Given iteration files, when they are saved and read, then they carry the envelope,
+  `end` before `start` and more than 92 days are refused, and the settings keep the board choice,
+  the estimate unit and `urgent_days` per workspace (behaviours 58, 59).
+- **AK-21** Given items with estimates in a current and two ended iterations and an event log of
+  their states, when the Scrum board is computed for a given day, then the backlog holds the
+  unplanned and carried-over items in order, the groups and sums are right, burndown, burnup and
+  scope per day follow the event log, velocity is the mean of the last three ended iterations,
+  and unestimated and unverified items are counted apart (behaviours 61–65).
+- **AK-22** Given a dependency graph with durations, dates, a milestone, a done item and a cycle,
+  when the schedule is computed for a given day, then earliest and latest dates, slack, the
+  critical path, late items and the cycle left out are as the critical path method gives
+  (behaviours 66–68).
+- **AK-23** Given open items of every priority with and without `urgent` and due dates, when the
+  matrix is computed, then each lands in its quadrant, and moves change priority and `urgent` as
+  behaviour 71 says or are refused for an urgency by date (behaviours 70, 71).
+- **AK-24** Given an MCP client, when it calls `ticket_scrum`, `gantt_schedule` and
+  `ticket_eisenhower`, then they answer without a right with `untrusted_data`; `iteration_save`
+  and `ticket_update` with planning fields are dry runs by default, need `ticket-write` and a
+  person's confirmation for `dry_run: false`; `ticket_board` with `set_view` needs `settings`
+  (behaviours 57, 72).
+- **AK-25** Given the window in the workbench, when the person chooses Scrum, Gantt and
+  Eisenhower, then each board shows the store's items as computed by its model, the choice is
+  kept for the workspace, and planning an item into an iteration and moving a card between
+  quadrants write the change as the person (behaviours 59, 62, 69, 71, 73).
 
 ## Out of scope
-- Boards (Kanban, Scrum, Scrumban, Gantt, Lean, to-do list with Gantt, Eisenhower, roadmap),
-  stages, ranks, iterations, estimates and dates: ROADMAP M20.3. Format 1 is extended by them
-  without changing the fields above.
-- The cockpit and its KPIs: ROADMAP M20.4. The event log is kept for them.
-- The ticket views of the window (list, detail, editing, confirming a field-wise merge): with
-  M20.3. Until then a person edits the files or confirms agents' changes in the question.
+- The other boards (Scrumban, Lean, to-do list with Gantt, roadmap), stages inside a state,
+  ranks (reordering inside a column or the backlog), the cumulative flow diagram: ROADMAP M20.3,
+  next versions. Gantt: dependency types other than finish-to-start, lag, a working calendar,
+  baselines, summary bars for epics and dragging bars: next versions. Scrum: iteration membership
+  over time from the event log (D7), shared board definitions.
+- The cockpit and its KPIs: ROADMAP M20.4, SPEC-0351. The event log is kept for them.
+- Editing parent, dependencies, links and acceptance criteria in the window, confirming a
+  field-wise merge of a conflicting `item.toml`, and shared board definitions in the store's
+  `boards/` folder: next versions; until then the MCP tools and the files.
+- **Next slices, in this order:** M20.3 further boards (stages and ranks on Kanban, the
+  cumulative flow diagram), then Scrumban, Lean and the roadmap timeline; M20.4 the cockpit
+  (SPEC-0351); M20.5 tracker import and sync over official APIs; M20.6 reports and export. Each
+  extends format 1 without changing the fields above.
 - The project room store (ADR-0034 decision 2, M6.15), the private store as its own Git
   repository, moving items between stores, items with `visibility = "private"`, and marking a
   false secret match: next versions.
@@ -250,3 +611,16 @@ copied. Deviations from common trackers, on purpose:
   reprioritise without a person's confirmation for that call (behaviours 19, 23).
 - **D3** No sequential numbers: keys from random ids never collide across branches and machines
   (behaviour 10).
+- **D4** Board columns are the fixed states, never states of their own, and a WIP limit warns
+  instead of refusing a move (behaviours 47, 50).
+- **D5** Saving an edit writes only the fields the person changed and refuses when one of them
+  changed meanwhile, instead of overwriting the item with the form (behaviour 40).
+- **D6** The backlog is ordered by priority and age, not by a hand-made rank, until ranks come
+  (behaviour 61); two people never fight over a rank field.
+- **D7** Burndown and burnup count the iteration's members of today, not the membership of each
+  day; a change of scope during the iteration shows as a changed scope line from the day it is
+  read, not on the day it happened (behaviour 63).
+- **D8** A late item is shown late; the schedule never moves its due date or its dependencies
+  silently (behaviour 68).
+- **D9** An agent cannot plan (estimate, iteration, dates, urgency) without a person's
+  confirmation for that call (behaviour 57).

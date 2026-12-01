@@ -1,6 +1,6 @@
 # Ferris IDEA brand guidelines
 
-**Status:** v4 · 2026-11-22 (new name Ferris IDEA, §1, §2 and §4; stage stable in the descriptions; symbol, logo, app icon and social preview to be redrawn) · v3 2026-11-14 (brand package v1.1.5; positioning as IDE AI harness and source-available wording, §1 and §3) · applies to the repository, documentation and any future project website.
+**Status:** v5 · 2026-12-01 (README banner, §4) · v4 · 2026-11-22 (new name Ferris IDEA, §1, §2 and §4; stage stable in the descriptions; symbol, logo, app icon and social preview to be redrawn) · v3 2026-11-14 (brand package v1.1.5; positioning as IDE AI harness and source-available wording, §1 and §3) · applies to the repository, documentation and any future project website.
 The desktop application has its own rules: [APPLICATION_UI.md](APPLICATION_UI.md).
 
 ## 1. Identity
@@ -15,7 +15,7 @@ The desktop application has its own rules: [APPLICATION_UI.md](APPLICATION_UI.md
 | Secondary description | Rust-native. Rights granted per workspace. You keep the window. (short descriptor for places without room for line two; the README head uses line two) |
 | Category term | **IDE AI harness**, always introduced as "what we call" or "our term": the project coined it (definition in the README section "What an Agent Can Do with It") |
 | GitHub description | Ferris IDEA: an open-source, Rust-native IDE for code and databases whose operations are MCP tools for AI agents. Stable. (set by the project owner's coordinator on 2026-11-22; "source-available" replaced by "open-source" on 2026-11-25, ADR-0038) |
-| GitHub topics | `rust`, `ide`, `code-editor`, `database-tools`, `sql`, `developer-tools`, `mcp`, `ai-agents`, `open-source`, `stable` (`open-source` replaced `source-available` on 2026-11-25, ADR-0038). The topic `alpha` was replaced by `stable` on 2026-11-22 (stage stable since v1.0.0, CONTENT_STYLE_GUIDE §5). The earlier topic `clean-room` is dropped: the bare word promises more than the record shows (the roles are separated by commit and document type and taken by AI agents, not by separated teams) |
+| GitHub topics | `rust`, `ide`, `code-editor`, `database-tools`, `sql`, `developer-tools`, `mcp`, `ai-agents`, `open-source`, `stable`, `llm`, `ai-coding`, `database-client`, `sql-client`, `gpui`, `mcp-server`, and the descriptive topics `intellij`, `intellij-ide`, `intellij-idea` (the product owner's decision of 2026-12-01: they say which IDE's functional scope is rebuilt, so people comparing IDEs find it; they never come with JetBrains logos, and the independence notice stays in the README) (`open-source` replaced `source-available` on 2026-11-25, ADR-0038). The topic `alpha` was replaced by `stable` on 2026-11-22 (stage stable since v1.0.0, CONTENT_STYLE_GUIDE §5). The earlier topic `clean-room` is dropped: the bare word promises more than the record shows (the roles are separated by commit and document type and taken by AI agents, not by separated teams) |
 | License term | **open source**, Apache License 2.0 (`Apache-2.0`) since 2026-11-25 (ADR-0038; before: source-available under PolyForm Shield 1.0.0). Never "source-available" for the current version; "free" never stands alone (it can mean price or freedom) |
 
 Brand package v1.1.5 changes symbol, logo, app icon and colours; name, tagline and descriptions stay (confirmed by the product owner on 2026-11-04: the package wording "Deterministic Rust IDE & AI Agent Platform" is not used until `main` demonstrates it). On 2026-11-06 the product owner dropped "experimental" from the descriptions and topics, since the project stage is alpha (CONTENT_STYLE_GUIDE §5); per-feature status still uses the terms in §4.
@@ -67,6 +67,7 @@ agents as tools under rights the user grants (an IDE AI harness). We describe th
 
 Allowed: "Ferris IDEA targets the functional scope of IntelliJ IDEA Ultimate, including database tooling."
 Not allowed: "an IntelliJ replacement", "the open-source IntelliJ", "IntelliJ in Rust", "by ArtCraft".
+The GitHub topics `intellij`, `intellij-ide` and `intellij-idea` are such a description of the targeted scope, not a claim of affiliation (table above).
 
 Harness wording. Allowed: "312 of its operations are tools an agent calls over MCP" (a measured
 count, given once), "every feature we build gets a tool" (a rule), "rights per workspace",
@@ -112,7 +113,7 @@ cursor at the centre of the work. Square 32-unit grid, straight edges only, no c
 | App icon | [`assets/idecraft-app-icon.svg`](assets/idecraft-app-icon.svg) | 512×512, rounded square (rx 100) in `background-primary` with a 4-unit `background-secondary` stroke, symbol ×9 | the desktop application only |
 | Square avatar | [`assets/idecraft-avatar.svg`](assets/idecraft-avatar.svg), [`.png`](assets/idecraft-avatar.png) | 512×512, `background-primary`, symbol at 50 % width (safe for circular crops) | GitHub organisation/profile image |
 | Social preview | [`assets/idecraft-social-preview.svg`](assets/idecraft-social-preview.svg), [`.png`](assets/idecraft-social-preview.png) | 1280×640, self-contained (2026-11-22): background `background-primary` with a 40-unit grid in `border` at 35 %, the tagline in three lines (76 px bold, the third in the accent), below it "Stable · Rust-native · Built-in SQL client" in the mono font, the crab at 16 px per cell over a faint editor frame on the right, "Ferris IDEA" at the bottom left; generated by `scripts/brand-assets.py` | GitHub social preview |
-| Repository banner | — | not used; the README starts with the symbol and a text H1 | — |
+| Repository banner | [`assets/ferris-idea-banner.svg`](assets/ferris-idea-banner.svg), [`-light.svg`](assets/ferris-idea-banner-light.svg); [`@2x.png`](assets/ferris-idea-banner@2x.png), [`-light@2x.png`](assets/ferris-idea-banner-light@2x.png) | 1280×400, self-contained: the tagline in three lines (Inter Display Bold 62 px, the third in the accent), below it "Rust-native IDE · built-in SQL client · bring your own AI" in JetBrains Mono 16 px, the wordmark bottom left, the crab at 11 px per cell over a schematic editor frame on the right, the 40-unit grid; dark in `background-primary`, light in `background-light`; all text outlined, so no font is needed to view it; generated by `scripts/brand-assets.py` with `scripts/brand-banner.py` (2026-12-01, the layout the project owner approved that day); the PNGs are headless-Chrome renderings at 2× | top of the README, dark and light through one `<picture>` (since 2026-12-01; before, the README started with the symbol) |
 | Documentation illustrations | — | functional diagrams only (DESIGN_SYSTEM.md, §6); no decorative artwork | — |
 
 Platform app icons (macOS `.icns`, Windows `.ico`, Linux hicolor PNGs and desktop entry) built from
@@ -140,6 +141,23 @@ the name Ferris IDEA was chosen by the project owner on 2026-11-22. The wordmark
 outlined SVG paths during the AI-assisted brand work; no source typeface or glyph template is
 documented, so it is never attributed to a font. Its use follows
 [TRADEMARKS.md](../../TRADEMARKS.md), like the other brand assets.
+
+Banner fonts: the banner's text is outlined from **Inter 4.1** (`InterDisplay-Bold.ttf`, Rasmus
+Andersson) and **JetBrains Mono 2.304** (`JetBrainsMono-Regular.ttf`, JetBrains), both under the
+SIL Open Font License 1.1 ([`LICENSES/OFL-1.1.txt`](../../LICENSES/OFL-1.1.txt)). Artwork made with
+a font is not a derivative of the font software under the OFL, so the banner is not under the
+OFL; the fonts are named here as a courtesy, and no font file is part of the banner. To regenerate
+it, get the pinned files and check them before use:
+
+| Font | Source | SHA-256 of the archive |
+|---|---|---|
+| Inter 4.1 | `https://github.com/rsms/inter/releases/download/v4.1/Inter-4.1.zip`, file `extras/ttf/InterDisplay-Bold.ttf` | `9883fdd4a49d4fb66bd8177ba6625ef9a64aa45899767dde3d36aa425756b11e` |
+| JetBrains Mono 2.304 | already in the repository: `crates/workbench/fonts/JetBrainsMono-Regular.ttf` (from `https://github.com/JetBrains/JetBrainsMono/releases/download/v2.304/JetBrainsMono-2.304.zip`) | `6f6376c6ed2960ea8a963cd7387ec9d76e3f629125bc33d1fdcd7eb7012f7bbf` |
+
+Then, with `uharfbuzz` and `fontTools` installed (tested with 0.51.7 and 4.60.2):
+`python3 scripts/brand-assets.py <out> <path to InterDisplay-Bold.ttf>` (or set
+`FERRIS_IDEA_FONT_INTER_DISPLAY_BOLD`; `FERRIS_IDEA_FONT_JETBRAINS_MONO` overrides the mono file).
+Without the Inter file the script writes every other master and says that it skipped the banner.
 
 Open items of package v1.1.5 (tracked in the status file)
 - Native checks of the app icon in macOS Finder/Dock, Windows Explorer/taskbar and a Linux desktop

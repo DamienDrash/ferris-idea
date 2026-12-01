@@ -1,6 +1,9 @@
 # ADR-0030: CI strategy: check the merge result once, on the server
 
-- **Status:** accepted · **Version:** 4 · **Date:** 2026-11-19 (v4: decision 10, a newer push while a red batch is halved stops one half only; one tip per commit) · 2026-11-18 (v3: test selection, the full run of
+- **Status:** accepted · **Version:** 6 · **Date:** 2026-11-30 (v6: decisions 16 to 18 and the
+  amendment of decision 12: a retry for flaky tests, heads built but not tested, infrastructure errors
+  apart from red results; approved by the Project Owner) · 2026-11-24 (v5: decision 15, a pulling runner on a
+  VM of the development Mac, decided by the Project Owner) · 2026-11-19 (v4: decision 10, a newer push while a red batch is halved stops one half only; one tip per commit) · 2026-11-18 (v3: test selection, the full run of
   main as safety net, quarantine, documents lane, second runner assessed; decisions 11 to 14) ·
   2026-11-16 (v2: the server checks batches of waiting branches itself, decision 10) · 2026-11-12 (v1) · decided by the coordinating agent
   under the Project Owner's order of 2026-11-12 to research a better CI strategy and implement it
@@ -124,6 +127,76 @@ Sources: the "not rocket science rule" and merge queues (test the merge result b
     is checked by a second loop beside the main one, in a worktree of its own; the check needs no
     build, so it no longer waits behind a full check of up to half an hour.
 
+15. **A second runner pulls work; the server stays the coordinator (v5, 2026-11-24).** The Project
+    Owner decided to add a virtual Linux machine (aarch64) on the development Mac as a runner and
+    approved the one SSH path it needs. The runner pulls; the server never connects to it. On the
+    server, a dedicated account without a password logs in only with the runner's key, only from
+    the Mac's private-network address, and its only program is a gate. The gate accepts three
+    commands: ask for work, hand in a result for a commit, and fetch from the server's own CI clone
+    (read-only, so the runner needs no credential of the code host). It runs the server's CI script
+    as the build user through sudo rules that allow exactly these command lines.
+    - **Leases.** The server hands a waiting branch tip (not main, not a documents-only branch) with a
+      lease, and only while its own loop is busy; the loop records what it checks and skips leased
+      tips, both under one lock, so a tip is never checked twice. A lease expires (two hours by
+      default); the tip then waits for the server again, and a late result is refused.
+    - **Results.** The server writes the runner's result only for a held lease, after checking every
+      field, and appends `runner=<name> arch=<arch>` itself; the format and its first word stay as
+      they were, so the merge scripts read it unchanged. A result from the runner does not mark its
+      tree as passed (decision 2): main after the merge is checked by the server again.
+    - **Scope.** The runner checks with the same script from main, on the same merge and with the
+      same selection, but takes documents, lint and selective checks only; a full check is declined
+      unless the server lists it. It has the server's toolchain version but not its live-test tools,
+      so live tests return early there and are counted in the result line. Decision 12 (the full run
+      of main on the server) is the safety net for that gap.
+    - **Why not the rejected designs.** Pushing work into the Mac would open the Mac to the server; a
+      shared results folder would let the runner write what the merge scripts trust. The gate keeps
+      the server the only writer and the runner's account without a shell.
+
+16. **A failed test runs once more; a pass on the retry is flaky, not red (v6, 2026-11-30).** On
+    2026-11-30 two timing-flaky tests (a Java method-reference test and a latency budget) failed
+    batches of two hours; halving then checked each pull request alone, main went red on the flake,
+    and the merge queue held every code merge for a day, because main must be green. The `ci` profile
+    of `.config/nextest.toml` now retries a failed test once (`retries = 1`). A test that passes only
+    on its retry does not fail the check: the result line names it (`flaky=<tests>`), the server keeps
+    a running list beside its results with each flaky run, and a test flaky three times in seven days
+    is named as `quarantine-candidates=<test:count>` in every result line until someone files the
+    issue and enters it in the quarantine (decision 13). A test that fails twice fails the check as
+    before. Commit statuses end in the merge queue's words: `failed=<n>` for tests red on every try,
+    `hard=1` for another red step, `flaky=<tests>`; infrastructure is the state `error`, with
+    "sccache" or "timed out" where that was the reason. The policy stays: flaky tests are fixed; the retry only keeps one timing fault from
+    stopping every merge.
+
+17. **A pull request's head is built, its merge result is tested (v6).** The server tested every head
+    of a pull request and then the merge queue's merge result (`schleuse/probe/<n>`) again, and the
+    queue counts only the merge result. Now only main, `schleuse/probe/*`, `queue/*` and the merge
+    queue's rechecks of a red main (`schleuse/recheck/*`: main's exact tree with main as parent,
+    always a full run, never cached, batched or handed to a runner) run the tests. Merge results go
+    first in the merge queue's order (oldest commit first), probes of urgent fixes (a line
+    `Priority: hotfix` or `Priority: fixes-main` in the probe's commit message) before rechecks, and
+    rechecks before the other probes.
+    Any other branch gets format, lints, the build of the tests its change selects (decision 11) and
+    the documents check; the build also warms the server's build folder for the merge result. Its
+    result line starts with `built`, not `success`, so no merge script takes it for a tested commit
+    (the merge script waits for the merge instead), its commit status says "lint and
+    build passed; tests run on the merge result", and its tree is not recorded as passed (decision
+    2). A head whose check would not run tests anyway (documents, lint) is checked as before, and the
+    documents lane (decision 14) is unchanged. Batches (decision 10) never mix heads with commits
+    that are tested. `FERRIS_IDEA_CI_HEAD_TESTS=1` in the server's settings tests heads again.
+
+18. **Infrastructure errors are not red (v6).** A step that fails for a reason outside the code is
+    checked once more at once: the compiler cache exiting with 254 without a compiler error (the
+    retry then runs without the cache), the OOM killer (counted for the service's control group), the
+    step's time limit, a missing tool or a full disk. When the second run fails for such a reason
+    too, the result is `error … infra=<reason>` and the commit status `error`, not `failure`; a red
+    batch is not halved for it. A disk below the server's free-space limit first loses the server's
+    own build folder when that is enough, instead of the check waiting for other services to free
+    space (on 2026-11-29 it waited for three and a half hours).
+
+    **Decision 12, amended (v6).** The full run of main stays at least hourly once main moved, after
+    the waiting commits and at most three intervals later. A red full run names the merges since the
+    last green full run of main (`since-green=#N,…`, with their subjects in the log), so the merge
+    that broke it is found without bisecting by hand.
+
 ## Measurements
 
 - First run of the new script, main at `456787b8`, with other builds running on the server
@@ -135,6 +208,17 @@ Sources: the "not rocket science rule" and merge queues (test the merge result b
   before, 166.9 and 143.7 s after, under the same load.
 - In use on 2026-11-12: main after a squash merge of a checked branch passed as `cached` in 0 to 1 s
   (five times), a documents-only change in 2 to 10 s.
+- 2026-11-30 (before v6): full runs took 1,994 to 3,199 s, of which the tests 1,238 to 1,916 s
+  (4,732 tests, 7,293 s of test time on 8 cores; the 45 slowest start a Java, Kotlin, TypeScript or
+  Rust language server). Every probe carrying a roadmap fragment ran in full: the selector installed
+  on the server was older than `roadmap.d/` and could not place those files (decision 11 says the
+  installed copy follows main; it had not been reinstalled). Installing the current copy makes such
+  probes selective again.
+- The build of 7,831 s (2026-11-26) was on the runner VM, not the build server, and its step time
+  limit of 7,200 s did not end it: the VM's clock went on while the VM itself did not run, so the VM
+  was paused (the development Mac asleep or busy). The same probe built in 1,143 s on the VM the same
+  evening and in 200 to 750 s on the server. Nothing on the server (cache, disk, parallel jobs)
+  caused it.
 
 ## Consequences
 
@@ -147,7 +231,7 @@ Sources: the "not rocket science rule" and merge queues (test the merge result b
 - Security: nothing new is exposed. The check still runs as the unprivileged build user from the
   server's own clone, with the script installed from main by hand, never from the branch under test.
 
-## Second runner (assessed 2026-11-18, not set up)
+## Second runner on the shared host (assessed 2026-11-18, not set up)
 
 A second host of the project's own was checked as an additional, constrained runner (4 cores,
 7.7 GB, shared with production services). It cannot take a check that decides a merge:
@@ -161,10 +245,11 @@ A second host of the project's own was checked as an additional, constrained run
   administration account only; a pulling runner needs both opened, which is the Project Owner's
   decision.
 
-A virtual Linux machine on the development Mac was not set up either: an ARM machine without the
-server's live-test tools passes checks with less coverage than the server, so its results could not
-decide a merge on their own, and it would reach the server only through the same SSH restriction.
+A virtual Linux machine on the development Mac was not set up then: an ARM machine without the
+server's live-test tools passes checks with less coverage than the server. The Project Owner decided
+on 2026-11-24 to add it with that gap named (decision 15).
 
 ## Not decided here
 
-A second runner (above). Batches of more than four tips, and choosing a batch's size from the load.
+The shared host as a runner (above). Batches of more than four tips, and choosing a batch's size from
+the load. Full checks on the VM runner (possible by setting, not switched on).

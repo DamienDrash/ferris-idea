@@ -539,6 +539,9 @@ pub enum EditorEvent {
     /// ⌥] (true) or ⌥[ (false) while an inline completion is shown: the next or previous
     /// suggestion (`SPEC-0162` behaviour 2).
     InlineAlternative(bool),
+    /// Ask for an inline suggestion at the caret now (`CallInlineCompletionAction`, `SPEC-0162` v3
+    /// behaviour 4).
+    CallInlineCompletion,
     /// Undo (false) or redo (true) of this undo step, which belongs to a refactoring across files:
     /// the workbench takes back the whole refactoring (`SPEC-0193` behaviours 3, 4).
     GroupUndo(u64, bool),
@@ -621,6 +624,10 @@ pub struct EditorView {
     /// The button that drags the column selection: the primary or the middle one (`SPEC-0130` v3
     /// behaviour 6).
     column_button: MouseButton,
+    /// The carets the column selection being dragged is added beside: those there were when the
+    /// drag of `EditorAddRectangularSelectionOnMouseDrag` started, else none (`SPEC-0130` v4
+    /// behaviour 7).
+    column_kept: Vec<Caret>,
     /// Clone Caret Above/Below by the doubled modifier (`SPEC-0025` v5 behaviour 9).
     caret_gesture: crate::caret_gesture::CaretGesture,
     /// Column selection mode: plain clicks, drags and ⇧-arrows select rectangles (SPEC-0151).
@@ -899,6 +906,7 @@ impl EditorView {
             marked: None,
             dragging: false,
             column_drag: None,
+            column_kept: Vec::new(),
             column_button: MouseButton::Left,
             caret_gesture: Default::default(),
             column_mode: false,
@@ -2079,6 +2087,33 @@ impl EditorView {
         self.replace_ranges(&[(at..at, text.clone())], cx);
         let end = at + text.chars().count();
         self.select_range(end..end, cx);
+        true
+    }
+
+    /// Inserts the next word (`word`) or line of the shown inline completion and keeps the rest
+    /// shown at the caret (`SPEC-0162` v3 behaviour 3); returns whether there was one.
+    pub fn accept_ghost_part(&mut self, word: bool, cx: &mut Context<Self>) -> bool {
+        let Some(text) = self.ghost().map(str::to_owned) else {
+            return false;
+        };
+        let n = if word {
+            ferris_idea_ai::inline_parts::next_word(&text)
+        } else {
+            ferris_idea_ai::inline_parts::next_line(&text)
+        };
+        let part: String = text.chars().take(n).collect();
+        let rest: String = text.chars().skip(n).collect();
+        let at = self.state.carets.primary().head;
+        self.ghost = None;
+        if !part.is_empty() {
+            self.replace_ranges(&[(at..at, part.clone())], cx);
+        }
+        let end = at + part.chars().count();
+        self.select_range(end..end, cx);
+        if !rest.is_empty() {
+            self.ghost = Some((end, self.revision, rest));
+        }
+        cx.notify();
         true
     }
 
@@ -4370,6 +4405,23 @@ impl EditorView {
             crate::key_diagnostics::note_ran("accept inline completion", "editor");
             return true;
         }
+        // A word or a line of a shown suggestion: the keys of the caret's word and line moves
+        // and any key of the two actions (SPEC-0162 v3 behaviour 3).
+        if self.ghost().is_some() {
+            let word = bound.contains(&"InsertInlineCompletionWordAction")
+                || ids.iter().any(|i| i == "EditorNextWord");
+            let line = bound.contains(&"InsertInlineCompletionLineAction")
+                || ids.iter().any(|i| i == "EditorLineEnd");
+            if (word || line) && self.accept_ghost_part(word, cx) {
+                crate::key_diagnostics::note_ran("accept part of inline completion", "editor");
+                return true;
+            }
+        }
+        // Ask for a suggestion now (SPEC-0162 v3 behaviour 4).
+        if !self.field && bound.contains(&"CallInlineCompletionAction") {
+            cx.emit(EditorEvent::CallInlineCompletion);
+            return true;
+        }
         // Next and previous suggestion while one is shown (SPEC-0162; ⌥] ⌥[, also ⌃⌥. ⌃⌥, on
         // macOS and ⌥. ⌥, elsewhere — rebindable in Settings › Keymap).
         if self.ghost().is_some() {
@@ -4445,6 +4497,17 @@ impl EditorView {
         }
         if id == "EditorEscape" && self.dismiss_ghost(cx) {
             return true;
+        }
+        // The inline completion actions by id, as Search Everywhere runs them (SPEC-0162 v3).
+        match id {
+            "InsertInlineCompletionAction" => return self.accept_ghost(cx),
+            "InsertInlineCompletionWordAction" => return self.accept_ghost_part(true, cx),
+            "InsertInlineCompletionLineAction" => return self.accept_ghost_part(false, cx),
+            "CallInlineCompletionAction" if !self.field => {
+                cx.emit(EditorEvent::CallInlineCompletion);
+                return true;
+            }
+            _ => {}
         }
         // Escape takes the declaration Context Info shows away (SPEC-0057 v6 behaviour 27).
         if id == "EditorEscape" && self.hide_context(cx) {
@@ -4877,25 +4940,27 @@ impl EditorView {
     }
 
     /// Takes changes made elsewhere (char ranges of the current text, sorted, not overlapping)
-    /// without moving the caret off the text it is on (`SPEC-0317` behaviour 9).
+    /// without moving the caret off the text it is on (`SPEC-0317` behaviour 9). They are no undo
+    /// steps of this editor: its undo keeps taking back only its own edits (`SPEC-0323` v10
+    /// behaviour 67).
     pub fn merge_ranges(&mut self, edits: &[(Range<usize>, String)], cx: &mut Context<Self>) {
         if edits.is_empty() {
             return;
         }
-        let was_read_only = self.read_only;
-        self.read_only = false;
         let caret = self.state.carets.primary().head;
-        let top = self.state.buffer.top_step();
-        self.replace_ranges(edits, cx);
+        for (range, text) in edits.iter().rev() {
+            let _ = self.state.buffer.replace_foreign(range.clone(), text);
+        }
         let shift: isize = edits
             .iter()
             .filter(|(r, _)| r.end <= caret)
             .map(|(r, t)| t.chars().count() as isize - r.len() as isize)
             .sum();
         let at = ((caret as isize + shift).max(0) as usize).min(self.state.buffer.len_chars());
+        self.state.carets = Carets::new(at);
+        self.after_change(true, cx);
         self.select_range(at..at, cx);
-        self.note_carets_after(top);
-        self.read_only = was_read_only;
+        cx.notify();
     }
 
     /// Puts the caret at a 0-based line and column (clamped to the text) and scrolls it into view.
@@ -5216,9 +5281,17 @@ impl EditorView {
             return;
         }
         self.caret_gesture.key();
-        let Some(stroke) =
-            Keystroke::from_platform(&event.keystroke.key, m.control, m.alt, m.shift, m.platform)
-        else {
+        // A digit with Shift first, as the workbench asks (SPEC-0028 v10 behaviour 10e): on a US
+        // layout ⇧⌘8 arrives as ⌘ with `*`, which under its own name starts the folding levels.
+        let Some(stroke) = ferris_idea_ui::keymap::EventStrokes::of(
+            &event.keystroke.key,
+            m.control,
+            m.alt,
+            m.shift,
+            m.platform,
+            cx.keyboard_mapper().get_key_equivalents(),
+        )
+        .for_editor(&crate::keymaps::current()) else {
             return;
         };
         if self.press(&stroke, cx) {
@@ -5496,16 +5569,21 @@ impl EditorView {
         }
         // The two clicks of SPEC-0130 are mouse shortcuts of the keymap in use (v2 behaviour 5):
         // ⌥ with the primary button starts a column selection, ⌥⇧ adds or removes a caret.
-        let (column_click, caret_click) = if event.click_count == 1 {
+        // ⌥⇧⌘ adds a column selection beside the carets there are (v4 behaviour 7).
+        let (column_click, caret_click, add_column) = if event.click_count == 1 {
             let bound = crate::keymaps::primary_click_actions(m);
+            let add = bound
+                .iter()
+                .any(|a| a == "EditorAddRectangularSelectionOnMouseDrag");
             (
-                bound
+                add || bound
                     .iter()
                     .any(|a| a == "EditorCreateRectangularSelectionOnMouseDrag"),
                 bound.iter().any(|a| a == "EditorAddOrRemoveCaret"),
+                add,
             )
         } else {
-            (false, false)
+            (false, false, false)
         };
         // The click starts a column selection that the drag stretches (SPEC-0130 behaviour 1); in
         // column selection mode a plain click does (SPEC-0151 behaviour 2).
@@ -5516,7 +5594,12 @@ impl EditorView {
             && !self.field
         {
             let corner = self.column_at(event.position);
-            self.column_select(corner, corner, cx);
+            self.column_kept = if add_column {
+                self.state.carets.carets().to_vec()
+            } else {
+                Vec::new()
+            };
+            self.column_drag_select(corner, corner, cx);
             self.column_drag = Some(corner);
             self.column_button = MouseButton::Left;
             self.dragging = true;
@@ -5612,7 +5695,7 @@ impl EditorView {
         }
         if let Some(corner) = self.column_drag {
             let to = self.column_at(event.position);
-            self.column_select(corner, to, cx);
+            self.column_drag_select(corner, to, cx);
             return;
         }
         let at = self.offset_at(event.position);
@@ -5651,6 +5734,7 @@ impl EditorView {
             return;
         };
         window.focus(&self.focus);
+        self.column_kept.clear();
         self.column_select(corner, at, cx);
         self.column_drag = Some(corner);
         self.column_button = MouseButton::Middle;
@@ -5680,6 +5764,29 @@ impl EditorView {
             .round()
             .max(0.0);
         ferris_idea_editor::Position::new(painted.line, column as usize)
+    }
+
+    /// The column selection a drag stretches: [`Self::column_select`], beside the carets kept
+    /// when the drag started with the mouse shortcut of `EditorAddRectangularSelectionOnMouseDrag`
+    /// (`SPEC-0130` v4 behaviour 7).
+    fn column_drag_select(
+        &mut self,
+        from: ferris_idea_editor::Position,
+        to: ferris_idea_editor::Position,
+        cx: &mut Context<Self>,
+    ) {
+        if self.column_kept.is_empty() {
+            self.column_select(from, to, cx);
+            return;
+        }
+        let kept = std::mem::take(&mut self.column_kept);
+        self.state
+            .carets
+            .block_beside(&self.state.buffer, &kept, from, to);
+        self.column_kept = kept;
+        self.column_block = None;
+        self.pending_input.get_or_insert_with(Instant::now);
+        cx.notify();
     }
 
     /// A selection on every line from `from` to `to` (0-based line and column), between the two
@@ -7551,6 +7658,7 @@ impl Render for EditorView {
                 cx.listener(|this, _, _, _| {
                     this.dragging = false;
                     this.column_drag = None;
+                    this.column_kept.clear();
                 }),
             )
             .on_mouse_up(

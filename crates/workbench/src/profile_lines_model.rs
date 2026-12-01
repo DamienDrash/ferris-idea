@@ -35,9 +35,8 @@ pub struct FileCosts {
     pub lines: Vec<LineMark>,
 }
 
-/// One line's mark from its cost in `run`.
-fn mark(run: &ProfileRun, cost: &LineCost) -> LineMark {
-    let p = &run.profile;
+/// One line's mark from its cost in the profile `p` of `run`.
+fn mark(run: &ProfileRun, p: &ferris_idea_profiler::Profile, cost: &LineCost) -> LineMark {
     let time = |c: f64| spot_time(p.unit, c, p.total, run.millis);
     LineMark {
         line: cost.line.saturating_sub(1) as usize,
@@ -58,10 +57,12 @@ fn mark(run: &ProfileRun, cost: &LineCost) -> LineMark {
 
 /// The costs of `run` by absolute path of the project files below `root` that have a digest
 /// (profiles stored before `SPEC-0120` v5 have none and give nothing). Lists the workspace once.
-pub fn file_costs(run: &ProfileRun, root: &Path) -> HashMap<PathBuf, Arc<FileCosts>> {
+/// With `total`, the costs of total time where the profile has it (v6 behaviour 13).
+pub fn file_costs(run: &ProfileRun, root: &Path, total: bool) -> HashMap<PathBuf, Arc<FileCosts>> {
     let mut index = SourceIndex::new(root);
     let mut by_file: HashMap<PathBuf, FileCosts> = HashMap::new();
-    for cost in run.profile.line_costs() {
+    let profile = run.profile.of_time(total);
+    for cost in profile.line_costs() {
         if cost.total <= 0.0 {
             continue;
         }
@@ -78,7 +79,7 @@ pub fn file_costs(run: &ProfileRun, root: &Path) -> HashMap<PathBuf, Arc<FileCos
                 lines: Vec::new(),
             });
         if entry.digest == *digest {
-            entry.lines.push(mark(run, &cost));
+            entry.lines.push(mark(run, profile, &cost));
         }
     }
     by_file
@@ -141,7 +142,7 @@ mod tests {
         let text = "jdk.ExecutionSample {\n  sampledThread = \"main\" (javaThreadId = 1)\n  stackTrace = [\n    demo.Busy.inner(long) line: 6\n    demo.Busy.main(String[]) line: 11\n    java.lang.Thread.run() line: 840\n  ]\n}\n\njdk.ExecutionSample {\n  sampledThread = \"main\" (javaThreadId = 1)\n  stackTrace = [\n    demo.Busy.main(String[]) line: 12\n  ]\n}\n";
         let mut run = run_of(parse_jfr(text), 4000, Kind::Cpu);
         ferris_idea_profiler::prepare(&mut run, &root);
-        let costs = file_costs(&run, &root);
+        let costs = file_costs(&run, &root, false);
         assert_eq!(costs.len(), 1, "the JDK's file is not the project's");
         let file = &costs[&root.join("src/main/java/demo/Busy.java")];
         assert_eq!(file.digest, ferris_idea_core::sha256_hex(busy.as_bytes()));
@@ -159,7 +160,7 @@ mod tests {
         assert_eq!(file.lines[1].reported, "demo/Busy.java");
         // A profile stored before v5 has no digests: nothing in the gutter.
         run.sources.clear();
-        assert!(file_costs(&run, &root).is_empty());
+        assert!(file_costs(&run, &root, false).is_empty());
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -176,7 +177,7 @@ mod tests {
         tree.add("all allocations", &[frame], 3.0 * 1024.0 * 1024.0);
         let mut run = run_of(tree.profile("tracemalloc", Unit::Bytes), 900, Kind::Memory);
         ferris_idea_profiler::prepare(&mut run, &root);
-        let costs = file_costs(&run, &root);
+        let costs = file_costs(&run, &root, false);
         assert_eq!(costs[&root.join("mem.py")].lines[0].label, "3.0 MB");
         let mut node = ferris_idea_profiler::ProfileNode::leaf("busy", 1.5);
         node.location = Some((root.join("mem.py").display().to_string(), 1));
@@ -188,12 +189,14 @@ mod tests {
                 roots: vec![node],
                 notes: vec![],
                 lines: vec![],
+                total_time: None,
+                timeline: None,
             },
             3000,
             Kind::Cpu,
         );
         ferris_idea_profiler::prepare(&mut seconds, &root);
-        let costs = file_costs(&seconds, &root);
+        let costs = file_costs(&seconds, &root, false);
         assert_eq!(costs[&root.join("mem.py")].lines[0].label, "1.50 s");
         let _ = std::fs::remove_dir_all(&root);
     }

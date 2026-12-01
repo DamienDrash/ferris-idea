@@ -308,6 +308,10 @@ pub enum Source {
     Problems,
     /// The working tree's Git diff.
     GitDiff,
+    /// One commit with its patch (`SPEC-0313` v3 behaviour 11).
+    Commit,
+    /// The project's file names as a tree, on the person's click only.
+    Structure,
 }
 
 impl Source {
@@ -458,6 +462,14 @@ pub fn may_add(
         return Err(ChipError::TooLarge(budget * 4));
     }
     Ok(())
+}
+
+/// Whether a chip with the same label and the same text is already attached (`SPEC-0138` v5
+/// behaviour 3): attaching it again would send the same code twice (OBS-0130 A21).
+pub fn already_attached(waiting: &[crate::Attachment], new: &crate::Attachment) -> bool {
+    waiting
+        .iter()
+        .any(|a| a.label == new.label && a.code == new.code)
 }
 
 /// The last snapshot of a shared tab that went out (behaviour 5).
@@ -798,6 +810,17 @@ mod tests {
         assert!(out.starts_with(&"a".repeat(100)));
         assert!(out.ends_with(&"z".repeat(200)));
         assert!(out.contains("700 characters) left out"));
+    }
+
+    #[test]
+    fn the_same_chip_is_attached_once() {
+        let a = attachment(Source::Code, "src/Calc.java:2-8", "java", "int a;\n", 1_000);
+        assert!(!already_attached(&[], &a));
+        assert!(already_attached(std::slice::from_ref(&a), &a));
+        let edited = attachment(Source::Code, "src/Calc.java:2-8", "java", "int b;\n", 1_000);
+        assert!(!already_attached(std::slice::from_ref(&a), &edited));
+        let other = attachment(Source::Code, "src/Calc.java:3-8", "java", "int a;\n", 1_000);
+        assert!(!already_attached(&[a], &other));
     }
 
     #[test]

@@ -10,14 +10,18 @@ import java.io.File
 import java.security.KeyStore
 import javax.crypto.SecretKey
 import javax.crypto.SecretKeyFactory
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import uniffi.ferris_idea_mobile.SaveOutcome
 
 /**
- * The app's self-test (SPEC-0326 behaviour 9 and 10): the path of a person through the same model,
+ * The app's self-test (SPEC-0326 behaviours 9, 10 and 28): the path of a person through the same model,
  * driven by intent extras from `scripts/mobile-selftest.py`. Debug builds only: the release source
  * set has a stub with no code that confirms digits by itself.
  */
 object SelfTest {
-    class Request(val address: String, val code: String, val folder: String, val file: String)
+    class Request(val address: String, val code: String, val file: String, val search: String)
 
     private const val TAG = "FerrisIDEASelfTest"
 
@@ -26,8 +30,8 @@ object SelfTest {
         return Request(
             extras.getString("selftest_address") ?: return null,
             extras.getString("selftest_code") ?: return null,
-            extras.getString("selftest_folder") ?: return null,
             extras.getString("selftest_file") ?: return null,
+            extras.getString("selftest_search") ?: "hello",
         )
     }
 
@@ -36,41 +40,60 @@ object SelfTest {
     }
 
     suspend fun run(model: AppModel, request: Request, context: Context) {
+        fun fail(step: String) = say("FAIL $step ${model.error ?: "?"}")
         model.begin(request.address, request.code)
-        val pairing = (model.screen as? Screen.Digits)?.pairing
-        if (pairing == null) {
-            say("FAIL pair ${model.error ?: "?"}")
-            return
-        }
+        val pairing = (model.screen as? Screen.Digits)?.pairing ?: return fail("pair")
         say("digits=${pairing.digits()} host=${pairing.hostFingerprint()}")
         model.confirm(pairing)
-        val paired = (model.screen as? Screen.Open)?.address
-        if (paired == null) {
-            say("FAIL confirm ${model.error ?: "?"}")
-            return
-        }
-        keystoreFacts(model, context).forEach(::say)
-        say("paired address=$paired vault_hosts=${model.hosts.size}")
-        model.open(paired, request.folder)
-        val files = model.screen as? Screen.Files
-        if (files == null) {
-            say("FAIL open ${model.error ?: "?"}")
-            return
-        }
+        val files = model.screen as? Screen.Files ?: return fail("open")
         val project = files.project
+        keystoreFacts(model, context).forEach(::say)
+        say("paired address=${project.address()} folder=${model.hosts.firstOrNull()?.folder ?: "-"}")
         say("rights=${model.run { project.rights() }?.joinToString(",")}")
-        val entries = model.run { project.list(".") }
-        if (entries == null) {
-            say("FAIL list ${model.error ?: "?"}")
-            return
-        }
+        val entries = model.run { project.list(".") } ?: return fail("list")
         say("entries=${entries.joinToString(",") { it.name }}")
-        val content = model.run { project.readFile(request.file) }
-        if (content == null) {
-            say("FAIL read ${model.error ?: "?"}")
-            return
+        val content = model.run { project.readFile(request.file) } ?: return fail("read")
+        say("read path=${content.path} size=${content.size}")
+        val word = request.search
+        val found = model.run { project.search(word, false, false) } ?: return fail("search")
+        say("search $word matches=${found.total} files=${found.files.size}")
+
+        // Edit and save (SPEC-0326 v4 behaviours 16, 17).
+        val editor = model.run { project.openEditor(request.file) } ?: return fail("editor")
+        val start = model.run { editor.text() } ?: return fail("editor text")
+        val first = start + "edited from the phone\n"
+        model.run { editor.setText(first) } ?: return fail("edit")
+        if (model.run { editor.save(false) } != SaveOutcome.SAVED) return fail("save")
+        say("saved first edit")
+
+        // A change on the host meanwhile is a conflict; reload shows it.
+        model.run { editor.setText(first + "not saved\n") } ?: return fail("second edit")
+        say("change-host-file")
+        var changed = false
+        for (i in 0 until 60) {
+            delay(500)
+            changed = model.run { project.readFile(request.file) }?.text?.contains("changed on the host") == true
+            if (changed) break
         }
-        say("read path=${content.path} size=${content.size} first=${content.text?.take(60)?.replace('\n', ' ')}")
+        if (!changed) return fail("host change not seen")
+        if (model.run { editor.save(false) } != SaveOutcome.CONFLICT) return fail("conflict expected")
+        say("conflict reported")
+        val reloaded = model.run { editor.reload() } ?: return fail("reload")
+        if (!reloaded.text.contains("changed on the host")) return fail("reload text")
+        model.run { editor.undo() } ?: return fail("undo")
+        model.run { editor.redo() } ?: return fail("redo")
+        say("reloaded, undo and redo")
+        val second = reloaded.text + "after reload\n"
+        model.run { editor.setText(second) } ?: return fail("edit after reload")
+        if (model.run { editor.save(false) } != SaveOutcome.SAVED) return fail("save after reload")
+
+        // A dropped connection resumes the same session (behaviour 15).
+        withContext(Dispatchers.IO) { project.dropConnection() }
+        model.run { editor.setText(second + "offline\n") } ?: return fail("offline edit")
+        val again = model.run { project.reconnect() } ?: return fail("reconnect")
+        say("reconnect=$again")
+        if (model.run { editor.save(false) } != SaveOutcome.SAVED) return fail("save after resume")
+        say("saved after resume")
         // Leave the file on screen for the screenshot.
         model.screen = files.copy(file = request.file)
         say("PASS")

@@ -554,7 +554,7 @@ impl MessageStore {
     }
 }
 
-/// Sets `mode` on `path` (Unix).
+/// Sets `mode` on `path` (Unix); elsewhere makes it owner-only ([`crate::private_fs`]).
 fn private(path: &Path, mode: u32) -> Result<(), String> {
     #[cfg(unix)]
     {
@@ -563,7 +563,10 @@ fn private(path: &Path, mode: u32) -> Result<(), String> {
             .map_err(|e| format!("{}: {e}", path.display()))?;
     }
     #[cfg(not(unix))]
-    let _ = (path, mode);
+    {
+        let _ = mode;
+        crate::private_fs::restrict(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    }
     Ok(())
 }
 
@@ -605,6 +608,15 @@ mod tests {
             exited,
             output_seq: 0,
             notices: Vec::new(),
+            title: None,
+            modes: Vec::new(),
+            current_mode: None,
+            models: Vec::new(),
+            current_model: None,
+            auth_methods: Vec::new(),
+            needs_sign_in: false,
+            sign_in_retry: false,
+            ide_tools: false,
         }
     }
 

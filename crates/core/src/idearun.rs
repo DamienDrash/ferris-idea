@@ -485,10 +485,10 @@ fn translate(
     }
 }
 
-/// The reference's type id of HTTP request configurations (`SPEC-0049` v5, assumption A1).
+/// The reference's type id of HTTP request configurations (`SPEC-0049` v11, OBS-0127).
 const HTTP_REQUEST: &str = "HttpClient.HttpRequestRunConfigurationType";
 
-/// The `runType` of a configuration that sends every request of its file (assumption A1).
+/// The `runType` of a configuration that sends every request of its file, its default (`SPEC-0049` v11).
 const RUN_ALL: &str = "Run all requests in file";
 
 /// A key of an HTTP request configuration: the attribute, else an `option` of that name.
@@ -498,8 +498,8 @@ fn key<'a>(c: &'a Element, name: &str) -> Option<&'a str> {
         .filter(|v| !v.trim().is_empty())
 }
 
-/// An HTTP request configuration (`SPEC-0049` v5 behaviour 13): file, request by name, or all
-/// requests, and environment. A request given by its position alone is not translated.
+/// An HTTP request configuration (`SPEC-0049` v11 behaviour 13): file, request by name or position, or all
+/// requests, and environment.
 fn http_request(root: &Path, c: &Element) -> Result<Translated, String> {
     let Some(path) = key(c, "path") else {
         return Err("it names no request file".into());
@@ -512,21 +512,42 @@ fn http_request(root: &Path, c: &Element) -> Result<Translated, String> {
     if !(lower.ends_with(".http") || lower.ends_with(".rest")) {
         return Err(format!("its request file {file} is no .http or .rest file"));
     }
-    let request = if key(c, "runType") == Some(RUN_ALL) {
+    // The reference leaves out every key at its default (`SPEC-0049` v11, OBS-0127): no `runType`
+    // means all requests, no `index` the first one.
+    let request = if key(c, "runType").is_none_or(|r| r == RUN_ALL) {
         None
-    } else if let Some(name) = key(c, "requestIdentifier") {
+    } else if let Some(name) = key(c, "executionIdentifier").or_else(|| key(c, "requestIdentifier"))
+    {
         Some(name.to_owned())
     } else {
-        // Without a name only the single request of a file is certain.
-        let count = std::fs::read_to_string(root.join(&file))
-            .map(|text| ferris_idea_http::parse(&text).requests.len())
-            .unwrap_or(0);
-        if count != 1 || key(c, "index").is_some_and(|i| i != "0" && i != "1") {
-            return Err(
-                "it names its request by position only, which is not translated (how the reference counts positions is not known)".into(),
-            );
+        let index = match key(c, "index") {
+            None => 1,
+            Some(i) => i
+                .trim()
+                .parse::<usize>()
+                .ok()
+                .filter(|n| *n >= 1)
+                .ok_or_else(|| format!("its request position {i} is no number from 1"))?,
+        };
+        let requests = std::fs::read_to_string(root.join(&file))
+            .map(|text| ferris_idea_http::parse(&text).requests)
+            .unwrap_or_default();
+        let Some(at) = requests.get(index - 1) else {
+            return Err(format!(
+                "its request position {index} is past the last request of {file} ({})",
+                requests.len()
+            ));
+        };
+        match at.name.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
+            Some(name) => Some(name.to_owned()),
+            None if requests.len() == 1 => None,
+            None => {
+                return Err(format!(
+                    "the request at position {index} of {file} has no name, and the file has {} requests",
+                    requests.len()
+                ));
+            }
         }
-        None
     };
     let mut t = Translated::run(Vec::new(), ".".to_owned());
     t.cwd = None;
@@ -624,12 +645,19 @@ fn application(
             run.extend(vm);
             run.extend(["-cp".to_owned(), classpath.clone(), main.to_owned()]);
             run.extend(args);
-            let script = format!(
-                "mkdir -p {out} && javac -d {out} -cp {cp} $(find {find} -name '*.java') && {run}",
+            // The modules it depends on are compiled first, dependencies before dependents
+            // (`SPEC-0049` v12 behaviour 13; gap R1 of the F-004 comparison).
+            let mut steps: Vec<String> = dependency_order(project, module)
+                .into_iter()
+                .filter_map(|m| compile_step(project, m, &dir))
+                .collect();
+            steps.push(format!(
+                "mkdir -p {out} && javac -d {out} -cp {cp} $(find {find} -name '*.java')",
                 out = sh_quote(&out_rel),
                 cp = sh_quote(&classpath),
-                run = run.iter().map(|w| sh_quote(w)).collect::<Vec<_>>().join(" "),
-            );
+            ));
+            steps.push(run.iter().map(|w| sh_quote(w)).collect::<Vec<_>>().join(" "));
+            let script = steps.join(" && ");
             Ok(Translated::run(vec!["sh".into(), "-c".into(), script], dir))
         }
     }
@@ -674,6 +702,61 @@ fn classpath(project: &IdeaProject, module: &IdeaModule) -> Vec<String> {
         }
     }
     unique
+}
+
+/// The modules `module` depends on, directly or through others, each once, every module after
+/// the modules it depends on; `module` itself is not part of it, nor is a module of a cycle
+/// a second time.
+fn dependency_order<'a>(project: &'a IdeaProject, module: &'a IdeaModule) -> Vec<&'a IdeaModule> {
+    fn visit<'a>(
+        project: &'a IdeaProject,
+        m: &'a IdeaModule,
+        seen: &mut Vec<&'a str>,
+        order: &mut Vec<&'a IdeaModule>,
+    ) {
+        if seen.contains(&m.name.as_str()) {
+            return;
+        }
+        seen.push(&m.name);
+        for d in m.dependencies.iter().filter(|d| d.kind == "module") {
+            if let Some(dep) = project.modules.iter().find(|x| x.name == d.name) {
+                visit(project, dep, seen, order);
+            }
+        }
+        order.push(m);
+    }
+    let mut seen = Vec::new();
+    let mut order = Vec::new();
+    visit(project, module, &mut seen, &mut order);
+    order.pop();
+    order
+}
+
+/// The command that compiles the production sources of module `m` into its output folder, run
+/// in `dir`; none when it has no output folder or no source folder in the project.
+fn compile_step(project: &IdeaProject, m: &IdeaModule, dir: &str) -> Option<String> {
+    let out = output_of(project, m).filter(|o| in_project(o))?;
+    let sources: Vec<String> = m
+        .content_roots
+        .iter()
+        .flat_map(|r| &r.sources)
+        .filter(|s| s.kind == SourceKind::Source && in_project(&s.dir))
+        .map(|s| sh_quote(&relative(dir, &s.dir)))
+        .collect();
+    if sources.is_empty() {
+        return None;
+    }
+    let cp = classpath(project, m)
+        .iter()
+        .map(|p| relative(dir, p))
+        .collect::<Vec<_>>()
+        .join(":");
+    Some(format!(
+        "mkdir -p {out} && javac -d {out} -cp {cp} $(find {find} -name '*.java')",
+        out = sh_quote(&relative(dir, &out)),
+        cp = sh_quote(&cp),
+        find = sources.join(" "),
+    ))
 }
 
 fn junit(

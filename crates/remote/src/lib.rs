@@ -34,9 +34,10 @@ mod ssh;
 #[cfg(feature = "test-host")]
 mod test_host;
 pub mod testing;
+pub mod transfer;
 
 pub use bootstrap::{HostFamily, HostPlatform};
-pub use host_run::{HostRun, RunTarget, start_host_run};
+pub use host_run::{HostRun, RunTarget, start_host_run, watch_host_run};
 pub use host_term::{HostTerminal, TermOutput, TermPhase};
 pub use known_hosts::{HostKeyCheck, KnownHostsLookup, KnownKey};
 pub use live::{

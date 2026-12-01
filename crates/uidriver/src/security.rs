@@ -120,6 +120,13 @@ pub fn effects_of_action(id: &str) -> Option<Vec<Effect>> {
         | "ShowIntentionActions"
         | "QuickJavaDoc"
         | "QuickImplementations"
+        // Dump Lookup Element Weights writes the clipboard, like Copy (SPEC-0072 v23
+        // behaviour 59).
+        | "DumpLookupElementWeights"
+        // Zoom IDE changes how the windows are drawn (SPEC-0061 v20 behaviour 69).
+        | "ZoomInIdeAction"
+        | "ZoomOutIdeAction"
+        | "ResetIdeScaleAction"
         // The fifth package of keymap actions, named here because their ids fall under no
         // prefix rule below or under one that would leave them undeclared: overwrite mode
         // changes how typing works and no file by itself, the folds and the declaration shown
@@ -212,6 +219,9 @@ pub fn effects_of_action(id: &str) -> Option<Vec<Effect>> {
         // Commit Message History opens a list in the Commit tool window; neither a file nor
         // the repository changes (SPEC-0063 v10 behaviour 22).
         | "Vcs.ShowMessageHistory"
+        // Jump to Source (F4, ⌘↓) opens the selection's file in an editor or gives the editor
+        // the focus; a view that takes F4 itself declares that key (SPEC-0319 v10 behaviour 56c).
+        | "EditSource"
         | "EditorEscape" => vec![None],
         "$Cut"
         | "$Delete"
@@ -264,6 +274,8 @@ pub fn effects_of_action(id: &str) -> Option<Vec<Effect>> {
         | "SurroundWith"
         | "DelegateMethods"
         | "InsertLiveTemplate"
+        // Surround with Live Template writes two comment lines (SPEC-0072 v23 behaviour 58).
+        | "SurroundWithLiveTemplate"
         | "CodeCompletion"
         | "HippieCompletion"
         | "HippieBackwardCompletion"
@@ -300,8 +312,11 @@ pub fn effects_of_action(id: &str) -> Option<Vec<Effect>> {
             vec![Write]
         }
         // Taking a change over in the diff viewer writes the other side's file (SPEC-0084 v5
-        // behaviour 23).
-        "Diff.ApplyLeftSide" | "Diff.ApplyRightSide" => vec![Write],
+        // behaviour 23); synchronizing a folder comparison copies files (Enter, SPEC-0319 v10
+        // behaviour 56c).
+        "Diff.ApplyLeftSide" | "Diff.ApplyRightSide" | "DirDiffMenu.SynchronizeDiff" => {
+            vec![Write]
+        }
         // The export of the Find tool window writes the chosen file, a scratch file is
         // created in the user's scratches folder, Copy… creates a file or folder (SPEC-0293
         // v9 behaviour 26, SPEC-0059 v9.6 behaviour 28, SPEC-0275 v18 behaviour 46).
@@ -366,7 +381,17 @@ pub fn effects_of_action(id: &str) -> Option<Vec<Effect>> {
         | "StepOut"
         | "EvaluateExpression"
         // Quick Evaluate Expression runs code in the paused program (SPEC-0091 v19).
-        | "QuickEvaluateExpression" => vec![Debug],
+        | "QuickEvaluateExpression"
+        // Enter in the debug console evaluates the line in the paused program (SPEC-0319 v11
+        // behaviour 56d): `invoke` needs `debug`; a press of Enter takes the console field's
+        // declared effects (`acts_only_in_its_view`). `Console.Execute.Multiline` stays reserved.
+        | "Console.Execute" => vec![Debug],
+        // Profiling runs the selected configuration or records a running process (SPEC-0120 v6);
+        // the Profiler window itself only shows the stored profile.
+        "Profiler.ProfileSelected" | "Profiler.ProfileMemory" | "Profiler.AttachToProcess" => {
+            vec![Run]
+        }
+        "Profiler.ToolWindow" => vec![None],
         // File Path starts the system's file manager (SPEC-0275 v13 behaviour 34).
         "ShowFilePath" => vec![Run],
         "Exit" | "$Quit" | "FerrisIDEA.Quit" => vec![Quit],
@@ -445,9 +470,22 @@ pub fn effects_of_action(id: &str) -> Option<Vec<Effect>> {
     Option::None
 }
 
-/// Whether a keymap action is reserved for the user: anything that reads the system clipboard.
+/// Whether a keymap action is reserved for the user: anything that reads the system clipboard,
+/// and running the statement at the caret against a database (`SPEC-0319` v10 behaviour 56b: no
+/// agent reads a database through the window).
 pub fn reserved_action(id: &str) -> Option<Reserved> {
-    (id.contains("Paste") || id == "PasteMultiple").then_some(Reserved::Clipboard)
+    if id.contains("Paste") || id == "PasteMultiple" {
+        return Some(Reserved::Clipboard);
+    }
+    (id == "Console.Execute.Multiline").then_some(Reserved::Database)
+}
+
+/// Whether a keymap action is carried out only by the view that declares its key itself, so a key
+/// bound to it has that view's effects there and nothing of the action's elsewhere: Enter's
+/// `Console.Execute`, which the debug console's field takes (`SPEC-0319` v11 behaviour 56d).
+/// `invoke` still has the action's own effects (`effects_of_action`).
+pub fn acts_only_in_its_view(id: &str) -> bool {
+    id == "Console.Execute"
 }
 
 /// One key of a `press` with the effects of its keymap actions and why it is reserved, if it is.
@@ -489,13 +527,17 @@ pub fn authorize(
         UiError::new(
             ErrorCode::Reserved,
             format!("reserved: {what} is reserved for the user ({})", why.name()),
-            "the user does this in the window; nothing was delivered",
+            reserved_hint(why),
         )
     };
     let mut effects: BTreeSet<Effect> = BTreeSet::new();
     if let Some(e) = element {
         if let Some(why) = e.reserved {
             return Err(reserved(why, describe(e)));
+        }
+        // A double click opens what a single click selects (`SPEC-0319` v10 behaviour 16d).
+        if let (Some(why), Action::Click { count: 2.., .. }) = (e.opens, action) {
+            return Err(reserved(why, format!("opening {}", describe(e))));
         }
         if e.secret
             && matches!(
@@ -547,8 +589,15 @@ pub fn authorize(
             }
         }
     }
+    // The effect marks every decision reserved for the person — trusting the project, approving
+    // an agent's request, adding an agent program — so the refusal names the element, not one of
+    // them (`SPEC-0319` v9 behaviour 35).
     if effects.contains(&Effect::Trust) {
-        return Err(reserved(Reserved::Trust, "trusting the project".into()));
+        let what = element.map_or_else(
+            || "this key's decision".to_owned(),
+            |e| format!("the decision of {}", describe(e)),
+        );
+        return Err(reserved(Reserved::Trust, what));
     }
     for effect in &effects {
         if let Some(right) = effect.right()
@@ -558,6 +607,16 @@ pub fn authorize(
         }
     }
     Ok(effects.into_iter().collect())
+}
+
+/// What the client can do instead of a reserved action.
+pub fn reserved_hint(why: Reserved) -> &'static str {
+    match why {
+        Reserved::Database => {
+            "agents read databases with the MCP database tools, which the user permits per connection; nothing was delivered"
+        }
+        _ => "the user does this in the window; nothing was delivered",
+    }
 }
 
 /// Whether the action does something to the element beyond showing a pointer over it.
@@ -951,6 +1010,27 @@ mod tests {
         }
     }
 
+    /// SPEC-0124 AK-21 (v20) and the specifications of the thirteenth package: Surround with Live
+    /// Template writes, the weights go to the clipboard only, the command completion and the
+    /// added column selection change no file.
+    #[test]
+    fn thirteenth_package_actions_declare_their_effects() {
+        assert_eq!(
+            effects_of_action("SurroundWithLiveTemplate"),
+            Some(vec![Effect::Write])
+        );
+        for id in [
+            "DumpLookupElementWeights",
+            "SearchEverywhere.CompleteCommand",
+            "EditorAddRectangularSelectionOnMouseDrag",
+            "ZoomInIdeAction",
+            "ZoomOutIdeAction",
+            "ResetIdeScaleAction",
+        ] {
+            assert_eq!(effects_of_action(id), Some(vec![Effect::None]), "{id}");
+        }
+    }
+
     /// SPEC-0124 AK-17 (v16) and the specifications of the ninth package: Safe Delete and
     /// Reformat File… write, Force Refresh and Header/Source change nothing.
     #[test]
@@ -1156,5 +1236,36 @@ mod tests {
             assert_eq!(effects_of_action(id), Some(vec![Effect::None]), "{id}");
             assert_eq!(reserved_action(id), Option::None, "{id}");
         }
+    }
+
+    /// `SPEC-0319` v10 behaviours 56b and 56c and v11 behaviour 56d: Enter's and F4's keymap
+    /// actions are declared — Enter in the debug console with `debug` — and running the statement
+    /// at the caret against a database is reserved, also for `invoke`.
+    #[test]
+    fn database_actions_are_reserved() {
+        assert_eq!(effects_of_action("EditSource"), Some(vec![Effect::None]));
+        assert_eq!(
+            effects_of_action("Console.Execute"),
+            Some(vec![Effect::Debug])
+        );
+        assert_eq!(
+            crate::command::invokable("Console.Execute").unwrap(),
+            vec![Effect::Debug]
+        );
+        assert!(acts_only_in_its_view("Console.Execute"));
+        assert!(!acts_only_in_its_view("Console.Execute.Multiline"));
+        assert!(!acts_only_in_its_view("EditorEnter"));
+        assert_eq!(
+            effects_of_action("DirDiffMenu.SynchronizeDiff"),
+            Some(vec![Effect::Write])
+        );
+        assert_eq!(
+            reserved_action("Console.Execute.Multiline"),
+            Some(Reserved::Database)
+        );
+        assert_eq!(reserved_action("Console.Execute"), Option::None);
+        let e = crate::command::invokable("Console.Execute.Multiline").unwrap_err();
+        assert_eq!(e.code, ErrorCode::Reserved);
+        assert!(e.message.contains("database"), "{}", e.message);
     }
 }

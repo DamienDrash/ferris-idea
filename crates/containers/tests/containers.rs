@@ -746,3 +746,203 @@ fn images_pull_details_and_remove() {
     assert_eq!(c.image_id, "cccccccccccc");
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// SPEC-0119 v7 AK-16: networks, volumes, prune, pause, top and files against the fake engine.
+#[test]
+fn networks_volumes_prune_pause_top_files() {
+    use ferris_idea_containers::networks::PruneKind;
+    let dir = scratch("g12");
+    let engine = FakeEngine::start(&dir.join("d.sock")).unwrap();
+    let host = DockerHost::Unix(engine.socket.clone());
+    // Networks: attached containers, built-in marks, details with a masked label.
+    let nets = host.networks().unwrap();
+    let names: Vec<(&str, bool, usize)> = nets
+        .iter()
+        .map(|n| (n.name.as_str(), n.built_in, n.containers.len()))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            ("bridge", true, 1),
+            ("host", true, 0),
+            ("none", true, 0),
+            ("shop_default", false, 1),
+            ("spare", false, 0)
+        ]
+    );
+    let d = host.network_details("shop_default").unwrap();
+    assert!(d.lines.contains(&("subnet".into(), "172.18.0.0/16".into())));
+    assert!(
+        d.lines
+            .contains(&("container web".into(), "172.18.0.2/16".into()))
+    );
+    assert!(
+        d.lines
+            .contains(&("label api_token".into(), "••••••".into()))
+    );
+    assert!(!d.inspect.to_string().contains("test-only-not-a-secret"));
+    // Refused without asking the engine: built in, in use.
+    let before = engine.seen().len();
+    let e = host.remove_network("bridge").unwrap_err().to_string();
+    assert!(e.contains("built in"), "{e}");
+    let e = host.remove_network("shop_default").unwrap_err().to_string();
+    assert!(e.contains("web"), "{e}");
+    assert!(
+        !engine.seen()[before..]
+            .iter()
+            .any(|r| r.starts_with("DELETE"))
+    );
+    // Volumes: users from the container list's mounts, anonymous names.
+    let vols = host.volumes().unwrap();
+    let v: Vec<(String, Vec<String>)> = vols
+        .iter()
+        .map(|v| (v.label(), v.containers.clone()))
+        .collect();
+    assert_eq!(
+        v,
+        [
+            ("keep".to_owned(), vec![]),
+            ("web-data".to_owned(), vec!["web".to_owned()]),
+            ("eeeeeeeeeeee (anonymous)".to_owned(), vec![])
+        ]
+    );
+    let d = host.volume_details("web-data").unwrap();
+    assert!(
+        d.lines
+            .contains(&("used by".into(), "web (running)".into()))
+    );
+    let e = host.remove_volume("web-data").unwrap_err().to_string();
+    assert!(e.contains("used by web"), "{e}");
+    host.remove_volume("keep").unwrap();
+    // Prune removes exactly the plan: the anonymous unused volume, never a named one.
+    let plan = host.prune_plan(PruneKind::Volumes).unwrap();
+    assert_eq!(plan.items.len(), 1);
+    assert!(plan.summary().starts_with("Prune 1 volumes: eeeeeeeeeeee"));
+    let done = host.prune(&plan);
+    assert!(done.iter().all(|(_, e)| e.is_none()), "{done:?}");
+    assert_eq!(host.volumes().unwrap().len(), 1);
+    let plan = host.prune_plan(PruneKind::Networks).unwrap();
+    assert_eq!(plan.summary(), "Prune 1 networks: spare");
+    host.prune(&plan);
+    assert!(!host.networks().unwrap().iter().any(|n| n.name == "spare"));
+    let plan = host.prune_plan(PruneKind::Containers).unwrap();
+    assert_eq!(plan.summary(), "Prune 1 containers: db");
+    // Pause and unpause.
+    let state = |h: &DockerHost| {
+        h.containers()
+            .unwrap()
+            .into_iter()
+            .find(|c| c.name == "web")
+            .unwrap()
+            .state
+    };
+    host.act("web", ContainerAction::Pause).unwrap();
+    assert_eq!(state(&host), "paused");
+    host.act("web", ContainerAction::Unpause).unwrap();
+    assert_eq!(state(&host), "running");
+    assert!(host.act("db", ContainerAction::Pause).is_err());
+    // Processes.
+    let top = host.top("web").unwrap();
+    assert_eq!(top.titles, ["UID", "PID", "CMD"]);
+    assert_eq!(top.lines()[1], "root  1    nginx: master process");
+    assert!(host.top("db").is_err());
+    // Files: a folder through ls, a file through the archive, a missing one named.
+    let root = host.list_files("web", "/").unwrap();
+    let names: Vec<(&str, bool)> = root.iter().map(|e| (e.name.as_str(), e.folder)).collect();
+    assert_eq!(names, [("bin", true), ("etc", true), (".dockerenv", false)]);
+    let f = host.read_file("web", "/etc/hosts").unwrap();
+    assert_eq!(
+        (f.text.as_str(), f.size, f.cut, f.binary),
+        ("127.0.0.1 localhost\n", 20, false, false)
+    );
+    let e = host.read_file("web", "/etc/nope").unwrap_err().to_string();
+    assert!(e.contains("Could not find"), "{e}");
+    let e = host.list_files("web", "/nope").unwrap_err().to_string();
+    assert!(e.contains("No such file"), "{e}");
+    assert!(host.list_files("web", "relative").is_err());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// SPEC-0119 v7 AK-17: sections, YAML, describe and the debug command line against the fake
+/// `kubectl`; secret values never reach the answer.
+#[test]
+fn kubernetes_sections_yaml_describe_debug() {
+    use ferris_idea_containers::kube_more::{DEBUG_IMAGE, KubeSection};
+    let dir = scratch("kg");
+    let k = Kubectl {
+        program: kubectl_script(&dir).unwrap(),
+    };
+    let w = k.section("dev", "shop", KubeSection::Workloads).unwrap();
+    let kinds: Vec<(&str, &str)> = w
+        .iter()
+        .map(|r| (r.kind.as_str(), r.name.as_str()))
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            ("Deployment", "web"),
+            ("ReplicaSet", "web-5f6"),
+            ("CronJob", "nightly"),
+            ("Pod", "web-7d9")
+        ]
+    );
+    let n = k.section("dev", "shop", KubeSection::Network).unwrap();
+    assert_eq!(
+        n.iter().map(|r| r.kind.as_str()).collect::<Vec<_>>(),
+        ["Service", "Ingress"]
+    );
+    let c = k
+        .section("dev", "shop", KubeSection::Configuration)
+        .unwrap();
+    assert_eq!(c[0].status, "2 keys");
+    assert_eq!(
+        (c[1].kind.as_str(), c[1].detail.as_str()),
+        ("Secret", "password, user")
+    );
+    let s = k.section("dev", "shop", KubeSection::Storage).unwrap();
+    assert_eq!(s.len(), 2);
+    let e = k.section("dev", "shop", KubeSection::Events).unwrap();
+    assert_eq!(e[0].status, "Warning BackOff", "newest first");
+    let crd = k
+        .section("dev", "shop", KubeSection::Crds)
+        .unwrap_err()
+        .to_string();
+    assert!(crd.contains("forbidden"), "{crd}");
+    let y = k.object_yaml("dev", "shop", "Secret", "db").unwrap();
+    assert!(y.starts_with("apiVersion: v1\nkind: Secret\n"), "{y}");
+    assert!(
+        y.contains("password: ••••••") && !y.contains("dGVzdC1vbmx5"),
+        "{y}"
+    );
+    let y = k.object_yaml("dev", "shop", "Pod", "web-7d9").unwrap();
+    assert!(
+        !y.contains("test-only-not-a-secret") && y.contains("value: dev"),
+        "{y}"
+    );
+    let d = k.describe_object("dev", "shop", "Pod", "web-7d9").unwrap();
+    assert!(
+        !d.contains("test-only-not-a-secret") && d.contains("MODE:         dev"),
+        "{d}"
+    );
+    assert_eq!(k.first_container("dev", "shop", "web-7d9").unwrap(), "web");
+    let cmd = vec!["ps".to_owned()];
+    let out = k
+        .debug_run(
+            "dev",
+            "shop",
+            "web-7d9",
+            "web",
+            DEBUG_IMAGE,
+            "ferris-debug-1",
+            &cmd,
+            Duration::from_secs(10),
+        )
+        .unwrap();
+    assert_eq!(out.output.trim(), "debug output");
+    let log = std::fs::read_to_string(dir.join("kubectl.log")).unwrap();
+    assert!(
+        !log.contains("get secrets -o json"),
+        "secrets are listed through the template only: {log}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -12,8 +12,12 @@ fail-fast = false
 # A test that runs longer than five minutes is stopped and counts as failed, instead of holding up
 # the whole run until the job's limit: 60 s periods, ended after the fifth.
 slow-timeout = { period = "60s", terminate-after = 5 }
-# A failed test is reported once; flaky tests are fixed, not retried.
-retries = 0
+# A failed test runs once more (ADR-0030 decision 16). A test that passes only on the retry does not
+# fail the run: the server CI reports it as flaky (`flaky=<names>` in the result line, a running count
+# beside the results, and a quarantine candidate after three times in seven days). Flaky tests are
+# still fixed; the retry only keeps one timing fault from blocking every merge. A test that fails
+# twice fails the run as before.
+retries = 1
 # Output of failed tests at the end, where the log is read.
 failure-output = "final"
 status-level = "fail"

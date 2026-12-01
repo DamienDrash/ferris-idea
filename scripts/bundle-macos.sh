@@ -1,8 +1,10 @@
 #!/bin/sh
 # Builds FerrisIDEA.app from the ferris-idea binary and checks it (SPEC-0282). Without
-# FERRIS_IDEA_SIGN_IDENTITY the bundle is signed ad hoc and runs only on this Mac. With it, every
-# nested Mach-O file and then the app are signed inside-out with that identity, the hardened runtime
-# (packaging/macos/FerrisIDEA.entitlements) and a secure timestamp. There is no default identity.
+# FERRIS_IDEA_SIGN_IDENTITY it is a test bundle for this Mac (window checks, hand tests, the window
+# self-test): signed with the test identity, so the keychain's "Always allow" for the app survives
+# rebuilds, or ad hoc when there is none. With FERRIS_IDEA_SIGN_IDENTITY, every nested Mach-O file
+# and then the app are signed inside-out with that identity, the hardened runtime
+# (packaging/macos/FerrisIDEA.entitlements) and a secure timestamp; the release path uses only this.
 # Notarizing and packaging the download: scripts/release-macos.sh. Nothing is uploaded.
 #
 #   bundle-macos.sh               release build (cargo build --release -p ferris-idea), then bundle
@@ -11,6 +13,10 @@
 #   bundle-macos.sh --out DIR     put FerrisIDEA.app into DIR (default: <target>/bundle/macos)
 #
 #   FERRIS_IDEA_SIGN_IDENTITY=<name or SHA-1 of a signing identity in the keychain>
+#   FERRIS_IDEA_TEST_SIGN_IDENTITY=<name or SHA-1>, or "-" for ad hoc; read only without
+#       FERRIS_IDEA_SIGN_IDENTITY. Default: the first "Apple Development" identity that
+#       `security find-identity -v -p codesigning` lists; ad hoc (with a note) when there is none.
+#       A test signature has no hardened runtime, no entitlements and no timestamp, as before.
 #
 # Opens no window: the checks are plutil -lint, codesign --verify and `ferris-idea --version`.
 # The identity is never printed: codesign's messages are shown with it replaced.
@@ -172,9 +178,41 @@ sign() { # sign <path> [codesign options …]
 }
 
 if [ -z "$identity" ]; then
-  # Ad-hoc signature (behaviour 4): accepted on this Mac, nothing to distribute.
-  codesign --force --sign - --timestamp=none "$app" 2>/dev/null || fail "codesign failed"
-  signed="ad-hoc signed (FERRIS_IDEA_SIGN_IDENTITY not set: runs on this Mac only, not for distribution)"
+  # Test signature (behaviour 4): a certificate gives the bundle a designated requirement that
+  # stays the same across rebuilds (bundle id and certificate, not the code's hash), so the
+  # keychain's "Always allow" for a test database password survives the next build. Options as for
+  # the ad-hoc signature: no hardened runtime, no entitlements, no timestamp (no network).
+  test_identity="${FERRIS_IDEA_TEST_SIGN_IDENTITY:-}"
+  named=1
+  if [ -z "$test_identity" ]; then
+    named=0
+    test_identity=$(security find-identity -v -p codesigning 2>/dev/null |
+      awk '/^ *[0-9]+\) [0-9A-F]+ "Apple Development: / { print $2; exit }') || test_identity=""
+  fi
+  signed=""
+  if [ -n "$test_identity" ] && [ "$test_identity" != - ]; then
+    identity="$test_identity" # only so that redact hides it
+    if codesign --force --sign "$test_identity" --timestamp=none "$app" 2>"$app.sign.log"; then
+      kind=$(codesign --display --verbose=2 "$app" 2>&1 | sed -n 's/^Authority=\([^:]*\):.*/\1/p' | head -n 1)
+      from="the first Apple Development identity in the keychain"
+      [ "$named" = 0 ] || from="FERRIS_IDEA_TEST_SIGN_IDENTITY"
+      signed="test-signed with $from (${kind:-unknown kind}): stable designated requirement, keychain \"Always allow\" survives rebuilds; this Mac only, not for distribution"
+    else
+      redact <"$app.sign.log"
+      rm -f "$app.sign.log"
+      [ "$named" = 0 ] || fail "codesign failed with FERRIS_IDEA_TEST_SIGN_IDENTITY"
+      echo "note: signing with the Apple Development identity failed (locked keychain, e.g. over SSH?); signing ad hoc instead" >&2
+    fi
+    rm -f "$app.sign.log"
+    identity=""
+  elif [ "$test_identity" != - ]; then
+    echo "note: no Apple Development identity in the keychain and FERRIS_IDEA_TEST_SIGN_IDENTITY not set; signing ad hoc, so a keychain \"Always allow\" for this app ends with the next rebuild" >&2
+  fi
+  if [ -z "$signed" ]; then
+    # Ad-hoc signature: accepted on this Mac, nothing to distribute.
+    codesign --force --sign - --timestamp=none "$app" 2>/dev/null || fail "codesign failed"
+    signed="ad-hoc signed (no test identity: runs on this Mac only, not for distribution)"
+  fi
 else
   # Signed with an identity (behaviour 4a): inside-out, deepest nested Mach-O file first, the
   # main executable last through the bundle itself. Today the binary is the only Mach-O file.

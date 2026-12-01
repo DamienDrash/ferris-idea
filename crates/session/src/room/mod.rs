@@ -385,6 +385,17 @@ impl Room {
         }
     }
 
+    /// Sends `method` to every member present but `except`; guests get nothing (`SPEC-0323` v11
+    /// behaviour 73).
+    fn notify_members(&mut self, method: &'static str, params: &Value, except: &str) {
+        for (sid, p) in &self.participants {
+            if sid != except && !p.gone && !p.is_guest() {
+                self.out
+                    .push(Out::Notify(p.session.clone(), method, params.clone()));
+            }
+        }
+    }
+
     /// Whether the session `sid` is a guest of the room.
     pub(crate) fn is_guest(&self, sid: &str) -> bool {
         self.participants

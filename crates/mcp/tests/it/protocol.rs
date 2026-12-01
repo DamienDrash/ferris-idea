@@ -78,7 +78,7 @@ async fn connect_with(grants: &[ferris_idea_core::Grant]) -> (Client, PathBuf) {
 }
 
 /// Connects with agent rights and a Docker daemon and `kubectl` to use.
-async fn connect_full(
+pub(super) async fn connect_full(
     grants: &[ferris_idea_core::Grant],
     docker: Option<ferris_idea_containers::DockerHost>,
     kubectl: Option<ferris_idea_containers::Kubectl>,
@@ -6412,10 +6412,10 @@ async fn frameworks_sample_project_spring() {
     // One row for the mapping with POST and PUT (SPEC-0103 v4 behaviour 7).
     assert_eq!(requests.len(), 17, "{requests:?}");
     for expected in [
-        "GET http://localhost:8085/orders/{id}",
-        "GET http://localhost:8085/api/orders/{id}",
-        "PUT http://localhost:8085/api/products/update/{id}",
-        "PATCH http://localhost:8085/api/products/{id}/price",
+        "GET http://localhost:8085/orders/{{id}}",
+        "GET http://localhost:8085/api/orders/{{id}}",
+        "PUT http://localhost:8085/api/products/update/{{id}}",
+        "PATCH http://localhost:8085/api/products/{{id}}/price",
         "POST http://localhost:8085/api/products/bulk",
         "POST http://localhost:8085/api/products/",
     ] {
@@ -6425,6 +6425,26 @@ async fn frameworks_sample_project_spring() {
         !requests.iter().any(|r| r.contains("test-only")),
         "{requests:?}"
     );
+    // The query parameter, the path variable and the JSON body of the request body's type
+    // (SPEC-0103 v7 behaviour 9, AK-10).
+    assert!(
+        requests.contains(
+            &"GET http://localhost:8085/api/products/search?q={{$random.alphanumeric(8)}}"
+        ),
+        "{requests:?}"
+    );
+    let update = endpoints
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["path"] == "/api/products/{id}" && e["method"] == "PUT")
+        .expect("PUT /api/products/{id}");
+    assert_eq!(
+        update["http"],
+        "### ProductController.update\nPUT http://localhost:8085/api/products/{{id}}\n\
+         Content-Type: application/json\n\n{\n  \"id\": 0,\n  \"name\": \"\",\n  \"priceCents\": 0\n}\n"
+    );
+    assert_eq!(update["variables"], json!(["id"]));
     let out = json_text(&client.call("spring_beans", json!({})).await);
     assert_eq!(out["framework"], "Spring");
     assert_eq!(out["model"]["beans"].as_array().unwrap().len(), 21);
@@ -7676,6 +7696,7 @@ async fn docker_image_tool() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn container_tools() {
     let dir = PathBuf::from(format!("/tmp/idc-mcp-{}", std::process::id()));
@@ -7880,6 +7901,7 @@ async fn container_tools() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn container_exec_tools() {
     let dir = PathBuf::from(format!("/tmp/idc-mcx-{}", std::process::id()));
@@ -7967,6 +7989,7 @@ async fn container_exec_tools() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn port_forward_tools() {
     let dir = PathBuf::from(format!("/tmp/idc-mpf-{}", std::process::id()));
@@ -8051,6 +8074,7 @@ async fn port_forward_tools() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn compose_tools() {
     let dir = PathBuf::from(format!("/tmp/idc-mco-{}", std::process::id()));
@@ -9314,6 +9338,137 @@ async fn profile_lines_and_project_code() {
     assert!(error_message(&outside).contains("not inside the workspace"));
 }
 
+/// SPEC-0120 v6 behaviours 13–16 (AK-12): a Java profile offers total time, a timeline per thread
+/// and its events; total time for a profile without it is refused with the engine.
+#[tokio::test]
+async fn profile_total_time_timeline_and_events() {
+    let (mut client, root) = connect().await;
+    let busy = "src/main/java/demo/Busy.java";
+    std::fs::create_dir_all(root.join("src/main/java/demo")).unwrap();
+    std::fs::write(root.join(busy), "class Busy {}\n").unwrap();
+    let text = "jdk.ExecutionSample {\n  startTime = 10:00:00.000\n  sampledThread = \"main\" (javaThreadId = 1)\n  stackTrace = [\n    demo.Busy.inner(long) line: 6\n    demo.Busy.main(String[]) line: 11\n  ]\n}\n\n\
+jdk.ThreadSleep {\n  startTime = 10:00:00.100\n  duration = 700 ms\n  eventThread = \"main\" (javaThreadId = 1)\n  stackTrace = [\n    java.lang.Thread.sleep(long)\n    demo.Busy.nap() line: 20\n    demo.Busy.main(String[]) line: 12\n  ]\n}\n\n\
+jdk.GarbageCollection {\n  startTime = 10:00:00.500\n  duration = 2,5 ms\n  name = \"G1New\"\n  cause = \"G1 Evacuation Pause\"\n}\n\n\
+jdk.ExecutionSample {\n  startTime = 10:00:01.000\n  sampledThread = \"main\" (javaThreadId = 1)\n  stackTrace = [\n    demo.Busy.inner(long) line: 6\n    demo.Busy.main(String[]) line: 11\n  ]\n}\n";
+    let mut run = ferris_idea_profiler::ProfileRun {
+        plan: ferris_idea_profiler::ProfilePlan {
+            engine: ferris_idea_profiler::Engine::Jfr,
+            command: vec!["java".into(), busy.into()],
+            env: Default::default(),
+        },
+        exit_code: Some(0),
+        timed_out: false,
+        millis: 1000,
+        output: String::new(),
+        profile: ferris_idea_profiler::parse_jfr(text),
+        kind: ferris_idea_profiler::Kind::Cpu,
+        exit_unknown: false,
+        attached: None,
+        sources: Default::default(),
+        marked: false,
+    };
+    ferris_idea_profiler::prepare(&mut run, &root);
+    let dir = root.join(ferris_idea_profiler::PROFILES_DIR);
+    std::fs::create_dir_all(&dir).unwrap();
+    let store = |run: &ferris_idea_profiler::ProfileRun| {
+        std::fs::write(
+            dir.join(ferris_idea_profiler::LAST),
+            serde_json::to_string(run).unwrap(),
+        )
+        .unwrap()
+    };
+    store(&run);
+
+    // CPU time by default: no sleeping method; times, timeline and the count of events.
+    let cpu = json_text(&client.call("profile_last", json!({"min_percent": 0})).await);
+    assert_eq!(cpu["time"], "cpu");
+    assert_eq!(cpu["times"], json!(["cpu", "total"]));
+    let names: Vec<&str> = cpu["hot_spots"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|h| h["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["Busy.inner"], "{cpu}");
+    assert_eq!(
+        cpu["timeline"],
+        json!([{"thread": "main", "start_ms": 0.0, "end_ms": 1000.0, "samples": 2, "waited_ms": 700.0}])
+    );
+    assert_eq!(cpu["events_count"], 2);
+    assert!(cpu["events"].is_null());
+
+    // Total time: the sleep with its 0.7 s, the rest on the samples; the events on request.
+    let total = json_text(
+        &client
+            .call("profile_last", json!({"time": "total", "events": true}))
+            .await,
+    );
+    assert_eq!(total["time"], "total");
+    assert_eq!(total["unit"], "seconds");
+    let sleep = total["hot_spots"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|h| h["name"] == "Thread.sleep")
+        .cloned()
+        .unwrap_or_else(|| panic!("{total}"));
+    assert!(
+        (sleep["self_cost"].as_f64().unwrap() - 0.7).abs() < 1e-9,
+        "{total}"
+    );
+    assert_eq!(sleep["in_project"], false);
+    let events = total["events"].as_array().unwrap();
+    assert_eq!(events.len(), 2);
+    assert_eq!(events[0]["kind"], "sleep");
+    assert_eq!(events[0]["thread"], "main");
+    assert_eq!(events[0]["start_ms"], 100.0);
+    assert_eq!(events[0]["duration_ms"], 700.0);
+    assert_eq!(
+        events[0]["frame"],
+        json!({"function": "Busy.nap", "file": "demo/Busy.java", "line": 20, "in_project": true})
+    );
+    assert_eq!(events[1]["kind"], "gc");
+    assert_eq!(events[1]["detail"], "G1New · G1 Evacuation Pause");
+    assert_eq!(events[1]["duration_ms"], 2.5);
+    assert!(events[1]["frame"].is_null());
+    // Line costs follow the time: the sleeping line has its 0.7 s only in total time.
+    let line_20 = |answer: &serde_json::Value| {
+        answer["lines"]["costs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["line"] == 20)
+            .cloned()
+    };
+    let cpu_lines = json_text(&client.call("profile_last", json!({"file": busy})).await);
+    assert!(line_20(&cpu_lines).is_none(), "{cpu_lines}");
+    let total_lines = json_text(
+        &client
+            .call("profile_last", json!({"time": "total", "file": busy}))
+            .await,
+    );
+    assert_eq!(total_lines["lines"]["matches"], true, "{total_lines}");
+    let slept = line_20(&total_lines).unwrap_or_else(|| panic!("{total_lines}"));
+    assert_eq!(slept["time_ms"], 700.0, "{slept}");
+
+    // Another time, and total time of a profile without it.
+    let wrong = client.call("profile_last", json!({"time": "wall"})).await;
+    assert!(error_message(&wrong).contains("cpu or total"));
+    run.profile.engine = "cProfile".into();
+    run.profile.total_time = None;
+    run.profile.timeline = None;
+    store(&run);
+    let refused = client.call("profile_last", json!({"time": "total"})).await;
+    assert!(
+        error_message(&refused).contains("cProfile profile has no total time"),
+        "{}",
+        error_message(&refused)
+    );
+    let plain = json_text(&client.call("profile_last", json!({})).await);
+    assert_eq!(plain["times"], json!(["cpu"]));
+    assert!(plain["timeline"].is_null());
+}
+
 #[tokio::test]
 async fn eslint_and_prettier_tools() {
     let Some(env) = ferris_idea_core::product_var_os("FERRIS_IDEA_TEST_JSLINT")
@@ -10347,6 +10502,122 @@ async fn remote_file_operations() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// `SPEC-0253` v4 behaviour 11: `remote_upload` and `remote_download` copy under the entry's own
+/// name, never replace, leave links out, need `ssh` (and `write` for a download) and are logged.
+#[tokio::test]
+async fn remote_upload_and_download() {
+    let dir = std::env::temp_dir().join(format!("idc-mcp-xfer-{}", std::process::id()));
+    let Some(host) = ferris_idea_remote::testing::TestHost::start(&dir) else {
+        eprintln!("skipped: no sshd");
+        return;
+    };
+    let extra = host.target.extra.clone();
+    let remote_dir = host.dir.join("host");
+    std::fs::create_dir_all(remote_dir.join("pkg/sub")).unwrap();
+    std::fs::write(remote_dir.join("pkg/sub/r.txt"), "from host").unwrap();
+    let base = remote_dir.canonicalize().unwrap().display().to_string();
+
+    let (mut client, root) = connect_ssh(&[], None, None, extra.clone()).await;
+    std::fs::create_dir_all(root.join("up/inner")).unwrap();
+    std::fs::write(root.join("up/a.txt"), "alpha").unwrap();
+    std::fs::write(root.join("up/inner/b.txt"), "beta").unwrap();
+    // A dry run lists the steps and needs no right.
+    let dry = json_text(
+        &client
+            .call(
+                "remote_upload",
+                json!({"host": "ferris-idea-test", "path": "up", "into": base}),
+            )
+            .await,
+    );
+    assert_eq!(dry["steps"].as_array().unwrap().len(), 4, "{dry}");
+    assert!(!remote_dir.join("up").exists());
+    let refused = client
+        .call(
+            "remote_upload",
+            json!({"host": "ferris-idea-test", "path": "up", "into": base, "dry_run": false}),
+        )
+        .await;
+    assert!(error_message(&refused).contains("`ssh` right"));
+    assert!(is_error(
+        &client
+            .call(
+                "remote_upload",
+                json!({"host": "ferris-idea-test", "path": "../x", "into": base}),
+            )
+            .await
+    ));
+
+    let (mut ssh, root) =
+        connect_ssh(&[ferris_idea_core::Grant::Ssh], None, None, extra.clone()).await;
+    std::fs::create_dir_all(root.join("up/inner")).unwrap();
+    std::fs::write(root.join("up/a.txt"), "alpha").unwrap();
+    std::fs::write(root.join("up/inner/b.txt"), "beta").unwrap();
+    let done = json_text(
+        &ssh.call(
+            "remote_upload",
+            json!({"host": "ferris-idea-test", "path": "up", "into": base, "dry_run": false}),
+        )
+        .await,
+    );
+    assert_eq!(done["copied"]["files"], 2, "{done}");
+    assert_eq!(done["copied"]["folders"], 2);
+    assert_eq!(
+        std::fs::read_to_string(remote_dir.join("up/inner/b.txt")).unwrap(),
+        "beta"
+    );
+    // Again: the name is taken, nothing is replaced.
+    std::fs::write(root.join("up/a.txt"), "changed").unwrap();
+    let taken = ssh
+        .call(
+            "remote_upload",
+            json!({"host": "ferris-idea-test", "path": "up", "into": base, "dry_run": false}),
+        )
+        .await;
+    assert!(
+        error_message(&taken).contains("already exists"),
+        "{taken:?}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(remote_dir.join("up/a.txt")).unwrap(),
+        "alpha"
+    );
+    // Download a folder of the host into the workspace.
+    let pkg = format!("{base}/pkg");
+    let plan = json_text(
+        &ssh.call(
+            "remote_download",
+            json!({"host": "ferris-idea-test", "path": pkg, "into": ""}),
+        )
+        .await,
+    );
+    assert_eq!(plan["steps"].as_array().unwrap().len(), 3, "{plan}");
+    let got = json_text(
+        &ssh.call(
+            "remote_download",
+            json!({"host": "ferris-idea-test", "path": pkg, "into": "", "dry_run": false}),
+        )
+        .await,
+    );
+    assert_eq!(got["copied"]["files"], 1, "{got}");
+    assert_eq!(
+        std::fs::read_to_string(root.join("pkg/sub/r.txt")).unwrap(),
+        "from host"
+    );
+    let again = ssh
+        .call(
+            "remote_download",
+            json!({"host": "ferris-idea-test", "path": pkg, "into": "", "dry_run": false}),
+        )
+        .await;
+    assert!(error_message(&again).contains("already exists"));
+    let log = tool_log(&root);
+    for tool in ["remote_upload", "remote_download"] {
+        assert!(log.contains(&format!("\"tool\":\"{tool}\"")), "{log}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[tokio::test]
 async fn remote_host_tools() {
     let dir = std::env::temp_dir().join(format!("idc-mcp-ssh-{}", std::process::id()));
@@ -10757,7 +11028,7 @@ async fn http_request_files_keep_secrets_and_stay_in_the_workspace() {
         json!({"no_redirect": true, "timeout_secs": 5})
     );
     assert_eq!(listed[4]["body"], "", "the handler script is not a body");
-    assert!(listed[4]["notes"][0].as_str().unwrap().contains("not run"));
+    assert_eq!(listed[4]["script"]["status"], "needs approval");
     assert_eq!(listed[0]["settings"]["no_redirect"], false);
 
     // The dry run reads body files in, under the same rules as sending.
@@ -10807,7 +11078,7 @@ async fn http_request_files_keep_secrets_and_stay_in_the_workspace() {
             .ends_with("\r\n\r\n{\"from\": \"file\"}\n")
     );
 
-    // Settings apply; the handler script is neither sent nor run, and says so.
+    // Settings apply; the handler is neither sent nor run: it waits for approval (SPEC-0046 v7).
     let out = json_text(
         &client
             .call("send_http_request", call("settings", false))
@@ -10815,7 +11086,7 @@ async fn http_request_files_keep_secrets_and_stay_in_the_workspace() {
     );
     assert_eq!(out["status"], 302);
     assert_eq!(out["redirects"], json!([]));
-    assert!(out["notes"][0].as_str().unwrap().contains("not run"));
+    assert_eq!(out["script"]["status"], "needs approval", "{out}");
     let sent = seen.recv().unwrap();
     assert!(
         sent.starts_with("GET /moved ") && sent.ends_with("\r\n\r\n"),
@@ -13586,8 +13857,8 @@ async fn tool_windows_layout() {
             .unwrap()
     };
     // SPEC-0061 v7: Structure and the former panels outside the layout are tool windows too;
-    // v14: Notifications.
-    assert_eq!(listed["windows"].as_array().unwrap().len(), 24);
+    // v14: Notifications; SPEC-0352 v2: Tickets; SPEC-0351 v2: Cockpit.
+    assert_eq!(listed["windows"].as_array().unwrap().len(), 26);
     assert_eq!(listed["stripes"], true);
     assert_eq!(side(&listed, "project"), (json!("left"), json!(0)));
     assert_eq!(side(&listed, "terminal"), (json!("bottom"), json!(2)));
@@ -13808,7 +14079,7 @@ async fn tool_windows_modes_split_and_remove() {
         .iter()
         .map(|e| e["title"].as_str().unwrap())
         .collect();
-    assert_eq!(more.len(), 24);
+    assert_eq!(more.len(), 26);
     let mut sorted = more.clone();
     sorted.sort_by_key(|t| t.to_lowercase());
     assert_eq!(more, sorted, "by title");
@@ -16333,6 +16604,23 @@ async fn ide_settings_tools() {
         "off until the user switches it on (SPEC-0157)"
     );
     assert_eq!(ai["streaming"], true);
+    // SPEC-0157 v3: no own completion model or endpoint, the chat form, no key.
+    assert_eq!(ai["completion_model"], "");
+    assert_eq!(ai["completion_endpoint"], "");
+    assert_eq!(ai["completion_api"], "chat");
+    assert_eq!(ai["completion_key_stored"], false);
+    // SPEC-0162 v3: the six inline completion actions with their keys.
+    let actions = ai["inline_actions"].as_array().unwrap();
+    assert_eq!(actions.len(), 6);
+    assert_eq!(actions[0]["id"], "CallInlineCompletionAction");
+    assert!(
+        !actions[0]["keys"].as_array().unwrap().is_empty(),
+        "{actions:?}"
+    );
+    assert!(
+        !actions[2]["keys"].as_array().unwrap().is_empty(),
+        "word rides on the word key"
+    );
     // SPEC-0160: no subscription until the user chooses one; the programs are listed.
     assert_eq!(ai["subscription"], serde_json::Value::Null);
     let subs = ai["subscriptions"].as_array().unwrap();
@@ -16347,6 +16635,11 @@ async fn ide_settings_tools() {
     assert_eq!(ai["attachment_chars"], 24_000);
     assert_eq!(ai["attachments"], json!([]));
     assert_eq!(ai["shared_tabs"], json!([]));
+    // SPEC-0138 v6: no answers yet, none kept by Regenerate.
+    assert_eq!(
+        (ai["answers"].as_u64(), ai["answer_variants"].as_u64()),
+        (Some(0), Some(0))
+    );
 
     // SPEC-0337 AK-6: System Settings, Notifications, the editor scheme and Advanced Settings.
     assert_eq!(now["settings"]["system"]["confirm_quit"], false);
@@ -20717,7 +21010,7 @@ async fn import_and_export_files() {
 /// A connector plugin (WebAssembly text) that connects to `127.0.0.1:<port>`, sends `ping` and
 /// answers whatever the server sends back (SPEC-0314).
 fn connector_plugin(port: u16) -> String {
-    let manifest = r#"{"name":"Acme DB","version":"0.3.0","author":"Acme Labs","permissions":["profile-network"],"actions":[{"id":"connect","title":"Connect","kind":"connector"}]}"#;
+    let manifest = r#"{"name":"Acme DB","version":"0.3.0","author":"Acme Labs","permissions":["profile-network"],"tls_upgrade":["postgresql"],"actions":[{"id":"connect","title":"Connect","kind":"connector"}]}"#;
     let target = format!("127.0.0.1:{port}");
     format!(
         r#"(module
@@ -20797,6 +21090,15 @@ async fn plugin_network_warning_and_agent_grant() {
     assert_eq!(w["status"], "user");
     assert_eq!(w["reviewed"], false);
     assert_eq!(w["receives_credentials"], true);
+    // SPEC-0314 v3 behaviour 6: the protocols whose TLS request the host makes.
+    assert_eq!(w["tls_upgrade"], json!(["postgresql"]));
+    assert!(
+        w["text"]
+            .as_str()
+            .unwrap()
+            .contains("TLS with the PostgreSQL request; Ferris IDEA sends that request"),
+        "{w}"
+    );
     assert!(w["host"].is_null());
     assert!(
         w["text"]
@@ -24345,7 +24647,7 @@ async fn file_properties_changes_need_the_write_right_and_stay_in_the_workspace(
 
 /// The lines of the agent log a tool wrote itself (`SPEC-0053` behaviours 5 and 10), without the
 /// line every changing call gets (v7 behaviour 11, `call: true`); empty when there is no log.
-fn tool_log(root: &std::path::Path) -> String {
+pub(super) fn tool_log(root: &std::path::Path) -> String {
     std::fs::read_to_string(root.join(".ferris-idea/agent-log.jsonl"))
         .unwrap_or_default()
         .lines()

@@ -1,6 +1,8 @@
 # SPEC-0253: Creating, renaming and deleting files on a remote host
 
-- **Version:** 3 · **Date:** 2026-11-23 (v3: behaviour 9, the folder list as a tree — folders
+- **Version:** 4 · **Date:** 2026-11-24 (v4: behaviours 10 and 11, drag and drop between the
+  Project tree and the Remote Host list and inside the list, MCP `remote_upload` and
+  `remote_download`; OBS-0118 N8); 2026-11-23 (v3: behaviour 9, the folder list as a tree — folders
   open in place, typing jumps to a name, names sorted without regard to case, folders first;
   OBS-0118 gap R2, window part; v2 2026-11-15: behaviour 8, the field takes Enter for the window; AK-6, hand test 183 with real keys)
 - **Sources:** GEN (remote host browsers in IDEs create files and folders, rename and delete
@@ -58,6 +60,32 @@ Change the layout of a folder on a host from the Remote Host window without open
      without regard to case (`alpha`, `beta`, `Zeta`), names equal but for case in byte order.
      The order is one shared function of `ferris_idea_remote` (`sort_entries`); the window applies
      it to every folder it shows, whatever order the listing delivered. [GEN, deviation from SPEC-0121 v4 behaviour 3's byte order: OBS-0118 R2]
+10. **Drag and drop (v4):** with a host connected,
+   - **Upload:** a file or folder dragged from the Project tree and dropped on a folder row of
+     the Remote Host list (or on `..`, or on a file row for that file's folder, or below the rows
+     for the folder shown) is copied into that folder under its own name, folders with
+     everything inside. Only entries of the open project are uploaded.
+   - **Download:** an entry dragged from the Remote Host list and dropped on a folder of the
+     Project tree is copied into that folder under its own name.
+   - **Move:** an entry dropped on another folder of the same list is moved there (behaviour 2);
+     a drop into the folder it is in does nothing, a folder dropped into itself or below itself is
+     refused with a message.
+   - **Never replaced:** when the name is taken at the target, the copy is refused before anything
+     is written and the message names the path; each file is written only if it does not exist
+     yet (noclobber on the host, create-new on this machine). Links are never followed on either
+     side and are counted as left out. A copy holds at most 1000 files and folders and files of
+     at most 10 MiB; a larger one is refused before anything is written. A download reads every
+     file before it writes the first. The status line names the target, the number of files and
+     folders and the links left out; the list and the Project tree show the new entries.
+     The row under the pointer is highlighted while something that can be dropped there is
+     dragged. [GEN, OBS-0118 N8; deviations: IMP-0556, IMP-0557]
+11. **MCP (v4):** `remote_upload` (`host`, `path` of the workspace, absolute `into` on the host)
+    and `remote_download` (`host`, absolute `path` on the host, `into` folder of the workspace)
+    do what a drop does; dry run by default with the list of steps and the links left out;
+    `dry_run=false` needs `ssh`, a download also `write`; both are logged. Paths outside the
+    workspace are refused. For the UI driver, the rows of the Remote Host list declare `ssh` and
+    the folder rows of the Project tree declare `write` and `ssh` for a drop (SPEC-0319 v8
+    behaviour 16c). [ADR-0008]
 
 ## Acceptance criteria
 - **AK-1** Path checks (absolute, not `/`, not `.`/`..`), prompts and confirmation text, window
@@ -84,11 +112,26 @@ Change the layout of a folder on a host from the Remote Host window without open
   `zeta.txt`; → opens `alpha/` in place with its entries indented below while the folder shown
   stays; Enter on a file inside opens it; ← closes it; typing `zet` selects `zeta.txt`, `BE`
   selects `Beta/`.
+- **AK-8 (v4)** Unit tests of the steps and the move target (`transfer::tests`,
+  `remote_view::tests`); MCP test `remote_upload_and_download` against the test `sshd`: dry runs
+  without rights, refusal without `ssh`, a folder uploaded and downloaded with its contents, a
+  second copy refused with nothing replaced, both logged.
+- **AK-9 (v4)** Window test of the test harness through the UI driver (`f083_driver_tests`):
+  a project file dragged onto a folder row of the Remote Host list lands in that folder on the
+  test `sshd`; a host file dragged onto a project folder lands there; a host file dragged onto a
+  host folder is moved; a drop on a project folder without the `write` right is refused.
 
 ## Out of scope
 Copying between hosts, changing permissions or owners, moving into the trash, undo of a remote
-change, drag and drop.
+change, replacing an existing entry by a drop, dropping files from other applications.
 
 ## Known deviations from the reference
 A non-empty folder is never deleted on a single generic confirmation: the question names how
 many entries go with it, and the home and root folders are refused (IMP-0120).
+- **v4, drag and drop (OBS-0118 N8):** a drop never replaces an entry of the same name, the
+  reference replaced it silently on both sides (IMP-0556); links are never followed, the
+  reference uploaded the target of a link to a system folder (IMP-0557). An entry dropped on
+  another folder of the host is moved there, as in the Project tree; the reference copies it and
+  keeps the original. The reference keeps a transfer log in a tool window of its own; Ferris IDEA
+  names the outcome in the status line and, for agents, in the answer of `remote_upload` and
+  `remote_download`.

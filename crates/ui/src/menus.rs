@@ -46,6 +46,8 @@ const TOOL_WINDOWS: &[Entry] = &[
     A("Profiler", "Profiler.ToolWindow"),
     A("Remote Host", "Remote.ToolWindow"),
     A("AI Chat", "FerrisIDEA.AiChat"),
+    // SPEC-0352 v2 behaviour 30.
+    A("Tickets", "FerrisIDEA.Tickets"),
 ];
 
 /// The menus after the application menu, in the reference's order (`SPEC-0124` v3, hand test 50).
@@ -214,7 +216,22 @@ pub const MENUS: &[(&str, &[Entry])] = &[
         "View",
         &[
             Sub("Tool Windows", TOOL_WINDOWS),
-            Sub("Appearance", &[A("Tool Window Bars", "ViewToolButtons")]),
+            Sub(
+                "Appearance",
+                &[
+                    A("Tool Window Bars", "ViewToolButtons"),
+                    // SPEC-0124 v20 behaviour 21, SPEC-0061 v20 behaviour 69.
+                    S,
+                    Sub(
+                        "Zoom IDE",
+                        &[
+                            A("Zoom In", "ZoomInIdeAction"),
+                            A("Zoom Out", "ZoomOutIdeAction"),
+                            A("Reset Zoom", "ResetIdeScaleAction"),
+                        ],
+                    ),
+                ],
+            ),
             S,
             // The open View menu's order (SPEC-0124 v18 behaviour 20; `LangActions.xml` groups
             // QuickActions and CodeEditorViewGroup, `PlatformActions.xml` ViewMenu).
@@ -338,6 +355,8 @@ pub const MENUS: &[(&str, &[Entry])] = &[
             A("Implement Methods…", "ImplementMethods"),
             A("Generate…", "Generate"),
             A("Surround With…", "SurroundWith"),
+            // SPEC-0124 v20 behaviour 21, SPEC-0072 v23 behaviour 58.
+            A("Surround with Live Template…", "SurroundWithLiveTemplate"),
             // SPEC-0124 v15 behaviour 17, SPEC-0056 v5 behaviour 21.
             A("Unwrap/Remove…", "Unwrap"),
             A("Delegate Methods…", "DelegateMethods"),
@@ -505,6 +524,7 @@ pub const MENUS: &[(&str, &[Entry])] = &[
                 &[
                     A("AI Chat", "FerrisIDEA.AiChat"),
                     A("Explain Code", "FerrisIDEA.AiExplainCode"),
+                    A("Send to Claude Code", "FerrisIDEA.SendToClaudeCode"),
                     A(
                         "Explain Terminal Output with AI",
                         "FerrisIDEA.AiExplainTerminal",
@@ -531,6 +551,8 @@ pub const MENUS: &[(&str, &[Entry])] = &[
                     A("Send Request at Caret", "Console.Execute.Multiline"),
                     // Every request of the file, one after another (SPEC-0096 v5 behaviour 8).
                     A("Run All Requests in File", "FerrisIDEA.HttpRunAllRequests"),
+                    // The window's cookies and script globals (SPEC-0096 v8 behaviour 11).
+                    A("Clear HTTP Cookies", "FerrisIDEA.HttpClearCookies"),
                 ],
             ),
             Sub(
@@ -822,6 +844,11 @@ mod tests {
         assert_eq!(
             menu_title("FerrisIDEA.HttpRunAllRequests"),
             Some(("Run All Requests in File", "HTTP Client"))
+        );
+        // SPEC-0096 v8 AK-13.
+        assert_eq!(
+            menu_title("FerrisIDEA.HttpClearCookies"),
+            Some(("Clear HTTP Cookies", "HTTP Client"))
         );
     }
 
@@ -1593,6 +1620,38 @@ mod tests {
         }
     }
 
+    /// SPEC-0124 AK-21 (v20): View › Appearance › Zoom IDE holds the three zoom actions.
+    #[test]
+    fn zoom_ide_is_in_view_appearance() {
+        let Some(Sub(_, appearance)) = menu("View")
+            .iter()
+            .find(|e| matches!(e, Sub("Appearance", _)))
+        else {
+            panic!("View › Appearance");
+        };
+        let Some(Sub(_, zoom)) = appearance.iter().find(|e| matches!(e, Sub("Zoom IDE", _))) else {
+            panic!("Appearance › Zoom IDE");
+        };
+        assert_eq!(labels(zoom), ["Zoom In", "Zoom Out", "Reset Zoom"]);
+        assert_eq!(
+            menu_title("ResetIdeScaleAction"),
+            Some(("Reset Zoom", "Zoom IDE"))
+        );
+    }
+
+    /// SPEC-0124 AK-21 (v20): Surround with Live Template… stands after Surround With… in Code.
+    #[test]
+    fn surround_with_live_template_is_in_code() {
+        assert_eq!(
+            menu_title("SurroundWithLiveTemplate"),
+            Some(("Surround with Live Template…", "Code"))
+        );
+        let all = labels(menu("Code"));
+        let at = all.iter().position(|l| *l == "Surround With…").unwrap();
+        assert_eq!(all[at + 1], "Surround with Live Template…");
+        assert_eq!(menu_title("DumpLookupElementWeights"), None);
+    }
+
     /// SPEC-0124 AK-18 (v17): Insert Live Template… stands after Class Name Completion in Code;
     /// the template and Switcher keys of the tenth package have no item.
     #[test]
@@ -1678,7 +1737,11 @@ mod tests {
             after(menu("Code"), "Insert Live Template…"),
             "Complete Current Statement"
         );
-        assert_eq!(after(menu("Code"), "Surround With…"), "Unwrap/Remove…");
+        // Surround with Live Template… stands between them since v20 (behaviour 21).
+        assert_eq!(
+            after(menu("Code"), "Surround with Live Template…"),
+            "Unwrap/Remove…"
+        );
         assert_eq!(after(menu("Code"), "Inspect Code…"), "Inspect Current File");
         assert_eq!(
             after(menu("Code"), "Inspect Current File"),

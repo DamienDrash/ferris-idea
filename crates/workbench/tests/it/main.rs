@@ -2,19 +2,24 @@
 //! program to build and link instead of one per file. Each former file is a module here.
 //!
 //! `java_delegate_import.rs` stays a program of its own: it switches the language server pool on
-//! for the whole process (`pool::enable`).
+//! for the whole process (`pool::enable`), and so does `f081_grazie/`: its tests change the
+//! process-wide spelling and grammar state.
 
 mod agents_window;
 mod ai_assistant_handtests;
+mod ai_settings_apply;
 mod bookmarks;
 mod breakpoint_dialog_keys;
 mod breakpoint_popup_keys;
 mod breakpoint_toggles;
 mod browser_debug;
 mod changelists;
+mod chat_attachments_obs0130;
 mod chords_in_text_inputs;
+mod cockpit;
 mod commit_message_history;
 mod containers_live_f083;
+mod containers_tree_f083;
 mod context_actions_run_preview;
 mod css_swatches;
 mod database_selection_after_reload;
@@ -36,14 +41,12 @@ mod editorconfig_live;
 mod eighth_package_keymap;
 mod eleventh_package_keymap;
 mod endpoint_search;
+mod endpoints_preview;
 mod er_diagram_keys;
 mod f038_window;
 mod f039_reformat;
 mod f060_window;
 mod f080_window;
-mod f081_grammar_gaps;
-mod f081_properties_grammar;
-mod f081_spelling_variants;
 mod f083_handtests;
 mod f083_remote_r1r2;
 mod f086_icon_gaps;
@@ -56,8 +59,10 @@ mod folding_levels_regions_placeholders;
 mod handtest_rechecks;
 mod http_client_h1_h3;
 mod http_client_window;
+mod http_scripts_window;
 mod idea_data_sources;
 mod idea_project_tree;
+mod inline_completion_obs0130;
 mod java_debug_listener;
 mod java_debug_more;
 mod java_generate_lists;
@@ -83,9 +88,11 @@ mod plan_and_compare_keys;
 mod plan_views;
 mod project_popup_windows;
 mod python_install_failure;
+mod room_coedit_window;
 mod room_comments_window;
 mod room_history_window;
 mod room_join_window;
+mod room_run_window;
 mod room_share_window;
 mod room_window;
 mod run_config_dialog_open;
@@ -104,6 +111,8 @@ mod sqlserver_retest;
 mod startup_animation_window;
 mod tabs_and_tree_handtests;
 mod tenth_package_keymap;
+mod thirteenth_package_keymap;
+mod tickets;
 mod todo;
 mod tree_and_popup_actions_keymap;
 mod twelfth_package_keymap;

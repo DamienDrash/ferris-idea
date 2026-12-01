@@ -89,6 +89,10 @@ pub struct ChatState {
     pub attachments: Vec<ChipInfo>,
     /// Names of the terminal tabs shared with the chat.
     pub shared: Vec<String>,
+    /// Answers in the conversation (`SPEC-0138` v6 behaviour 12).
+    pub answers: usize,
+    /// Answers kept for the newest question, which Regenerate adds to; never their text.
+    pub answer_variants: usize,
 }
 
 #[derive(Default)]
@@ -193,6 +197,7 @@ mod tests {
             ChatState {
                 attachments: vec![ChipInfo::from(&a)],
                 shared: vec!["Local".into()],
+                ..ChatState::default()
             },
         );
         let chat = live.chat(Path::new("/ws"));

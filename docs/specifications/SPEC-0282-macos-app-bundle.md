@@ -1,6 +1,6 @@
 # SPEC-0282: macOS app bundle and signed download
 
-- **Version:** 4 · **Date:** 2026-11-18 (v4: without a project to reopen the Welcome window of SPEC-0355 appears instead of the folder chooser, behaviour 6); 2026-11-17 (v3: signing with an identity and the hardened runtime, the notarized and stapled DMG of a release, behaviours 4, 4a, 9–15, AK-4–AK-6; the project owner's decision of 2026-11-17 to publish 1.0 with a signed and notarized macOS download); 2026-11-15 (v2: a file opens its project and the file, SPEC-0094 v7 behaviours 18 and 19); 2026-11-04 (v1)
+- **Version:** 5 · **Date:** 2026-11-24 (v5: test bundles are signed with an Apple Development identity so the keychain's "Always allow" survives rebuilds, behaviour 4, AK-7; the project owner's decision of 2026-11-24, open question 37); 2026-11-18 (v4: without a project to reopen the Welcome window of SPEC-0355 appears instead of the folder chooser, behaviour 6); 2026-11-17 (v3: signing with an identity and the hardened runtime, the notarized and stapled DMG of a release, behaviours 4, 4a, 9–15, AK-4–AK-6; the project owner's decision of 2026-11-17 to publish 1.0 with a signed and notarized macOS download); 2026-11-15 (v2: a file opens its project and the file, SPEC-0094 v7 behaviours 18 and 19); 2026-11-04 (v1)
 - **Sources:** STD (Apple bundle layout `Contents/{Info.plist,MacOS,Resources}`, Info.plist keys
   `CFBundleIdentifier`, `CFBundleExecutable`, `CFBundleIconFile`, `CFBundleShortVersionString`,
   `CFBundleVersion`, `LSMinimumSystemVersion`, `NSHighResolutionCapable`, privacy usage
@@ -38,11 +38,29 @@ step that needs the project owner's approval.
    debuggers) may ask macOS for: Desktop, Documents and Downloads folders, removable and network
    volumes, the local network (databases, containers, remote hosts), controlling other apps, the
    microphone and the camera. Each says in plain words why.
-4. **Signature.** Without `FERRIS_IDEA_SIGN_IDENTITY` the bundle is signed ad hoc
-   (`codesign --force --sign -`), so macOS accepts it on the machine that built it, and the script
-   says that this bundle is not for distribution. There is no default identity: an identity is
-   only used when it is named. [ADR-0007] (v3: the earlier reason against the hardened runtime,
-   plugins compiling WebAssembly at run time, no longer holds: plugins run in an interpreter.)
+4. **Signature.** Without `FERRIS_IDEA_SIGN_IDENTITY` the bundle is a test bundle for the
+   machine that built it (window checks, hand tests, the window self-test), and the script says
+   that it is not for distribution. [ADR-0007] (v3: the earlier reason against the hardened
+   runtime, plugins compiling WebAssembly at run time, no longer holds: plugins run in an
+   interpreter.)
+   - **Test identity** (v5). The bundle is signed with the test identity
+     (`codesign --force --sign <identity> --timestamp=none`): `FERRIS_IDEA_TEST_SIGN_IDENTITY`
+     (name or SHA-1 of a signing identity in the keychain) when set, otherwise the first
+     "Apple Development" identity that `security find-identity -v -p codesigning` lists. A
+     certificate-based signature has a designated requirement that does not change when the code
+     changes (bundle identifier and certificate instead of the code's hash), so a keychain
+     "Always allow" given to the test bundle (e.g. for the password of a local test database)
+     survives rebuilds; with an ad-hoc signature macOS asks again after every build. Like the
+     ad-hoc signature, a test signature has no hardened runtime, no entitlements and no
+     timestamp, and it is never distributed. The identity is never printed or written into a
+     file; the script names only its kind.
+   - **Ad hoc.** With `FERRIS_IDEA_TEST_SIGN_IDENTITY=-`, or when there is no Apple Development
+     identity (CI, other machines), the bundle is signed ad hoc (`codesign --force --sign -`) and
+     the script says why. When signing with the default identity fails (e.g. a locked keychain
+     in an SSH session), it signs ad hoc with a note; a named test identity that fails stops the
+     script.
+   - Behaviour 4a (an identity named in `FERRIS_IDEA_SIGN_IDENTITY`, used by the release) is
+     unchanged and never falls back to the test identity.
 4a. **Signed with an identity** (v3). With `FERRIS_IDEA_SIGN_IDENTITY` (the name or SHA-1 of a
    signing identity in the keychain) the script signs inside-out: every Mach-O file inside the
    bundle other than the main executable, deepest path first, then the bundle (and with it the
@@ -141,6 +159,11 @@ step that needs the project owner's approval.
 - **AK-6** (v3) First release run by the project owner with his Developer ID and notary
   credentials: the script ends with the SHA-256, and the DMG downloaded on another Mac opens
   without a Gatekeeper warning.
+- **AK-7** (v5) On a Mac with an Apple Development identity, `scripts/bundle-macos.sh` without
+  `FERRIS_IDEA_SIGN_IDENTITY` signs the test bundle with it (`codesign -dv`: authority
+  "Apple Development"), and `codesign -d -r-` prints the same designated requirement for two
+  builds from different binaries; `FERRIS_IDEA_TEST_SIGN_IDENTITY=-` signs ad hoc; the script's
+  output contains neither the certificate's name nor its hash.
 
 ## Out of scope
 An installer package, automatic updates, uploading the release (a separate, approved step); a

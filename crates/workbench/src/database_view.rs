@@ -13,6 +13,7 @@ use gpui::{Context, EventEmitter, FocusHandle, KeyDownEvent, Window, div, prelud
 use crate::db_tree_model::{Conn, Load, Node, Row};
 use crate::icon_images::icon;
 use crate::palette::Palette;
+use crate::semantics::{Annotated, AxAction, Effect, Reserved, Role, Semantics};
 use crate::tips::{Tipped, declared};
 use crate::workbench_view::c;
 
@@ -1291,6 +1292,9 @@ impl DatabaseView {
                 .tip(declared!(DATABASE_TOOLBAR, "database-console"))
                 .text_xs()
                 .child("SQL")
+                // A console runs SQL on the connection: the person's (SPEC-0319 v10 behaviour 56b).
+                .relative()
+                .semantics(reserved_button("SQL Console", "database-console"))
                 .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
                     if let Some(p) = this.selected_profile() {
                         cx.emit(DatabaseEvent::NewConsole(p));
@@ -1300,6 +1304,9 @@ impl DatabaseView {
             crate::metrics::header_button("database-table-data")
                 .tip(declared!(DATABASE_TOOLBAR, "database-table-data"))
                 .child(icon("nodes/dataTables"))
+                // The table's rows are the database's content (SPEC-0319 v10 behaviour 56b).
+                .relative()
+                .semantics(reserved_button("Table Data", "database-table-data"))
                 .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
                     if let (Some(p), Some(t)) = (this.selected_profile(), this.selected_table()) {
                         cx.emit(DatabaseEvent::OpenTable(p, t));
@@ -1334,9 +1341,59 @@ impl DatabaseView {
 
 crate::committed_text::committed_text_input!(DatabaseView, take_committed);
 
+/// A toolbar button that reaches the database's content, reserved for the person
+/// (`SPEC-0319` v10 behaviour 56b).
+fn reserved_button(name: &str, id: &str) -> Semantics {
+    Semantics::new(Role::Button)
+        .name(name)
+        .test_id(id)
+        .action(AxAction::Click)
+        .reserved(Reserved::Database)
+}
+
+/// A row of the Database tree for the UI driver (`SPEC-0319` v10 behaviour 56b): a click selects
+/// it (no effect outside the window); opening it — a double click — connects, reads the database
+/// or opens a table's data, which is the person's, except for the Tables and Views folders of a
+/// connection that is open already.
+fn row_semantics(row: &Row, selected: bool) -> Semantics {
+    let s = Semantics::new(Role::TreeItem)
+        .name(row.label.clone())
+        .test_id(format!("db-row-{}", row.label))
+        .selected(selected)
+        .action(AxAction::Click)
+        .effects(&[Effect::None]);
+    let s = if row.has_children {
+        s.expanded(row.expanded)
+    } else {
+        s
+    };
+    if matches!(row.node, Some(Node::Group(..))) {
+        s
+    } else {
+        s.opens_reserved(Reserved::Database)
+    }
+}
+
+/// The expand arrow of a row: collapsing changes nothing outside the window; expanding a node
+/// other than a connection's Tables or Views folder connects or reads the database, the person's
+/// (`SPEC-0319` v10 behaviour 56b).
+fn arrow_semantics(row: &Row) -> Semantics {
+    let s = Semantics::new(Role::Button)
+        .name(if row.expanded { "Collapse" } else { "Expand" })
+        .test_id(format!("db-arrow-{}", row.label))
+        .action(AxAction::Click)
+        .effects(&[Effect::None]);
+    if row.expanded || matches!(row.node, Some(Node::Group(..))) {
+        s
+    } else {
+        s.reserved(Reserved::Database)
+    }
+}
+
 impl Render for DatabaseView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::current();
+        let focused = self.focus.contains_focused(window, cx);
         // The quick documentation follows the selection while it is open (v6 behaviour 13).
         if self.doc.is_some() {
             self.doc = Some(self.quick_doc().unwrap_or_else(|| {
@@ -1380,6 +1437,18 @@ impl Render for DatabaseView {
             .on_key_down(cx.listener(Self::on_key))
             // Typed text from the text input (`SPEC-0004` v7 behaviour 17a).
             .relative()
+            // Every key in the panel may reach the database: Enter, F4 and ⌘↓ open a table's data
+            // or connect, F5, ⇧F6, ⌘F6 and Delete copy, rename, change or drop, letters search
+            // rows that a later key opens. Keys here are the person's (SPEC-0319 v10 behaviour
+            // 56b); a click on a row selects it.
+            .semantics(
+                Semantics::new(Role::Group)
+                    .name("Database")
+                    .test_id("database-panel")
+                    .focused(focused)
+                    .effects(&[Effect::None])
+                    .reserved(Reserved::Database),
+            )
             .child(crate::committed_text::input_area(&self.focus, cx.entity()))
             // Title and toolbar are in the shared header (SPEC-0061 v5 behaviour 18).
             .children(search.clone().map(|text| {
@@ -1488,6 +1557,7 @@ impl Render for DatabaseView {
                         .when(!on, |d| d.hover(|s| s.bg(c(p.tree_hover))))
                         .relative()
                         .children(crate::hit_targets::mark(format!("db-row-{}", row.label)))
+                        .semantics(row_semantics(&row, on))
                         .child(match chevron {
                             // One click on the arrow toggles (SPEC-0275 behaviour 8).
                             Some(key) => div()
@@ -1498,6 +1568,7 @@ impl Render for DatabaseView {
                                     "db-arrow-{}",
                                     row.label
                                 )))
+                                .semantics(arrow_semantics(&row))
                                 .child(icon(key))
                                 .on_click(cx.listener(
                                     move |this, _: &gpui::ClickEvent, window, cx| {

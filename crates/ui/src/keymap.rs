@@ -884,11 +884,18 @@ impl Keymap {
     /// reference's actions declare them (intellij-community `intellij.platform.lang.impl.actions.xml`),
     /// plus `next`/`previous`, which need no bracket key: on German and other layouts `[` and `]`
     /// are typed with ⌥ and cannot be part of a shortcut (IMP-0050).
-    fn add_inline_suggestion_keys(&mut self, next: &str, previous: &str) {
+    ///
+    /// Asking for a suggestion (`SPEC-0162` v3 behaviour 4): ⇧⌥\ as `CallInlineCompletionAction`
+    /// declares it, plus `call` where the backslash needs ⌥⇧ on German and other layouts.
+    fn add_inline_suggestion_keys(&mut self, next: &str, previous: &str, call: Option<&str>) {
         self.add_if_free("NextInlineCompletionSuggestionAction", "alt CLOSE_BRACKET");
         self.add_if_free("NextInlineCompletionSuggestionAction", next);
         self.add_if_free("PrevInlineCompletionSuggestionAction", "alt OPEN_BRACKET");
         self.add_if_free("PrevInlineCompletionSuggestionAction", previous);
+        self.add_if_free("CallInlineCompletionAction", "shift alt BACK_SLASH");
+        if let Some(call) = call {
+            self.add_if_free("CallInlineCompletionAction", call);
+        }
     }
 
     /// The bundled Windows/Linux keymap.
@@ -917,7 +924,7 @@ impl Keymap {
         // Show DDL of the Database tool window's table or view; the reference's Edit Source key
         // already opens Properties there (SPEC-0089 v5 behaviour 11).
         keymap.add_if_free("FerrisIDEA.Database.ShowDdl", "control alt shift D");
-        keymap.add_inline_suggestion_keys("alt PERIOD", "alt COMMA");
+        keymap.add_inline_suggestion_keys("alt PERIOD", "alt COMMA", None);
         // Editor tabs (SPEC-0059 v9 behaviour 19, v9.9 behaviour 22b): Reopen Closed Tab has no
         // shortcut here (Ctrl+Shift+T is Go to Test, Ctrl+Alt+Shift+T Refactor This); Maximize
         // Editor shares the tool window's key.
@@ -964,7 +971,11 @@ impl Keymap {
         keymap.add_if_free("Hotswap", "control alt shift F9");
         // Show DDL (see `bundled_default`).
         keymap.add_if_free("FerrisIDEA.Database.ShowDdl", "alt shift meta D");
-        keymap.add_inline_suggestion_keys("control alt PERIOD", "control alt COMMA");
+        keymap.add_inline_suggestion_keys(
+            "control alt PERIOD",
+            "control alt COMMA",
+            Some("control alt ENTER"),
+        );
         // Editor tabs (SPEC-0059 v9 behaviour 19, v9.1 behaviour 22b): ⇧⌘T reopens a closed tab
         // (the bundled keymap's other users of it are not carried out), ⇧⌘' maximizes the editor
         // while it has the focus.
@@ -1286,14 +1297,32 @@ impl EventStrokes {
     /// Shift of any other character.
     pub fn resolve(&self, keymap: &Keymap) -> Option<Keystroke> {
         let bound = |stroke: &Keystroke| !keymap.actions_for(stroke, None).is_empty();
-        if let Some(digit) = self.shifted_digit().filter(|s| bound(s)) {
-            return Some(digit.clone());
+        if let Some(digit) = self.bound_shifted_digit(keymap) {
+            return Some(digit);
         }
         self.typed
             .clone()
             .filter(|typed| bound(typed) || self.layout.is_none())
             .or_else(|| self.layout.clone())
             .or_else(|| self.shifted.clone())
+    }
+
+    /// The digit with Shift this event stands for, where `keymap` binds that chord (behaviour
+    /// 10a).
+    fn bound_shifted_digit(&self, keymap: &Keymap) -> Option<Keystroke> {
+        self.shifted_digit()
+            .filter(|s| !keymap.actions_for(s, None).is_empty())
+            .cloned()
+    }
+
+    /// The keystroke the editor is asked for (`SPEC-0028` v10 behaviour 10e): a digit with Shift
+    /// where the keymap binds it, else the key under its own name. On a US layout the toolkit
+    /// reports ⇧⌘8 as ⌘ with `*`, under its own name the keypad's ⌘* that starts the folding
+    /// levels; asked for that, the editor waited for a second key and column selection mode did
+    /// not switch.
+    pub fn for_editor(&self, keymap: &Keymap) -> Option<Keystroke> {
+        self.bound_shifted_digit(keymap)
+            .or_else(|| self.typed.clone())
     }
 
     /// The keystroke to record as a new shortcut: a digit with Shift where the event is one, else
@@ -2041,6 +2070,36 @@ mod tests {
         assert_eq!(mouse_click("alt"), None);
     }
 
+    /// SPEC-0162 v3 AK-6: ⇧⌥\ (and ⌃⌥↩ on macOS) asks for an inline suggestion; the word and
+    /// line parts ride on the caret's word and line keys, which keep their own actions.
+    #[test]
+    fn inline_completion_actions_have_keys() {
+        for (map, also) in [
+            (Keymap::bundled_default(), None),
+            (Keymap::bundled_macos(), Some("control alt ENTER")),
+        ] {
+            assert_eq!(
+                map.actions_for(&k("shift alt BACK_SLASH"), None),
+                ["CallInlineCompletionAction"]
+            );
+            if let Some(also) = also {
+                assert_eq!(
+                    map.actions_for(&k(also), None),
+                    ["CallInlineCompletionAction"]
+                );
+            }
+        }
+        let mac = Keymap::bundled_macos();
+        assert!(
+            mac.actions_for(&k("alt RIGHT"), None)
+                .contains(&"EditorNextWord")
+        );
+        assert!(
+            mac.actions_for(&k("meta RIGHT"), None)
+                .contains(&"EditorLineEnd")
+        );
+    }
+
     #[test]
     fn reverse_lookup_and_display() {
         let map = Keymap::bundled_default();
@@ -2119,6 +2178,44 @@ mod tests {
 
     /// SPEC-0356 AK-6 (behaviour 8): a user keymap saved under the product's former name keeps
     /// its shortcuts and reads with today's name.
+    /// SPEC-0028 v10 AK-17: the editor asks the keymap for a digit with Shift first, so ⇧⌘8 on a
+    /// US layout (⌘ with `*`) is column selection mode and does not wait for a folding level.
+    #[test]
+    fn the_editor_takes_shift_and_a_digit_before_the_keypad_key() {
+        let mac = Keymap::bundled_macos();
+        let none: Option<&Layout> = None;
+        let k = |s: &str| Keystroke::parse(s).unwrap();
+        let us = EventStrokes::of("*", false, false, false, true, none);
+        assert_eq!(us.typed, Some(k("meta MULTIPLY")));
+        assert!(
+            mac.starts_two_strokes_only(&k("meta MULTIPLY")),
+            "the old way"
+        );
+        let stroke = us.for_editor(&mac).expect("a keystroke");
+        assert_eq!(stroke, k("shift meta 8"));
+        assert_eq!(mac.actions_for(&stroke, None), ["EditorToggleColumnMode"]);
+        assert!(!mac.starts_two_strokes_only(&stroke));
+        // The German layout types `(` there; the editor now takes it as well.
+        let german = german();
+        let de = EventStrokes::of("(", false, false, false, true, Some(&german));
+        assert_eq!(de.for_editor(&mac), Some(k("shift meta 8")));
+        // ⌥⌘* keeps the folding levels of all regions: ⌥⇧⌘8 is bound to nothing.
+        let all = EventStrokes::of("*", false, true, false, true, none);
+        assert_eq!(all.for_editor(&mac), Some(k("alt meta MULTIPLY")));
+        assert!(mac.starts_two_strokes_only(&k("alt meta MULTIPLY")));
+        // The keypad's ⌘* on the German layout keeps its own name.
+        let pad = EventStrokes::of("*", false, false, false, true, Some(&german));
+        assert_eq!(pad.for_editor(&mac), Some(k("meta MULTIPLY")));
+        // Other chords keep the key under its own name, also where a layout stands in.
+        for key in ["d", "z", "/", "ö"] {
+            let e = EventStrokes::of(key, false, false, false, true, Some(&german));
+            assert_eq!(e.for_editor(&mac), e.typed, "{key}");
+        }
+        // A key without ⌃, ⌥ or ⌘ is the key itself.
+        let plain = EventStrokes::of("*", false, false, false, false, none);
+        assert_eq!(plain.for_editor(&mac), Some(k("MULTIPLY")));
+    }
+
     #[test]
     fn a_keymap_saved_under_the_former_name_reads_with_todays_name() {
         let dir = std::env::temp_dir().join(format!("keymap-former-{}", std::process::id()));

@@ -105,14 +105,27 @@ pub struct SettingsView {
     advanced_query: String,
     /// Advanced Settings shows only the settings changed from their default.
     advanced_modified_only: bool,
-    /// Endpoint, model and API key fields of the AI Assistant page (`SPEC-0138`).
-    ai_fields: [gpui::Entity<crate::editor_view::EditorView>; 3],
+    /// Endpoint, model and API key fields of the AI Assistant page (`SPEC-0138`), then the
+    /// completion's own model and endpoint (`SPEC-0157` v3 behaviour 6).
+    ai_fields: [gpui::Entity<crate::editor_view::EditorView>; 5],
+    /// Whether the keychain holds a key for the completion endpoint's host, read with the chat's.
+    ai_completion_key_stored: Option<bool>,
     /// Whether the keychain holds a key for the endpoint; read in the background when the page is
     /// shown (`None` meanwhile), never on the UI thread, so a system prompt for keychain access
     /// cannot block the window (OBS-0026 L26).
     ai_key_stored: Option<bool>,
     /// The endpoint whose key was read last (or is being read or written).
     ai_key_endpoint: Option<String>,
+    /// The stored key masked (`SPEC-0138` v7 behaviour 13c): masked where the keychain is read,
+    /// so only this text is kept, never the key.
+    ai_key_mask: Option<String>,
+    /// Replace was chosen: the API key field is shown, empty, although a key is stored.
+    ai_key_replacing: bool,
+    /// Remove was chosen and asks first (`SPEC-0138` v7 behaviour 13d).
+    ai_key_removing: bool,
+    /// The short confirmation beside the key row: "Key stored in the keychain", "Key removed" or
+    /// the store's error (`SPEC-0138` v7 behaviour 13e).
+    ai_key_confirmation: Option<String>,
     /// Whether the user is signed in to the chosen subscription (`SPEC-0160`).
     ai_login: Option<ferris_idea_ai::subscription::Login>,
     /// The project whose JDKs and build tools the Build Tools page shows.
@@ -191,9 +204,16 @@ impl SettingsView {
                 cx.new(crate::editor_view::EditorView::field),
                 cx.new(crate::editor_view::EditorView::field),
                 cx.new(crate::editor_view::EditorView::password_field),
+                cx.new(crate::editor_view::EditorView::field),
+                cx.new(crate::editor_view::EditorView::field),
             ],
+            ai_completion_key_stored: None,
             ai_key_stored: None,
             ai_key_endpoint: None,
+            ai_key_mask: None,
+            ai_key_replacing: false,
+            ai_key_removing: false,
+            ai_key_confirmation: None,
             ai_login: None,
             root: None,
             info: Vec::new(),
@@ -221,6 +241,8 @@ impl SettingsView {
         let ai = view.ide.ai.clone();
         view.ai_fields[0].update(cx, |f, cx| f.set_text(&ai.endpoint, cx));
         view.ai_fields[1].update(cx, |f, cx| f.set_text(&ai.model, cx));
+        view.ai_fields[3].update(cx, |f, cx| f.set_text(&ai.completion_model, cx));
+        view.ai_fields[4].update(cx, |f, cx| f.set_text(&ai.completion_endpoint, cx));
         view.read_info(cx);
         view.refresh();
         if page == Page::Appearance {
@@ -617,20 +639,470 @@ impl SettingsView {
         cx.notify();
     }
 
-    /// Takes the AI Assistant fields (Enter on its page, `SPEC-0138` behaviour 1): endpoint and
+    /// Takes every AI Assistant field (Enter on its page, `SPEC-0138` behaviour 1): endpoint and
     /// model go to the settings; a typed API key goes to the system keychain for that endpoint
     /// and the field is emptied.
     pub fn apply_ai(&mut self, cx: &mut Context<Self>) {
+        self.apply_ai_fields(
+            &[
+                AI_ENDPOINT,
+                AI_MODEL,
+                AI_KEY,
+                AI_COMPLETION_MODEL,
+                AI_COMPLETION_ENDPOINT,
+            ],
+            cx,
+        );
+    }
+
+    /// The saved value AI field `i` is compared with: the key field's is empty, since a stored
+    /// key is never put back into it (`SPEC-0138` v7 behaviour 13a).
+    fn ai_saved(&self, i: usize) -> &str {
+        match i {
+            AI_ENDPOINT => &self.ide.ai.endpoint,
+            AI_MODEL => &self.ide.ai.model,
+            AI_COMPLETION_MODEL => &self.ide.ai.completion_model,
+            AI_COMPLETION_ENDPOINT => &self.ide.ai.completion_endpoint,
+            _ => "",
+        }
+    }
+
+    /// Whether AI field `i` differs from its saved value, blanks around it aside: Apply is
+    /// active and the field is marked "not applied" (`SPEC-0138` v7 behaviour 13a, b).
+    pub fn ai_field_changed(&self, i: usize, cx: &App) -> bool {
+        self.ai_fields
+            .get(i)
+            .is_some_and(|f| f.read(cx).state.buffer.text().trim() != self.ai_saved(i).trim())
+    }
+
+    /// Apply beside AI field `i` (`SPEC-0138` v7 behaviour 13a): takes that field alone; the
+    /// key's Apply takes a changed endpoint first, so a key never goes to the host saved before.
+    /// Nothing happens while the field is unchanged.
+    pub fn apply_ai_field(&mut self, i: usize, cx: &mut Context<Self>) {
+        if !self.ai_field_changed(i, cx) {
+            return;
+        }
+        if i == AI_KEY {
+            self.apply_ai_fields(&[AI_ENDPOINT, AI_KEY], cx);
+        } else {
+            self.apply_ai_fields(&[i], cx);
+        }
+    }
+
+    /// The rows of the AI page's text fields (`SPEC-0138` v7 behaviour 13): label, field (or the
+    /// stored key masked), Apply and Revert, "not applied" while the field differs; for the key
+    /// Replace, Remove with its question, and the confirmation.
+    fn ai_field_rows(&self, selected: usize, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
+        use crate::semantics::Reserved;
+        let p = Palette::current();
+        let button = |id: String, label: &'static str, enabled: bool, effect: Effect| {
+            let mut node = Semantics::new(Role::Button)
+                .name(label)
+                .test_id(id.clone())
+                .enabled(enabled)
+                .action(AxAction::Click)
+                .effects(&[effect]);
+            // Deleting a stored key is the person's decision (behaviour 13f).
+            if id == "settings-ai-key-remove-confirm" {
+                node = node.reserved(Reserved::Keychain);
+            }
+            crate::metrics::button(gpui::ElementId::Name(id.clone().into()), label, false)
+                .flex_none()
+                .when(!enabled, |d| d.text_color(c(p.ui_dim)).opacity(0.5))
+                .when(enabled, |d| d.cursor_pointer())
+                .relative()
+                .semantics(node)
+        };
+        let account = ferris_idea_ai::key_ref(&self.ide.ai.endpoint)
+            .map(|r| r.account)
+            .unwrap_or_default();
+        let mut rows = Vec::new();
+        for (i, (f, label)) in self.ai_fields.iter().zip(AI_FIELD_LABELS).enumerate() {
+            let changed = self.ai_field_changed(i, cx);
+            let masked = i == AI_KEY && self.ai_key_shows_mask(cx);
+            let row_selected = selected == AI_OPTION_ROWS + i;
+            let mut line = div()
+                .id(("settings-ai-field-row", i))
+                .flex()
+                .items_center()
+                .gap_2()
+                .rounded(px(4.))
+                .when(row_selected, |d| d.bg(c(p.tree_selection_inactive)))
+                .child(
+                    div()
+                        .w(px(132.))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .text_color(c(p.ui_muted))
+                        .child(label)
+                        // The dot marks a field that is not applied (behaviour 13b).
+                        .when(changed, |d| {
+                            d.child(div().text_color(c(p.accent)).child("●"))
+                        }),
+                );
+            if masked {
+                let shown = self.ai_key_mask.clone().unwrap_or_else(|| "…".into());
+                line = line
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .h(px(crate::metrics::CONTROL_HEIGHT))
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .overflow_hidden()
+                            .relative()
+                            // The masked text only, never the key (behaviour 13c).
+                            .semantics(
+                                Semantics::new(Role::Label)
+                                    .name("API key stored in the keychain")
+                                    .value(shown.clone())
+                                    .test_id("settings-ai-key-masked"),
+                            )
+                            .child(div().text_color(c(p.ui_text)).child(shown))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(c(p.ui_dim))
+                                    .child(format!("in the keychain for {account}")),
+                            ),
+                    )
+                    .child(
+                        button(
+                            "settings-ai-key-replace".into(),
+                            "Replace",
+                            true,
+                            Effect::None,
+                        )
+                        .on_click(cx.listener(
+                            |this, _: &gpui::ClickEvent, window, cx| {
+                                this.replace_ai_key(window, cx)
+                            },
+                        )),
+                    )
+                    .child(
+                        button(
+                            "settings-ai-key-remove".into(),
+                            "Remove…",
+                            true,
+                            Effect::None,
+                        )
+                        .on_click(cx.listener(
+                            |this, _: &gpui::ClickEvent, _, cx| this.ask_remove_ai_key(cx),
+                        )),
+                    );
+            } else {
+                let mut field = Semantics::new(Role::TextInput)
+                    .name(label)
+                    .test_id(format!("settings-ai-field-{label}"))
+                    .action(AxAction::Click)
+                    .effects(&[Effect::None]);
+                if i == AI_KEY {
+                    // Typed by the person only; its value never leaves (SPEC-0319 behaviour 33).
+                    field = field.secret().reserved(Reserved::Secret);
+                }
+                line = line
+                    .child(
+                        crate::metrics::field_frame()
+                            .flex_1()
+                            .relative()
+                            .semantics(field)
+                            .child(f.clone()),
+                    )
+                    .child(
+                        button(
+                            format!("settings-ai-apply-{label}"),
+                            "Apply",
+                            changed,
+                            Effect::Http,
+                        )
+                        .on_click(cx.listener(
+                            move |this, _: &gpui::ClickEvent, window, cx| {
+                                if this.ai_field_changed(i, cx) {
+                                    this.selected = AI_OPTION_ROWS + i;
+                                    this.apply_ai_field(i, cx);
+                                    window.focus(&this.focus);
+                                }
+                            },
+                        )),
+                    );
+                let revertable = changed || (i == AI_KEY && self.ai_key_replacing);
+                if revertable {
+                    line = line.child(
+                        button(
+                            format!("settings-ai-revert-{label}"),
+                            "Revert",
+                            true,
+                            Effect::None,
+                        )
+                        .on_click(cx.listener(
+                            move |this, _: &gpui::ClickEvent, window, cx| {
+                                this.selected = AI_OPTION_ROWS + i;
+                                this.revert_ai_field(i, cx);
+                                window.focus(&this.focus);
+                            },
+                        )),
+                    );
+                }
+                if changed {
+                    let note = format!("{label} not applied");
+                    line = line.child(
+                        div()
+                            .flex_none()
+                            .text_xs()
+                            .text_color(c(p.ui_dim))
+                            .relative()
+                            .semantics(
+                                Semantics::new(Role::Status)
+                                    .name(note)
+                                    .test_id(format!("settings-ai-unsaved-{label}")),
+                            )
+                            .child("not applied"),
+                    );
+                }
+            }
+            rows.push(line.into_any_element());
+            if i == AI_KEY && self.ai_key_removing {
+                rows.push(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .pl(px(140.))
+                        .relative()
+                        .semantics(
+                            Semantics::new(Role::AlertDialog)
+                                .name(format!(
+                                    "Remove the API key for {account} from the keychain?"
+                                ))
+                                .test_id("settings-ai-key-remove-question"),
+                        )
+                        .child(format!(
+                            "Remove the API key for {account} from the keychain?"
+                        ))
+                        .child(
+                            button(
+                                "settings-ai-key-remove-confirm".into(),
+                                "Remove",
+                                true,
+                                Effect::None,
+                            )
+                            .on_click(cx.listener(
+                                |this, _: &gpui::ClickEvent, _, cx| this.remove_ai_key(cx),
+                            )),
+                        )
+                        .child(
+                            button(
+                                "settings-ai-key-remove-cancel".into(),
+                                "Cancel",
+                                true,
+                                Effect::None,
+                            )
+                            .on_click(cx.listener(
+                                |this, _: &gpui::ClickEvent, _, cx| this.cancel_remove_ai_key(cx),
+                            )),
+                        )
+                        .into_any_element(),
+                );
+            }
+            if i == AI_KEY
+                && let Some(confirmation) = self.ai_key_confirmation.clone()
+            {
+                rows.push(
+                    div()
+                        .pl(px(140.))
+                        .text_xs()
+                        .text_color(c(p.ui_muted))
+                        .relative()
+                        .semantics(
+                            Semantics::new(Role::Status)
+                                .name(confirmation.clone())
+                                .test_id("settings-ai-key-confirmation"),
+                        )
+                        .child(confirmation)
+                        .into_any_element(),
+                );
+            }
+        }
+        rows
+    }
+
+    /// Enter on a field's row of the AI page: the focus goes into the field; on the API key row
+    /// with a stored key Enter is Replace (`SPEC-0138` v7 behaviour 13g).
+    fn enter_ai_field_row(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let i = self.selected.saturating_sub(AI_OPTION_ROWS);
+        if i == AI_KEY && self.ai_key_shows_mask(cx) {
+            self.replace_ai_key(window, cx);
+        } else if let Some(f) = self.ai_fields.get(i) {
+            let focus = f.read(cx).focus();
+            window.focus(&focus);
+        }
+        cx.notify();
+    }
+
+    /// Revert beside AI field `i`, or Escape in it (`SPEC-0138` v7 behaviour 13b): the field
+    /// shows its saved value again; the key field empties and a stored key is shown masked again.
+    pub fn revert_ai_field(&mut self, i: usize, cx: &mut Context<Self>) {
+        let saved = self.ai_saved(i).to_owned();
+        if let Some(f) = self.ai_fields.get(i) {
+            f.update(cx, |f, cx| f.set_text(&saved, cx));
+        }
+        if i == AI_KEY {
+            self.ai_key_replacing = false;
+        }
+        cx.notify();
+    }
+
+    /// Whether the API key row shows the stored key masked instead of the field (`SPEC-0138` v7
+    /// behaviour 13c): a key is stored, Replace was not chosen and nothing is typed.
+    pub fn ai_key_shows_mask(&self, cx: &App) -> bool {
+        self.ai_key_stored == Some(true)
+            && !self.ai_key_replacing
+            && self.ai_fields[AI_KEY]
+                .read(cx)
+                .state
+                .buffer
+                .text()
+                .is_empty()
+    }
+
+    /// The text of AI field `i` (tests: 0 Endpoint, 1 Model, 2 API key, 3 Completion model,
+    /// 4 Completion endpoint).
+    pub fn ai_field_text(&self, i: usize, cx: &App) -> String {
+        self.ai_fields
+            .get(i)
+            .map(|f| f.read(cx).state.buffer.text())
+            .unwrap_or_default()
+    }
+
+    /// The stored key as the page shows it, masked (tests; `SPEC-0138` v7 behaviour 13c).
+    pub fn ai_key_masked(&self) -> Option<&str> {
+        self.ai_key_mask.as_deref()
+    }
+
+    /// The confirmation beside the key row (tests; `SPEC-0138` v7 behaviour 13e).
+    pub fn ai_key_confirmation(&self) -> Option<&str> {
+        self.ai_key_confirmation.as_deref()
+    }
+
+    /// Whether Remove asks its question (tests; `SPEC-0138` v7 behaviour 13d).
+    pub fn ai_key_removing(&self) -> bool {
+        self.ai_key_removing
+    }
+
+    /// Replace beside the masked key (`SPEC-0138` v7 behaviour 13d): the field is shown, empty,
+    /// with the focus in it.
+    pub fn replace_ai_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.ai_key_replacing = true;
+        self.ai_key_removing = false;
+        self.ai_key_confirmation = None;
+        self.selected = AI_OPTION_ROWS + AI_KEY;
+        self.ai_fields[AI_KEY].update(cx, |f, cx| f.set_text("", cx));
+        let focus = self.ai_fields[AI_KEY].read(cx).focus();
+        window.focus(&focus);
+        cx.notify();
+    }
+
+    /// Remove beside the masked key asks first (`SPEC-0138` v7 behaviour 13d).
+    pub fn ask_remove_ai_key(&mut self, cx: &mut Context<Self>) {
+        if self.ai_key_stored == Some(true) {
+            self.ai_key_removing = true;
+            self.selected = AI_OPTION_ROWS + AI_KEY;
+            cx.notify();
+        }
+    }
+
+    /// Cancel in Remove's question: the key stays.
+    pub fn cancel_remove_ai_key(&mut self, cx: &mut Context<Self>) {
+        self.ai_key_removing = false;
+        cx.notify();
+    }
+
+    /// Remove in Remove's question: deletes the saved endpoint's key from the keychain in the
+    /// background (OBS-0026 L26) and says "Key removed" (`SPEC-0138` v7 behaviour 13d, e).
+    pub fn remove_ai_key(&mut self, cx: &mut Context<Self>) {
+        if !self.ai_key_removing {
+            return;
+        }
+        self.ai_key_removing = false;
+        let endpoint = self.ide.ai.endpoint.clone();
+        self.ai_key_confirmation =
+            Some("Removing the key… (if the system asks for keychain access, allow it)".into());
+        let target = endpoint.clone();
+        let task = cx.background_executor().spawn(async move {
+            ferris_idea_ai::remove_key(&ferris_idea_database::SystemStore, &target)
+        });
+        cx.spawn(async move |this, cx| {
+            let removed = task.await;
+            let _ = this.update(cx, |this, cx| {
+                match removed {
+                    Ok(()) => {
+                        // The key read last names the chat's endpoint first, then the
+                        // completion's (SPEC-0157 v3 behaviour 6).
+                        if this
+                            .ai_key_endpoint
+                            .as_deref()
+                            .and_then(|e| e.split('\n').next())
+                            == Some(endpoint.as_str())
+                        {
+                            this.ai_key_stored = Some(false);
+                            this.ai_key_mask = None;
+                        }
+                        this.ai_key_replacing = false;
+                        this.ai_key_confirmation = Some("Key removed".into());
+                    }
+                    Err(e) => this.ai_key_confirmation = Some(format!("Key not removed: {e}")),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Takes the AI fields `which` (indices of [`AI_FIELD_LABELS`]); the others keep their saved
+    /// values (`SPEC-0138` behaviour 1, v7 behaviour 13a).
+    fn apply_ai_fields(&mut self, which: &[usize], cx: &mut Context<Self>) {
         let text = |f: &gpui::Entity<crate::editor_view::EditorView>, cx: &mut Context<Self>| {
             f.read(cx).state.buffer.text().trim().to_owned()
         };
-        let endpoint = text(&self.ai_fields[0], cx);
-        let model = text(&self.ai_fields[1], cx);
-        let key = text(&self.ai_fields[2], cx);
+        let take = |i: usize| which.contains(&i);
+        let endpoint = if take(AI_ENDPOINT) {
+            text(&self.ai_fields[AI_ENDPOINT], cx)
+        } else {
+            self.ide.ai.endpoint.trim().to_owned()
+        };
+        let model = if take(AI_MODEL) {
+            text(&self.ai_fields[AI_MODEL], cx)
+        } else {
+            self.ide.ai.model.clone()
+        };
+        let key = if take(AI_KEY) {
+            text(&self.ai_fields[AI_KEY], cx)
+        } else {
+            String::new()
+        };
+        let completion_model = if take(AI_COMPLETION_MODEL) {
+            text(&self.ai_fields[AI_COMPLETION_MODEL], cx)
+        } else {
+            self.ide.ai.completion_model.clone()
+        };
+        let completion_endpoint = if take(AI_COMPLETION_ENDPOINT) {
+            text(&self.ai_fields[AI_COMPLETION_ENDPOINT], cx)
+        } else {
+            self.ide.ai.completion_endpoint.clone()
+        };
         self.change_ide(
             |s| {
                 s.ai.endpoint = endpoint.clone();
                 s.ai.model = model.clone();
+                // Inline completion's own model and endpoint; empty uses the chat's (SPEC-0157
+                // v3 behaviour 6).
+                s.ai.completion_model = completion_model.clone();
+                s.ai.completion_endpoint = completion_endpoint.clone();
             },
             cx,
         );
@@ -654,8 +1126,14 @@ impl SettingsView {
         if !key.is_empty() {
             // The keychain is written off the UI thread (OBS-0026 L26): a system prompt for
             // keychain access must not block the window. The model list waits for the key.
-            self.ai_fields[2].update(cx, |f, cx| f.set_text("", cx));
+            // Only the masked form stays, made here in memory (SPEC-0138 v7 behaviour 13c).
+            let mask = ferris_idea_ai::masked_key(&key);
+            self.ai_fields[AI_KEY].update(cx, |f, cx| f.set_text("", cx));
             self.ai_key_stored = None;
+            self.ai_key_mask = None;
+            self.ai_key_removing = false;
+            self.ai_key_confirmation =
+                Some("Storing the key… (if the system asks for keychain access, allow it)".into());
             self.ai_key_endpoint = Some(endpoint.clone());
             self.note = Some(format!(
                 "{note}; storing the API key in the keychain… (if the system asks for keychain access, allow it)"
@@ -674,8 +1152,21 @@ impl SettingsView {
             cx.spawn(async move |this, cx| {
                 let stored = task.await;
                 let _ = this.update(cx, |this, cx| {
-                    if this.ai_key_endpoint.as_deref() == Some(endpoint.as_str()) {
-                        this.ai_key_stored = Some(stored.is_ok());
+                    match &stored {
+                        Ok(()) => {
+                            if this.ai_key_endpoint.as_deref() == Some(endpoint.as_str()) {
+                                this.ai_key_stored = Some(true);
+                                this.ai_key_mask = mask;
+                            }
+                            this.ai_key_replacing = false;
+                            this.ai_key_confirmation = Some("Key stored in the keychain".into());
+                        }
+                        Err(e) => {
+                            this.ai_key_confirmation = Some(format!("Key not stored: {e}"));
+                            // What the keychain holds now is read again.
+                            this.ai_key_endpoint = None;
+                            this.read_ai_key(cx);
+                        }
                     }
                     let note = match stored {
                         Ok(()) => format!("{note}; API key stored in the keychain"),
@@ -711,25 +1202,52 @@ impl SettingsView {
     /// once per endpoint; the page shows "checking" meanwhile and is drawn again with the answer.
     fn read_ai_key(&mut self, cx: &mut Context<Self>) {
         let endpoint = self.ide.ai.endpoint.clone();
-        if self.ai_key_endpoint.as_deref() == Some(endpoint.as_str()) {
+        // The completion endpoint's key is read with it (SPEC-0157 v3 behaviour 6).
+        let completion = ferris_idea_ai::completion_settings(&self.ide.ai).endpoint;
+        let both = format!("{endpoint}\n{completion}");
+        if self.ai_key_endpoint.as_deref() == Some(both.as_str()) {
             return;
         }
-        self.ai_key_endpoint = Some(endpoint.clone());
+        self.ai_key_endpoint = Some(both.clone());
         self.ai_key_stored = None;
+        self.ai_key_mask = None;
+        self.ai_completion_key_stored = None;
         let target = endpoint.clone();
+        // Masked in the background task: the full key never reaches the view (SPEC-0138 v7
+        // behaviour 13c).
         let task = cx.background_executor().spawn(async move {
-            ferris_idea_ai::stored_key(&ferris_idea_database::SystemStore, &target).is_some()
+            let store = ferris_idea_database::SystemStore;
+            (
+                ferris_idea_ai::stored_key_masked(&store, &target),
+                ferris_idea_ai::stored_key(&store, &completion).is_some(),
+            )
         });
         cx.spawn(async move |this, cx| {
-            let stored = task.await;
+            let ((stored, mask), completion_stored) = task.await;
             let _ = this.update(cx, |this, cx| {
-                if this.ai_key_endpoint.as_deref() == Some(endpoint.as_str()) {
+                if this.ai_key_endpoint.as_deref() == Some(both.as_str()) {
                     this.ai_key_stored = Some(stored);
+                    this.ai_key_mask = mask;
+                    this.ai_completion_key_stored = Some(completion_stored);
                     cx.notify();
                 }
             });
         })
         .detach();
+    }
+
+    /// Switches the Completion API between Chat and Fill in the middle (`SPEC-0157` v3
+    /// behaviour 7).
+    pub fn cycle_completion_api(&mut self, cx: &mut Context<Self>) {
+        self.change_ide(
+            |s| {
+                s.ai.completion_api = match s.ai.completion_api {
+                    ferris_idea_core::CompletionApi::Chat => ferris_idea_core::CompletionApi::Fim,
+                    ferris_idea_core::CompletionApi::Fim => ferris_idea_core::CompletionApi::Chat,
+                }
+            },
+            cx,
+        );
     }
 
     /// Whether the keychain holds a key for the endpoint: `None` while it is being read (tests).
@@ -790,7 +1308,7 @@ impl SettingsView {
             self.ai_login = None;
             self.ai_fields[0].update(cx, |f, cx| f.set_text(url, cx));
             self.note = Some(format!(
-                "{name}: endpoint {url}; enter the model and API key, then Enter applies"
+                "{name}: endpoint {url}; enter the model and API key, then Apply or Enter"
             ));
         }
         cx.notify();
@@ -799,7 +1317,7 @@ impl SettingsView {
     /// Fills the Anthropic API template (`SPEC-0143`): Claude in AI Chat with the user's own API
     /// key, which goes to the keychain as for every endpoint (`SPEC-0160` v2 behaviour 6). The
     /// subscription stays: with Claude's plan in the Terminal the chat then uses this endpoint.
-    /// Model and key wait for the user; Enter applies.
+    /// Model and key wait for the user; Apply or Enter takes them.
     pub fn use_anthropic_api(&mut self, cx: &mut Context<Self>) {
         let Some((name, url)) = ferris_idea_ai::PROVIDERS
             .iter()
@@ -811,7 +1329,7 @@ impl SettingsView {
         self.selected = 1;
         self.ai_fields[0].update(cx, |f, cx| f.set_text(url, cx));
         self.note = Some(format!(
-            "{name}: endpoint {url}; enter the model and your Anthropic API key, then Enter applies"
+            "{name}: endpoint {url}; enter the model and your Anthropic API key, then Apply or Enter"
         ));
         cx.notify();
     }
@@ -1638,9 +2156,11 @@ impl SettingsView {
         cx.notify();
     }
 
-    /// The network grants of plugin `file` as the Plugins page shows them (`SPEC-0314`).
+    /// The network grants of plugin `file` as the Plugins page shows them (`SPEC-0314`), and the
+    /// protocols whose TLS request the host makes for it (v3 behaviour 7).
     pub fn plugin_network_lines(&self, file: &str) -> Vec<String> {
-        self.plugins_dir
+        let mut lines: Vec<String> = self
+            .plugins_dir
             .as_deref()
             .map(ferris_idea_plugins::network_grants)
             .unwrap_or_default()
@@ -1654,7 +2174,15 @@ impl SettingsView {
                     g.granted.get(..10).unwrap_or(&g.granted)
                 )
             })
-            .collect()
+            .collect();
+        lines.extend(
+            self.plugins
+                .iter()
+                .filter(|p| p.file == file)
+                .filter_map(|p| p.manifest.as_ref())
+                .filter_map(ferris_idea_plugins::tls_upgrade_line),
+        );
+        lines
     }
 
     /// Whether the plugin `file` was granted project access (tests).
@@ -1694,6 +2222,8 @@ impl SettingsView {
             self.page_scroll.set_offset(gpui::Point::default());
             // A page's note belongs to that page (`SPEC-0105` v10 behaviour 15).
             self.note = None;
+            self.ai_key_confirmation = None;
+            self.ai_key_removing = false;
         }
         self.list_keys = false;
         self.page = page;
@@ -1741,8 +2271,9 @@ impl SettingsView {
             // Enable, then Provider (SPEC-0143).
             // Enable, Provider, Inline completion, Sign in (SPEC-0160), MCP over HTTP (SPEC-0221),
             // Terminal lines to attach (SPEC-0313), Allow agents and scripts to operate the
-            // window (SPEC-0319), Claude plan (SPEC-0160 v2).
-            Page::Ai => 8,
+            // window (SPEC-0319), Claude plan (SPEC-0160 v2), Completion API (SPEC-0157 v3).
+            // Then one row per text field (SPEC-0138 v7 behaviour 13g).
+            Page::Ai => AI_OPTION_ROWS + self.ai_fields.len(),
         }
     }
 
@@ -1792,6 +2323,7 @@ impl SettingsView {
             Page::Ai if self.selected == 4 => self.toggle_mcp_http(cx),
             Page::Ai if self.selected == 6 => self.toggle_ui_driver_external(cx),
             Page::Ai if self.selected == 7 => self.toggle_claude_plan_mode(cx),
+            Page::Ai if self.selected == 8 => self.cycle_completion_api(cx),
             Page::Ai => self.toggle_ai(cx),
             _ => {}
         }
@@ -1857,15 +2389,35 @@ impl SettingsView {
     /// applies the field, Escape and Tab leave it; every other key types into the field.
     fn on_field_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let k = &event.keystroke;
-        // The AI fields keep their typing; Enter applies them, Escape and Tab leave them.
-        if self
+        // The AI fields keep their typing; Enter applies every field, Escape drops the field's
+        // unapplied change and leaves it, Tab leaves it with the change kept (SPEC-0138 v7
+        // behaviour 13b). The keys continue from the field's row (behaviour 13g).
+        if let Some(i) = self
             .ai_fields
             .iter()
-            .any(|f| f.read(cx).focus().is_focused(window))
+            .position(|f| f.read(cx).focus().is_focused(window))
         {
             match k.key.as_str() {
-                "enter" => self.apply_ai(cx),
-                "escape" | "tab" => window.focus(&self.focus),
+                "enter" => {
+                    let typed_key = self.ai_field_changed(AI_KEY, cx);
+                    self.apply_ai(cx);
+                    // The key field gives way to the masked key: the keys go to its row.
+                    if typed_key {
+                        self.selected = AI_OPTION_ROWS + AI_KEY;
+                        window.focus(&self.focus);
+                    }
+                }
+                "escape" => {
+                    if self.ai_field_changed(i, cx) || (i == AI_KEY && self.ai_key_replacing) {
+                        self.revert_ai_field(i, cx);
+                    }
+                    self.selected = AI_OPTION_ROWS + i;
+                    window.focus(&self.focus);
+                }
+                "tab" => {
+                    self.selected = AI_OPTION_ROWS + i;
+                    window.focus(&self.focus);
+                }
                 _ => return,
             }
             cx.stop_propagation();
@@ -2154,6 +2706,23 @@ impl SettingsView {
             "up" if n > 0 => {
                 self.selected = self.selected.saturating_sub(1);
                 self.row_chosen = true;
+            }
+            // Remove's question: Enter removes, Escape keeps the key (SPEC-0138 v7 behaviour 13d).
+            "enter" if self.page == Page::Ai && self.ai_key_removing => self.remove_ai_key(cx),
+            "escape" if self.page == Page::Ai && self.ai_key_removing => {
+                self.cancel_remove_ai_key(cx)
+            }
+            // A field's row: Enter edits the field, on a stored key Replace; Delete on the key's
+            // row is Remove (SPEC-0138 v7 behaviour 13g).
+            "enter" if self.page == Page::Ai && self.selected >= AI_OPTION_ROWS => {
+                self.enter_ai_field_row(window, cx)
+            }
+            "delete"
+                if self.page == Page::Ai
+                    && self.selected == AI_OPTION_ROWS + AI_KEY
+                    && self.ai_key_shows_mask(cx) =>
+            {
+                self.ask_remove_ai_key(cx)
             }
             "enter" => self.activate(cx),
             "escape" => cx.emit(SettingsEvent::Close),
@@ -3340,7 +3909,7 @@ impl Render for SettingsView {
                 .into_any_element(),
             Page::Ai => {
                 let has_key = self.ai_key_stored;
-                let labels = ["Endpoint", "Model", "API key"];
+                let field_rows = self.ai_field_rows(selected, cx);
                 let subscription = ferris_idea_ai::subscription::Cli::from_id(&ide.ai.subscription);
                 let provider = match subscription {
                     Some(cli) => cli.name(),
@@ -3350,6 +3919,30 @@ impl Render for SettingsView {
                     }
                 };
                 let claude_in_terminal = ferris_idea_ai::claude_in_terminal(&ide.ai);
+                // Where inline completion goes and with which key (SPEC-0157 v3 behaviour 6).
+                let completion_note = {
+                    let own = ferris_idea_ai::completion_settings(&ide.ai);
+                    let key = match ferris_idea_ai::completion_key_source(
+                        &ide.ai,
+                        self.ai_completion_key_stored == Some(true),
+                    ) {
+                        "chat" => "key: the chat's",
+                        "stored" => "key: stored for that host",
+                        _ if self.ai_completion_key_stored.is_none() => "key: checking the keychain…",
+                        _ => "no key: fine for a local server",
+                    };
+                    if ide.ai.completion_model.trim().is_empty()
+                        && ide.ai.completion_endpoint.trim().is_empty()
+                    {
+                        "Inline completion uses the chat's model and endpoint; name a completion model or endpoint to use another.".to_owned()
+                    } else {
+                        format!(
+                            "Inline completion asks {} at {} ({key}).",
+                            if own.model.is_empty() { "the chat's model" } else { own.model.as_str() },
+                            if own.endpoint.is_empty() { "the chat's endpoint" } else { own.endpoint.as_str() },
+                        )
+                    }
+                };
                 let login = match (subscription, self.ai_login) {
                     (Some(_), Some(l)) if claude_in_terminal && l != ferris_idea_ai::subscription::Login::NotInstalled => {
                         "Claude Code signs in by itself — Enter opens it in a terminal".to_owned()
@@ -3477,27 +4070,30 @@ impl Render for SettingsView {
                         .child(div().text_xs().text_color(c(p.ui_dim)).child(
                             ferris_idea_ai::subscription::CLAUDE_PLAN_MODE_NOTE,
                         ))
-                        .children(self.ai_fields.iter().zip(labels).map(|(f, label)| {
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_2()
-                                .child(div().w(px(80.)).text_color(c(p.ui_muted)).child(label))
-                                .child(
-                                    crate::metrics::field_frame()
-                                        .flex_1()
-                                        .relative()
-                                        .semantics(crate::semantics::Semantics::new(crate::semantics::Role::TextInput).name(label).test_id(format!("settings-ai-field-{label}")).action(crate::semantics::AxAction::Click).effects(&[crate::semantics::Effect::None]))
-                                        .child(f.clone()),
-                                )
-                        }))
+                        .child(
+                            // SPEC-0157 v3 behaviour 7: how inline completion asks.
+                            row(("settings-ai", 8usize), selected == 8)
+                                .relative()
+                                .semantics(crate::semantics::Semantics::new(crate::semantics::Role::ListItem).name("Completion API").value(ide.ai.completion_api.label()).test_id("settings-ai-8").action(crate::semantics::AxAction::Click).effects(&[crate::semantics::Effect::None]))
+                                .child(div().text_color(c(p.ui_muted)).child("Completion API"))
+                                .child(ide.ai.completion_api.label())
+                                .child(div().text_xs().text_color(c(p.ui_dim)).child(
+                                    "Enter switches; Fill in the middle sends the code before and after the caret to /completions",
+                                ))
+                                .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
+                                    this.selected = 8;
+                                    this.cycle_completion_api(cx);
+                                })),
+                        )
+                        .children(field_rows)
+                        .child(div().text_xs().text_color(c(p.ui_dim)).relative().semantics(crate::semantics::Semantics::new(crate::semantics::Role::Status).name(completion_note.clone()).test_id("settings-ai-completion-note")).child(completion_note))
                         .child(div().text_xs().text_color(c(p.ui_dim)).child(match subscription {
                             Some(_) if claude_in_terminal => format!(
                                 "Claude's plan runs in the Terminal as Claude Code (Sign in opens it). AI Chat uses \
                                  Claude only through the Anthropic API template with your own API key: {}; \
                                  without it nothing is sent.",
                                 match has_key {
-                                    Some(true) => "stored in the keychain; type to replace",
+                                    Some(true) => "stored in the keychain",
                                     Some(false) => "none yet",
                                     None => "checking the keychain…",
                                 }
@@ -3514,9 +4110,9 @@ impl Render for SettingsView {
                                  of your choice. API use is billed by the provider, separately from a chat \
                                  subscription. Questions and the \
                                  code you attach are sent to this endpoint only when the assistant is on. \
-                                 API key: {}. Enter applies.",
+                                 API key: {}. Apply or Enter saves a field; Esc drops what is not applied.",
                                 match has_key {
-                                    Some(true) => "stored in the keychain; type to replace",
+                                    Some(true) => "stored in the keychain",
                                     Some(false) => "none (not needed for local servers)",
                                     None => "checking the keychain… (if the system asks for keychain access, allow it)",
                                 }
@@ -3922,7 +4518,8 @@ impl Render for SettingsView {
             .h(px(height))
             .flex()
             .flex_col()
-            .bg(c(p.island))
+            // The theme's dialog colour (SPEC-0060 v15 behaviour 20, OBS-0122 L8).
+            .bg(c(p.dialog))
             .border_1()
             .border_color(c(p.separator))
             .rounded(px(8.))
@@ -3965,6 +4562,9 @@ impl Render for SettingsView {
                                     .items_center()
                                     .gap_1()
                                     .rounded(px(4.))
+                                    // White on the dialog colour, as the theme's text fields
+                                    // (SPEC-0060 v15 behaviour 20, OBS-0122 L8).
+                                    .bg(c(p.island))
                                     .border_1()
                                     .border_color(c(if self.query.is_empty() || self.list_keys {
                                         p.separator
@@ -4065,6 +4665,24 @@ impl Render for SettingsView {
 pub(crate) fn dialog_top() -> f32 {
     Palette::current().metrics.toolbar_height + 40.0
 }
+
+/// The AI Assistant page's text fields, in the order of `ai_fields` (`SPEC-0138` behaviour 1,
+/// `SPEC-0157` v3 behaviour 6).
+const AI_FIELD_LABELS: [&str; 5] = [
+    "Endpoint",
+    "Model",
+    "API key",
+    "Completion model",
+    "Completion endpoint",
+];
+const AI_ENDPOINT: usize = 0;
+const AI_MODEL: usize = 1;
+const AI_KEY: usize = 2;
+const AI_COMPLETION_MODEL: usize = 3;
+const AI_COMPLETION_ENDPOINT: usize = 4;
+/// The AI page's rows before the rows of its text fields (`SPEC-0138` v7 behaviour 13g): eight
+/// options, then Completion API (`SPEC-0157` v3 behaviour 7).
+const AI_OPTION_ROWS: usize = 9;
 
 /// The example text the Font page's preview starts with; it can be edited.
 const FONT_PREVIEW: &str = "fn main() -> Result<(), Error> {\n    println!(\"Hello, Ferris IDEA\"); // 0O 1lI != <= ->\n    Ok(())\n}\n";

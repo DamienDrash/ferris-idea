@@ -43,15 +43,27 @@ pub enum AttachKind {
     Terminal,
     /// The working tree's diff against `HEAD`.
     GitDiff,
+    /// Files chosen by name in Search Everywhere (`SPEC-0313` v3 behaviour 11).
+    Files,
+    /// A symbol's declaration chosen in Search Everywhere.
+    Symbol,
+    /// One of the newest commits.
+    Commit,
+    /// The project's file names as a tree.
+    Structure,
 }
 
 impl AttachKind {
-    const ALL: [AttachKind; 5] = [
+    const ALL: [AttachKind; 9] = [
         AttachKind::File,
         AttachKind::Selection,
+        AttachKind::Files,
+        AttachKind::Symbol,
         AttachKind::Problems,
         AttachKind::Terminal,
         AttachKind::GitDiff,
+        AttachKind::Commit,
+        AttachKind::Structure,
     ];
 
     fn label(self) -> &'static str {
@@ -61,6 +73,10 @@ impl AttachKind {
             AttachKind::Problems => "Problems",
             AttachKind::Terminal => "Terminal (last command)",
             AttachKind::GitDiff => "Git Diff",
+            AttachKind::Files => "Files…",
+            AttachKind::Symbol => "Symbol…",
+            AttachKind::Commit => "Commit…",
+            AttachKind::Structure => "Project Structure",
         }
     }
 
@@ -71,6 +87,10 @@ impl AttachKind {
             AttachKind::Problems => "problems",
             AttachKind::Terminal => "terminal",
             AttachKind::GitDiff => "git-diff",
+            AttachKind::Files => "files",
+            AttachKind::Symbol => "symbol",
+            AttachKind::Commit => "commit",
+            AttachKind::Structure => "structure",
         }
     }
 }
@@ -120,6 +140,10 @@ pub enum AiChatEvent {
     Apply(ApplyPreview),
     /// Attach this to the next question ("+", `SPEC-0138` v4 behaviour 9).
     Attach(AttachKind),
+    /// `@` typed at a word's start: choose a file to attach (`SPEC-0313` v3 behaviour 11).
+    Mention,
+    /// Attach this commit, by its short hash, from the "+" list.
+    AttachCommit(String),
     /// Open this address in the browser; the person confirmed it (behaviour 7).
     OpenLink(String),
     /// Open this workspace file in the editor (`SPEC-0357` behaviour 11).
@@ -130,6 +154,8 @@ pub enum AiChatEvent {
     /// Open a terminal tab of the project running the user's own Claude Code (`SPEC-0160` v2
     /// behaviour 7).
     OpenClaudeCode,
+    /// What the Agents tab asks of the window (`SPEC-0357` v2): Claude Code sessions.
+    Agents(crate::agents_view::AgentsEvent),
 }
 
 /// A terminal tab shared with the chat (`SPEC-0313` behaviour 5).
@@ -176,6 +202,10 @@ pub struct AiChatView {
     shared: Vec<Shared>,
     /// The terminal the newest terminal chip came from (`SPEC-0313` behaviour 8).
     last_terminal: Option<WeakEntity<TerminalView>>,
+    /// Every answer to the newest question, in order, and the one shown (`SPEC-0138` v6
+    /// behaviour 12): Regenerate adds one, ‹ and › step through them.
+    answers: Vec<String>,
+    shown_answer: usize,
     /// Waiting for an answer, since when.
     busy: bool,
     started: Option<Instant>,
@@ -198,6 +228,10 @@ pub struct AiChatView {
     context_on: bool,
     /// The "+" list is open.
     adding: bool,
+    /// The newest commits the "+" list shows after Commit… (short hash, subject).
+    commits: Option<Vec<(String, String)>>,
+    /// The field's text when it last changed, to see an `@` typed.
+    typed: String,
     /// A link waiting for the person's confirmation.
     pending_link: Option<String>,
     /// The preview of Apply and the code block it belongs to.
@@ -232,6 +266,22 @@ const FIELD_LINES: usize = 8;
 impl AiChatView {
     /// An empty conversation of the workspace at `root`.
     pub fn new(root: PathBuf, cx: &mut Context<Self>) -> Self {
+        let input = cx.new(EditorView::field);
+        // `@` typed at the field's start or after a space chooses a file; the `@` stays as typed
+        // and goes once a file is chosen (`SPEC-0313` v3 behaviour 11).
+        cx.observe(&input, |this: &mut Self, input, cx| {
+            let text = input.read(cx).state.buffer.text();
+            let before = std::mem::replace(&mut this.typed, text.clone());
+            if !this.busy
+                && text.len() == before.len() + 1
+                && text.starts_with(&before)
+                && text.ends_with('@')
+                && (before.is_empty() || before.ends_with(char::is_whitespace))
+            {
+                cx.emit(AiChatEvent::Mention);
+            }
+        })
+        .detach();
         Self {
             root,
             messages: Vec::new(),
@@ -239,18 +289,22 @@ impl AiChatView {
             attachments: Vec::new(),
             shared: Vec::new(),
             last_terminal: None,
+            answers: Vec::new(),
+            shown_answer: 0,
             busy: false,
             started: None,
             error: None,
             info: None,
             stop: Default::default(),
-            input: cx.new(EditorView::field),
+            input,
+            typed: String::new(),
             scroll: gpui::ScrollHandle::new(),
             focus: cx.focus_handle(),
             source: None,
             suggestion: None,
             context_on: false,
             adding: false,
+            commits: None,
             pending_link: None,
             preview: None,
             copied: None,
@@ -290,6 +344,7 @@ impl AiChatView {
                 crate::agents_view::AgentsEvent::OpenFile(path) => {
                     cx.emit(AiChatEvent::OpenFile(path.clone()))
                 }
+                other => cx.emit(AiChatEvent::Agents(other.clone())),
             },
         ));
         self.agents = Some(view.clone());
@@ -329,6 +384,8 @@ impl AiChatView {
             ferris_idea_ai::live::ChatState {
                 attachments: self.attachments.iter().map(Into::into).collect(),
                 shared: self.shared_names(cx),
+                answers: self.messages.iter().filter(|m| m.role != "user").count(),
+                answer_variants: self.answers.len(),
             },
         );
     }
@@ -336,6 +393,10 @@ impl AiChatView {
     /// Adds a chip for the next question (`SPEC-0138` behaviour 3, `SPEC-0313` behaviour 1); a
     /// chip beyond the limits is refused with a note.
     pub fn attach(&mut self, attachment: Attachment, cx: &mut Context<Self>) {
+        // The same chip twice would send the same code twice (`SPEC-0138` v5 behaviour 3).
+        if ferris_idea_ai::context::already_attached(&self.attachments, &attachment) {
+            return;
+        }
         match ferris_idea_ai::context::may_add(&self.attachments, &attachment, Self::budget(cx)) {
             Ok(()) => {
                 self.attachments.push(attachment);
@@ -383,6 +444,29 @@ impl AiChatView {
         if self.suggestion.is_some() {
             self.context_on = !self.context_on;
             cx.notify();
+        }
+    }
+
+    /// Shows the newest commits in the "+" list for one to be attached (`SPEC-0313` v3
+    /// behaviour 11).
+    pub fn show_commits(&mut self, commits: Vec<(String, String)>, cx: &mut Context<Self>) {
+        self.commits = Some(commits);
+        self.adding = true;
+        cx.notify();
+    }
+
+    /// The commits the "+" list shows (tests).
+    pub fn commits_shown(&self) -> Option<&[(String, String)]> {
+        self.commits.as_deref()
+    }
+
+    /// Takes the `@` typed for a file out of the field once the file is chosen (`SPEC-0313` v3
+    /// behaviour 11).
+    pub fn drop_mention(&mut self, cx: &mut Context<Self>) {
+        let text = self.input.read(cx).state.buffer.text();
+        if let Some(rest) = text.strip_suffix('@') {
+            let rest = rest.to_owned();
+            self.input.update(cx, |f, cx| f.set_text(&rest, cx));
         }
     }
 
@@ -605,17 +689,7 @@ impl AiChatView {
             return;
         }
         let settings = crate::appearance::ide_settings(cx).ai;
-        // Claude's plan set to the Terminal without the Anthropic API template sends nothing, not
-        // even to the endpoint beside it; the question stays in the field (SPEC-0160 v2
-        // behaviour 6). A missing key is found by the request itself, which sends nothing either.
-        if settings.enabled
-            && ferris_idea_ai::claude_in_terminal(&settings)
-            && (ferris_idea_ai::provider_of(&settings.endpoint) != Some("Anthropic")
-                || settings.model.trim().is_empty())
-        {
-            self.error = Some(ferris_idea_ai::AiError::ClaudePlan.to_string());
-            self.info = None;
-            cx.notify();
+        if self.refused_by_plan(&settings, cx) {
             return;
         }
         // The offered file is read only for a question the person sends from the field; Explain
@@ -634,18 +708,112 @@ impl AiChatView {
                 question: text.trim().to_owned(),
             },
         );
-        let mut sent = self.messages.clone();
-        sent.push(message.clone());
         self.messages.push(message);
         self.attachments.clear();
+        self.answers.clear();
+        self.shown_answer = 0;
+        self.adding = false;
+        self.input.update(cx, |f, cx| f.set_text("", cx));
+        self.stream_answer(settings, cx);
+    }
+
+    /// Claude's plan set to the Terminal without the Anthropic API template sends nothing, not
+    /// even to the endpoint beside it; the question stays in the field (SPEC-0160 v2 behaviour 6).
+    /// A missing key is found by the request itself, which sends nothing either.
+    fn refused_by_plan(
+        &mut self,
+        settings: &ferris_idea_core::AiSettings,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if settings.enabled
+            && ferris_idea_ai::claude_in_terminal(settings)
+            && (ferris_idea_ai::provider_of(&settings.endpoint) != Some("Anthropic")
+                || settings.model.trim().is_empty())
+        {
+            self.error = Some(ferris_idea_ai::AiError::ClaudePlan.to_string());
+            self.info = None;
+            cx.notify();
+            return true;
+        }
+        false
+    }
+
+    /// Whether the newest question can be asked again: no answer is arriving and the
+    /// conversation ends with that question's answer or with the question itself, which got none
+    /// (`SPEC-0138` v6 behaviour 12).
+    pub fn can_regenerate(&self) -> bool {
+        !self.busy && !self.messages.is_empty()
+    }
+
+    /// The answers kept for the newest question and the one shown, 0-based (tests).
+    pub fn answer_variants(&self) -> (usize, usize) {
+        (self.answers.len(), self.shown_answer)
+    }
+
+    /// Asks the newest question again with the conversation as it was sent, and nothing else:
+    /// waiting chips, the offered file, shared tabs and the field stay for the next question
+    /// (`SPEC-0138` v6 behaviour 12). The new answer is added to the kept ones.
+    pub fn regenerate(&mut self, cx: &mut Context<Self>) {
+        if !self.can_regenerate() {
+            return;
+        }
+        let settings = crate::appearance::ide_settings(cx).ai;
+        if self.refused_by_plan(&settings, cx) {
+            return;
+        }
+        if self.messages.last().is_some_and(|m| m.role != "user") {
+            self.messages.pop();
+        }
+        self.stream_answer(settings, cx);
+    }
+
+    /// Shows the kept answer `delta` steps after (or before) the one shown; a follow-up
+    /// question carries the one shown (`SPEC-0138` v6 behaviour 12).
+    pub fn show_answer(&mut self, delta: isize, cx: &mut Context<Self>) {
+        if self.busy || self.answers.len() < 2 {
+            return;
+        }
+        let to = self.shown_answer as isize + delta;
+        if to < 0 || to as usize >= self.answers.len() {
+            return;
+        }
+        self.shown_answer = to as usize;
+        if let Some(last) = self.messages.last_mut()
+            && last.role != "user"
+        {
+            last.content = self.answers[self.shown_answer].clone();
+        }
+        self.preview = None;
+        cx.notify();
+    }
+
+    /// After an answer that failed or stopped before its first piece: the empty message goes and
+    /// the answer shown before a regeneration comes back.
+    fn restore_answer(&mut self) {
+        if self
+            .messages
+            .last()
+            .is_some_and(|m| m.role != "user" && m.content.is_empty())
+        {
+            self.messages.pop();
+        }
+        if self.messages.last().is_some_and(|m| m.role == "user")
+            && let Some(shown) = self.answers.get(self.shown_answer)
+        {
+            self.messages.push(Message::new("assistant", shown.clone()));
+        }
+    }
+
+    /// Streams the answer to the conversation as it stands, which ends with a question, into a
+    /// new last message (`SPEC-0157` behaviour 1).
+    fn stream_answer(&mut self, settings: ferris_idea_core::AiSettings, cx: &mut Context<Self>) {
+        let sent = self.messages.clone();
         self.publish(cx);
         self.error = None;
         self.info = None;
-        self.adding = false;
         self.preview = None;
         self.busy = true;
         self.started = Some(Instant::now());
-        self.input.update(cx, |f, cx| f.set_text("", cx));
         // The answer is streamed into the last message as it arrives (SPEC-0157 behaviour 1).
         self.messages.push(Message::new("assistant", ""));
         self.scroll.scroll_to_bottom();
@@ -655,24 +823,22 @@ impl AiChatView {
         let pieces = shared.clone();
         let result = std::sync::Arc::new(std::sync::Mutex::new(None));
         let slot = result.clone();
-        cx.background_executor()
-            .spawn(async move {
-                let key = ferris_idea_ai::stored_key(
-                    &ferris_idea_database::SystemStore,
-                    &settings.endpoint,
-                );
-                let answer =
-                    ferris_idea_ai::chat_stream(&settings, key.as_deref(), &sent, &mut |piece| {
-                        if let Ok(mut s) = pieces.lock() {
-                            s.push_str(piece);
-                        }
-                        !stop.load(std::sync::atomic::Ordering::Relaxed)
-                    });
-                if let Ok(mut r) = slot.lock() {
-                    *r = Some(answer);
-                }
-            })
-            .detach();
+        // The key is read off the UI thread: a keychain prompt would stop the window drawing.
+        cx.background_spawn(async move {
+            let key =
+                ferris_idea_ai::stored_key(&ferris_idea_database::SystemStore, &settings.endpoint);
+            let answer =
+                ferris_idea_ai::chat_stream(&settings, key.as_deref(), &sent, &mut |piece| {
+                    if let Ok(mut s) = pieces.lock() {
+                        s.push_str(piece);
+                    }
+                    !stop.load(std::sync::atomic::Ordering::Relaxed)
+                });
+            if let Ok(mut r) = slot.lock() {
+                *r = Some(answer);
+            }
+        })
+        .detach();
         cx.spawn(async move |this, cx| {
             let mut seconds = 0;
             let answer = loop {
@@ -707,19 +873,23 @@ impl AiChatView {
                 this.started = None;
                 this.scroll.scroll_to_bottom();
                 match answer {
-                    Ok(text) => {
+                    Ok(text) if !text.is_empty() => {
                         if let Some(last) = this.messages.last_mut() {
-                            last.content = text;
+                            last.content = text.clone();
                         }
+                        this.answers.push(text);
+                        this.shown_answer = this.answers.len() - 1;
                     }
+                    // Stopped before the first piece: no empty answer is kept.
+                    Ok(_) => this.restore_answer(),
                     Err(e) => {
-                        // An empty answer is not kept.
-                        if this.messages.last().is_some_and(|m| m.content.is_empty()) {
-                            this.messages.pop();
-                        }
+                        // An empty answer is not kept; a failed regeneration leaves the answer
+                        // shown before.
+                        this.restore_answer();
                         this.error = Some(e.to_string());
                     }
                 }
+                this.publish(cx);
                 cx.notify();
             });
         })
@@ -739,6 +909,8 @@ impl AiChatView {
     pub fn clear(&mut self, cx: &mut Context<Self>) {
         if !self.busy {
             self.messages.clear();
+            self.answers.clear();
+            self.shown_answer = 0;
             self.asked.clear();
             self.attachments.clear();
             self.error = None;
@@ -791,6 +963,7 @@ impl AiChatView {
             "escape" if self.pending_link.is_some() || self.adding || self.preview.is_some() => {
                 self.pending_link = None;
                 self.adding = false;
+                self.commits = None;
                 self.preview = None;
                 cx.notify();
             }
@@ -851,6 +1024,22 @@ fn small_button(
         .hover(|s| s.bg(c(p.tree_hover)))
         .active(|s| s.bg(c(p.tree_selection_inactive)))
         .child(label.into())
+}
+
+impl AiChatView {
+    /// Regenerate: asks the newest question again (`SPEC-0138` v6 behaviour 12).
+    fn regenerate_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let p = Palette::current();
+        small_button("ai-regenerate", "Regenerate")
+            .text_color(c(p.ui_dim))
+            .relative()
+            .semantics(button_semantics(
+                "Regenerate",
+                "ai-regenerate".into(),
+                Effect::Http,
+            ))
+            .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.regenerate(cx)))
+    }
 }
 
 fn button_semantics(name: &str, test_id: String, effect: Effect) -> Semantics {
@@ -1768,7 +1957,7 @@ impl AiChatView {
     /// The "+" list (`SPEC-0138` v4 behaviour 9).
     fn add_list(&self, cx: &mut Context<Self>) -> Div {
         let p = Palette::current();
-        div()
+        let list = div()
             .w_full()
             .flex()
             .flex_col()
@@ -1776,31 +1965,67 @@ impl AiChatView {
             .rounded(px(6.))
             .border_1()
             .border_color(c(p.popup_border))
-            .bg(c(p.popup))
-            .children(AttachKind::ALL.into_iter().map(|kind| {
+            .bg(c(p.popup));
+        // After Commit…: the newest commits, one click attaches one (SPEC-0313 v3 behaviour 11).
+        if let Some(commits) = &self.commits {
+            return list.children(commits.iter().enumerate().map(|(i, (hash, subject))| {
+                let hash = hash.clone();
+                let name = format!("{hash} {subject}");
                 div()
-                    .id(gpui::ElementId::Name(
-                        format!("ai-add-{}", kind.id()).into(),
-                    ))
+                    .id(("ai-add-commit", i))
                     .px_2()
                     .py(px(3.))
+                    .flex()
+                    .gap_2()
                     .cursor_pointer()
                     .hover(|s| s.bg(c(p.tree_hover)))
                     .relative()
                     .semantics(
                         Semantics::new(Role::MenuItem)
-                            .name(kind.label())
-                            .test_id(format!("ai-add-{}", kind.id()))
+                            .name(name)
+                            .test_id(format!("ai-add-commit-{i}"))
                             .action(AxAction::Click)
                             .effects(&[Effect::None]),
                     )
-                    .child(kind.label())
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_color(c(p.ui_dim))
+                            .child(hash.clone()),
+                    )
+                    .child(div().min_w_0().truncate().child(subject.clone()))
                     .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
                         this.adding = false;
-                        cx.emit(AiChatEvent::Attach(kind));
+                        this.commits = None;
+                        cx.emit(AiChatEvent::AttachCommit(hash.clone()));
                         cx.notify();
                     }))
-            }))
+            }));
+        }
+        list.children(AttachKind::ALL.into_iter().map(|kind| {
+            div()
+                .id(gpui::ElementId::Name(
+                    format!("ai-add-{}", kind.id()).into(),
+                ))
+                .px_2()
+                .py(px(3.))
+                .cursor_pointer()
+                .hover(|s| s.bg(c(p.tree_hover)))
+                .relative()
+                .semantics(
+                    Semantics::new(Role::MenuItem)
+                        .name(kind.label())
+                        .test_id(format!("ai-add-{}", kind.id()))
+                        .action(AxAction::Click)
+                        .effects(&[Effect::None]),
+                )
+                .child(kind.label())
+                .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
+                    this.adding = false;
+                    cx.emit(AiChatEvent::Attach(kind));
+                    cx.notify();
+                }))
+        }))
     }
 }
 
@@ -1836,6 +2061,7 @@ impl Render for AiChatView {
             self.context_on = false;
         }
         let messages = self.messages.clone();
+        let busy_now = self.busy;
         let sharing = self.shared_names(cx);
         let mut counts = Counts::default();
         let lines = self.question(cx).split('\n').count().clamp(1, FIELD_LINES);
@@ -1897,6 +2123,7 @@ impl Render for AiChatView {
             } else {
                 let arriving = self.busy && i == last;
                 let raw = m.content.clone();
+                let has_text = !raw.is_empty();
                 let blocks = self.blocks(&m.content, &mut counts, cx);
                 conversation.push(
                     div()
@@ -1921,7 +2148,7 @@ impl Render for AiChatView {
                                 .text_xs()
                                 .text_color(c(p.ui_dim))
                                 .child(div().flex_1().child("Assistant"))
-                                .when(!arriving && !raw.is_empty(), |d| {
+                                .when(!arriving && has_text, |d| {
                                     d.child(
                                         small_button(("ai-copy-answer", i), "Copy")
                                             .text_color(c(p.ui_dim))
@@ -1941,6 +2168,54 @@ impl Render for AiChatView {
                                                 },
                                             )),
                                     )
+                                })
+                                // The newest answer can be asked again; the kept ones are
+                                // stepped through (SPEC-0138 v6 behaviour 12).
+                                .when(i == last && !arriving && self.answers.len() > 1, |d| {
+                                    let (n, at) = (self.answers.len(), self.shown_answer);
+                                    d.child(
+                                        small_button("ai-answer-previous", "‹")
+                                            .text_color(c(p.ui_dim))
+                                            .relative()
+                                            .semantics(button_semantics(
+                                                "Previous answer",
+                                                "ai-answer-previous".into(),
+                                                Effect::None,
+                                            ))
+                                            .on_click(cx.listener(
+                                                |this, _: &gpui::ClickEvent, _, cx| {
+                                                    this.show_answer(-1, cx)
+                                                },
+                                            )),
+                                    )
+                                    .child(
+                                        div()
+                                            .relative()
+                                            .semantics(
+                                                Semantics::new(Role::Status)
+                                                    .name(format!("{} / {n}", at + 1))
+                                                    .test_id("ai-answer-variant"),
+                                            )
+                                            .child(format!("{} / {n}", at + 1)),
+                                    )
+                                    .child(
+                                        small_button("ai-answer-next", "›")
+                                            .text_color(c(p.ui_dim))
+                                            .relative()
+                                            .semantics(button_semantics(
+                                                "Next answer",
+                                                "ai-answer-next".into(),
+                                                Effect::None,
+                                            ))
+                                            .on_click(cx.listener(
+                                                |this, _: &gpui::ClickEvent, _, cx| {
+                                                    this.show_answer(1, cx)
+                                                },
+                                            )),
+                                    )
+                                })
+                                .when(i == last && !arriving && has_text, |d| {
+                                    d.child(self.regenerate_button(cx))
                                 }),
                         )
                         .children(blocks)
@@ -1983,7 +2258,7 @@ impl Render for AiChatView {
                                 .child("Ask about your code.")
                                 .child(
                                     div().text_xs().child(
-                                        "The open file is offered below the conversation; it is sent only when you click it. \"+\" attaches a selection, problems, terminal output or the Git diff.",
+                                        "The open file is offered below the conversation; it is sent only when you click it. \"+\" attaches files, a symbol, a selection, problems, terminal output, a commit, the Git diff or the project structure; @ chooses a file.",
                                     ),
                                 ),
                         )
@@ -1997,6 +2272,11 @@ impl Render for AiChatView {
                                 .semantics(Semantics::new(Role::Status).name(e.clone()).test_id("ai-error"))
                                 .child(e),
                         )
+                    })
+                    // The newest question got no answer: it can be asked again (SPEC-0138 v6
+                    // behaviour 12).
+                    .when(!busy_now && messages.last().is_some_and(|m| m.role == "user"), |d| {
+                        d.child(div().flex().child(self.regenerate_button(cx)))
                     })
                     .when(self.error.as_deref() == Some(ferris_idea_ai::AiError::ClaudePlan.to_string().as_str()), |d| {
                         // The two ways on with Claude's plan in the Terminal (SPEC-0160 v2

@@ -354,6 +354,25 @@ pub trait RoomLink: Send + Sync {
     fn guest_sessions(&self) -> Vec<String> {
         Vec::new()
     }
+    /// The session `sid` as the room's members see it; `None` without a room or when the session
+    /// is not in it (`SPEC-0323` v11 behaviours 68–71).
+    fn seat(&self, _sid: &str) -> Option<RoomSeat> {
+        None
+    }
+    /// Sends `method` to every member of the room but `except`, never to guests (`SPEC-0323` v11
+    /// behaviour 73).
+    fn notify_members(&self, _method: &'static str, _params: Value, _except: &str) {}
+}
+
+/// A session's place in the project room (`SPEC-0323` v11).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RoomSeat {
+    /// The person's name as members see it.
+    pub name: String,
+    /// The session's client number.
+    pub client: String,
+    /// Whether it is a guest (sees no one's runs or terminals).
+    pub guest: bool,
 }
 
 /// The backend: cheap to clone, shared by every connection.
@@ -723,6 +742,19 @@ impl Backend {
         match (self.0.room.get(), self.0.config.folder.as_ref()) {
             (Some(room), Some(folder)) => room.anonymous_link_live(folder, link),
             _ => false,
+        }
+    }
+
+    /// The session `sid`'s place in the project room, if it has one (`SPEC-0323` v11).
+    pub fn room_seat(&self, sid: &str) -> Option<RoomSeat> {
+        self.0.room.get().and_then(|r| r.seat(sid))
+    }
+
+    /// Sends `method` to the room's members but `except`, never to guests (`SPEC-0323` v11
+    /// behaviour 73); nothing without a room.
+    pub fn notify_room_members(&self, method: &'static str, params: Value, except: &str) {
+        if let Some(r) = self.0.room.get() {
+            r.notify_members(method, params, except);
         }
     }
 
@@ -1275,9 +1307,21 @@ impl Backend {
             Ok(m) => m,
             Err(e) => return refuse(e),
         };
-        let Some(project) = params["project"].as_str() else {
-            return refuse(RpcError::new(ErrorCode::Invalid, "`project` is missing"));
+        // A paired device may leave `project` empty: it gets the one folder the backend serves
+        // (`SPEC-0326` v4 behaviour 14). Everyone else names it.
+        let fixed_for_peer = parts
+            .peer
+            .as_ref()
+            .and(self.0.config.folder.as_ref())
+            .map(|f| f.display().to_string());
+        let project = match (params["project"].as_str(), fixed_for_peer) {
+            (Some("") | None, Some(fixed)) => fixed,
+            (Some(p), _) => p.to_owned(),
+            (None, None) => {
+                return refuse(RpcError::new(ErrorCode::Invalid, "`project` is missing"));
+            }
         };
+        let project = project.as_str();
         let root = match std::fs::canonicalize(project) {
             Ok(r) => r,
             Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {

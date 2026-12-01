@@ -191,6 +191,223 @@ pub fn response_text(response: &Response) -> String {
     out
 }
 
+/// A response handler that waits for a person's approval (`SPEC-0096` v8 behaviour 10): what the
+/// Response tab shows above the response, and what runs on that response once approved.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingScript {
+    /// `script` or the handler file's path.
+    pub name: String,
+    /// The script text, shown in full before it is approved.
+    pub script: String,
+    /// The response the script runs on.
+    pub response: ferris_idea_http_script::ScriptResponse,
+}
+
+/// The Output line of a handler that did not run because it is not approved.
+pub fn waiting_line(name: &str) -> String {
+    format!(
+        "The response handler {name} did not run: it runs only after you approve it for this project (Response tab)."
+    )
+}
+
+/// The Output lines of a handler that ran (`SPEC-0096` v8 behaviour 10): a summary, each test,
+/// the log, the globals it changed and its notes; a failed test and an error are red.
+pub fn script_lines(
+    name: &str,
+    outcome: &ferris_idea_http_script::ScriptOutcome,
+) -> Vec<(String, bool)> {
+    let failed = outcome.tests.iter().filter(|t| !t.passed).count();
+    let mut out = vec![(
+        format!(
+            "Response handler {name}: {} test{}, {failed} failed · {} ms",
+            outcome.tests.len(),
+            if outcome.tests.len() == 1 { "" } else { "s" },
+            outcome.millis
+        ),
+        false,
+    )];
+    for t in &outcome.tests {
+        out.push(match (&t.message, t.passed) {
+            (_, true) => (format!("  ✓ {}", t.name), false),
+            (Some(m), false) => (format!("  ✗ {}: {m}", t.name), true),
+            (None, false) => (format!("  ✗ {}", t.name), true),
+        });
+    }
+    out.extend(outcome.log.iter().map(|l| (format!("  log: {l}"), false)));
+    if !outcome.changed.is_empty() {
+        out.push((
+            format!("  globals set: {}", outcome.changed.join(", ")),
+            false,
+        ));
+    }
+    out.extend(outcome.notes.iter().map(|n| (format!("  {n}"), false)));
+    if let Some(e) = &outcome.error {
+        out.push((format!("  stopped: {e}"), true));
+    }
+    out
+}
+
+/// One run of requests of a request file in the window (`SPEC-0096` behaviours 1–3, 8, v8
+/// behaviour 10): everything the background needs.
+pub struct HttpJob {
+    /// The parsed file.
+    pub file: RequestFile,
+    /// The requests to send, in file order.
+    pub indices: Vec<usize>,
+    /// The chosen environment's variables.
+    pub variables: std::collections::BTreeMap<String, String>,
+    /// The window's cookies and script globals.
+    pub session: ferris_idea_http::HttpSession,
+    /// The folder of the request file.
+    pub dir: std::path::PathBuf,
+    /// The project folder.
+    pub root: std::path::PathBuf,
+    /// The approvals of response handler scripts.
+    pub approvals: Option<std::path::PathBuf>,
+    /// How approved scripts run.
+    pub runner: Option<ferris_idea_http_script::Runner>,
+}
+
+/// What a run of [`HttpJob`] leaves for the Services window.
+#[derive(Debug, Default)]
+pub struct HttpRunOutcome {
+    /// Output lines in file order.
+    pub output: Vec<(String, bool)>,
+    /// The text of the last response that came back.
+    pub response: Option<String>,
+    /// Whether any response came back.
+    pub answered: bool,
+    /// The handler of the last response, when it waits for approval.
+    pub pending: Option<PendingScript>,
+}
+
+/// Request `index` of `file` as it is sent with `variables`, or what it is called and why it
+/// cannot go (unresolved names, a refused body file).
+pub fn prepare(
+    file: &RequestFile,
+    index: usize,
+    variables: &std::collections::BTreeMap<String, String>,
+    dir: &std::path::Path,
+    root: &std::path::Path,
+) -> Result<(ResolvedRequest, ferris_idea_http::SendOptions), (String, String)> {
+    let mut request = ferris_idea_http::resolve(file, variables).swap_remove(index);
+    let what = format!("{} {}", request.method, request.url);
+    if !request.unresolved.is_empty() {
+        return Err((
+            what,
+            format!("Unresolved variables: {}", request.unresolved.join(", ")),
+        ));
+    }
+    // Bodies from files, only from inside the project (SPEC-0046 behaviour 11).
+    ferris_idea_http::finish_body(&mut request, dir, root)
+        .map_err(|why| (what, format!("Not sent: {why}")))?;
+    let settings = &file.requests[index].settings;
+    let options = ferris_idea_http::SendOptions {
+        timeout: settings.timeout_secs.map_or(
+            ferris_idea_http::DEFAULT_TIMEOUT,
+            std::time::Duration::from_secs,
+        ),
+        follow_redirects: !settings.no_redirect,
+        accept_codings: true,
+    };
+    Ok((request, options))
+}
+
+/// The lines of the response handler of a request after `response`, and the handler when it
+/// waits for approval (`SPEC-0046` v7 behaviour 13, `SPEC-0096` v8 behaviour 10).
+fn handle(
+    job: &HttpJob,
+    handler: &ferris_idea_http::Handler,
+    response: &Response,
+) -> (Vec<(String, bool)>, Option<PendingScript>) {
+    let name = handler.describe();
+    let script = match ferris_idea_http::handler_script(handler, &job.dir, &job.root) {
+        Ok(s) => s,
+        Err(why) => {
+            return (
+                vec![(
+                    format!("The response handler {name} was not run: {why}"),
+                    true,
+                )],
+                None,
+            );
+        }
+    };
+    let (view, note) = ferris_idea_http_script::ScriptResponse::new(
+        response.status,
+        &response.headers,
+        response.text.as_deref(),
+    );
+    let approved = job
+        .approvals
+        .as_deref()
+        .is_some_and(|f| ferris_idea_http_script::approval::is_approved(f, &job.root, &script));
+    if !approved {
+        let pending = PendingScript {
+            name: name.clone(),
+            script,
+            response: view,
+        };
+        return (vec![(waiting_line(&name), false)], Some(pending));
+    }
+    let Some(runner) = &job.runner else {
+        return (
+            vec![(
+                format!("The response handler {name} was not run: the script process cannot start"),
+                true,
+            )],
+            None,
+        );
+    };
+    let mut outcome = runner.run(&ferris_idea_http_script::ScriptInput {
+        script,
+        response: view,
+        globals: job.session.globals(),
+    });
+    outcome.notes.extend(note);
+    job.session.set_globals(outcome.globals.clone());
+    (script_lines(&name, &outcome), None)
+}
+
+/// Sends the requests of `job` one after another (off the UI thread): each is resolved just
+/// before it goes, so the globals an approved handler set reach the requests after it; the
+/// window's cookies go with every request (`SPEC-0046` v7 behaviours 13 and 14).
+pub fn run_requests(job: HttpJob) -> HttpRunOutcome {
+    let mut out = HttpRunOutcome::default();
+    let mut lines: Vec<(usize, Vec<(String, bool)>)> = Vec::new();
+    for &index in &job.indices {
+        let variables = job.session.variables(&job.variables);
+        let (request, options) = match prepare(&job.file, index, &variables, &job.dir, &job.root) {
+            Ok(p) => p,
+            Err((what, why)) => {
+                lines.push((index, vec![(format!("{what} → {why}"), true)]));
+                continue;
+            }
+        };
+        let notes = &job.file.requests[index].notes;
+        match ferris_idea_http::send_with_cookies(&request, &options, &job.session.cookies) {
+            Ok(response) => {
+                let mut these = output_lines(&request, &response, notes);
+                out.pending = None;
+                if let Some(handler) = &job.file.requests[index].handler {
+                    let (more, pending) = handle(&job, handler, &response);
+                    these.extend(more);
+                    out.pending = pending;
+                }
+                lines.push((index, these));
+                out.response = Some(response_text(&response));
+                out.answered = true;
+            }
+            Err(e) => lines.push((
+                index,
+                vec![(format!("{} {} → {e}", request.method, request.url), true)],
+            )),
+        }
+    }
+    out.output = output_in_file_order(lines);
+    out
+}
+
 /// The Output lines of a run, each request's lines at its place in the file, sent or not
 /// (`SPEC-0096` v7 behaviour 9): `runs` holds the request's index in the file and its lines.
 pub fn output_in_file_order(mut runs: Vec<(usize, Vec<(String, bool)>)>) -> Vec<(String, bool)> {
@@ -201,6 +418,45 @@ pub fn output_in_file_order(mut runs: Vec<(usize, Vec<(String, bool)>)>) -> Vec<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// SPEC-0096 v8 AK-12: the Output lines of a handler that ran, failures in red.
+    #[test]
+    fn script_results_in_output() {
+        let outcome = ferris_idea_http_script::ScriptOutcome {
+            tests: vec![
+                ferris_idea_http_script::TestResult {
+                    name: "status".into(),
+                    passed: true,
+                    message: None,
+                },
+                ferris_idea_http_script::TestResult {
+                    name: "path".into(),
+                    passed: false,
+                    message: Some("wrong path".into()),
+                },
+            ],
+            log: vec!["hello".into()],
+            changed: vec!["token".into()],
+            error: Some("limit".into()),
+            millis: 3,
+            ..Default::default()
+        };
+        assert_eq!(
+            script_lines("script", &outcome),
+            [
+                (
+                    "Response handler script: 2 tests, 1 failed · 3 ms".to_owned(),
+                    false
+                ),
+                ("  ✓ status".to_owned(), false),
+                ("  ✗ path: wrong path".to_owned(), true),
+                ("  log: hello".to_owned(), false),
+                ("  globals set: token".to_owned(), false),
+                ("  stopped: limit".to_owned(), true),
+            ]
+        );
+        assert!(waiting_line("check.js").contains("approve"));
+    }
 
     /// SPEC-0096 v7 AK-11 (OBS-0061 H3): a skipped request at its place in the file.
     #[test]
@@ -321,7 +577,8 @@ mod tests {
                 .ends_with("\n\n{\"broken\": ")
         );
 
-        let file = ferris_idea_http::parse("GET http://a/\n\n> {% client.log(1); %}\n");
+        let file =
+            ferris_idea_http::parse("GET http://a/\n\n> {% client.log(1); %}\n>> ./saved.json\n");
         let req = ferris_idea_http::resolve(&file, &Default::default()).remove(0);
         assert_eq!(
             req.body, "",
@@ -332,7 +589,7 @@ mod tests {
         let lines = output_lines(&req, &r, &file.requests[0].notes);
         assert_eq!(lines.len(), 3);
         assert_eq!(lines[0].0, "GET http://a/ → 200 OK · 7 ms · 2 bytes");
-        assert!(lines[1].0.contains("not run"));
+        assert!(lines[1].0.contains("saved.json"));
         assert!(lines[2].0.contains("Authorization"));
         assert!(lines.iter().all(|(_, red)| !red), "notes are not errors");
     }

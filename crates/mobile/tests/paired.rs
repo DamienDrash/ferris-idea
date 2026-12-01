@@ -2,177 +2,15 @@
 //! hybrid Noise, a real session backend. Only the keychain is replaced by a map.
 #![cfg(unix)]
 
-use std::collections::HashMap;
+mod common;
+
 use std::os::unix::fs::PermissionsExt;
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use ferris_idea_mobile::{
-    EntryKind, MAX_FILE_BYTES, MobileCore, MobileError, SecretVault, VaultError,
-};
-use ferris_idea_pairing::{Console, Limits, ListenOptions, Running, Side, Store, Timing, listen};
+use common::{Host, TestConsole, core, pair, start_host};
+use ferris_idea_mobile::{EntryKind, MAX_FILE_BYTES, MobileError};
+use ferris_idea_pairing::{Limits, ListenOptions, Side, Store, Timing, listen};
 use ferris_idea_session::{Backend, BackendConfig, Right};
-
-#[derive(Default)]
-struct MapVault {
-    values: Mutex<HashMap<String, Vec<u8>>>,
-    refuse: Mutex<bool>,
-}
-
-impl MapVault {
-    fn get(&self, name: &str) -> Option<Vec<u8>> {
-        self.values.lock().unwrap().get(name).cloned()
-    }
-}
-
-impl SecretVault for MapVault {
-    fn load(&self, name: String) -> Result<Option<Vec<u8>>, VaultError> {
-        if *self.refuse.lock().unwrap() {
-            return Err(VaultError::Failed {
-                reason: "OSStatus -25308".to_owned(),
-            });
-        }
-        Ok(self.get(&name))
-    }
-
-    fn save(&self, name: String, value: Vec<u8>) -> Result<(), VaultError> {
-        self.values.lock().unwrap().insert(name, value);
-        Ok(())
-    }
-
-    fn delete(&self, name: String) -> Result<(), VaultError> {
-        self.values.lock().unwrap().remove(&name);
-        Ok(())
-    }
-}
-
-struct TestConsole {
-    confirm: bool,
-    grant: Vec<Right>,
-    lines: Mutex<Vec<String>>,
-}
-
-impl Console for TestConsole {
-    fn show(&self, line: &str) {
-        self.lines.lock().unwrap().push(line.to_owned());
-    }
-    fn confirm(&self, _: &str, _: &str, digits: &str) -> bool {
-        self.show(&format!("digits {digits}"));
-        self.confirm
-    }
-    fn rights(&self, _: &str, _: &[Right]) -> Vec<Right> {
-        self.grant.clone()
-    }
-}
-
-struct Host {
-    _dir: tempfile::TempDir,
-    project: PathBuf,
-    console: Arc<TestConsole>,
-    running: Running,
-}
-
-impl Host {
-    fn address(&self) -> String {
-        self.running.addr.to_string()
-    }
-
-    fn folder(&self) -> String {
-        self.project.display().to_string()
-    }
-
-    fn line_after(&self, marker: &str) -> Option<String> {
-        let lines = self.console.lines.lock().unwrap();
-        let line = lines.iter().find(|l| l.contains(marker))?;
-        let tail = line.rsplit(marker).next()?;
-        Some(tail.split_whitespace().next()?.to_owned())
-    }
-
-    fn code(&self) -> String {
-        self.line_after(" code ").unwrap()
-    }
-
-    fn link(&self) -> String {
-        self.line_after("Pairing link: ").unwrap()
-    }
-}
-
-fn start_host(confirm: bool, qr: bool) -> Host {
-    let dir = tempfile::tempdir().unwrap();
-    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
-    let root = dir.path().canonicalize().unwrap();
-    let project = root.join("project");
-    std::fs::create_dir_all(project.join("src")).unwrap();
-    std::fs::write(project.join("README.md"), "# hello from the host\n").unwrap();
-    std::fs::write(project.join("src/main.rs"), "fn main() {}\n").unwrap();
-    std::fs::write(project.join("blob.bin"), [0xff, 0xfe, 0x00, 0x80]).unwrap();
-    let big = vec![b'x'; 700 << 10];
-    std::fs::write(project.join("big.txt"), &big).unwrap();
-    let state = root.join("state");
-    std::fs::create_dir(&state).unwrap();
-    std::fs::set_permissions(&state, std::fs::Permissions::from_mode(0o700)).unwrap();
-    serve(dir, state, project, confirm, qr)
-}
-
-fn serve(
-    dir: tempfile::TempDir,
-    state: PathBuf,
-    project: PathBuf,
-    confirm: bool,
-    qr: bool,
-) -> Host {
-    let store = Store::open_file(Side::Serve, &state.join("remote")).unwrap();
-    let backend = Backend::new(BackendConfig {
-        state_dir: Some(state.clone()),
-        folder: Some(project.clone()),
-        peer: "listener".into(),
-        ..BackendConfig::default()
-    });
-    let console = Arc::new(TestConsole {
-        confirm,
-        grant: vec![Right::View],
-        lines: Mutex::new(Vec::new()),
-    });
-    let running = listen(
-        ListenOptions {
-            addr: "127.0.0.1:0".parse().unwrap(),
-            allow_network: false,
-            qr,
-            new_device: false,
-            timing: Timing::default(),
-            limits: Limits::default(),
-        },
-        store,
-        backend,
-        console.clone(),
-    )
-    .unwrap();
-    Host {
-        _dir: dir,
-        project,
-        console,
-        running,
-    }
-}
-
-fn core() -> (Arc<MapVault>, Arc<MobileCore>) {
-    let vault = Arc::new(MapVault::default());
-    let core = MobileCore::new(vault.clone(), "test phone".to_owned());
-    (vault, core)
-}
-
-fn pair(core: &Arc<MobileCore>, host: &Host) -> String {
-    let p = core
-        .clone()
-        .begin_pairing(host.address(), host.code())
-        .unwrap();
-    assert_eq!(p.digits().len(), 6);
-    let confirmed = p.confirm().unwrap();
-    let shown = host.line_after("digits ").unwrap();
-    assert_eq!(shown, p.digits(), "both sides show the same digits");
-    assert_eq!(confirmed, p.host_fingerprint());
-    confirmed
-}
 
 #[test]
 fn ak1_pair_list_open_and_read_with_view_only() {
@@ -181,7 +19,9 @@ fn ak1_pair_list_open_and_read_with_view_only() {
     let fp = pair(&core, &host);
     assert_eq!(core.hosts().unwrap()[0].fingerprint, fp);
 
-    let project = core.open_project(host.address(), host.folder()).unwrap();
+    let project = Arc::clone(&core)
+        .open_project(host.address(), host.folder())
+        .unwrap();
     assert_eq!(project.root(), host.folder());
     assert_eq!(project.rights(), ["view"]);
     let entries = project.list(".".to_owned()).unwrap();
@@ -275,10 +115,11 @@ fn ak5_a_changed_host_key_is_refused() {
     let address = host.address();
     let folder = host.folder();
     let Host {
-        _dir,
+        dir: _dir,
         project,
         running,
         console,
+        backend: _,
     } = host;
     running.stop();
     drop(console);
@@ -324,7 +165,10 @@ fn ak5_a_changed_host_key_is_refused() {
     }
     drop(store);
     let _attacker = attacker.expect("the port became free");
-    let e = core.open_project(address, folder).err().unwrap();
+    let e = Arc::clone(&core)
+        .open_project(address, folder)
+        .err()
+        .unwrap();
     assert!(matches!(e, MobileError::ChangedKey(_)), "{e}");
 }
 
@@ -357,7 +201,9 @@ fn ak7_paths_and_files_outside_the_rules_are_refused() {
     let host = start_host(true, false);
     let (_vault, core) = core();
     pair(&core, &host);
-    let project = core.open_project(host.address(), host.folder()).unwrap();
+    let project = Arc::clone(&core)
+        .open_project(host.address(), host.folder())
+        .unwrap();
     assert!(project.list("../..".to_owned()).is_err());
     assert!(project.read_file("../../etc/passwd".to_owned()).is_err());
     assert!(matches!(
@@ -399,7 +245,7 @@ fn ak9_pairs_are_refused_twice_forgotten_and_unknown_hosts_named() {
     let host = start_host(true, false);
     let (_vault, core) = core();
     assert!(matches!(
-        core.open_project(host.address(), host.folder()),
+        Arc::clone(&core).open_project(host.address(), host.folder()),
         Err(MobileError::NotPaired(_))
     ));
     pair(&core, &host);

@@ -1,6 +1,8 @@
 # SPEC-0349: Agents conduct agents and exchange messages
 
-- **Version:** 1 · **Date:** 2026-11-18
+- **Version:** 2 · **Date:** 2026-11-24 (v2: an agent the person started in the window's Agents tab
+  may be steered by a caller holding the `agents` right, behaviour 6, AK-6; follow-up of SPEC-0357)
+  · 2026-11-18 (v1)
 - **Sources:** `GEN` (process supervisors and message queues: an append-only record with retention,
   bounded waits, ownership of child processes); ADR-0023 rules 7 (safety rules for MCP tools), 10
   (any agent can conduct: start, prompt, read, wait, stop, list; every call checked against the
@@ -52,8 +54,11 @@ added: `agent_wait`, `agent_message_send` and `agent_message_read`.
    11) and passes no rights to it: no tool of this specification takes a right, a grant, a program,
    an argument or an environment value, and unknown arguments are refused. [ADR-0023 rule 10]
 6. Prompting, reading, waiting for, answering and stopping a hosted agent is allowed only to its
-   conductor. Another caller is refused with the conductor's identity; an agent without a recorded
-   conductor (not started through these tools) is refused to every caller. [ADR-0014 rule 7]
+   conductor. Another caller is refused with the conductor's identity. **v2:** an agent without a
+   recorded conductor was started by the person in the window's Agents tab (SPEC-0357); any caller
+   holding the user-granted `agents` right may read, wait for, prompt, answer and stop it, as the
+   person granted agents to conduct agents. Approving stays the person's (behaviour 7).
+   [ADR-0014 rule 7]
 7. Approving is the person's decision: `agent_host_respond` with an option of a kind that allows
    (`allow_once`; `allow_always` stays refused, SPEC-0348 behaviour 15) asks the person in the
    window for exactly that request every time; the answer is never remembered for the session or
@@ -121,6 +126,8 @@ added: `agent_wait`, `agent_message_send` and `agent_message_read`.
   message goes from one client to another with `from` set by the server, a secret is refused, the
   answer marks messages as data, and the log line has the recipient but not the text (behaviours
   12, 13, 15, 16).
+- **AK-6** v2: an agent started on the shared host as the window starts it is read and stopped over
+  MCP by a caller with the `agents` right (`agent_host::an_agent_started_in_the_window_is_steered_with_the_agents_right`).
 
 ## Out of scope
 - Hosted agents calling Ferris IDEA's tools themselves (SPEC-0348 open point 4): until then the

@@ -1,6 +1,9 @@
 # SPEC-0046: HTTP client — request files and sending
 
-- **Version:** 6 · **Date:** 2026-11-16 (v2: sending through MCP with SPEC-0053; v3 after the headless
+- **Version:** 7 · **Date:** 2026-11-24 (v7 after the Project Owner's answer to open question 45:
+  response handler scripts run, but only after a person approved the script for the project, in a
+  sandboxed engine of its own process; cookies are kept between requests in memory only;
+  behaviour 9 changed, 13 and 14 new, AK-7 changed, AK-15 to AK-19 new); 2026-11-16 (v2: sending through MCP with SPEC-0053; v3 after the headless
   check against a local test server, `crates/http/tests/precheck/`: redirects by RFC 3986
   that keep credentials on their origin, request checks, parts that are never sent, request settings,
   dynamic variables, bodies from files; behaviours 2–5 changed, 7–11 new; v4: content codings are
@@ -26,7 +29,16 @@
   documentation of the reference's HTTP client lists the dynamic values `$random.integer(from, to)`
   and `$random.float(from, to)` with `from` included and `to` not, `$random.alphabetic(n)`,
   `$random.alphanumeric(n)` with letters, digits and underscores, `$random.hexadecimal(n)` and
-  `$random.email`; facts only), STD (RFC 2606: `example.com` is reserved for examples), OBS-0061 W1
+  `$random.email`; facts only), STD (RFC 2606: `example.com` is reserved for examples), OBS-0061 W1;
+  v7: decision of the Project Owner of 2026-11-24 (PO-STATUS open question 45: scripts only with a
+  person's approval per project, never an agent's; cookies only in memory, per origin by RFC 6265,
+  never in a file, lost on quit), DOC (the public documentation of the reference's HTTP client
+  names the script objects `client` with `test`, `assert`, `log` and `global.set`/`get`/`isEmpty`/
+  `clear`/`clearAll`, and `response` with `status`, `headers.valueOf`/`valuesOf`, `body` (parsed
+  for JSON) and `contentType.mimeType`/`charset`; facts only), STD (cookies RFC 6265 §4.1, §5.1–5.4,
+  §6.1; RFC 6265bis on secure cookies from insecure origins; ECMAScript), OSS (the JavaScript engine
+  Boa, `boa_engine` 0.22.0, MIT; used as a library, nothing ported), GEN (process isolation and
+  resource limits)
 - **Feature matrix rows:** F-079
 
 ## Purpose
@@ -127,6 +139,11 @@ Write HTTP requests in a text file next to the code and send them from the IDE.
    and listed in the request's notes as not supported. Ferris IDEA never runs code from a request file or
    from a response, never writes a response to a file and never hands a response to another program.
    [DOC, GEN, security first]
+   **v7:** the response handler is taken out of the body as before but kept with the request
+   (`handler`: the inline script or the path) and runs only as behaviour 13 says; the response
+   target and the stored-response reference stay as above. When a request has several handlers,
+   the last one written is kept and each other one is named in the notes. Nothing of a handler is
+   ever sent. [PO decision of 2026-11-24, GEN]
 10. **Request settings.** Comment lines between the separator and the request line: `# @no-redirect`
     (the first response is the result, also a 3xx) and `# @timeout N` (N seconds for connecting and for
     each read, 1 to 600, instead of 30). A value that is not such a number is named in the notes and the
@@ -168,6 +185,76 @@ Write HTTP requests in a text file next to the code and send them from the IDE.
     - A note says from which codings the body was decoded and gives both sizes ("The body was decoded
       from gzip: 51 bytes received, 232 bytes decoded.").
     [STD, security first]
+13. **Response handler scripts (v7).** The handler of a request (`> {% … %}`, or `> path` to a
+    `.js` or `.mjs` file read under the rules of behaviour 11, at most 64 KiB) runs after its
+    response came back, and only when a person approved exactly this script text for this project:
+    - **Approval.** It is kept in the user's settings folder (`http-script-approvals.json`, mode
+      0600), never in the project, as the project folder (links resolved) and the SHA-256 of the
+      script text. A changed script, the same script in another project and a handler file whose
+      content changed need a new approval. Only the window records an approval, after a person
+      pressed its control, which UI automation may not press (SPEC-0096 v8). No MCP tool approves;
+      agents read whether a script is approved (`needs approval`, `approved`, `refused` with the
+      reason), which is all they can learn of it. Without approval the script does not run, the
+      request is sent as before, and the notes say that the handler waits for approval.
+    - **Engine.** The script runs in Boa (ECMAScript, no `boa_runtime`, without Temporal): no
+      file, network, process, timer or module loading functions exist (`require`, `process`,
+      `fetch`, `import()` fail). Its API is `client.test(name, fn)` (a test passes when `fn`
+      returns, fails with the message of what it throws), `client.assert(condition, message)`
+      (throws when the condition is falsy), `client.log(...)` (one line, values joined by a space,
+      objects as JSON), `client.global.set/get/isEmpty/clear/clearAll` (string values; `get` of an
+      unknown name is `null`), and `response.status`, `response.headers.valueOf(name)` (first value,
+      case-insensitive, else `null`), `response.headers.valuesOf(name)` (all values),
+      `response.body` (the decoded text of behaviour 12, parsed when the content type is JSON or
+      `+json` and the text is valid JSON; `null` without text or above 2 MiB, with a note) and
+      `response.contentType.mimeType`/`charset`. `client` and `response` cannot be replaced.
+    - **Process and limits.** The engine runs in a process of its own: the IDE's executable started
+      as `ferris-idea http-script` with an empty environment, the script and the response on
+      standard input, the results as JSON on standard output. On macOS inside Seatbelt with no
+      network and reading only the system folders and the executable's folder; on Linux inside
+      Landlock with a network namespace when the kernel offers them (the results say which:
+      `seatbelt`, `landlock` or `process`). Limits, which no request file and no setting changes:
+      10,000,000 loop iterations in all, 256 nested calls, 5 s of wall time and 10 s of CPU time,
+      512 MiB of memory (watched from outside; on Linux also a data limit), 64 KiB of script.
+      A script that reaches a limit is stopped; what it logged, tested and set before an error of
+      its own is kept, a process stopped from outside leaves the globals unchanged. Results are
+      cut to 1,000 tests, 1,000 log lines and 1,000 globals, lines to 4 KiB; a global whose name is
+      empty or has braces, or whose value is over 64 KiB, keeps its earlier value, with a note.
+    - **Globals.** The globals of a session (a window, an MCP server) live in memory only and are
+      lost with it. When a request is resolved, `{{name}}` takes the request file's variables first,
+      then the environment, then the globals: a script cannot override what the file or the
+      environment defines.
+    - **Results** per run: the tests with name, passed and message, the log lines, the names the
+      script changed, the error that stopped it, notes, the isolation and the time.
+    - **MCP.** `http_requests` and the dry run of `send_http_request` give each request's `script`
+      (`handler`, `status`, the script's `sha256`, and for `needs approval` the reason);
+      `send_http_request` runs an approved handler after the response and answers its results under
+      `script` (`status` `ran`, `passed`, `tests`, `log`, `changed`, `error`, `notes`,
+      `isolation`), else the same report as the dry run. The agent log names the status only, and
+      values of globals are masked in the URL it logs like private environment values.
+    [PO decision of 2026-11-24, DOC, STD, OSS, GEN, security first]
+14. **Cookies (v7).** A session keeps the cookies its responses set and sends them with its later
+    requests, by RFC 6265:
+    - every response of a redirect chain is read for `Set-Cookie`, and every request of the chain
+      carries the cookies for its own URL; a `Cookie` header the request file writes is sent first,
+      the stored cookies after it in the same header; behaviour 7 still keeps a hand-written
+      `Cookie` header from another origin;
+    - `Domain`: without it a cookie goes back to exactly the host that set it; with it, to that
+      domain and its subdomains, when the host lies inside it; a domain of one label (`com`,
+      `localhost` from another host) is refused, as the public suffix list is not consulted; an IP
+      address matches only itself;
+    - `Path` (default: the folder of the request path), `Secure` (sent over https only, and taken
+      only from an https response), `HttpOnly` (kept; scripts have no cookie access anyway),
+      `Max-Age` before `Expires` (dates in the forms of RFC 6265 §5.1.1); a cookie whose time ran
+      out is not sent, `Max-Age=0` and a past date delete it; SameSite does not apply to a client;
+    - a cookie replaces one of the same name, domain and path and keeps its place; order when
+      sent: longer paths first, then older cookies first;
+    - limits of RFC 6265 §6.1: 4096 bytes of name and value, 50 cookies per domain and 3000 in all,
+      the oldest going first; a name or value with control characters is ignored;
+    - the cookies live in memory only, never in a file, and are lost when the window or the MCP
+      server ends. MCP `http_cookies` lists the server's cookies without their values (name,
+      domain, path, secure, HttpOnly, expiry) and the names of the globals; `clear_http_cookies`
+      (`http` right) forgets the cookies and, with `globals: true`, the globals.
+    [PO decision of 2026-11-24, STD, security first]
 
 ## Acceptance criteria
 - **AK-1** Parsing: separators and names, comments, variables, bare URL, continued query lines, headers,
@@ -183,7 +270,9 @@ Write HTTP requests in a text file next to the code and send them from the IDE.
 - **AK-6** Request checks: a variable value with a line break in a header or in the URL is refused and
   nothing reaches the server; a fragment is not sent; a POST without body carries `Content-Length: 0`.
 - **AK-7** Never sent: a response handler and a response target after a request reach no server and are
-  listed in the notes; no file is written.
+  listed in the notes; no file is written. **v7:** the handler is no longer a note but the request's
+  `handler` (inline text or path), the last of several is kept and the others named
+  (`file::tests::settings_notes_and_parts_never_sent`).
 - **AK-8** Bodies from files: a file beside the request file and one in a sub-folder are sent exactly;
   a path leaving the project, an absolute path, a link pointing outside, the private environment file
   and a missing file are refused and nothing is sent; a multipart body arrives with CRLF line ends and
@@ -217,16 +306,56 @@ Write HTTP requests in a text file next to the code and send them from the IDE.
   `unresolved_placeholders_are_never_sent`): a request with `{{$foo bar}}` or an unclosed `{{` is
   refused and nothing reaches the server; `$random.integer(1, 5)` arrives whole as a number from 1
   to 4, also among the other dynamic values of OBS-0061.
+- **AK-15 (v7, behaviour 13)** Unit tests of `crates/http-script/src/lib.rs`:
+  `the_api_of_client_and_response` (every function of the API, a passing, a failing and a throwing
+  test, globals set and cleared, headers by name, the JSON body),
+  `scripts_reach_nothing_and_stop_at_limits` (`require`, `process`, `fetch`, `XMLHttpRequest`,
+  `Deno` and `import()` reach nothing; an endless loop and endless recursion stop with an error and
+  keep what was logged before; a syntax error; a script over 64 KiB; `client` and `response` cannot
+  be replaced), `results_are_limited` (1,000 entries, cut lines, a global over 64 KiB and one with
+  braces keep their earlier value, a body over 2 MiB is not handed over).
+- **AK-16 (v7, behaviour 13)** `crates/http-script/tests/process.rs`: a script runs in its own
+  process (`seatbelt` on macOS), a script that backtracks for ever is stopped by the time limit
+  within twice its length, one that takes more than the memory limit is stopped and logs nothing
+  after, a missing script program is an error, not a panic.
+- **AK-17 (v7, behaviour 13)** `approval::tests::approvals_are_per_project_and_script` (one
+  project, one text, mode 0600, approving twice keeps one entry, revoking). Over MCP against a
+  local server (`crates/mcp/tests/it/http_scripts.rs`): without approval `http_requests`, the dry
+  run and the real send report `needs approval` and the script does not run; with the approval in
+  the store the send runs it, its tests and log come back and the global it set is sent by the next
+  request; a changed script needs approval again; no tool of the server approves, and the approval
+  file lies outside the workspace.
+- **AK-18 (v7, behaviour 14)** Unit tests `cookies::tests::cookies_follow_rfc_6265` (host-only and
+  domain cookies, paths and their order, a secure cookie from http refused and sent over https
+  only, one-label and foreign domains refused, a listing without values, clearing),
+  `cookies_expire_and_are_replaced` (`Max-Age`, `Expires` in two date forms, replacing, deleting
+  with `Max-Age=0`, IP addresses), `cookies_are_limited` (4096 bytes, 50 per domain, oldest first)
+  and `session::tests::globals_come_after_file_and_environment`.
+- **AK-19 (v7, behaviour 14)** Against a local test server (`crates/http/tests/server.rs`:
+  `cookies_are_kept_in_memory_and_sent_back`): a cookie set by a redirect response is sent on the
+  next hop and with the next request, after a hand-written `Cookie` header; an expired one is not
+  sent; without a jar nothing is sent; after clearing nothing is sent. Over MCP
+  (`crates/mcp/tests/it/http_scripts.rs`): `http_cookies` lists the cookie without its value, the
+  workspace holds no new file but the agent log and the log holds no cookie value,
+  `clear_http_cookies` forgets it.
 
 ## Out of scope
-HTTP/2, binary request bodies from files, variables inside body files, multipart helpers, running
-response handler scripts, cookies across requests (no cookie jar: the `Set-Cookie` of one response is not
-sent with the next request), authentication helpers, saving responses, proxies, the content codings
+HTTP/2, binary request bodies from files, variables inside body files, multipart helpers, the
+script objects beyond behaviour 13 (`request`, `client.exit`, crypto helpers, cookie access from
+scripts), the public suffix list, sharing cookies and globals between the window and its MCP
+server, authentication helpers, saving responses, proxies, the content codings
 `br`, `zstd` and `compress`, compressing request bodies, a limit on the size of a response body as it
 arrives (the limits of behaviour 12 hold for decoding only), a rule for requests to link-local, private or cloud metadata
 addresses (a person's request file may name any host; agents need the `http` right, SPEC-0053).
 
 ## Known deviations from the reference
-Not compared side by side yet. Response handler scripts and response targets in request files are
-recognised and left out instead of being run or written (behaviour 9). Credentials are never forwarded to
-another origin and a redirect never leaves TLS (behaviour 7), whatever the reference does.
+Not compared side by side yet. Response targets in request files are recognised and left out instead
+of being written (behaviour 9). Credentials are never forwarded to another origin and a redirect never
+leaves TLS (behaviour 7), whatever the reference does. **(v7)** The reference runs a request file's
+response handler after every response; Ferris IDEA runs it only after a person approved that script
+text for the project, never on an agent's word, and in a sandboxed engine of its own process with
+fixed limits and no file, network or process access (behaviour 13, IMP-0554): a request file from a
+cloned repository or an agent's edit could otherwise run code on whatever a server answers. Cookies
+are kept in memory only, never in a project file, and lost on quit; secure cookies come only from
+https, one-label domains are refused, and agents see cookies without their values (behaviour 14,
+IMP-0555).

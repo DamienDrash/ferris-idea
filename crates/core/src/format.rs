@@ -517,6 +517,11 @@ pub const SETTINGS: Shape = Shape::Table(&[
                 Shape::Bool,
                 "The startup animation while start-up work runs (SPEC-0355).",
             ),
+            opt(
+                "ide_zoom",
+                INT,
+                "The zoom of every window in percent, 50 to 200 (SPEC-0061).",
+            ),
         ]),
         "Appearance settings.",
     ),

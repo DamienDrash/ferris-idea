@@ -16,8 +16,10 @@ mod branch_favorites;
 pub mod build_errors;
 pub mod buildtasks;
 pub mod buildtools;
+pub mod capability;
 pub mod changelists;
 pub mod check_gates;
+pub mod cockpit_settings;
 pub mod commit_messages;
 mod config;
 pub mod context_pack;
@@ -46,6 +48,7 @@ mod node;
 pub mod notifications;
 mod own_sources;
 mod permissions;
+pub mod private_fs;
 mod project;
 pub mod project_code_style;
 pub mod project_root;
@@ -67,6 +70,7 @@ pub mod shell_env;
 pub mod source_roots;
 pub mod spawn;
 pub mod takeover;
+pub mod terminal_agents;
 mod test_history;
 mod test_rerun;
 mod testreport;
@@ -91,13 +95,13 @@ pub use history::{
 };
 pub use ide_settings::{
     ActivateOnClose, AiSettings, AppearanceSettings, CODE_STYLE_LANGUAGES, ClaudePlanMode,
-    CloseButtonPlace, CodeStyleSettings, DEFAULT_FONT, DatabaseSettings, EDITOR_SCHEMES,
-    EditorSettings, EditorTabSettings, FONT_SIZES, FoldingArrows, GitSettings, GitSshSettings,
-    GrammarScope, GrammarSettings, IdeSettings, IndentStyle, IntentionSettings, LINE_SPACINGS,
-    McpSettings, NotificationSettings, ProjectViewSettings, SshSettings, SystemSettings,
-    TAB_LIMITS, TabLimitRule, TabPlacement, TabRows, TerminalSettings, UiDriverSettings,
-    UiSettings, UpdateMethod, VcsSettings, font_size_step, ide_settings_file, load_ide_settings,
-    on_save, save_edits, save_ide_settings,
+    CloseButtonPlace, CodeStyleSettings, CompletionApi, DEFAULT_FONT, DatabaseSettings,
+    EDITOR_SCHEMES, EditorSettings, EditorTabSettings, FONT_SIZES, FoldingArrows, GitSettings,
+    GitSshSettings, GrammarScope, GrammarSettings, IdeSettings, IndentStyle, IntentionSettings,
+    LINE_SPACINGS, McpSettings, NotificationSettings, ProjectViewSettings, SshSettings,
+    SystemSettings, TAB_LIMITS, TabLimitRule, TabPlacement, TabRows, TerminalSettings,
+    UiDriverSettings, UiSettings, UpdateMethod, VcsSettings, font_size_step, ide_settings_file,
+    load_ide_settings, on_save, save_edits, save_ide_settings,
 };
 pub use ideadatasources::{IdeaDataSource, read_idea_data_sources};
 pub use ideaproject::{

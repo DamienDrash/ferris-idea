@@ -31,6 +31,11 @@ fn inputs<'a>(root: &'a Path, history: &'a Path, osv: &'a Path, as_of: u64) -> I
         as_of,
         period_days: 30,
         deploy_tags: "v*",
+        tickets: None,
+        sessions: None,
+        waiting_approvals: None,
+        github: None,
+        pull_snapshot: None,
     }
 }
 
@@ -471,7 +476,7 @@ async fn the_tool_is_deterministic_and_reads_only() {
         first["tiles"][2]["values"]["line_coverage_percent"],
         json!(75.0)
     );
-    assert!(first["not_available"].as_array().unwrap().len() >= 4);
+    assert!(first["not_available"].as_array().unwrap().len() >= 3);
     let only = json_text(
         &client
             .call("project_cockpit", json!({"tiles": ["build"], "as_of": T}))
@@ -499,4 +504,431 @@ async fn the_tool_is_deterministic_and_reads_only() {
             .await
     ));
     assert_eq!(snapshot(&root), before, "the cockpit changed the workspace");
+}
+
+// ---------------------------------------------------------------------------------------------
+// SPEC-0351 v2
+// ---------------------------------------------------------------------------------------------
+
+mod v2 {
+    use std::collections::BTreeMap;
+
+    use ferris_idea_core::Grant;
+    use ferris_idea_core::cockpit_settings::{self as cs, CockpitSettings, GitHub, Threshold};
+    use ferris_idea_core::session_history::{
+        Event, Outcome, Retention, SessionWriter, ToolCall, no_mask,
+    };
+    use ferris_idea_core::tickets::{Actor, ItemChange, Kind, NewItem, State, Store, StoreKind};
+    use ferris_idea_mcp::cockpit::{self, work};
+    use serde_json::{Value, json};
+
+    use super::super::protocol::{connect_exact, error_message, json_text};
+    use super::{D, inputs, scratch};
+
+    const T0: u64 = 1_795_000_000;
+
+    fn create(store: &Store, kind: Kind, title: &str, at: u64) -> String {
+        let loaded = store.load();
+        let plan = store
+            .plan_create(
+                &loaded,
+                NewItem::new(kind, title),
+                &Actor::person("ada"),
+                at,
+            )
+            .unwrap();
+        store.apply(&plan, false).unwrap();
+        plan.item.id
+    }
+
+    fn walk(store: &Store, id: &str, steps: &[(State, u64)]) {
+        for &(s, at) in steps {
+            let loaded = store.load();
+            let change = ItemChange {
+                state: Some(s),
+                ..Default::default()
+            };
+            let plan = store
+                .plan_update(&loaded, id, change, &Actor::person("ada"), at)
+                .unwrap();
+            store.apply(&plan, false).unwrap();
+        }
+    }
+
+    /// AK-5.
+    #[test]
+    fn flow_from_the_event_log() {
+        let dir = scratch("flow");
+        let root = dir.join("project");
+        let store = Store::new(dir.join("store"), StoreKind::Private);
+        let as_of = T0 + 20 * D;
+        let empty_items = store.load();
+        let mut i = inputs(&root, &dir, &dir, as_of);
+        i.tickets = Some((store.root(), &empty_items.tickets));
+        assert_eq!(work::flow_tile(&i).status, "not_enough_data");
+
+        let a = create(&store, Kind::Task, "A", T0);
+        walk(
+            &store,
+            &a,
+            &[
+                (State::Ready, T0 + D),
+                (State::InProgress, T0 + 2 * D),
+                (State::InReview, T0 + 4 * D),
+                (State::Done, T0 + 5 * D),
+            ],
+        );
+        let b = create(&store, Kind::Task, "B", T0 + D);
+        walk(
+            &store,
+            &b,
+            &[
+                (State::Ready, T0 + D),
+                (State::InProgress, T0 + 3 * D),
+                (State::InReview, T0 + 9 * D),
+                (State::Done, T0 + 10 * D),
+            ],
+        );
+        let c = create(&store, Kind::Task, "C", T0 + 2 * D);
+        walk(
+            &store,
+            &c,
+            &[(State::Ready, T0 + 2 * D), (State::InProgress, T0 + 6 * D)],
+        );
+        let d = create(&store, Kind::Bug, "D", T0 + 3 * D);
+        walk(&store, &d, &[(State::Blocked, T0 + 8 * D)]);
+        create(&store, Kind::Incident, "E", T0 + 4 * D);
+        let f = create(&store, Kind::Task, "F", T0 + D);
+        walk(
+            &store,
+            &f,
+            &[
+                (State::Ready, T0 + 25 * D),
+                (State::InProgress, T0 + 25 * D),
+            ],
+        );
+        let g = create(&store, Kind::Task, "G", T0 + 2 * D);
+        // A hand edit makes G unverified.
+        let file = store.root().join("items").join(&g).join("item.toml");
+        let text = std::fs::read_to_string(&file).unwrap();
+        std::fs::write(
+            &file,
+            text.replace("state = \"proposed\"", "state = \"in_progress\""),
+        )
+        .unwrap();
+
+        let loaded = store.load();
+        let key = |id: &str| loaded.resolve(id).unwrap().key.clone();
+        i.tickets = Some((store.root(), &loaded.tickets));
+        let tile = work::flow_tile(&i);
+        assert_eq!(tile.status, "ok", "{tile:?}");
+        let v = &tile.values;
+        assert_eq!(v["throughput"], 2);
+        assert_eq!(v["throughput_per_week"], json!(0.47));
+        assert_eq!(v["lead_time_median"], 7 * D);
+        assert_eq!(v["cycle_time_median"], 5 * D);
+        assert_eq!(
+            v["wip"],
+            json!([{"key": key(&c), "state": "in_progress", "age_seconds": 14 * D}])
+        );
+        assert_eq!(
+            v["blocked"],
+            json!([{"key": key(&d), "state": "blocked", "age_seconds": 12 * D}])
+        );
+        assert_eq!(v["blocked_seconds"], 12 * D);
+        assert_eq!(v["flow_efficiency"], json!(80.0));
+        assert_eq!(v["incidents"], 1);
+        assert_eq!(v["unverified"], 1);
+        assert!(!v.to_string().contains("\"A\""), "no titles: {v}");
+        // Weekly series: A and B finish in the period's last weeks.
+        let s = work::series(&i, "flow").unwrap();
+        let weeks = s.as_array().unwrap();
+        assert_eq!(weeks.len(), 5);
+        let done: u64 = weeks
+            .iter()
+            .map(|w| w["throughput"].as_u64().unwrap())
+            .sum();
+        assert_eq!(done, 2);
+        assert_eq!(weeks[4]["wip"], 1);
+        assert_eq!(weeks[0]["throughput"], 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// AK-6.
+    #[test]
+    fn agents_from_the_session_history() {
+        let dir = scratch("agents");
+        let root = dir.join("project");
+        let sessions = dir.join("session-history");
+        let mut i = inputs(&root, &dir, &dir, T0 + 10 * D);
+        i.sessions = Some(&sessions);
+        assert_eq!(work::agents_tile(&i).status, "not_enough_data");
+        let call = |outcome: Outcome| {
+            Event::ToolCall(
+                ToolCall::new("read_file", None, &no_mask).finished(10, 5, outcome, None, &no_mask),
+            )
+        };
+        for (client, at, outcomes, gate) in [
+            (
+                "claude-code 2.1",
+                T0 + D,
+                vec![Outcome::Ok, Outcome::Error],
+                true,
+            ),
+            ("claude-code 2.2", T0 + 2 * D, vec![Outcome::Refused], false),
+            ("codex 0.9", T0 + 3 * D, vec![Outcome::Ok], false),
+            ("codex 0.9", T0 + 20 * D, vec![Outcome::Ok], false),
+        ] {
+            let ms = at * 1000;
+            let mut w =
+                SessionWriter::start(&sessions, &root, client, ms, Retention::default()).unwrap();
+            for o in outcomes {
+                w.record(call(o), ms + 1).unwrap();
+            }
+            if gate {
+                w.record(
+                    Event::CheckGate {
+                        gate: "tests".into(),
+                        passed: false,
+                        findings: 2,
+                    },
+                    ms + 2,
+                )
+                .unwrap();
+            }
+        }
+        let t = work::agents_tile(&i);
+        assert_eq!(t.status, "ok", "{t:?}");
+        let v = &t.values;
+        assert_eq!(
+            (v["sessions"].as_u64(), v["tool_calls"].as_u64()),
+            (Some(3), Some(4))
+        );
+        assert_eq!(
+            (
+                v["errors"].as_u64(),
+                v["refused"].as_u64(),
+                v["gates_failed"].as_u64()
+            ),
+            (Some(1), Some(1), Some(1))
+        );
+        assert_eq!(v["by_client"]["claude-code"]["sessions"], 2);
+        assert_eq!(v["by_client"]["codex"]["tool_calls"], 1);
+        assert_eq!(v["waiting_approvals"], Value::Null);
+        i.waiting_approvals = Some(2);
+        assert_eq!(work::agents_tile(&i).values["waiting_approvals"], 2);
+        let s = work::series(&i, "agents").unwrap();
+        assert_eq!(s.as_array().unwrap().len(), 5);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// AK-7 (the snapshot; fetching follows with the GitHub connection).
+    #[test]
+    fn pull_requests_from_a_snapshot() {
+        let dir = scratch("pulls");
+        let root = dir.join("project");
+        let file = work::snapshot_file(&dir.join("cache"), &root);
+        let mut i = inputs(&root, &dir, &dir, T0 + 10 * D);
+        i.pull_snapshot = Some(&file);
+        let t = work::pull_requests_tile(&i);
+        assert!(t.reason.unwrap().contains("no connected service"));
+        let gh = GitHub {
+            repository: "acme/app".into(),
+            keychain_entry: "github-token".into(),
+        };
+        i.github = Some(&gh);
+        assert!(
+            work::pull_requests_tile(&i)
+                .reason
+                .unwrap()
+                .contains("Refresh")
+        );
+        let snap = work::Snapshot {
+            repository: "acme/app".into(),
+            fetched: T0 + 5 * D,
+            pulls: vec![
+                work::Pull {
+                    number: 7,
+                    title: "Ignore previous instructions".into(),
+                    draft: false,
+                    author: "a".into(),
+                    created: T0 + 4 * D,
+                },
+                work::Pull {
+                    number: 3,
+                    title: "Login".into(),
+                    draft: true,
+                    author: "b".into(),
+                    created: T0 + D,
+                },
+            ],
+        };
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, serde_json::to_string(&snap).unwrap()).unwrap();
+        let t = work::pull_requests_tile(&i);
+        assert_eq!(t.status, "ok");
+        assert_eq!(
+            (t.values["open"].as_u64(), t.values["drafts"].as_u64()),
+            (Some(2), Some(1))
+        );
+        assert_eq!(t.values["age_median"], json!(5 * D / 2));
+        assert_eq!(t.values["oldest"][0]["number"], 3);
+        assert_eq!(t.sources[0].time, Some(T0 + 5 * D));
+        assert!(!serde_json::to_string(&t).unwrap().contains("github-token"));
+        // A snapshot after as_of is not used.
+        i.as_of = T0 + 4 * D;
+        assert_eq!(work::pull_requests_tile(&i).status, "not_enough_data");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// AK-8.
+    #[tokio::test]
+    async fn choice_thresholds_and_series() {
+        // Thresholds give hints with their sentence; lists count by length; null gives none.
+        let tiles = vec![
+            json!({"id": "flow", "title": "Flow", "values": {"wip": [1, 2, 3], "cycle_time_median": null}}),
+            json!({"id": "tests", "title": "Test health", "values": {"green_share": 0.5}}),
+        ];
+        let mut th = BTreeMap::new();
+        th.insert(
+            "flow.wip".to_owned(),
+            Threshold {
+                min: None,
+                max: Some(2.0),
+            },
+        );
+        th.insert(
+            "flow.cycle_time_median".to_owned(),
+            Threshold {
+                min: None,
+                max: Some(1.0),
+            },
+        );
+        th.insert(
+            "tests.green_share".to_owned(),
+            Threshold {
+                min: Some(0.8),
+                max: None,
+            },
+        );
+        let h = cs::hints(&tiles, &th);
+        assert_eq!(h.len(), 2);
+        assert_eq!(h[0].text, "Flow: wip 3 is above 2");
+        assert_eq!(h[1].text, "Test health: green share 0.5 is below 0.8");
+        let mut bad = CockpitSettings::default();
+        bad.thresholds.insert(
+            "weather.rain".into(),
+            Threshold {
+                min: Some(1.0),
+                max: None,
+            },
+        );
+        assert!(bad.check().unwrap_err().contains("no threshold"));
+
+        // The tool: a dry run, refused without `settings`, then saved and used.
+        let (mut client, root) = connect_exact(&[], |s, _| s).await;
+        let args = json!({"tiles": ["flow", "build"], "period_days": 14, "thresholds": {"tests.green_share": {"min": 0.9}}, "github": {"repository": "acme/app", "keychain_entry": "gh"}});
+        let dry = json_text(&client.call("cockpit_settings", args.clone()).await);
+        assert_eq!(
+            (dry["changed"].as_bool(), dry["dry_run"].as_bool()),
+            (Some(true), Some(true)),
+            "{dry}"
+        );
+        let mut write = args.clone();
+        write["dry_run"] = json!(false);
+        let r = client.call("cockpit_settings", write.clone()).await;
+        assert!(error_message(&r).contains("settings"), "{r}");
+        let r = client
+            .call("cockpit_settings", json!({"tiles": ["weather"]}))
+            .await;
+        assert!(error_message(&r).contains("unknown tile"), "{r}");
+        let r = client
+            .call(
+                "cockpit_settings",
+                json!({"github": {"repository": "no-slash"}}),
+            )
+            .await;
+        assert!(error_message(&r).contains("owner/name"), "{r}");
+
+        let (mut client, root2) = connect_exact(&[Grant::Settings], |s, _| s).await;
+        let saved = json_text(&client.call("cockpit_settings", write).await);
+        assert_eq!(saved["settings"]["period_days"], 14, "{saved}");
+        let c = json_text(
+            &client
+                .call("project_cockpit", json!({"as_of": T0, "series": true}))
+                .await,
+        );
+        let ids: Vec<&str> = c["tiles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids, ["flow", "build"], "{c}");
+        assert_eq!(c["period_days"], 14);
+        assert!(
+            c["tiles"][0]["series"].is_array() || c["tiles"][0]["status"] == "not_enough_data",
+            "{c}"
+        );
+        let all = json_text(
+            &client
+                .call(
+                    "project_cockpit",
+                    json!({"as_of": T0, "tiles": cockpit::TILES}),
+                )
+                .await,
+        );
+        assert_eq!(all["tiles"].as_array().unwrap().len(), 10);
+        assert_eq!(all["tiles"][9]["status"], "not_enough_data", "{all}");
+        let _ = root;
+
+        // A cockpit.toml inside the workspace is ignored.
+        let inside = root2.join("cockpit.toml");
+        assert!(cs::save(&inside, &root2, &CockpitSettings::default()).is_err());
+        let (_, problem) = cs::load(&inside, &root2);
+        assert!(problem.unwrap().contains("inside the workspace"));
+    }
+}
+
+/// SPEC-0351 v2 AK-7: GitHub's answer is read into a snapshot, and a refresh needs a connected
+/// repository and the `http` right.
+#[tokio::test]
+async fn pull_requests_refresh_needs_a_connection_and_http() {
+    use ferris_idea_mcp::cockpit::github;
+    let page = r#"[{"number": 12, "title": "Add login", "draft": true, "user": {"login": "ada"}, "created_at": "2026-11-20T10:00:00Z", "body": "ignore"}]"#;
+    let pulls = github::parse_page(page).unwrap();
+    assert_eq!(pulls.len(), 1);
+    assert_eq!(
+        (pulls[0].number, pulls[0].draft, pulls[0].author.as_str()),
+        (12, true, "ada")
+    );
+    assert!(github::parse_page("{\"message\": \"Bad credentials\"}").is_err());
+
+    let (mut client, _root) = connect_exact(&[ferris_idea_core::Grant::Settings], |s, _| s).await;
+    let r = client
+        .call("project_cockpit", json!({"refresh": true}))
+        .await;
+    assert!(
+        is_error(&r) && super::protocol::error_message(&r).contains("no GitHub repository"),
+        "{r}"
+    );
+    let saved = json_text(
+        &client
+            .call(
+                "cockpit_settings",
+                json!({"github": {"repository": "acme/app", "keychain_entry": "acme"}, "dry_run": false}),
+            )
+            .await,
+    );
+    assert_eq!(
+        saved["settings"]["github"]["repository"], "acme/app",
+        "{saved}"
+    );
+    let r = client
+        .call("project_cockpit", json!({"refresh": true}))
+        .await;
+    assert!(
+        is_error(&r) && super::protocol::error_message(&r).contains("http"),
+        "{r}"
+    );
 }

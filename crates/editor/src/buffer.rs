@@ -383,6 +383,57 @@ impl TextBuffer {
         self.replace(range, "")
     }
 
+    /// Applies a change made by someone else (another person in a project room, an agent, the
+    /// host) without making it an undo step of this buffer (`SPEC-0323` v10 behaviour 67): undo
+    /// keeps taking back only this buffer's own edits. The undo steps are moved past the change;
+    /// the oldest steps whose text the change touched can no longer be undone without taking the
+    /// other's work along, so they and every older step are dropped. The redo steps are dropped.
+    /// Undo steps keep their ids, so the saved state stays where it was.
+    pub fn replace_foreign(&mut self, range: Range<usize>, text: &str) -> Result<(), EditError> {
+        self.check_range(range.clone())?;
+        let deleted = self.rope.slice(range.clone()).to_string();
+        if deleted.is_empty() && text.is_empty() {
+            return Ok(());
+        }
+        self.end_group();
+        let edit = Edit {
+            offset: range.start,
+            deleted,
+            inserted: text.to_owned(),
+        };
+        self.apply(&edit);
+        self.redo.clear();
+        // The foreign change as it reads in the text after each edit, newest edit first.
+        let (mut at, removed, added) = (
+            edit.offset,
+            edit.deleted.chars().count(),
+            edit.inserted.chars().count(),
+        );
+        let mut keep_from = 0;
+        'steps: for s in (0..self.undo.len()).rev() {
+            for e in self.undo[s].edits.iter_mut().rev() {
+                let put_in = e.inserted.chars().count();
+                if at + removed <= e.offset {
+                    // Wholly before this edit's text: the edit moves.
+                    e.offset = e.offset + added - removed;
+                } else if at >= e.offset + put_in {
+                    // Wholly after it: the change reads further left before this edit.
+                    at = at - put_in + e.deleted.chars().count();
+                } else {
+                    keep_from = s + 1;
+                    break 'steps;
+                }
+            }
+            // The noted carets no longer fit the moved text.
+            self.undo[s].before = None;
+            self.undo[s].after = None;
+        }
+        if keep_from > 0 {
+            self.undo.drain(..keep_from);
+        }
+        Ok(())
+    }
+
     /// Starts an undo group: all edits until [`TextBuffer::end_group`] are
     /// undone and redone as one step. Nested calls are flattened.
     pub fn begin_group(&mut self) {
@@ -645,6 +696,49 @@ pub fn line_hunks(old: &str, new: &str) -> Vec<(Range<usize>, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// SPEC-0323 v10 AK-41: another person's change is no undo step; undo moves past it.
+    #[test]
+    fn a_foreign_change_is_not_undone_and_own_steps_move_past_it() {
+        let mut b = TextBuffer::from_text("hello world\nsecond line\n");
+        b.insert(11, " (me)").unwrap();
+        b.delete(0..1).unwrap();
+        assert_eq!(b.text(), "ello world (me)\nsecond line\n");
+        // Before the own edits, between them and after them.
+        b.replace_foreign(0..0, "Bob: ").unwrap();
+        b.replace_foreign(15..15, "!").unwrap();
+        let end = b.len_chars();
+        b.replace_foreign(end..end, "tail\n").unwrap();
+        assert_eq!(b.text(), "Bob: ello world! (me)\nsecond line\ntail\n");
+        assert!(b.undo());
+        assert_eq!(b.text(), "Bob: hello world! (me)\nsecond line\ntail\n");
+        assert!(b.undo());
+        assert_eq!(b.text(), "Bob: hello world!\nsecond line\ntail\n");
+        assert!(!b.undo(), "the foreign changes are no steps");
+        // Redo brings the own edits back around the foreign text.
+        assert!(b.redo());
+        assert!(b.redo());
+        assert_eq!(b.text(), "Bob: ello world! (me)\nsecond line\ntail\n");
+    }
+
+    /// SPEC-0323 v10 behaviour 67: a change inside the own text drops the steps it touched and
+    /// every older one, so an undo never takes another person's work along; redo is dropped.
+    #[test]
+    fn a_foreign_change_inside_own_text_drops_the_steps_it_touched() {
+        let mut b = TextBuffer::from_text("ab");
+        b.insert(1, "XYZ").unwrap(); // aXYZb
+        b.insert(5, "!").unwrap(); // aXYZb!
+        b.insert(0, ">").unwrap(); // >aXYZb!
+        assert!(b.undo());
+        assert_eq!(b.text(), "aXYZb!");
+        b.replace_foreign(2..3, "-").unwrap(); // inside XYZ
+        assert_eq!(b.text(), "aX-Zb!");
+        assert!(!b.redo(), "redo is gone");
+        assert!(b.undo(), "the newer step still undoes");
+        assert_eq!(b.text(), "aX-Zb");
+        assert!(!b.undo(), "the touched step and older ones are gone");
+        assert_eq!(b.text(), "aX-Zb");
+    }
 
     /// SPEC-0071 v9 AK-9.
     #[test]

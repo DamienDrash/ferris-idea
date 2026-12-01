@@ -1,6 +1,8 @@
 # SPEC-0061: Window chrome in the Islands layout
 
-- **Version:** 19 · **Date:** 2026-11-17 (v19: the selected editor tab in the active colours only
+- **Version:** 20 · **Date:** 2026-11-26 (v20: Zoom IDE — the zoom actions of the keymap zoom
+  every window as a whole in steps, kept in the settings, behaviour 69, AK-38; thirteenth package of
+  docs/research/KEYMAP_COVERAGE.md); 2026-11-17 (v19: the selected editor tab in the active colours only
   while the keyboard focus is in its editor, else in the theme's inactive colours with their border,
   behaviour 6a, AK-v19, OBS-0079 L4; v18 is taken by an open change); 2026-11-16 (v18: Emoji & Symbols opens the system's character palette, behaviour 68; eleventh package of docs/research/KEYMAP_COVERAGE.md); 2026-11-14 (v17: the icon gaps of OBS-0046 — the open Structure icon, a Notifications tool window, the Build button after the first build, Run and Debug grey without anything to run, the menu marker on the Project window's "+", behaviours 63–67; v16: Stop Background Processes… (`StopBackgroundProcesses`) lists the running background tasks of the window that can be stopped and stops the chosen one, behaviour 62, AK-v16; seventh package of docs/research/KEYMAP_COVERAGE.md; v15: two quick clicks on a control of the title bar press the control twice and never zoom the window, behaviour 61 — second window check of 2026-11-14; v14: the project colour of the main toolbar in the Islands themes from the theme, behaviour 28a, OBS-0047 T1; v13: the tool windows shown at quitting come back, behaviour 59; a diff tab in front names its own file in the navigation bar, behaviour 60 — window check of 2026-11-14); 2026-11-13 (v12: full screen from the keyboard, the keymap's `ToggleFullScreen`, behaviour 58); 2026-11-07 (v2: the status bar stays free; v3: the breadcrumbs end at the
   symbol under the caret, behaviour 5a; v4: window structure before the new comparison with OBS-0007 —
@@ -603,6 +605,21 @@ window background, a main toolbar in the title bar, a tool window stripe and a s
     focused text input. macOS itself takes its key ⌃⌘Space with its default settings, so the
     action is reached by Find Action. On other systems the status bar says that there is no
     such palette. [DOC, GEN]
+69. **v20 – Zoom IDE:** `ZoomInIdeAction` (⌃⌥= in the bundled macOS keymap, Alt+Shift+= in
+    the default one), `ZoomOutIdeAction` (⌃⌥-, Alt+Shift+-) and `ResetIdeScaleAction` (⌃⌥0, Alt+Shift+0) zoom every window of
+    Ferris IDEA as a whole — editor, tool windows, toolbar, status bar, popups and dialogs drawn
+    in the window — by the steps 50, 67, 75, 80, 90, 100, 110, 125, 150, 175 and 200 %; Zoom In
+    and Zoom Out go to the next step and stop at the ends, Reset goes back to 100 %. The window's
+    size on screen stays; it shows less or more. Text stays sharp: the window draws at the
+    display's scale times the zoom. The zoom is kept in the settings (`appearance.ide_zoom`, in
+    percent, clamped to 50–200) and restored at the next start; a new window opens with it.
+    The status says "Zoom 110 %". View › Appearance › Zoom IDE holds Zoom In, Zoom Out and Reset Zoom
+    (SPEC-0124 v20 behaviour 21). The editor's own font size (`EditorIncreaseFontSize…`,
+    SPEC-0058) is apart from it and stays. Pointer, scroll and drop positions and the places the
+    input method asks for follow the zoom (`vendor/gpui/FERRIS_IDEA.md`, change 11). An agent
+    sets the zoom with the same actions through the UI driver's `press` (effect `none`); no tool
+    of its own. [OSS: ids and keys of the ported keymaps; GEN: IDEs and browsers zoom
+    their whole window in steps around 100 %; the steps and the menu labels are Ferris IDEA's]
 
 ## Acceptance criteria
 - **AK-1** Project initials, branch from `HEAD` and from a worktree's `.git` file, detached head and no
@@ -795,6 +812,15 @@ window background, a main toolbar in the title bar, a tool window stripe and a s
   none (they keep the accent tint). On screen: next comparison run.
 - **AK-v18 (behaviour 68)** `EmojiAndSymbols` is carried out (`docs/research/KEYMAP_COVERAGE.md`);
   the palette itself is a hand test on macOS (the test window has none).
+- **AK-38 (v20, behaviour 69)** `ide_zoom_impl::tests::zoom_goes_by_steps` (steps up and down, the
+  ends, values between steps, the status text); `ide_settings::tests::ide_zoom_is_kept_and_clamped`
+  (100 for a file without it, kept as written, clamped to 50–200); in a window of the test harness
+  (`thirteenth_package_keymap.rs::zoom_ide_zooms_the_window`): a zoom of 1.25 draws at 1.25 times
+  the display's scale in a viewport of the content size divided by 1.25, 9.0 is clamped to 3.0,
+  the next frame gives the window the zoom of the settings (100 %) and its size back; the menu items (`menus::tests::zoom_ide_is_in_view_appearance`); the
+  effects (`security::tests::thirteenth_package_actions_declare_their_effects`); the changes of
+  gpui dispatch no input (`crates/uidriver/tests/it/scans.rs`). The actions on screen, with the
+  pointer and the input method in a zoomed window: by hand (open).
 
 ## Out of scope
 The AI stripe button (no such tool

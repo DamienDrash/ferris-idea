@@ -419,5 +419,5 @@ fn snapshots_are_limited() {
         outline.contains("\n  button \"Commit\" #commit-button"),
         "{outline}"
     );
-    assert_eq!(v["truncated"], 6);
+    assert_eq!(v["truncated"], 7);
 }

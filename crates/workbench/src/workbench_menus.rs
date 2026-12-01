@@ -30,6 +30,8 @@ pub enum MenuPlace {
     Editor,
     /// The database tree.
     Database,
+    /// A row of the Containers window (`SPEC-0119` v7 behaviour 22).
+    Containers,
     /// The "New" popup (⌘N, File › New…).
     New,
     /// The line-number gutter of the editor (`SPEC-0277` behaviour 1).
@@ -235,21 +237,25 @@ impl WorkbenchView {
                     .active_path()
                     .is_some_and(|p| crate::http_model::is_request_file(&p));
                 let room = self.room_can_comment();
+                let claude = ferris_idea_claude_link::connected(&self.root);
                 // SPEC-0096 v6 behaviour 8: Run All Requests in File in a request file's menu.
                 // SPEC-0323 v8 behaviour 54: Add Comment in a room.
                 crate::room_comments_model::with_comment_entry(
-                    model::with_http_entries(
-                        model::with_sql_entries(
-                            model::editor_menu(&model::EditorTarget {
-                                selection,
-                                runnable,
-                                repository,
-                                annotated,
-                                debugging,
-                            }),
-                            sql,
+                    model::with_claude_code_entry(
+                        model::with_http_entries(
+                            model::with_sql_entries(
+                                model::editor_menu(&model::EditorTarget {
+                                    selection,
+                                    runnable,
+                                    repository,
+                                    annotated,
+                                    debugging,
+                                }),
+                                sql,
+                            ),
+                            request_file,
                         ),
-                        request_file,
+                        claude,
                     ),
                     room,
                 )
@@ -272,6 +278,7 @@ impl WorkbenchView {
                 model::database_menu(t)
             }
             MenuPlace::New => model::new_entries(),
+            MenuPlace::Containers => self.containers_menu(cx),
             MenuPlace::Terminal => {
                 let ai = crate::appearance::ide_settings(cx).ai;
                 let view = self.terminal();
@@ -433,6 +440,7 @@ impl WorkbenchView {
                 self.tree_item(action, path, window, cx);
             }
             MenuPlace::Database => self.database_item(action, window, cx),
+            MenuPlace::Containers => self.containers_menu_item(action, cx),
             // Open In acts on the editor's file (SPEC-0275 v6 behaviour 14b).
             MenuPlace::Editor if matches!(action, model::REVEAL | model::OPEN_IN_TERMINAL) => {
                 if let Some(path) = self.active_path() {
@@ -2384,6 +2392,32 @@ mod tests {
             "Delete folder \"src\" with 1 file and 1 folder?"
         );
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// SPEC-0281 v5 AK-11: what a screen reader announces when the Delete question appears while
+    /// Ferris IDEA is not the active application — the question, its detail and both answers in
+    /// order; blank parts are left out and an open sentence is closed.
+    #[test]
+    fn delete_alert_announcement_names_question_detail_and_answers() {
+        let (message, detail, buttons) = (
+            "Delete file \"report.sql\"?".to_string(),
+            "Deleted files stay in Local History.",
+            ["Delete", "Cancel"],
+        );
+        let answers = [
+            gpui::PromptButton::ok(buttons[0]),
+            gpui::PromptButton::cancel(buttons[1]),
+        ];
+        assert_eq!(
+            gpui::prompt_announcement(&message, Some(detail), &answers),
+            "Delete file \"report.sql\"? Deleted files stay in Local History. \
+             Buttons: Delete, Cancel."
+        );
+        assert_eq!(
+            gpui::prompt_announcement("Trust this project", Some("  "), &answers[..1]),
+            "Trust this project. Buttons: Delete."
+        );
+        assert_eq!(gpui::prompt_announcement(" ", None, &[]), "");
     }
 
     /// SPEC-0275 v17 AK-39: the New popup opens with its first entry chosen; the other menus

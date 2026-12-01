@@ -1,8 +1,12 @@
 # ADR-0036: Windows support — MSVC first, owner-only ACLs, phased from compile to installer
 
-- **Status:** proposed · **Version:** 1 · **Date:** 2026-11-18 · written on the Project Owner's
-  request of 2026-11-18 ("prepare Windows"). Preparation only: nothing was downloaded, no Microsoft
-  licence was accepted, no Windows image was obtained. Rule 12 ("security first") applies
+- **Status:** proposed; phase W1 in progress since 2026-11-24 · **Version:** 3 · **Date:**
+  2026-11-18, updated 2026-11-24 · written on the Project Owner's request of 2026-11-18 ("prepare
+  Windows"). On 2026-11-24 the Project Owner answered PO-STATUS question 49 with "Jetzt vorbereiten":
+  W1 started without Microsoft tools, UTM was downloaded (C3), the VM steps are written down
+  (WINDOWS_VM.md). The same day he decided D3 (owner-only ACLs in a small
+  crate of their own that may use `unsafe`). Still no Microsoft licence accepted and no Windows image
+  obtained. Rule 12 ("security first") applies
   throughout; every option that is weaker, costs money or needs a licence is named as the Project
   Owner's decision (open questions at the end).
 - **Related:** [Windows port inventory](../architecture/WINDOWS_PORT.md) (the findings this ADR
@@ -67,10 +71,11 @@ consent C1. Until then, only the already installed `x86_64-pc-windows-gnu` targe
 
 ### 3. Security rules for the port (binding for every Windows change)
 
-1. **Owner-only ACL module.** One module (proposed `ferris_idea_core::private_fs`) replaces every
-   0600/0700 and every "readable by others" check: on Windows a protected DACL with a single entry
-   for the current user's SID; checks refuse NULL or unprotected DACLs and entries for other SIDs.
-   It fails closed.
+1. **Owner-only ACL module.** `ferris_idea_core::private_fs` replaces every 0600/0700 and every
+   "readable by others" check: on Windows a protected DACL with a single entry for the current
+   user's SID (full control) and that SID as owner, set when the file or folder is created; checks
+   refuse NULL or unprotected DACLs, entries for other SIDs, another owner and links. It fails
+   closed. The Win32 calls are in the crate `ferris-idea-win-acl` (D3).
 2. **No silent fallback.** A `cfg(not(unix))` branch that returns success without doing the work is
    forbidden; a scan test enforces it. The weak fallbacks listed in the inventory are fixed before a
    Windows build is offered to anyone.
@@ -129,8 +134,16 @@ for x64 checks. (b) only if (a) proves too slow.
 | Fits an IDE | yes: unrestricted access to tool chains, PATH, child processes | partly: file system and registry virtualisation and the package identity get in the way of spawning compilers, debuggers and shells; needs a signature to install at all |
 | Tooling | WiX Toolset (licence terms of the version used must be checked by the Project Owner, consent C6) | `makeappx.exe`/`signtool.exe` from the Windows SDK (consent C1) |
 
-**Proposed:** a ZIP for test builds (phase 2–3), a per-user **MSI** for releases (phase 4); MSIX
-only if a store listing is wanted later. **Signing:** Authenticode with an OV or EV certificate or a
+**Decided by the Project Owner (2026-11-25): every Windows release ships two variants.**
+
+| Variant | What | Rules |
+|---|---|---|
+| **Package** | per-user **MSI** below `%LOCALAPPDATA%\Programs\FerrisIDEA`, Start menu entry, clean uninstall | no administrator rights; MSIX only if a store listing is wanted later |
+| **Standalone** | a **ZIP** that runs from any folder without installing (`ferris-idea.exe` and its files, nothing else) | the same binaries as the package; no installer, no registry entries, no administrator rights; settings and data in the user profile as with the package, so both variants can be switched without loss |
+
+Both variants come from one build of one commit, carry the version in their file names, have
+SHA-256 sums next to them and the same signature or unsigned marking (rule 3.9). Test builds
+(phases 2–3) are the standalone ZIP. **Signing:** Authenticode with an OV or EV certificate or a
 cloud signing service — each costs money every year (consent C7). Without it, SmartScreen warns on
 every download; builds stay "unsigned, for testing" (rule 3.9). No auto-updater (ADR-0007); a
 `winget` manifest may follow a signed release.
@@ -140,11 +153,22 @@ every download; builds stay "unsigned, for testing" (rule 3.9). No auto-updater 
 | Phase | Goal | Done when |
 |---|---|---|
 | **W0 Preparation** (this ADR) | inventory, decisions, consents asked | ADR accepted, consents answered |
-| **W1 Compile** | the whole workspace compiles for `x86_64-pc-windows-msvc`; owner-only ACL module; weak fallbacks removed; `cfg` review of `workbench`/`app`; `nix` dev-dependency of `remote` fixed | `cargo xwin check --workspace --all-targets` green in the compile lane |
+| **W1 Compile** (in progress) | the whole workspace compiles for `x86_64-pc-windows-msvc`; owner-only ACL module; weak fallbacks removed; `cfg` review of `workbench`/`app`; `nix` dev-dependency of `remote` fixed | `cargo xwin check --workspace --all-targets` green in the compile lane |
 | **W2 Headless core and `ferris-idea serve`** | Job Objects, program lookup, paths, named pipes, Credential Manager, ConPTY shell, Git hooks, `ferris-idea serve`/`ferris-idea mcp`/`ferris-idea-serve` with the `mcp` feature | tests of `core`, `editor`, `languages`, `vcs`, `session`, `serve`, `mcp`, `database`, `terminal`, `debugger` pass on the Windows VM; functional tests over MCP stdio pass; security tests for each rule of decision 3 |
 | **W3 Window** | GPUI Windows backend, drawn menu bar, keymap, fonts, prompts with the safe-answer rule, window self-test | the window self-test passes on the Windows VM; hand tests of a Windows round done |
-| **W4 Installer** | MSI, marking of unsigned builds, `aarch64-pc-windows-msvc`, signing if decided | MSI installs and uninstalls per user without administrator rights; Windows on ARM self-test passes |
+| **W4 Installer** | both release variants (decision 6): per-user MSI and standalone ZIP from one build, marking of unsigned builds, `aarch64-pc-windows-msvc`, signing if decided | MSI installs and uninstalls per user without administrator rights; the ZIP runs unpacked from any folder; both pass the window self-test; Windows on ARM self-test passes |
 | **W5 Later** | ETW profiler, native file watching, UI Automation (ADR-0027 phase 4), OS sandbox for agent runs (AppContainer) | own specs |
+
+**W1 progress (2026-11-24).** `scripts/windows-check.sh` checks every package for
+`x86_64-pc-windows-gnu` without a C compiler: 14 crates compile (`claude-link`, `core`, `debugger`,
+`editor`, `http`, `plugins`, `profiler`, `refactoring`, `sandbox`, `session`, `terminal`, `ui`,
+`uidriver`, `vault`), the other 18 stop at C code (`ring`, tree-sitter, SQLite, DuckDB, ODPI-C), none
+has a Rust error in what was reached. Every weak fallback of the inventory and eleven more found
+now fail closed off Unix (decision 3.2), through `ferris_idea_core::private_fs`. With D3 decided,
+the owner-only ACLs of decision 3.1 replace those eleven refusals and the TLS key check on Windows
+(crate `ferris-idea-win-acl`, compiled by `scripts/windows-check.sh` with its tests; the tests run
+only on Windows). Other systems without POSIX modes still refuse. Details:
+[WINDOWS_PORT.md](../architecture/WINDOWS_PORT.md#compile-check-2026-11-24-w1-progress).
 
 ### 8. Proposed ROADMAP entries (not entered, not ticked)
 
@@ -156,7 +180,7 @@ For ROADMAP once this ADR is accepted, as a new milestone with weight 0 (platfor
 > - [ ] **M21.1 Kompilieren: ganzer Workspace für `x86_64-pc-windows-msvc`, Modul für Nur-Besitzer-ACLs, keine stillen `cfg(not(unix))`-Rückfälle, Kompilier-Spur im CI**
 > - [ ] **M21.2 Kopfloser Kern und `ferris-idea serve` auf Windows: Job Objects, Programmsuche mit `PATHEXT`, Pfade, Named Pipes, Credential Manager, ConPTY; Tests auf der Windows-VM**
 > - [ ] **M21.3 Fenster auf Windows: GPUI-Windows-Backend, Menüleiste, Tastenbelegung, Schriften, Fenster-Selbsttest**
-> - [ ] **M21.4 Installer (MSI pro Benutzer), Kennzeichnung unsignierter Builds, `aarch64-pc-windows-msvc`, Signatur falls entschieden**
+> - [ ] **M21.4 Release in zwei Varianten aus einem Build: Paket (MSI pro Benutzer) und Standalone (ZIP ohne Installation); Kennzeichnung unsignierter Builds, `aarch64-pc-windows-msvc`, Signatur falls entschieden**
 > - [ ] **M21.5 Später: ETW-Profiler, natives Dateibeobachten, UI Automation, Sandbox für Agentenläufe**
 
 M6.14 ("every host") stays as it is; it is ticked only after a run on a real Windows host, which
@@ -193,7 +217,8 @@ These are also PO-STATUS question 49. C-numbers are consents, D-numbers decision
    installed GNU target, crates with C code unchecked.
 2. **C2 Windows image and licence:** which Windows 11 (ARM) image and licence — evaluation/Insider
    image with a Microsoft account, or a bought licence? *Default:* none; no Windows tests.
-3. **C3 UTM download** (free, open source) for the VM on the Mac. *Default:* no.
+3. **C3 UTM download** (free, open source) for the VM on the Mac. *Answered 2026-11-24:* yes; UTM
+   v5.0.9-2 is in `~/Tools/windows-port/utm/` (checksum and signature in WINDOWS_VM.md).
 4. **C4 Cloud VM** (costs money). *Default:* no.
 5. **C5 GitHub-hosted Windows runners within free minutes** (turning on `HOSTED_RUNNERS` for the
    Windows jobs only). *Default:* off.
@@ -205,7 +230,28 @@ These are also PO-STATUS question 49. C-numbers are consents, D-numbers decision
    unsigned and not published.
 9. **D2 Priority:** where Windows comes relative to GO-4, the SQL beta and 1.0. *Default:* after the
    beta of both priority workflows; W1 (compile) may start earlier because it only touches code.
+10. **D3 How the owner-only ACLs are written** (decision 3.1). The workspace forbids `unsafe` code
+   (`unsafe_code = "forbid"`), and setting a DACL needs Win32 calls. Options: (a) one small crate
+   (`ferris-idea-winsec`) that allows `unsafe` for `windows-sys` calls only, reviewed line by line,
+   as `mobile` does for its generated code; (b) an existing safe binding crate (`windows-acl`,
+   `windows-permissions`), both unmaintained for years; (c) start `icacls.exe` (part of Windows)
+   after creating each file, which leaves a window in which the file has inherited rights.
+   *Proposed:* (a), as the most secure. *Answered 2026-11-24* (chat, on the question "Darf ein
+   kleines eigenes Crate unsafe für die Windows-Zugriffsrechte nutzen?"): "ja". Built as
+   `crates/win-acl` (`ferris-idea-win-acl`): the only crate besides the existing exceptions
+   (`mobile`'s generated bindings, the AppKit and start-up calls of the binary crate `app`) with
+   `unsafe`, and only in its module of `windows-sys` calls (`windows-sys` pinned to 0.61.2, five
+   API features; MIT or Apache-2.0, no Microsoft licence to accept, unlike C1). `unsafe_code` is
+   `deny` for the crate and allowed only on that module, `unsafe_op_in_unsafe_fn` is denied,
+   clippy's `undocumented_unsafe_blocks` requires a `SAFETY:` comment on every block, and
+   `crates/win-acl/tests/no_unsafe_elsewhere.rs` fails on `unsafe` in any other crate and on a
+   crate that leaves the workspace lints. API: `create_private_file`, `create_private_dir`,
+   `create_private_dir_all`, `restrict_to_owner`, `is_owner_only`.
 
 ## Revision
 
 - v1 (2026-11-18): proposed.
+- v2 (2026-11-24): W1 started (compile check script, weak fallbacks fail closed, C3 answered), D3
+  added.
+- v3 (2026-11-24): D3 answered ("ja"); `ferris-idea-win-acl` writes and checks the owner-only
+  ACLs, `private_fs`, the vault and the TLS key check use it on Windows.

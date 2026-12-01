@@ -845,7 +845,7 @@ fn to_table(e: &Entry) -> Result<toml::Table, String> {
     }
 }
 
-/// Writes `text` atomically, readable by its owner only on Unix (behaviour 5).
+/// Writes `text` atomically, readable by its owner only (behaviour 5, [`crate::private_fs`]).
 fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
     use std::io::Write;
     if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
@@ -856,13 +856,7 @@ fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
     let tmp = path.with_file_name(name);
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let written = options
-        .open(&tmp)
+    let written = crate::private_fs::open(&tmp, &mut options)
         .and_then(|mut f| f.write_all(text.as_bytes()).and_then(|()| f.sync_all()))
         .and_then(|()| std::fs::rename(&tmp, path));
     if written.is_err() {

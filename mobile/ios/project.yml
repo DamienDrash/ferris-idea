@@ -24,6 +24,7 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_NSLocalNetworkUsageDescription: "Ferris IDEA connects to your paired computer on the local network."
+        INFOPLIST_KEY_NSCameraUsageDescription: "Ferris IDEA reads the pairing QR code your computer shows. Nothing else is recorded."
         SWIFT_VERSION: "5.0"
         CODE_SIGN_STYLE: Manual
         CODE_SIGN_IDENTITY: "-"

@@ -205,6 +205,51 @@ pub fn filter(items: &[CompletionItem], prefix: &str) -> Vec<CompletionItem> {
         .collect()
 }
 
+/// One line per item of the list `shown` (in its order) with the keys [`filter`] ordered it by for
+/// the typed `prefix`, as Dump Lookup Element Weights writes them (`DumpLookupElementWeights`,
+/// `SPEC-0072` v23 behaviour 59): the position, the label, how it matches (`exact`, `prefix`,
+/// `fuzzy` with its score), whether it is callable at a call position, whether the server
+/// preselects it, the server's rank class and sort text, and where the project declares the name.
+pub fn weights(shown: &[CompletionItem], prefix: &str) -> Vec<String> {
+    let lower = prefix.to_lowercase();
+    shown
+        .iter()
+        .enumerate()
+        .map(|(i, item)| {
+            let label = item.label.trim();
+            let matched = if prefix.is_empty() {
+                "any".to_owned()
+            } else if label == prefix {
+                "exact".to_owned()
+            } else if label.to_lowercase() == lower {
+                "exact, other case".to_owned()
+            } else if label.to_lowercase().starts_with(&lower) {
+                "prefix".to_owned()
+            } else {
+                match fuzzy_match(prefix, label) {
+                    Some(m) => format!("fuzzy {}", m.score),
+                    None => "none".to_owned(),
+                }
+            };
+            let (_, _, class) = server_class(item);
+            let declared = match item.declared_in {
+                Some(crate::insight::DeclaredIn::File) => "file",
+                Some(crate::insight::DeclaredIn::Project) => "project",
+                None => "-",
+            };
+            format!(
+                "{}. {label}: match={matched} callable={} preselect={} class={} sort={} declared={declared} length={}",
+                i + 1,
+                if item.not_callable_here { "no" } else { "yes" },
+                if item.preselect { "yes" } else { "no" },
+                if item.sort_text.is_none() { "-" } else if class.is_empty() { "\"\"" } else { &class },
+                item.sort_text.as_deref().unwrap_or("-"),
+                label.chars().count(),
+            )
+        })
+        .collect()
+}
+
 /// The typed prefix at `column` (chars) of `line`: the identifier part left of the caret
 /// (behaviour 2), empty after a `.`, `<` or a blank.
 pub fn typed_prefix(line: &str, column: usize) -> String {
@@ -252,6 +297,51 @@ mod tests {
 
     fn labels(items: &[CompletionItem]) -> Vec<&str> {
         items.iter().map(|i| i.label.as_str()).collect()
+    }
+
+    /// SPEC-0072 v23 AK-45 (behaviour 59): one line per item in the list's order, with the keys
+    /// the list was ordered by.
+    #[test]
+    fn weights_name_the_keys_of_each_item() {
+        let mut path = item("path", Some("09.9999.path"));
+        path.preselect = true;
+        let items = vec![
+            item("Path", Some("15.9999.Path.99.pathlib")),
+            path,
+            item("pathlib_x", None),
+            item("os_path", None),
+        ];
+        let shown = filter(&items, "path");
+        let lines = weights(&shown, "path");
+        assert_eq!(lines.len(), 4);
+        assert_eq!(
+            lines[0],
+            "1. path: match=exact callable=yes preselect=yes class=09.9999. sort=09.9999.path declared=- length=4"
+        );
+        assert!(
+            lines[1].starts_with("2. Path: match=exact, other case "),
+            "{}",
+            lines[1]
+        );
+        assert!(
+            lines[2].starts_with("3. pathlib_x: match=prefix "),
+            "{}",
+            lines[2]
+        );
+        assert!(lines[2].contains(" class=- sort=- "), "{}", lines[2]);
+        assert!(
+            lines[3].starts_with("4. os_path: match=fuzzy "),
+            "{}",
+            lines[3]
+        );
+        assert_eq!(
+            weights(&shown, "")[0]
+                .split(": ")
+                .nth(1)
+                .map(|r| r.starts_with("match=any")),
+            Some(true)
+        );
+        assert!(weights(&[], "x").is_empty());
     }
 
     /// SPEC-0072 v18 AK-39 (behaviour 55): the prefix left of the caret, as the editor reads it.

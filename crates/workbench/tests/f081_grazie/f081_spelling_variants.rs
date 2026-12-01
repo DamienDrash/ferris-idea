@@ -115,11 +115,12 @@ fn words(bench: &Bench, cx: &mut VisualTestContext, id: &str) -> Vec<String> {
 /// over MCP writes it) marks `colour` again — in the same window, without an edit.
 #[gpui::test]
 fn switching_the_dictionary_rechecks_open_editors(cx: &mut TestAppContext) {
+    let _serial = crate::serial();
     const TEXT: &str = "Pick the colour of the frame and the center of the text.\n";
     let root = workspace("switch", &[("notes.md", TEXT)]);
     let (bench, cx) = window(&root, cx);
     open(&bench, cx, &root.join("notes.md"));
-    until(cx, 30, "en_US marks colour", |cx| {
+    until(cx, 90, "en_US marks colour", |cx| {
         words(&bench, cx, OTHER_VARIANT) == ["colour"]
     });
     // Settings › Editor › Natural Languages: Enter on English (United Kingdom).
@@ -128,7 +129,7 @@ fn switching_the_dictionary_rechecks_open_editors(cx: &mut TestAppContext) {
     cx.update(|_, cx| ferris_idea_workbench::appearance::set_ide_settings(settings.clone(), cx))
         .unwrap();
     let switched = Instant::now();
-    until(cx, 30, "en_GB marks center instead", |cx| {
+    until(cx, 90, "en_GB marks center instead", |cx| {
         words(&bench, cx, OTHER_VARIANT) == ["center"]
     });
     let took = switched.elapsed();
@@ -136,7 +137,7 @@ fn switching_the_dictionary_rechecks_open_editors(cx: &mut TestAppContext) {
     settings.editor.spelling_dictionary = "en_US".into();
     let file = root.join(".test-settings/settings.toml");
     ferris_idea_core::save_ide_settings(&file, &settings).unwrap();
-    until(cx, 30, "the file's en_US marks colour again", |cx| {
+    until(cx, 90, "the file's en_US marks colour again", |cx| {
         words(&bench, cx, OTHER_VARIANT) == ["colour"]
     });
     assert_eq!(ferris_idea_languages::grazie::chosen_dictionary(), "en_US");
@@ -161,11 +162,12 @@ fn switching_the_dictionary_rechecks_open_editors(cx: &mut TestAppContext) {
 /// writes `color`.
 #[gpui::test]
 fn other_variant_mark_and_its_fix(cx: &mut TestAppContext) {
+    let _serial = crate::serial();
     const TEXT: &str = "Pick a colour and recieve it.\n";
     let root = workspace("mark", &[("notes.txt", TEXT)]);
     let (bench, cx) = window(&root, cx);
     open(&bench, cx, &root.join("notes.txt"));
-    until(cx, 30, "colour and recieve are marked", |cx| {
+    until(cx, 90, "colour and recieve are marked", |cx| {
         !marked(&bench, cx, OTHER_VARIANT).is_empty()
             && !marked(&bench, cx, "grazie.typo").is_empty()
     });

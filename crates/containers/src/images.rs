@@ -396,6 +396,8 @@ mod tests {
             compose_service: None,
             compose_dir: None,
             networks: vec![],
+            volumes: vec![],
+            compose_number: None,
         };
         let list = [
             c("web", "nginx:1.27", "cccccccccccc"),

@@ -1,6 +1,9 @@
 # SPEC-0103: Endpoints of web frameworks
 
-- **Version:** 5 · **Date:** 2026-11-13 (v5: the rows can be searched — the Endpoints tab of
+- **Version:** 7 · **Date:** 2026-11-24 (v7: the generated request as the reference's preview has it — query
+  parameters with values, path variables as request variables, `Content-Type` and a JSON body of the request body's
+  type — and a preview of it below the list, behaviours 9 and 10, after OBS-0037 of 2026-11-24, findings EP5 to EP8;
+  the MCP fields `http` and `variables`; v6: the deviation for Generate Request, IMP-0553, after OBS-0037 of 2026-11-24, no change of behaviour; v5: the rows can be searched — the Endpoints tab of
   Search Everywhere and `query` of the MCP tool, behaviour 8; v4: one row per mapping with all its methods, the slash
   at the end of a path, no method shown for a mapping without one, REST client interfaces as rows
   of their own kind, behaviour 7, after the comparison of OBS-0037, findings EP1 to EP4; v3: the
@@ -20,7 +23,13 @@
   and Flask treat the two as different routes, Micronaut's `@Client` takes an address, a service
   name or a path and has a `path` attribute, `@FeignClient` has `path`), OBS (OBS-0037: the rows of
   the reference's list for the Spring, Jakarta EE and Quarkus sample projects, findings EP1 to
-  EP4), SPEC-0096 (requests from `.http` files). Clean room: no internals of the reference.
+  EP4; v7: OBS-0037 of 2026-11-24, EP5 to EP8: the reference's preview fills `@RequestParam` with
+  `{{$random.alphanumeric(8)}}`, writes `{id}` as `{{id}}`, adds `Content-Type: application/json` and a body with
+  `0` and `""` per field), SPEC-0096 (requests from `.http` files), SPEC-0046 (the dynamic variables
+  `$random.*` and `$uuid` the HTTP client fills on each run; v7: DOC Spring `@RequestParam`/`@RequestBody`,
+  Jakarta REST `@QueryParam` and the entity parameter without annotation, Quarkus `@RestQuery`, Micronaut
+  `@QueryValue`/`@Body`, FastAPI's rule that a parameter not in the path is a query parameter for a plain type and
+  the body for a Pydantic model). Clean room: no internals of the reference.
 - **Feature matrix rows:** F-040, F-036
 
 ## Purpose
@@ -129,6 +138,55 @@ controller.
    with the fields of behaviour 7; without `query`, or with an empty one, it returns every row
    in the order of behaviour 7 as before. [SPEC-0067; ADR-0008]
 
+9. **The request (v7, OBS-0037 EP5 to EP7):** the reference's preview showed a request with the
+   handler's parameters filled; Ferris IDEA wrote the method and the bare URL. The request of a
+   server row is now read from the handler's declaration (the parameter list of the method named
+   by the handler, at or after the row's line) and the types the project's own sources declare
+   (behaviour 5):
+   - **Path variables (EP6):** `{id}`, `{id:\d+}` (Spring, JAX-RS, FastAPI), `:id` (Express,
+     NestJS) and `<int:id>` (Flask) are written as the request variable `{{id}}`, which an
+     environment or the file defines, as in the reference.
+   - **Query parameters (EP5):** Spring `@RequestParam`, JAX-RS `@QueryParam`, Quarkus
+     `@RestQuery`, Micronaut `@QueryValue` (their `value`/`name`, else the parameter's name), and a
+     FastAPI parameter of a plain type that is not in the path or `Query(…)`, are appended in
+     declaration order as `?name=value&…`. The value is a dynamic variable the HTTP client fills on
+     each run (SPEC-0046 behaviour 3): `{{$random.alphanumeric(8)}}` for text and anything else
+     (as the reference), `{{$random.integer(0, 100)}}` for whole numbers, `{{$random.float(0, 100)}}`
+     for decimals, `{{$uuid}}` for `UUID`, `true` for booleans. A map of all parameters
+     (`@RequestParam Map<…>`) adds nothing.
+   - **Body (EP7):** a parameter with Spring `@RequestBody` or Micronaut `@Body`, the parameter
+     without annotation of a JAX-RS `POST`/`PUT`/`PATCH` method, and a FastAPI parameter whose type is
+     a class of the project (or `Body(…)`) give the header `Content-Type: application/json` and a
+     JSON body after an empty line: per field of the type, in declaration order, `0` for numbers,
+     `false` for booleans, `""` for text, dates and UUIDs, `[]` for collections (with one element
+     for a collection of a project type), `{}` for maps, the first constant of a project enum, the
+     fields of a nested project type (three levels deep), `null` for a type the project does not
+     declare. Fields are a Java class's instance fields, a record's components, a Kotlin class's
+     `val`/`var` properties, a Python class's annotated fields. A list body (`List<Product>`) is an
+     array with one element. Indent two spaces.
+   - **Not read:** header and cookie parameters, Spring's parameters without annotation (bound
+     by name), NestJS and Express handlers (no declared types in the line scan), Flask's
+     `request.args`; their requests keep the method and URL.
+   - **One result (EP10, IMP-0553):** the text Generate Request writes, the preview (behaviour 10)
+     and the MCP field `http` are the same for the same row. The block is `### title`, the request
+     line, the headers, an empty line and the body.
+   - **MCP:** `request` stays the request line (`METHOD url`, now with the query and `{{…}}`);
+     `http` is the whole block (null for a client row); `variables` lists the path variables the
+     person gives, in path order. The sources are read once per call. [OBS-0037; DOC; ADR-0008]
+
+10. **Preview (v7, OBS-0037 EP8):** below the list the window shows the request of the selected
+    row in the editor font, as behaviour 9 makes it, under a line "HTTP Request" with the link
+    "Open in Editor", which is Generate Request (behaviour 3: the same text into the same file).
+    A client row shows that it has no request. The requests are read in the background with the
+    scan, so the preview follows the selection at once. The preview has a fixed height (its line
+    and about eight lines of text; a longer request scrolls inside it), so the list keeps its
+    size when the selection moves between requests with and without a body; in a low window the
+    preview yields first, and the list keeps at least three rows. ↑, ↓, Home and End scroll the
+    list so the selected row stays in view (found in the window look of 2026-11-24: the
+    selection moved below the visible rows while the preview showed its request). The
+    reference's further tabs (OpenAPI, documentation, examples) and its Send button are not part of this version: Generate Request
+    opens the request ready for ⌘↩. [OBS-0037]
+
 ## Acceptance criteria
 - **AK-1** Spring (class prefix, `value =`, `RequestMethod`, commented mapping), JAX-RS, Micronaut in
   Kotlin, FastAPI with router prefix, Flask with two methods, Express, NestJS; ports from configuration
@@ -172,6 +230,20 @@ controller.
   `endpoints::tests::search_*`); MCP: `query` with a path, with a method prefix and with a
   handler, and every row without it (`crates/mcp/tests/it/protocol.rs`: `endpoints_query`).
 
+- **AK-10 (v7, behaviour 9)** Unit tests `endpoint_request::tests::{path_variables_of_every_framework,
+  spring_query_path_and_body, jaxrs_micronaut_kotlin_and_fastapi}`: `{{…}}` for the four path forms;
+  Spring query with name, default and a map left out, a path variable, a body of a class with a
+  static field, an enum and a list, a list body; JAX-RS `@QueryParam` beside `@Context` and an
+  entity record; Micronaut in Kotlin with `@QueryValue` and a data class; FastAPI path, query and
+  Pydantic body with `Depends` left out. `endpoints_view::tests::request_for_an_endpoint`. MCP on
+  `spring-shop` (`crates/mcp/tests/it/protocol.rs`: `frameworks_sample_project_spring`): `request` of
+  `/search` with `q`, `http` and `variables` of `PUT /api/products/{id}`.
+- **AK-11 (v7, behaviour 10)** Window test `crates/workbench/tests/it/endpoints_preview.rs`: the
+  preview follows the selection (`GET /api/products/search` with `q`, `PUT /api/products/{id}` with
+  `{{id}}` and the body) and Generate Request writes the same text. Next to the reference: the
+  requests of both rows equal its preview (OBS-0037, run of 2026-11-24 after v7); the preview in
+  Ferris IDEA's own window by eye: open.
+
 ## Out of scope
 Resolving constants in paths, prefixes from other files (`app.use('/api', router)`,
 `include_router(prefix=…)`; the one prefix read from another file is `@ApplicationPath`, behaviour
@@ -190,3 +262,10 @@ Micronaut sample (the reference's list stayed empty), the row `PATCH /api/produc
 (not read off in the reference), how the reference marks a client row and what it generates for
 it, the slash at the end outside Spring, FastAPI and Flask projects next to the reference.
 Ferris IDEA does not group the rows by module.
+Generate Request writes one request into the project's `.ferris-idea/generated-requests.http` (behaviour 3); the
+reference appends to a scratch file in its own settings folder, outside every project, and its preview offers a second
+path with a different result (IMP-0553). Since v7 the request carries query parameters, path variables as request
+variables and a JSON body, and a preview of it lies below the list (EP5 to EP8, behaviours 9 and 10). The preview has
+no tabs for OpenAPI, documentation and examples and no Send button; the reference offers other hosts in a popup after
+generating (EP9), Ferris IDEA writes the configured port. The values of query parameters other than text are
+Ferris IDEA's choice (the reference was seen with a text parameter only).

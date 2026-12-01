@@ -13,7 +13,7 @@ use ferris_idea_session::{Backend, Call, ErrorCode, Right, RpcError, SessionHand
 use serde_json::{Value, json};
 
 use crate::ring::Output;
-use crate::{HostOptions, add, internal, invalid};
+use crate::{HostOptions, Whose, add, internal, invalid};
 
 struct Run {
     owner: String,
@@ -31,7 +31,9 @@ struct Runs {
 }
 
 impl Runs {
-    fn get(&self, call: &Call) -> Result<(String, Arc<Run>), RpcError> {
+    /// The run of the call, the caller's own or, in a room, another member's
+    /// (`SPEC-0323` v11 behaviours 69 and 70).
+    fn get(&self, call: &Call) -> Result<(String, Arc<Run>, Whose), RpcError> {
         let id = crate::text(&call.params, "run")?.to_owned();
         let r = self
             .map
@@ -39,10 +41,39 @@ impl Runs {
             .unwrap_or_else(|e| e.into_inner())
             .get(&id)
             .cloned()
-            .filter(|r| r.owner == call.session.id())
             .ok_or_else(|| RpcError::new(ErrorCode::NotFound, format!("no run {id}")))?;
-        Ok((id, r))
+        let whose = crate::whose(call, &r.owner, "run", &id)?;
+        Ok((id, r, whose))
     }
+}
+
+/// How `run.list` shows a run to the caller: its own, or another room member's with `by`.
+fn listed(call: &Call, id: &str, run: &Run) -> Option<Value> {
+    let whose = crate::whose(call, &run.owner, "run", id).ok()?;
+    let mut v = run.state.lock().map(|s| s.clone()).unwrap_or_default();
+    v["run"] = json!(id);
+    v["name"] = json!(run.name);
+    v["own"] = json!(matches!(whose, Whose::Own));
+    if let Whose::Member(seat) = whose {
+        v["by"] = json!(seat.name);
+        v["client"] = json!(seat.client);
+    }
+    Some(v)
+}
+
+/// Tells the other members of the room about the run (`SPEC-0323` v11 behaviour 73).
+fn tell_room(session: &SessionHandle, id: &str, name: &str, state: Value) {
+    let Some(b) = session.backend_now() else {
+        return;
+    };
+    let Some(seat) = b.room_seat(session.id()).filter(|s| !s.guest) else {
+        return;
+    };
+    let mut v = json!({ "run": id, "name": name, "by": seat.name, "client": seat.client });
+    if let (Some(o), Some(extra)) = (v.as_object_mut(), state.as_object()) {
+        o.extend(extra.clone());
+    }
+    b.notify_room_members("room.run", v, session.id());
 }
 
 /// The configurations of `root`: `.ferris-idea/run.toml` and the ones detected from build files.
@@ -111,6 +142,22 @@ fn attach(
     let starts = (o.start_for(from.0), e.start_for(from.1));
     std::thread::spawn(move || o.attach(out, starts.0));
     std::thread::spawn(move || e.attach(err, starts.1));
+    Ok((ids, starts))
+}
+
+/// Read-only streams of another member's run (`SPEC-0323` v11 behaviours 69 and 72).
+fn watch(
+    session: &SessionHandle,
+    run: &Arc<Run>,
+    from: (Option<u64>, Option<u64>),
+) -> Result<Attached, RpcError> {
+    let none = || RpcError::new(ErrorCode::Unavailable, "the session has no connection now");
+    let out = session.open_stream().ok_or_else(none)?;
+    let err = session.open_stream().ok_or_else(none)?;
+    let ids = (out.id(), err.id());
+    let starts = (run.stdout.start_for(from.0), run.stderr.start_for(from.1));
+    run.stdout.watch(out, starts.0);
+    run.stderr.watch(err, starts.1);
     Ok((ids, starts))
 }
 
@@ -217,11 +264,13 @@ pub fn bind(backend: &Backend, options: &HostOptions) {
             }));
         }
         let ((stdout, stderr), _) = attach(&call.session, &run, (Some(0), Some(0)))?;
+        tell_room(&call.session, &id, &name, json!({ "state": "running" }));
         Ok(json!({ "run": id, "name": name, "stdout": stdout, "stderr": stderr }))
     });
     let r = Arc::clone(&runs);
     add(backend, "run", "run.stop", Right::Run, true, move |call| {
-        let (id, run) = r.get(call)?;
+        // Another member's run needs the `run` right too, which this method already asks.
+        let (id, run, _) = r.get(call)?;
         if let Some(stop) = run.stop.lock().ok().and_then(|mut s| s.take()) {
             stop();
         }
@@ -232,15 +281,24 @@ pub fn bind(backend: &Backend, options: &HostOptions) {
         backend,
         "run",
         "run.attach",
-        Right::Run,
+        Right::View,
         false,
         move |call| {
-            let (id, run) = r.get(call)?;
+            let (id, run, whose) = r.get(call)?;
             let from = (
                 call.params["stdout_from"].as_u64(),
                 call.params["stderr_from"].as_u64(),
             );
-            let ((stdout, stderr), (so, se)) = attach(&call.session, &run, from)?;
+            let ((stdout, stderr), (so, se)) = match whose {
+                Whose::Own if !crate::holds(call, Right::Run) => {
+                    return Err(RpcError::new(
+                        ErrorCode::NotGranted,
+                        "run.attach of an own run needs the right run",
+                    ));
+                }
+                Whose::Own => attach(&call.session, &run, from)?,
+                Whose::Member(_) => watch(&call.session, &run, from)?,
+            };
             Ok(json!({
                 "run": id, "stdout": stdout, "stderr": stderr,
                 "stdout_from": so, "stderr_from": se,
@@ -258,13 +316,7 @@ pub fn bind(backend: &Backend, options: &HostOptions) {
             let map = r.map.lock().unwrap_or_else(|e| e.into_inner());
             let mut list: Vec<Value> = map
                 .iter()
-                .filter(|(_, x)| x.owner == call.session.id())
-                .map(|(id, x)| {
-                    let mut v = x.state.lock().map(|s| s.clone()).unwrap_or_default();
-                    v["run"] = json!(id);
-                    v["name"] = json!(x.name);
-                    v
-                })
+                .filter_map(|(id, x)| listed(call, id, x))
                 .collect();
             list.sort_by_key(|v| v["run"].as_str().unwrap_or_default().to_owned());
             Ok(json!({ "runs": list }))
@@ -317,6 +369,13 @@ fn follow(handle: ferris_idea_core::RunHandle, run: &Run, session: &SessionHandl
                 };
                 session.post_notice("run", &title, None);
                 session.notify("run.event", v);
+                tell_room(
+                    session,
+                    id,
+                    &outcome.name,
+                    json!({ "state": "finished", "exit_code": outcome.exit_code,
+                        "success": outcome.success() }),
+                );
             }
             RunEvent::ChainStopped { failed } => {
                 session.notify(

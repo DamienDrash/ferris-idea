@@ -801,8 +801,7 @@ pub fn find_source(root: &Path, reported: &str) -> Option<PathBuf> {
 /// The last stored run in `dir`, if any; one stored before `SPEC-0120` v5 gets its project
 /// frames marked (behaviour 11).
 pub fn last_profile(dir: &Path) -> Option<ProfileRun> {
-    let mut run: ProfileRun =
-        serde_json::from_str(&fs::read_to_string(dir.join(LAST)).ok()?).ok()?;
+    let mut run: ProfileRun = read_stored(&fs::read_to_string(dir.join(LAST)).ok()?)?;
     if !run.marked
         && let Some(root) = crate::project::workspace_of(dir)
     {
@@ -811,9 +810,100 @@ pub fn last_profile(dir: &Path) -> Option<ProfileRun> {
     Some(run)
 }
 
+/// Deepest nesting of a stored profile read back: 64 frames of a JFR stack are 130 levels of JSON
+/// below the thread, more than serde_json's default limit of 128, which made such a profile
+/// unreadable (`SPEC-0120` v6). Deeper text is refused before it is parsed, so a crafted file
+/// in the project cannot exhaust the stack.
+const MAX_STORED_DEPTH: usize = 512;
+
+/// The nesting depth of JSON `text` (brackets outside strings).
+fn json_depth(text: &str) -> usize {
+    let (mut depth, mut deepest, mut in_string, mut escaped) = (0usize, 0usize, false, false);
+    for b in text.bytes() {
+        if in_string {
+            match b {
+                _ if escaped => escaped = false,
+                b'\\' => escaped = true,
+                b'"' => in_string = false,
+                _ => {}
+            }
+            continue;
+        }
+        match b {
+            b'"' => in_string = true,
+            b'{' | b'[' => {
+                depth += 1;
+                deepest = deepest.max(depth);
+            }
+            b'}' | b']' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    deepest
+}
+
+/// A stored run from its JSON text, `None` when it is not one or nests deeper than
+/// [`MAX_STORED_DEPTH`].
+fn read_stored(text: &str) -> Option<ProfileRun> {
+    use serde::Deserialize as _;
+    if json_depth(text) > MAX_STORED_DEPTH {
+        return None;
+    }
+    let mut de = serde_json::Deserializer::from_str(text);
+    de.disable_recursion_limit();
+    let run = ProfileRun::deserialize(&mut de).ok()?;
+    de.end().ok()?;
+    Some(run)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A profile whose call tree is deeper than serde_json's default limit is read back; text
+    /// nested deeper than the cap is refused before parsing (`SPEC-0120` v6).
+    #[test]
+    fn deep_profiles_are_read_back_and_too_deep_text_is_refused() {
+        let mut stack = String::new();
+        for i in 0..64 {
+            stack.push_str(&format!("    demo.Deep.f{i}() line: {}\n", i + 1));
+        }
+        let text = format!(
+            "jdk.ExecutionSample {{\n  sampledThread = \"main\"\n  stackTrace = [\n{stack}  ]\n}}\n"
+        );
+        let run = ProfileRun {
+            plan: ProfilePlan {
+                engine: Engine::Jfr,
+                command: vec![],
+                env: BTreeMap::new(),
+            },
+            exit_code: Some(0),
+            timed_out: false,
+            millis: 1,
+            output: String::new(),
+            profile: crate::parse_jfr(&text),
+            kind: Kind::Cpu,
+            exit_unknown: false,
+            attached: None,
+            sources: BTreeMap::new(),
+            marked: true,
+        };
+        let json = serde_json::to_string(&run).unwrap();
+        assert!(json_depth(&json) > 128, "{}", json_depth(&json));
+        assert!(
+            serde_json::from_str::<ProfileRun>(&json).is_err(),
+            "the old reading failed"
+        );
+        assert_eq!(read_stored(&json), Some(run));
+        let deep = format!(
+            "{}{}",
+            "[".repeat(MAX_STORED_DEPTH + 1),
+            "]".repeat(MAX_STORED_DEPTH + 1)
+        );
+        assert_eq!(json_depth(&deep), MAX_STORED_DEPTH + 1);
+        assert!(read_stored(&deep).is_none());
+        assert_eq!(json_depth(r#"{"a": "[[[{{"}"#), 1);
+    }
 
     /// SPEC-0252 AK-8 (v4, behaviour 1).
     #[cfg(unix)]

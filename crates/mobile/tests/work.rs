@@ -1,0 +1,201 @@
+//! Search, runs and Git from the phone against a host with its functions bound (`SPEC-0326` v4
+//! AK-21 to AK-24). Not on Android: the host functions are not built for it.
+#![cfg(all(unix, not(target_os = "android")))]
+
+mod common;
+
+use std::process::Command;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use common::{Host, HostSetup, core, pair, start_host_with};
+use ferris_idea_mobile::{MobileCore, MobileError, RemoteProject};
+use ferris_idea_session::Right;
+
+fn host(grant: &[Right]) -> Host {
+    start_host_with(HostSetup {
+        grant: grant.to_vec(),
+        bind: Box::new(|b| {
+            ferris_idea_host::bind(
+                b,
+                ferris_idea_host::HostOptions {
+                    language_servers: false,
+                    poll: Duration::from_millis(200),
+                    ..ferris_idea_host::HostOptions::default()
+                },
+            );
+        }),
+        ..HostSetup::default()
+    })
+}
+
+fn opened(grant: &[Right]) -> (Host, Arc<MobileCore>, Arc<RemoteProject>) {
+    let host = host(grant);
+    let (_vault, core) = core();
+    pair(&core, &host);
+    let project = Arc::clone(&core)
+        .open_project(host.address(), String::new())
+        .unwrap();
+    (host, core, project)
+}
+
+fn git(host: &Host, args: &[&str]) {
+    let ok = Command::new("git")
+        .args(args)
+        .current_dir(&host.project)
+        .env("GIT_AUTHOR_NAME", "Test")
+        .env("GIT_AUTHOR_EMAIL", "test@example.invalid")
+        .env("GIT_COMMITTER_NAME", "Test")
+        .env("GIT_COMMITTER_EMAIL", "test@example.invalid")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .status()
+        .unwrap()
+        .success();
+    assert!(ok, "git {args:?}");
+}
+
+#[test]
+fn ak21_search_finds_lines_also_in_unsaved_text() {
+    let (_host, _core, project) = opened(&[Right::View, Right::Edit]);
+    let found = project.search("hello".to_owned(), false, false).unwrap();
+    assert_eq!(found.total, 1, "{found:?}");
+    assert_eq!(found.files[0].path, "README.md");
+    let m = &found.files[0].matches[0];
+    assert_eq!((m.line, m.column, m.length), (1, 3, 5));
+    assert_eq!(m.text, "# hello from the host");
+    assert!(!found.truncated);
+    // Unsaved text of an open document counts.
+    let editor = Arc::clone(&project)
+        .open_editor("src/main.rs".to_owned())
+        .unwrap();
+    editor
+        .set_text("fn main() { hello() }\n".to_owned())
+        .unwrap();
+    let found = project.search("HELLO".to_owned(), false, false).unwrap();
+    assert_eq!(found.total, 2, "{found:?}");
+    let found = project.search("HELLO".to_owned(), false, true).unwrap();
+    assert_eq!(found.total, 0);
+    let found = project.search("h.l+o\\(".to_owned(), true, false).unwrap();
+    assert_eq!(found.files[0].path, "src/main.rs");
+    project.disconnect();
+}
+
+fn collect(run: &ferris_idea_mobile::RemoteRun) -> (String, Option<i32>) {
+    let end = Instant::now() + Duration::from_secs(20);
+    let mut text = String::new();
+    while Instant::now() < end {
+        let out = run.output(200).unwrap();
+        text += &out.stdout;
+        text += &out.stderr;
+        if out.finished {
+            return (text, out.exit_code);
+        }
+    }
+    panic!("the run did not finish: {text}");
+}
+
+#[test]
+fn ak22_a_run_delivers_its_output_across_a_resume_and_stops() {
+    let host = host(&[Right::View, Right::Run]);
+    std::fs::create_dir_all(host.project.join(".ferris-idea")).unwrap();
+    std::fs::write(
+        host.project.join(".ferris-idea/run.toml"),
+        r#"[[run]]
+name = "hello"
+command = ["sh", "-c", "echo to-out; echo to-err >&2; sleep 1; echo later; exit 3"]
+
+[[run]]
+name = "slow"
+command = ["sh", "-c", "echo started; sleep 30"]
+"#,
+    )
+    .unwrap();
+    let (_vault, core) = core();
+    pair(&core, &host);
+    let project = Arc::clone(&core)
+        .open_project(host.address(), String::new())
+        .unwrap();
+    let configs = project.run_configurations().unwrap();
+    assert!(configs.names.contains(&"hello".to_owned()), "{configs:?}");
+    let run = Arc::clone(&project).start_run("hello".to_owned()).unwrap();
+    assert_eq!(run.name(), "hello");
+    // The connection drops while it runs; the output goes on from where it was.
+    let first = run.output(2000).unwrap();
+    project.drop_connection();
+    project.reconnect().unwrap();
+    let (rest, code) = collect(&run);
+    let all = format!("{}{}{rest}", first.stdout, first.stderr);
+    assert_eq!(all.matches("to-out").count(), 1, "{all}");
+    assert_eq!(all.matches("to-err").count(), 1, "{all}");
+    assert_eq!(all.matches("later").count(), 1, "{all}");
+    assert_eq!(code, Some(3));
+
+    let slow = Arc::clone(&project).start_run("slow".to_owned()).unwrap();
+    let end = Instant::now() + Duration::from_secs(10);
+    let mut seen = String::new();
+    while !seen.contains("started") && Instant::now() < end {
+        seen += &slow.output(200).unwrap().stdout;
+    }
+    slow.stop().unwrap();
+    let started = Instant::now();
+    let (_, _) = collect(&slow);
+    assert!(started.elapsed() < Duration::from_secs(15));
+    project.disconnect();
+}
+
+#[test]
+fn ak23_git_status_and_a_commit() {
+    let (host, _core, project) = opened(&[Right::View, Right::Edit, Right::VcsWrite]);
+    git(&host, &["init", "-q", "-b", "main"]);
+    git(&host, &["config", "user.name", "Test"]);
+    git(&host, &["config", "user.email", "test@example.invalid"]);
+    git(&host, &["add", "-A"]);
+    git(&host, &["commit", "-q", "-m", "first"]);
+    std::fs::write(host.project.join("README.md"), "# changed\n").unwrap();
+    std::fs::write(host.project.join("new.txt"), "new\n").unwrap();
+    let status = project.git_status().unwrap();
+    assert_eq!(status.branch.as_deref(), Some("main"));
+    let paths: Vec<&str> = status.files.iter().map(|f| f.path.as_str()).collect();
+    assert!(
+        paths.contains(&"README.md") && paths.contains(&"new.txt"),
+        "{status:?}"
+    );
+    let readme = status.files.iter().find(|f| f.path == "README.md").unwrap();
+    assert_eq!(readme.unstaged.as_deref(), Some("modified"));
+    let id = project
+        .commit("From the phone".to_owned(), Vec::new())
+        .unwrap();
+    assert_eq!(id.len(), 7, "{id}");
+    assert!(project.git_status().unwrap().files.is_empty());
+    project.disconnect();
+}
+
+#[test]
+fn ak24_the_host_refuses_what_a_view_only_device_may_not_do() {
+    let (host, _core, project) = opened(&[Right::View]);
+    std::fs::create_dir_all(host.project.join(".ferris-idea")).unwrap();
+    std::fs::write(
+        host.project.join(".ferris-idea/run.toml"),
+        "[[run]]\nname = \"hello\"\ncommand = [\"sh\", \"-c\", \"touch ran\"]\n",
+    )
+    .unwrap();
+    git(&host, &["init", "-q", "-b", "main"]);
+    git(&host, &["add", "-A"]);
+    git(&host, &["commit", "-q", "-m", "first"]);
+    std::fs::write(host.project.join("README.md"), "# changed\n").unwrap();
+    // Reading is allowed.
+    assert!(project.run_configurations().is_ok());
+    assert_eq!(project.git_status().unwrap().files.len(), 1);
+    let e = Arc::clone(&project)
+        .start_run("hello".to_owned())
+        .err()
+        .unwrap();
+    assert!(matches!(e, MobileError::NotGranted(_)), "{e}");
+    let e = project.commit("no".to_owned(), Vec::new()).err().unwrap();
+    assert!(matches!(e, MobileError::NotGranted(_)), "{e}");
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(!host.project.join("ran").exists());
+    assert_eq!(project.git_status().unwrap().files.len(), 1);
+    project.disconnect();
+}

@@ -72,6 +72,8 @@ pub enum ComposeAction {
     Up,
     /// `down` for the project, `rm --stop --force` for a service.
     Down,
+    /// `up --detach --no-recreate --scale <service>=<n> <service>` (`SPEC-0242` v5 behaviour 10).
+    Scale(u32),
 }
 
 /// The Compose project of `dir`, if it has a Compose file (behaviours 1, 2).
@@ -197,6 +199,76 @@ fn read(text: &str) -> (Option<String>, Vec<String>, Option<String>) {
     (name, services, problem)
 }
 
+/// The file and 1-based line of service `service`'s key under `services` (`SPEC-0242` v5
+/// behaviour 11): the first file of the project that names it.
+pub fn service_line(project: &ComposeProject, service: &str) -> Option<(PathBuf, usize)> {
+    project.files.iter().find_map(|f| {
+        let text = std::fs::read_to_string(f).ok()?;
+        key_lines(&text)
+            .into_iter()
+            .find(|(k, _)| k == service)
+            .map(|(_, line)| (f.clone(), line))
+    })
+}
+
+/// The keys of the top-level `services` block mapping with their 1-based lines.
+fn key_lines(text: &str) -> Vec<(String, usize)> {
+    let mut out = Vec::new();
+    let mut in_services = false;
+    let mut indent: Option<usize> = None;
+    for (i, line) in text.lines().enumerate() {
+        let content = line.trim_end();
+        let trimmed = content.trim_start();
+        if trimmed.is_empty() || trimmed.starts_with('#') || trimmed == "---" {
+            continue;
+        }
+        let depth = content.len() - trimmed.len();
+        if depth == 0 {
+            in_services = trimmed
+                .split_once(':')
+                .is_some_and(|(k, _)| unquote(k) == "services");
+            continue;
+        }
+        if !in_services {
+            continue;
+        }
+        let level = *indent.get_or_insert(depth);
+        if depth == level
+            && let Some((key, _)) = trimmed.split_once(':')
+        {
+            let key = unquote(key);
+            if !key.is_empty() && !key.starts_with('-') {
+                out.push((key, i + 1));
+            }
+        }
+    }
+    out
+}
+
+/// The containers a scale of `service` to `n` removes: the highest container numbers first
+/// (`SPEC-0242` v5 behaviour 10).
+pub fn scaled_away(
+    containers: &[Container],
+    project: &str,
+    service: &str,
+    n: usize,
+) -> Vec<String> {
+    let mut members: Vec<&Container> = containers
+        .iter()
+        .filter(|c| {
+            c.compose_project.as_deref() == Some(project)
+                && c.compose_service.as_deref() == Some(service)
+        })
+        .collect();
+    members.sort_by_key(|c| std::cmp::Reverse(c.compose_number.unwrap_or(0)));
+    let away = members.len().saturating_sub(n);
+    members
+        .into_iter()
+        .take(away)
+        .map(|c| c.name.clone())
+        .collect()
+}
+
 /// States of the project's services from the containers' labels (behaviour 3).
 pub fn service_states(project: &ComposeProject, containers: &[Container]) -> Vec<ServiceState> {
     project
@@ -277,6 +349,14 @@ impl ComposeCli {
         {
             return Err(format!("no service `{s}` in {}", project.name));
         }
+        if let ComposeAction::Scale(n) = action {
+            if n > 20 {
+                return Err(format!("{n} containers: scale to 0 … 20"));
+            }
+            if service.is_none() {
+                return Err("scaling needs a service".into());
+            }
+        }
         let mut args = self.prefix.clone();
         args.extend([
             "--project-directory".into(),
@@ -294,6 +374,17 @@ impl ComposeCli {
             (ComposeAction::Down, None) => args.push("down".into()),
             (ComposeAction::Down, Some(s)) => {
                 args.extend(["rm".into(), "--stop".into(), "--force".into(), s.to_owned()]);
+            }
+            (ComposeAction::Scale(n), s) => {
+                let s = s.unwrap_or_default();
+                args.extend([
+                    "up".into(),
+                    "--detach".into(),
+                    "--no-recreate".into(),
+                    "--scale".into(),
+                    format!("{s}={n}"),
+                    s.to_owned(),
+                ]);
             }
         }
         Ok(args)
@@ -513,6 +604,8 @@ mod tests {
             compose_service: Some(svc.into()),
             compose_dir: None,
             networks: Vec::new(),
+            volumes: Vec::new(),
+            compose_number: None,
         };
         let states = service_states(
             &p,
@@ -552,5 +645,70 @@ mod tests {
         );
         assert!(!line(ComposeAction::Down, None).contains("-v"));
         assert!(cli.args(&p, ComposeAction::Up, Some("nope")).is_err());
+    }
+}
+
+/// `SPEC-0242` v5 AK-11: the scale command line, the containers a scale-down removes, service
+/// lines with an override.
+#[cfg(test)]
+mod scale_tests {
+    use super::*;
+
+    #[test]
+    fn scale_lines_and_what_goes() {
+        let dir = std::env::temp_dir().join(format!("ferris-idea-scale-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("compose.yaml"),
+            "name: shop\n# services\nservices:\n  web:\n    image: nginx\n  db:\n    image: postgres\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("compose.override.yaml"),
+            "services:\n  web:\n    ports: [\"8080:80\"]\n  cache:\n    image: redis\n",
+        )
+        .unwrap();
+        let p = detect(&dir).unwrap();
+        assert_eq!(service_line(&p, "web"), Some((dir.join("compose.yaml"), 4)));
+        assert_eq!(
+            service_line(&p, "cache"),
+            Some((dir.join("compose.override.yaml"), 4))
+        );
+        assert_eq!(service_line(&p, "nope"), None);
+        let cli = ComposeCli {
+            program: "docker-compose".into(),
+            prefix: Vec::new(),
+        };
+        let a = cli.args(&p, ComposeAction::Scale(3), Some("web")).unwrap();
+        assert!(
+            a.join(" ")
+                .ends_with("-p shop up --detach --no-recreate --scale web=3 web"),
+            "{a:?}"
+        );
+        assert!(cli.args(&p, ComposeAction::Scale(21), Some("web")).is_err());
+        assert!(cli.args(&p, ComposeAction::Scale(1), None).is_err());
+        let c = |name: &str, n: u32| Container {
+            id: name.into(),
+            name: name.into(),
+            image: String::new(),
+            image_id: String::new(),
+            state: "running".into(),
+            status: String::new(),
+            ports: vec![],
+            compose_project: Some("shop".into()),
+            compose_service: Some("web".into()),
+            compose_dir: None,
+            networks: vec![],
+            volumes: vec![],
+            compose_number: Some(n),
+        };
+        let list = vec![c("shop-web-1", 1), c("shop-web-3", 3), c("shop-web-2", 2)];
+        assert_eq!(
+            scaled_away(&list, "shop", "web", 1),
+            ["shop-web-3", "shop-web-2"]
+        );
+        assert!(scaled_away(&list, "shop", "web", 3).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -7,6 +7,9 @@
 //! plan. A change by an agent that needs a person's confirmation (behaviour 19) is refused here
 //! unless the caller says the person confirmed it, so the rule does not depend on one caller.
 
+/// Flow metrics for the project cockpit (`SPEC-0351` v2).
+pub mod flow;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::io::Write as _;
@@ -17,7 +20,13 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::lifecycle::write_atomic;
+
+pub mod board;
+pub mod plan_boards;
+pub mod planning;
+
 use crate::permissions::{GRANT_FILE, inside_workspace};
+use planning::{Iteration, Planning, PlanningChange};
 
 /// The format written and the newest one read (ADR-0021).
 pub const FORMAT: i64 = 1;
@@ -345,6 +354,9 @@ pub struct Item {
     pub criteria: Vec<Criterion>,
     /// Links, sorted.
     pub links: BTreeSet<Link>,
+    /// The planning fields (v4 behaviour 56).
+    #[serde(flatten)]
+    pub planning: Planning,
 }
 
 /// A comment (behaviour 11).
@@ -377,6 +389,8 @@ pub struct Event {
     pub new: Value,
     /// `person:window` when a person confirmed it.
     pub approved_by: Option<String>,
+    /// The program, model and host behind the actor (`SPEC-0360` behaviour 2).
+    pub origin: Option<team::Origin>,
 }
 
 impl Event {
@@ -391,6 +405,9 @@ impl Event {
         });
         if let Some(a) = &self.approved_by {
             v["approved_by"] = json!(a);
+        }
+        if let Some(o) = self.origin.as_ref().and_then(team::Origin::to_json) {
+            v["origin"] = o;
         }
         v.to_string()
     }
@@ -409,6 +426,7 @@ impl Event {
             old: v.get("old").cloned().unwrap_or(Value::Null),
             new: v.get("new").cloned().unwrap_or(Value::Null),
             approved_by: s("approved_by"),
+            origin: team::Origin::from_json(v.get("origin")),
         })
     }
 }
@@ -608,7 +626,12 @@ fn toml_string(s: &str) -> String {
 /// blank lines keep two changes of neighbouring fields apart, so Git merges them without a
 /// conflict.
 pub fn item_toml(item: &Item) -> String {
-    let mut out = format!("[ferris-idea]\nkind = \"{ITEM_KIND}\"\nformat = {FORMAT}\n\n[item]\n");
+    let format = if item.planning.is_empty() {
+        FORMAT
+    } else {
+        planning::PLANNING_FORMAT
+    };
+    let mut out = format!("[ferris-idea]\nkind = \"{ITEM_KIND}\"\nformat = {format}\n\n[item]\n");
     let mut field = |k: &str, v: String| {
         out.push_str(&format!("{k} = {v}\n\n"));
     };
@@ -625,6 +648,7 @@ pub fn item_toml(item: &Item) -> String {
     }
     field("created", toml_string(&rfc3339(item.created)));
     field("created_by", toml_string(&item.created_by.to_string()));
+    item.planning.toml_lines(&mut out);
     let list = |values: &mut dyn Iterator<Item = &String>| {
         let mut s = String::from("[\n");
         for v in values {
@@ -677,6 +701,13 @@ struct RawItem {
     labels: Vec<String>,
     #[serde(default)]
     depends_on: Vec<String>,
+    estimate: Option<u32>,
+    iteration: Option<String>,
+    start: Option<planning::Day>,
+    due: Option<planning::Day>,
+    duration: Option<u32>,
+    #[serde(default)]
+    urgent: bool,
 }
 
 #[derive(Deserialize)]
@@ -690,7 +721,7 @@ struct ItemFile {
 }
 
 /// Checks the ADR-0021 envelope of `table` and takes it out.
-fn take_envelope(table: &mut toml::Table, kind: &str) -> Result<(), String> {
+fn take_envelope(table: &mut toml::Table, kind: &str, newest: i64) -> Result<(), String> {
     crate::format::adopt_former_envelope(table);
     let env = table
         .remove("ferris-idea")
@@ -705,8 +736,8 @@ fn take_envelope(table: &mut toml::Table, kind: &str) -> Result<(), String> {
         .get("format")
         .and_then(toml::Value::as_integer)
         .ok_or("the [ferris-idea] table has no integer `format`")?;
-    if format > FORMAT {
-        return Err(crate::format::newer_message(kind, format, FORMAT as u32));
+    if format > newest {
+        return Err(crate::format::newer_message(kind, format, newest as u32));
     }
     if format < 1 {
         return Err(format!("format {format} is no format of `{kind}`"));
@@ -717,7 +748,7 @@ fn take_envelope(table: &mut toml::Table, kind: &str) -> Result<(), String> {
 /// Reads `item.toml`.
 pub fn parse_item(text: &str) -> Result<Item, String> {
     let mut table: toml::Table = toml::from_str(text).map_err(|e| e.message().to_owned())?;
-    take_envelope(&mut table, ITEM_KIND)?;
+    take_envelope(&mut table, ITEM_KIND, planning::PLANNING_FORMAT)?;
     let f: ItemFile = toml::Value::Table(table)
         .try_into()
         .map_err(|e: toml::de::Error| e.message().to_owned())?;
@@ -738,6 +769,14 @@ pub fn parse_item(text: &str) -> Result<Item, String> {
         depends_on: r.depends_on.into_iter().collect(),
         criteria: f.criterion,
         links: f.link.into_iter().collect(),
+        planning: Planning {
+            estimate: r.estimate,
+            iteration: r.iteration,
+            start: r.start,
+            due: r.due,
+            duration: r.duration,
+            urgent: r.urgent,
+        },
     })
 }
 
@@ -915,7 +954,7 @@ fn check_item(item: &Item) -> Result<(), String> {
     if let Some(a) = &item.assignee {
         a.check()?;
     }
-    Ok(())
+    item.planning.check()
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -945,6 +984,8 @@ pub struct NewItem {
     pub links: BTreeSet<Link>,
     /// Criteria.
     pub criteria: Vec<Criterion>,
+    /// The planning fields (v4 behaviour 56).
+    pub planning: Planning,
 }
 
 impl NewItem {
@@ -961,6 +1002,7 @@ impl NewItem {
             depends_on: BTreeSet::new(),
             links: BTreeSet::new(),
             criteria: Vec::new(),
+            planning: Planning::default(),
         }
     }
 }
@@ -968,6 +1010,8 @@ impl NewItem {
 /// A change of an item; `None` leaves a field alone.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ItemChange {
+    /// New kind (v3 behaviour 28).
+    pub kind: Option<Kind>,
     /// New title.
     pub title: Option<String>,
     /// New description.
@@ -994,6 +1038,8 @@ pub struct ItemChange {
     pub remove_links: Vec<Link>,
     /// The criteria, replacing all.
     pub criteria: Option<Vec<Criterion>>,
+    /// The planning fields to change (v4 behaviour 56).
+    pub planning: PlanningChange,
 }
 
 /// A planned change: what would be written, and why a person must confirm it.
@@ -1029,6 +1075,8 @@ pub struct Loaded {
     pub problems: Vec<String>,
     /// The key prefix.
     pub prefix: String,
+    /// The store's iterations by start (v4 behaviour 58).
+    pub iterations: Vec<Iteration>,
 }
 
 impl Loaded {
@@ -1068,6 +1116,21 @@ impl Loaded {
                     .collect::<Vec<_>>()
                     .join(", ")
             )),
+        }
+    }
+
+    /// The iteration named `name`.
+    pub fn iteration(&self, name: &str) -> Option<&Iteration> {
+        self.iterations.iter().find(|i| i.name == name)
+    }
+
+    /// Refuses a newly set iteration the store does not have (v4 behaviour 56).
+    fn check_iteration(&self, before: Option<&String>, item: &Item) -> Result<(), String> {
+        match &item.planning.iteration {
+            Some(name) if Some(name) != before && self.iteration(name).is_none() => Err(format!(
+                "`iteration` names no iteration of the store: `{name}`"
+            )),
+            _ => Ok(()),
         }
     }
 
@@ -1112,25 +1175,17 @@ impl Loaded {
                 ));
             }
         }
-        // Dependencies form no cycle: nothing the item depends on leads back to it.
-        let deps = |id: &str| -> Vec<String> {
-            if id == item.id {
-                item.depends_on.iter().cloned().collect()
-            } else {
-                self.by_id(id)
-                    .map(|t| t.item.depends_on.iter().cloned().collect())
-                    .unwrap_or_default()
-            }
-        };
-        let mut stack: Vec<String> = item.depends_on.iter().cloned().collect();
-        let mut seen = BTreeSet::new();
-        while let Some(id) = stack.pop() {
-            if id == item.id {
-                return Err("the dependencies would form a cycle".into());
-            }
-            if seen.insert(id.clone()) {
-                stack.extend(deps(&id));
-            }
+        // Dependencies form no cycle; the refusal names it (SPEC-0359 behaviour 3).
+        if let Some(cycle) = graph::cycle_through(self, item) {
+            let name = |id: &String| match self.by_id(id) {
+                Some(t) if !t.key.is_empty() => t.key.clone(),
+                Some(_) => id.clone(),
+                None => "the new item".to_owned(),
+            };
+            return Err(format!(
+                "the dependencies would form a cycle: {}",
+                cycle.iter().map(name).collect::<Vec<_>>().join(" → ")
+            ));
         }
         Ok(())
     }
@@ -1167,6 +1222,8 @@ impl Loaded {
 pub struct Store {
     root: PathBuf,
     kind: StoreKind,
+    /// Agents' roles the user confirmed for a repository store (`SPEC-0360` behaviour 8).
+    confirmed: BTreeSet<(Actor, team::Role)>,
 }
 
 #[derive(Deserialize, Default)]
@@ -1183,7 +1240,8 @@ struct StoreSection {
 }
 
 /// The `.gitattributes` of the repository store (behaviour 12).
-pub const STORE_GITATTRIBUTES: &str = "events.jsonl merge=union\n";
+/// Messages merge the same way (`SPEC-0360` behaviour 13).
+pub const STORE_GITATTRIBUTES: &str = "events.jsonl merge=union\nmessages.jsonl merge=union\n";
 
 impl Store {
     /// The store in `root`.
@@ -1191,6 +1249,7 @@ impl Store {
         Store {
             root: root.into(),
             kind,
+            confirmed: BTreeSet::new(),
         }
     }
 
@@ -1216,7 +1275,8 @@ impl Store {
         };
         let mut table: toml::Table =
             toml::from_str(&text).map_err(|e| format!("{}: {}", file.display(), e.message()))?;
-        take_envelope(&mut table, STORE_KIND).map_err(|e| format!("{}: {e}", file.display()))?;
+        take_envelope(&mut table, STORE_KIND, FORMAT)
+            .map_err(|e| format!("{}: {e}", file.display()))?;
         let f: StoreFile = toml::Value::Table(table)
             .try_into()
             .map_err(|e: toml::de::Error| format!("{}: {}", file.display(), e.message()))?;
@@ -1240,6 +1300,9 @@ impl Store {
                 out.prefix = DEFAULT_PREFIX.into();
             }
         }
+        let (iterations, problems) = planning::load_iterations(&self.root);
+        out.iterations = iterations;
+        out.problems.extend(problems);
         let Ok(dirs) = std::fs::read_dir(self.root.join("items")) else {
             return out;
         };
@@ -1353,6 +1416,7 @@ impl Store {
         id: String,
     ) -> Result<Plan, String> {
         actor.check()?;
+        self.require_role(actor, team::Action::Edit)?;
         if !is_id(&id) {
             return Err(format!("`{id}` is no UUID version 7"));
         }
@@ -1387,9 +1451,11 @@ impl Store {
             depends_on: new.depends_on,
             criteria: new.criteria,
             links: new.links,
+            planning: new.planning,
         };
         check_item(&item)?;
         loaded.check_refs(&item)?;
+        loaded.check_iteration(None, &item)?;
         let mut approval_needed = Vec::new();
         if actor.agent {
             if !item.kind.agent_may_create() {
@@ -1401,13 +1467,26 @@ impl Store {
             if let Some(a) = item.assignee.as_ref().filter(|a| *a != actor) {
                 approval_needed.push(format!("assigning {a}"));
             }
+            if !item.planning.is_empty() {
+                approval_needed.push("setting planning fields".to_owned());
+            }
         }
-        let created = json!({
+        let mut created = json!({
             "kind": item.kind,
             "title": item.title,
             "state": item.state,
             "priority": item.priority,
         });
+        if !item.depends_on.is_empty() {
+            // The task graph rebuilds dependencies from the log (SPEC-0359 behaviour 9).
+            created["depends_on"] = json!(item.depends_on);
+        }
+        for f in planning::FIELDS {
+            let v = item.planning.value(f);
+            if !v.is_null() && v != json!(false) {
+                created[f] = v;
+            }
+        }
         let event = Event {
             id: new_id(now_ms()),
             time: now,
@@ -1416,6 +1495,7 @@ impl Store {
             old: Value::Null,
             new: created,
             approved_by: None,
+            origin: None,
         };
         Ok(Plan {
             item,
@@ -1437,10 +1517,14 @@ impl Store {
         now: u64,
     ) -> Result<Plan, String> {
         actor.check()?;
+        let team = self.require_role(actor, team::Action::Edit)?;
         let t = loaded.resolve(key)?;
         let before = &t.item;
         let mut item = before.clone();
         let mut description = None;
+        if let Some(v) = change.kind {
+            item.kind = v;
+        }
         if let Some(v) = change.title {
             item.title = v;
         }
@@ -1475,6 +1559,7 @@ impl Store {
         if let Some(c) = change.criteria {
             item.criteria = c;
         }
+        change.planning.apply_to(&mut item.planning);
         if let Some(to) = change.state
             && to != item.state
         {
@@ -1506,11 +1591,24 @@ impl Store {
                         unmet.join("; ")
                     ));
                 }
+                // Review by another identity (SPEC-0360 behaviour 11).
+                self.review_gate(&team, t)?;
+            }
+            if matches!(to, State::InProgress | State::InReview | State::Done) {
+                let open = graph::open_dependencies(loaded, &item);
+                if !open.is_empty() {
+                    return Err(format!(
+                        "{} waits for {}; finish them or remove the dependencies first (SPEC-0359 behaviour 5)",
+                        t.key,
+                        open.join(", ")
+                    ));
+                }
             }
             item.state = to;
         }
         check_item(&item)?;
         loaded.check_refs(&item)?;
+        loaded.check_iteration(before.planning.iteration.as_ref(), &item)?;
 
         let mut events = Vec::new();
         let mut event = |field: &str, old: Value, new: Value| {
@@ -1523,10 +1621,12 @@ impl Store {
                     old,
                     new,
                     approved_by: None,
+                    origin: None,
                 });
             }
         };
         let opt = |a: &Option<Actor>| a.as_ref().map(|a| a.to_string());
+        event("kind", json!(before.kind), json!(item.kind));
         event("title", json!(before.title), json!(item.title));
         if let Some(d) = &description {
             event("description", json!(t.description), json!(d));
@@ -1547,9 +1647,15 @@ impl Store {
         );
         event("links", json!(before.links), json!(item.links));
         event("criteria", json!(before.criteria), json!(item.criteria));
+        for f in planning::FIELDS {
+            event(f, before.planning.value(f), item.planning.value(f));
+        }
 
         let mut approval_needed = Vec::new();
         if actor.agent {
+            if item.kind != before.kind && !item.kind.agent_may_create() {
+                approval_needed.push(format!("changing the kind to `{}`", item.kind));
+            }
             if item.state != before.state && matches!(item.state, State::Done | State::Cancelled) {
                 approval_needed.push(format!("moving the item to `{}`", item.state));
             }
@@ -1564,12 +1670,30 @@ impl Store {
             {
                 approval_needed.push(format!("assigning {a}"));
             }
+            let planned: Vec<&str> = planning::FIELDS
+                .into_iter()
+                .filter(|f| before.planning.value(f) != item.planning.value(f))
+                .collect();
+            if !planned.is_empty() {
+                approval_needed.push(format!("changing {}", planned.join(", ")));
+            }
             let text_changed = item.title != before.title || description.is_some();
             if text_changed && &before.created_by != actor {
                 approval_needed.push(format!(
                     "changing the title or description of an item {} created",
                     before.created_by
                 ));
+            }
+            // Removing a dependency the agent did not add itself (SPEC-0359 behaviour 13).
+            for d in before.depends_on.difference(&item.depends_on) {
+                let by = graph::added_by(t, d);
+                if by.as_deref() != Some(actor.to_string().as_str()) {
+                    let on = loaded.by_id(d).map_or(d.as_str(), |x| x.key.as_str());
+                    approval_needed.push(format!(
+                        "removing the dependency on {on} added by {}",
+                        by.unwrap_or_else(|| "a person (the history does not say)".into())
+                    ));
+                }
             }
         }
         Ok(Plan {
@@ -1592,6 +1716,7 @@ impl Store {
         now: u64,
     ) -> Result<Plan, String> {
         actor.check()?;
+        self.require_role(actor, team::Action::Post)?;
         check_text("text", text, 1)?;
         let t = loaded.resolve(key)?;
         let comment = Comment {
@@ -1608,6 +1733,7 @@ impl Store {
             old: Value::Null,
             new: json!(comment.id),
             approved_by: None,
+            origin: None,
         };
         Ok(Plan {
             item: t.item.clone(),
@@ -1684,11 +1810,72 @@ impl Store {
             )?;
         }
         let attrs = self.root.join(".gitattributes");
-        if self.kind == StoreKind::Repository && !attrs.exists() {
-            write_atomic(&attrs, STORE_GITATTRIBUTES)?;
+        if self.kind == StoreKind::Repository {
+            match std::fs::read_to_string(&attrs) {
+                Err(_) => write_atomic(&attrs, STORE_GITATTRIBUTES)?,
+                // A store written before messages gets their line (SPEC-0360 behaviour 13).
+                Ok(text)
+                    if !text
+                        .lines()
+                        .any(|l| l.trim() == "messages.jsonl merge=union") =>
+                {
+                    let sep = if text.is_empty() || text.ends_with('\n') {
+                        ""
+                    } else {
+                        "\n"
+                    };
+                    write_atomic(&attrs, format!("{text}{sep}messages.jsonl merge=union\n"))?;
+                }
+                Ok(_) => {}
+            }
         }
         Ok(())
     }
+}
+
+/// The text `plan` would write new, per field, for the secret scan (behaviour 17): every text
+/// field of a new item, the new values of a change, the comment.
+pub fn new_texts(plan: &Plan) -> Vec<(String, String)> {
+    fn strings(v: &Value, out: &mut String) {
+        match v {
+            Value::String(s) => {
+                out.push_str(s);
+                out.push('\n');
+            }
+            Value::Array(a) => a.iter().for_each(|x| strings(x, out)),
+            Value::Object(o) => o.values().for_each(|x| strings(x, out)),
+            _ => {}
+        }
+    }
+    let lines = |v: Vec<String>| v.join("\n");
+    let mut out = Vec::new();
+    if plan.created {
+        let i = &plan.item;
+        out.push(("title".into(), i.title.clone()));
+        out.push(("labels".into(), lines(i.labels.iter().cloned().collect())));
+        out.push((
+            "criteria".into(),
+            lines(i.criteria.iter().map(|c| c.text.clone()).collect()),
+        ));
+        out.push((
+            "links".into(),
+            lines(i.links.iter().map(|l| l.target.clone()).collect()),
+        ));
+        out.push((
+            "description".into(),
+            plan.description.clone().unwrap_or_default(),
+        ));
+    } else {
+        for e in &plan.events {
+            let mut text = String::new();
+            strings(&e.new, &mut text);
+            out.push((e.field.clone(), text));
+        }
+    }
+    if let Some(c) = &plan.comment {
+        out.push(("text".into(), c.text.clone()));
+    }
+    out
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1939,7 +2126,9 @@ pub fn workspace_store(grant_file: &Path, root: &Path) -> (Store, Option<String>
     let (kind, problem) = load_store_choice(&choice_file(grant_file), root);
     let store = match kind {
         StoreKind::Private => Store::new(private_store_dir(grant_file, root), kind),
-        StoreKind::Repository => Store::new(repository_store_dir(root), kind),
+        StoreKind::Repository => Store::new(repository_store_dir(root), kind).with_confirmed(
+            team::load_confirmed(&team::confirmed_file(grant_file), root),
+        ),
     };
     (store, problem)
 }
@@ -1973,3 +2162,7 @@ pub fn state_counts(tickets: &[Ticket]) -> BTreeMap<&'static str, usize> {
     }
     m
 }
+
+pub mod graph;
+pub mod messages;
+pub mod team;

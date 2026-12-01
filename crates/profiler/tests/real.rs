@@ -98,6 +98,80 @@ fn java_program_under_flight_recorder() {
     assert_eq!(last_profile(&out).unwrap(), run);
 }
 
+/// `SPEC-0120` v6 AK-13: a worker that sleeps 400 ms while `main` computes and then joins it; total
+/// time carries the sleep and the join, the timeline has both threads, the events list the sleep.
+#[test]
+fn java_total_time_timeline_and_events() {
+    let Some(bin) = jdk() else {
+        eprintln!("skipped: no JDK");
+        return;
+    };
+    let dir = scratch("java-total");
+    let src = dir.join("src/main/java/demo");
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::write(
+        src.join("Waits.java"),
+        "package demo;\n\npublic class Waits {\n    static long inner(long n) {\n        long s = 0;\n        for (long i = 0; i < n; i++) s += i % 7;\n        return s;\n    }\n    static void nap() {\n        try { Thread.sleep(400); } catch (InterruptedException e) {}\n    }\n    public static void main(String[] args) throws Exception {\n        Thread t = new Thread(Waits::nap, \"napper\");\n        t.start();\n        long s = 0;\n        for (int k = 0; k < 100; k++) s += inner(1_000_000);\n        t.join();\n        System.out.println(\"done \" + s);\n    }\n}\n",
+    )
+    .unwrap();
+    let javac = Command::new(bin.join("javac"))
+        .args(["-d", "out", "src/main/java/demo/Waits.java"])
+        .current_dir(&dir)
+        .status()
+        .unwrap();
+    assert!(javac.success());
+    let target = ProfileTarget {
+        command: vec![
+            bin.join("java").display().to_string(),
+            "-cp".into(),
+            "out".into(),
+            "demo.Waits".into(),
+        ],
+        cwd: dir.clone(),
+        env: Default::default(),
+    };
+    let out = dir.join("profiles");
+    let run = profile(&target, &out, Duration::from_secs(60)).unwrap();
+    assert_eq!(run.exit_code, Some(0));
+    let total = run.profile.total_time.as_deref().expect("total time");
+    assert_eq!(total.unit, Unit::Seconds);
+    let napper = total
+        .roots
+        .iter()
+        .find(|r| r.name == "Thread napper")
+        .expect("napper thread");
+    let hot = hot_spots(total);
+    let sleep = hot
+        .iter()
+        .find(|h| h.name == "Thread.sleep" || h.name == "Thread.afterSleep")
+        .unwrap_or_else(|| panic!("{hot:?}"));
+    assert!(
+        (0.35..0.6).contains(&sleep.self_cost),
+        "slept {} s",
+        sleep.self_cost
+    );
+    assert!(napper.total >= sleep.self_cost);
+    let timeline = run.profile.timeline.as_ref().expect("timeline");
+    let names: Vec<_> = timeline.lanes.iter().map(|l| l.thread.as_str()).collect();
+    assert!(
+        names.contains(&"main") && names.contains(&"napper"),
+        "{names:?}"
+    );
+    let main = timeline.lanes.iter().find(|l| l.thread == "main").unwrap();
+    assert!(main.samples > 10 && main.end_ms > main.start_ms);
+    let slept = timeline
+        .events
+        .iter()
+        .find(|e| e.kind == ferris_idea_profiler::EventKind::Sleep)
+        .expect("sleep event");
+    assert_eq!(slept.thread.as_deref(), Some("napper"));
+    assert_eq!(
+        slept.frame().and_then(|f| f.location.clone()),
+        Some(("demo/Waits.java".into(), 10))
+    );
+    assert_eq!(last_profile(&out).unwrap(), run);
+}
+
 #[test]
 fn python_script_under_cprofile() {
     let Some(py) = python() else {

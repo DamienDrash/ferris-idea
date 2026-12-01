@@ -179,4 +179,36 @@ mod tests {
             assert!(!primary.iter().any(|a| a == DRAG || a == FROM_CARET));
         }
     }
+
+    /// SPEC-0130 v4 AK-7: ⌥⇧⌘ with the primary button (Ctrl+Alt+Shift elsewhere) means adding a
+    /// column selection by dragging, and only that: not the caret of ⌥⇧ nor the new column
+    /// selection of ⌥.
+    #[test]
+    fn added_column_selection_click() {
+        const ADD: &str = "EditorAddRectangularSelectionOnMouseDrag";
+        let three = |platform: bool| gpui::Modifiers {
+            alt: true,
+            shift: true,
+            platform,
+            control: !platform,
+            ..Default::default()
+        };
+        for (keymap, platform) in [
+            (Keymap::bundled_macos(), true),
+            (Keymap::bundled_default(), false),
+        ] {
+            let bound = click_actions_in(&keymap, 1, &three(platform));
+            assert_eq!(bound, [ADD], "{bound:?}");
+            let alt_shift = gpui::Modifiers {
+                alt: true,
+                shift: true,
+                ..Default::default()
+            };
+            assert!(
+                !click_actions_in(&keymap, 1, &alt_shift)
+                    .iter()
+                    .any(|a| a == ADD)
+            );
+        }
+    }
 }

@@ -1,6 +1,6 @@
 # SPEC-0082: Call hierarchy
 
-- **Version:** 8 · **Date:** 2026-11-19 (v8: Java callees include `new` of a record, behaviour 19, AK-15,
+- **Version:** 9 · **Date:** 2026-11-24 (v9: Java callees include calls of a record component's implicitly declared accessor, behaviour 19, AK-16 — OBS-0127, where the reference lists `name()` among the callees); 2026-11-19 (v8: Java callees include `new` of a record, behaviour 19, AK-15,
   OBS-0071 O4); 2026-11-16 (v7: paths of the MCP hierarchy tools are workspace-relative, behaviour 18, AK-14, OBS-0071 G2, IMP-0445); 2026-11-11 (v1: domain function and MCP tool; v2: Hierarchy tool window; v3: closing it, hand test; v4: on the right, all levels open, rows with class, sorting, OBS-0016 defect F034-7; v5: type hierarchy,
   method hierarchy and Go to Super Method for Java, OBS-0027; v6: the same three for Kotlin, OBS-0035 L5)
 - **Sources:** GEN (who calls a function and what it calls, as an expandable tree; F-034), OSS (action
@@ -119,6 +119,13 @@ Follow how control reaches a function, or where it goes from there, without read
     server finds no item at the name. Read from the syntax tree of the method's file (the editor's
     text for the file asked about). [GEN, STD; OBS-0071 O4]
 
+    **(v9) Record accessors:** jdtls also leaves out calls of a record component's implicitly
+    declared accessor (`r.name()`). Every method invocation of the same body without a call site of
+    exactly its range in the server's answer is asked about at the invoked name; when the server's
+    item there is a record component (LSP symbol kind field), it is added the same way, with the
+    invocations as call sites. Other invocations the server left out stay out: a method it did not
+    report is not guessed. [GEN, STD; OBS-0127]
+
 ## Acceptance criteria
 - **AK-1** With clangd on unsaved C: callers of `leaf` are `mid` (two call sites on its line) and `rec`;
   `mid`'s caller is `top`; `rec` calling itself is marked recursive and not expanded; callees of `top`
@@ -170,6 +177,11 @@ Follow how control reaches a function, or where it goes from there, without read
   order (one inside `List.of(…)`, one followed by `.toString()`) and none from the anonymous class,
   after `println` and before `Runnable`, and `Item`, `Runnable`, `Shop`, `totalValue`, `println` once
   each (`crates/languages/tests/java_method_refs.rs`).
+- **AK-16 (v9)** The method invocations of a method body in source order with the start of the invoked
+  name, outer ones before those in their object, none from an anonymous class's body (unit test
+  `java_calls::tests::invocations_of_a_method_body`); with jdtls the callees of `main` have the record
+  accessor `cents` once, after `Rec` and before `Runnable`, with its call site `r.cents()`
+  (`crates/languages/tests/java_method_refs.rs`).
 
 ## Out of scope
 Loading levels beyond the fifth on demand, the call-site list beside the tree, scope filters (the

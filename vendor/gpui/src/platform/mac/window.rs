@@ -1,4 +1,4 @@
-// Modified by Ferris IDEA: a prompt's safe answer holds the keyboard focus; a prompt can be withdrawn; the frame can be captured (see ../../../FERRIS_IDEA.md).
+// Modified by Ferris IDEA: a prompt's safe answer holds the keyboard focus; a prompt can be withdrawn; a prompt focuses an answer only with keyboard navigation on and announces itself in an inactive application; the frame can be captured (see ../../../FERRIS_IDEA.md).
 use super::{BoolExt, MacDisplay, NSRange, NSStringExt, ns_string, renderer};
 use crate::{
     AnyWindowHandle, Bounds, Capslock, DisplayLink, ExternalPaths, FileDropEvent,
@@ -102,6 +102,21 @@ unsafe extern "C" {
         radius: i64,
     ) -> i32;
 }
+
+// Ferris IDEA change (see ../../../FERRIS_IDEA.md, SPEC-0281 v5 behaviour 10): the public AppKit
+// accessibility functions and constants a prompt uses to tell assistive technology about itself.
+#[link(name = "AppKit", kind = "framework")]
+unsafe extern "C" {
+    static NSAccessibilityAnnouncementRequestedNotification: id;
+    static NSAccessibilityAnnouncementKey: id;
+    static NSAccessibilityPriorityKey: id;
+    fn NSAccessibilityPostNotificationWithUserInfo(element: id, notification: id, user_info: id);
+}
+
+/// `NSAccessibilityPriorityHigh`: the announcement interrupts what the screen reader is saying.
+const ACCESSIBILITY_PRIORITY_HIGH: NSInteger = 90;
+/// `NSInformationalRequest`: the Dock icon bounces once.
+const INFORMATIONAL_REQUEST: NSUInteger = 10;
 
 #[ctor]
 unsafe fn build_classes() {
@@ -1146,7 +1161,20 @@ impl PlatformWindow for MacWindow {
         // `layout` has no effect (the layout replaces it); after `layout` it holds, checked on
         // macOS 27 with keyboard navigation for buttons.
         // The first responder is set again once the sheet is shown, in case the sheet resets it.
-        let focused_answer = crate::prompt_focused_answer(answers);
+        //
+        // Ferris IDEA change (SPEC-0281 v5 behaviour 10): only while keyboard navigation is on.
+        // Without it Space presses no button, so no answer needs the focus, and a button made first
+        // responder then leaves the sheet in a state no plain alert has (the application's focused
+        // element is a button although buttons take no focus); VoiceOver read nothing of such a
+        // sheet in hand test 206. Without keyboard navigation the alert is left exactly as AppKit
+        // lays it out: the sheet itself holds the focus, as in every other application.
+        let keyboard_navigation: BOOL =
+            unsafe { msg_send![NSApplication::sharedApplication(nil), isFullKeyboardAccessEnabled] };
+        let focused_answer = if keyboard_navigation == YES {
+            crate::prompt_focused_answer(answers)
+        } else {
+            None
+        };
 
         unsafe {
             let alert: id = msg_send![class!(NSAlert), alloc];
@@ -1202,6 +1230,7 @@ impl PlatformWindow for MacWindow {
             }
             let native_window = self.0.lock().native_window;
             let executor = self.0.lock().executor.clone();
+            let announcement = crate::prompt_announcement(msg, detail, answers);
             executor
                 .spawn(async move {
                     let _: () = msg_send![
@@ -1212,6 +1241,40 @@ impl PlatformWindow for MacWindow {
                     if focused_button != nil {
                         let panel: id = msg_send![alert, window];
                         let _: BOOL = msg_send![panel, makeFirstResponder: focused_button];
+                    }
+                    // Ferris IDEA change (SPEC-0281 v5 behaviour 10): AppKit itself posts the
+                    // sheet's creation and the focus change into it (checked with an accessibility
+                    // observer, `scripts/macos-alert-ax-check.swift`); posting the focus change for
+                    // the button again reported an element of unknown role, so nothing more is
+                    // posted while the application is active.
+                    // A sheet on a window of an application that is not the active one is read by
+                    // no screen reader (it follows the active application) and easily missed by
+                    // anyone: the Dock icon bounces once and the question is announced.
+                    let app = NSApplication::sharedApplication(nil);
+                    let active: BOOL = msg_send![app, isActive];
+                    if active != YES {
+                        let _: NSInteger =
+                            msg_send![app, requestUserAttention: INFORMATIONAL_REQUEST];
+                        let priority: id = msg_send![
+                            class!(NSNumber),
+                            numberWithInteger: ACCESSIBILITY_PRIORITY_HIGH
+                        ];
+                        let info: id = msg_send![class!(NSMutableDictionary), dictionary];
+                        let _: () = msg_send![
+                            info,
+                            setObject: ns_string(&announcement)
+                            forKey: NSAccessibilityAnnouncementKey
+                        ];
+                        let _: () = msg_send![
+                            info,
+                            setObject: priority
+                            forKey: NSAccessibilityPriorityKey
+                        ];
+                        NSAccessibilityPostNotificationWithUserInfo(
+                            app,
+                            NSAccessibilityAnnouncementRequestedNotification,
+                            info,
+                        );
                     }
                 })
                 .detach();

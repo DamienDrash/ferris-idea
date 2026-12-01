@@ -53,13 +53,11 @@ fn private_bundle() -> Result<PathBuf, String> {
     let folder = ferris_idea_core::user_cache_dir()
         .ok_or("Cannot debug Java: no cache folder")?
         .join("java-debug-private");
+    // Others must not replace the bundle jdtls loads: the folder is owner-only, and where that
+    // cannot be done nothing is written.
+    ferris_idea_core::private_fs::ensure_supported().map_err(|e| e.to_string())?;
     std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700))
-            .map_err(|e| e.to_string())?;
-    }
+    ferris_idea_core::private_fs::restrict(&folder).map_err(|e| e.to_string())?;
     // Named by content: jdtls keeps a bundle installed as long as its location stays the same.
     let digest: String = {
         use sha2::{Digest, Sha256};

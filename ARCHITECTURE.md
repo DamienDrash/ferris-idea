@@ -97,6 +97,7 @@ graph TD
   bench --> languages
   containers --> remote
   core --> http
+  core --> win-acl
   database --> remote
   debugger --> core
   formats --> database
@@ -104,17 +105,18 @@ graph TD
   hardening --> mcp
   host --> languages
   host --> vcs
+  http-script --> sandbox
   languages --> debugger
   languages --> ui
   mcp --> ai
   mcp --> claude-link
   mcp --> containers
   mcp --> formats
+  mcp --> http-script
   mcp --> languages
   mcp --> nosql
   mcp --> plugins
   mcp --> profiler
-  mcp --> sandbox
   mcp --> terminal
   mcp --> uidriver
   mcp --> vcs
@@ -131,12 +133,14 @@ graph TD
   session --> core
   session --> editor
   ui --> core
+  vault --> win-acl
   vcs --> remote
   web --> session
   workbench --> ai
   workbench --> claude-link
   workbench --> containers
   workbench --> formats
+  workbench --> http-script
   workbench --> languages
   workbench --> nosql
   workbench --> plugins
@@ -168,7 +172,8 @@ graph TD
 | `crates/serve` | `ferris-idea-serve` | the headless backend `ferris-idea serve` (`SPEC-0317`, `SPEC-0321`, ADR-0026): `--stdio` for the SSH channel, `--attach`, `--pair` for hosts without SSH, `--wss` for browsers, device list and revoke | no windowing toolkit |
 | `crates/pairing` | `ferris-idea-pairing` | the paired channel (`SPEC-0321`, ADR-0025 §1b, §1c): hybrid Noise handshake with ML-KEM-1024, encrypted channel, key store, pairing with a short code, the listener of `ferris-idea serve --pair` | `snow`, `libcrux-ml-kem` |
 | `crates/web` | `ferris-idea-web` | the WebSocket endpoint of `ferris-idea serve --wss` (`SPEC-0325`): TLS 1.3 with the hybrid group X25519MLKEM768 only, origin and host checks, authentication before the backend; no browser client exists yet | `rustls` |
-| `crates/mobile` | `ferris-idea-mobile` | shared core of the mobile apps (ADR-0029, `SPEC-0326`): pair with a machine running `ferris-idea serve --pair`, list and read the files of its project; keys go through the platform keychain | `uniffi` bindings for Swift and Kotlin; allows `unsafe` for the generated bindings. The only other crate with `unsafe` is the binary crate `crates/app`, which does not apply the workspace lints (process start-up and macOS AppKit calls, four files) |
+| `crates/mobile` | `ferris-idea-mobile` | shared core of the mobile apps (ADR-0029, `SPEC-0326`): pair with a machine running `ferris-idea serve --pair`, list and read the files of its project; keys go through the platform keychain | `uniffi` bindings for Swift and Kotlin; allows `unsafe` for the generated bindings. Besides it, `unsafe` is only in `crates/win-acl` (Windows access lists, ADR-0036 D3) and in the binary crate `crates/app`, which does not apply the workspace lints (process start-up and macOS AppKit calls, six files); `crates/win-acl/tests/no_unsafe_elsewhere.rs` keeps it so |
+| `crates/win-acl` | `ferris-idea-win-acl` | owner-only files and folders on Windows (ADR-0036 decision 3.1, D3): creates them with a protected access control list that has one entry for the current user, restricts existing ones, checks a file the user brings (TLS key); empty on other systems | `windows-sys` (pinned); the only crate whose own code may use `unsafe`, in one module, every block with a `SAFETY:` comment |
 | `crates/uidriver` | `ferris-idea-uidriver` | UI driver (ADR-0027, `SPEC-0319`): semantic tree in AccessKit's schema, locators by role, name and test id, waits on presented frames, actions, assertions, traces and audit without content, the security rules of external driving (right `ui`, effects, reserved elements, emergency stop) | toolkit-free; the window feeds it trees and delivers its input |
 | `crates/sandbox` | `ferris-idea-sandbox` | sandbox for agent processes (`SPEC-0347`, M19.9): policy of read and write roots and hosts, Seatbelt profile for `sandbox-exec` on macOS, the Linux launcher `ferris-idea-sandbox-launch` (user and network namespace, Landlock ABI 9), the allowlist proxy for `CONNECT`; refuses to start a process it cannot sandbox | `landlock` (Linux), `nix` |
 | `crates/profiler` | `ferris-idea-profiler` | CPU and memory profiles as call trees (`SPEC-0120`, `SPEC-0250`–`SPEC-0252`) | `/usr/bin/sample` (macOS), `perf` (Linux), `cProfile`, JDK Flight Recorder |

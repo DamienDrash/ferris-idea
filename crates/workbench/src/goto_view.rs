@@ -33,6 +33,8 @@ pub enum GotoEvent {
     Signature(String),
     /// Move the file into this workspace folder (SPEC-0114).
     Move(String),
+    /// Run what a row of Run Anything names (`SPEC-0087` v12 behaviour 20).
+    RunAnything(crate::run_anything_model::RunRow),
     /// Close the popup.
     Close,
 }
@@ -51,6 +53,9 @@ enum Mode {
     Move(String, String),
     /// Recent Locations: the places, newest first (v2 behaviour 8).
     Locations(Vec<LocationRow>),
+    /// Run Anything: the run configurations and the commands run before (`SPEC-0087` v12
+    /// behaviour 20).
+    Commands(Vec<String>, Vec<String>),
 }
 
 /// A row of Recent Locations: the place, the declarations around it, when, and its lines.
@@ -93,6 +98,8 @@ pub struct GotoView {
     /// In Rename mode: the new name is checked by the planner, which says why it refuses one
     /// (a CSS class or id, `SPEC-0042` v22 behaviour 38b), not by the popup.
     planner_checks_name: bool,
+    /// The rows of Run Anything shown (`SPEC-0087` v12 behaviour 20).
+    commands: Vec<crate::run_anything_model::RunRow>,
     _watch: Subscription,
 }
 
@@ -168,6 +175,20 @@ impl GotoView {
         view.tools = tools;
         view.refilter(cx);
         view
+    }
+
+    /// Run Anything over the run configurations `configs` and the commands `recent` run before,
+    /// newest first (`SPEC-0087` v12 behaviour 20).
+    pub fn run_anything(configs: Vec<String>, recent: Vec<String>, cx: &mut Context<Self>) -> Self {
+        let field = cx.new(EditorView::field);
+        let mut view = Self::with(PathBuf::new(), Mode::Commands(configs, recent), field, cx);
+        view.refilter(cx);
+        view
+    }
+
+    /// The rows of Run Anything shown now.
+    pub fn run_rows(&self) -> &[crate::run_anything_model::RunRow] {
+        &self.commands
     }
 
     /// Recent Locations over `rows`, newest first (v2 behaviour 8).
@@ -249,6 +270,7 @@ impl GotoView {
             tool_selected: 0,
             places_shown: Vec::new(),
             planner_checks_name: false,
+            commands: Vec::new(),
             _watch: watch,
         }
     }
@@ -338,6 +360,14 @@ impl GotoView {
                     cx.notify();
                 }
             }
+            Mode::Commands(configs, recent) => {
+                let rows = crate::run_anything_model::rows(&text, configs, recent);
+                if rows != self.commands {
+                    self.commands = rows;
+                    self.selected = 0;
+                    cx.notify();
+                }
+            }
             _ => {}
         }
     }
@@ -366,6 +396,11 @@ impl GotoView {
                         r.place.line,
                         r.place.column,
                     ));
+                }
+            }
+            Mode::Commands(..) => {
+                if let Some(row) = self.commands.get(self.selected) {
+                    cx.emit(GotoEvent::RunAnything(row.clone()));
                 }
             }
             Mode::Rename(old, options) => {
@@ -445,6 +480,7 @@ impl GotoView {
         let n = match self.mode {
             Mode::Recent(..) if self.in_tools => self.tools.len() + 1,
             Mode::Locations(_) => self.places_shown.len(),
+            Mode::Commands(..) => self.commands.len(),
             _ => self.shown.len(),
         };
         let tools = self.in_tools;
@@ -494,6 +530,7 @@ impl Render for GotoView {
             Mode::Line(_) => "Go to Line:Column".to_owned(),
             Mode::Recent(..) => "Recent Files".to_owned(),
             Mode::Locations(_) => format!("Recent Locations ({})", self.places_shown.len()),
+            Mode::Commands(..) => "Run Anything".to_owned(),
             Mode::Rename(old, _) => format!("Rename '{old}' and its usages to"),
             Mode::Move(name, _) => format!("Move '{name}' to the workspace folder"),
             Mode::Signature(f, _) => {
@@ -675,7 +712,46 @@ impl Render for GotoView {
                         .into_any_element()
                 })
                 .collect(),
+            Mode::Commands(..) => self
+                .commands
+                .iter()
+                .enumerate()
+                .map(|(k, row)| {
+                    let on = k == self.selected;
+                    div()
+                        .id(("run-anything-row", k))
+                        .w_full()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .h(px(24.))
+                        .px_2()
+                        .rounded(px(4.))
+                        .when(on, |d| d.bg(c(p.tree_selection)))
+                        .when(!on, |d| d.hover(|s| s.bg(c(p.tree_hover))))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .child(row.label().to_owned()),
+                        )
+                        .child(div().text_color(c(p.ui_muted)).child(row.detail()))
+                        .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
+                            this.selected = k;
+                            this.choose(cx);
+                        }))
+                        .into_any_element()
+                })
+                .collect(),
             _ => Vec::new(),
+        };
+        let commands_mode = matches!(self.mode, Mode::Commands(..)) && !places.is_empty();
+        let (command_rows, places) = if matches!(self.mode, Mode::Commands(..)) {
+            (places, Vec::new())
+        } else {
+            (Vec::new(), places)
         };
         let footer = self.footer();
         div()
@@ -685,6 +761,7 @@ impl Render for GotoView {
                 Mode::Line(_) => 300.,
                 Mode::Recent(..) => 700.,
                 Mode::Locations(_) => 720.,
+                Mode::Commands(..) => 600.,
                 _ => 480.,
             }))
             .flex()
@@ -787,6 +864,18 @@ impl Render for GotoView {
                         .text_size(px(11.))
                         .text_color(c(p.ui_muted))
                         .child(footer),
+                )
+            })
+            .when(commands_mode, |d| {
+                d.child(
+                    div()
+                        .id("run-anything-list")
+                        .border_t_1()
+                        .border_color(c(p.separator))
+                        .p_1()
+                        .max_h(px(360.))
+                        .overflow_y_scroll()
+                        .children(command_rows),
                 )
             })
             .when(locations_mode, |d| {

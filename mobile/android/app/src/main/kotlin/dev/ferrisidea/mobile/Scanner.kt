@@ -1,0 +1,135 @@
+package dev.ferrisidea.mobile
+
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.camera.core.CameraSelector
+import androidx.camera.core.ImageAnalysis
+import androidx.camera.core.ImageProxy
+import androidx.camera.core.Preview
+import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.view.PreviewView
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.BinaryBitmap
+import com.google.zxing.DecodeHintType
+import com.google.zxing.MultiFormatReader
+import com.google.zxing.NotFoundException
+import com.google.zxing.PlanarYUVLuminanceSource
+import com.google.zxing.common.HybridBinarizer
+import java.util.concurrent.Executors
+import kotlinx.coroutines.launch
+
+/**
+ * The QR scanner of SPEC-0326 v4 behaviour 27: CameraX with ZXing core, on the device, QR only.
+ * The camera permission is asked when this screen opens, and the camera runs only while it shows.
+ */
+@Composable
+internal fun ScanScreen(model: AppModel) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var allowed by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+                PackageManager.PERMISSION_GRANTED
+        )
+    }
+    var refused by remember { mutableStateOf(false) }
+    val ask =
+        rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+            allowed = it
+            refused = !it
+        }
+    LaunchedEffect(Unit) { if (!allowed) ask.launch(Manifest.permission.CAMERA) }
+    Column(Modifier.fillMaxSize()) {
+        Title("Scan the pairing code") {
+            TextButton(onClick = { model.screen = Screen.Pair }) { Text("Cancel") }
+        }
+        when {
+            allowed ->
+                QrCamera { text ->
+                    scope.launch { model.scanned(text) }
+                }
+            refused ->
+                Text(
+                    "The camera is not allowed for Ferris IDEA. Allow it in the settings, or type the code instead.",
+                    modifier = Modifier.padding(16.dp),
+                )
+        }
+    }
+}
+
+@Composable
+private fun QrCamera(found: (String) -> Unit) {
+    val context = LocalContext.current
+    val owner = LocalLifecycleOwner.current
+    val executor = remember { Executors.newSingleThreadExecutor() }
+    val reader = remember {
+        MultiFormatReader().apply {
+            setHints(mapOf(DecodeHintType.POSSIBLE_FORMATS to listOf(BarcodeFormat.QR_CODE)))
+        }
+    }
+    val view = remember { PreviewView(context) }
+    DisposableEffect(owner) {
+        val future = ProcessCameraProvider.getInstance(context)
+        future.addListener(
+            {
+                val provider = future.get()
+                val preview = Preview.Builder().build().also { it.setSurfaceProvider(view.surfaceProvider) }
+                val analysis =
+                    ImageAnalysis.Builder()
+                        .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                        .build()
+                analysis.setAnalyzer(executor) { image ->
+                    decode(reader, image)?.let { text -> ContextCompat.getMainExecutor(context).execute { found(text) } }
+                    image.close()
+                }
+                provider.unbindAll()
+                provider.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
+            },
+            ContextCompat.getMainExecutor(context),
+        )
+        onDispose {
+            runCatching { future.get().unbindAll() }
+            executor.shutdown()
+        }
+    }
+    AndroidView({ view }, Modifier.fillMaxSize())
+}
+
+/** The text of a QR code in the luminance plane of `image`, if there is one. */
+private fun decode(reader: MultiFormatReader, image: ImageProxy): String? {
+    val plane = image.planes[0]
+    val buffer = plane.buffer
+    val bytes = ByteArray(buffer.remaining()).also { buffer.get(it) }
+    val source =
+        PlanarYUVLuminanceSource(
+            bytes, plane.rowStride, image.height, 0, 0, image.width, image.height, false,
+        )
+    return try {
+        reader.decodeWithState(BinaryBitmap(HybridBinarizer(source))).text
+    } catch (e: NotFoundException) {
+        null
+    } finally {
+        reader.reset()
+    }
+}

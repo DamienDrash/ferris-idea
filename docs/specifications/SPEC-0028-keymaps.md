@@ -1,6 +1,7 @@
 # SPEC-0028: Keymaps
 
-- **Version:** 9 · **Date:** 2026-11-16 (v9: hints that name the key of a keymap action take it from the keymap in use, behaviour 14); 2026-11-16 (v8: the dialogs that handle their own keys write them
+- **Version:** 10 · **Date:** 2026-11-24 (v10: the editor asks the keymap for a digit with Shift first as
+  the workbench does, behaviour 10e — hand test AK-11 on a US layout, where ⇧⌘8 did nothing); 2026-11-16 (v9: hints that name the key of a keymap action take it from the keymap in use, behaviour 14); 2026-11-16 (v8: the dialogs that handle their own keys write them
   for the platform and take Ctrl where macOS takes ⌘, behaviour 13); 2026-11-16 (v7: a key named in a button, a hint or a status line is
   written in the system's notation, behaviour 12 — PR #866 Linux window self-test); 2026-11-14 (v6.3: the Run tool window is a part of the window with an action of its own, Send EOF on ⌘D and Ctrl+D, SPEC-0087 v10 behaviour 18; the chords of the four list actions are the focused list's own keys, SPEC-0275 v19 behaviours 47 and 48 — both in behaviour 11. v6.2: the Find tool window's ⌃-letter chords of behaviour 11 also hold ⌃R, ⌃W, ⌃I, ⌃D and ⌃O, SPEC-0293 v9 behaviours 22–26. v6.1: ⌃K in a text input cuts to the end of the
   line, now that `EditorCutLineEnd` is carried out, SPEC-0057 v6 behaviour 24. v6: a chord pressed in a text input, behaviour 11 — an
@@ -106,6 +107,17 @@ memory, and answer "which keys run this action" and "what does this key do".
    both. The bundled macOS keymap has no such pair; the default keymap has three (`control SLASH`
    and `control shift 7`, `alt SLASH` and `alt shift 7`, `control EQUALS` and `control shift 0`),
    which matter only where the toolkit describes the layout, today on macOS. [OSS, GEN]
+
+   e. **The editor asks the same way (v10).** The editor, which runs its own commands before the
+      workbench sees a key, takes the digit with Shift of (a) where the keymap binds it, and else
+      the key under its own name (b). Until v10 it took only (b): on a US layout the toolkit
+      reports ⇧⌘8 as ⌘ with `*`, which under its own name is the keypad's ⌘*, the first key of
+      the folding levels (SPEC-0083 v8 behaviour 23); the editor waited for a second key and
+      column selection mode did not switch (on the German layout the character `(` has no key
+      name of its own, so the workbench took it). The toolkit gives the keypad's ⌘* and ⇧⌘8 on a
+      US layout the same event; there both are column selection mode now, and the folding levels
+      of one region are reached from the menu (Expand to Level). ⌥⌘* (all regions) is unchanged, and so is
+      the keypad's ⌘* on a layout that types `*` on another key (German). [GEN]
 
 11. **A chord in a text input (v6).** A text input is every place text is typed into: the editor,
    the commit message field, search and filter fields, name fields, the fields of dialogs. While
@@ -285,6 +297,12 @@ memory, and answer "which keys run this action" and "what does this key do".
   key) and `sql_editor_model::tests::sql_files_name_their_own_refactorings` (`Offered: Rename
   (Shift+F6), Inline (Ctrl+Alt+N) and the actions of Alt+Enter.` and the macOS symbols, the
   sentence of SPEC-0152 v4 behaviour 6a).
+- **AK-17 (v10, behaviour 10e)** Unit test `keymap::tests::the_editor_takes_shift_and_a_digit_before_the_keypad_key`
+  with the bundled macOS keymap: ⌘ with `*` and no layout description (US) gives the editor
+  `shift meta 8`, bound to `EditorToggleColumnMode` and starting no two-stroke shortcut; ⌘ with `(`
+  on the German layout gives the same; ⌥⌘* stays `alt meta MULTIPLY`, the keypad's ⌘* on the German
+  layout stays `meta MULTIPLY`, other chords keep their keystroke. With a US layout in the window:
+  part of AK-11 (hand test).
 
 ## Out of scope
 The other upstream keymaps (Emacs, Sublime Text, GNOME/KDE, XWin, macOS system shortcuts) — later, same
@@ -310,6 +328,8 @@ The bindings are the upstream files. Action ids only take effect where Ferris ID
 | `ReformatWithPrettierAction` | ⌥⇧⌘P | (a) key of the reference's Prettier plugin | SPEC-0123 |
 | `NextInlineCompletionSuggestionAction`, `PrevInlineCompletionSuggestionAction` | ⌥] and ⌥[ | (a) declared with the actions | SPEC-0162 |
 | `NextInlineCompletionSuggestionAction`, `PrevInlineCompletionSuggestionAction` | ⌃⌥. and ⌃⌥, | (d) bracket keys need ⌥ on German and other layouts | IMP-0050 |
+| `CallInlineCompletionAction` | ⇧⌥\ | (a) declared with the action | SPEC-0162 |
+| `CallInlineCompletionAction` | ⌃⌥↩ | (d) the backslash needs ⌥⇧ on German and other layouts | IMP-0050 |
 | `CodeCompletion` | ⌥Esc beside ⌃Space | (c) macOS switches the input source with ⌃Space | IMP-0032 |
 | `StepOutOfBlock` | ⌃⌥⇧F10 | (b) no key upstream | SPEC-0091 |
 | `Hotswap` | ⌃⌥⇧F9 | (b) no key upstream | SPEC-0091 |

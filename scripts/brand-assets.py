@@ -6,6 +6,14 @@ its centre, drawn only from square cells. Every SVG master is generated from it,
 icon, logo and social preview never drift apart:
 
     python3 -I scripts/brand-assets.py <output folder>
+    python3 scripts/brand-assets.py <output folder> [<InterDisplay-Bold.ttf> [<JetBrainsMono-Regular.ttf>]]
+
+The second form also writes the README banner (scripts/brand-banner.py, 2026-12-01). It needs
+uharfbuzz and fontTools (so not -I when they sit in the user's site-packages) and Inter 4.1
+InterDisplay-Bold.ttf; the fonts can also come from FERRIS_IDEA_FONT_INTER_DISPLAY_BOLD and
+FERRIS_IDEA_FONT_JETBRAINS_MONO, and JetBrains Mono defaults to crates/workbench/fonts/ (the same
+2.304 file). Without the Inter file the banner is skipped and said so. How to get the pinned fonts:
+docs/design/BRAND_GUIDELINES.md, section 4.
 
 PNG renderings, the macOS .icns (iconutil) and the Windows .ico are made from these SVGs; the
 concept came from an image the project owner chose on 2026-11-22, redrawn here on the grid.
@@ -168,5 +176,19 @@ write("idecraft-horizontal.svg",
       f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 109 32" width="100%" height="100%" fill="none">'
       f'<path d="{crab_abs(2, 6.5)}" fill="{FG}"/><path d="{cursor_abs(2, 6.5)}" fill="{CYAN}"/>'
       f'<g transform="translate(32.5, 0)">{word_paths(FG, CYAN)}</g></svg>')
+# README banner, dark and light (2026-12-01): only when the Inter font is given.
+HERE = os.path.dirname(os.path.abspath(__file__))
+inter_ttf = sys.argv[2] if len(sys.argv) > 2 else os.environ.get("FERRIS_IDEA_FONT_INTER_DISPLAY_BOLD")
+mono_ttf = sys.argv[3] if len(sys.argv) > 3 else os.environ.get(
+    "FERRIS_IDEA_FONT_JETBRAINS_MONO", os.path.join(HERE, "..", "crates", "workbench", "fonts", "JetBrainsMono-Regular.ttf"))
+if inter_ttf:
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("brand_banner", os.path.join(HERE, "brand-banner.py"))
+    banner_mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(banner_mod)
+    banner_mod.write_banners(OUT, crab, wordmark, W, H, inter_ttf, mono_ttf)
+    print("banner written")
+else:
+    print("banner skipped: no Inter Display Bold font given (FERRIS_IDEA_FONT_INTER_DISPLAY_BOLD)")
 print("ok", W, H)
 

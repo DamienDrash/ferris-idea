@@ -1,0 +1,308 @@
+//! Settings › Tools › AI Assistant: Apply and Revert beside every text field, the field not
+//! applied marked, and a stored API key shown masked with Replace and Remove (`SPEC-0138` v7
+//! behaviour 13, AK-13; IMP-0592, hand test 220).
+//!
+//! Real clicks and keys go to a window of the test harness. The keys are obviously fake and go to
+//! the test secrets folder of this process (debug builds only), never the keychain; the model list
+//! is asked from fake endpoints on 127.0.0.1. The settings file is the test's own.
+//!
+//! Security checks on the way: the masked text holds the key's prefix and last 4 characters only;
+//! the key is in no node of the semantic tree, not in the page's note and not in `settings.toml`;
+//! a key applied with a changed endpoint is stored for the new endpoint's host, not the old one.
+
+#![cfg(target_os = "macos")]
+
+use std::path::{Path, PathBuf};
+
+use ferris_idea_workbench::semantics;
+use ferris_idea_workbench::settings_model::Page;
+use gpui::VisualTestContext;
+
+use super::ai_assistant_handtests::{
+    Bench, Fake, Seen, click, draw, keys, note, on, settings, type_text, until, window, workspace,
+};
+
+/// Obviously fake keys (no credential) of the Anthropic and the OpenAI shape.
+const KEY: &str = "sk-ant-test-FAKEFAKEFAKEFAKEa1b2";
+const KEY_MASKED: &str = "sk-ant-…a1b2";
+const KEY2: &str = "sk-test-FAKEFAKEFAKEFAKE9z9z";
+const KEY2_MASKED: &str = "sk-…9z9z";
+
+const ENDPOINT: usize = 0;
+const MODEL: usize = 1;
+const API_KEY: usize = 2;
+const COMPLETION_ENDPOINT: usize = 4;
+
+fn answer(_: &Seen) -> String {
+    "ok".into()
+}
+
+/// The file the test store keeps the key of `endpoint` in.
+fn key_file(endpoint: &str) -> PathBuf {
+    let account = endpoint
+        .trim_start_matches("http://")
+        .trim_end_matches("/v1");
+    ferris_idea_database::SystemStore::test_secrets_dir()
+        .expect("the test secrets folder is in use")
+        .join("ferris-idea-ai")
+        .join(account)
+}
+
+fn stored(endpoint: &str) -> Option<String> {
+    std::fs::read_to_string(key_file(endpoint))
+        .ok()
+        .map(|s| s.trim_end().to_owned())
+}
+
+/// What `f` says of the node with test id `id` in the frame just drawn, if it is drawn.
+fn node<T>(
+    cx: &mut VisualTestContext,
+    id: &str,
+    f: impl Fn(&ferris_idea_uidriver::tree::UiNode) -> T,
+) -> Option<T> {
+    draw(cx);
+    cx.update(|window, _| {
+        let tree = semantics::tree(semantics::window_id(window)).expect("a tree is built");
+        tree.iter().find(|n| n.test_id() == Some(id)).map(&f)
+    })
+}
+
+fn shown(cx: &mut VisualTestContext, id: &str) -> bool {
+    node(cx, id, |_| ()).is_some()
+}
+
+fn enabled(cx: &mut VisualTestContext, id: &str) -> bool {
+    node(cx, id, |n| n.enabled()).unwrap_or_else(|| panic!("{id} is drawn"))
+}
+
+/// Every name and value in the semantic tree.
+fn tree_text(cx: &mut VisualTestContext) -> String {
+    draw(cx);
+    cx.update(|window, _| {
+        let tree = semantics::tree(semantics::window_id(window)).expect("a tree is built");
+        tree.iter()
+            .flat_map(|n| [n.name().unwrap_or(""), n.raw_value().unwrap_or("")])
+            .collect::<Vec<_>>()
+            .join("\n")
+    })
+}
+
+fn field(bench: &Bench, cx: &mut VisualTestContext, i: usize) -> String {
+    settings(bench, cx).read_with(cx, |v, cx| v.ai_field_text(i, cx))
+}
+
+fn saved_model(bench: &Bench, cx: &mut VisualTestContext) -> String {
+    settings(bench, cx).read_with(cx, |v, _| v.ide().ai.model.clone())
+}
+
+fn saved_endpoint(bench: &Bench, cx: &mut VisualTestContext) -> String {
+    settings(bench, cx).read_with(cx, |v, _| v.ide().ai.endpoint.clone())
+}
+
+fn masked(bench: &Bench, cx: &mut VisualTestContext) -> Option<String> {
+    settings(bench, cx).read_with(cx, |v, _| v.ai_key_masked().map(str::to_owned))
+}
+
+fn confirmation(bench: &Bench, cx: &mut VisualTestContext) -> String {
+    settings(bench, cx).read_with(cx, |v, _| {
+        v.ai_key_confirmation().unwrap_or_default().to_owned()
+    })
+}
+
+fn removing(bench: &Bench, cx: &mut VisualTestContext) -> bool {
+    settings(bench, cx).read_with(cx, |v, _| v.ai_key_removing())
+}
+
+/// Clicks into the field labelled `label` and replaces its text with `text`, without applying.
+fn retype(cx: &mut VisualTestContext, label: &str, text: &str) {
+    click(cx, &format!("settings-ai-field-{label}"));
+    keys(cx, "cmd-a backspace");
+    type_text(cx, text);
+}
+
+/// The key never shows: not in the semantic tree, not in the note, not in `settings.toml`; at most
+/// its last 4 characters are drawn.
+fn key_hidden(bench: &Bench, cx: &mut VisualTestContext, key: &str, settings_file: &Path) {
+    let secret = &key[key.len() - 12..key.len() - 4];
+    let text = tree_text(cx);
+    assert!(!text.contains(key) && !text.contains(secret), "{text}");
+    let n = note(bench, cx);
+    assert!(!n.contains(secret), "the note: {n}");
+    let saved = std::fs::read_to_string(settings_file).unwrap_or_default();
+    assert!(!saved.contains(secret), "settings.toml never holds the key");
+}
+
+#[gpui::test]
+fn apply_revert_and_the_masked_key(cx: &mut gpui::TestAppContext) {
+    let a = Fake::start(Some(KEY), answer);
+    let b = Fake::start(Some(KEY2), answer);
+    let root = workspace("settings-apply", &[]);
+    let (bench, cx) = window(&root, on(&a.endpoint), cx);
+    let settings_file = root.join(".test-settings/settings.toml");
+    bench.update_in(cx, |b, window, cx| b.open_settings(Page::Ai, window, cx));
+    until(cx, 10, "the keychain was read: no key yet", |cx| {
+        settings(&bench, cx).read_with(cx, |v, _| v.ai_key_stored()) == Some(false)
+    });
+
+    // A saved field: Apply inactive, nothing marked, no Revert (behaviour 13a, b).
+    assert!(!enabled(cx, "settings-ai-apply-Model"));
+    assert!(!shown(cx, "settings-ai-unsaved-Model"));
+    assert!(!shown(cx, "settings-ai-revert-Model"));
+
+    // Typing marks the field and activates its Apply; Apply takes that field alone.
+    retype(cx, "Model", "fake-large");
+    assert!(enabled(cx, "settings-ai-apply-Model"));
+    assert_eq!(
+        node(cx, "settings-ai-unsaved-Model", |n| n
+            .name()
+            .map(str::to_owned))
+        .flatten(),
+        Some("Model not applied".into())
+    );
+    assert_eq!(saved_model(&bench, cx), "fake-small", "nothing applied yet");
+    retype(cx, "Endpoint", &b.endpoint);
+    click(cx, "settings-ai-apply-Model");
+    assert_eq!(saved_model(&bench, cx), "fake-large");
+    assert!(!enabled(cx, "settings-ai-apply-Model"));
+    assert!(!shown(cx, "settings-ai-unsaved-Model"));
+    assert_eq!(
+        saved_endpoint(&bench, cx),
+        a.endpoint,
+        "the Endpoint's change waits for its own Apply"
+    );
+    assert!(shown(cx, "settings-ai-unsaved-Endpoint"));
+
+    // Revert brings the saved value back; so does Escape, which also leaves the field and keeps
+    // Settings open.
+    click(cx, "settings-ai-revert-Endpoint");
+    assert_eq!(field(&bench, cx, ENDPOINT), a.endpoint);
+    assert!(!shown(cx, "settings-ai-unsaved-Endpoint"));
+    retype(cx, "Model", "something-else");
+    keys(cx, "escape");
+    assert_eq!(field(&bench, cx, MODEL), "fake-large");
+    assert_eq!(saved_model(&bench, cx), "fake-large");
+    assert!(bench.read_with(cx, |b, _| b.settings_dialog().is_some()));
+
+    // The completion's own model and endpoint have their Apply and Revert too (SPEC-0157 v3
+    // behaviour 6).
+    let saved_completion = |cx: &mut VisualTestContext| {
+        settings(&bench, cx).read_with(cx, |v, _| {
+            (
+                v.ide().ai.completion_model.clone(),
+                v.ide().ai.completion_endpoint.clone(),
+            )
+        })
+    };
+    assert!(!enabled(cx, "settings-ai-apply-Completion model"));
+    retype(cx, "Completion model", "small-coder");
+    retype(cx, "Completion endpoint", &b.endpoint);
+    assert!(shown(cx, "settings-ai-unsaved-Completion endpoint"));
+    click(cx, "settings-ai-apply-Completion model");
+    assert_eq!(saved_completion(cx), ("small-coder".into(), String::new()));
+    assert_eq!(
+        saved_model(&bench, cx),
+        "fake-large",
+        "the chat's model stays"
+    );
+    click(cx, "settings-ai-revert-Completion endpoint");
+    assert_eq!(field(&bench, cx, COMPLETION_ENDPOINT), "");
+    assert!(!shown(cx, "settings-ai-unsaved-Completion endpoint"));
+    assert_eq!(saved_completion(cx), ("small-coder".into(), String::new()));
+
+    // The key: Apply stores it, the field gives way to the key masked and a confirmation
+    // (behaviour 13c, e).
+    assert!(!enabled(cx, "settings-ai-apply-API key"));
+    click(cx, "settings-ai-field-API key");
+    type_text(cx, KEY);
+    assert!(enabled(cx, "settings-ai-apply-API key"));
+    click(cx, "settings-ai-apply-API key");
+    until(cx, 10, "the key is stored", |cx| {
+        confirmation(&bench, cx) == "Key stored in the keychain"
+    });
+    assert_eq!(stored(&a.endpoint).as_deref(), Some(KEY));
+    assert_eq!(masked(&bench, cx).as_deref(), Some(KEY_MASKED));
+    assert_eq!(
+        node(cx, "settings-ai-key-masked", |n| n
+            .raw_value()
+            .map(str::to_owned))
+        .flatten(),
+        Some(KEY_MASKED.into())
+    );
+    assert!(!shown(cx, "settings-ai-field-API key"));
+    assert!(shown(cx, "settings-ai-key-confirmation"));
+    until(cx, 10, "the model list is asked with the key", |cx| {
+        note(&bench, cx).contains("models: fake-large, fake-small")
+    });
+    key_hidden(&bench, cx, KEY, &settings_file);
+
+    // Replace shows the field empty; Escape returns to the masked key without change, and so
+    // does Revert (behaviour 13d).
+    click(cx, "settings-ai-key-replace");
+    assert!(shown(cx, "settings-ai-field-API key"));
+    assert_eq!(field(&bench, cx, API_KEY), "");
+    type_text(cx, "half-typed");
+    keys(cx, "escape");
+    assert!(shown(cx, "settings-ai-key-masked"));
+    assert_eq!(field(&bench, cx, API_KEY), "");
+    click(cx, "settings-ai-key-replace");
+    click(cx, "settings-ai-revert-API key");
+    assert!(shown(cx, "settings-ai-key-masked"));
+    assert_eq!(stored(&a.endpoint).as_deref(), Some(KEY));
+
+    // Remove asks first; Cancel keeps the key, Remove deletes it.
+    click(cx, "settings-ai-key-remove");
+    assert!(shown(cx, "settings-ai-key-remove-question"));
+    click(cx, "settings-ai-key-remove-cancel");
+    assert!(!shown(cx, "settings-ai-key-remove-question"));
+    assert_eq!(stored(&a.endpoint).as_deref(), Some(KEY));
+    click(cx, "settings-ai-key-remove");
+    click(cx, "settings-ai-key-remove-confirm");
+    until(cx, 10, "the key is removed", |cx| {
+        confirmation(&bench, cx) == "Key removed"
+    });
+    assert_eq!(stored(&a.endpoint), None);
+    assert_eq!(masked(&bench, cx), None);
+    assert!(shown(cx, "settings-ai-field-API key"));
+
+    // The key's Apply with a changed endpoint: the endpoint first, the key for its host.
+    retype(cx, "Endpoint", &b.endpoint);
+    click(cx, "settings-ai-field-API key");
+    type_text(cx, KEY2);
+    click(cx, "settings-ai-apply-API key");
+    until(cx, 10, "the second key is stored", |cx| {
+        confirmation(&bench, cx) == "Key stored in the keychain"
+    });
+    assert_eq!(saved_endpoint(&bench, cx), b.endpoint);
+    assert_eq!(stored(&b.endpoint).as_deref(), Some(KEY2));
+    assert_eq!(
+        stored(&a.endpoint),
+        None,
+        "never stored for the endpoint saved before"
+    );
+    assert_eq!(masked(&bench, cx).as_deref(), Some(KEY2_MASKED));
+    key_hidden(&bench, cx, KEY2, &settings_file);
+
+    // Keyboard (behaviour 13g): the Apply left the keys on the key's row; Delete asks, Escape
+    // keeps the key; Enter is Replace, Escape returns.
+    keys(cx, "delete");
+    assert!(removing(&bench, cx));
+    keys(cx, "escape");
+    assert!(!removing(&bench, cx));
+    assert!(bench.read_with(cx, |b, _| b.settings_dialog().is_some()));
+    keys(cx, "enter");
+    assert!(shown(cx, "settings-ai-field-API key"));
+    type_text(cx, "x");
+    keys(cx, "escape");
+    assert!(shown(cx, "settings-ai-key-masked"));
+    assert_eq!(stored(&b.endpoint).as_deref(), Some(KEY2));
+    // Delete, then Enter removes.
+    keys(cx, "delete enter");
+    until(cx, 10, "the key is removed by keyboard", |cx| {
+        confirmation(&bench, cx) == "Key removed"
+    });
+    assert_eq!(stored(&b.endpoint), None);
+    keys(cx, "escape");
+    assert!(bench.read_with(cx, |b, _| b.settings_dialog().is_none()));
+
+    let _ = std::fs::remove_dir_all(&root);
+}

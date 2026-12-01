@@ -21,6 +21,12 @@ pub enum Answer {
 /// Calls `tool` with `arguments` (a JSON object) on `server` and returns its answer. `Err` means
 /// the call could not be made at all (the server did not start or answer).
 pub async fn call_once(server: IdeServer, tool: &str, arguments: Value) -> Result<Answer, String> {
+    // A capability id names its tool (`SPEC-0361` behaviour 16); tool names have no dot.
+    let tool = if tool.contains('.') {
+        crate::capabilities::find(tool).map_or(tool, |c| c.tool.as_str())
+    } else {
+        tool
+    };
     let (client_io, server_io) = tokio::io::duplex(1 << 16);
     let serving = tokio::spawn(async move {
         if let Ok(running) = server.serve(tokio::io::split(server_io)).await {

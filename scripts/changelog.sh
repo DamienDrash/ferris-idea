@@ -188,7 +188,7 @@ def assemble(root):
     changelog.write_text('\n'.join(lines), encoding='utf-8')
     for p in paths:
         p.unlink()
-    print(f'assembled {len(paths)} fragment(s): ' + ', '.join(f'#{n}' for n, _ in sorted(parsed)))
+    print(f'assembled {len(paths)} fragment(s): ' + ', '.join(f'#{n}' for n, _ in sorted(parsed, key=lambda x: x[0])))
     return 0
 
 

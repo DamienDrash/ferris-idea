@@ -3,7 +3,7 @@
 //! Anything malformed from the backend closes the connection (`ADR-0025` SEC-14).
 
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
@@ -59,6 +59,56 @@ struct Shared {
     streams: Mutex<HashMap<u32, StreamBuf>>,
     stream_cv: Condvar,
     sending: Credits,
+    /// Bytes one stream may buffer; 0 for no limit ([`Connection::limit_streams`]).
+    per_stream: AtomicUsize,
+    /// Bytes all streams together may buffer; 0 for no limit.
+    all_streams: AtomicUsize,
+    /// Streams ended for passing a limit: their later frames are dropped without credit.
+    over: Mutex<HashSet<u32>>,
+}
+
+/// The close reason of a stream the window ended for passing a limit.
+pub const TOO_LARGE: &str = "too_large";
+
+impl Shared {
+    fn is_over(&self, stream: u32) -> bool {
+        self.over.lock().is_ok_and(|o| o.contains(&stream))
+    }
+
+    /// Buffers `data` of `stream`; `false` when the stream passed a limit and was ended
+    /// (`SPEC-0326` v4 behaviour 22): its bytes are dropped and its reader gets [`TOO_LARGE`].
+    fn take_data(&self, stream: u32, data: Vec<u8>) -> bool {
+        if self.is_over(stream) {
+            return false;
+        }
+        let (per, all) = (
+            self.per_stream.load(Ordering::SeqCst),
+            self.all_streams.load(Ordering::SeqCst),
+        );
+        let mut s = self.streams.lock().unwrap_or_else(|e| e.into_inner());
+        let mine = s.get(&stream).map_or(0, |b| b.data.len()) + data.len();
+        let total: usize = s.values().map(|b| b.data.len()).sum::<usize>() + data.len();
+        if (per > 0 && mine > per) || (all > 0 && total > all) {
+            if let Ok(mut o) = self.over.lock() {
+                o.insert(stream);
+            }
+            s.insert(
+                stream,
+                StreamBuf {
+                    data: Vec::new(),
+                    done: Some(TOO_LARGE.to_owned()),
+                },
+            );
+            drop(s);
+            self.stream_cv.notify_all();
+            if let Ok(b) = Frame::close(stream, TOO_LARGE).encode() {
+                self.out.push(b, Priority::Interactive);
+            }
+            return false;
+        }
+        s.entry(stream).or_default().data.extend(data);
+        true
+    }
 }
 
 /// A connection to a backend. Cloning shares it.
@@ -91,6 +141,9 @@ impl Connection {
             streams: Mutex::default(),
             stream_cv: Condvar::new(),
             sending: Credits::default(),
+            per_stream: AtomicUsize::new(0),
+            all_streams: AtomicUsize::new(0),
+            over: Mutex::default(),
         });
         let (tx, rx) = mpsc::channel();
         let me = Arc::clone(&shared);
@@ -134,11 +187,9 @@ impl Connection {
                     }
                     FrameKind::Data => {
                         let n = frame.payload.len() as u32;
-                        if let Ok(mut s) = me.streams.lock() {
-                            s.entry(frame.stream)
-                                .or_default()
-                                .data
-                                .extend(frame.payload);
+                        if !me.take_data(frame.stream, frame.payload) {
+                            // Ended for passing a limit: no credit, so the sender stops.
+                            continue;
                         }
                         me.stream_cv.notify_all();
                         // The data is consumed at once, so the credit goes back at once.
@@ -146,6 +197,7 @@ impl Connection {
                             me.out.push(b, Priority::Interactive);
                         }
                     }
+                    FrameKind::Close if me.is_over(frame.stream) => {}
                     FrameKind::Close => {
                         let reason = serde_json::from_slice::<Value>(&frame.payload)
                             .ok()
@@ -176,6 +228,14 @@ impl Connection {
             let _ = tx.send(Inbound::Closed(reason));
         });
         (Self(shared), rx)
+    }
+
+    /// Limits what streams may buffer while they arrive: `per_stream` bytes each, `all_streams`
+    /// bytes together (0: no limit, the default). A stream passing either is ended at once, gets
+    /// no more credit, and its reader gets `too_large` (`SPEC-0326` v4 behaviour 22).
+    pub fn limit_streams(&self, per_stream: usize, all_streams: usize) {
+        self.0.per_stream.store(per_stream, Ordering::SeqCst);
+        self.0.all_streams.store(all_streams, Ordering::SeqCst);
     }
 
     /// Whether the connection still works.
@@ -257,6 +317,13 @@ impl Connection {
             if let Some(buf) = s.get(&id)
                 && let Some(reason) = &buf.done
             {
+                if reason == TOO_LARGE {
+                    s.remove(&id);
+                    return Err(RpcError::new(
+                        ErrorCode::TooLarge,
+                        format!("stream {id} passed the size limit while it arrived"),
+                    ));
+                }
                 if reason != "done" {
                     return Err(unavailable(&format!("stream {id} ended: {reason}")));
                 }

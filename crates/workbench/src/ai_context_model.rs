@@ -109,9 +109,287 @@ pub fn git_diff(root: &Path) -> Option<(String, usize)> {
     Some((text, files))
 }
 
+/// The most lines a symbol's declaration takes (`SPEC-0313` v3 behaviour 11).
+pub const DECLARATION_LINES: usize = 400;
+
+/// The 0-based lines of the declaration that starts at `line` of `text`: up to the brace closing
+/// the first one opened on or after it (braces inside string literals are not counted), or, for
+/// code without braces, the lines below indented deeper; at most [`DECLARATION_LINES`].
+pub fn declaration_lines(text: &str, line: usize) -> std::ops::Range<usize> {
+    let lines: Vec<&str> = text.lines().collect();
+    if line >= lines.len() {
+        return line..line;
+    }
+    let cap = (line + DECLARATION_LINES).min(lines.len());
+    let indent = |l: &str| l.len() - l.trim_start().len();
+    // Braces: count them outside string literals, from the declaration's line on.
+    let mut depth = 0i32;
+    let mut opened = false;
+    for (i, l) in lines.iter().enumerate().take(cap).skip(line) {
+        let chars: Vec<char> = l.chars().collect();
+        let mut quote: Option<char> = None;
+        let mut escaped = false;
+        let mut k = 0;
+        while k < chars.len() {
+            let ch = chars[k];
+            match quote {
+                Some(q) => {
+                    if escaped {
+                        escaped = false;
+                    } else if ch == '\\' {
+                        escaped = true;
+                    } else if ch == q {
+                        quote = None;
+                    }
+                }
+                None => match ch {
+                    '"' | '`' => quote = Some(ch),
+                    // A character literal (`'}'`, `'\\''`); a lone `'` (a Rust lifetime, an
+                    // apostrophe) opens nothing.
+                    '\'' if chars.get(k + 2) == Some(&'\'') => k += 2,
+                    '\'' if chars.get(k + 1) == Some(&'\\') => quote = Some('\''),
+                    '{' => {
+                        depth += 1;
+                        opened = true;
+                    }
+                    '}' => depth -= 1,
+                    _ => {}
+                },
+            }
+            k += 1;
+        }
+        if opened && depth <= 0 {
+            return line..i + 1;
+        }
+        // A declaration that opened no brace on its first lines is indented code.
+        if !opened && i > line && !l.trim().is_empty() && indent(l) <= indent(lines[line]) {
+            break;
+        }
+    }
+    if opened {
+        return line..cap;
+    }
+    // Without braces: the lines below indented deeper, blank lines inside kept.
+    let base = indent(lines[line]);
+    let mut end = line + 1;
+    for (i, l) in lines.iter().enumerate().take(cap).skip(line + 1) {
+        if l.trim().is_empty() {
+            continue;
+        }
+        if indent(l) <= base {
+            break;
+        }
+        end = i + 1;
+    }
+    line..end
+}
+
+/// Folders never listed in the project structure outside a repository.
+const NOT_LISTED: &[&str] = &[
+    "target",
+    "node_modules",
+    "build",
+    "dist",
+    "out",
+    "__pycache__",
+];
+
+/// The project's file names as an indented tree and their number (`SPEC-0313` v3 behaviour 11):
+/// the files Git tracks or would add, outside a repository the folder's files without hidden
+/// folders and build output.
+pub fn structure(root: &Path) -> (String, usize) {
+    let listed = std::process::Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(["ls-files", "--cached", "--others", "--exclude-standard"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
+    let mut files: Vec<String> = match listed {
+        Some(text) => text
+            .lines()
+            .filter(|l| !l.is_empty())
+            .map(str::to_owned)
+            .collect(),
+        None => {
+            let mut out = Vec::new();
+            let mut stack = vec![root.to_path_buf()];
+            while let Some(dir) = stack.pop() {
+                let Ok(entries) = std::fs::read_dir(&dir) else {
+                    continue;
+                };
+                for e in entries.flatten() {
+                    let name = e.file_name().to_string_lossy().into_owned();
+                    let path = e.path();
+                    if path.is_dir() {
+                        if !name.starts_with('.') && !NOT_LISTED.contains(&name.as_str()) {
+                            stack.push(path);
+                        }
+                    } else if let Ok(rel) = path.strip_prefix(root) {
+                        out.push(rel.to_string_lossy().replace('\\', "/"));
+                    }
+                }
+            }
+            out
+        }
+    };
+    files.sort();
+    files.dedup();
+    (tree_of(&files), files.len())
+}
+
+/// `paths` (sorted, `/`-separated) as an indented tree: a folder once with `/`, its entries two
+/// spaces deeper.
+pub fn tree_of(paths: &[String]) -> String {
+    let mut out = String::new();
+    let mut shown: Vec<&str> = Vec::new();
+    for p in paths {
+        let parts: Vec<&str> = p.split('/').collect();
+        let common = shown.iter().zip(&parts).take_while(|(a, b)| a == b).count();
+        for (depth, part) in parts.iter().enumerate().skip(common) {
+            let folder = depth + 1 < parts.len();
+            out.push_str(&"  ".repeat(depth));
+            out.push_str(part);
+            if folder {
+                out.push('/');
+            }
+            out.push('\n');
+        }
+        shown = parts[..parts.len() - 1].to_vec();
+    }
+    out.trim_end().to_owned()
+}
+
+/// A commit for "+" › Commit…: short hash and subject.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommitLine {
+    /// Short hash.
+    pub hash: String,
+    /// First line of the message.
+    pub subject: String,
+}
+
+/// The commits of `git log --format=%h%x09%s` output.
+pub fn commits_of(log: &str) -> Vec<CommitLine> {
+    log.lines()
+        .filter_map(|l| l.split_once('\t'))
+        .map(|(h, s)| CommitLine {
+            hash: h.trim().to_owned(),
+            subject: s.trim().to_owned(),
+        })
+        .filter(|c| !c.hash.is_empty())
+        .collect()
+}
+
+/// The 20 newest commits of `HEAD`; `None` outside a repository or without a commit.
+pub fn commits(root: &Path) -> Option<Vec<CommitLine>> {
+    let out = std::process::Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(["log", "-20", "--no-color", "--format=%h%x09%s", "HEAD"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())?;
+    let list = commits_of(&String::from_utf8_lossy(&out.stdout));
+    (!list.is_empty()).then_some(list)
+}
+
+/// `git show --stat --patch` of `hash`; `None` when Git refuses. The hash is checked to be one
+/// (hex digits only), so it is never read as an option.
+pub fn commit_text(root: &Path, hash: &str) -> Option<String> {
+    if hash.is_empty() || !hash.chars().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    let out = std::process::Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args([
+            "show",
+            "--stat",
+            "--patch",
+            "--no-color",
+            "--no-ext-diff",
+            hash,
+        ])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())?;
+    Some(String::from_utf8_lossy(&out.stdout).trim_end().to_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// SPEC-0313 v3 AK-9.
+    #[test]
+    fn declaration_lines_end_with_the_block() {
+        let rust = "fn a() {\n    let s = \"}\";\n    if x {\n        y();\n    }\n}\nfn b() {}\n";
+        assert_eq!(declaration_lines(rust, 0), 0..6);
+        let lifetime = "fn f(x: &'a str) {\n    g('{');\n}\nfn h() {}\n";
+        assert_eq!(declaration_lines(lifetime, 0), 0..3);
+        assert_eq!(declaration_lines(rust, 6), 6..7);
+        let java = "class C {\n  /** doc */\n  int f(int x)\n  {\n    return '}';\n  }\n}\n";
+        assert_eq!(declaration_lines(java, 2), 2..6);
+        let py = "def a(x):\n    y = 1\n\n    return y\n\ndef b():\n    pass\n";
+        assert_eq!(declaration_lines(py, 0), 0..4);
+        assert_eq!(declaration_lines(py, 5), 5..7);
+        let long = format!("fn a() {{\n{}}}\n", "    x();\n".repeat(500));
+        assert_eq!(declaration_lines(&long, 0), 0..DECLARATION_LINES);
+        assert_eq!(declaration_lines("x", 3), 3..3);
+    }
+
+    /// SPEC-0313 v3 AK-9.
+    #[test]
+    fn the_structure_is_an_indented_tree() {
+        let paths: Vec<String> = ["Cargo.toml", "src/a.rs", "src/b/c.rs", "src/b/d.rs", "z.md"]
+            .map(str::to_owned)
+            .to_vec();
+        assert_eq!(
+            tree_of(&paths),
+            "Cargo.toml\nsrc/\n  a.rs\n  b/\n    c.rs\n    d.rs\nz.md"
+        );
+        let dir = std::env::temp_dir().join(format!("ferris-structure-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for f in [
+            "src/main.rs",
+            "target/debug/x",
+            ".hidden/y",
+            "node_modules/m/i.js",
+            "README.md",
+        ] {
+            let at = dir.join(f);
+            std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+            std::fs::write(at, "x").unwrap();
+        }
+        let (text, n) = structure(&dir);
+        assert_eq!((text.as_str(), n), ("README.md\nsrc/\n  main.rs", 2));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// SPEC-0313 v3 AK-9.
+    #[test]
+    fn commits_are_read_from_git_log() {
+        assert_eq!(
+            commits_of("1a2b3c4\tFix the parser\n\nbad line\n5d6e7f8\tAdd tests\n"),
+            [
+                CommitLine {
+                    hash: "1a2b3c4".into(),
+                    subject: "Fix the parser".into()
+                },
+                CommitLine {
+                    hash: "5d6e7f8".into(),
+                    subject: "Add tests".into()
+                },
+            ]
+        );
+        assert_eq!(
+            commit_text(Path::new("."), "--output=x"),
+            None,
+            "never an option"
+        );
+    }
     use ferris_idea_core::{ReportFormat, parse_report};
 
     #[test]

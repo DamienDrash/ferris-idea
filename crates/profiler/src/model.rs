@@ -109,6 +109,13 @@ pub struct Profile {
     /// the tree itself has them (`sample`, cProfile) or the engine has no lines.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub lines: Vec<LineCost>,
+    /// The same run in wall time, in seconds (`SPEC-0120` v6 behaviour 13); Java profiles only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub total_time: Option<Box<Profile>>,
+    /// Lanes per thread and the recording's events (`SPEC-0120` v6 behaviours 14 and 15); Java
+    /// profiles only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeline: Option<crate::timeline::Timeline>,
 }
 
 /// The cost of one source line (`SPEC-0120` v5 behaviour 10): what the samples count whose stack
@@ -162,6 +169,26 @@ impl LineCosts {
                 .entry((file.clone(), *line))
                 .or_insert_with(|| (name.to_owned(), 0.0, 0.0))
                 .2 += weight;
+        }
+    }
+
+    /// Every cost times `factor`.
+    pub(crate) fn scaled(&self, factor: f64) -> LineCosts {
+        LineCosts {
+            by_line: self
+                .by_line
+                .iter()
+                .map(|(k, (f, t, s))| (k.clone(), (f.clone(), t * factor, s * factor)))
+                .collect(),
+        }
+    }
+
+    /// Adds `other`'s costs.
+    pub(crate) fn merge(&mut self, other: LineCosts) {
+        for (k, (f, t, s)) in other.by_line {
+            let e = self.by_line.entry(k).or_insert_with(|| (f, 0.0, 0.0));
+            e.1 += t;
+            e.2 += s;
         }
     }
 
@@ -258,6 +285,21 @@ impl Profile {
         }
         for r in &mut self.roots {
             walk(r, in_project);
+        }
+        if let Some(t) = &mut self.total_time {
+            t.mark_project(in_project);
+        }
+        if let Some(t) = &mut self.timeline {
+            t.mark_project(in_project);
+        }
+    }
+
+    /// The profile of `time` (`SPEC-0120` v6 behaviour 13): total time when asked for and
+    /// recorded, else this one.
+    pub fn of_time(&self, total: bool) -> &Profile {
+        match &self.total_time {
+            Some(t) if total => t,
+            _ => self,
         }
     }
 
@@ -437,6 +479,8 @@ impl StackTree {
             roots,
             notes: Vec::new(),
             lines: self.lines.finish(),
+            total_time: None,
+            timeline: None,
         }
     }
 }
@@ -536,6 +580,8 @@ mod tests {
             roots: vec![main],
             notes: vec![],
             lines: vec![],
+            total_time: None,
+            timeline: None,
         };
         let hot = hot_spots(&profile);
         let f = hot.iter().find(|h| h.name == "f").unwrap();
@@ -649,6 +695,8 @@ mod tests {
             roots: vec![thread],
             notes: vec![],
             lines: vec![],
+            total_time: None,
+            timeline: None,
         };
         let lines = p.line_costs();
         assert_eq!(lines.len(), 2);
@@ -691,6 +739,8 @@ mod tests {
             roots: vec![thread],
             notes: vec![],
             lines: vec![],
+            total_time: None,
+            timeline: None,
         };
         let folded = p.project_only();
         let main = &folded.roots[0].children[0];

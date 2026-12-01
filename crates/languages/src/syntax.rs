@@ -84,6 +84,7 @@ const PYTHON_ROLES: &str = include_str!("../queries/python-roles.scm");
 const JAVASCRIPT_ROLES: &str = include_str!("../queries/javascript-roles.scm");
 const TYPESCRIPT_ROLES: &str = include_str!("../queries/typescript-roles.scm");
 const SQL_ROLES: &str = include_str!("../queries/sql-roles.scm");
+const JAVA_ROLES: &str = include_str!("../queries/java-roles.scm");
 /// Roles of languages whose bundled query names every identifier or scalar first (`SPEC-0027`
 /// v13).
 const C_ROLES: &str = include_str!("../queries/c-roles.scm");
@@ -138,6 +139,7 @@ fn grammar(language: LanguageId, tsx: bool) -> Option<&'static Grammar> {
         ),
         LanguageId::Java => cached!(
             tree_sitter_java::LANGUAGE,
+            JAVA_ROLES,
             tree_sitter_java::HIGHLIGHTS_QUERY
         ),
         LanguageId::Rust => cached!(
@@ -2716,6 +2718,22 @@ mod tests {
                 (&text[a..b], s.kind.as_str())
             })
             .collect()
+    }
+
+    /// SPEC-0060 v15 behaviour 20 (OBS-0122 L9): the `@` of a Java annotation has the
+    /// annotation role, and so does its name before the language server answers.
+    #[test]
+    fn java_annotation_at_sign_takes_the_annotation_role() {
+        let text = "@RestController\nclass A {\n    @GetMapping(\"/x\") void m() {}\n}\n";
+        let doc = SyntaxDocument::new(LanguageId::Java, false, text).unwrap();
+        let spans = doc.highlight();
+        let kinds = kinds_of(text, &spans);
+        // One span from `@` to the end of the name, without the language server's tokens.
+        assert!(
+            kinds.contains(&("@RestController", "attribute")),
+            "{kinds:?}"
+        );
+        assert!(kinds.contains(&("@GetMapping", "attribute")), "{kinds:?}");
     }
 
     #[test]

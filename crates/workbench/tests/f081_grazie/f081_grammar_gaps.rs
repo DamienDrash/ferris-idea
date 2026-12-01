@@ -80,7 +80,10 @@ fn until_problems(
     what: &str,
     check: impl Fn(&[(String, Severity)]) -> bool,
 ) {
-    for _ in 0..300 {
+    // Wall-clock bound, not a count of rounds: under a loaded machine (CI or several builds at
+    // once) the language tool answers slowly, and 300 short rounds timed out.
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(90);
+    while std::time::Instant::now() < end {
         cx.run_until_parked();
         let problems: Vec<(String, Severity)> = editor.read_with(cx, |e, _| {
             e.problems()
@@ -132,6 +135,7 @@ fn choose(cx: &mut VisualTestContext, titles: &[String], title: &str) {
 /// once, the marks go, and one ⌘Z brings the whole text back.
 #[gpui::test]
 fn apply_all_writing_suggestions_with_alt_enter(cx: &mut TestAppContext) {
+    let _serial = crate::serial();
     const TEXT: &str = "Open the the file as an user. We recieve it.\n";
     let root = workspace("writing", &[("README.md", TEXT)]);
     let (bench, cx) = window(&root, cx);
@@ -185,6 +189,7 @@ fn bundle(tag: &str) -> PathBuf {
 /// of them takes the key out of both.
 #[gpui::test]
 fn missing_bundle_key_fix_in_open_files_is_one_undo_step(cx: &mut TestAppContext) {
+    let _serial = crate::serial();
     let root = bundle("open");
     let (bench, cx) = window(&root, cx);
     let base = open(&bench, cx, &root.join("res/messages.properties"));
@@ -229,6 +234,7 @@ fn missing_bundle_key_fix_in_open_files_is_one_undo_step(cx: &mut TestAppContext
 /// mark goes; a second fix has nothing to add and the status bar says why.
 #[gpui::test]
 fn missing_bundle_key_fix_writes_closed_files(cx: &mut TestAppContext) {
+    let _serial = crate::serial();
     let root = bundle("closed");
     let (bench, cx) = window(&root, cx);
     let fr = open(&bench, cx, &root.join("res/messages_fr.properties"));
@@ -269,6 +275,7 @@ fn missing_bundle_key_fix_writes_closed_files(cx: &mut TestAppContext) {
 /// process and no other window test checks Lua prose.)
 #[gpui::test]
 fn grammar_scope_in_settings(cx: &mut TestAppContext) {
+    let _serial = crate::serial();
     use ferris_idea_workbench::settings_model::{GrammarRow, Page, grammar_rows};
     let root = workspace(
         "scope",

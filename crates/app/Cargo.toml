@@ -22,6 +22,8 @@ ferris-idea-host.workspace = true
 ferris-idea-debugger.workspace = true
 ferris-idea-editor.workspace = true
 ferris-idea-formats.workspace = true
+# The process of response handler scripts, `ferris-idea http-script` (SPEC-0046 v7 behaviour 13).
+ferris-idea-http-script.workspace = true
 ferris-idea-languages.workspace = true
 ferris-idea-mcp.workspace = true
 ferris-idea-vcs.workspace = true
@@ -60,7 +62,7 @@ gpui = { version = "0.2.2", default-features = false, features = ["font-kit", "r
 # The Dock icon of a bare binary (SPEC-0060 v6 behaviour 12); already in the tree through GPUI.
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSButton", "NSControl", "NSEvent", "NSGraphicsContext", "NSImage", "NSResponder", "NSView", "NSWindow"] }
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSData", "NSGeometry"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSData", "NSGeometry", "NSProcessInfo", "NSString"] }
 # The window buttons' pitch (SPEC-0061 v7 behaviour 44): GPUI's own window handle version.
 raw-window-handle = "0.6"
 

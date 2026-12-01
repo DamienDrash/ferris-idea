@@ -17,6 +17,7 @@ pub mod debug_plan;
 pub mod declaration_kind;
 pub mod declared_names;
 pub mod dictionaries;
+pub mod endpoint_request;
 pub mod endpoints;
 pub mod everywhere;
 pub mod file_types;

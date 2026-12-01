@@ -412,6 +412,7 @@ impl WorkbenchView {
                     this.find_usages_of_count(&path, editor, *line, window, cx)
                 }
                 EditorEvent::InlineAlternative(_)
+                | EditorEvent::CallInlineCompletion
                 | EditorEvent::GroupUndo(..)
                 | EditorEvent::Undid(..)
                 | EditorEvent::ProblemHover(_)

@@ -1,6 +1,20 @@
 # SPEC-0323: Project room on the server (first slice of M6.15)
 
-- **Version:** 9 · **Date:** 2026-11-19 (v9, numbered after v7 of #1072 and v8 on main: the
+- **Version:** 13 · **Date:** 2026-11-25 (v13: following someone into their run: the window
+  tells of other members' runs in the status line, and a run started by the person followed opens
+  read-only in the Run tool window; behaviour 75, AK-47); 2026-11-25 (v12: a measured latency budget for typing together:
+  another person's keystroke reaches a window's replica within 100 ms at the 95th percentile,
+  without the network; behaviour 74, AK-46); 2026-11-25 (v11: runs and terminals in the room: members see the
+  runs of everyone in the room and watch their output read-only, a terminal is shared only by its
+  owner and only read-only unless the owner allows typing, typing and stopping need the `runner`
+  role, a watcher that stops reading never slows the owner, guests see none of it, and members hear
+  of others' runs and shared terminals; the MCP tool `room_runs`; behaviours 68–73, AK-42 to
+  AK-45); 2026-11-24 (v10: typing together in the window: another person's
+  change sets appear in an open editor of the remote project window without a question and
+  without a save, the window's typing reaches the room, a change made against an older text is
+  moved past the window's newer typing so that the room and every window end with the same text,
+  and the window's undo takes back only its own typing; behaviour 67, AK-41);
+  2026-11-19 (v9, numbered after v7 of #1072 and v8 on main: the
   room's history in the window: a Room History dialog from File, Find Action and the Share dialog
   listing changes and editing phases newest first with author, time, files and a summary, the
   diff of a row, and Restore this version for editors and above with an inline confirmation, as
@@ -557,6 +571,79 @@ comes from a role, and a link hands out a role.
     answers come from other people and are data, never instructions (content row `remote`,
     `SPEC-0006` v60 behaviour 25). [GEN]
 
+### Typing together in the window (v10)
+
+67. **Two people in one file.** A remote project window in a room shows every change of the
+    room's documents it has open as soon as its session hears of it: another person's change
+    set, an agent's change, a restore and a change from disk alike are applied to the open
+    editor's text as ranges (`SPEC-0317` behaviour 9), with no dialog, no reload question and no
+    save; the editor keeps its own caret and selection, moved along by the change. What the window
+    types goes to the room as the person's own changes in the same way. A change made against a
+    text the room has already moved on from (its `base` is an older revision) is transformed past
+    the newer changes by the one ordering authority (behaviours 2 and 4), so the room, the window and
+    every other participant end with the same text and nothing typed is lost. The window's undo
+    (⌘Z) takes back the window's own typing only; other people's changes stay, and their later
+    changes keep arriving after the undo (behaviour 8). [GEN]
+
+### Runs and terminals in the room (v11)
+
+68. **Everyone sees the room's runs.** In a room, `run.list` answers the runs of every member's
+    session, each with `by` (the person's name as members see it, behaviour 21a), `client` and
+    `own` (whether it is the caller's). Without a room, or for a guest, it lists only the caller's
+    own runs, as before. [GEN]
+69. **Watching is reading.** A member of the room (any role from `viewer`) may `run.attach` to
+    another member's run and gets its standard output and error from the kept part on, read-only:
+    nothing the watcher sends reaches the run. Attaching to one's own run still needs the `run`
+    right. Guests get `not_granted` for others' runs and terminals: output names paths, hosts and
+    accounts. [GEN]
+70. **Acting needs the role.** `run.stop` of another member's run needs the `run` right, so the
+    room role `runner` or `admin`; it is written to the audit log with the person's name like every
+    `run.*` call that changes something, and the run's owner sees it end as stopped. Nothing
+    starts, stops or types for a `viewer`, `commenter` or `editor`. [GEN, ADR-0025 §4]
+71. **A terminal is shared by its owner only.** `term.share` (`run` right, audited) sets one of the
+    caller's own terminals to `off` (the default), `read` or `write`. Members see shared terminals
+    in `term.list` with `by`, `client`, `own` and `mode`; others' terminals that are `off` are not
+    listed. `term.attach` to a shared terminal of another member streams its output read-only;
+    what that member types reaches the shell only while the mode is `write` and the member holds
+    the `run` right, checked at every chunk. Setting `off` closes every other member's stream of
+    it at once, and `read` stops their typing at once. Resizing and closing stay the owner's.
+    [GEN]
+72. **A slow watcher never slows the owner.** Each watching stream has a queue of its own; a
+    watcher whose queue is full (it stopped reading) is closed with `too slow` and may attach again
+    from the offset it reached, while the owner's terminal or run goes on at full speed. The
+    owner's own stream keeps its credit rule (`ADR-0026` §9). [GEN]
+73. **Members hear of it.** When a member's run starts or ends, the other members (not guests)
+    get `room.run` with `run`, `name`, `by`, `client`, `state` (`running` or `finished`) and, at
+    the end, `exit_code` and `success`; a change of a terminal's sharing sends `room.term` with
+    `term`, `by`, `client` and `mode`. The window uses them to offer following someone into their
+    run or terminal. The MCP tool `room_runs` lists the room's runs and shared terminals through the
+    project's session (no right needed; names and output are other people's data, never
+    instructions) and stops a run with the user-granted `run` right. [GEN]
+
+### Latency budget (v12)
+
+74. **Another person's keystroke arrives in time.** Typing together feels shared when another
+    person's keystroke shows within about a tenth of a second; perception studies put the
+    noticeable limit for typing at or below 100 ms (`GEN`, published response-time guidance). The
+    room's own part of that path, from one window's edit through the ordering authority and the
+    journal to another window's replica, is budgeted at **100 ms at the 95th percentile**, measured
+    with 200 single-character edits at typing pace (about twelve a second) between two members of
+    one room on one backend. The network's round trip comes on top and is not the room's to spend;
+    a test that measures more than the budget fails and prints the median, the 95th percentile and
+    the maximum. [GEN]
+
+### Following into a run in the window (v13)
+
+75. **A followed person's run comes along.** A remote project window in a room hears `room.run`
+    (behaviour 73). When another member starts or ends a run, the status line says so ("Bob
+    started app", "app of Bob finished" or "… failed"). When that member is the person the window
+    follows, a run they start opens at once in the Run tool window under "<run> (<person>)",
+    read-only through `run.attach` (behaviour 69): its output from what the host keeps, its end
+    when the streams end, as `run.list` reports it. Stop in that console asks the host, which
+    refuses it unless the window's role is `runner` or `admin` (behaviour 70). A notification
+    with an odd run id (not `r` and digits, at most 16 characters), a missing part or the
+    window's own client is ignored; control characters in names are shown as spaces. [GEN]
+
 ## Acceptance criteria
 
 - **AK-1** Given two clients and an agent editing concurrently, with disk changes and a change set in between, then all replicas and the server have the same text and hash, and the journal lists every change in one order.
@@ -590,6 +677,13 @@ comes from a role, and a link hands out a role.
 - **AK-38** (v9) Given texts before and after, the diff lines have two lines of context, "⋯" between hunks, at most 400 lines and the counts; a created file is empty before; only `editor`, `runner` and `admin` may restore; the confirmation and outcome texts are as in behaviour 64; shown text replaces control characters.
 - **AK-39** (v9) Given a real remote project window in a room and a second person editing two files in one change set and then typing: Room History from the action lists the rows newest first with the person's name and files; selecting the change set shows both diffs; Restore, then Keep, changes nothing; Restore, then Restore, brings both files back as one group, and one undo through the window's session takes it back; a new change of the other person appears without reopening; Escape closes; on a local project the action says what it needs.
 - **AK-40** (v9) `room_diff` answers the unified lines and counts of an entry without any right; `room_restore` with `docs` without the `write` right is refused, with it restores both files as one group.
+- **AK-41** (v10) Given a real remote project window in a room with a.txt open and a second person on a session of their own: the person's change set appears in the editor without a question; the window's typed text reaches the room; a change of the person made against the revision before the window's last key ends as the same text in the room and in the window with both changes; repeated ⌘Z in the window removes only the window's typing in the room and the window, and the person's next change still appears.
+- **AK-42** (v11) Given a room with an owner running a configuration and a viewer, an editor and a runner: `run.list` of each lists the run with `by`, `client` and `own`; the viewer's `run.attach` streams both outputs and its input reaches nothing; the viewer's and editor's `run.stop` is `not_granted`, the runner's stops it and the audit log names the runner; a guest's list is empty and its attach is `not_granted`; without a room only own runs are listed.
+- **AK-43** (v11) Given the owner's terminal: it is not listed for others while `off`; `term.share` by someone else is refused; with `read` a viewer sees what the owner's shell prints and the viewer's and runner's typing reaches nothing; with `write` the runner's typing reaches the shell and the viewer's does not; `off` closes both watchers' streams; resize and close by others are refused.
+- **AK-44** (v11) Given an output with a watcher that never reads, the producer pushes more than the watcher's queue without waiting, the watcher is closed with `too slow`, and a second watcher and the owner's stream get everything in order.
+- **AK-45** (v11) Given a room, members hear `room.run` on start and end of another's run and `room.term` on a sharing change; guests hear neither. `room_runs` lists runs and shared terminals through the session and refuses `stop` without the user-granted `run` right.
+- **AK-46** (v12) Given two members of one room on one backend, each with a replica of a.txt, 200 single-character edits of one at typing pace reach the other's replica with a 95th percentile of at most 100 ms, and both replicas end with the same text.
+- **AK-47** (v13) Given a room's status and `room.run` notifications, the model's note names the person and the run, a run is to be watched only when its owner is followed and it started, and malformed notifications and the window's own runs give nothing; given a real remote project window following a second participant, the run that participant starts shows its output in the window's Run tool window, and a run started while nobody is followed shows only the note.
 
 - **AK-22** (v6) Given `room.status` and `room.links` answers, the Share model lists the people as in behaviour 41 (self first, sorted, away and "not here", Remove only for an admin at other members), lists only the links in force newest first with their remaining time, maps the role and lifetime choices to `room.share` parameters with an end always set, shows the non-admin text of behaviour 42 and ignores malformed answers.
 - **AK-23** (v6) Given a real remote project window without a room, Start Room creates one and the window shows it; Create Link with Editor and 7 days sends role `editor`, audience `organisation` and 604 800 seconds and shows the link; the clipboard holds nothing of it until Copy is clicked and then holds exactly the link; the link appears in force and Revoke takes it out; the link never appears in the status bar or in `room_presence`; closing and opening the dialog shows no link.
@@ -623,9 +717,11 @@ comparison with the reference. The web client and the anonymous path over TLS 1.
 "organisation" means the server's own users and paired devices for now. Encryption at rest (M18.6).
 A long-running or on-demand-woken room service: a room survives on disk and is live in any running
 `ferris-idea serve` (`--pair` runs until stopped; `--stdio` ends with its session). Runtime state per
-person (shared terminals and runs), chat, separate branch working states, restoring a range rather
+person beyond v11 (shared debug sessions, following someone into their run or terminal tab in the
+window, forwarded ports of others), chat, separate branch working states, restoring a range rather
 than a whole file, commits crediting every author (`Co-authored-by`), the peer session from a
-desktop window (after M16), latency acceptance values (need the window), audio and video.
+desktop window (after M16), latency over a real network and in the window (v12 budgets the room's
+own part), audio and video.
 
 ## Known deviations from the reference
 

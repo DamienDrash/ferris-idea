@@ -2,11 +2,12 @@
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use serde::Serialize;
 
 use crate::coding::{self, Decoded};
+use crate::cookies::CookieJar;
 use crate::file::ResolvedRequest;
 
 /// Default time allowed for connecting and for each read.
@@ -608,8 +609,52 @@ fn keep_back(headers: &mut Vec<(String, String)>) -> Vec<String> {
     kept_back
 }
 
-/// Sends `request` as `options` say (behaviours 4, 5, 7, 8, 12).
+/// Sends `request` as `options` say (behaviours 4, 5, 7, 8, 12), without cookies from earlier
+/// responses.
 pub fn send_with(request: &ResolvedRequest, options: &SendOptions) -> Result<Response, HttpError> {
+    send_inner(request, options, None)
+}
+
+/// Like [`send_with`], with the cookies of `jar` (behaviour 14): each request of a redirect chain
+/// carries the jar's cookies for its URL, after a `Cookie` header the request file wrote, and
+/// every response's `Set-Cookie` headers go into the jar.
+pub fn send_with_cookies(
+    request: &ResolvedRequest,
+    options: &SendOptions,
+    jar: &CookieJar,
+) -> Result<Response, HttpError> {
+    send_inner(request, options, Some(jar))
+}
+
+/// The headers of one hop: `headers` with the jar's cookies for `target`.
+fn with_cookies(
+    headers: &[(String, String)],
+    target: &Target,
+    jar: Option<&CookieJar>,
+) -> Vec<(String, String)> {
+    let mut out = headers.to_vec();
+    let Some(cookies) = jar.and_then(|j| j.header(target, SystemTime::now())) else {
+        return out;
+    };
+    match out
+        .iter_mut()
+        .find(|(k, _)| k.eq_ignore_ascii_case("cookie"))
+    {
+        Some((_, v)) if !v.trim().is_empty() => {
+            v.push_str("; ");
+            v.push_str(&cookies);
+        }
+        Some((_, v)) => *v = cookies,
+        None => out.push(("Cookie".into(), cookies)),
+    }
+    out
+}
+
+fn send_inner(
+    request: &ResolvedRequest,
+    options: &SendOptions,
+    jar: Option<&CookieJar>,
+) -> Result<Response, HttpError> {
     if !request.unresolved.is_empty() {
         return Err(HttpError::Unresolved(request.unresolved.join(", ")));
     }
@@ -626,8 +671,12 @@ pub fn send_with(request: &ResolvedRequest, options: &SendOptions) -> Result<Res
     let mut notes = Vec::new();
     loop {
         let target = parse_url(&url)?;
+        let hop_headers = with_cookies(&headers, &target, jar);
         let (status, reason, response_headers, response_body) =
-            once(&method, &target, &headers, &body, options.timeout)?;
+            once(&method, &target, &hop_headers, &body, options.timeout)?;
+        if let Some(jar) = jar {
+            jar.store(&target, &response_headers, SystemTime::now());
+        }
         let location = response_headers
             .iter()
             .find(|(k, _)| k.eq_ignore_ascii_case("location"))

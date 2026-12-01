@@ -1,4 +1,4 @@
-# gpui 0.2.2, vendored with three changes
+# gpui 0.2.2, vendored with changes
 
 This folder is the published crate [gpui 0.2.2](https://crates.io/crates/gpui/0.2.2) (Apache-2.0,
 Zed Industries; [`LICENSE-APACHE`](LICENSE-APACHE)), unpacked from the `.crate` file whose SHA-256
@@ -109,7 +109,36 @@ What differs from the published crate, and nothing else:
    texture instead of the drawable for that. Nothing is captured from the screen, no input is
    dispatched and nothing is presented. Ferris IDEA calls it in `crates/app/src/ui_driver.rs` only,
    for `ui_screenshot`, which fills the secret areas in the returned image before it is encoded.
-9. **Notices of change (Apache-2.0 §4(b)):** every changed file (`Cargo.toml`, `src/window.rs`,
+9. **A prompt as plain as AppKit's own, and heard in the background** (each place marked "Ferris
+   IDEA change"; SPEC-0281 v5 behaviour 10, IMP-0005). In hand test 206 (2026-11-24, macOS 27)
+   VoiceOver read nothing of the Delete question, also with Ferris IDEA in front, although its sheet
+   was in the accessibility tree with message, detail and buttons. An accessibility observer
+   (`scripts/macos-alert-ax-check.swift`) showed one difference from a plain AppKit alert: change 2
+   made the safe answer's button the first responder also with keyboard navigation off, so the
+   application's focused element was a button of the sheet (which AppKit never focuses then) instead
+   of the sheet. In `src/platform/mac/window.rs` change 2 now applies only while keyboard navigation
+   is on (`NSApplication.isFullKeyboardAccessEnabled`), the only case where Space presses the focused
+   button; otherwise the alert is laid out and focused by AppKit alone, and the observer sees the
+   same notifications and focus as for the plain alert. When the application is not the active one
+   — a screen reader follows the active application — the prompt also asks for attention once
+   (`requestUserAttention:` with `NSInformationalRequest`, the Dock icon bounces once) and posts
+   `NSAccessibilityAnnouncementRequestedNotification` on the application with high priority; the
+   text is `prompt_announcement` (`src/platform.rs`): message, detail and the answers in order. All
+   are public AppKit API; nothing is pressed and no answer changes.
+11. **Zooming a window** (each place marked "Ferris IDEA change"; SPEC-0061 v20 behaviour 69,
+   F-018). gpui 0.2.2 scales a window only by its display. `Window::set_zoom` and `Window::zoom`
+   in `src/window.rs` give a window a zoom of its own (0.5 to 3.0, 1.0 for none): the window draws
+   at the display's scale times the zoom and lays out in a viewport of its content size divided by
+   it (`bounds_changed` keeps both when the window is resized or moved), so everything grows or
+   shrinks alike and text is rasterized at the zoomed scale. `unzoomed_input` divides the
+   positions of the pointer, scroll and file drop events the platform delivers (`on_input`) and
+   the pixel distances of scrolling by the zoom; it is called on the platform's events only, so
+   the in-process pointer hook of change 1, whose positions are already the window's own, is not
+   scaled. In `src/platform.rs` `PlatformInputHandler::bounds_for_range` multiplies the places the
+   input method asks for by the zoom and `character_index_for_point` divides the platform's point
+   by it. No input is dispatched by any of these; at a zoom of 1.0 nothing changes. Ferris IDEA
+   sets the zoom of each window from its settings in `crates/workbench/src/workbench_ide_zoom.rs`.
+10. **Notices of change (Apache-2.0 §4(b)):** every changed file (`Cargo.toml`, `src/window.rs`,
    `src/text_system.rs`, `src/window/prompts.rs`, `src/platform.rs`, `src/platform/mac/window.rs`,
    `src/platform/mac/metal_renderer.rs`,
    `src/platform/windows/window.rs`, `src/platform/test/platform.rs`,

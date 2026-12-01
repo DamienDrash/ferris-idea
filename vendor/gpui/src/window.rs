@@ -1,4 +1,4 @@
-// Modified by Ferris IDEA: in-process pointer input; a drawn prompt keeps the focus; a prompt can be withdrawn; the frame can be captured (see ../FERRIS_IDEA.md).
+// Modified by Ferris IDEA: in-process pointer input; a drawn prompt keeps the focus; a prompt can be withdrawn; the frame can be captured; the window can be zoomed (see ../FERRIS_IDEA.md).
 #[cfg(any(feature = "inspector", debug_assertions))]
 use crate::Inspector;
 use crate::{
@@ -857,6 +857,8 @@ pub struct Window {
     modifiers: Modifiers,
     capslock: Capslock,
     scale_factor: f32,
+    /// The zoom of the whole window, 1.0 for none (Ferris IDEA, change 11 of ../FERRIS_IDEA.md).
+    zoom: f32,
     pub(crate) bounds_observers: SubscriberSet<(), AnyObserver>,
     appearance: WindowAppearance,
     pub(crate) appearance_observers: SubscriberSet<(), AnyObserver>,
@@ -1126,7 +1128,10 @@ impl Window {
             let mut cx = cx.to_async();
             Box::new(move |event| {
                 handle
-                    .update(&mut cx, |_, window, cx| window.dispatch_event(event, cx))
+                    .update(&mut cx, |_, window, cx| {
+                        let event = window.unzoomed_input(event);
+                        window.dispatch_event(event, cx)
+                    })
                     .log_err()
                     .unwrap_or(DispatchEventResult::default())
             })
@@ -1240,6 +1245,7 @@ impl Window {
             modifiers,
             capslock,
             scale_factor,
+            zoom: 1.0,
             bounds_observers: SubscriberSet::new(),
             appearance,
             appearance_observers: SubscriberSet::new(),
@@ -1739,8 +1745,8 @@ impl Window {
     }
 
     fn bounds_changed(&mut self, cx: &mut App) {
-        self.scale_factor = self.platform_window.scale_factor();
-        self.viewport_size = self.platform_window.content_size();
+        self.scale_factor = self.platform_window.scale_factor() * self.zoom;
+        self.viewport_size = self.platform_window.content_size() / self.zoom;
         self.display_id = self.platform_window.display().map(|display| display.id());
 
         self.refresh();
@@ -1880,6 +1886,74 @@ impl Window {
     /// be rendered as two pixels on screen.
     pub fn scale_factor(&self) -> f32 {
         self.scale_factor
+    }
+
+    /// Ferris IDEA change (see ../FERRIS_IDEA.md, change 11): the zoom of the whole window, 1.0
+    /// for none.
+    pub fn zoom(&self) -> f32 {
+        self.zoom
+    }
+
+    /// Ferris IDEA change (see ../FERRIS_IDEA.md, change 11): zooms the whole window by `zoom`
+    /// (clamped to 0.5 ..= 3.0): it draws at the display's scale times `zoom` and lays out in a
+    /// viewport of its content size divided by `zoom`, so everything it draws grows or shrinks
+    /// alike. Pointer positions, scroll distances and file drops from the platform are divided by
+    /// it (`unzoomed_input`), the places the input method asks for multiplied by it. No input is
+    /// dispatched.
+    pub fn set_zoom(&mut self, zoom: f32) {
+        let zoom = if zoom.is_finite() { zoom.clamp(0.5, 3.0) } else { 1.0 };
+        if zoom == self.zoom {
+            return;
+        }
+        self.zoom = zoom;
+        self.scale_factor = self.platform_window.scale_factor() * zoom;
+        self.viewport_size = self.platform_window.content_size() / zoom;
+        self.refresh();
+    }
+
+    /// Ferris IDEA change (see ../FERRIS_IDEA.md, change 11): a platform event with its positions
+    /// in the zoomed window's coordinates; no input is dispatched here.
+    fn unzoomed_input(&self, event: PlatformInput) -> PlatformInput {
+        let z = self.zoom;
+        if z == 1.0 {
+            return event;
+        }
+        let at = |p: Point<Pixels>| point(p.x / z, p.y / z);
+        match event {
+            PlatformInput::MouseDown(mut e) => {
+                e.position = at(e.position);
+                PlatformInput::MouseDown(e)
+            }
+            PlatformInput::MouseUp(mut e) => {
+                e.position = at(e.position);
+                PlatformInput::MouseUp(e)
+            }
+            PlatformInput::MouseMove(mut e) => {
+                e.position = at(e.position);
+                PlatformInput::MouseMove(e)
+            }
+            PlatformInput::MouseExited(mut e) => {
+                e.position = at(e.position);
+                PlatformInput::MouseExited(e)
+            }
+            PlatformInput::ScrollWheel(mut e) => {
+                e.position = at(e.position);
+                if let crate::ScrollDelta::Pixels(d) = e.delta {
+                    e.delta = crate::ScrollDelta::Pixels(at(d));
+                }
+                PlatformInput::ScrollWheel(e)
+            }
+            PlatformInput::FileDrop(FileDropEvent::Entered { position, paths }) => {
+                PlatformInput::FileDrop(FileDropEvent::Entered { position: at(position), paths })
+            }
+            PlatformInput::FileDrop(FileDropEvent::Pending { position }) => {
+                PlatformInput::FileDrop(FileDropEvent::Pending { position: at(position) })
+            }
+            PlatformInput::FileDrop(FileDropEvent::Submit { position }) => {
+                PlatformInput::FileDrop(FileDropEvent::Submit { position: at(position) })
+            }
+            other => other,
+        }
     }
 
     /// The size of an em for the base font of the application. Adjusting this value allows the

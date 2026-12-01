@@ -135,6 +135,8 @@ pub fn parse_cprofile(json: &str) -> Result<Profile, String> {
         roots,
         notes: Vec::new(),
         lines: Vec::new(),
+        total_time: None,
+        timeline: None,
     })
 }
 

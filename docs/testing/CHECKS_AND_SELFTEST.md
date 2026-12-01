@@ -44,7 +44,9 @@ scripts/check-batch.sh BRANCH…             # merge them on a temporary branch,
   with its duration.
 - `check-batch.sh` merges `origin/BRANCH` for each named branch, in the given order, onto a new
   local branch `batch/<date-time>` cut from `origin/main`, runs `scripts/bundle-macos.sh` and
-  prints the self-test command. `--selftest` runs the window self-test itself, with a 30-minute
+  prints the self-test command. The bundle is a test bundle, signed with the Mac's Apple
+  Development identity so a keychain "Always Allow" survives rebuilds (ad hoc without one;
+  [RELEASE_MACOS.md](../RELEASE_MACOS.md#without-a-developer-id)). `--selftest` runs the window self-test itself, with a 30-minute
   watchdog; it takes over the screen. The script never pushes and never changes `main`; it ends
   with the merged branches and their tips.
 - `CHANGELOG.md` and `docs/specifications/TRACEABILITY.md` merge with `merge=union`

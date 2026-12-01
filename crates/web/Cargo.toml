@@ -33,3 +33,7 @@ tempfile = "3"
 
 [lints]
 workspace = true
+
+# Owner-only files and folders on Windows (ADR-0036 D3).
+[target."cfg(windows)".dependencies]
+ferris-idea-win-acl.workspace = true

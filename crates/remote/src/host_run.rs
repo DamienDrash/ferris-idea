@@ -54,11 +54,46 @@ pub fn start_host_run(live: &LiveProject, target: &RunTarget) -> Result<HostRun,
     let started = live.host_call("run.start", params, LIMIT)?;
     let id = started["run"].as_str().unwrap_or_default().to_owned();
     let name = started["name"].as_str().unwrap_or_default().to_owned();
-    let streams = [
-        started["stdout"].as_u64().unwrap_or_default() as u32,
-        started["stderr"].as_u64().unwrap_or_default() as u32,
-    ];
     let (tx, rx) = channel();
+    Ok(follow(live, id, name, events, &started, (tx, rx), false))
+}
+
+/// Watches another room member's run `id` read-only (`SPEC-0323` v13 behaviour 75): its output
+/// from what the host keeps, its end from the streams and `run.list`. The console's title is
+/// `title`; Stop asks the host, which refuses it without the room role `runner`.
+pub fn watch_host_run(live: &LiveProject, id: &str, title: &str) -> Result<HostRun, RpcError> {
+    let events = live.listen_host("run.event");
+    let attached = live.host_call("run.attach", json!({ "run": id }), LIMIT)?;
+    let (tx, rx) = channel();
+    let _ = tx.send(RunEvent::Started {
+        name: title.to_owned(),
+        command: Vec::new(),
+    });
+    Ok(follow(
+        live,
+        id.to_owned(),
+        title.to_owned(),
+        events,
+        &attached,
+        (tx, rx),
+        true,
+    ))
+}
+
+/// Follows the run `id` whose streams `streams_of` names, on a thread of its own.
+fn follow(
+    live: &LiveProject,
+    id: String,
+    name: String,
+    events: Receiver<(String, Value)>,
+    streams_of: &Value,
+    (tx, rx): (Sender<RunEvent>, Receiver<RunEvent>),
+    started: bool,
+) -> HostRun {
+    let streams = [
+        streams_of["stdout"].as_u64().unwrap_or_default() as u32,
+        streams_of["stderr"].as_u64().unwrap_or_default() as u32,
+    ];
     let stop = Arc::new(AtomicBool::new(false));
     let worker = Worker {
         live: live.clone(),
@@ -72,7 +107,7 @@ pub fn start_host_run(live: &LiveProject, target: &RunTarget) -> Result<HostRun,
             Stream::new(streams[0], false),
             Stream::new(streams[1], true),
         ],
-        started: false,
+        started,
         held: Vec::new(),
         since: Instant::now(),
     };
@@ -80,11 +115,11 @@ pub fn start_host_run(live: &LiveProject, target: &RunTarget) -> Result<HostRun,
         .name("host-run".into())
         .spawn(move || worker.run())
         .ok();
-    Ok(HostRun {
+    HostRun {
         id,
         name,
         handle: RunHandle::from_parts(stop, rx),
-    })
+    }
 }
 
 struct Stream {

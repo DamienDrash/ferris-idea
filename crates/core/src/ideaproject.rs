@@ -275,13 +275,10 @@ fn read_code_style(root: &Path, problems: &mut Vec<String>) -> Option<IdeaCodeSt
 
 /// The code style of an `.ipr` project (`SPEC-0049` v9 behaviour 17): one
 /// `ProjectCodeStyleConfiguration` component in the `.ipr` holds both the switch and the scheme;
-/// none without it.
+/// none without it. Since v11 it applies by the same rule as the folder format's scheme (gap CS3).
 fn ipr_code_style(doc: &Element, ipr: &str) -> Option<IdeaCodeStyle> {
     let component = doc.component("ProjectCodeStyleConfiguration")?;
-    let mut style = code_style_of(Some(component), Some(component), ipr);
-    // Read and reported, not applied: formatting reads the folder format only (v9, gap CS3).
-    style.applied = false;
-    Some(style)
+    Some(code_style_of(Some(component), Some(component), ipr))
 }
 
 /// What the switch (`state` of `config`) and the scheme (`code_scheme` of `scheme`) write;
@@ -318,12 +315,66 @@ fn code_style_of(config: Option<&Element>, scheme: Option<&Element>, file: &str)
     style
 }
 
-/// The code style of the project at `root`, problems left out (`SPEC-0150` v6 behaviour 8).
+/// The code style of the project at `root`, problems left out (`SPEC-0150` v6 behaviour 8): from
+/// `.idea/codeStyles`, or without `.idea` from the component in the first `.ipr` (`SPEC-0049` v11).
 pub(crate) fn idea_code_style(root: &Path) -> Option<IdeaCodeStyle> {
-    read_code_style(root, &mut Vec::new())
+    if root.join(IDEA_DIR).is_dir() {
+        return read_code_style(root, &mut Vec::new());
+    }
+    let ipr = ipr_files(root).into_iter().next()?;
+    ipr_code_style(&read_xml(root, &ipr, &mut Vec::new())?, &ipr)
+}
+
+/// The `.ipr` files directly in `root`, sorted by name (v3 behaviour 12: the first is read).
+pub(crate) fn ipr_files(root: &Path) -> Vec<String> {
+    let mut iprs: Vec<String> = std::fs::read_dir(root)
+        .map(|entries| {
+            entries
+                .flatten()
+                .filter(|e| e.path().is_file())
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .filter(|n| n.ends_with(".ipr"))
+                .collect()
+        })
+        .unwrap_or_default();
+    iprs.sort();
+    iprs
 }
 
 impl IdeaProject {
+    /// The libraries the Project tree lists under "External Libraries" (`SPEC-0049` v12 behaviour
+    /// 10a): the project libraries and the modules' own libraries that some module depends on and
+    /// that have a class root outside the project folder (another macro, an absolute path, a path
+    /// above the project); a library whose roots all lie in the project is shown where its files
+    /// are. Names once each, sorted.
+    pub fn external_library_names(&self) -> Vec<String> {
+        let outside = |roots: &[String]| {
+            roots.iter().any(|r| {
+                r.starts_with('$')
+                    || r == ".."
+                    || r.starts_with("../")
+                    || Path::new(r.as_str()).is_absolute()
+            })
+        };
+        let mut names = std::collections::BTreeSet::new();
+        for d in self.modules.iter().flat_map(|m| &m.dependencies) {
+            match d.kind.as_str() {
+                "module-library" if outside(&d.roots) => {
+                    names.insert(d.name.clone());
+                }
+                "library" if d.level.as_deref() == Some("project") => {
+                    if let Some(lib) = self.libraries.iter().find(|l| l.name == d.name)
+                        && outside(&lib.classes)
+                    {
+                        names.insert(d.name.clone());
+                    }
+                }
+                _ => {}
+            }
+        }
+        names.into_iter().collect()
+    }
+
     /// The translated run configurations (`SPEC-0049` v3 behaviour 13), environment included.
     pub fn run_configs(&self) -> Vec<crate::run::RunConfig> {
         self.run_configurations
@@ -804,14 +855,7 @@ pub fn read_idea_project(root: &Path) -> Option<IdeaProject> {
     let ipr: Option<String> = if idea.is_dir() {
         None
     } else {
-        let mut iprs: Vec<String> = std::fs::read_dir(root)
-            .ok()?
-            .flatten()
-            .filter(|e| e.path().is_file())
-            .map(|e| e.file_name().to_string_lossy().into_owned())
-            .filter(|n| n.ends_with(".ipr"))
-            .collect();
-        iprs.sort();
+        let iprs = ipr_files(root);
         let first = iprs.first()?.clone();
         for other in &iprs[1..] {
             problems.push(format!("{other}: another project file; {first} is read"));

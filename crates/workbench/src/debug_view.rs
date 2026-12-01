@@ -16,6 +16,7 @@ use crate::debug_model::{Command, Controller, FrameRow, Launch, Update, VarTree}
 use crate::editor_view::EditorView;
 use crate::icon_images::icon;
 use crate::palette::Palette;
+use crate::semantics::{Annotated, AxAction, Effect, Role, Semantics};
 use crate::tips::{Tipped, declared};
 use crate::workbench_view::c;
 
@@ -2059,8 +2060,9 @@ impl DebugView {
 }
 
 impl Render for DebugView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::current();
+        let console_focused = self.console_input.read(cx).focus().is_focused(window);
         let paused = matches!(self.state, DebugState::Paused(_));
         let tools = self.toolbar();
         let status = match &self.state {
@@ -2215,6 +2217,19 @@ impl Render for DebugView {
                                     .border_color(c(p.separator))
                                     .font(mono.clone())
                                     .capture_key_down(cx.listener(Self::on_console_key))
+                                    // Enter evaluates the line in the paused program: the field
+                                    // takes it from the keymap and needs `debug` (SPEC-0319 v11
+                                    // behaviour 56d).
+                                    .semantics(
+                                        Semantics::new(Role::TextInput)
+                                            .name("Debug console")
+                                            .value(self.console_input.read(cx).state.buffer.text())
+                                            .focused(console_focused)
+                                            .test_id("debug-console-input")
+                                            .action(AxAction::Focus)
+                                            .effects(&[Effect::Debug])
+                                            .handles_keys(&["enter"]),
+                                    )
                                     .child(div().flex_none().text_color(c(p.ui_muted)).child(">>>"))
                                     .child(
                                         div()

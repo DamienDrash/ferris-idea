@@ -839,3 +839,79 @@ fn a_session_of_a_device_cannot_be_taken_over_by_another_device() {
     assert!(e.message.contains("another device"), "{e}");
     assert!(resume("device:aaaa:one").is_ok());
 }
+
+/// `SPEC-0326` v4 behaviour 14: a paired device may leave `project` empty and gets the served
+/// folder; a window without a peer still has to name it.
+#[test]
+fn a_paired_device_gets_the_served_folder_without_naming_it() {
+    let dir = scratch("peer-folder");
+    let b = backend(&dir);
+    let (window, server) = in_process();
+    let me = b.clone();
+    let peer = ferris_idea_session::backend::Peer {
+        name: "device:test:phone".into(),
+        rights: vec![Right::View],
+    };
+    std::thread::spawn(move || me.serve_as(server, peer));
+    let (c, _rx) = Connection::start(window);
+    let hello = raw_hello(&c, "", json!([1])).unwrap();
+    let served = dir.join("project").display().to_string();
+    assert_eq!(hello["root"], served.as_str());
+    assert_eq!(hello["rights"], json!(["view"]));
+    let (c, _rx) = Connection::start(connect(&b));
+    assert_eq!(
+        raw_hello(&c, "", json!([1])).unwrap_err().code,
+        ErrorCode::NotFound
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// `SPEC-0326` v4 behaviour 22, AK-25: a stream passing the limit while it arrives ends with
+/// `too_large`, gets no more credit (the sender stops), and the connection still answers.
+#[test]
+fn a_stream_passing_the_limit_ends_while_it_arrives() {
+    use std::sync::atomic::AtomicUsize;
+    let dir = scratch("stream-limit");
+    let b = backend(&dir);
+    let sent = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&sent);
+    b.register(
+        "test",
+        "test.flood",
+        Right::View,
+        Arc::new(move |call: &ferris_idea_session::Call| {
+            let out = call.session.open_stream().unwrap();
+            let id = out.id();
+            let counter = Arc::clone(&counter);
+            std::thread::spawn(move || {
+                let chunk = vec![b'x'; 64 << 10];
+                for _ in 0..48 {
+                    if !out.write(&chunk) {
+                        return;
+                    }
+                    counter.fetch_add(chunk.len(), Ordering::SeqCst);
+                }
+                out.close("done");
+            });
+            Ok(json!({ "stream": id }))
+        }),
+    );
+    let (c, _rx) = Connection::start(connect(&b));
+    raw_hello(&c, &dir.join("project").display().to_string(), json!([1])).unwrap();
+    c.limit_streams(1 << 20, 2 << 20);
+    let v = c
+        .call("test.flood", json!({}), Duration::from_secs(5))
+        .unwrap();
+    let id = v["stream"].as_u64().unwrap() as u32;
+    let e = c.stream(id, Duration::from_secs(10)).unwrap_err();
+    assert_eq!(e.code, ErrorCode::TooLarge, "{e:?}");
+    std::thread::sleep(Duration::from_millis(500));
+    // At most the limit, the credit the sender held and one chunk in flight.
+    let total = sent.load(Ordering::SeqCst);
+    assert!(total < (1 << 20) + (512 << 10), "{total} bytes were sent");
+    assert!(
+        c.call("session.ping", json!({}), Duration::from_secs(5))
+            .is_ok()
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}

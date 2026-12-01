@@ -73,7 +73,8 @@ scripts/check-pr.sh --full     # the same checks with `cargo test --workspace`
 ```
 
 A cold run takes 15 to 20 minutes on a Mac, and many tests need external tools: language servers,
-debug adapters, databases.
+debug adapters, databases. What the test suite holds, the testing policy and its evidence:
+[docs/testing/TESTS.md](docs/testing/TESTS.md).
 
 How branches of the project's own repository are checked before a merge (the server check, batch
 merges, the window self-test and its groups) is described in

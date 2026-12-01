@@ -456,7 +456,7 @@ pub fn check_effects(effects: &[Effect], grants: &Grants) -> Result<(), UiError>
         return Err(UiError::new(
             ErrorCode::Reserved,
             format!(
-                "reserved: trusting the project is reserved for the user ({})",
+                "reserved: a decision of the person (trusting the project, approving an agent's request) is never a command's ({})",
                 Reserved::Trust.name()
             ),
             "the user does this in the window; nothing was delivered",
@@ -587,6 +587,16 @@ mod tests {
             Some("write")
         );
         assert!(authorize_command(&agent(), &reformat, &Grants::of(&["ui", "write"])).is_ok());
+        // Enter in the debug console needs `debug` (`SPEC-0319` v11 behaviour 56d, AK-27).
+        let console = UiCommand::Invoke {
+            action: "Console.Execute".into(),
+        };
+        let e = authorize_command(&agent(), &console, &ui).unwrap_err();
+        assert_eq!(
+            (e.code, e.right.as_deref()),
+            (ErrorCode::NotGranted, Some("debug"))
+        );
+        assert!(authorize_command(&agent(), &console, &Grants::of(&["ui", "debug"])).is_ok());
         // The self-test passes without rights.
         assert!(authorize_command(&Actor::SelfTest, &term, &none).is_ok());
     }

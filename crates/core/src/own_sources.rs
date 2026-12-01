@@ -1466,7 +1466,6 @@ mod tests {
     #[test]
     fn a_folder_for_a_command_is_inside_and_behind_no_link() {
         let dir = TempDir::new("folder");
-        let other = TempDir::new("folder-target");
         dir.write("tool/run.sh", "");
         dir.write("file.txt", "");
         assert_eq!(folder_below(&dir.0, Path::new(".")), Ok(dir.0.clone()));
@@ -1485,6 +1484,7 @@ mod tests {
         }
         #[cfg(unix)]
         {
+            let other = TempDir::new("folder-target");
             std::os::unix::fs::symlink(&other.0, dir.0.join("out")).unwrap();
             std::os::unix::fs::symlink(dir.0.join("tool"), dir.0.join("inside")).unwrap();
             std::fs::create_dir_all(other.0.join("deep")).unwrap();

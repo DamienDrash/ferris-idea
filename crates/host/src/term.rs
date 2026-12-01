@@ -1,7 +1,8 @@
 //! `term.*` (`SPEC-0318` behaviours 17–20): pseudo terminals on the host. The shell's output goes
 //! to the window on a stream with credit, keystrokes come back on the same stream; a terminal
 //! outlives a broken connection and keeps its last 1 MiB of output for `term.attach`. No `ssh`
-//! process is started for it.
+//! process is started for it. In a project room the owner may share a terminal with the other
+//! members, read-only or for typing by those with the `run` right (`SPEC-0323` v11 behaviour 71).
 
 use std::collections::HashMap;
 use std::io::{Read, Write};
@@ -13,7 +14,7 @@ use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system}
 use serde_json::{Value, json};
 
 use crate::ring::Output;
-use crate::{HostOptions, add, internal, invalid, text};
+use crate::{HostOptions, Whose, add, internal, invalid, text};
 
 /// Input chunks queued per terminal before the window's stream waits (`ADR-0026` §9).
 const INPUT_QUEUE: usize = 256;
@@ -28,6 +29,8 @@ struct Term {
     size: Mutex<(u16, u16)>,
     exit: Mutex<Option<i32>>,
     pid: Option<u32>,
+    /// How the owner shares it with the room: `off`, `read` or `write`.
+    mode: Mutex<&'static str>,
 }
 
 impl Term {
@@ -67,18 +70,40 @@ struct Terms {
     next: AtomicU64,
 }
 
+impl Term {
+    fn mode(&self) -> &'static str {
+        *self.mode.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
 impl Terms {
+    /// The caller's own terminal of the call.
     fn get(&self, call: &Call) -> Result<(String, Arc<Term>), RpcError> {
+        match self.get_any(call)? {
+            (id, t, Whose::Own) => Ok((id, t)),
+            (id, ..) => Err(RpcError::new(
+                ErrorCode::NotGranted,
+                format!("terminal {id} is another person's"),
+            )),
+        }
+    }
+
+    /// The terminal of the call: the caller's own, or another room member's that is shared.
+    fn get_any(&self, call: &Call) -> Result<(String, Arc<Term>, Whose), RpcError> {
         let id = text(&call.params, "term")?.to_owned();
+        let missing = || RpcError::new(ErrorCode::NotFound, format!("no terminal {id}"));
         let t = self
             .map
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .get(&id)
             .cloned()
-            .filter(|t| t.owner == call.session.id())
-            .ok_or_else(|| RpcError::new(ErrorCode::NotFound, format!("no terminal {id}")))?;
-        Ok((id, t))
+            .ok_or_else(missing)?;
+        let whose = crate::whose(call, &t.owner, "terminal", &id)?;
+        if matches!(whose, Whose::Member(_)) && t.mode() == "off" {
+            return Err(missing());
+        }
+        Ok((id, t, whose))
     }
 }
 
@@ -127,6 +152,34 @@ fn attach(
     let start = output.start_for(from);
     // Sending the kept output waits for credit; not on the request's thread.
     std::thread::spawn(move || output.attach(out, start));
+    Ok((id, start))
+}
+
+/// Joins a read-only stream of another member's shared terminal; what that member types reaches
+/// the shell only while the owner allows typing and the member holds `run`, checked at every
+/// chunk (`SPEC-0323` v11 behaviour 71).
+fn watch(call: &Call, term: &Arc<Term>, from: Option<u64>) -> Result<(u32, u64), RpcError> {
+    let out = call.session.open_stream().ok_or_else(|| {
+        RpcError::new(ErrorCode::Unavailable, "the session has no connection now")
+    })?;
+    let id = out.id();
+    let (t, session) = (Arc::clone(term), call.session.clone());
+    call.session.on_input(
+        id,
+        Arc::new(move |i| {
+            if let StreamIn::Data(bytes) = i
+                && t.mode() == "write"
+                && session.backend_now().is_some_and(|b| {
+                    b.session_rights(session.id()).contains(&Right::Run)
+                        && b.room_seat(session.id()).is_some()
+                })
+            {
+                let _ = t.input.send(bytes);
+            }
+        }),
+    );
+    let start = term.output.start_for(from);
+    term.output.watch(out, start);
     Ok((id, start))
 }
 
@@ -211,6 +264,7 @@ pub fn bind(backend: &Backend, options: &HostOptions) {
                 size: Mutex::new((cols, rows)),
                 exit: Mutex::new(None),
                 pid,
+                mode: Mutex::new("off"),
             });
             t.map
                 .lock()
@@ -256,13 +310,53 @@ pub fn bind(backend: &Backend, options: &HostOptions) {
         backend,
         "term",
         "term.attach",
-        Right::Run,
+        Right::View,
         false,
         move |call| {
-            let (id, term) = t.get(call)?;
+            let (id, term, whose) = t.get_any(call)?;
             let from = call.params["from"].as_u64();
-            let (stream, start) = attach(&call.session, &term, from)?;
-            Ok(json!({ "term": id, "stream": stream, "from": start }))
+            let (stream, start) = match whose {
+                Whose::Own if !crate::holds(call, Right::Run) => {
+                    return Err(RpcError::new(
+                        ErrorCode::NotGranted,
+                        "term.attach of an own terminal needs the right run",
+                    ));
+                }
+                Whose::Own => attach(&call.session, &term, from)?,
+                Whose::Member(_) => watch(call, &term, from)?,
+            };
+            Ok(json!({ "term": id, "stream": stream, "from": start, "mode": term.mode() }))
+        },
+    );
+    let t = Arc::clone(&terms);
+    add(
+        backend,
+        "term",
+        "term.share",
+        Right::Run,
+        true,
+        move |call| {
+            let (id, term) = t.get(call)?;
+            let mode = match call.params["mode"].as_str() {
+                Some("off") => "off",
+                Some("read") => "read",
+                Some("write") => "write",
+                _ => return Err(invalid("`mode` must be off, read or write")),
+            };
+            *term.mode.lock().unwrap_or_else(|e| e.into_inner()) = mode;
+            if mode == "off" {
+                term.output.unwatch("unshared");
+            }
+            if let Some(b) = call.session.backend_now()
+                && let Some(seat) = b.room_seat(call.session.id()).filter(|s| !s.guest)
+            {
+                b.notify_room_members(
+                    "room.term",
+                    json!({ "term": id, "by": seat.name, "client": seat.client, "mode": mode }),
+                    call.session.id(),
+                );
+            }
+            Ok(json!({ "term": id, "mode": mode }))
         },
     );
     let t = Arc::clone(&terms);
@@ -314,8 +408,21 @@ pub fn bind(backend: &Backend, options: &HostOptions) {
             let map = t.map.lock().unwrap_or_else(|e| e.into_inner());
             let mut list: Vec<Value> = map
                 .iter()
-                .filter(|(_, x)| x.owner == call.session.id())
-                .map(|(id, x)| x.describe(id))
+                .filter_map(|(id, x)| {
+                    let whose = crate::whose(call, &x.owner, "terminal", id).ok()?;
+                    let mut v = x.describe(id);
+                    v["mode"] = json!(x.mode());
+                    match whose {
+                        Whose::Own => v["own"] = json!(true),
+                        Whose::Member(_) if x.mode() == "off" => return None,
+                        Whose::Member(seat) => {
+                            v["own"] = json!(false);
+                            v["by"] = json!(seat.name);
+                            v["client"] = json!(seat.client);
+                        }
+                    }
+                    Some(v)
+                })
                 .collect();
             list.sort_by_key(|v| v["term"].as_str().unwrap_or_default().to_owned());
             Ok(json!({ "terminals": list }))

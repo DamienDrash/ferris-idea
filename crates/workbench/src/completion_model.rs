@@ -766,13 +766,42 @@ pub const PREVIOUS_TEMPLATE_VARIABLE: &str = "PreviousTemplateVariable";
 /// The status line when no live template applies at the caret (v14 behaviour 50).
 pub const NO_LIVE_TEMPLATES: &str = "No live templates here";
 
-/// The suggestions of `items` that are templates (the server's kind `snippet`), in their order
-/// (v14 behaviour 50).
+/// The suggestions of `items` that are templates (the server's kind `snippet`) named by an
+/// abbreviation, sorted by it as the reference lists its templates (v22 behaviour 50, gap LT1 of
+/// OBS-0129). The label is an abbreviation (letters, digits, `_`, `-`), optionally followed by a
+/// description in parentheses as rust-analyzer writes it (`tfn (Test function)`); a snippet
+/// labelled with code (`System.out.println()`, `if else`) is left out. The order ignores case,
+/// then compares exactly.
 pub fn live_templates(items: Vec<CompletionItem>) -> Vec<CompletionItem> {
-    items
+    let mut templates: Vec<CompletionItem> = items
         .into_iter()
         .filter(|i| i.kind.as_deref() == Some("snippet"))
-        .collect()
+        .filter(|i| template_abbreviation(&i.label).is_some())
+        .collect();
+    let key = |i: &CompletionItem| {
+        template_abbreviation(&i.label)
+            .unwrap_or_default()
+            .to_owned()
+    };
+    templates.sort_by(|a, b| {
+        let (ka, kb) = (key(a), key(b));
+        ka.to_lowercase()
+            .cmp(&kb.to_lowercase())
+            .then_with(|| ka.cmp(&kb))
+    });
+    templates
+}
+
+/// The abbreviation of a template label: the whole label, or the part before ` (description)`;
+/// `None` for a label that is code rather than an abbreviation.
+fn template_abbreviation(label: &str) -> Option<&str> {
+    let abbreviation = match label.split_once(" (") {
+        Some((head, rest)) if rest.ends_with(')') => head,
+        Some(_) => return None,
+        None => label,
+    };
+    let is_word = |c: char| c.is_alphanumeric() || matches!(c, '_' | '-');
+    (!abbreviation.is_empty() && abbreviation.chars().all(is_word)).then_some(abbreviation)
 }
 
 /// Which suggestions a completion request shows: all, the type names (v13 behaviour 48) or the
@@ -913,13 +942,34 @@ mod tests {
             ..Default::default()
         };
         let kept = live_templates(vec![
-            item("tfn", "snippet"),
-            item("main", "function"),
             item("tmod", "snippet"),
+            item("main", "function"),
+            item("tfn", "snippet"),
             item("Shop", "struct"),
         ]);
         let labels: Vec<&str> = kept.iter().map(|i| i.label.as_str()).collect();
         assert_eq!(labels, ["tfn", "tmod"]);
+        // SPEC-0072 v22 AK-43 (gap LT1): sorted by abbreviation, case ignored first; a snippet
+        // labelled with code is left out.
+        let kept = live_templates(vec![
+            item("sysout", "snippet"),
+            item("fori", "snippet"),
+            item("System.out.println()", "snippet"),
+            item("Foreach", "snippet"),
+            item("new", "snippet"),
+            item("if else", "snippet"),
+            item("class", "snippet"),
+        ]);
+        let labels: Vec<&str> = kept.iter().map(|i| i.label.as_str()).collect();
+        assert_eq!(labels, ["class", "Foreach", "fori", "new", "sysout"]);
+        // rust-analyzer names its templates with a description in parentheses.
+        let kept = live_templates(vec![
+            item("tmod (Test module)", "snippet"),
+            item("tfn (Test function)", "snippet"),
+            item("pd", "snippet"),
+        ]);
+        let labels: Vec<&str> = kept.iter().map(|i| i.label.as_str()).collect();
+        assert_eq!(labels, ["pd", "tfn (Test function)", "tmod (Test module)"]);
     }
 
     /// SPEC-0072 v6 AK-12: the signature gives way before the type.

@@ -5,7 +5,7 @@
   amends [ADR-0006](0006-apache-porting.md) (licence of crates with ported code)
 - **Related:** [`LICENSE.md`](../../LICENSE.md), [`NOTICE`](../../NOTICE),
   [`LICENSING.md`](../../LICENSING.md), [`TRADEMARKS.md`](../../TRADEMARKS.md),
-  [`LICENSES/`](../../LICENSES/README.md), [`docs/legal/CLA.md`](../legal/CLA.md),
+  [`LICENSES/`](../legal/THIRD_PARTY_LICENCES.md), [`docs/legal/CLA.md`](../legal/CLA.md),
   [`docs/legal/APACHE_PORTING.md`](../legal/APACHE_PORTING.md)
 - This record is not legal advice.
 

@@ -23,3 +23,4 @@ Start here. Each topic has one home; other files link to it.
 | Security reports, conduct | [SECURITY.md](../SECURITY.md), [CODE_OF_CONDUCT.md](../CODE_OF_CONDUCT.md) | English |
 | Release notes | [CHANGELOG.md](../CHANGELOG.md) | English |
 | Releasing | [the signed and notarized macOS download](RELEASE_MACOS.md) | English |
+| Releasing | [release files and package managers](PACKAGING.md) | English |

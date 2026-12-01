@@ -1,10 +1,13 @@
 # ADR-0019: Accessibility path for the GPUI windows
 
-- **Status:** proposed · 2026-11-04 · the toolkit upgrade is the project owner's decision; the interim rules
-  below apply now. Same day, the Project Owner chose the spike ("Spike auf Branch", PO-STATUS
-  question 22): a time-boxed spike with upstream GPUI pinned as a Git dependency after zed#64143,
-  `gpui-ce` as fallback, on its own branch as a draft PR that is not merged. The ADR stays proposed
-  until the spike's measurements decide adoption.
+- **Status:** accepted · 2026-11-26 (proposed 2026-11-04) · **Decision of the Project Owner,
+  2026-11-26** (PO-STATUS question 22): Ferris IDEA switches to upstream GPUI (option 2), as a Git
+  dependency pinned to one commit, in a series of pull requests that each build alone. Plan, pin,
+  licence check and the fate of each vendored change:
+  [GPUI_UPSTREAM_MIGRATION.md](../architecture/GPUI_UPSTREAM_MIGRATION.md). History: on
+  2026-11-04 the Project Owner chose a time-boxed spike first ("Spike auf Branch"); the spike (#277,
+  pinned to `c7bea343`) built, passed every headless check and was closed on 2026-11-09 without
+  window measurements; those now run after the switch (plan, step 4).
 - **Context:** IMP-0005 asks that every window and dialog be exposed through the platform
   accessibility API (role, title, actionable buttons). Ferris IDEA uses GPUI 0.2.2 from crates.io
   (ADR-0003). That release has no accessibility tree: a screen reader or an accessibility client
@@ -53,6 +56,13 @@
   accessibility tree the source of truth for Ferris IDEA's UI driver as well. Its phases 1 and 2 run on
   GPUI 0.2.2 with a bridge producer of AccessKit nodes; its phase 3 (one tree for screen readers
   and the driver) needs the adoption decided here, after the spike's pending window measurements.
+- **Decision (2026-11-26):** option 2. Upstream GPUI at the pinned commit
+  `cd585371e8bf275664f4ae3434bb1e0a7fe6b7e9` (2026-11-25), raised only by deliberate pull requests.
+  Unpatched toolkit crates come from the Git dependency; the crates Ferris IDEA must change are
+  vendored as pin plus a queue of small, upstreamable patch files, not as a fork. `cargo deny`
+  keeps `unknown-git = "deny"` and allows exactly the Git repositories the lock file reaches.
+  Option 3 (`gpui-ce`) stays the fallback if upstream stops building as a Git dependency. The
+  interim rules above stay in force until the drawn dialogs are accessible (plan, step 5).
 - **Consequences:** IMP-0005 stays "partly implemented": decisions are reachable for automation and
   native alerts are accessible; drawn dialogs, tool windows and the editor stay invisible to
   screen readers until a toolkit with an accessibility tree is adopted.

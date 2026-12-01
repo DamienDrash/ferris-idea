@@ -11,6 +11,142 @@ are pull requests; a short hash marks a commit made without one.
 
 ## Unreleased
 
+## Ferris IDEA v1.5.0 — 2026-12-01
+
+Stage: stable
+
+### Added
+- The repository is REUSE compliant: every file names its copyright and licence, and the licence texts are in `LICENSES/` (#1292)
+- The OpenSSF Scorecard and a REUSE check run on the public repository (#1292)
+- The public repository's Release workflow builds the Linux packages for x86_64 and aarch64 (archive, AppImage, Debian package) on a tag, with a `SHA256SUMS` list and GitHub build provenance for every file; `scripts/packaging/generate.py` writes the Homebrew cask, AUR and Flatpak manifests from a release's checksums, and the Packages workflow installs and runs them (docs/PACKAGING.md) (#1291)
+- The README starts with a banner in dark and light, shows live badges for release, downloads, CI, stars and sponsoring, and has an Install section that marks package managers as Planned (#1290)
+- `llms-install.md` tells an AI agent how to install and connect the Ferris IDEA MCP server; `server.json` and `glama.json` describe the server for the MCP Registry and Glama (#1290)
+- Inline AI suggestions can be taken word by word with ⌥→ and line by line with ⌘→, the rest staying shown, and asked for at once with ⇧⌥\ or ⌃⌥↩, also while automatic inline completion is off (SPEC-0162) (#1263)
+- Inline completion can use a model and an endpoint of its own, with the chat's key on the same host and no second key field, and the fill-in-the-middle form of the completions API for code models (SPEC-0157) (#1263)
+- AI Chat: "+" attaches files chosen by name, a symbol's declaration, one of the newest commits and the project structure, and @ in the question field chooses a file; every choice is a visible, masked chip before anything is sent (SPEC-0313) (#1262)
+- AI Chat: Regenerate asks the newest question again with exactly what went the first time; the earlier answers stay and ‹ › steps through them (SPEC-0138) (#1261)
+- Run Anything: Control tapped twice opens a popup that runs a typed command line, a run configuration or a command run before in the Run tool window (SPEC-0087) (#1258)
+- Zoom IDE: ⌃⌥= and ⌃⌥- zoom every window as a whole in steps from 50 to 200 %, ⌃⌥0 resets it, View › Appearance › Zoom IDE, kept in the settings (SPEC-0061) (#1257)
+- Tab completes a command in Search Everywhere: `/fi` and Tab open the Files tab, a line under the field lists the commands of the tabs (SPEC-0067) (#1256)
+- Surround with Live Template (⌥⌘J, Code menu) puts region or editor-fold comments around the selected lines (SPEC-0072) (#1256)
+- ⌥⇧⌘ with a drag adds a column selection beside the carets there are (SPEC-0130) (#1256)
+- Dump Lookup Element Weights (⌥⇧⌘W) copies the order keys of the open completion list (SPEC-0072) (#1256)
+- Tickets tool window: the board choice adds Gantt and Eisenhower. Scrum gets New Iteration and Edit Iteration and draws the burndown with the ideal line and the velocity as bars, each with a text alternative; Gantt shows a day scale, a line at today and a bar per ticket with milestones, slack, critical bars named "critical" and late tickets; the Eisenhower matrix shows four quadrants and dropping a card on another one changes its priority and urgency, or says why not (SPEC-0352 v4) (#1235)
+- Tickets tool window: the toolbar chooses the board, List, Kanban or Scrum, kept per project; the New and Edit form has Estimate, Iteration, Start, Due, Duration and Urgent; Scrum shows the backlog with carry-over beside the chosen iteration's groups with their points and days left, the velocity, and dragging a ticket onto the iteration or back plans it (SPEC-0352 v4) (#1234)
+- MCP `ticket_scrum` (backlog with carry-over, the iteration's groups and points, burndown and burnup per day, velocity), `gantt_schedule` (schedule by the critical path method with slack, the critical path, milestones and late items) and `ticket_eisenhower` (four quadrants by priority and urgency) over the project's tickets (SPEC-0352 v4) (#1233)
+- Tickets get planning fields — estimate, iteration, start, due date, duration and urgent — and iterations (sprints) as files of the ticket store; MCP `iteration_save`, the planning fields in `ticket_update` (an agent's planning change needs your confirmation in the window) and the board choice (`set_view`, `set_estimate_unit`, `set_urgent_days`) in `ticket_board` (SPEC-0352 v4) (#1232)
+- Cockpit tool window (View › Tool Windows › Cockpit): your chosen tiles in a grid with their main value, a sparkline of the weekly series, threshold hints in the warning colour or "Not enough data" with the reason; select a tile for its values, definition and sources; Refresh computes in the background and fetches connected pull requests; Customize chooses the tiles and the period (SPEC-0351 v2) (#1231)
+- In a project room, the status line tells you when someone starts or ends a run, and while you follow someone, the run they start opens read-only in your Run tool window (SPEC-0323 v13) (#1228)
+- MCP tools `message_post`, `message_list` and `decision_log`: agents ask, answer, hand off, escalate and record decisions on tickets or the project; an agent replacing a person's decision needs the person's confirmation (SPEC-0360) (#1222)
+- Tickets and projects keep typed messages between people and agents (question, answer, handoff, decision, escalation) as append-only text that merges in Git, and a decision log where later decisions supersede earlier ones (SPEC-0360) (#1221)
+- MCP tools `team_show`, `team_set` and `ticket_review`: agents read the project's team and their own role, a person confirms every team change in the window, and reviews say whether they count before a ticket is done; ticket changes made over MCP record the client program, model and host (SPEC-0360) (#1219)
+- Tickets record who did each change with its program, model and host, and a project's team gives people and agents roles (owner, maintainer, contributor, reviewer, viewer) and agents a capability profile; a project can require a review by someone who did not do the work before a ticket is done (SPEC-0360) (#1217)
+- Tickets tool window: a Kanban board (toolbar Board) with a column per state; dragging a card to another column changes its state along the state table and a refused move says why; WIP limits per column with − and + warn above the limit; swimlanes by assignee or kind; the list's filter and Show Closed apply; the choices are kept per project in your settings folder (SPEC-0352 v3) (#1202)
+- MCP `ticket_board`: the Kanban board of the project's tickets with a column per state, counts, WIP limits and cards under the list's filters, and `set_wip` / `set_swimlanes` for your board settings (dry run by default, the `settings` right to write) (SPEC-0352 v3) (#1201)
+- The iOS and Android apps open the paired computer's project without typing a folder, edit and save files with undo, redo and a question when the file changed on the computer, search in files, start run configurations and follow their output, show the Git status and commit (SPEC-0326 v4) (#1198)
+- The apps carry on where they left off after the phone suspended them, and pair by scanning the QR code that `ferris-idea serve --pair --qr` shows (SPEC-0326 v4) (#1198)
+- Tickets tool window: New, Edit (kind, title, priority, assignee, labels, description), Comment and Move to along the state table, as the person at the keyboard; Save writes only the fields you changed and refuses when one of them changed meanwhile; text that looks like a secret is refused (SPEC-0352 v3) (#1197)
+- MCP `ticket_update` takes `kind`; an agent's change to a kind other than task, bug, finding or question needs a person's confirmation (SPEC-0352 v3) (#1197)
+- Mobile apps: the paired host searches the project, runs its configurations and commits for the phone (SPEC-0326 v4) (#1195)
+- Java profiles can be read in total time as well as CPU time, so time spent sleeping, waiting for locks or reading files shows up; the Profiler window adds a Timeline with one lane per thread and an Events list with garbage collections, waits and thread starts, and agents get the same through `profile_last` and `profile_run` (SPEC-0120) (#1180)
+- Agents tab: modes and models the agent offers, signing in through the agent, session titles, the open file or selection as context, and Ferris IDEA's own tools for agents you name in `ide_tools`; MCP `agent_host_configure` (SPEC-0348 v3) (#1175)
+
+### Changed
+- The Agents tab of the AI Chat lists the agents on top with one action each, keeps configured and found agents under a collapsed "Add or start an agent", and shows only the selected agent's card (SPEC-0357 v4) (#1284)
+- "Needs input" and "Needs approval" badges lead to the sign-in choices, the approval with its diff or the task field, framed under the agent's header with the keyboard focus (SPEC-0357 v4) (#1284)
+- Agent errors and model lists are shown in words, with the raw text behind Details (SPEC-0357 v4) (#1284)
+- Settings › Tools › AI Assistant: every text field has Apply and Revert and shows when it is not applied; Escape drops the change and Enter still applies (SPEC-0138) (#1277)
+- A stored API key is shown masked (`sk-ant-…a1b2`) with Replace and Remove, and the page confirms "Key stored in the keychain" or "Key removed" (SPEC-0138) (#1277)
+- Agents can press Enter in the debug console through the UI driver with the `debug` right; Enter in the editor and other views still needs only `write`, and ⌘↩ in the database console stays yours (SPEC-0319) (#1268)
+
+### Fixed
+- Find Usages in Go lists the mentions in comments also when gopls is still loading the project and answers the declaration late (SPEC-0293) (#1286)
+- Agents tab: a Claude Code card shows Idle once the turn ended, even while a background agent of Claude Code goes on, and quitting no longer names it as working (SPEC-0357 v3.1) (#1279)
+- Agents tab: after signing in through an agent the card shows the outcome: signing in, ready, failed with the agent's message, or "Try again" buttons, never the same sign-in buttons again (SPEC-0348 v3.1) (#1279)
+- Java profiling reads JFR timestamps with a trailing date in parentheses (JDK 21, e.g. `14:48:40.930 (2026-11-28)`), restoring total time, timeline and events on Linux (SPEC-0120, SPEC-0136) (#1273)
+- `build_project` strips ANSI colour codes before parsing compiler diagnostics, so errors are listed even when `CARGO_TERM_COLOR=always` is set (SPEC-0006) (#1273)
+- `scripts/build-mobile.sh` builds a debug profile (`MOBILE_PROFILE=debug`) with the macOS shell again (#1198)
+
+### Security
+- A new agent session starts in the agent's mode that asks before changes instead of "Full Access"; a mode without questions is only the person's choice and is labelled so (SPEC-0357 v4) (#1283)
+- A program started under a debugger on a remote host no longer has its debug port offered or forwarded to this computer, also when its command line names no debugger, such as Node.js under js-debug (SPEC-0322) (#1272)
+- `url` 2.5.9: closes RUSTSEC-2026-0592, a stack overflow in `Url::origin()` on nested `blob:` URLs (#1270)
+
+## Ferris IDEA v1.4.0 — 2026-11-26
+
+Stage: stable
+
+Ferris IDEA is now open source under the Apache License 2.0 (ADR-0038).
+
+### Added
+- Project cockpit: the `flow` tile (throughput, lead and cycle time, WIP, blocked items and time, flow efficiency, incidents from the tickets' history), the `agents` tile (sessions, tool calls, errors, refusals and failed gates per client from the session history) and the `pull_requests` tile (from a connected GitHub repository's snapshot, off by default); weekly series, thresholds with hints, and your tile choice per project with MCP `cockpit_settings` (SPEC-0351 v2) (#1230)
+- `ferris-idea capabilities [--json] [<domain> | <id>]` lists the capability registry from a shell (SPEC-0361) (#1229)
+- Agents can list every operation of Ferris IDEA as a capability with a stable id, version, input and output schema, effects, rights, error codes and cancellation through the MCP tool `capabilities`, and `ferris-idea call` takes a capability id; a check refuses incompatible contract changes (SPEC-0361) (#1227)
+- In a project room, everyone sees the runs of the others and can watch their output read-only; you can share a terminal read-only or let people with the Runner role type in it, and only Runners and Admins can stop someone else's run. Guests see none of it (SPEC-0323 v11) (#1224)
+- New MCP tool `room_runs`: agents list the runs and shared terminals of a project room and stop a run with the `run` right (SPEC-0323 v11) (#1224)
+- MCP tools `task_graph`, `task_ready`, `task_why_blocked`, `task_depend` and `task_undepend`: agents read the ready tickets, the critical path and why a ticket is blocked, and add or remove dependencies under `ticket-write` (SPEC-0359) (#1210)
+- Tickets form a task graph: an item waits while a dependency is not done, a refused cycle names its items, and a merged or hand-edited dependency list shows as unverified (SPEC-0359) (#1207)
+- Tickets tool window (View › Tool Windows › Tickets): the project's tickets newest first with key, kind, state, priority and assignee, Show Closed, a typed filter that searches every term, and the selected ticket's fields, description and comments as plain text; read-only for now (SPEC-0352 v2) (#1189)
+- Send to Claude Code: the selected lines go to Claude Code connected to the project, from the editor menu, Tools › AI Assistant and MCP `claude_code_mention` (SPEC-0358 v2) (#1185)
+- Agents tab: Claude Code sessions of earlier runs are listed with Continue, which resumes them in a new terminal tab with their mode and model (SPEC-0357 v3) (#1182)
+- MCP tools for more Kubernetes kinds in sections, YAML and describe with secret values masked, and debug containers with a pinned image; `docker_compose` scales a service and names the containers a scale-down removes (SPEC-0119 v7, SPEC-0242 v5) (#1176)
+- The Containers window is a tree of folding sections with Networks, Volumes and the Kubernetes sections Workloads, Network, Configuration, Storage, Custom Resources and Events; a context menu on every row shows its actions with their keys (SPEC-0119 v7) (#1176)
+- Containers window: prune a section, remove networks and volumes, pause, processes, files of a container, YAML and describe of Kubernetes objects, debug containers, saving a log, Compose scaling and Jump to Source (SPEC-0119 v7, SPEC-0242 v5) (#1176)
+- Generate Request fills query parameters, writes path variables as `{{name}}` and adds a JSON body for the request body type; the Endpoints window previews the request below the list (SPEC-0103) (#1171)
+
+### Changed
+- Ferris IDEA is open source under the Apache License 2.0 instead of the PolyForm Shield License 1.0.0; third-party parts keep their licences, the name and logo stay reserved, and the Contributor License Agreement is version 1.2 (ADR-0038) (#1249)
+- In a remote project window, ⌘Z takes back only your own typing: changes by other people in the project room, by agents or on the host stay, and your earlier edits are undone around them (SPEC-0323 v10) (#1224)
+- A ticket cannot move to In Progress, In Review or Done while one of its dependencies is not done, and an agent needs a person's confirmation to remove a dependency it did not add (SPEC-0359) (#1207)
+
+### Fixed
+- Explain Code with a selection sends the selected code once instead of twice (SPEC-0138) (#1250)
+- A system question such as Delete in the project tree reaches VoiceOver like any other system alert: its focus sits on an answer only while keyboard navigation is on, and when Ferris IDEA is in the background the Dock icon bounces once and the question is announced (SPEC-0281) (#1200)
+- ⇧⌘8 switches column selection mode on a US keyboard layout too; the editor no longer waits for a folding level after it (SPEC-0028) (#1196)
+- After Stop, a Claude Code session in the Agents tab waits for input, lists what the interrupted turn changed, and quitting no longer names it as working (SPEC-0357) (#1194)
+- A minimized window stays reachable for the UI driver: macOS no longer naps the process while external driving is on (SPEC-0319 v9) (#1185)
+- The UI driver refuses an agent's Allow naming the button instead of "trusting the project" (SPEC-0319 v9) (#1185)
+- An MCP client with the `agents` right can read, prompt and stop an agent started in the Agents tab (SPEC-0349 v2) (#1185)
+- UI driver calls to a window in the background answer at once, or with the reason after their deadline instead of hanging (SPEC-0319 v10) (#1185)
+- UI driver screenshots of the whole window take well under a second in a debug build instead of minutes (SPEC-0319 v10) (#1185)
+- The UI driver lets agents use the Search Everywhere button, select rows of the Database tree and press F4, and Enter with the `write` right (SPEC-0319 v10) (#1185)
+
+### Security
+- The mobile apps end a transfer from the host that grows past its limit while it arrives, instead of buffering whatever the host sends (SPEC-0326 v4) (#1192)
+- Agents cannot reach a database through the window: opening table data, connecting and running SQL stay with the user (SPEC-0319 v10) (#1185)
+- Secret values are never read from the cluster for lists, and YAML masks secret data, secret-looking environment values and the last-applied annotation of every object (SPEC-0119 v7) (#1176)
+
+## Ferris IDEA v1.3.0 — 2026-11-24
+
+Stage: stable
+
+### Added
+- MCP tools for Docker networks, volumes and prune, and processes, files and pause of a container; prune removes exactly the items it listed and never named volumes (SPEC-0119 v7) (#1172)
+- The HTTP client runs a request's response handler script (`> {% … %}`, `> handler.js`) after you approve it for the project with Approve and Run above the response; it runs in a sandboxed process with time and memory limits, and its test results show in Output (SPEC-0046, SPEC-0096) (#1169)
+- The HTTP client keeps cookies between requests in memory only, and Tools › HTTP Client › Clear HTTP Cookies forgets them (SPEC-0046, SPEC-0096) (#1169)
+- MCP tools `http_cookies` and `clear_http_cookies`; `http_requests` and `send_http_request` report whether a handler needs approval and return the results of approved ones (SPEC-0046) (#1169)
+- MCP clients over HTTP can pick their tool groups in the URL (`?tools=all`, `?tools=vcs,database`), for clients that do not reload the tool list (SPEC-0006) (#1167)
+- Drag files and folders between the Project tree and the Remote Host window to upload or download them, and onto another host folder to move them; nothing is ever replaced and links are not followed (SPEC-0253 v4) (#1166)
+- MCP `remote_upload` and `remote_download`, and `drag` for agents in the UI driver, with the drop target's declared effects (SPEC-0253 v4, SPEC-0319 v8) (#1166)
+- Agents tab: Claude Code runs as a terminal agent with its state, the mode it really runs in, Stop and Undo turn; closing or quitting asks while an agent works (SPEC-0357 v2) (#1162)
+
+### Changed
+- Insert Live Template (⌘J) lists the templates sorted by abbreviation and leaves out suggestions that are code rather than an abbreviation (SPEC-0072) (#1160)
+- External Libraries in the Project tree lists the SDK and the downloaded libraries of a project saved by IntelliJ IDEA (SPEC-0049) (#1158)
+- The code style IntelliJ IDEA saves in an `.ipr` project file now applies when formatting and in the editor, as the one in `.idea/codeStyles` does (SPEC-0049, SPEC-0150) (#1158)
+
+### Fixed
+- In Islands Light, Search Everywhere marks matches in pale yellow and draws its header and footer in light grey, as the theme defines them (SPEC-0060) (#1170)
+- In Islands Light, the Settings dialog is light grey with white fields and buttons, and the result grid shows the row of the current cell in pale blue and the cell itself in the selection blue, as the theme defines them (SPEC-0060) (#1170)
+- SQL Server: `SCOPE_IDENTITY()` in a later statement names the row just inserted, as in sqlcmd (SPEC-0116) (#1167)
+- Java call hierarchy lists calls of a record's accessors, such as `r.name()` (SPEC-0082) (#1167)
+- HTTP request run configurations written by IntelliJ IDEA are taken over, including the request by position and the default of all requests (SPEC-0049) (#1167)
+- In a Java project saved by IntelliJ IDEA without Maven or Gradle, the editor now knows the classes of its libraries, also those IntelliJ IDEA downloaded into the local Maven repository, and the source and test folders of its modules (SPEC-0042) (#1159)
+- An application run configuration saved by IntelliJ IDEA now compiles the modules it depends on first, so it runs in projects with several modules (SPEC-0049) (#1158)
+
+### Security
+- Connector plugins for PostgreSQL, MySQL and SQL Server can connect encrypted to a server on another machine: Ferris IDEA sends the protocol's request for TLS itself and makes the TLS with the checks of the connection's SSL mode, the plugin writes nothing before the TLS, and a server that refuses TLS closes the connection instead of continuing in plain text (SPEC-0314) (#1163)
+
 ## Ferris IDEA v1.2.1 — 2026-11-24
 
 Stage: stable

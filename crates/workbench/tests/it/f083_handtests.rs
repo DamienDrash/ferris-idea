@@ -1031,6 +1031,105 @@ fn profile_costs_in_the_gutter_and_project_code(cx: &mut TestAppContext) {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+const WARTEN: &str = "package demo;\n\npublic class Warten {\n    static long teuer(long n) {\n        long s = 0;\n        for (long i = 0; i < n; i++) s += i % 7;\n        return s;\n    }\n    static void schlafen() {\n        try { Thread.sleep(500); } catch (InterruptedException e) {}\n    }\n    public static void main(String[] args) throws Exception {\n        Thread t = new Thread(Warten::schlafen, \"schlaefer\");\n        t.start();\n        long s = 0;\n        for (int k = 0; k < 150; k++) s += teuer(1_000_000);\n        t.join();\n        System.out.println(\"done \" + s);\n    }\n}\n";
+
+/// `SPEC-0120` v6 AK-13 (OBS-0113 gap P2): a Java program whose worker sleeps is profiled with
+/// real keys; `T` switches to total time and Hot Spots then has `Thread.sleep` with about the time
+/// slept; `4` shows the Timeline with both threads, ↓ and Enter show the worker's calls; `5` lists
+/// the sleep event and Enter opens `Warten.java` at the sleeping line; the time choice is kept.
+/// Skipped without `java`.
+#[gpui::test]
+fn profile_total_time_timeline_and_events_with_keys(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    if on_path("java").is_none() {
+        eprintln!("skipped: java is missing");
+        return;
+    }
+    let root = workspace("timeline");
+    std::fs::create_dir_all(root.join("src/main/java/demo")).unwrap();
+    std::fs::write(root.join("src/main/java/demo/Warten.java"), WARTEN).unwrap();
+    ferris_idea_core::trust::trust_for_process(&root);
+    let (bench, cx) = window(&root, cx);
+    run_toml(&root, "warten", &["java", "src/main/java/demo/Warten.java"]);
+    bench.update(cx, |b, cx| b.select_run_configuration("warten", cx));
+    bench.update_in(cx, |b, window, cx| {
+        b.menu_action("Profiler.ProfileSelected", window, cx)
+    });
+    until(cx, 240, "the Java file is recorded with JFR", |cx| {
+        profiled(&bench, cx, "warten · JFR · ")
+    });
+    focus_profiler(&bench, cx);
+    keys(cx, "2");
+    assert!(
+        !profiler_texts(&bench, cx)
+            .iter()
+            .any(|r| r.starts_with("Thread.sleep")),
+        "CPU time has no sleeping method"
+    );
+    keys(cx, "t");
+    let rows = profiler_texts(&bench, cx);
+    let sleep = rows
+        .iter()
+        .find(|r| r.starts_with("Thread.sleep"))
+        .unwrap_or_else(|| panic!("Thread.sleep under total time: {rows:?}"));
+    let ms: f64 = sleep
+        .split_once('(')
+        .and_then(|(_, rest)| rest.split_once(" ms)"))
+        .and_then(|(n, _)| n.parse().ok())
+        .unwrap_or_else(|| panic!("a time in ms: {sleep}"));
+    assert!((400.0..700.0).contains(&ms), "slept about 500 ms: {sleep}");
+    let kept =
+        std::fs::read_to_string(root.join(".ferris-idea/profiles/view.json")).unwrap_or_default();
+    assert!(kept.contains("\"total_time\": true"), "{kept}");
+
+    keys(cx, "4");
+    let lanes = profiler_texts(&bench, cx);
+    let worker = lanes
+        .iter()
+        .position(|l| l.starts_with("schlaefer  "))
+        .unwrap_or_else(|| panic!("the worker's lane: {lanes:?}"));
+    assert!(lanes.iter().any(|l| l.starts_with("main  ")), "{lanes:?}");
+    for _ in 0..worker {
+        keys(cx, "down");
+    }
+    keys(cx, "enter");
+    let (tab, row) = bench.read_with(cx, |b, cx| {
+        let v = b.profiler_view().expect("the Profiler window");
+        let v = v.read(cx);
+        (
+            v.tab(),
+            v.texts().get(v.selected()).cloned().unwrap_or_default(),
+        )
+    });
+    assert_eq!(tab, ProfilerTab::CallTree);
+    assert!(name_of(&row).starts_with("Thread schlaefer"), "{row}");
+
+    keys(cx, "5");
+    let events = profiler_texts(&bench, cx);
+    let slept = events
+        .iter()
+        .position(|e| e.contains("  Sleep  schlaefer  "))
+        .unwrap_or_else(|| panic!("the sleep event: {events:?}"));
+    assert!(
+        events[slept].ends_with("Warten.java:10"),
+        "{}",
+        events[slept]
+    );
+    keys(cx, "home");
+    for _ in 0..slept {
+        keys(cx, "down");
+    }
+    keys(cx, "enter");
+    until(cx, 20, "Enter opens Warten.java", |cx| {
+        bench.read_with(cx, |b, _| {
+            b.active_file().is_some_and(|p| p.ends_with("Warten.java"))
+        })
+    });
+    focus_profiler(&bench, cx);
+    keys(cx, "t");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 const BUSY: &str = "package demo;\n\npublic class Busy {\n    static long inner(long n) {\n        long s = 0;\n        for (long i = 0; i < n; i++) s += i % 7;\n        return s;\n    }\n    public static void main(String[] args) {\n        long t = 0;\n        for (int k = 0; k < 1500; k++) t += inner(1_000_000);\n        System.out.println(\"done \" + t);\n    }\n}\n";
 
 /// Whether the Gradle distribution the wrapper in `root` names is unpacked in the Gradle cache,

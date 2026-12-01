@@ -1,6 +1,10 @@
 # SPEC-0096: HTTP client in the window
 
-- **Version:** 7 · **Date:** 2026-11-16 (v7 after OBS-0061 H2, H3: a single request that
+- **Version:** 8 · **Date:** 2026-11-24 (v8 with SPEC-0046 v7: a response handler waits above
+  the response for a person's Approve and Run, approved handlers run after each response and
+  their results go to Output, the window keeps cookies in memory and Clear HTTP Cookies forgets
+  them; behaviours 10 and 11, AK-12 and AK-13 new, behaviour 3 and the deviations changed);
+  2026-11-16 (v7 after OBS-0061 H2, H3: a single request that
   cannot go is named in red in Output too, Run All names a skipped request at its place in the file,
   behaviour 9, AK-11 new); 2026-11-16 (v6 after OBS-0061 W1–W3: a placeholder with spaces and
   every other unresolved name keep the request back, also in Run All (behaviour 2); the environment
@@ -17,7 +21,9 @@
   `Console.Execute.Multiline` and `ActivateServicesToolWindow`), SPEC-0046 (request files and sending),
   SPEC-0093 (Services tool window); v5: GEN (request files are often run as a whole, one request
   after another, e.g. to set up and then read), SPEC-0046 v5; v6: OBS-0061 (W1–W3), SPEC-0046 v6,
-  SPEC-0102 v5, SPEC-0004 (the editor's menu)
+  SPEC-0102 v5, SPEC-0004 (the editor's menu); v8: SPEC-0046 v7 behaviours 13 and 14, the
+  decision of the Project Owner of 2026-11-24 (PO-STATUS question 45), SPEC-0319 (effects the UI
+  driver refuses)
 - **Feature matrix rows:** F-079
 
 ## Purpose
@@ -57,6 +63,8 @@ Try an HTTP endpoint from a request file and read the answer without leaving the
    [GEN, decision of v4] The response is only shown: it is
    never run, opened in another program or written to a file, and no history of requests or responses
    is kept. [GEN, security first]
+   **v8:** the response itself is still never run; a response handler of the request runs on it
+   only as behaviour 10 says.
 4. Agents send requests through `send_http_request` (SPEC-0053, with the `http` right). [ADR-0008]
 5. **Colours (v4):** a `.http` or `.rest` file is coloured with the token classes and theme colours
    of the other languages, line by line as SPEC-0046 reads it:
@@ -70,7 +78,8 @@ Try an HTTP endpoint from a request file and read the answer without leaving the
    - the body: as JSON when the request's `Content-Type` is JSON or the body begins with `{` or `[`,
      else plain text; a `< path` line as metadata;
    - response handler and response target lines (`> {% … %}`, `> file.js`, `>> file`, `>>! file`)
-     as comments: Ferris IDEA never runs or writes them (SPEC-0046 behaviour 9), and the colour says so.
+     as comments: Ferris IDEA never sends them or writes a response (SPEC-0046 behaviour 9), and a
+     handler runs only once approved (v8 behaviour 10); the colour says that none of it is sent.
    The colouring follows each edit like the other languages. [GEN, OSS token classes]
 6. **Run mark (v4):** every request has a run mark (▶) in the gutter at its request line, like the
    marks of `main` functions and tests. Its tooltip names the request ("Send GET https://…").
@@ -104,6 +113,26 @@ Try an HTTP endpoint from a request file and read the answer without leaving the
    Output selected. In Run All (behaviour 8) a request that cannot go is named at its place in file
    order among the others' status lines, not after them. Before v7 the single request said so only
    in the status bar, and Run All put the skipped requests at the end. [GEN]
+
+10. **Response handlers (v8).** After a response, the request's handler (SPEC-0046 v7 behaviour
+    13) runs at once when its script text is approved for this project; Output gets, after the
+    request's lines, "Response handler script: N tests, M failed · T ms", one line per test
+    (`✓ name`, or `✗ name: message` in red), each log line, the globals it set and the error that
+    stopped it, in red. A handler that is not approved does not run: Output says so in one line
+    (not red), and when its response is the one the Response tab shows, a banner above the
+    response names the handler, shows the script in full and offers **Approve and Run**. Pressing
+    it records the approval (SPEC-0046 v7 behaviour 13), runs the script on that response, adds its
+    lines to Output and removes the banner; the Response tab stays selected. The button carries
+    the effect `trust`, which the UI driver never presses for an external client, and no MCP tool
+    approves. In Run All each request is resolved just before it is sent, so a global an approved
+    handler sets reaches the requests after it. A handler file that cannot be read is named with
+    the reason in red. [PO decision of 2026-11-24, GEN, security first]
+11. **Cookies (v8).** Every request sent from the window carries the window's cookies (SPEC-0046 v7
+    behaviour 14) and stores what its responses set, in memory only; closing the window forgets
+    them with the globals. Tools › HTTP Client › Clear HTTP Cookies (`FerrisIDEA.HttpClearCookies`,
+    also in Find Action) forgets the window's cookies and globals and says how many in the status
+    bar. Agents have their own cookies in the MCP server (`http_cookies`, `clear_http_cookies`).
+    [PO decision of 2026-11-24, STD]
 
 ## Acceptance criteria
 - **AK-1** Request at the caret, response text with indented JSON, status line, a decoded body with
@@ -147,19 +176,30 @@ Try an HTTP endpoint from a request file and read the answer without leaving the
   (`crates/workbench/tests/it/http_client_h1_h3.rs`: `a_request_that_cannot_go_is_named_in_output`):
   ⌘↩ on a request with an unresolved variable sends nothing and Output has the red line.
 
+- **AK-12 (v8, behaviours 10 and 11)** Unit test `http_model::tests::script_results_in_output`.
+  In a window of the test harness against a local server
+  (`crates/workbench/tests/it/http_scripts_window.rs`:
+  `a_handler_runs_only_after_approval_in_the_window`): ⌘↩ on a request with a handler sends it,
+  the handler does not run, Output says so, the banner shows the script and its Approve and Run
+  carries the effect `trust`; a click on it stores the approval outside the project, runs the
+  script and puts its test into Output; Run All then runs the handler without a question and
+  sends the global and the cookie with the next request; Clear HTTP Cookies forgets cookies and
+  globals; the project holds no new file.
+- **AK-13 (v8, behaviour 11)** Unit test `menus::tests::the_request_at_the_caret_has_a_menu_entry`:
+  Clear HTTP Cookies is under Tools › HTTP Client and its label is its title in Find Action.
+
 ## Out of scope
-Response handler scripts, saving responses to files, request history, multipart helpers, cookies, a
+Saving responses to files, request history, multipart helpers, cookies, a
 separate result per request, a menu on the run mark (it sends; the reference also offers running
 with an environment from the mark). Environment files: SPEC-0102.
 
 ## Known deviations from the reference
-The reference keeps a history of responses; Ferris IDEA shows the latest response. **(v5)** The
-reference runs response handler scripts (`> {% … %}`) that test the response and set variables for
-later requests, and keeps cookies between requests; Ferris IDEA runs no script from a request file and
-keeps no cookie jar (SPEC-0046 behaviour 9 and Out of scope): a script in a request file would run
-with the rights of the IDE on whatever a server answers, and a jar written into the project would
-keep session tokens in a file. Both are to be compared next to the reference first
-(`docs/research/observations/OBS-0059.md`). Run All Requests in File shows one Response tab for the
+The reference keeps a history of responses; Ferris IDEA shows the latest response. **(v8)** The
+reference runs response handler scripts (`> {% … %}`) after every response; Ferris IDEA runs one
+only after a person pressed Approve and Run for that script text in this project, in a sandboxed
+process with fixed limits (SPEC-0046 v7 behaviour 13, IMP-0554). Cookies are kept in memory only,
+never in a project file, and Clear HTTP Cookies forgets them (IMP-0555). Both are still to be
+compared next to the reference (`docs/research/observations/OBS-0059.md` steps 9 and 10). Run All Requests in File shows one Response tab for the
 last response, not one result per request. Both run a request
 from its gutter mark (v4) and from the key at the caret. A person needs no right to send
 from the window; agents still do (SPEC-0053). Compared next to the reference in OBS-0061; its gaps

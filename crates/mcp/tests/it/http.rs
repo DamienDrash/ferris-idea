@@ -845,3 +845,83 @@ async fn a_question_ends_with_its_call() {
     http.stop();
     let _ = std::fs::remove_dir_all(root);
 }
+
+/// SPEC-0006 v61 AK-27: the URL of an HTTP session names its tool groups (`?tools=`), for clients
+/// that never reload the list after `notifications/tools/list_changed`; the client's own
+/// `initialize` option wins, an unknown group fails the `initialize`.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_url_names_the_groups_of_an_http_session() {
+    let root = temp_dir("url-groups");
+    let server = HttpServer::start(None).unwrap();
+    let port = server.port();
+    let token = server.token().to_owned();
+    let permissions = ferris_idea_core::AgentPermissions {
+        allow: Default::default(),
+        file: Some(root.join("agent-permissions.toml")),
+        problem: None,
+    };
+    // The server's default offer: the core set.
+    let ide = IdeServer::with_permissions(Workspace::open(&root).unwrap(), permissions)
+        .with_plugins_dir(root.join(".test-plugins"))
+        .with_documents(DocumentRegistry::default());
+    server.add_workspace(ide).unwrap();
+    async fn names(port: u16, path: &str, token: &str) -> Vec<String> {
+        let mut c = Client::connect(port, path, token).await;
+        tool_names(&c.request("tools/list", json!({})).await)
+    }
+    let core = names(port, "/mcp", &token).await;
+    assert!(core.contains(&"find_tools".to_owned()), "{core:?}");
+    assert!(!core.contains(&"git_status".to_owned()), "{core:?}");
+    let vcs = names(port, "/mcp?tools=vcs", &token).await;
+    assert!(vcs.contains(&"git_status".to_owned()), "{vcs:?}");
+    assert!(
+        vcs.contains(&"find_tools".to_owned()),
+        "core stays: {vcs:?}"
+    );
+    assert!(!vcs.contains(&"run_sql".to_owned()), "{vcs:?}");
+    let all = names(port, "/mcp?tools=all", &token).await;
+    assert!(all.len() > vcs.len() && all.contains(&"run_sql".to_owned()));
+    let two = names(port, "/mcp?tools=vcs%2Cdatabase", &token).await;
+    assert!(two.contains(&"git_status".to_owned()) && two.contains(&"run_sql".to_owned()));
+
+    let auth = format!("Bearer {token}");
+    let init = |capabilities: Value| {
+        json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+            "protocolVersion": "2025-06-18", "capabilities": capabilities,
+            "clientInfo": {"name": "t", "version": "0"}}})
+    };
+    // An unknown group fails the initialize and names the known ones.
+    let r = post(
+        port,
+        "/mcp?tools=gits",
+        &[("Authorization", &auth)],
+        &init(json!({})),
+    )
+    .await;
+    let m = r.message();
+    let error = m["error"]["message"].as_str().unwrap_or_default();
+    assert!(error.contains("gits") && error.contains("vcs"), "{m}");
+
+    // The client's own option wins over the URL.
+    let r = post(
+        port,
+        "/mcp?tools=all",
+        &[("Authorization", &auth)],
+        &init(json!({"experimental": {"ferris-idea/tools": {"groups": ["vcs"]}}})),
+    )
+    .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let mut c = Client {
+        port,
+        path: "/mcp?tools=all".into(),
+        auth: auth.clone(),
+        session: r.header("mcp-session-id").map(str::to_owned),
+        next_id: 1,
+    };
+    c.exchange(json!({"jsonrpc": "2.0", "method": "notifications/initialized"}))
+        .await;
+    let own = tool_names(&c.request("tools/list", json!({})).await);
+    assert_eq!(own, vcs);
+    server.stop();
+    let _ = std::fs::remove_dir_all(root);
+}

@@ -1,6 +1,8 @@
 # SPEC-0120: Profiler
 
-- **Version:** 5 · **Date:** 2026-11-19 (v5: costs per line in the editor's gutter, frames outside the
+- **Version:** 6 · **Date:** 2026-11-24 (v6: CPU or total time, a timeline per thread and the
+  recording's events for Java profiles, in the window and over MCP, behaviours 13–15, gap P2 of
+  OBS-0113); 2026-11-19 (v5: costs per line in the editor's gutter, frames outside the
   project set apart and an "Only project code" filter, both also over MCP, behaviours 10–12, gaps P1 and P3 of
   OBS-0113); 2026-11-09 (v4: gaps from OBS-0029; v2: memory, attaching, Linux and Gradle moved to
   SPEC-0250–SPEC-0252; v3: hot spots per function, time as share of the run)
@@ -9,8 +11,8 @@
   `sample <pid> <seconds> <interval_ms> -mayDie -f <file>` and its report's "Call graph" section;
   Python's `cProfile` (`python -m cProfile -o <file>`) and `pstats.Stats(...).stats` with callers),
   SPEC-0047/SPEC-0087 (run configurations), SPEC-0053 (agent `run` right and log), ADR-0008,
-  ADR-0009 (secondary text colour), OBS-0113 (side by side with the reference, gaps P1–P3; v5),
-  STD (SHA-256, FIPS 180-4; v5)
+  ADR-0009 (secondary text colour), OBS-0113 (side by side with the reference, gaps P1–P3; v5,
+  v6), STD (SHA-256, FIPS 180-4; v5), SPEC-0136 v4 (the recording's events; v6)
 - **Feature matrix rows:** F-083
 
 ## Purpose
@@ -131,6 +133,48 @@ profiler: run it once, see the expensive call paths and functions, and jump to t
     the nearest kept caller (merged with the same function there), and its own cost is added to
     that caller's self cost, so the totals of the kept frames do not change. Threads and the entry
     points of cProfile stay as roots. [GEN]
+13. **CPU time or total time (v6, OBS-0113 P2):** a Java profile (JFR, SPEC-0136 v4 behaviour 8)
+    carries two profiles of the same run. **CPU time** is the profile of behaviour 3: a thread
+    counts only while the recorder finds it running Java code. **Total time** counts wall time in
+    seconds: per thread, every waiting event (sleep, park, monitor wait, monitor enter, file and
+    socket read or write) adds its duration at its own stack, and the rest of the thread's life —
+    from its start event to its end event, else from the recording's first to its last record —
+    is shared equally among the thread's execution samples, at their stacks. Each thread's total
+    is then its life, and a method that waits (`Thread.sleep`, `Thread.join`) shows the time it
+    waited; waits shorter than the recorder's threshold are not recorded and count as running. A
+    thread with neither samples nor waiting events is left out; one with waits only counts its
+    waits. The window's header has "CPU time" and "Total time" (`T` switches), kept per project
+    in `.ferris-idea/profiles/view.json` next to "Only project code"; CPU time by default. Call
+    Tree, Hot Spots, Flame Graph, "Only project code" and the jump to the source work the same on
+    either, and so does the gutter (behaviour 10): its line costs are counted the same way in
+    either time, so under total time the line that sleeps or waits shows the time it waited, as
+    in the reference (OBS-0113 addendum). Other engines have one kind of time and
+    show no choice: `sample` counts every thread whether it runs or waits, cProfile measures wall
+    time, memory profiles count bytes. [GEN]
+14. **Timeline (v6, OBS-0113 P2):** for a Java profile a fourth view, Timeline (`4`), draws one
+    lane per thread that has samples or waiting events, ordered by when it started, over the
+    recording from its first to its last record: the thread's life as a thin line, its execution
+    samples in 200 equal slices filled by how many fell in each, its waiting events as bars in a
+    second colour; a lane "GC" above them marks every garbage collection pause. Each lane reads
+    name, life (start and end from the recording's start), share of the CPU samples and time
+    waited, which is also its accessible name. ↑↓ select a lane; Enter shows the Call Tree with
+    that thread's root selected and opened. [GEN]
+15. **Events (v6, OBS-0113 P2):** for a Java profile a fifth view, Events (`5`), lists the
+    recording's events by start: garbage collections (collector, cause, pause), thread start and
+    end, and the waiting events of behaviour 13; a row reads time from the recording's start,
+    duration, kind, thread, detail (collector and cause, the monitor's class, the file or host)
+    and the event's innermost project frame as `file:line` (else its innermost frame with a
+    line). Rows whose stack has no project frame are dimmed like frames outside the project
+    (behaviour 11). At most 5000 events are kept, the first by start; the summary says how many
+    more there were. Enter opens the frame (behaviour 7). [GEN]
+16. **MCP (v6):** `profile_run`, `profile_last` and `profile_attach` take `time` (`cpu`, the
+    default, or `total`): hot spots, call tree, `only_project` and the line costs of `file` then
+    read that profile; `total` for a profile without total time is refused and
+    names the engine. Every answer lists `times` (`["cpu", "total"]` for JFR, else `["cpu"]`);
+    a Java profile's answer has `timeline` (per thread: name, `start_ms`, `end_ms`, `samples`,
+    `waited_ms`) and `events_count`, and with `events: true` (default false) `events`, at most
+    500 of them, each with kind, thread, `start_ms`, `duration_ms`, detail and its frame (function,
+    file, line, `in_project`). [ADR-0008]
 
 ## Acceptance criteria
 - **AK-1** `sample` report: threads, nesting by column, library, file and line, self samples, a
@@ -168,16 +212,45 @@ profiler: run it once, see the expensive call paths and functions, and jump to t
   the loop's cost selects `Rechen.teuer` in the Call Tree, JDK frames are dimmed and `P` leaves
   only project functions in Hot Spots (kept after the window is opened again), typing in the
   file hides the costs and undo shows them, Close removes them.
+- **AK-10 (v6)** Model: the text of `jfr print` with execution samples, sleep, monitor wait, GC and
+  thread start/end events, durations in both decimal separators and in ns, us, ms, s and min:
+  total time per thread equals its life, a waiting method carries its wait, the rest shared over
+  the samples, the same for the line costs; lanes with start, end, samples, slices and time waited; events by start with
+  detail and frame; the cap of 5000 with the count left out; marks on event frames; a profile
+  without timeline reads as before (unit tests `jfr::tests`, `timeline::tests`).
+- **AK-11 (v6)** Window model: `T` switches to total time and back and is kept per project; Hot
+  Spots under total time lists the waiting method; Timeline lists the lanes with GC and Enter
+  selects the thread's root in the Call Tree; Events lists the events, dims those without project
+  frames and Enter opens the frame; a profile without timeline shows three views and no time
+  choice (`profiler_view::tests`).
+- **AK-12 (v6)** MCP: `times`, `timeline`, `events_count`, `events`, `time: total` with the waiting
+  method among the hot spots and the sleeping line among the line costs, `time: total` refused for a cProfile profile
+  (`crates/mcp/tests/it/protocol.rs`: `profile_total_time_timeline_and_events`).
+- **AK-13 (v6)** Real run and window test with real keys and a real JDK (skipped without `java`):
+  a Java program whose worker thread sleeps records waits, its total time has `Thread.sleep`'s
+  caller with about the slept time, its timeline has both threads (`crates/profiler/tests/real.rs`:
+  `java_total_time_timeline_and_events`); in a window, `T`, `4`, `5`, ↓ and Enter do what
+  behaviours 13–15 say (`crates/workbench/tests/it/f083_handtests.rs`:
+  `profile_total_time_timeline_and_events_with_keys`).
 
 ## Out of scope
 Java profiling (now SPEC-0136, JDK Flight Recorder), memory and
 allocation profiles (now SPEC-0250), attaching to an already running process (now SPEC-0251),
 Linux `perf` and Gradle `run` (now SPEC-0252), Windows ETW (refused, SPEC-0252 behaviour 4),
-comparing two profiles, a timeline per thread, events and the choice between CPU and total time
-(gap P2 of the side-by-side check OBS-0113, which named them; v5 leaves them out), costs per line
-for Linux `perf` and heap snapshots (behaviour 10), exporting to other formats.
+comparing two profiles, costs per line for Linux `perf` and heap snapshots (behaviour 10),
+exporting to other formats, a timeline and events for engines other than JFR (`sample`, cProfile,
+`perf` and the memory engines record no thread states or events), zooming the timeline, and
+allocation, lock-contention and I/O views beyond the event list.
 
 ## Known deviations from the reference
+(v6, OBS-0113 addendum) The reference's timeline zooms and draws a CPU chart above the lanes; its event
+list holds every JFR event type grouped by category with a properties pane, and its time choice also
+offers memory allocations from the same recording. Ferris IDEA's timeline has fixed slices, its event
+list holds the events of SPEC-0136 v4 behaviour 8 (the waits, GC and threads that explain time), and
+allocations are a separate memory profile (SPEC-0250). Its total time leaves out threads the
+recorder has neither samples nor waiting events for (in practice the JVM's own reference handler,
+finalizer and recorder threads), whose idle waiting put `Object.wait` at the top of the reference's
+method list under total time; Ferris IDEA's list starts with the program's own threads (IMP-0558).
 Profiles come from the operating system's sampler and Python's standard profiler instead of a
 bundled agent, so nothing needs to be installed or granted, and a result is a readable JSON file
 in the project that agents read through MCP (IMP-0043). Python is profiled deterministically
@@ -189,6 +262,11 @@ project are set apart rather than hidden; Ferris IDEA also filters them on reque
 agents too. The costs next to the lines are hidden as soon as the file's text differs from the one
 profiled, so a cost never stands next to a line it was not measured on (behaviour 10); whether the
 reference keeps them after an edit was not observed. The flame graph keeps callers above callees.
+(v6) The reference's timeline, events and choice of CPU or total time (OBS-0113 P2) are behaviours
+13–15 for Java profiles. Total time is built from the JDK's own waiting events and the samples
+rather than from a wall-clock sampler, so a wait shorter than the recorder's threshold counts as
+running; the derivation is stated (behaviour 13) and the same numbers reach agents (behaviour 16).
 
 ## Gaps found side by side (OBS-0029, v4; planned, not built)
-Open `.jfr` and `.hprof` files; timeline per thread; events; CPU versus total time; thread dump; live CPU and memory charts.
+Open `.jfr` and `.hprof` files; thread dump; live CPU and memory charts. (Timeline per thread,
+events and CPU versus total time: v6, behaviours 13–15.)

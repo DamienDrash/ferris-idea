@@ -2,13 +2,18 @@
 //! `agent-host.toml` with Start, ACP programs found on this computer with Add, the hosted agents
 //! with their state and Stop, the selected agent's output, a card for each waiting permission
 //! request with the command or the diff of the edit, the files the newest turn changed with Undo,
-//! and the prompt field.
+//! and the prompt field. v2: Claude Code as a terminal agent — started in a terminal tab, followed
+//! through its hooks, with the mode it reports, Stop and Undo turn (behaviours 13–24). v4
+//! (hand test 220, IMP-0589, IMP-0590): an agent list on top, a collapsed "Add or start an agent"
+//! area, the selected agent's card only with a framed block where the person's input is needed,
+//! agent text in words instead of raw JSON, and a new session in the agent's mode that asks.
 //!
 //! Approving is the person's decision (`SPEC-0349` behaviour 7): the Allow buttons carry the
 //! effect reserved for the user, so neither the UI driver nor an agent operating the window can
 //! press them; there is never an "always allow". Adding a program to the configuration is
 //! reserved for the user too.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -19,6 +24,7 @@ use ferris_idea_core::agent_host::{
     PendingPermission,
 };
 use ferris_idea_core::agent_turns::{ChangeKind, TurnChanges};
+use ferris_idea_core::terminal_agents::{self as terms, Mode, Registry};
 use gpui::{
     Context, Div, Entity, EventEmitter, FocusHandle, FontWeight, KeyDownEvent, Stateful, Window,
     div, prelude::*, px,
@@ -28,6 +34,11 @@ use crate::editor_view::EditorView;
 use crate::palette::Palette;
 use crate::semantics::{Annotated, AxAction, Effect, Role, Semantics};
 use crate::workbench_view::c;
+
+pub mod agents_text;
+mod sections;
+
+pub use agents_text::{Readable, readable, safe_start_mode, without_questions};
 
 /// Most diff lines a card shows (behaviour 8).
 pub const CARD_LINES: usize = 400;
@@ -39,12 +50,127 @@ const SHOWN_ENTRIES: usize = 200;
 pub enum AgentsEvent {
     /// Open this workspace file in the editor (behaviour 11).
     OpenFile(PathBuf),
+    /// Attach the active file or the selection to the next prompt (`SPEC-0348` v3 behaviour 37).
+    AttachContext(ContextKind),
+    /// Start Claude Code as a terminal agent (v2 behaviours 13, 14).
+    StartClaudeCode {
+        /// The mode asked for.
+        mode: Mode,
+        /// The model asked for, if any.
+        model: Option<String>,
+    },
+    /// Continue this Claude Code session of an earlier run (v3 behaviour 25).
+    ResumeClaudeCode(String),
+    /// Send Escape to the terminal of this Claude Code session (v2 behaviour 18).
+    StopTerminal(String),
+    /// Bring the terminal of this Claude Code session to the front (v2 behaviour 18).
+    ShowTerminal(String),
 }
+
+/// What runs and would end with the window, for the questions on closing and quitting
+/// (`SPEC-0357` v2 behaviour 22): hosted agents that are Working or Need approval, and Claude
+/// Code sessions working on a turn.
+pub fn running_agents(root: &Path, terminals: &Registry) -> Vec<String> {
+    let mut out: Vec<String> = host::shared(root)
+        .list()
+        .into_iter()
+        .filter(|s| {
+            !s.exited
+                && matches!(
+                    s.state,
+                    AgentState::Working | AgentState::WaitingForApproval
+                )
+        })
+        .map(|s| {
+            format!(
+                "agent \"{}\" ({})",
+                s.id,
+                state_words(s.state).to_lowercase()
+            )
+        })
+        .collect();
+    out.extend(terminals.running_names());
+    out
+}
+
+/// The label of the Claude Code ACP adapter by the Claude plan mode (v2 behaviour 23).
+pub fn claude_acp_label(plan: ferris_idea_core::ClaudePlanMode) -> &'static str {
+    match plan {
+        ferris_idea_core::ClaudePlanMode::Chat => "may use your Claude plan, as the chat does",
+        ferris_idea_core::ClaudePlanMode::Terminal => {
+            "needs your own Anthropic API key — with the plan, use Claude Code (Terminal)"
+        }
+    }
+}
+
+/// Whether a found or configured agent is the Claude Code ACP adapter.
+fn is_claude_acp(command: &Path) -> bool {
+    command
+        .file_name()
+        .is_some_and(|n| n.to_string_lossy() == "claude-code-acp")
+}
+
+/// What the person attaches to a prompt (`SPEC-0348` v3 behaviour 37).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ContextKind {
+    /// The active editor's file.
+    File,
+    /// The active editor's selection.
+    Selection,
+}
+
+/// What an agent needs of the person, and so where its input goes (v4 behaviour 27).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Needed {
+    /// Permission requests wait: the cards with their diff.
+    Approval,
+    /// The session waits for a sign-in: the sign-in choices.
+    SignIn,
+    /// The agent waits for an answer or a task: the task field.
+    Answer,
+    /// Claude Code waits in its terminal.
+    Terminal,
+}
+
+impl Needed {
+    /// The name of the needs-you block.
+    pub fn heading(self) -> &'static str {
+        match self {
+            Self::Approval => "Needs your approval",
+            Self::SignIn => "Sign in to continue",
+            Self::Answer => "The agent waits for your answer",
+            Self::Terminal => "Answer Claude Code in its terminal",
+        }
+    }
+
+    /// Where the badge goes, in words.
+    pub fn target(self) -> &'static str {
+        match self {
+            Self::Approval => "the approval",
+            Self::SignIn => "the sign-in",
+            Self::Answer => "the task field",
+            Self::Terminal => "the terminal",
+        }
+    }
+}
+
+/// Most characters one attachment adds to a prompt (behaviour 37).
+pub const CONTEXT_CHARS: usize = 8000;
 
 /// The Agents tab (`SPEC-0357`).
 pub struct AgentsView {
     root: PathBuf,
     host: Arc<AgentHost>,
+    /// The Claude Code sessions of the window (v2).
+    terminals: Arc<Registry>,
+    /// Claude Code is installed (v2 behaviour 13).
+    claude_found: bool,
+    /// Sessions of earlier runs offered to continue, as last read (v3 behaviour 25).
+    resumable: Vec<(String, String)>,
+    /// The mode for the next Claude Code session.
+    mode: Mode,
+    /// The model field for the next Claude Code session.
+    model: Entity<EditorView>,
     /// The configuration as last read.
     config: LoadedHostConfig,
     /// The configuration file, in the user's settings folder.
@@ -64,6 +190,21 @@ pub struct AgentsView {
     seen: Vec<(String, u64, u64, AgentState)>,
     /// What the end of the output held when last drawn; a change scrolls to it.
     shown_end: (usize, usize),
+    /// Attachments for the next prompt: label and text (behaviour 37).
+    context: Vec<(String, String)>,
+    /// The person opened (`true`) or closed the Add or start an agent area; `None`: open while
+    /// the list is empty (v4 behaviour 26).
+    add_open: Option<bool>,
+    /// Hosted agents whose start mode was checked (v4 behaviour 30).
+    mode_checked: HashSet<String>,
+    /// The agent whose needs-you block the person was taken to (v4 behaviour 28).
+    jumped: Option<String>,
+    /// Output entries whose Details are shown (v4 behaviour 29).
+    details: HashSet<u64>,
+    /// Focus of the agent list (v4 behaviour 28).
+    list_focus: FocusHandle,
+    /// Focus of the needs-you block (v4 behaviour 28).
+    needed_focus: FocusHandle,
     _poll: gpui::Task<()>,
 }
 
@@ -129,6 +270,7 @@ impl AgentsView {
     /// The tab of the workspace at `root`, on the host shared with the window's MCP server.
     pub fn new(root: PathBuf, cx: &mut Context<Self>) -> Self {
         let host = host::shared(&root);
+        let terminals = terms::shared(&root);
         let file = crate::appearance::ide_settings_file(cx)
             .and_then(|f| f.parent().map(|d| d.join(host::HOST_FILE)));
         let poll = cx.spawn(async move |this, cx| {
@@ -144,6 +286,11 @@ impl AgentsView {
         let mut v = Self {
             root,
             host,
+            terminals,
+            claude_found: false,
+            resumable: Vec::new(),
+            mode: Mode::Manual,
+            model: cx.new(EditorView::field),
             config: LoadedHostConfig::default(),
             file,
             found: Vec::new(),
@@ -155,9 +302,17 @@ impl AgentsView {
             focus: cx.focus_handle(),
             seen: Vec::new(),
             shown_end: (0, 0),
+            context: Vec::new(),
+            add_open: None,
+            mode_checked: HashSet::new(),
+            jumped: None,
+            details: HashSet::new(),
+            list_focus: cx.focus_handle(),
+            needed_focus: cx.focus_handle(),
             _poll: poll,
         };
         v.reload();
+        v.resumable = v.resumable_rows();
         v
     }
 
@@ -181,6 +336,7 @@ impl AgentsView {
             Some(f) => agent_detect::detect(f, &self.config.config),
             None => agent_detect::detect_here(&self.config.config),
         };
+        self.claude_found = ferris_idea_ai::subscription::claude_code_command().is_some();
     }
 
     /// Focus handle of the prompt field.
@@ -189,18 +345,54 @@ impl AgentsView {
     }
 
     fn poll(&mut self, cx: &mut Context<Self>) {
-        let now: Vec<(String, u64, u64, AgentState)> = self
+        self.check_start_modes(cx);
+        let pending = ferris_idea_claude_link::state(&self.root).map_or(0, |s| s.pending_diffs);
+        self.terminals.poll(pending);
+        let mut now: Vec<(String, u64, u64, AgentState)> = self
             .host
             .list()
             .into_iter()
             .map(|s| (s.id, s.output_seq, s.progress, s.state))
             .collect();
+        now.extend(
+            self.terminals
+                .list()
+                .into_iter()
+                .map(|s| (s.id, s.output_seq, s.turns, s.state)),
+        );
         if now != self.seen {
             self.seen = now;
             if self.selected.is_none() {
                 self.selected = self.seen.last().map(|s| s.0.clone());
             }
             self.scroll.scroll_to_bottom();
+            cx.notify();
+        }
+    }
+
+    /// Switches each newly opened session to the agent's mode that asks, once (v4 behaviour 30,
+    /// IMP-0590). A mode the person chooses later is never changed back.
+    fn check_start_modes(&mut self, cx: &mut Context<Self>) {
+        for s in self.host.list() {
+            if s.exited || !s.session_ready || self.mode_checked.contains(&s.id) {
+                continue;
+            }
+            self.mode_checked.insert(s.id.clone());
+            let Some(mode) = safe_start_mode(&s.modes, s.current_mode.as_deref()) else {
+                continue;
+            };
+            let name = s
+                .modes
+                .iter()
+                .find(|o| o.id == mode)
+                .map_or_else(|| mode.clone(), |o| masked(&o.name));
+            self.note = Some(match self.host.set_mode(&s.id, &mode) {
+                Ok(()) => format!(
+                    "{} started in {name}, which asks before changes; choose another under Mode",
+                    s.id
+                ),
+                Err(e) => format!("{} could not be switched to {name}: {e}", s.id),
+            });
             cx.notify();
         }
     }
@@ -217,6 +409,84 @@ impl AgentsView {
                 ) && !s.exited
             })
             .count()
+            + self
+                .terminals
+                .list()
+                .iter()
+                .filter(|s| s.needs_person())
+                .count()
+    }
+
+    /// Whether `id` is a Claude Code session (v2).
+    fn is_terminal(&self, id: &str) -> bool {
+        self.terminals.has(id)
+    }
+
+    /// Cycles the mode for the next Claude Code session (v2 behaviour 13).
+    pub fn next_mode(&mut self, cx: &mut Context<Self>) {
+        self.mode = self.mode.next();
+        cx.notify();
+    }
+
+    /// The mode for the next Claude Code session.
+    pub fn mode(&self) -> Mode {
+        self.mode
+    }
+
+    /// Asks the window to start Claude Code as a terminal agent (v2 behaviour 14).
+    pub fn start_claude_code(&mut self, cx: &mut Context<Self>) {
+        let model = self.model.read(cx).state.buffer.text().trim().to_owned();
+        if !model.is_empty() && !terms::valid_model(&model) {
+            self.note = Some(format!("`{model}` is no model name"));
+            cx.notify();
+            return;
+        }
+        self.note = None;
+        cx.emit(AgentsEvent::StartClaudeCode {
+            mode: self.mode,
+            model: (!model.is_empty()).then_some(model),
+        });
+        cx.notify();
+    }
+
+    /// The window started session `id` (or could not: `Err`).
+    pub fn started_claude_code(&mut self, result: Result<String, String>, cx: &mut Context<Self>) {
+        match result {
+            Ok(id) => {
+                self.add_open = None;
+                self.select(&id, cx);
+            }
+            Err(e) => self.note = Some(format!("Starting Claude Code failed: {e}")),
+        }
+        self.resumable = self.resumable_rows();
+        cx.notify();
+    }
+
+    /// The sessions of earlier runs offered to continue: Claude Code's id and the title (v3
+    /// behaviour 25).
+    pub fn resumable_rows(&self) -> Vec<(String, String)> {
+        self.terminals
+            .resumable()
+            .into_iter()
+            .map(|r| (r.session, masked(&r.title)))
+            .collect()
+    }
+
+    /// The Claude Code sessions as rows: id, title, state in words and the mode line (tests).
+    pub fn terminal_rows(&self) -> Vec<(String, String, String, String)> {
+        self.terminals
+            .list()
+            .into_iter()
+            .map(|s| {
+                let (mode, _) = s.mode_line();
+                (
+                    s.id.clone(),
+                    s.title.clone(),
+                    state_words(s.state).to_owned(),
+                    mode,
+                )
+            })
+            .collect()
     }
 
     fn selected_snapshot(&self) -> Option<AgentSnapshot> {
@@ -239,11 +509,13 @@ impl AgentsView {
             return;
         };
         let started = host::plan(&def, &self.root, |n| std::env::var_os(n))
+            .and_then(|plan| host::with_ide_tools(plan, &def, &self.config.config))
             .and_then(|plan| self.host.start(&def, plan, self.config.config.max_agents));
         match started {
             Ok(id) => {
                 self.note = None;
-                self.selected = Some(id);
+                self.add_open = None;
+                self.select(&id, cx);
             }
             Err(e) => self.note = Some(format!("Starting {} failed: {e}", def.id)),
         }
@@ -270,13 +542,23 @@ impl AgentsView {
             cx.notify();
             return;
         };
+        if self.is_terminal(&id) {
+            self.note = Some("Type in Claude Code's terminal".into());
+            cx.notify();
+            return;
+        }
         let text = self.input.read(cx).state.buffer.text();
         if text.trim().is_empty() {
             return;
         }
-        match self.host.prompt(&id, text.trim_end()) {
+        let mut prompt = text.trim_end().to_owned();
+        for (label, body) in &self.context {
+            prompt.push_str(&format!("\n\nContext — {label}:\n```\n{body}\n```"));
+        }
+        match self.host.prompt(&id, &prompt) {
             Ok(()) => {
                 self.note = None;
+                self.context.clear();
                 self.input.update(cx, |e, cx| e.set_text("", cx));
             }
             Err(e) => self.note = Some(e),
@@ -300,6 +582,10 @@ impl AgentsView {
 
     /// Stops hosted agent `id` (behaviour 5); the host waits for it in the background.
     pub fn stop(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.is_terminal(id) {
+            cx.emit(AgentsEvent::StopTerminal(id.to_owned()));
+            return;
+        }
         let host = self.host.clone();
         let id = id.to_owned();
         cx.background_executor()
@@ -315,17 +601,274 @@ impl AgentsView {
         let Some(id) = self.selected.clone() else {
             return;
         };
-        self.note = Some(match self.host.undo_turn(&id, turn) {
+        let undone = if self.is_terminal(&id) {
+            self.terminals.undo_turn(&id, turn)
+        } else {
+            self.host.undo_turn(&id, turn)
+        };
+        self.note = Some(match undone {
             Ok(back) => format!("Turn {turn} undone: {} file(s) put back", back.len()),
             Err(e) => format!("Undo refused: {e}"),
         });
         cx.notify();
     }
 
+    /// Shows `note` to the person.
+    pub fn set_note(&mut self, note: String, cx: &mut Context<Self>) {
+        self.note = Some(note);
+        cx.notify();
+    }
+
+    /// Adds an attachment for the next prompt (behaviour 37): masked, cut at [`CONTEXT_CHARS`].
+    pub fn add_context(&mut self, label: String, text: String, cx: &mut Context<Self>) {
+        let mut body = masked(&text);
+        if body.chars().count() > CONTEXT_CHARS {
+            body = body.chars().take(CONTEXT_CHARS).collect::<String>() + "\n… (cut)";
+        }
+        self.context.retain(|(l, _)| *l != label);
+        self.context.push((label, body));
+        cx.notify();
+    }
+
+    /// Removes attachment `i`.
+    pub fn remove_context(&mut self, i: usize, cx: &mut Context<Self>) {
+        if i < self.context.len() {
+            self.context.remove(i);
+        }
+        cx.notify();
+    }
+
+    /// The attachments' labels (tests).
+    pub fn context_labels(&self) -> Vec<String> {
+        self.context.iter().map(|(l, _)| l.clone()).collect()
+    }
+
+    /// Switches the selected agent to the next mode or model it offers (behaviours 32, 33).
+    pub fn next_option(&mut self, mode: bool, cx: &mut Context<Self>) {
+        let Some(s) = self.selected_snapshot() else {
+            return;
+        };
+        let (offered, current) = if mode {
+            (&s.modes, &s.current_mode)
+        } else {
+            (&s.models, &s.current_model)
+        };
+        if offered.is_empty() {
+            return;
+        }
+        let at = offered
+            .iter()
+            .position(|o| Some(&o.id) == current.as_ref())
+            .map_or(0, |i| (i + 1) % offered.len());
+        let next = offered[at].id.clone();
+        let done = if mode {
+            self.host.set_mode(&s.id, &next)
+        } else {
+            self.host.set_model(&s.id, &next)
+        };
+        if let Err(e) = done {
+            self.note = Some(e);
+        }
+        cx.notify();
+    }
+
+    /// Signs the selected agent in through its method `method` (behaviour 34).
+    pub fn sign_in(&mut self, method: &str, cx: &mut Context<Self>) {
+        if let Some(id) = self.selected.clone()
+            && let Err(e) = self.host.sign_in(&id, method)
+        {
+            self.note = Some(e);
+        }
+        cx.notify();
+    }
+
+    /// The options row of the selected agent: mode, model, sign-in, IDE tools (behaviours
+    /// 31–34).
+    fn options_row(&self, s: &AgentSnapshot, cx: &mut Context<Self>) -> Div {
+        let pal = Palette::current();
+        let name = |list: &[host::Offer], id: &Option<String>| {
+            id.as_ref().map_or_else(
+                || "—".to_owned(),
+                |i| {
+                    list.iter()
+                        .find(|o| o.id == *i)
+                        .map_or_else(|| masked(i), |o| masked(&o.name))
+                },
+            )
+        };
+        let mut row = div().flex().flex_wrap().items_center().gap_2().text_xs();
+        if !s.modes.is_empty() {
+            // A mode without questions is named so (v4 behaviour 31).
+            let open = s
+                .current_mode
+                .as_ref()
+                .and_then(|m| s.modes.iter().find(|o| o.id == *m))
+                .is_some_and(without_questions);
+            let label = format!(
+                "Mode: {}{}",
+                name(&s.modes, &s.current_mode),
+                if open { " (no questions)" } else { "" }
+            );
+            row = row.child(
+                button("agents-mode", label.clone())
+                    .when(open, |b| {
+                        b.text_color(c(pal.status_text(crate::palette::Status::Warning)))
+                    })
+                    .relative()
+                    .semantics(
+                        Semantics::new(Role::Button)
+                            .name("Mode of the agent")
+                            .value(label)
+                            .test_id("agents-mode")
+                            .action(AxAction::Click)
+                            .effects(&[Effect::None]),
+                    )
+                    .on_click(
+                        cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.next_option(true, cx)),
+                    ),
+            );
+        }
+        if !s.models.is_empty() {
+            let label = format!("Model: {}", name(&s.models, &s.current_model));
+            row =
+                row.child(
+                    button("agents-model", label.clone())
+                        .relative()
+                        .semantics(
+                            Semantics::new(Role::Button)
+                                .name("Model of the agent")
+                                .value(label)
+                                .test_id("agents-model")
+                                .action(AxAction::Click)
+                                .effects(&[Effect::None]),
+                        )
+                        .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
+                            this.next_option(false, cx)
+                        })),
+                );
+        }
+        if s.ide_tools {
+            row = row.child(
+                div()
+                    .text_color(c(pal.ui_dim))
+                    .child("Ferris IDEA tools: on (your agent rights)"),
+            );
+        }
+        row
+    }
+
     /// Selects hosted agent `id`.
     pub fn select(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.selected.as_deref() != Some(id) {
+            self.details.clear();
+            self.jumped = None;
+        }
         self.selected = Some(id.to_owned());
         cx.notify();
+    }
+
+    /// What agent `id` needs of the person, if anything (v4 behaviour 27).
+    pub fn needed_of(&self, id: &str) -> Option<Needed> {
+        if self.is_terminal(id) {
+            return self
+                .terminals
+                .snapshot(id)
+                .filter(|s| s.needs_person())
+                .map(|_| Needed::Terminal);
+        }
+        let s = self.host.snapshot(id).ok()?;
+        if s.exited {
+            None
+        } else if !s.pending_approvals.is_empty() {
+            Some(Needed::Approval)
+        } else if s.needs_sign_in && !s.auth_methods.is_empty() {
+            Some(Needed::SignIn)
+        } else if s.state == AgentState::WaitingForInput {
+            Some(Needed::Answer)
+        } else {
+            None
+        }
+    }
+
+    /// What the selected agent needs of the person (tests).
+    pub fn needed(&self) -> Option<Needed> {
+        self.selected.as_deref().and_then(|id| self.needed_of(id))
+    }
+
+    /// Selects agent `id` and moves the focus to the place of the input (v4 behaviour 28).
+    pub fn go_to_needed(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.select(id, cx);
+        match self.needed_of(id) {
+            Some(Needed::Answer) => {
+                self.jumped = Some(id.to_owned());
+                let f = self.input.read(cx).focus();
+                window.focus(&f);
+            }
+            Some(_) => {
+                self.jumped = Some(id.to_owned());
+                window.focus(&self.needed_focus);
+            }
+            None => window.focus(&self.list_focus),
+        }
+        cx.notify();
+    }
+
+    /// Whether the keyboard focus is in the needs-you block (tests).
+    pub fn focus_in_needed(&self, window: &Window) -> bool {
+        self.needed_focus.is_focused(window)
+    }
+
+    /// Whether the keyboard focus is in the task field (tests).
+    pub fn focus_in_prompt(&self, window: &Window, cx: &gpui::App) -> bool {
+        self.input.read(cx).focus().is_focused(window)
+    }
+
+    /// Whether the Add or start an agent area is open (v4 behaviour 26).
+    pub fn add_area_open(&self) -> bool {
+        self.add_open.unwrap_or_else(|| self.list_ids().is_empty())
+    }
+
+    /// Opens or closes the Add or start an agent area (v4 behaviour 26).
+    pub fn toggle_add_area(&mut self, cx: &mut Context<Self>) {
+        self.add_open = Some(!self.add_area_open());
+        cx.notify();
+    }
+
+    /// The ids of the agent list in order: hosted agents, then Claude Code sessions.
+    fn list_ids(&self) -> Vec<String> {
+        let mut ids: Vec<String> = self.host.list().into_iter().map(|s| s.id).collect();
+        ids.extend(self.terminals.list().into_iter().map(|s| s.id));
+        if self.claude_found {
+            ids.extend(self.resumable.iter().map(|r| format!("earlier:{}", r.0)));
+        }
+        ids
+    }
+
+    /// Selects the previous (`-1`) or next (`1`) agent of the list (v4 behaviour 28).
+    pub fn move_selection(&mut self, by: isize, cx: &mut Context<Self>) {
+        let ids: Vec<String> = self
+            .list_ids()
+            .into_iter()
+            .filter(|i| !i.starts_with("earlier:"))
+            .collect();
+        if ids.is_empty() {
+            return;
+        }
+        let at = self
+            .selected
+            .as_ref()
+            .and_then(|s| ids.iter().position(|i| i == s));
+        let next = match at {
+            None => 0,
+            Some(i) => (i as isize + by).clamp(0, ids.len() as isize - 1) as usize,
+        };
+        let id = ids[next].clone();
+        self.select(&id, cx);
+    }
+
+    /// The selected agent's id.
+    pub fn selected(&self) -> Option<String> {
+        self.selected.clone()
     }
 
     /// The selected agent's output as drawn, `kind: text` (tests, MCP state).
@@ -362,6 +905,20 @@ impl AgentsView {
         let Some(id) = &self.selected else {
             return Vec::new();
         };
+        if self.is_terminal(id) {
+            return self
+                .terminals
+                .output(id)
+                .into_iter()
+                .enumerate()
+                .map(|(i, e)| OutputEntry {
+                    seq: i as u64,
+                    time: 0,
+                    kind: e.kind,
+                    text: e.text,
+                })
+                .collect();
+        }
         let Ok((s, _, _)) = self.host.read(id, 0, 0) else {
             return Vec::new();
         };
@@ -374,12 +931,12 @@ impl AgentsView {
 
     fn newest_changes(&self) -> Option<TurnChanges> {
         let id = self.selected.as_ref()?;
-        self.host
-            .changes(id)
-            .ok()?
-            .into_iter()
-            .rev()
-            .find(|t| !t.files.is_empty())
+        let changes = if self.is_terminal(id) {
+            self.terminals.changes(id)
+        } else {
+            self.host.changes(id).ok()?
+        };
+        changes.into_iter().rev().find(|t| !t.files.is_empty())
     }
 
     fn on_key(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
@@ -524,6 +1081,105 @@ impl AgentsView {
             .child(div().flex().gap_2().children(buttons))
     }
 
+    /// The row that starts Claude Code as a terminal agent (v2 behaviour 13).
+    fn claude_code_row(&self, cx: &mut Context<Self>) -> Div {
+        let pal = Palette::current();
+        let mode = self.mode;
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(div().flex_1().min_w_0().child("Claude Code (Terminal)"))
+            .child(
+                button("agents-claude-mode", format!("Mode: {}", mode.words()))
+                    .relative()
+                    .semantics(
+                        Semantics::new(Role::Button)
+                            .name("Mode for Claude Code")
+                            .value(mode.words())
+                            .test_id("agents-claude-mode")
+                            .action(AxAction::Click)
+                            .effects(&[Effect::None]),
+                    )
+                    .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.next_mode(cx))),
+            )
+            .child(
+                div()
+                    .id("agents-claude-model")
+                    .relative()
+                    .semantics(
+                        Semantics::new(Role::TextInput)
+                            .name("Model for Claude Code (empty: its default)")
+                            .test_id("agents-claude-model"),
+                    )
+                    .w(px(90.))
+                    .h(px(20.))
+                    .px_1()
+                    .rounded(px(4.))
+                    .border_1()
+                    .border_color(c(pal.separator))
+                    .text_xs()
+                    .child(self.model.clone()),
+            )
+            .child(
+                button("agents-start-claude-code", "Start")
+                    .relative()
+                    .semantics(button_node(
+                        "Start Claude Code (Terminal)",
+                        "agents-start-claude-code".into(),
+                        Effect::Run,
+                    ))
+                    .on_click(
+                        cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.start_claude_code(cx)),
+                    ),
+            )
+    }
+
+    /// A session of an earlier run with Continue (v3 behaviour 25).
+    fn resumable_row(&self, i: usize, session: &str, title: &str, cx: &mut Context<Self>) -> Div {
+        let pal = Palette::current();
+        let session = session.to_owned();
+        let test_id = format!("agents-continue-{i}");
+        div()
+            .relative()
+            .semantics(
+                Semantics::new(Role::ListItem)
+                    .name(format!("{} {title} finished earlier", terms::PROGRAM))
+                    .test_id(format!("agents-earlier-{i}")),
+            )
+            .flex()
+            .items_center()
+            .gap_2()
+            .px_1()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .child(if title == terms::PROGRAM {
+                        title.to_owned()
+                    } else {
+                        format!("{} — {title}", terms::PROGRAM)
+                    }),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(c(pal.ui_dim))
+                    .child("finished earlier"),
+            )
+            .child(
+                button(gpui::SharedString::from(test_id.clone()), "Continue")
+                    .relative()
+                    // It starts Claude Code in a terminal, as Start does (behaviour 14).
+                    .semantics(button_node("Continue", test_id, Effect::Run))
+                    .on_click(cx.listener(move |_, _: &gpui::ClickEvent, _, cx| {
+                        cx.emit(AgentsEvent::ResumeClaudeCode(session.clone()))
+                    })),
+            )
+    }
+
     fn changes_block(&self, t: &TurnChanges, cx: &mut Context<Self>) -> Div {
         let pal = Palette::current();
         let turn = t.turn;
@@ -619,39 +1275,11 @@ impl AgentsView {
 impl Render for AgentsView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let pal = Palette::current();
-        let hosted = self.host.list();
-        let snapshot = self.selected_snapshot();
-        let entries = self.entries();
         let changes = self.newest_changes();
-        let configured: Vec<(String, String)> = self
-            .config
-            .config
-            .agent
-            .iter()
-            .map(|a| (a.id.clone(), a.name.clone().unwrap_or_else(|| a.id.clone())))
-            .collect();
-        let can_prompt = snapshot.as_ref().is_some_and(|s| {
-            matches!(s.state, AgentState::WaitingForInput | AgentState::Idle) && !s.exited
-        });
-        let why_not = match &snapshot {
-            None => "Start an agent, then describe the task here".to_owned(),
-            Some(s) if can_prompt => {
-                let _ = s;
-                "Describe the task for the agent (Enter sends, Shift+Enter: new line)".to_owned()
-            }
-            Some(s) => format!(
-                "The agent is {}: {}",
-                state_words(s.state).to_lowercase(),
-                masked(&s.detail)
-            ),
-        };
-        let pending = snapshot
-            .as_ref()
-            .map(|s| s.pending_approvals.clone())
-            .unwrap_or_default();
-        // A new card or change list comes into view (behaviours 8, 11).
+        // A new entry or change list comes into view (behaviours 6, 11); cards stand in the
+        // needs-you block.
         let end = (
-            pending.len(),
+            self.entries().last().map_or(0, |e| e.seq as usize + 1),
             changes
                 .as_ref()
                 .map_or(0, |t| t.files.len() + usize::from(t.undone)),
@@ -668,207 +1296,50 @@ impl Render for AgentsView {
             .min_w_0()
             .flex()
             .flex_col()
-            .child(
-                div()
-                    .id("agents-top")
-                    .flex_none()
-                    .max_h(px(260.))
-                    .overflow_y_scroll()
-                    .px_3()
-                    .py_2()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .when_some(self.config.problem.clone(), |d, prob| {
-                        d.child(
-                            div()
-                                .relative()
-                                .semantics(Semantics::new(Role::Status).name(prob.clone()).test_id("agents-config-problem"))
-                                .text_xs()
-                                .text_color(c(pal.status_text(crate::palette::Status::Error)))
-                                .child(prob),
+            .child(self.list_section(cx))
+            .child(self.add_section(cx))
+            .when_some(self.note.clone(), |d, n| {
+                d.child(
+                    div()
+                        .relative()
+                        .semantics(
+                            Semantics::new(Role::Status)
+                                .name(n.clone())
+                                .test_id("agents-note"),
                         )
-                    })
-                    .when(configured.is_empty() && self.config.problem.is_none(), |d| {
-                        d.child(div().text_xs().text_color(c(pal.ui_muted)).child(
-                            "No agent is configured. Add one found on this computer, or write it into agent-host.toml in your settings folder.",
-                        ))
-                    })
-                    .children(configured.into_iter().map(|(id, name)| {
-                        let test_id = format!("agents-start-{id}");
-                        let agent = id.clone();
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(div().flex_1().min_w_0().child(name.clone()))
-                            .child(
-                                button(gpui::SharedString::from(test_id.clone()), "Start")
-                                    .relative()
-                                    .semantics(button_node(&format!("Start {name}"), test_id, Effect::Run))
-                                    .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
-                                        this.start(&agent, cx)
-                                    })),
-                            )
-                    }))
-                    .when(self.found.iter().any(|f| !f.configured), |d| {
-                        d.child(div().pt_1().text_xs().text_color(c(pal.ui_dim)).child("Found on this computer"))
-                    })
-                    .children(self.found.iter().enumerate().filter(|(_, f)| !f.configured).map(|(i, f)| {
-                        let test_id = format!("agents-add-{}", f.id);
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .text_xs()
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .overflow_hidden()
-                                    .whitespace_nowrap()
-                                    .child(format!("{} — {} {}", f.name, f.command.display(), f.args.join(" "))),
-                            )
-                            .child(
-                                button(gpui::SharedString::from(test_id.clone()), "Add")
-                                    .relative()
-                                    // Configuring a program is the person's decision (behaviour 3).
-                                    .semantics(button_node(&format!("Add {}", f.name), test_id, Effect::Trust))
-                                    .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
-                                        this.add(i, cx)
-                                    })),
-                            )
-                    }))
-                    .when(!hosted.is_empty(), |d| {
-                        d.child(div().pt_1().text_xs().text_color(c(pal.ui_dim)).child("Running and finished agents"))
-                    })
-                    .children(hosted.iter().map(|s| {
-                        let on = self.selected.as_deref() == Some(s.id.as_str());
-                        let id = s.id.clone();
-                        let stop_id = s.id.clone();
-                        let words = state_words(s.state);
-                        let attention = matches!(s.state, AgentState::WaitingForApproval | AgentState::WaitingForInput | AgentState::Failed | AgentState::Unknown);
-                        div()
-                            .id(gpui::SharedString::from(format!("agents-row-{}", s.id)))
-                            .relative()
-                            .semantics(
-                                Semantics::new(Role::ListItem)
-                                    .name(format!("{} {words}", s.id))
-                                    .selected(on)
-                                    .test_id(format!("agents-row-{}", s.id))
-                                    .action(AxAction::Click)
-                                    .effects(&[Effect::None]),
-                            )
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .px_1()
-                            .rounded(px(4.))
-                            .when(on, |d| d.bg(c(pal.tree_selection)))
-                            .when(!on, |d| d.hover(|h| h.bg(c(pal.tree_hover))))
-                            .cursor_pointer()
-                            .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| this.select(&id, cx)))
-                            .child(div().flex_1().min_w_0().child(s.id.clone()))
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .when(attention, |d| d.text_color(c(pal.status_text(crate::palette::Status::Warning))))
-                                    .when(!attention, |d| d.text_color(c(pal.ui_dim)))
-                                    .child(words),
-                            )
-                            .when(!s.exited, |d| {
-                                let test_id = format!("agents-stop-{}", s.id);
-                                d.child(
-                                    button(gpui::SharedString::from(test_id.clone()), "Stop")
-                                        .relative()
-                                        .semantics(button_node("Stop", test_id, Effect::None))
-                                        .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
-                                            this.stop(&stop_id, cx)
-                                        })),
-                                )
-                            })
-                    }))
-                    .when_some(self.note.clone(), |d, n| {
-                        d.child(
-                            div()
-                                .relative()
-                                .semantics(Semantics::new(Role::Status).name(n.clone()).test_id("agents-note"))
-                                .text_xs()
-                                .text_color(c(pal.ui_muted))
-                                .child(n),
-                        )
-                    }),
-            )
+                        .flex_none()
+                        .px_3()
+                        .pb_1()
+                        .text_xs()
+                        .text_color(c(pal.ui_muted))
+                        .child(n),
+                )
+            })
             .child(div().h(px(1.)).flex_none().bg(c(pal.separator)))
-            .child(
-                div()
-                    .id("agents-output")
-                    .track_scroll(&self.scroll)
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .px_3()
-                    .py_2()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .children(entries.iter().filter(|e| e.kind != "state").map(|e| {
-                        let dim = matches!(e.kind.as_str(), "thought" | "stderr" | "host");
-                        let strong = e.kind == "prompt";
-                        div()
-                            .flex()
-                            .flex_col()
-                            .child(div().text_xs().text_color(c(pal.ui_dim)).child(e.kind.clone()))
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .when(dim, |d| d.text_color(c(pal.ui_muted)))
-                                    .when(strong, |d| d.font_weight(FontWeight::SEMIBOLD))
-                                    .child(masked(&e.text)),
-                            )
-                    }))
-                    .children(pending.iter().map(|p| self.card(p, cx)))
-                    .when_some(changes, |d, t| d.child(self.changes_block(&t, cx))),
-            )
-            .child(
-                div()
-                    .flex_none()
-                    .p_2()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .child(div().text_xs().text_color(c(pal.ui_dim)).child(why_not))
-                    .child(
-                        div()
-                            .id("agents-prompt")
-                            .capture_key_down(cx.listener(Self::on_key))
-                            .relative()
-                            .semantics(
-                                Semantics::new(Role::MultilineTextInput)
-                                    .name("Task for the agent")
-                                    .test_id("agents-prompt"),
-                            )
-                            .min_h(px(44.))
-                            .p_1()
-                            .rounded(px(6.))
-                            .border_1()
-                            .border_color(c(pal.separator))
-                            .child(self.input.clone()),
-                    )
-                    .child(
-                        div().flex().justify_end().child(
-                            button("agents-send", "Send")
-                                .relative()
-                                .semantics(button_node("Send", "agents-send".into(), Effect::Run))
-                                .when(!can_prompt, |d| d.opacity(0.5))
-                                .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.send(cx))),
-                        ),
-                    ),
-            )
+            .child(self.card_section(changes, cx))
     }
 }
 
 /// Whether `path` lies in `root` (for opening a changed file).
 pub fn inside(root: &Path, path: &Path) -> bool {
     path.starts_with(root)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `SPEC-0357` v2 AK-9: the Claude ACP adapter's label follows the Claude plan mode.
+    #[test]
+    fn the_claude_acp_adapter_is_labelled_by_the_claude_plan_mode() {
+        assert!(is_claude_acp(Path::new(
+            "/opt/homebrew/bin/claude-code-acp"
+        )));
+        assert!(!is_claude_acp(Path::new("/usr/local/bin/codex-acp")));
+        assert!(claude_acp_label(ferris_idea_core::ClaudePlanMode::Chat).contains("Claude plan"));
+        let terminal = claude_acp_label(ferris_idea_core::ClaudePlanMode::Terminal);
+        assert!(
+            terminal.contains("Anthropic API key") && terminal.contains("Claude Code (Terminal)")
+        );
+    }
 }

@@ -164,6 +164,8 @@ pub fn parse_heap(text: &str) -> Profile {
         roots,
         notes,
         lines: Vec::new(),
+        total_time: None,
+        timeline: None,
     }
 }
 

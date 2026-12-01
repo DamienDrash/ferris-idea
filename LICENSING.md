@@ -77,7 +77,7 @@ These parts keep their own licences, and you may use them under those licences:
   licence, whose text is in that folder; the folder's `FERRIS_IDEA.md` names the version it was taken
   from and every change.
 
-Licence texts: [`LICENSES/`](LICENSES/README.md). Upstream notices: [`NOTICE`](NOTICE).
+Licence texts: [`LICENSES/`](docs/legal/THIRD_PARTY_LICENCES.md). Upstream notices: [`NOTICE`](NOTICE).
 
 ## Contributions
 

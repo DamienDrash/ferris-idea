@@ -16,6 +16,7 @@ mod perf;
 mod project;
 mod run;
 mod sample;
+mod timeline;
 
 pub use attach::{
     HEAP, MAX_ATTACH_SECONDS, ProcessInfo, attach, attach_plan, attachable, parse_heap, parse_ps,
@@ -38,3 +39,6 @@ pub use run::{
     plan, plan_kind, profile, profile_config, profile_config_kind, profile_kind,
 };
 pub use sample::parse_sample;
+pub use timeline::{
+    EVENT_FRAMES, EventFrame, EventKind, Lane, MAX_EVENTS, ProfileEvent, SLICES, Timeline,
+};

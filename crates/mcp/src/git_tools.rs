@@ -1,0 +1,983 @@
+//! The Git tools of the MCP server for history and remotes: merge, stash, commit actions, cherry-pick,
+//! rebase, fetch, clone, pull, push and branches. Moved out of `lib.rs` without a change
+//! (ROADMAP M8.8).
+
+use crate::*;
+
+#[tool_router(router = git_router, vis = "pub(crate)")]
+impl IdeServer {
+    #[tool(
+        description = "Three-way merge of texts (base, ours, theirs) as a merge editor sees it: chunks (stable, ours, theirs, both, conflict) with their lines, the number of conflicts and the merged text with Git-style conflict markers (style merge or diff3)."
+    )]
+    pub(crate) async fn merge_three_way(
+        &self,
+        Parameters(args): Parameters<MergeThreeWayArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        let (mut merge, style) = match args.style.as_deref().unwrap_or("merge") {
+            "merge" => (
+                ferris_idea_vcs::Merge3::new(&args.base, &args.ours, &args.theirs),
+                ferris_idea_vcs::MarkerStyle::Merge,
+            ),
+            "diff3" => (
+                ferris_idea_vcs::Merge3::untrimmed(&args.base, &args.ours, &args.theirs),
+                ferris_idea_vcs::MarkerStyle::Diff3,
+            ),
+            other => {
+                return Err(McpError::invalid_params(
+                    format!("style must be merge or diff3, not {other}"),
+                    None,
+                ));
+            }
+        };
+        let labels = match args.labels {
+            Some([ours, base, theirs]) => ferris_idea_vcs::Labels { ours, base, theirs },
+            None => ferris_idea_vcs::Labels::default(),
+        };
+        let resolved_simple = if args.resolve_simple.unwrap_or(false) {
+            merge.resolve_simple()
+        } else {
+            0
+        };
+        json_result(serde_json::json!({
+            "chunks": merge.chunks,
+            "conflicts": merge.open_conflicts(),
+            "simple_conflicts": merge.simple_conflicts(),
+            "resolved_simple": resolved_simple,
+            "text": merge.text(&labels, style),
+        }))
+    }
+
+    #[tool(
+        description = "Merge a branch or revision into the current branch: up-to-date, fast-forward or a merge commit; refuses (listing paths) on merge conflicts or local changes in the way. dry_run defaults to true and reports kind, changes and conflicts without writing anything. With dry_run=false, allow_conflicts=true runs `git merge` and lets a conflicting merge stop for git_conflicts / git_resolve_conflict and git_rebase continue or abort; smart=true also puts local changes in the way aside in a stash and brings them back once the merge is done (result: outcome and stash)."
+    )]
+    pub(crate) async fn git_merge(
+        &self,
+        Parameters(args): Parameters<GitMergeArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        // Changing the repository needs the user-granted right (SPEC-0053 v4 behaviour 6).
+        if !args.dry_run.unwrap_or(true) {
+            self.require(ferris_idea_core::Grant::VcsWrite).await?;
+            // Changes the working tree: refused while an editor has unsaved changes (SPEC-0220 v2
+            // behaviour 9).
+            self.refuse_unsaved_under(self.workspace.root())?;
+        }
+        let dry_run = args.dry_run.unwrap_or(true);
+        let smart = args.smart.unwrap_or(false);
+        if dry_run || !(smart || args.allow_conflicts.unwrap_or(false)) {
+            let repo = self.repo()?;
+            return json_result(repo.merge(&args.source, dry_run).map_err(vcs_error)?);
+        }
+        let root = self.workspace.root().to_path_buf();
+        tokio::task::spawn_blocking(move || {
+            let repo = ferris_idea_vcs::Repo::discover(&root).map_err(vcs_error)?;
+            if smart {
+                json_result(repo.smart_merge(&args.source).map_err(vcs_error)?)
+            } else {
+                json_result(repo.merge_stopping(&args.source).map_err(vcs_error)?)
+            }
+        })
+        .await
+        .map_err(|e| McpError::internal_error(e.to_string(), None))?
+    }
+
+    #[tool(
+        description = "Git stashes: `list` them (newest first, also reports a stopped rebase, cherry-pick or merge), `push` the local changes (optionally with untracked files, a message and keep_index to leave the staged changes in the index), `apply` or `pop` a stash (pop drops it when it applied without conflicts) or `drop` it, or `show` the files a stash changes with their text before and in the stash. Returns Git's message, files left with conflicts and the stash list afterwards."
+    )]
+    pub(crate) async fn git_stash(
+        &self,
+        Parameters(args): Parameters<GitStashArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        // Changing the repository needs the user-granted right (SPEC-0053 v4 behaviour 6).
+        if !matches!(args.action.as_deref().unwrap_or("list"), "list" | "show") {
+            self.require(ferris_idea_core::Grant::VcsWrite).await?;
+            // Changes the working tree: refused while an editor has unsaved changes (SPEC-0220 v2
+            // behaviour 9).
+            self.refuse_unsaved_under(self.workspace.root())?;
+        }
+        let root = self.workspace.root().to_path_buf();
+        let index = args.index.unwrap_or(0);
+        tokio::task::spawn_blocking(move || {
+            let repo = ferris_idea_vcs::Repo::discover(&root).map_err(vcs_error)?;
+            let outcome = match args.action.as_deref().unwrap_or("list") {
+                "list" => None,
+                "push" => Some(repo.stash_push_with(&ferris_idea_vcs::StashOptions {
+                    message: args.message.clone(),
+                    include_untracked: args.include_untracked.unwrap_or(false),
+                    keep_index: args.keep_index.unwrap_or(false),
+                })),
+                "apply" => Some(repo.stash_apply(index, false)),
+                "pop" => Some(repo.stash_apply(index, true)),
+                "drop" => Some(repo.stash_drop(index)),
+                "show" => {
+                    return json_result(serde_json::json!({
+                        "index": index,
+                        "files": repo.stash_files(index).map_err(vcs_error)?,
+                    }));
+                }
+                other => {
+                    return Err(McpError::invalid_params(
+                        format!("unknown action `{other}` (list, push, apply, pop, drop, show)"),
+                        None,
+                    ));
+                }
+            }
+            .transpose()
+            .map_err(vcs_error)?;
+            json_result(serde_json::json!({
+                "outcome": outcome,
+                "stashes": repo.stashes().map_err(vcs_error)?,
+                "in_progress": repo.operation_in_progress(),
+            }))
+        })
+        .await
+        .map_err(|e| McpError::internal_error(e.to_string(), None))?
+    }
+
+    #[tool(
+        description = "The Git log's commit menu. Without `action`: the entries for the commit with `enabled` and the disabling `reason`, plus branches at it. Actions: show-repository, compare-local, copy-patch, cherry-pick, checkout (detached), reset (`hard` stashes uncommitted changes first), revert (aborted on conflict), undo (latest unpushed commit, changes stay staged), edit-message, fixup/squash (dry run by default), drop, push-up-to, new-branch, new-tag. Disabled entries are refused with the same reason. All but listing and copy-patch need the vcs-write right; push-up-to also `remote`."
+    )]
+    pub(crate) async fn git_commit_action(
+        &self,
+        Parameters(args): Parameters<GitCommitActionArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        use ferris_idea_vcs::CommitAction as A;
+        let action = match args.action.as_deref() {
+            None => None,
+            Some(id) => Some(A::from_id(id).ok_or_else(|| {
+                McpError::invalid_params(format!("unknown commit action `{id}`"), None)
+            })?),
+        };
+        // Reading entries and dry runs need no right (SPEC-0086 v8 behaviour 17).
+        let reads = |a: A| {
+            matches!(a, A::CopyPatch | A::ShowRepository | A::CompareLocal)
+                || (matches!(a, A::Fixup | A::SquashInto) && args.dry_run.unwrap_or(true))
+        };
+        if action.is_some_and(|a| !reads(a)) {
+            self.require(ferris_idea_core::Grant::VcsWrite).await?;
+            // Changes the working tree: refused while an editor has unsaved changes (SPEC-0220 v2
+            // behaviour 9).
+            self.refuse_unsaved_under(self.workspace.root())?;
+        }
+        if action == Some(A::PushUpTo) {
+            // A push reaches the remote (SPEC-0055, SPEC-0053 v8 behaviour 13).
+            self.require(ferris_idea_core::Grant::Remote).await?;
+        }
+        let root = self.workspace.root().to_path_buf();
+        tokio::task::spawn_blocking(move || {
+            let repo = ferris_idea_vcs::Repo::discover(&root).map_err(vcs_error)?;
+            let commit = args.commit.as_str();
+            let Some(action) = action else {
+                let facts = repo.commit_facts(commit).map_err(vcs_error)?;
+                let info = repo.commit_details(commit).map_err(vcs_error)?.info;
+                // The branch pages and the Checkout page (v8): branches at the commit.
+                let names = repo
+                    .ref_labels()
+                    .map_err(vcs_error)?
+                    .remove(&info.id)
+                    .unwrap_or_default();
+                let all = repo.branches().map_err(vcs_error)?.branches;
+                let mut branches: Vec<serde_json::Value> = Vec::new();
+                let mut checkout: Vec<String> = Vec::new();
+                for b in all.iter().filter(|b| !b.current && names.contains(&b.name)) {
+                    branches.push(serde_json::json!({ "name": b.name, "remote": b.remote }));
+                    if !b.remote {
+                        checkout.push(b.name.clone());
+                    }
+                }
+                return json_result(serde_json::json!({
+                    "commit": info,
+                    "facts": facts,
+                    "actions": ferris_idea_vcs::commit_actions(&facts),
+                    "branches": branches,
+                    "checkout": checkout,
+                }));
+            };
+            repo.check_commit_action(commit, action).map_err(vcs_error)?;
+            let need = |v: Option<String>, what: &str| {
+                v.filter(|s| !s.trim().is_empty()).ok_or_else(|| {
+                    McpError::invalid_params(format!("`{}` needs `{what}`", action.id()), None)
+                })
+            };
+            match action {
+                A::CopyPatch => json_result(serde_json::json!({
+                    "patch": repo.commit_patch(commit).map_err(vcs_error)?,
+                })),
+                A::CherryPick => json_result(repo.cherry_pick(commit).map_err(vcs_error)?),
+                A::Checkout => json_result(repo.checkout_revision(commit).map_err(vcs_error)?),
+                A::Reset => {
+                    let mode = match args.mode.as_deref() {
+                        None => ferris_idea_vcs::ResetMode::Mixed,
+                        Some(m) => ferris_idea_vcs::ResetMode::from_id(m).ok_or_else(|| {
+                            McpError::invalid_params(format!("unknown reset mode `{m}`"), None)
+                        })?,
+                    };
+                    json_result(repo.reset_to(commit, mode).map_err(vcs_error)?)
+                }
+                A::Revert => json_result(repo.revert_commit(commit).map_err(vcs_error)?),
+                A::Undo => json_result(repo.undo_commit(commit).map_err(vcs_error)?),
+                A::Drop => json_result(repo.drop_commit(commit).map_err(vcs_error)?),
+                A::EditMessage => {
+                    let message = need(args.message, "message")?;
+                    json_result(repo.reword_commit(commit, &message).map_err(vcs_error)?)
+                }
+                A::NewBranch => {
+                    let name = need(args.name, "name")?;
+                    json_result(repo.create_branch(&name, Some(commit)).map_err(vcs_error)?)
+                }
+                A::NewTag => {
+                    let name = need(args.name, "name")?;
+                    repo.create_tag(&name, commit).map_err(vcs_error)?;
+                    json_result(serde_json::json!({ "tag": name, "commit": commit }))
+                }
+                A::ShowRepository => match args.path {
+                    Some(path) => json_result(serde_json::json!({
+                        "path": path,
+                        "text": repo.text_at(commit, &path).map_err(vcs_error)?,
+                    })),
+                    None => json_result(serde_json::json!({
+                        "files": repo.files_at(commit).map_err(vcs_error)?,
+                    })),
+                },
+                A::CompareLocal => match args.path {
+                    Some(path) => {
+                        let old = repo
+                            .text_at(commit, &path)
+                            .map_err(vcs_error)?
+                            .unwrap_or_default();
+                        let new = repo
+                            .workdir()
+                            .and_then(|w| std::fs::read_to_string(w.join(&path)).ok())
+                            .unwrap_or_default();
+                        json_result(serde_json::json!({
+                            "path": path,
+                            "rows": ferris_idea_vcs::side_by_side(&old, &new),
+                        }))
+                    }
+                    None => json_result(serde_json::json!({
+                        "files": repo.changes_against_worktree(commit).map_err(vcs_error)?,
+                    })),
+                },
+                A::Fixup | A::SquashInto => {
+                    let paths = args.paths.unwrap_or_default();
+                    json_result(
+                        repo.commit_fixup(
+                            commit,
+                            action == A::SquashInto,
+                            &paths,
+                            args.dry_run.unwrap_or(true),
+                        )
+                        .map_err(vcs_error)?,
+                    )
+                }
+                A::PushUpTo => {
+                    let options = ferris_idea_vcs::PushOptions {
+                        target: args.name.filter(|n| !n.trim().is_empty()),
+                        up_to: Some(commit.to_owned()),
+                        ..ferris_idea_vcs::PushOptions::default()
+                    };
+                    json_result(
+                        repo.push_with(&options, ferris_idea_vcs::REMOTE_TIMEOUT)
+                            .map_err(vcs_error)?,
+                    )
+                }
+                A::CopyRevision
+                | A::ShowDiff
+                | A::RebaseFromHere
+                | A::GoToChild
+                | A::GoToParent => Err(McpError::invalid_params(
+                    format!(
+                        "`{}` acts in the window only; use git_log (ids, parents), git_show (diff) or git_rebase with interactive",
+                        action.id()
+                    ),
+                    None,
+                )),
+            }
+        })
+        .await
+        .map_err(|e| McpError::internal_error(e.to_string(), None))?
+    }
+
+    #[tool(
+        description = "Cherry-pick: apply the change of one commit onto the current branch as a new commit. Stops on conflicts and reports the files (resolve, stage, then `git_rebase` with action continue, or abort). Refused while a rebase, cherry-pick or merge is in progress. dry_run defaults to true and only shows the commit."
+    )]
+    pub(crate) async fn git_cherry_pick(
+        &self,
+        Parameters(args): Parameters<GitCherryPickArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        // Changing the repository needs the user-granted right (SPEC-0053 v4 behaviour 6).
+        if !args.dry_run.unwrap_or(true) {
+            self.require(ferris_idea_core::Grant::VcsWrite).await?;
+            // Changes the working tree: refused while an editor has unsaved changes (SPEC-0220 v2
+            // behaviour 9).
+            self.refuse_unsaved_under(self.workspace.root())?;
+        }
+        let root = self.workspace.root().to_path_buf();
+        tokio::task::spawn_blocking(move || {
+            let repo = ferris_idea_vcs::Repo::discover(&root).map_err(vcs_error)?;
+            if args.dry_run.unwrap_or(true) {
+                let details = repo.commit_details(&args.rev).map_err(vcs_error)?;
+                return json_result(serde_json::json!({ "dry_run": true, "commit": details }));
+            }
+            json_result(repo.cherry_pick(&args.rev).map_err(vcs_error)?)
+        })
+        .await
+        .map_err(|e| McpError::internal_error(e.to_string(), None))?
+    }
+
+    #[tool(
+        description = "Rebase: replay the current branch's own commits onto another branch or revision, or `continue`/`abort` a stopped rebase, cherry-pick or merge (after resolving and staging the conflicts), or `skip` the commit a rebase or cherry-pick stopped on; finishing brings back changes a smart checkout or merge put aside. Stops on conflicts and reports the files. dry_run defaults to true and lists the commits that would be replayed, oldest first. interactive=true: the dry run returns the todo list (pick each commit, oldest first); send it back reordered with actions pick/reword (with message)/squash/fixup/drop as `todo` and dry_run=false to run it."
+    )]
+    pub(crate) async fn git_rebase(
+        &self,
+        Parameters(args): Parameters<GitRebaseArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        // Changing the repository needs the user-granted right (SPEC-0053 v4 behaviour 6).
+        if args.action.is_some() || !args.dry_run.unwrap_or(true) {
+            self.require(ferris_idea_core::Grant::VcsWrite).await?;
+            // Changes the working tree: refused while an editor has unsaved changes (SPEC-0220 v2
+            // behaviour 9).
+            self.refuse_unsaved_under(self.workspace.root())?;
+        }
+        let root = self.workspace.root().to_path_buf();
+        tokio::task::spawn_blocking(move || {
+            let repo = ferris_idea_vcs::Repo::discover(&root).map_err(vcs_error)?;
+            match (args.action.as_deref(), args.onto.as_deref()) {
+                (Some("continue"), None) => {
+                    json_result(repo.continue_operation().map_err(vcs_error)?)
+                }
+                (Some("abort"), None) => json_result(repo.abort_operation().map_err(vcs_error)?),
+                (Some("skip"), None) => json_result(repo.skip_operation().map_err(vcs_error)?),
+                (None, Some(onto)) if args.interactive.unwrap_or(false) => {
+                    if args.dry_run.unwrap_or(true) {
+                        return json_result(serde_json::json!({
+                            "dry_run": true,
+                            "todo": repo.rebase_todo(onto).map_err(vcs_error)?,
+                        }));
+                    }
+                    let listed = repo.rebase_todo(onto).map_err(vcs_error)?;
+                    let mut entries = Vec::new();
+                    for t in args.todo.unwrap_or_default() {
+                        let action = match t.action.as_str() {
+                            "pick" => ferris_idea_vcs::TodoAction::Pick,
+                            "reword" => ferris_idea_vcs::TodoAction::Reword,
+                            "squash" => ferris_idea_vcs::TodoAction::Squash,
+                            "fixup" => ferris_idea_vcs::TodoAction::Fixup,
+                            "drop" => ferris_idea_vcs::TodoAction::Drop,
+                            other => {
+                                return Err(McpError::invalid_params(
+                                    format!("unknown todo action `{other}`"),
+                                    None,
+                                ));
+                            }
+                        };
+                        let known = listed.iter().find(|e| e.id == t.id);
+                        entries.push(ferris_idea_vcs::TodoEntry {
+                            action,
+                            short_id: known.map(|e| e.short_id.clone()).unwrap_or_default(),
+                            subject: known.map(|e| e.subject.clone()).unwrap_or_default(),
+                            id: t.id,
+                            message: t.message,
+                        });
+                    }
+                    json_result(repo.rebase_interactive(onto, &entries).map_err(vcs_error)?)
+                }
+                (None, Some(onto)) if args.dry_run.unwrap_or(true) => {
+                    json_result(serde_json::json!({
+                        "dry_run": true,
+                        "commits": repo.rebase_preview(onto).map_err(vcs_error)?,
+                    }))
+                }
+                (None, Some(onto)) => json_result(repo.rebase(onto).map_err(vcs_error)?),
+                _ => Err(McpError::invalid_params(
+                    "give `onto`, or `action` continue, abort or skip",
+                    None,
+                )),
+            }
+        })
+        .await
+        .map_err(|e| McpError::internal_error(e.to_string(), None))?
+    }
+
+    #[tool(
+        description = "What Push would send from the current branch, without network access (as of the last fetch): branch, remote, whether an upstream is set, the commits the remote lacks, newest first, the files each of them changes (`files`, by commit id, with Git's status letter) and the branches the remote has (`remote_branches`; a target among them is not new)."
+    )]
+    pub(crate) async fn git_outgoing(&self) -> Result<CallToolResult, McpError> {
+        let repo = self.repo()?;
+        json_result(repo.outgoing().map_err(vcs_error)?)
+    }
+
+    #[tool(
+        description = "Git remotes and upstream tracking without network access: remotes with fetch and push URLs; local branches with upstream, commits ahead and behind (as of the last fetch) and whether the upstream is gone."
+    )]
+    pub(crate) async fn git_remotes(&self) -> Result<CallToolResult, McpError> {
+        let repo = self.repo()?;
+        json_result(serde_json::json!({
+            "remotes": repo.remotes().map_err(vcs_error)?,
+            "branches": repo.tracking().map_err(vcs_error)?,
+        }))
+    }
+
+    #[tool(
+        description = "Fetch a remote (default: all) and prune deleted remote branches. Updates only remote-tracking branches, no local branch or file. Needs the user-granted `remote` right. Git never prompts: missing credentials fail at once with auth_required; an SSH remote without a post-quantum key exchange is refused with ssh_refusal; only Git over SSH to Azure DevOps may use a classical one (setting git.ssh.allowClassicKexForAzureDevOps), reported as pq: false with pq_notice. Logged in `.ferris-idea/agent-log.jsonl`."
+    )]
+    pub(crate) async fn git_fetch(
+        &self,
+        Parameters(args): Parameters<GitFetchArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        self.require(ferris_idea_core::Grant::Remote).await?;
+        self.apply_git_ssh_setting();
+        let root = self.workspace.root().to_path_buf();
+        let dir = root.clone();
+        let remote = args.remote.clone();
+        let outcome = tokio::task::spawn_blocking(move || {
+            ferris_idea_vcs::Repo::discover(&dir)?
+                .fetch(remote.as_deref(), ferris_idea_vcs::REMOTE_TIMEOUT)
+        })
+        .await
+        .map_err(|e| McpError::internal_error(e.to_string(), None))?
+        .map_err(vcs_error)?;
+        self.log(
+            &root,
+            serde_json::json!({"time": unix_time(), "tool": "git_fetch", "remote": args.remote, "ok": outcome.ok, "pq": outcome.pq}),
+        )?;
+        json_result(outcome)
+    }
+
+    #[tool(
+        description = "Clone an HTTPS or SSH address into a new folder next to or inside the workspace. Refused: addresses with credentials, other transports, existing folders; no submodules. Git never prompts: credentials from helper or SSH agent, strict host keys (add unknown hosts to known_hosts first). Dry run unless `dry_run` false: returns the checked address and target without network; a real clone needs the `remote` and `write` rights and removes the folder on failure. The clone is neither opened nor trusted; its files are untrusted data."
+    )]
+    pub(crate) async fn clone_repository(
+        &self,
+        Parameters(args): Parameters<CloneRepositoryArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        let source = ferris_idea_vcs::check_clone_url(&args.url)
+            .map_err(|e| McpError::invalid_params(e, None))?;
+        let name = args
+            .name
+            .clone()
+            .unwrap_or_else(|| source.folder_name.clone());
+        let target = self.new_project_folder(args.location.as_deref(), &name)?;
+        if args.dry_run.unwrap_or(true) {
+            return json_result(serde_json::json!({
+                "dry_run": true, "url": source.url, "transport": source.transport,
+                "host": source.host, "folder": target,
+            }));
+        }
+        self.require(ferris_idea_core::Grant::Remote).await?;
+        self.require(ferris_idea_core::Grant::Write).await?;
+        let timeout = std::time::Duration::from_secs(args.timeout_s.unwrap_or(600).clamp(1, 3600));
+        let (s, t) = (source.clone(), target.clone());
+        let outcome = tokio::task::spawn_blocking(move || {
+            let mut steps: Vec<ferris_idea_vcs::CloneProgress> = Vec::new();
+            let cancel = std::sync::atomic::AtomicBool::new(false);
+            ferris_idea_vcs::clone_repository(&s, &t, &cancel, timeout, |p| {
+                if steps.last().map(|l| &l.phase) != Some(&p.phase) {
+                    steps.push(p);
+                }
+            })
+            .map(|o| (o, steps))
+        })
+        .await
+        .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        // The address holds no credentials (checked above), so it may stand in the log.
+        self.log(
+            self.workspace.root(),
+            serde_json::json!({"time": unix_time(), "tool": "clone_repository", "url": source.url,
+                               "folder": target, "ok": outcome.is_ok()}),
+        )?;
+        let outcome = outcome.map_err(vcs_error)?;
+        json_result(serde_json::json!({
+            "dry_run": false, "url": source.url, "folder": outcome.0.folder,
+            "phases": outcome.1.iter().map(|p| &p.phase).collect::<Vec<_>>(),
+        }))
+    }
+
+    #[tool(
+        description = "New Project: an empty project folder `name` next to the workspace (its parent folder, the default `location`) or inside it, with `git init` when git_init is true. An existing folder is refused. dry_run defaults to true and returns the folder; dry_run=false needs the `write` right. The folder is not opened: the user opens it."
+    )]
+    pub(crate) async fn new_project(
+        &self,
+        Parameters(args): Parameters<NewProjectArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        let target = self.new_project_folder(args.location.as_deref(), &args.name)?;
+        let git = args.git_init.unwrap_or(false);
+        if args.dry_run.unwrap_or(true) {
+            return json_result(
+                serde_json::json!({"dry_run": true, "folder": target, "git_init": git}),
+            );
+        }
+        self.require(ferris_idea_core::Grant::Write).await?;
+        let made = ferris_idea_vcs::new_project(&target, git);
+        self.log(
+            self.workspace.root(),
+            serde_json::json!({"time": unix_time(), "tool": "new_project", "folder": target,
+                               "git_init": git, "ok": made.is_ok()}),
+        )?;
+        made.map_err(vcs_error)?;
+        json_result(serde_json::json!({"dry_run": false, "folder": target, "git_init": git}))
+    }
+
+    #[tool(
+        description = "Pull the current branch: fetch, then merge the upstream (fast-forward or merge commit); a conflicting merge is reported, not attempted. `rebase=true` replays own commits onto it (conflicts stop for `git_rebase`); `reset=true` moves the branch to it, dropping own commits (`dropped`), keeping local changes. `info` lists incoming commits and files. Dry run by default: previews offline against the last fetch; dry_run=false needs the `remote` right and is logged."
+    )]
+    pub(crate) async fn git_pull(
+        &self,
+        Parameters(args): Parameters<GitPullArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        if args.dry_run.unwrap_or(true) {
+            let repo = self.repo()?;
+            let current = repo
+                .tracking()
+                .map_err(vcs_error)?
+                .into_iter()
+                .find(|t| t.current)
+                .ok_or_else(|| McpError::invalid_params("HEAD is not on a branch", None))?;
+            let upstream = current.upstream.clone().ok_or_else(|| {
+                McpError::invalid_params(format!("branch {} has no upstream", current.branch), None)
+            })?;
+            if args.reset.unwrap_or(false) {
+                let dropped = repo
+                    .commits_between(&upstream, "HEAD")
+                    .map(|c| {
+                        c.into_iter()
+                            .map(|c| format!("{} {}", c.short_id, c.summary))
+                            .collect::<Vec<_>>()
+                    })
+                    .unwrap_or_default();
+                return json_result(serde_json::json!({
+                    "dry_run": true,
+                    "upstream": upstream,
+                    "reset": true,
+                    "dropped": dropped,
+                    "note": "as of the last fetch; git_fetch or dry_run=false contacts the remote",
+                }));
+            }
+            if args.rebase.unwrap_or(false) {
+                let replayed = repo.rebase_preview(&upstream).map_err(vcs_error)?;
+                return json_result(serde_json::json!({
+                    "dry_run": true,
+                    "upstream": upstream,
+                    "behind": current.behind,
+                    "rebase": true,
+                    "replayed": replayed,
+                    "note": "as of the last fetch; git_fetch or dry_run=false contacts the remote",
+                }));
+            }
+            let merge = repo.merge(&upstream, true).map_err(vcs_error)?;
+            return json_result(serde_json::json!({
+                "dry_run": true,
+                "upstream": upstream,
+                "behind": current.behind,
+                "merge": merge,
+                "note": "as of the last fetch; git_fetch or dry_run=false contacts the remote",
+            }));
+        }
+        self.require(ferris_idea_core::Grant::Remote).await?;
+        self.apply_git_ssh_setting();
+        self.require(ferris_idea_core::Grant::VcsWrite).await?;
+        // Changes the working tree: refused while an editor has unsaved changes (SPEC-0220 v2
+        // behaviour 9).
+        self.refuse_unsaved_under(self.workspace.root())?;
+        let root = self.workspace.root().to_path_buf();
+        let dir = root.clone();
+        let rebase = args.rebase.unwrap_or(false);
+        let reset = args.reset.unwrap_or(false);
+        let outcome = tokio::task::spawn_blocking(move || {
+            let repo = ferris_idea_vcs::Repo::discover(&dir)?;
+            if reset {
+                repo.reset_to_upstream(false, ferris_idea_vcs::REMOTE_TIMEOUT)
+            } else if rebase {
+                repo.pull_rebase(false, ferris_idea_vcs::REMOTE_TIMEOUT)
+            } else {
+                repo.pull(false, ferris_idea_vcs::REMOTE_TIMEOUT)
+            }
+        })
+        .await
+        .map_err(|e| McpError::internal_error(e.to_string(), None))?
+        .map_err(vcs_error)?;
+        self.log(
+            &root,
+            serde_json::json!({
+                "time": unix_time(),
+                "tool": "git_pull",
+                "upstream": outcome.upstream,
+                "fetched": outcome.fetch.ok,
+                "merged": outcome.merge.as_ref().map(|m| m.merged),
+                "rebased": outcome.rebase.as_ref().map(|r| r.ok),
+                "reset": outcome.reset.as_ref().map(|r| r.ok),
+                "dropped": outcome.dropped,
+            }),
+        )?;
+        json_result(outcome)
+    }
+
+    #[tool(
+        description = "Push a local branch (default current) to a remote (default its upstream's, else origin). Dry run by default: lists the commits the remote lacks, offline; dry_run=false needs the `remote` right. No plain force push: `force_with_lease` overwrites only if the remote branch still points at the given commit. Rejections return git's reason; missing credentials fail with auth_required. Azure DevOps SSH may report `pq: false`. Logged."
+    )]
+    pub(crate) async fn git_push(
+        &self,
+        Parameters(args): Parameters<GitPushArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        if args.dry_run.unwrap_or(true) {
+            let repo = self.repo()?;
+            let tracking = repo.tracking().map_err(vcs_error)?;
+            let entry = match &args.branch {
+                Some(b) => tracking.iter().find(|t| &t.branch == b),
+                None => tracking.iter().find(|t| t.current),
+            }
+            .ok_or_else(|| {
+                McpError::invalid_params("no such local branch (or HEAD detached)", None)
+            })?;
+            let remote = args.remote.clone().unwrap_or_else(|| {
+                entry
+                    .upstream
+                    .as_deref()
+                    .and_then(|u| u.split('/').next())
+                    .unwrap_or("origin")
+                    .to_owned()
+            });
+            let commits = repo
+                .unpushed_commits(&entry.branch, &remote)
+                .map_err(vcs_error)?;
+            return json_result(serde_json::json!({
+                "dry_run": true,
+                "branch": entry.branch,
+                "remote": remote,
+                "commits": commits,
+                "force_with_lease": args.force_with_lease,
+            }));
+        }
+        self.require(ferris_idea_core::Grant::Remote).await?;
+        self.apply_git_ssh_setting();
+        self.require(ferris_idea_core::Grant::VcsWrite).await?;
+        let root = self.workspace.root().to_path_buf();
+        // Protected branches are never force pushed (SPEC-0150 behaviour 4).
+        if args.force_with_lease.is_some() {
+            let vcs = self
+                .ide_settings_file
+                .as_ref()
+                .map(|f| ferris_idea_core::load_ide_settings(f))
+                .unwrap_or_default()
+                .vcs;
+            let branch = match &args.branch {
+                Some(b) => b.clone(),
+                None => ferris_idea_vcs::Repo::discover(&root)
+                    .and_then(|r| r.tracking())
+                    .ok()
+                    .and_then(|t| t.into_iter().find(|t| t.current).map(|t| t.branch))
+                    .unwrap_or_default(),
+            };
+            if !vcs.may_force_push(&branch) {
+                return Err(McpError::invalid_params(
+                    format!(
+                        "`{branch}` may not be force pushed: force push is off or the branch is protected in the IDE's Version Control settings"
+                    ),
+                    None,
+                ));
+            }
+        }
+        let dir = root.clone();
+        let (branch, remote, lease) = (
+            args.branch.clone(),
+            args.remote.clone(),
+            args.force_with_lease.clone(),
+        );
+        let upstream = args.set_upstream.unwrap_or(false);
+        let tags = args.tags.unwrap_or(false);
+        let options = (args.target.is_some() || tags).then(|| ferris_idea_vcs::PushOptions {
+            target: args.target.clone(),
+            set_upstream: upstream,
+            tags,
+            force_with_lease: false,
+            ..ferris_idea_vcs::PushOptions::default()
+        });
+        if options.is_some()
+            && (args.branch.is_some() || args.remote.is_some() || args.force_with_lease.is_some())
+        {
+            return Err(McpError::invalid_params(
+                "target and tags push the current branch to its remote; leave branch, remote and force_with_lease out",
+                None,
+            ));
+        }
+        let outcome = tokio::task::spawn_blocking(move || {
+            let repo = ferris_idea_vcs::Repo::discover(&dir)?;
+            match options {
+                Some(o) => repo.push_with(&o, ferris_idea_vcs::REMOTE_TIMEOUT),
+                None => repo.push(
+                    branch.as_deref(),
+                    remote.as_deref(),
+                    upstream,
+                    lease.as_deref(),
+                    ferris_idea_vcs::REMOTE_TIMEOUT,
+                ),
+            }
+        })
+        .await
+        .map_err(|e| McpError::internal_error(e.to_string(), None))?
+        .map_err(vcs_error)?;
+        self.log(
+            &root,
+            serde_json::json!({
+                "time": unix_time(),
+                "tool": "git_push",
+                "command": outcome.command,
+                "ok": outcome.ok,
+                "updates": outcome.updates,
+            }),
+        )?;
+        json_result(outcome)
+    }
+
+    #[tool(
+        description = "Switch to a local branch: updates the files that differ between HEAD and the branch, keeps unrelated local changes and refuses (listing the paths) when local changes would be overwritten. dry_run defaults to true and only lists changes and conflicts. smart=true (with dry_run=false) puts all local changes aside in a named stash, switches and brings them back; changes that conflict stay in the stash and the files get conflict markers (result: switch and stash)."
+    )]
+    pub(crate) async fn git_switch_branch(
+        &self,
+        Parameters(args): Parameters<GitSwitchBranchArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        // Changing the repository needs the user-granted right (SPEC-0053 v4 behaviour 6).
+        if !args.dry_run.unwrap_or(true) {
+            self.require(ferris_idea_core::Grant::VcsWrite).await?;
+            // Changes the working tree: refused while an editor has unsaved changes (SPEC-0220 v2
+            // behaviour 9).
+            self.refuse_unsaved_under(self.workspace.root())?;
+        }
+        let repo = self.repo()?;
+        if args.smart.unwrap_or(false) {
+            if args.dry_run.unwrap_or(true) {
+                return Err(McpError::invalid_params("smart needs dry_run=false", None));
+            }
+            return json_result(repo.smart_checkout(&args.name, false).map_err(vcs_error)?);
+        }
+        json_result(
+            repo.switch_branch(&args.name, args.dry_run.unwrap_or(true))
+                .map_err(vcs_error)?,
+        )
+    }
+
+    #[tool(
+        description = "Local and remote-tracking branches with target commit; the current branch first and marked; reports a detached HEAD. Also, as the branch popup shows them: `tracking` (upstream and commits ahead/behind of each local branch as of the last fetch), `recent` (local branches checked out recently, newest first, the current branch first) and `tags` (name and commit). Every branch carries `favorite` (SPEC-0068 v8: `main`/`master` and `<remote>/main`/`<remote>/master` by default; set with git_branch_favorite)."
+    )]
+    pub(crate) async fn git_branches(&self) -> Result<CallToolResult, McpError> {
+        let repo = self.repo()?;
+        let branches = repo
+            .branches()
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        let mut value = serde_json::to_value(&branches)
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        let favorites = self.favorites_of(&repo);
+        if let Some(list) = value.get_mut("branches").and_then(|b| b.as_array_mut()) {
+            for b in list {
+                let name = b["name"].as_str().unwrap_or_default().to_owned();
+                let remote = b["remote"].as_bool().unwrap_or(false);
+                if let Some(map) = b.as_object_mut() {
+                    map.insert(
+                        "favorite".into(),
+                        favorites.is_favorite(&name, remote).into(),
+                    );
+                }
+            }
+        }
+        if let Some(map) = value.as_object_mut() {
+            map.insert(
+                "tracking".into(),
+                serde_json::to_value(repo.tracking().unwrap_or_default()).unwrap_or_default(),
+            );
+            map.insert(
+                "recent".into(),
+                serde_json::to_value(
+                    repo.recent_branches(ferris_idea_vcs::RECENT_BRANCHES)
+                        .unwrap_or_default(),
+                )
+                .unwrap_or_default(),
+            );
+            map.insert(
+                "tags".into(),
+                serde_json::to_value(repo.tags().unwrap_or_default()).unwrap_or_default(),
+            );
+        }
+        json_result(value)
+    }
+
+    #[tool(
+        description = "Marks (`favorite: true`), unmarks (`false`) or toggles (left out) a favourite branch, as the star of the branch popup and of the Git log's branches pane do. `name` as git_branches lists it; `remote: true` picks the remote-tracking branch when a local branch has the same name. Favourites are kept per repository in the workspace's `.ferris-idea/branch-favorites.toml` (never in `.git`), local and remote apart; `main`/`master` are favourites until unmarked. Needs the `write` right, because the file is a file of the project. Returns the branch with its new `favorite`."
+    )]
+    pub(crate) async fn git_branch_favorite(
+        &self,
+        Parameters(args): Parameters<GitBranchFavoriteArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        // The mark is a file of the project (SPEC-0053 v8 behaviour 13).
+        self.require(ferris_idea_core::Grant::Write).await?;
+        let repo = self.repo()?;
+        let branches = repo.branches().map_err(vcs_error)?.branches;
+        let local = branches.iter().any(|b| !b.remote && b.name == args.name);
+        let remote_exists = branches.iter().any(|b| b.remote && b.name == args.name);
+        let remote = match args.remote {
+            Some(r) => r,
+            None => !local && remote_exists,
+        };
+        if !(if remote { remote_exists } else { local }) {
+            return Err(McpError::invalid_params(
+                format!(
+                    "no {} branch `{}`",
+                    if remote { "remote-tracking" } else { "local" },
+                    args.name
+                ),
+                None,
+            ));
+        }
+        let root = self.workspace.root().to_path_buf();
+        let key = Self::favorites_key(&root, &repo);
+        let now = ferris_idea_core::BranchFavorites::load(&root)
+            .of(&key)
+            .is_favorite(&args.name, remote);
+        let favorite = args.favorite.unwrap_or(!now);
+        let favorite =
+            ferris_idea_core::set_branch_favorite(&root, &key, &args.name, remote, favorite)
+                .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        json_result(serde_json::json!({
+            "name": args.name,
+            "remote": remote,
+            "favorite": favorite,
+            "repository": key,
+        }))
+    }
+
+    #[tool(
+        description = "Branch operations of the branch popup: `delete` (merged local branches only, never the current one, never forced), `rename`, `checkout_revision` (detached HEAD; refused when local changes would be overwritten), `checkout_and_rebase` (stops on conflicts for git_rebase continue/abort), `is_merged`, `compare` (`ahead`/`behind` commits) or `diff-worktree`. Dry run unless `dry_run` false: only reports whether a changing action would be allowed."
+    )]
+    pub(crate) async fn git_branch_action(
+        &self,
+        Parameters(args): Parameters<GitBranchActionArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        let dry_run = args.dry_run.unwrap_or(true);
+        // Reading actions (SPEC-0068 v6 behaviour 23) need no right.
+        let reads = matches!(
+            args.action.as_str(),
+            "is_merged" | "compare" | "diff-worktree" | "diff_worktree"
+        );
+        if !reads && !dry_run {
+            // Changing the repository needs the user-granted right (SPEC-0053 v4 behaviour 6).
+            self.require(ferris_idea_core::Grant::VcsWrite).await?;
+            // Changes the working tree: refused while an editor has unsaved changes (SPEC-0220 v2
+            // behaviour 9).
+            self.refuse_unsaved_under(self.workspace.root())?;
+        }
+        let root = self.workspace.root().to_path_buf();
+        tokio::task::spawn_blocking(move || {
+            let repo = ferris_idea_vcs::Repo::discover(&root).map_err(vcs_error)?;
+            let name = args.name.as_str();
+            let current = repo.current_branch().map_err(vcs_error)?;
+            let local = repo
+                .branches()
+                .map_err(vcs_error)?
+                .branches
+                .into_iter()
+                .any(|b| !b.remote && b.name == name);
+            match args.action.as_str() {
+                "is_merged" => json_result(serde_json::json!({
+                    "name": name,
+                    "merged": repo.is_merged(name).map_err(vcs_error)?,
+                })),
+                "compare" => {
+                    let (ahead, behind) = repo.compare_with(name).map_err(vcs_error)?;
+                    json_result(serde_json::json!({
+                        "name": name,
+                        "current": current,
+                        "ahead": ahead,
+                        "behind": behind,
+                    }))
+                }
+                "diff-worktree" | "diff_worktree" => match args.path.as_deref() {
+                    Some(path) => {
+                        let old = repo
+                            .text_at(name, path)
+                            .map_err(vcs_error)?
+                            .unwrap_or_default();
+                        let new = repo
+                            .workdir()
+                            .and_then(|w| std::fs::read_to_string(w.join(path)).ok())
+                            .unwrap_or_default();
+                        json_result(serde_json::json!({
+                            "name": name,
+                            "path": path,
+                            "rows": ferris_idea_vcs::side_by_side(&old, &new),
+                        }))
+                    }
+                    None => json_result(serde_json::json!({
+                        "name": name,
+                        "files": repo.changes_against_worktree(name).map_err(vcs_error)?,
+                    })),
+                },
+                "delete" if dry_run => json_result(serde_json::json!({
+                    "dry_run": true,
+                    "name": name,
+                    "local": local,
+                    "current": current.as_deref() == Some(name),
+                    "merged": local && repo.is_merged(name).unwrap_or(false),
+                })),
+                "delete" => json_result(repo.delete_branch(name).map_err(vcs_error)?),
+                "rename" => {
+                    let new = args.new_name.as_deref().ok_or_else(|| {
+                        McpError::invalid_params("rename needs new_name", None)
+                    })?;
+                    if dry_run {
+                        return json_result(serde_json::json!({
+                            "dry_run": true,
+                            "name": name,
+                            "new_name": new,
+                            "local": local,
+                            "valid": ferris_idea_vcs::valid_branch_name(new),
+                        }));
+                    }
+                    let out = repo.rename_branch(name, new).map_err(vcs_error)?;
+                    // A favourite keeps its mark under the new name (SPEC-0068 v8, IMP-0340).
+                    if out.ok {
+                        let key = IdeServer::favorites_key(&root, &repo);
+                        let _ = ferris_idea_core::rename_branch_favorite(&root, &key, name, new);
+                    }
+                    json_result(out)
+                }
+                "checkout_revision" if dry_run => json_result(serde_json::json!({
+                    "dry_run": true,
+                    "name": name,
+                    "commit": repo.commit_details(name).map_err(vcs_error)?,
+                })),
+                "checkout_revision" => {
+                    json_result(repo.checkout_revision(name).map_err(vcs_error)?)
+                }
+                "checkout_and_rebase" => {
+                    let onto = args
+                        .onto
+                        .clone()
+                        .or(current)
+                        .ok_or_else(|| McpError::invalid_params("give `onto`", None))?;
+                    if dry_run {
+                        let commits = repo
+                            .commits_between(&onto, name)
+                            .map_err(vcs_error)?
+                            .into_iter()
+                            .rev()
+                            .map(|c| format!("{} {}", c.short_id, c.summary))
+                            .collect::<Vec<_>>();
+                        return json_result(serde_json::json!({
+                            "dry_run": true,
+                            "name": name,
+                            "onto": onto,
+                            "commits": commits,
+                        }));
+                    }
+                    json_result(repo.checkout_and_rebase(name, &onto).map_err(vcs_error)?)
+                }
+                other => Err(McpError::invalid_params(
+                    format!(
+                        "unknown action `{other}` (delete, rename, checkout_revision, checkout_and_rebase, is_merged)"
+                    ),
+                    None,
+                )),
+            }
+        })
+        .await
+        .map_err(|e| McpError::internal_error(e.to_string(), None))?
+    }
+}

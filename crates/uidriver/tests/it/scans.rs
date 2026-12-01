@@ -210,7 +210,9 @@ fn uisec9_no_system_wide_input() {
     }
     // Every change in gpui's window.rs is one of these functions: the hook above, and the focus
     // that a drawn prompt keeps (SPEC-0281 v4 behaviour 9) and withdrawing a prompt (SPEC-0053 v11
-    // behaviour 8) and capturing the frame (SPEC-0319 v7 behaviour 53), which dispatch no input. A new
+    // behaviour 8), the zoom of a window (SPEC-0061 v20 behaviour 69, which only rescales the
+    // platform's positions before gpui dispatches them) and capturing the frame (SPEC-0319 v7
+    // behaviour 53), which dispatch no input. A new
     // change needs its place here.
     let changed: Vec<&str> = gpui
         .match_indices("Ferris IDEA change")
@@ -232,6 +234,9 @@ fn uisec9_no_system_wide_input() {
             "has_drawn_prompt",
             "fallback_prompt",
             "withdraw_prompt",
+            "zoom",
+            "set_zoom",
+            "unzoomed_input",
             "capture_frame",
             "dispatch_in_process_pointer_input"
         ],
@@ -242,6 +247,8 @@ fn uisec9_no_system_wide_input() {
         "has_drawn_prompt",
         "fallback_prompt",
         "withdraw_prompt",
+        "set_zoom",
+        "unzoomed_input",
         "capture_frame",
     ] {
         let at = gpui.find(&format!("fn {name}(")).expect("the function");

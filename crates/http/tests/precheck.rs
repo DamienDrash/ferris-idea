@@ -522,12 +522,13 @@ fn the_precheck_files_run_against_the_python_server() {
                     None,
                     "nothing of the script is sent"
                 );
-                assert_eq!(notes.len(), 1);
-                assert!(notes[0].contains("not run"));
+                // v7: the handler is kept with the request for approval, not named in the notes;
+                // sending alone never runs it (SPEC-0046 v7 behaviours 9 and 13).
+                assert!(notes.is_empty(), "{notes:?}");
             }
             "handler over several lines after a body" => {
                 assert_eq!(Echo::of(r).body(), "the body stays");
-                assert!(notes[0].contains("not run"));
+                assert!(notes.is_empty(), "{notes:?}");
             }
             "response is not saved to a file" => {
                 assert_eq!(Echo::of(r).body(), "");

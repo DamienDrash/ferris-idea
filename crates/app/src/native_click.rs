@@ -233,6 +233,69 @@ pub fn deliver_in_process(
     });
 }
 
+/// The toolkit events of a drag with the primary button along `path` (window coordinates): the
+/// pointer rests on the first point, the button goes down there, the pointer moves through the
+/// other points with the button held and the button comes up on the last one (`SPEC-0319` v8
+/// behaviour 16c). Fewer than two points give no events.
+pub fn drag_inputs(path: &[(f32, f32)]) -> Vec<gpui::PlatformInput> {
+    use gpui::{
+        Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput, point,
+        px,
+    };
+    let (Some(&(x0, y0)), Some(&(x1, y1))) = (path.first(), path.last()) else {
+        return Vec::new();
+    };
+    if path.len() < 2 {
+        return Vec::new();
+    }
+    let at = |x: f32, y: f32| point(px(x), px(y));
+    let mut events = vec![
+        PlatformInput::MouseMove(MouseMoveEvent {
+            position: at(x0, y0),
+            pressed_button: None,
+            modifiers: Modifiers::default(),
+        }),
+        PlatformInput::MouseDown(MouseDownEvent {
+            button: MouseButton::Left,
+            position: at(x0, y0),
+            modifiers: Modifiers::default(),
+            click_count: 1,
+            first_mouse: false,
+        }),
+    ];
+    for &(x, y) in &path[1..] {
+        events.push(PlatformInput::MouseMove(MouseMoveEvent {
+            position: at(x, y),
+            pressed_button: Some(MouseButton::Left),
+            modifiers: Modifiers::default(),
+        }));
+    }
+    events.push(PlatformInput::MouseUp(MouseUpEvent {
+        button: MouseButton::Left,
+        position: at(x1, y1),
+        modifiers: Modifiers::default(),
+        click_count: 1,
+    }));
+    events
+}
+
+/// The window level of the UI driver for `drag` (`SPEC-0319` v8 behaviour 16c): the events of
+/// [`drag_inputs`] handed to `window`'s own input handler once the current frame is done, marked
+/// as synthesised. The element under each event is found in the frame drawn last, as for the
+/// user's own drag. Nothing reaches the system's event queue, the display server or another
+/// application.
+pub fn deliver_drag_in_process(window: &mut gpui::Window, cx: &mut gpui::App, path: &[(f32, f32)]) {
+    let events = drag_inputs(path);
+    window.defer(cx, move |window, cx| {
+        ferris_idea_workbench::semantics::synthesizing(|| {
+            for event in events {
+                window.dispatch_in_process_pointer_input(event, cx);
+            }
+        });
+        window.refresh();
+    });
+}
+
 /// Hands `events` to `window`'s input handler once the current frame is done (a click inside a
 /// frame would run the window's handlers while it draws), then asks for a frame, as a platform
 /// event does.
@@ -337,6 +400,36 @@ mod tests {
             };
             assert_eq!(at, gpui::point(gpui::px(10.), gpui::px(20.)));
         }
+    }
+
+    /// `SPEC-0319` v8 behaviour 16c: rest on the start, press there, move with the button held,
+    /// release on the end; fewer than two points give nothing.
+    #[test]
+    fn a_drag_presses_moves_with_the_button_held_and_releases_on_the_end() {
+        let events = super::drag_inputs(&[(10., 20.), (30., 20.), (50., 40.)]);
+        let shapes: Vec<_> = events.iter().map(shape).collect();
+        assert_eq!(
+            shapes,
+            vec![
+                ("move", None, 0, false),
+                ("down", Some(MouseButton::Left), 1, false),
+                ("move", None, 0, false),
+                ("move", None, 0, false),
+                ("up", Some(MouseButton::Left), 1, false),
+            ]
+        );
+        let held: Vec<bool> = events
+            .iter()
+            .map(|e| matches!(e, PlatformInput::MouseMove(m) if m.pressed_button == Some(MouseButton::Left)))
+            .collect();
+        assert_eq!(held, vec![false, false, true, true, false]);
+        match events.last() {
+            Some(PlatformInput::MouseUp(u)) => {
+                assert_eq!(u.position, gpui::point(gpui::px(50.), gpui::px(40.)))
+            }
+            other => panic!("ends with a release: {other:?}"),
+        }
+        assert!(super::drag_inputs(&[(1., 1.)]).is_empty());
     }
 
     #[test]

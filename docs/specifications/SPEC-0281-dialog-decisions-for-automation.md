@@ -1,6 +1,6 @@
 # SPEC-0281: Dialog decisions for automation and assistive technology
 
-- **Version:** 4 · **Date:** 2026-11-16 (v4: on Linux, where the toolkit draws the question,
+- **Version:** 5 · **Date:** 2026-11-24 (v5: a native alert reaches assistive technology as a plain alert of the platform does — the focus of behaviour 8 sits on an answer only while keyboard navigation is on — and when Ferris IDEA is not the active application it asks for attention once and has the question announced, behaviour 10; in hand test 206 of 2026-11-24 VoiceOver read nothing of the Delete question although its sheet was in the accessibility tree; v4: on Linux, where the toolkit draws the question,
   it answers the same keys as on macOS — Return the default, Escape the cancel answer, Space the
   focused answer, which starts on the safe answer; Tab and Shift+Tab move a visible focus ring —,
   keeps the keyboard focus and the pointer while it is shown, lets no held key and no typing
@@ -81,8 +81,9 @@ simple confirmations are native alerts that screen readers can read and press.
    [GEN]
 7. **Window self-test.** The self-test cannot answer a native alert, so it shows the same question
    drawn in the window, answered with the same keys and the same code path. [GEN]
-8. **Keyboard focus (v3).** In every native alert Ferris IDEA shows, the button that holds the
-   keyboard focus when the alert appears is the question's safe answer, so that with keyboard
+8. **Keyboard focus (v3; v5: with keyboard navigation on, behaviour 10).** In every native alert
+   Ferris IDEA shows, the button that holds the keyboard focus when the alert appears is the
+   question's safe answer, so that with keyboard
    navigation on — where Space presses the focused button — a stray Space neither grants anything
    (trust, rights, pairing) nor removes or closes anything. A question may name its safe answer:
    the one that grants nothing and removes or closes nothing. The focus goes to that named answer;
@@ -141,6 +142,25 @@ simple confirmations are native alerts that screen readers can read and press.
    stays there, Tab and Shift+Tab cycle through its controls, Escape closes it; AccessKit roles
    and the `modal` and `keyboard_shortcut` properties), GEN, rule 12]
 
+10. **A native alert as plain as the platform's own (v5).** A system alert reaches assistive
+    technology exactly as a plain alert of the platform does: on macOS the sheet is announced and
+    receives the focus from the platform itself, and the application's focused element is the sheet.
+    The focus of behaviour 8 is put on an answer **only while keyboard navigation is on** — the only
+    case in which Space presses the focused button; without it no button holds the focus, Return
+    gives the default and Escape the cancel answer as before. (In hand test 206 on 2026-11-24
+    VoiceOver read nothing of the Delete question, in front or behind; the one difference an
+    accessibility observer found from a plain alert was a button focused while keyboard navigation
+    was off.) When Ferris IDEA is not the active application (the question came from a call of an
+    agent, a timer or input sent to the window in the background), the Dock icon bounces once and the
+    question is announced with high priority — the message, the detail and the answers in order, e.g.
+    "Delete file "a.txt"? Deleted files stay in Local History. Buttons: Delete, Cancel." The
+    announcement only reads; no answer is given and no other application loses the focus. Nothing
+    is announced in addition in the active application, so the question is not read twice.
+    [STD (macOS: `NSApplication.isFullKeyboardAccessEnabled`,
+    `NSAccessibilityAnnouncementRequestedNotification` with `NSAccessibilityPriorityHigh`,
+    `NSApplication.requestUserAttention(_:)` with `informationalRequest`; an alert sheet posts
+    `AXSheetCreated` and `AXFocusedUIElementChanged` itself), GEN, IMP-0005, rule 12]
+
 ## Acceptance criteria
 - **AK-1** The list: every named tool exists in the server, every named test exists, every
   `…Dialog` type of the workbench is listed, ids are unique, every answer has a tool or a reason
@@ -153,7 +173,11 @@ simple confirmations are native alerts that screen readers can read and press.
 - **AK-6** The drawn question: keys and buttons, quit and remote close listed as drawn
   (`dialogs::tests`, `crates/mcp/tests/it/protocol.rs::dialog_decisions_name_existing_tools`).
 - **AK-5** Hand test (round 5): Delete in the project tree asks in a system alert; VoiceOver
-  (⌘F5) reads the question and both buttons; Return deletes, Escape keeps the file.
+  (⌘F5) reads the question and both buttons; Return deletes, Escape keeps the file. (v5: on 2026-11-24 VoiceOver read nothing; repeat with Ferris IDEA as the active application,
+  VoiceOver switched on with ⌘F5 and the VO keys pressed by a person, and once with Ferris IDEA in the
+  background, where the announcement of behaviour 10 is expected. Retest of the first fix on
+  2026-11-24, about 23:30, VoiceOver speaking elsewhere in the window: nothing heard, in front or
+  behind, and no announcement; the focus rule of behaviour 10 followed.)
 - **AK-7 (v3)** The focused answer of a native alert is the answer it names as safe, else its
   cancel answer wherever it stands, else its first answer; the agent's request for a right
   focuses Deny, the trust question Preview in Safe Mode also when it has Don't Open, the pairing
@@ -187,6 +211,16 @@ simple confirmations are native alerts that screen readers can read and press.
   in Safe Mode for Return and Space, Don't Open for Escape on opening; in Delete in the project
   tree Cancel for Space and Escape (the file stays) and Delete for Return; Tab and Shift+Tab move
   the focus with the ring as behaviour 9 says.
+
+- **AK-11 (v5)** The announcement of a native alert names the message, the detail and the
+  answers in order, leaves out blank parts and closes an open sentence; for Delete in the project
+  tree it is "Delete file "report.sql"? Deleted files stay in Local History. Buttons: Delete,
+  Cancel." (`workbench_menus::tests::delete_alert_announcement_names_question_detail_and_answers`).
+  Window check on macOS (`scripts/macos-alert-ax-check.swift watch <pid> <seconds>` while a system
+  alert opens, compared with `… reference`, a plain AppKit alert): the sheet is announced and
+  focused by the platform, no notification names an element of unknown role, and the
+  application's focused element is the sheet (keyboard navigation off) or a button of it (on). What
+  VoiceOver speaks needs a person: hand test 206 step 2 (AK-5).
 
 ## Out of scope
 An accessibility tree for drawn dialogs, tool windows and the editor (ADR-0019, waits for a

@@ -11,7 +11,8 @@ publish.workspace = true
 [dependencies]
 ferris-idea-remote.workspace = true
 serde.workspace = true
-serde_json = "1"
+# Kubernetes objects keep their key order when written as YAML (SPEC-0119 v7 behaviour 24).
+serde_json = { version = "1", features = ["preserve_order"] }
 # Log search (SPEC-0119 v5 behaviour 10); linear-time matching, already in the workspace.
 regex = "1"
 thiserror.workspace = true

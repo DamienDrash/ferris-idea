@@ -1,6 +1,6 @@
 # SPEC-0321: Every host
 
-- **Version:** 6 · **Date:** 2026-11-18 (v6: `--help` and `-h` for every command, behaviour 1a, AK-23; off Unix nothing runs with less protection than on Unix, behaviour 8a, AK-24); 2026-11-11 (v5: a used pairing code closes the pairing window however the confirmation ends, and each side still reads the other's `no` when its own answer can no longer be sent, behaviour 17, AK-13; v4, Project Owner's decisions of 2026-11-09 evening: the host confirms storing a paired device before the window pins it, behaviour 17, AK-21; the Secret Service on Linux, debug builds on Linux keep keys in files too, behaviour 20, AK-22; v3: debug builds on macOS keep keys in the file store; v2: a backend older than the window is refused when connecting, behaviour 5a)
+- **Version:** 7 · **Date:** 2026-11-26 (v7: window check of the macOS part attempted, section "Window check of 2026-11-26 (v7)"); 2026-11-18 (v6: `--help` and `-h` for every command, behaviour 1a, AK-23; off Unix nothing runs with less protection than on Unix, behaviour 8a, AK-24); 2026-11-11 (v5: a used pairing code closes the pairing window however the confirmation ends, and each side still reads the other's `no` when its own answer can no longer be sent, behaviour 17, AK-13; v4, Project Owner's decisions of 2026-11-09 evening: the host confirms storing a paired device before the window pins it, behaviour 17, AK-21; the Secret Service on Linux, debug builds on Linux keep keys in files too, behaviour 20, AK-22; v3: debug builds on macOS keep keys in the file store; v2: a backend older than the window is refused when connecting, behaviour 5a)
 - **Sources:** [`ADR-0025`](../adr/0025-network-security-for-remote-connections.md) (`GEN`, `STD`: Noise rev. 34, FIPS 203),
   [`ADR-0026`](../adr/0026-session-protocol-window-and-serve.md) (`GEN`),
   [`REMOTE_AND_MOBILE.md`](../architecture/REMOTE_AND_MOBILE.md) section M6.14 (`GEN`),
@@ -315,6 +315,27 @@ without SSH, by starting `ferris-idea serve --pair` there and pairing it with th
 - **AK-24** (v6, behaviour 8a) Each refusal off Unix is a `cfg(not(unix))` branch that returns the
   error; `cargo check --target x86_64-pc-windows-gnu` passes for the crates without C code that it
   touches (`core`, `debugger`, `session` where reached), and the Unix test suites are unchanged.
+
+## Window check of 2026-11-26 (v7)
+Release bundle of `main` @ `558aa72a1` (1.4.0) on macOS 27.0.1, throwaway settings folder. None of
+the macOS window points of AK-19 ran; what stopped each: [GEN]
+
+- `docker://` and `k8s://`: deferred, VMs off to free the Mac. They also need a Linux build of the
+  backend for the container's processor next to the window (`FERRIS_IDEA_BACKENDS_DIR`), which was
+  not built for the same reason.
+- `paired://` (pairing dialog with the digits, Digits Match and Cancel, the code kept out of the
+  title, the recent list and the status line, reconnection, revocation, `remote_pair_start`,
+  `remote_hosts_paired`, `remote_pair_forget`, `remote_host_probe` on real data): a release build on
+  macOS always keeps the keys in the system keychain (`keychain_required`), on both the window's and
+  the host's side; `--key-file` and `FERRIS_IDEA_KEY_FILE=1` do not change that on macOS, so a run
+  writes entries into the login keychain of the person at the Mac, which a throwaway check must not
+  do. `ferris-idea serve --pair --key-file` with a throwaway home folder refused to start with "the
+  system keychain cannot be read". The pairing question is a native alert, outside the UI driver's
+  tree, and needs clicks; the window could not be clicked at the time (the person at the Mac was
+  working).
+- **Finding (help text):** `ferris-idea serve --help` says `--key-file` keeps keys "in a file instead
+  of the system keychain"; on macOS and Windows release builds the option has no effect. The help
+  should say where it applies (behaviour 20).
 
 ## Out of scope
 

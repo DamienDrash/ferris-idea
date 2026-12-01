@@ -517,3 +517,30 @@ fn the_offered_subprotocol_is_answered() {
     let plain = Client::connect(s.link().port(), Some(&s.token()), &[]).unwrap();
     assert_eq!(plain.protocol, None);
 }
+
+/// SPEC-0358 v2 AK-16: the window sends lines of a project file as `at_mentioned` to the connected
+/// client; a file outside the project and a link without a client are refused.
+#[test]
+fn lines_are_mentioned_to_claude_code() {
+    let s = Setup::new();
+    let file = s.workspace.join("src/main.rs");
+    std::fs::write(&file, "fn main() {}\n").unwrap();
+    let file = std::fs::canonicalize(&file).unwrap();
+    let outside = std::env::temp_dir().join("ferris-idea-mention-outside.txt");
+    std::fs::write(&outside, "x\n").unwrap();
+    assert!(
+        s.link().mention(&file, 1, 3).is_err(),
+        "no client is connected yet"
+    );
+    let mut c = s.client();
+    // The client is initialized once it got an answer.
+    c.tool_json("getWorkspaceFolders", json!({}));
+    assert_eq!(s.link().mention(&file, 4, 2), Ok(1));
+    let m = c.read();
+    assert_eq!(m["method"], "at_mentioned");
+    assert_eq!(m["params"]["filePath"], json!(file));
+    assert_eq!(m["params"]["lineStart"], 2);
+    assert_eq!(m["params"]["lineEnd"], 4);
+    assert!(s.link().mention(&outside, 0, 0).is_err());
+    let _ = std::fs::remove_file(&outside);
+}

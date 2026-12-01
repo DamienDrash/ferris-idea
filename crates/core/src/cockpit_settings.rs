@@ -1,0 +1,329 @@
+//! The person's choice for the project cockpit (`SPEC-0351` v2 behaviours 17 and 18): which tiles
+//! in which order, the period, the deployment tags, thresholds per value and the GitHub
+//! repository of the pull request tile, kept per project in `cockpit.toml` beside the grant file.
+//! A file of that name inside the workspace is ignored (ADR-0031). Thresholds give hints.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::lifecycle::write_atomic;
+use crate::permissions::inside_workspace;
+
+/// The file beside the grant file (behaviour 17).
+pub const COCKPIT_FILE: &str = "cockpit.toml";
+
+/// The values a threshold may be set on (behaviour 18).
+pub const THRESHOLD_VALUES: [&str; 11] = [
+    "tests.green_share",
+    "coverage.line_coverage_percent",
+    "dependencies.affected",
+    "delivery.change_failure_rate",
+    "flow.wip",
+    "flow.blocked",
+    "flow.cycle_time_median",
+    "flow.throughput_per_week",
+    "agents.errors",
+    "pull_requests.open",
+    "pull_requests.age_median",
+];
+
+/// A bound of one value (behaviour 18).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Threshold {
+    /// A hint when the value is below it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min: Option<f64>,
+    /// A hint when the value is above it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max: Option<f64>,
+}
+
+/// The GitHub repository of the pull request tile (behaviour 15).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GitHub {
+    /// `owner/name`.
+    pub repository: String,
+    /// The name of the keychain entry that holds the token; never the token.
+    pub keychain_entry: String,
+}
+
+impl GitHub {
+    /// Checks the forms of behaviour 15.
+    pub fn check(&self) -> Result<(), String> {
+        let ok = |s: &str| {
+            !s.is_empty()
+                && s.len() <= 100
+                && s.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        };
+        match self.repository.split_once('/') {
+            Some((o, n)) if ok(o) && ok(n) && !n.contains('/') => {}
+            _ => {
+                return Err(format!(
+                    "`repository` is `owner/name`, not `{}`",
+                    self.repository
+                ));
+            }
+        }
+        let n = self.keychain_entry.chars().count();
+        if n == 0 || n > 200 || self.keychain_entry.chars().any(char::is_control) {
+            return Err(
+                "`keychain_entry` is the name of a keychain entry, 1 to 200 characters".into(),
+            );
+        }
+        Ok(())
+    }
+}
+
+/// The person's cockpit of one project (behaviour 17).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CockpitSettings {
+    /// Tiles in their order; empty: all.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tiles: Vec<String>,
+    /// The period in days.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub period_days: Option<u32>,
+    /// The tag pattern of deployments.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deploy_tags: Option<String>,
+    /// Thresholds by value name.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub thresholds: BTreeMap<String, Threshold>,
+    /// The connected GitHub repository.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub github: Option<GitHub>,
+}
+
+impl CockpitSettings {
+    /// Checks the names and bounds of behaviour 18; tile names are checked by the caller.
+    pub fn check(&self) -> Result<(), String> {
+        for (name, t) in &self.thresholds {
+            if !THRESHOLD_VALUES.contains(&name.as_str()) {
+                return Err(format!(
+                    "no threshold on `{name}`; one of {}",
+                    THRESHOLD_VALUES.join(", ")
+                ));
+            }
+            if t.min.is_none() && t.max.is_none() {
+                return Err(format!(
+                    "the threshold on `{name}` has neither `min` nor `max`"
+                ));
+            }
+            if t.min.into_iter().chain(t.max).any(|v| !v.is_finite()) {
+                return Err(format!("the threshold on `{name}` is no number"));
+            }
+        }
+        if let Some(g) = &self.github {
+            g.check()?;
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct File {
+    #[serde(default)]
+    workspace: Vec<Entry>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Entry {
+    path: PathBuf,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    tiles: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    period_days: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    deploy_tags: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    github: Option<GitHub>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    thresholds: BTreeMap<String, Threshold>,
+}
+
+impl Entry {
+    fn settings(self) -> CockpitSettings {
+        CockpitSettings {
+            tiles: self.tiles,
+            period_days: self.period_days,
+            deploy_tags: self.deploy_tags,
+            thresholds: self.thresholds,
+            github: self.github,
+        }
+    }
+}
+
+fn canonical(root: &Path) -> PathBuf {
+    std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf())
+}
+
+/// `cockpit.toml` beside `grant_file` (behaviour 17).
+pub fn cockpit_file(grant_file: &Path) -> PathBuf {
+    grant_file
+        .parent()
+        .map_or_else(|| PathBuf::from(COCKPIT_FILE), |d| d.join(COCKPIT_FILE))
+}
+
+/// The settings of `root` in `file`, with the problem met reading it; a file inside the
+/// workspace is ignored (behaviour 17).
+pub fn load(file: &Path, root: &Path) -> (CockpitSettings, Option<String>) {
+    if inside_workspace(file, root) {
+        let why = format!(
+            "{} lies inside the workspace and is ignored",
+            file.display()
+        );
+        return (CockpitSettings::default(), Some(why));
+    }
+    let Ok(text) = std::fs::read_to_string(file) else {
+        return (CockpitSettings::default(), None);
+    };
+    let parsed: File = match toml::from_str(&text) {
+        Ok(p) => p,
+        Err(e) => {
+            return (
+                CockpitSettings::default(),
+                Some(format!("{}: {}", file.display(), e.message())),
+            );
+        }
+    };
+    let root = canonical(root);
+    let Some(e) = parsed
+        .workspace
+        .into_iter()
+        .find(|w| canonical(&w.path) == root)
+    else {
+        return (CockpitSettings::default(), None);
+    };
+    let settings = e.settings();
+    match settings.check() {
+        Ok(()) => (settings, None),
+        Err(why) => (
+            CockpitSettings::default(),
+            Some(format!("{}: {why}", file.display())),
+        ),
+    }
+}
+
+/// Writes `settings` of `root` to `file`, keeping other projects' entries (behaviour 17).
+pub fn save(file: &Path, root: &Path, settings: &CockpitSettings) -> Result<(), String> {
+    settings.check()?;
+    if inside_workspace(file, root) {
+        return Err(format!(
+            "{} lies inside the workspace; cockpit settings are never written there",
+            file.display()
+        ));
+    }
+    let mut parsed: File = match std::fs::read_to_string(file) {
+        Ok(text) => toml::from_str(&text).map_err(|e| {
+            format!(
+                "{}: {}; nothing was changed, fix the file first",
+                file.display(),
+                e.message()
+            )
+        })?,
+        Err(_) => File::default(),
+    };
+    let root = canonical(root);
+    parsed.workspace.retain(|w| canonical(&w.path) != root);
+    if *settings != CockpitSettings::default() {
+        let s = settings.clone();
+        parsed.workspace.push(Entry {
+            path: root,
+            tiles: s.tiles,
+            period_days: s.period_days,
+            deploy_tags: s.deploy_tags,
+            github: s.github,
+            thresholds: s.thresholds,
+        });
+    }
+    parsed.workspace.sort_by(|a, b| a.path.cmp(&b.path));
+    let text = toml::to_string(&parsed).map_err(|e| e.to_string())?;
+    write_atomic(file, text).map_err(|e| format!("{}: {e}", file.display()))
+}
+
+/// A crossed threshold (behaviour 18).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Hint {
+    /// The tile.
+    pub tile: String,
+    /// The value's name inside the tile.
+    pub value: String,
+    /// The value.
+    pub actual: f64,
+    /// `min` or `max`.
+    pub bound: &'static str,
+    /// The threshold.
+    pub threshold: f64,
+    /// The sentence shown on the tile.
+    pub text: String,
+}
+
+/// The number of `v`: a number, or a list's length; `null` and others give none.
+fn number(v: &Value) -> Option<f64> {
+    match v {
+        Value::Number(n) => n.as_f64(),
+        Value::Array(a) => Some(a.len() as f64),
+        _ => None,
+    }
+}
+
+fn shown(x: f64) -> String {
+    if x.fract() == 0.0 && x.abs() < 1e15 {
+        format!("{}", x as i64)
+    } else {
+        format!("{x}")
+    }
+}
+
+/// The hints of `tiles` (each with `id`, `title` and `values`) under `thresholds`, in the order
+/// of the tiles, then of the value names (behaviour 18).
+pub fn hints(tiles: &[Value], thresholds: &BTreeMap<String, Threshold>) -> Vec<Hint> {
+    let mut out = Vec::new();
+    for tile in tiles {
+        let id = tile.get("id").and_then(Value::as_str).unwrap_or_default();
+        let title = tile.get("title").and_then(Value::as_str).unwrap_or(id);
+        for (name, t) in thresholds {
+            let Some(value) = name.strip_prefix(id).and_then(|r| r.strip_prefix('.')) else {
+                continue;
+            };
+            let Some(actual) = tile
+                .get("values")
+                .and_then(|v| v.get(value))
+                .and_then(number)
+            else {
+                continue;
+            };
+            let label = value.replace('_', " ");
+            let mut hint = |bound: &'static str, threshold: f64, word: &str| {
+                out.push(Hint {
+                    tile: id.to_owned(),
+                    value: value.to_owned(),
+                    actual,
+                    bound,
+                    threshold,
+                    text: format!(
+                        "{title}: {label} {} is {word} {}",
+                        shown(actual),
+                        shown(threshold)
+                    ),
+                });
+            };
+            if let Some(min) = t.min.filter(|m| actual < *m) {
+                hint("min", min, "below");
+            }
+            if let Some(max) = t.max.filter(|m| actual > *m) {
+                hint("max", max, "above");
+            }
+        }
+    }
+    out
+}

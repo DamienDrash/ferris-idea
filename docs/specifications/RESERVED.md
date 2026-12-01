@@ -40,3 +40,9 @@ decision 6).
 | SPEC-0356 | Taking over what the former name left behind | rebrand-step2-takeover | 2026-11-23 |
 | SPEC-0358 | Claude Code link | claude-code-ide-link | 2026-11-23 |
 | SPEC-0357 | Agents in the window | f082-agents-window | 2026-11-23 |
+| SPEC-0359 | Task graph over work items | m12-2-task-graph-spec, m12-2-task-graph-core, m12-2-task-graph-mcp | 2026-11-24 |
+| SPEC-0360 | Identities, roles, messages and decisions | m12-identity-spec, m12-identity-core, m12-identity-mcp, m12-messages-core, m12-messages-mcp | 2026-11-25 |
+| ADR-0037 | Capability registry | m10-capability-spec, m10-capability-registry | 2026-11-25 |
+| SPEC-0361 | Capability registry | m10-capability-spec, m10-capability-registry, m10-capability-cli | 2026-11-25 |
+| SPEC-0362 | Project cockpit | m20-4-cockpit-spec, m20-4-cockpit-core, m20-4-cockpit-mcp, m20-4-cockpit-ui | 2026-11-25 |
+| ADR-0038 | Open-source licence: Apache-2.0 | relicense-apache-2-0 | 2026-11-25 |

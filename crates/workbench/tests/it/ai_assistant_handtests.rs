@@ -33,7 +33,7 @@ use gpui::{
     Entity, Keystroke, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px,
 };
 
-type Bench = Entity<WorkbenchView>;
+pub(crate) type Bench = Entity<WorkbenchView>;
 
 /// An obviously fake key of the OpenAI shape (no credential).
 const KEY: &str = "sk-test-FAKEFAKEFAKEFAKEFAKE0123";
@@ -46,19 +46,19 @@ const WRONG_KEY: &str = "sk-test-WRONGWRONGWRONGWRONG987";
 
 /// A request the fake endpoint received.
 #[derive(Debug, Clone, Default)]
-struct Seen {
-    line: String,
-    authorization: Option<String>,
+pub(crate) struct Seen {
+    pub(crate) line: String,
+    pub(crate) authorization: Option<String>,
     /// Every header line except `Authorization`.
-    headers: String,
-    body: String,
+    pub(crate) headers: String,
+    pub(crate) body: String,
 }
 
 impl Seen {
-    fn chat(&self) -> bool {
+    pub(crate) fn chat(&self) -> bool {
         self.line.contains("/chat/completions")
     }
-    fn inline(&self) -> bool {
+    pub(crate) fn inline(&self) -> bool {
         self.body.contains("You complete code")
     }
 }
@@ -67,13 +67,13 @@ impl Seen {
 /// answered by `answer` (as server-sent events, one per word, when asked to stream). With `key`
 /// set, a request without `Authorization: Bearer key` gets 401 with a message repeating the key
 /// it was sent.
-struct Fake {
-    endpoint: String,
+pub(crate) struct Fake {
+    pub(crate) endpoint: String,
     seen: Arc<Mutex<Vec<Seen>>>,
 }
 
 impl Fake {
-    fn start(key: Option<&'static str>, answer: fn(&Seen) -> String) -> Fake {
+    pub(crate) fn start(key: Option<&'static str>, answer: fn(&Seen) -> String) -> Fake {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let seen = Arc::new(Mutex::new(Vec::new()));
@@ -90,11 +90,11 @@ impl Fake {
         }
     }
 
-    fn seen(&self) -> Vec<Seen> {
+    pub(crate) fn seen(&self) -> Vec<Seen> {
         self.seen.lock().unwrap().clone()
     }
 
-    fn chats(&self) -> Vec<Seen> {
+    pub(crate) fn chats(&self) -> Vec<Seen> {
         self.seen().into_iter().filter(|s| s.chat()).collect()
     }
 }
@@ -177,6 +177,14 @@ fn serve(
         }
         let _ = write!(out, "data: [DONE]\n\n");
         return;
+    }
+    // The fill-in-the-middle form answers in `choices[0].text` (SPEC-0157 v3 behaviour 7).
+    if s.line.contains("/completions ") && !s.chat() {
+        return json(
+            &mut out,
+            200,
+            serde_json::json!({"choices": [{"index": 0, "text": reply}]}),
+        );
     }
     json(
         &mut out,
@@ -305,7 +313,7 @@ fn typed() -> String {
 // The window
 // ---------------------------------------------------------------------------------------------
 
-fn workspace(tag: &str, files: &[(&str, &str)]) -> PathBuf {
+pub(crate) fn workspace(tag: &str, files: &[(&str, &str)]) -> PathBuf {
     let root = std::env::temp_dir().join(format!(
         "ferris-idea-ai-handtests-{tag}-{}",
         std::process::id()
@@ -322,7 +330,7 @@ fn workspace(tag: &str, files: &[(&str, &str)]) -> PathBuf {
 
 /// A window on `root` with a settings file of its own (the user's settings are never read or
 /// written), starting with `settings`.
-fn window(
+pub(crate) fn window(
     root: &Path,
     settings: ferris_idea_core::IdeSettings,
     cx: &mut TestAppContext,
@@ -346,7 +354,7 @@ fn window(
 }
 
 /// Settings with the assistant on, talking to `endpoint`.
-fn on(endpoint: &str) -> ferris_idea_core::IdeSettings {
+pub(crate) fn on(endpoint: &str) -> ferris_idea_core::IdeSettings {
     let mut s = ferris_idea_core::IdeSettings::default();
     s.ai.enabled = true;
     s.ai.endpoint = endpoint.to_owned();
@@ -354,14 +362,14 @@ fn on(endpoint: &str) -> ferris_idea_core::IdeSettings {
     s
 }
 
-fn draw(cx: &mut VisualTestContext) {
+pub(crate) fn draw(cx: &mut VisualTestContext) {
     cx.run_until_parked();
     cx.update(|window, cx| window.draw(cx).clear());
 }
 
 /// Waits up to `secs` seconds of real time until `done` holds, letting background work, timers and
 /// drawing run.
-fn until(
+pub(crate) fn until(
     cx: &mut VisualTestContext,
     secs: u64,
     what: &str,
@@ -399,8 +407,14 @@ fn type_and_await_python_completion(bench: &Bench, cx: &mut VisualTestContext, t
 /// start on a loaded machine; the request's own limit is 30 s, SPEC-0072).
 const PYTHON_SERVER_SECS: u64 = 120;
 
+/// How long an inline suggestion may take to show: the request goes to the fake endpoint and the
+/// answer is drawn through the test's own executor. 10 s timed out on the Mac queue under a load of
+/// 30-40 (four pull requests red on 2026-11-25, also on the second run); real time only, so a fast
+/// machine passes as quickly as before.
+pub(crate) const SUGGESTION_SECS: u64 = 60;
+
 /// Lets `ms` milliseconds of timers pass (nothing is expected to happen).
-fn pause(cx: &mut VisualTestContext, ms: u64) {
+pub(crate) fn pause(cx: &mut VisualTestContext, ms: u64) {
     for _ in 0..ms / 50 {
         draw(cx);
         cx.executor().advance_clock(Duration::from_millis(50));
@@ -409,12 +423,12 @@ fn pause(cx: &mut VisualTestContext, ms: u64) {
     draw(cx);
 }
 
-fn keys(cx: &mut VisualTestContext, keystrokes: &str) {
+pub(crate) fn keys(cx: &mut VisualTestContext, keystrokes: &str) {
     cx.simulate_keystrokes(keystrokes);
     draw(cx);
 }
 
-fn type_text(cx: &mut VisualTestContext, text: &str) {
+pub(crate) fn type_text(cx: &mut VisualTestContext, text: &str) {
     cx.simulate_input(text);
     draw(cx);
 }
@@ -434,7 +448,7 @@ fn spot(cx: &mut VisualTestContext, name: &str) -> gpui::Point<gpui::Pixels> {
     })
 }
 
-fn click(cx: &mut VisualTestContext, name: &str) {
+pub(crate) fn click(cx: &mut VisualTestContext, name: &str) {
     let at = spot(cx, name);
     cx.simulate_click(at, Modifiers::none());
     draw(cx);
@@ -463,14 +477,14 @@ fn key_now(cx: &mut VisualTestContext, keystroke: &str) {
 }
 
 /// A menu item of the menu bar (the native menu sends the same action).
-fn menu(bench: &Bench, cx: &mut VisualTestContext, id: &str) {
+pub(crate) fn menu(bench: &Bench, cx: &mut VisualTestContext, id: &str) {
     bench.update_in(cx, |b, window, cx| b.menu_action(id, window, cx));
     draw(cx);
 }
 
 /// Shows the AI chat (Tools › AI Assistant › AI Chat when hidden), clicks into its question
 /// field, types `question` and presses Enter.
-fn ask(bench: &Bench, cx: &mut VisualTestContext, question: &str) {
+pub(crate) fn ask(bench: &Bench, cx: &mut VisualTestContext, question: &str) {
     if bench.read_with(cx, |b, _| b.ai_chat_view().is_none()) {
         menu(bench, cx, "FerrisIDEA.AiChat");
     }
@@ -479,13 +493,13 @@ fn ask(bench: &Bench, cx: &mut VisualTestContext, question: &str) {
     keys(cx, "enter");
 }
 
-fn chat(bench: &Bench, cx: &mut VisualTestContext) -> Entity<AiChatView> {
+pub(crate) fn chat(bench: &Bench, cx: &mut VisualTestContext) -> Entity<AiChatView> {
     bench
         .read_with(cx, |b, _| b.ai_chat_view())
         .expect("the AI chat is shown")
 }
 
-fn texts(bench: &Bench, cx: &mut VisualTestContext) -> Vec<String> {
+pub(crate) fn texts(bench: &Bench, cx: &mut VisualTestContext) -> Vec<String> {
     bench.read_with(cx, |b, cx| {
         b.ai_chat_view()
             .map(|v| v.read(cx).texts())
@@ -497,36 +511,36 @@ fn chips(bench: &Bench, cx: &mut VisualTestContext) -> Vec<String> {
     chat(bench, cx).read_with(cx, |v, _| v.chips())
 }
 
-fn busy(bench: &Bench, cx: &mut VisualTestContext) -> bool {
+pub(crate) fn busy(bench: &Bench, cx: &mut VisualTestContext) -> bool {
     bench.read_with(cx, |b, cx| {
         b.ai_chat_view().is_some_and(|v| v.read(cx).busy())
     })
 }
 
-fn settings(bench: &Bench, cx: &mut VisualTestContext) -> Entity<SettingsView> {
+pub(crate) fn settings(bench: &Bench, cx: &mut VisualTestContext) -> Entity<SettingsView> {
     bench
         .read_with(cx, |b, _| b.settings_dialog())
         .expect("Settings is open")
 }
 
-fn note(bench: &Bench, cx: &mut VisualTestContext) -> String {
+pub(crate) fn note(bench: &Bench, cx: &mut VisualTestContext) -> String {
     let s = settings(bench, cx);
     s.read_with(cx, |v, _| v.note().unwrap_or_default().to_owned())
 }
 
-fn status(bench: &Bench, cx: &mut VisualTestContext) -> String {
+pub(crate) fn status(bench: &Bench, cx: &mut VisualTestContext) -> String {
     bench
         .read_with(cx, |b, cx| b.status_message(cx))
         .unwrap_or_default()
 }
 
-fn text(bench: &Bench, cx: &mut VisualTestContext) -> String {
+pub(crate) fn text(bench: &Bench, cx: &mut VisualTestContext) -> String {
     bench
         .read_with(cx, |b, cx| b.active_text(cx))
         .unwrap_or_default()
 }
 
-fn ghost(bench: &Bench, cx: &mut VisualTestContext) -> Option<String> {
+pub(crate) fn ghost(bench: &Bench, cx: &mut VisualTestContext) -> Option<String> {
     bench.read_with(cx, |b, cx| {
         b.active_editor_entity()
             .and_then(|e| e.read(cx).ghost().map(str::to_owned))
@@ -534,7 +548,13 @@ fn ghost(bench: &Bench, cx: &mut VisualTestContext) -> Option<String> {
 }
 
 /// Opens `file` with the caret at `line` and `column` (0-based) and the focus in it.
-fn open_at(bench: &Bench, cx: &mut VisualTestContext, file: &Path, line: usize, column: usize) {
+pub(crate) fn open_at(
+    bench: &Bench,
+    cx: &mut VisualTestContext,
+    file: &Path,
+    line: usize,
+    column: usize,
+) {
     bench.update_in(cx, |b, window, cx| {
         b.open(file, window, cx);
         if let Some(e) = b.active_editor_entity() {
@@ -547,7 +567,7 @@ fn open_at(bench: &Bench, cx: &mut VisualTestContext, file: &Path, line: usize, 
 
 /// Types into the settings field labelled `label` after a click into it, replacing its text, and
 /// presses Enter.
-fn fill(cx: &mut VisualTestContext, label: &str, value: &str) {
+pub(crate) fn fill(cx: &mut VisualTestContext, label: &str, value: &str) {
     click(cx, &format!("settings-ai-field-{label}"));
     keys(cx, "cmd-a backspace");
     type_text(cx, value);
@@ -726,6 +746,19 @@ fn hand_tests_64_and_69_endpoint_key_explain_and_errors(cx: &mut TestAppContext)
             .any(|l| l.starts_with("You: src/calc.rs:1-4:\n```rust\nfn add(a: i32, b: i32)")),
         "{t:?}"
     );
+    // The selection goes out once in the new question, not once from opening the chat and again
+    // from Explain Code (`SPEC-0138` v5, OBS-0130 A21). The history may hold the Explain Code
+    // asked while off, so only the last message counts.
+    let explain = fake.chats();
+    let explain = explain.last().unwrap();
+    let body: serde_json::Value = serde_json::from_str(&explain.body).unwrap();
+    let question = body["messages"]
+        .as_array()
+        .and_then(|m| m.last())
+        .and_then(|m| m["content"].as_str())
+        .unwrap_or_default()
+        .to_owned();
+    assert_eq!(question.matches("fn add(a: i32").count(), 1, "{question}");
     // A follow-up question typed into the chat carries the conversation.
     click(cx, "ai-question");
     type_text(cx, "And with floats?");
@@ -757,6 +790,11 @@ fn hand_tests_64_and_69_endpoint_key_explain_and_errors(cx: &mut TestAppContext)
     // A wrong key: the settings and the chat name status and message, never the key.
     bench.update_in(cx, |b, window, cx| b.open_settings(Page::Ai, window, cx));
     draw(cx);
+    // The stored key is shown masked; Replace gives the field back (SPEC-0138 v7 behaviour 13d).
+    until(cx, 10, "the stored key is shown masked", |cx| {
+        settings(&bench, cx).read_with(cx, |v, cx| v.ai_key_shows_mask(cx))
+    });
+    click(cx, "settings-ai-key-replace");
     fill(cx, "API key", WRONG_KEY);
     until(cx, 10, "the wrong key is refused by the endpoint", |cx| {
         note(&bench, cx).contains("401")
@@ -764,7 +802,9 @@ fn hand_tests_64_and_69_endpoint_key_explain_and_errors(cx: &mut TestAppContext)
     let n = note(&bench, cx);
     assert!(n.contains("Incorrect API key provided"), "{n}");
     assert!(!n.contains("WRONGWRONG"), "the note masks the key: {n}");
-    keys(cx, "escape escape");
+    // Enter left the key's field, which gave way to the masked key: one Escape closes Settings.
+    keys(cx, "escape");
+    assert!(bench.read_with(cx, |b, _| b.settings_dialog().is_none()));
     ask(&bench, cx, "Still there?");
     until(cx, 10, "the chat shows the endpoint's error", |cx| {
         !busy(&bench, cx)
@@ -923,7 +963,7 @@ fn hand_tests_83_and_88_streaming_escape_and_inline_completion(cx: &mut TestAppC
     let lib = root.join("src/lib.rs");
     open_at(&bench, cx, &lib, 1, 4);
     type_text(cx, "a");
-    until(cx, 10, "the Rust suggestion is shown", |cx| {
+    until(cx, SUGGESTION_SECS, "the Rust suggestion is shown", |cx| {
         ghost(&bench, cx).as_deref() == Some(" + b")
     });
     keys(cx, "tab");
@@ -936,7 +976,7 @@ fn hand_tests_83_and_88_streaming_escape_and_inline_completion(cx: &mut TestAppC
     // Typing on drops a suggestion.
     keys(cx, "enter");
     type_text(cx, "a");
-    until(cx, 10, "a new suggestion is shown", |cx| {
+    until(cx, SUGGESTION_SECS, "a new suggestion is shown", |cx| {
         ghost(&bench, cx).is_some()
     });
     type_text(cx, ";");
@@ -949,9 +989,12 @@ fn hand_tests_83_and_88_streaming_escape_and_inline_completion(cx: &mut TestAppC
         |cx: &mut VisualTestContext| bench.read_with(cx, |b, _| b.completion_items().is_some());
     open_at(&bench, cx, &py, 1, 11);
     type_and_await_python_completion(&bench, cx, "a");
-    until(cx, 10, "the Python suggestion is shown", |cx| {
-        ghost(&bench, cx).as_deref() == Some(" - b")
-    });
+    until(
+        cx,
+        SUGGESTION_SECS,
+        "the Python suggestion is shown",
+        |cx| ghost(&bench, cx).as_deref() == Some(" - b"),
+    );
     assert!(popup(cx), "the completion list is open too");
     keys(cx, "tab");
     assert!(
@@ -962,9 +1005,12 @@ fn hand_tests_83_and_88_streaming_escape_and_inline_completion(cx: &mut TestAppC
     assert!(!popup(cx) && ghost(&bench, cx).is_none());
     open_at(&bench, cx, &py, 5, 11);
     type_and_await_python_completion(&bench, cx, "a");
-    until(cx, 10, "the second Python suggestion is shown", |cx| {
-        ghost(&bench, cx).as_deref() == Some(" - b")
-    });
+    until(
+        cx,
+        SUGGESTION_SECS,
+        "the second Python suggestion is shown",
+        |cx| ghost(&bench, cx).as_deref() == Some(" - b"),
+    );
     assert!(popup(cx));
     keys(cx, "escape");
     assert_eq!(ghost(&bench, cx), None, "Escape hides it");
@@ -2098,4 +2144,398 @@ fn chat_draws_markdown_code_actions_and_offers_the_file(cx: &mut TestAppContext)
         "{third}"
     );
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// `SPEC-0357` v2 AK-5, AK-6, AK-8 (OBS-0121 gaps A17–A19): Claude Code as a terminal agent of
+/// the Agents tab, with the stand-in `claude` and the recorder shell (nothing runs): Start types
+/// the program with its session settings, mode and model into a new terminal tab "Claude Code"
+/// after the project's link started; events Claude Code's hooks would write move the row; the
+/// mode in force is shown as reported; Stop sends Escape; the quit question names the working
+/// session, and an idle one is not named.
+#[gpui::test]
+fn claude_code_runs_as_a_terminal_agent_of_the_agents_tab(cx: &mut TestAppContext) {
+    let root = workspace("claude-agent", &[("src/lib.rs", "pub fn a() {}\n")]);
+    let mut s = ferris_idea_core::IdeSettings::default();
+    s.terminal.shell = Some(harness().1.join("recorder").display().to_string());
+    let (bench, cx) = window(&root, s, cx);
+    bench.update_in(cx, |b, window, cx| {
+        b.menu_action("FerrisIDEA.AiChat", window, cx)
+    });
+    draw(cx);
+    click(cx, "ai-tab-agents");
+    let agents = bench
+        .read_with(cx, |b, cx| {
+            b.ai_chat_view().and_then(|v| v.read(cx).agents_view())
+        })
+        .expect("the Agents tab is made");
+
+    // AK-5: Claude Code is offered; the mode cycles, the model is typed, Start types the command.
+    assert_eq!(node(cx, "agents-claude-mode").1, "Manual");
+    click(cx, "agents-claude-mode");
+    assert_eq!(node(cx, "agents-claude-mode").1, "Accept edits");
+    click(cx, "agents-claude-model");
+    cx.simulate_input("sonnet");
+    let typed_before = typed().len();
+    click(cx, "agents-start-claude-code");
+    // The recorder file is shared by the tests running in parallel (the resume test also
+    // starts Claude Code): take this test's own line, not just any new one.
+    let own_line = |from: usize| {
+        typed()[from..]
+            .split(['\n', '\r'])
+            .find(|l| {
+                l.contains("'--permission-mode' 'acceptEdits' '--model' 'sonnet'")
+                    && !l.contains("--resume")
+            })
+            .map(str::to_owned)
+    };
+    until(
+        cx,
+        10,
+        "Claude Code is typed into a new terminal tab",
+        |_| own_line(typed_before).is_some(),
+    );
+    let line = own_line(typed_before).unwrap();
+    assert!(line.contains("/claude' '--settings' '"), "{line}");
+    assert!(
+        bench
+            .read_with(cx, |b, _| b.terminal_tabs())
+            .contains(&"Claude Code".to_owned())
+    );
+    // Its tab is not saved: the session does not come back after a restart (behaviour 14).
+    assert!(
+        !bench
+            .read_with(cx, |b, cx| b.saved_terminals(cx))
+            .tabs
+            .iter()
+            .any(|t| t.name == "Claude Code")
+    );
+    // The project's link runs before Claude Code starts (SPEC-0358 behaviour 1).
+    if ferris_idea_claude_link::installed() {
+        assert!(ferris_idea_claude_link::state(&root).is_some());
+    }
+    let registry = bench.read_with(cx, |b, _| b.terminal_agents());
+    let id = agents.read_with(cx, |a, _| a.terminal_rows()[0].0.clone());
+    let settings_file = line
+        .split("'--settings' '")
+        .nth(1)
+        .and_then(|r| r.split('\'').next())
+        .unwrap()
+        .to_owned();
+    let events = settings_file.replace(".settings.json", ".events");
+    assert!(std::path::Path::new(&events).exists());
+    let hook = |cx: &mut VisualTestContext, v: serde_json::Value| {
+        let mut f = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&events)
+            .unwrap();
+        writeln!(f, "{v}").unwrap();
+        cx.executor().advance_clock(Duration::from_millis(300));
+        draw(cx);
+    };
+    let row =
+        |cx: &mut VisualTestContext| agents.read_with(cx, |a, _| a.terminal_rows()[0].clone());
+    assert_eq!(row(cx).3, "asked for: Accept edits, not yet confirmed");
+
+    // AK-6: the row follows the events; the mode in force is the reported one.
+    hook(
+        cx,
+        serde_json::json!({"hook_event_name": "SessionStart", "permission_mode": "manual"}),
+    );
+    until(cx, 5, "the session waits for its first prompt", |cx| {
+        row(cx).2 == "Needs input"
+    });
+    assert_eq!(row(cx).3, "Mode in force: Manual (you chose Accept edits)");
+    hook(
+        cx,
+        serde_json::json!({"hook_event_name": "UserPromptSubmit", "permission_mode": "acceptEdits",
+                           "prompt": "Add a doubling function"}),
+    );
+    until(cx, 5, "the session works", |cx| row(cx).2 == "Working");
+    assert_eq!(row(cx).1, "Add a doubling function");
+    assert_eq!(row(cx).3, "Mode: Accept edits");
+    assert_eq!(
+        node(cx, &format!("agents-row-{id}")).0,
+        format!("{id} Add a doubling function Working")
+    );
+
+    // AK-8: the quit question names the working session.
+    let (_, running) = cx.update(|_, cx| WorkbenchView::pending_work(cx));
+    assert!(
+        running
+            .iter()
+            .any(|r| r.ends_with("agent \"Claude Code: Add a doubling function\" (working)")),
+        "{running:?}"
+    );
+    hook(
+        cx,
+        serde_json::json!({"hook_event_name": "Notification", "notification_type": "permission_prompt",
+                           "message": "Claude needs your permission to use Bash"}),
+    );
+    until(cx, 5, "the session needs approval", |cx| {
+        row(cx).2 == "Needs approval"
+    });
+    assert!(agents.read_with(cx, |a, _| a.needing()) >= 1);
+
+    // Stop sends Escape to Claude Code's terminal.
+    let typed_before = typed().len();
+    click(cx, &format!("agents-stop-{id}"));
+    // The recorder's terminal reads lines, so the Escape shows as its echo.
+    until(cx, 5, "Escape reaches the terminal", |cx| {
+        typed()[typed_before..].contains('\u{1b}')
+            || bench
+                .read_with(cx, |b, cx| b.terminal_text(cx))
+                .is_some_and(|t| t.contains("^["))
+    });
+    hook(cx, serde_json::json!({"hook_event_name": "Stop"}));
+    until(cx, 5, "the turn ended", |cx| row(cx).2 == "Idle");
+    let (_, running) = cx.update(|_, cx| WorkbenchView::pending_work(cx));
+    assert!(
+        !running.iter().any(|r| r.contains("Claude Code")),
+        "an idle session is not running work: {running:?}"
+    );
+    hook(cx, serde_json::json!({"hook_event_name": "SessionEnd"}));
+    until(cx, 5, "the session ended", |cx| row(cx).2 == "Done");
+    assert!(registry.snapshot(&id).is_some_and(|s| s.ended));
+}
+
+/// `SPEC-0357` v3 AK-10 (OBS-0121 gap A20): a Claude Code session of an earlier run is listed as
+/// finished earlier with Continue; a click types `--resume` with its mode and model into a new
+/// "Claude Code" tab, and the row moves to the running sessions.
+#[gpui::test]
+fn an_earlier_claude_code_session_is_continued_from_the_agents_tab(cx: &mut TestAppContext) {
+    let root = workspace("claude-resume", &[("src/lib.rs", "pub fn a() {}\n")]);
+    std::fs::create_dir_all(root.join(".ferris-idea")).unwrap();
+    std::fs::write(
+        root.join(".ferris-idea/claude-code-sessions.json"),
+        r#"[{"session":"0f1e2d3c-aaaa","title":"Rename the parser","mode":"plan","model":"sonnet"}]"#,
+    )
+    .unwrap();
+    let mut s = ferris_idea_core::IdeSettings::default();
+    s.terminal.shell = Some(harness().1.join("recorder").display().to_string());
+    let (bench, cx) = window(&root, s, cx);
+    bench.update_in(cx, |b, window, cx| {
+        b.menu_action("FerrisIDEA.AiChat", window, cx)
+    });
+    draw(cx);
+    click(cx, "ai-tab-agents");
+    assert_eq!(
+        node(cx, "agents-earlier-0").0,
+        "Claude Code Rename the parser finished earlier"
+    );
+    let typed_before = typed().len();
+    click(cx, "agents-continue-0");
+    until(
+        cx,
+        10,
+        "Claude Code continues in a new terminal tab",
+        |_| typed()[typed_before..].contains("--resume"),
+    );
+    let line = typed()[typed_before..].to_owned();
+    assert!(
+        line.contains("'--permission-mode' 'plan' '--model' 'sonnet' '--resume' '0f1e2d3c-aaaa'"),
+        "{line}"
+    );
+    assert!(
+        bench
+            .read_with(cx, |b, _| b.terminal_tabs())
+            .contains(&"Claude Code".to_owned())
+    );
+    draw(cx);
+    let agents = bench
+        .read_with(cx, |b, cx| {
+            b.ai_chat_view().and_then(|v| v.read(cx).agents_view())
+        })
+        .expect("the Agents tab is made");
+    assert!(agents.read_with(cx, |a, _| a.resumable_rows().is_empty()));
+    assert_eq!(agents.read_with(cx, |a, _| a.terminal_rows().len()), 1);
+}
+
+// ---------------------------------------------------------------------------------------------
+// OBS-0130 A22: Regenerate (SPEC-0138 v6 behaviour 12)
+// ---------------------------------------------------------------------------------------------
+
+/// How many chat requests the numbering fake answered.
+static NUMBERED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+fn numbered_answer(_: &Seen) -> String {
+    let n = NUMBERED.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+    format!("Answer {n}.")
+}
+
+/// The messages of a logged chat request.
+fn sent_messages(s: &Seen) -> serde_json::Value {
+    let body: serde_json::Value = serde_json::from_str(&s.body).unwrap();
+    body["messages"].clone()
+}
+
+/// Settings of the window now, with `change` made to them.
+fn change_settings(
+    cx: &mut VisualTestContext,
+    change: impl FnOnce(&mut ferris_idea_core::IdeSettings),
+) {
+    cx.update(|_, cx| {
+        let mut s = cx.global::<CurrentIdeSettings>().0.clone();
+        change(&mut s);
+        cx.set_global(CurrentIdeSettings(s));
+    });
+    draw(cx);
+}
+
+/// SPEC-0138 v6 AK-12: Regenerate sends the conversation as it was sent and nothing new, keeps
+/// the earlier answers to step through, a follow-up carries the one shown, a failed regeneration
+/// keeps it, and a question that got no answer can be asked again.
+#[gpui::test]
+fn regenerate_asks_again_with_what_was_sent_and_keeps_the_answers(cx: &mut TestAppContext) {
+    let fake = Fake::start(None, numbered_answer);
+    let root = workspace(
+        "regenerate",
+        &[("src/calc.rs", CALC), ("notes.py", "x = 1\n")],
+    );
+    let (bench, cx) = window(&root, on(&fake.endpoint), cx);
+    let calc = root.join("src/calc.rs");
+    let answered = |bench: &Bench, cx: &mut VisualTestContext, n: usize| {
+        until(cx, 20, "the answer arrives", |cx| {
+            !busy(bench, cx) && fake.chats().len() == n
+        });
+    };
+
+    // A question with the selection as a chip.
+    open_at(&bench, cx, &calc, 0, 0);
+    keys(cx, "cmd-a");
+    menu(&bench, cx, "FerrisIDEA.AiChat");
+    assert_eq!(chips(&bench, cx), ["src/calc.rs:1-4 · 3 lines"]);
+    click(cx, "ai-question");
+    type_text(cx, "What does it do?");
+    keys(cx, "enter");
+    answered(&bench, cx, 1);
+    let first = texts(&bench, cx);
+    let n1 = first.last().unwrap().clone();
+    assert!(n1.starts_with("AI: Answer "), "{first:?}");
+    assert_eq!(
+        chat(&bench, cx).read_with(cx, |v, _| v.answer_variants()),
+        (1, 0)
+    );
+
+    // Meanwhile another chip waits and the open file is offered: Regenerate sends neither.
+    open_at(&bench, cx, &root.join("notes.py"), 0, 0);
+    click(cx, "ai-add");
+    click(cx, "ai-add-file");
+    assert_eq!(chips(&bench, cx).len(), 1, "{:?}", chips(&bench, cx));
+    click(cx, "ai-question");
+    type_text(cx, "draft");
+    click(cx, "ai-regenerate");
+    answered(&bench, cx, 2);
+    let chats = fake.chats();
+    assert_eq!(
+        sent_messages(&chats[1]),
+        sent_messages(&chats[0]),
+        "the same conversation, chip text included, as the first time"
+    );
+    assert!(!chats[1].body.contains("x = 1"), "nothing new goes along");
+    assert_eq!(chips(&bench, cx).len(), 1, "the waiting chip stays");
+    assert_eq!(
+        chat(&bench, cx).read_with(cx, |v, cx| v.question(cx)),
+        "draft"
+    );
+    let t = texts(&bench, cx);
+    let n2 = last_ai(&t);
+    assert_ne!(n2, n1, "a new answer in place of the shown one");
+    assert_eq!(
+        t.iter().filter(|l| l.starts_with("AI: ")).count(),
+        1,
+        "one answer in the conversation: {t:?}"
+    );
+    assert_eq!(
+        chat(&bench, cx).read_with(cx, |v, _| v.answer_variants()),
+        (2, 1)
+    );
+    let state = chat_state(&root);
+    assert!(
+        state.contains("\"answers\":1") && state.contains("\"answer_variants\":2"),
+        "{state}"
+    );
+    assert!(
+        !state.contains("Answer "),
+        "no answer text for MCP: {state}"
+    );
+
+    // ‹ shows the first, › the second; a follow-up carries the one shown.
+    assert_eq!(semantic_name(cx, "ai-answer-variant"), "2 / 2");
+    click(cx, "ai-answer-previous");
+    assert_eq!(last_ai(&texts(&bench, cx)), n1);
+    assert_eq!(semantic_name(cx, "ai-answer-variant"), "1 / 2");
+    click(cx, "ai-answer-next");
+    assert_eq!(last_ai(&texts(&bench, cx)), n2);
+    click(cx, "ai-answer-previous");
+    click(cx, "ai-question");
+    keys(cx, "cmd-a backspace");
+    type_text(cx, "And then?");
+    keys(cx, "enter");
+    answered(&bench, cx, 3);
+    let follow = sent_messages(&fake.chats()[2]);
+    let carried = follow.as_array().unwrap()[follow.as_array().unwrap().len() - 2]["content"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(
+        format!("AI: {carried}"),
+        n1,
+        "the answer shown goes with the follow-up"
+    );
+    assert_eq!(
+        chat(&bench, cx).read_with(cx, |v, _| v.answer_variants()),
+        (1, 0),
+        "a new question forgets the kept answers"
+    );
+
+    // A regeneration that fails keeps the answer shown and names the error.
+    let shown = last_ai(&texts(&bench, cx));
+    let endpoint = fake.endpoint.clone();
+    change_settings(cx, |s| s.ai.endpoint = unreachable_endpoint());
+    click(cx, "ai-regenerate");
+    until(cx, 20, "the regeneration fails", |cx| !busy(&bench, cx));
+    let t = texts(&bench, cx);
+    assert!(t.last().unwrap().starts_with("Error: "), "{t:?}");
+    assert_eq!(
+        t[t.len() - 2],
+        shown,
+        "the answer shown before stays: {t:?}"
+    );
+
+    // A question that got no answer shows Regenerate under the error, which gets one.
+    click(cx, "ai-question");
+    type_text(cx, "Once more?");
+    keys(cx, "enter");
+    until(cx, 20, "the question fails", |cx| !busy(&bench, cx));
+    let t = texts(&bench, cx);
+    assert!(t[t.len() - 2].starts_with("You: Once more?"), "{t:?}");
+    change_settings(cx, |s| s.ai.endpoint = endpoint.clone());
+    click(cx, "ai-regenerate");
+    answered(&bench, cx, 4);
+    let t = texts(&bench, cx);
+    assert!(t.last().unwrap().starts_with("AI: Answer "), "{t:?}");
+    assert!(t[t.len() - 2].starts_with("You: Once more?"), "{t:?}");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The newest answer of `texts` (`AI: …`), whatever chips wait after it.
+fn last_ai(texts: &[String]) -> String {
+    texts
+        .iter()
+        .rev()
+        .find(|t| t.starts_with("AI: "))
+        .cloned()
+        .unwrap_or_default()
+}
+
+/// The name of the control with test id `id` in the semantic tree of the frame just drawn.
+fn semantic_name(cx: &mut VisualTestContext, id: &str) -> String {
+    draw(cx);
+    cx.update(|window, _| {
+        let tree = semantics::tree(semantics::window_id(window)).expect("a tree is built");
+        tree.iter()
+            .find(|n| n.test_id() == Some(id))
+            .and_then(|n| n.name().map(str::to_owned))
+            .unwrap_or_else(|| panic!("{id} is drawn"))
+    })
 }

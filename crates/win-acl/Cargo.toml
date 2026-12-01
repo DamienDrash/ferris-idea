@@ -1,0 +1,37 @@
+[package]
+name = "ferris-idea-win-acl"
+description = "Owner-only files and folders on Windows: a protected access control list with one entry for the current user (ADR-0036 decision 3.1, D3)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+# The Win32 security calls only, pinned, with the four API areas they need (ADR-0036 D3). The crate
+# is empty on other systems.
+[target."cfg(windows)".dependencies]
+windows-sys = { version = "=0.61.2", default-features = false, features = [
+  "Win32_Foundation",
+  "Win32_Security",
+  "Win32_Security_Authorization",
+  "Win32_Storage_FileSystem",
+  "Win32_System_Threading",
+] }
+
+[dev-dependencies]
+tempfile = "3"
+
+# Not `workspace = true`: the workspace forbids `unsafe` code, and `forbid` cannot be lifted for one
+# module. Here it is denied for the crate and allowed only on the module with the Win32 calls
+# (`src/sys.rs`), where clippy requires a `SAFETY:` comment on every block (ADR-0036 D3, decided
+# by the Project Owner on 2026-11-24). `tests/no_unsafe_elsewhere.rs` keeps every other crate free
+# of it.
+[lints.rust]
+unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+missing_docs = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+undocumented_unsafe_blocks = "deny"

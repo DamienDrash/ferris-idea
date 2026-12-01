@@ -1,6 +1,8 @@
 # SPEC-0136: Profiling Java with JDK Flight Recorder
 
-- **Version:** 3 · **Date:** 2026-11-19 (v3: costs per line and frames outside the project, behaviour 7,
+- **Version:** 4 · **Date:** 2026-11-24 (v4: the recording's waiting, GC and thread events are read
+  too, for total time, the timeline and the event list of SPEC-0120 v6, behaviour 8, AK-8, OBS-0113
+  P2); 2026-11-19 (v3: costs per line and frames outside the project, behaviour 7,
   AK-7, OBS-0113 P1 and P3); 2026-11-15 (v2: AK-6, hand test 62 with real keys)
 - **Sources:** GEN (IDEs profile Java run configurations and show call tree, hot spots and flame
   graph with a jump to the source; F-083), STD (JDK Flight Recorder in OpenJDK 11+:
@@ -42,6 +44,16 @@ already has: nothing to install, no agent to attach.
    calls into it, not only at a method's busiest line. JDK and library frames report their
    package path (`java/util/Objects.java`), which does not resolve inside the workspace, so they
    are outside the project unless the project has that very file (SPEC-0120 v5 behaviour 11). [GEN]
+8. **Events (v4, OBS-0113 P2):** `jfr print` also prints the events `jdk.ThreadSleep`,
+   `jdk.ThreadPark`, `jdk.JavaMonitorWait`, `jdk.JavaMonitorEnter`, `jdk.FileRead`, `jdk.FileWrite`,
+   `jdk.SocketRead`, `jdk.SocketWrite`, `jdk.GarbageCollection`, `jdk.ThreadStart` and
+   `jdk.ThreadEnd`, which the `profile` settings already record (waits from 10 or 20 ms on). Each
+   event's start time (time of day, milliseconds; a recording past midnight continues on the next
+   day), duration (`3.70 ms` or, by the JDK's locale, `3,70 ms`; units `ns`, `us`, `ms`, `s`, `min`,
+   `h`, also combined), thread (`eventThread`, for thread start and end `thread`) and stack (64
+   frames as for samples) become total time, timeline and events of SPEC-0120 v6 behaviours
+   13–15; the execution samples' start times place them on the timeline. A recording without such
+   events (an older stored profile) has neither total time nor timeline. [STD]
 
 ## Acceptance criteria
 - **AK-1** Text of `jfr print`: tree per thread, recorder samples left out, nested class file,
@@ -66,8 +78,12 @@ already has: nothing to install, no agent to attach.
   with the recursive line counted once and self cost at the innermost line; the JDK frame outside the
   project, the project's method inside (`jfr::tests`); in the window, SPEC-0120 v5 AK-9.
 
+- **AK-8 (v4)** `jfr::tests`: events of every kind with both decimal separators, the midnight wrap,
+  the thread of thread start and end; a real recording in `crates/profiler/tests/real.rs`
+  (`java_total_time_timeline_and_events`, SPEC-0120 v6 AK-13).
+
 ## Out of scope
-Allocation, lock and I/O events, wall-clock (sleeping threads), Gradle `run` and other launchers
+Allocation events, a wall-clock sampler (waiting time comes from the events of behaviour 8), Gradle `run` and other launchers
 (Gradle forks its own JVM), Kotlin's `kotlin` launcher, attaching to a running JVM (`jcmd JFR.start`),
 async-profiler. The `mvn exec:java` path is unit-tested only: the exec plugin is not in the local
 Maven repository and was not downloaded.
@@ -77,4 +93,5 @@ Profiles are recorded with the JDK's own Flight Recorder and read with its `jfr`
 bundled agent, so nothing is installed (IMP-0043 as for SPEC-0120). Compared side by side in OBS-0113
 (Gradle project): views, hottest method and the jump to the source agree; the reference's costs next
 to the lines (P1) and its greyed frames outside the project (P3) are behaviour 7 since v3; its
-timeline, events and choice of CPU or total time (P2) stay out of scope (SPEC-0120 v5).
+timeline, events and choice of CPU or total time (P2) are SPEC-0120 v6 behaviours 13–15, read from
+the events of behaviour 8.

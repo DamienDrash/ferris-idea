@@ -1,10 +1,22 @@
 # SPEC-0348: Agent host over ACP
 
-- **Version:** 2 · **Date:** 2026-11-23 (v1 2026-11-18)
+- **Version:** 3.1 · **Date:** 2026-11-30 (v3.1 2026-11-30, v3 2026-11-24, v2 2026-11-23, v1
+  2026-11-18)
 - **Changes in v2:** proposed edits of a permission request with their diff (behaviour 24), the
   mark of a request that repeats a refused one (behaviour 25), what a turn changed in the
   workspace and undoing it (behaviours 26–29), MCP `agent_host_changes` (behaviour 30); from
   OBS-0121 gaps A9, A10 and IMP-0547 to IMP-0549.
+- **Changes in v3:** session modes and models the agent offers, switched in the Agents tab and by
+  MCP `agent_host_configure` (behaviours 32, 33); signing in through the agent's own methods
+  (behaviour 34); Ferris IDEA's MCP server for agents the person names (behaviour 35); a title per
+  session (behaviour 36); the open file or the selection attached to a prompt (behaviour 37);
+  OBS-0121 gaps A12–A16 (R7–R10). Sources added: ACP's `authMethods`, `authenticate`, the
+  session's `modes` with `session/set_mode` and `current_mode_update`, its `models` with
+  `session/set_model`, and `mcpServers` with a stdio server in `session/new` [`GEN`].
+- **Changes in v3.1:** the outcome of a sign-in through the agent (behaviour 34, AK-11): while it
+  runs, after it failed, and when the agent signed in but still opens no session; hand test 220
+  (2026-11-30), where the card kept "Needs input" and the same sign-in buttons after the person had
+  signed in; IMP-0588.
 - **Sources:** `GEN` (Agent Client Protocol version 1, the open protocol for an editor that hosts a
   coding agent as a subprocess: JSON-RPC 2.0 over stdio, one message per line; `initialize`,
   `session/new`, `session/prompt` with its stop reasons, `session/update`,
@@ -191,6 +203,53 @@ it.
 31. The window's view of agents (SPEC-0357) reads the same changes and undoes through the same
     host. [ADR-0023 rule 9]
 
+### Session options, signing in, IDE tools, titles and context (v3)
+32. **Modes:** when `session/new` answers `modes`, the host keeps the offered modes (id, name,
+    description) and the current one, and follows `current_mode_update`. A mode is switched only
+    to one the agent offers, with `session/set_mode`; what is shown is always what the agent
+    reports (IMP-0550). The Agents tab shows "Mode: <name>" for the selected agent; a click
+    switches to the next offered mode. [GEN, OBS-0121 R7, R13]
+33. **Models:** the same for `models` (`modelId`, `name`) with `session/set_model`: "Model:
+    <name>" in the tab. MCP `agent_host_configure` (`id`, `mode`, `model`; `agents` right, the
+    agent's conductor or, for an agent started in the window, any caller with the right) switches
+    both and answers what the agent reports. [GEN, OBS-0121 R7]
+34. **Signing in:** `initialize`'s `authMethods` are kept. When `session/new` fails and the agent
+    offers sign-in methods, the agent is not failed: it waits for the person ("sign in through the
+    agent to open the session: <reason>"), and the tab shows "Sign in: <method>" for each method.
+    Choosing one sends `authenticate` with its id; the agent signs in by itself (its own page or
+    program) and Ferris IDEA passes no credentials (ADR-0017). After success the session is
+    opened again. The buttons carry the effect reserved for the person, so neither the UI driver
+    nor MCP can sign in. [GEN, ADR-0017, OBS-0121 R7]
+    **v3.1 (IMP-0588, hand test 220):** the card shows the sign-in's real outcome, and sign-in
+    buttons only while they apply:
+    - While `authenticate` runs the agent is Working ("signing in through `<method>`: finish it
+      where the agent opened it, its browser page or program") and shows no sign-in buttons.
+    - `authenticate` answers an error: Needs input ("signing in through `<method>` failed:
+      <agent's message>; try again or choose another way"); the buttons say "Try again: <method>".
+    - `authenticate` succeeds and `session/new` opens the session: the agent waits for its first
+      prompt ("signed in through `<method>`; the session is open and waits for the first
+      prompt"); no sign-in button is left.
+    - `authenticate` succeeds but `session/new` still fails: the sign-in worked and is not asked
+      for again; the agent is Failed ("signed in through `<method>`, but the agent opens no
+      session: <agent's message>"), with no sign-in buttons. Stop ends it; it is not running work
+      (SPEC-0357 behaviour 22).
+    MCP `agent_host_list` answers `needs_sign_in` and `sign_in_retry` (an attempt failed) to
+    match. [GEN]
+35. **IDE tools (A12):** an agent whose id the person lists in `ide_tools` of `agent-host.toml`
+    gets Ferris IDEA's own MCP server in `session/new`: `ferris-idea mcp <workspace>` over stdio
+    with no environment of its own. That server applies exactly the rights the person granted
+    agents in this workspace (SPEC-0053); without the listing `mcpServers` stays empty, and no
+    tool call can add an agent to the list. The start answer and `agent_host_list` say whether an
+    agent has the tools; the tab says "Ferris IDEA tools: on (your agent rights)". [OBS-0121 R10,
+    SPEC-0053]
+36. **Title (A16):** the first line of the first prompt, at most 60 characters, is the session's
+    title, shown in the tab's row and in `agent_host_list` (secrets masked). [OBS-0121 R9]
+37. **Context (A13):** "+ File" and "+ Selection" in the tab attach the active editor's file or
+    selection to the next prompt as a chip with its path (and lines) and size; × removes it. On
+    Send each attachment goes as text after the prompt, secrets masked, at most 8 000 characters
+    each; nothing is attached without the click, and the chips go with that prompt only.
+    [OBS-0121 R8, SPEC-0313]
+
 ## Acceptance criteria
 - **AK-1** Given a fake ACP agent (a shell script, no model, no network), when it is started, then
   `initialize` and `session/new` are spoken, the agent is `waiting_for_input` with an open session
@@ -226,12 +285,30 @@ it.
   same, the diff, a dry run of Undo, refuses Undo without `write` and undoes with it (behaviours
   24, 25, 30).
 
+- **AK-8** v3: given a fake agent that needs a sign-in, the agent waits for input with the
+  sign-in methods; a wrong method and a prompt are refused; signing in through `browser` opens
+  the session, which offers two modes and two models; an unknown mode is refused; switching mode
+  and model shows what the agent reports; the first prompt's line is the title
+  (`agent_host::tests::sign_in_modes_models_title_and_ide_tools`).
+- **AK-9** v3: without `ide_tools` the session gets no MCP server; with it, `session/new` carries
+  `ferris-idea` with `mcp` (same test).
+- **AK-10** v3: MCP `agent_host_list` answers modes, models, title and `ide_tools`;
+  `agent_host_configure` switches the mode (`crates/mcp/tests/it/agent_host.rs`); the Agents tab
+  attaches the open file as a chip that goes with the next prompt only
+  (`agents_window::agents_take_modes_models_sign_in_and_context`).
+- **AK-11** v3.1: given a fake agent with three sign-in methods (no account, no network): a method
+  whose `authenticate` is slow shows Working "signing in" and no buttons until it answers; one whose
+  `authenticate` fails shows Needs input with the agent's message and `sign_in_retry`; one that
+  signs in but whose `session/new` still fails shows Failed with the agent's message and no
+  sign-in buttons; one that signs in and opens the session shows "signed in through" and waits for
+  the first prompt (`agent_host::tests::sign_in_shows_its_outcome`) (behaviour 34).
+
 ## Out of scope
 - The window's view: agents with their state in the sidebar, the task board and the status bar,
   and the approval dialog (ADR-0023 rule 9); the notices already reach the notifications.
 - Terminal agents with state detection from hooks or screen manifests (ADR-0023 rule 11, M11.3).
 - `session/load` and resuming after a restart (ADR-0023 rule 16; the watchdog of SPEC-0341 calls
-  it through the host later), `authenticate`, session modes and slash commands.
+  it through the host later) and slash commands; v3 adds `authenticate`, modes and models.
 - Conducting other agents with grants and budgets (M19.6), models and costs per agent (M19.7).
 
 ## Open points (integration)
@@ -244,8 +321,9 @@ it.
 3. **Credentials (M19.15).** An agent that needs a key gets it from its own program's store. The
    vault will hand a credential to a started process by reference; until then no credential is
    passed (behaviour 13).
-4. **Ferris IDEA's tools for hosted agents.** Passing Ferris IDEA's own MCP server in `session/new`
-   needs a session with the agent's own grants (M19.1, M19.6); until then `mcpServers` is empty.
+4. **Ferris IDEA's tools for hosted agents.** v3 passes Ferris IDEA's own MCP server to agents
+   the person lists (behaviour 35), with the rights the person granted agents in the workspace;
+   rights of their own per agent stay for M19.1 and M19.6.
 5. **Watchdog (SPEC-0341, M19.12).** The state, the progress counter, the process and the stop are
    the observation the watchdog asks for; waking goes through `prompt` with the user's wake text.
 6. **Scheduler (SPEC-0342, M19.13).** A scheduled run starts a configured agent and prompts it with

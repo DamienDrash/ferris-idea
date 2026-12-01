@@ -1,6 +1,11 @@
 # SPEC-0049: Project files of the reference IDE (read only)
 
-- **Version:** 10 · **Date:** 2026-11-19 (v10: the note over a data source taken over asks for the user only where its database system logs in, the same in the window and over MCP, behaviour 19, AK-19 (AK-17 and AK-18 are taken by RC1 #1090 and CS2 #1097); gap W1 of OBS-0112; v8 is RC1 #1090, v9 is taken by #1097, the code style of `.ipr` projects); 2026-11-22 (v9, first written as v6 in #1097 and renumbered after #1086 took v6: the code style of an `.ipr` project is read from its `ProjectCodeStyleConfiguration` component and reported, not applied, since formatting reads the folder format only (gap CS3), behaviour 17, AK-18; gap CS2 of OBS-0109); 2026-11-19 (v8: agents start the translated run configurations through
+- **Version:** 13 · **Date:** 2026-11-24 (v13: assumption A1 of behaviour 13 replaced by the format the reference writes itself — `executionIdentifier`, a 1-based `index` and `runType`, each left out at its default; AK-14 — OBS-0127, gap O8 of F-084); (v12: an Application configuration in a module of `.idea` alone
+  compiles the modules it depends on first, behaviour 13, AK-20, and External Libraries shows the project's
+  SDK and its libraries outside the project, behaviour 10a, AK-21 (gap EL1); gap R1 of the F-004 comparison next to the
+  reference, where the reference ran such a configuration and Ferris IDEA's command failed to compile); (v11: the code style of an `.ipr` project applies as the folder
+  format's does, by SPEC-0150 v7 behaviour 8, and `applies` reports it, behaviour 17, AK-18; gap CS3 of v9);
+  2026-11-19 (v10: the note over a data source taken over asks for the user only where its database system logs in, the same in the window and over MCP, behaviour 19, AK-19 (AK-17 and AK-18 are taken by RC1 #1090 and CS2 #1097); gap W1 of OBS-0112; v8 is RC1 #1090, v9 is taken by #1097, the code style of `.ipr` projects); 2026-11-22 (v9, first written as v6 in #1097 and renumbered after #1086 took v6: the code style of an `.ipr` project is read from its `ProjectCodeStyleConfiguration` component and reported, not applied, since formatting reads the folder format only (gap CS3), behaviour 17, AK-18; gap CS2 of OBS-0109); 2026-11-19 (v8: agents start the translated run configurations through
   `run_configuration` and cannot change them, behaviours 13 and 16 with SPEC-0047 v7 behaviour 18; gap RC1 of
   OBS-0109; v6 is taken by #1086, code style, v7 by #1092, data sources); 2026-11-19 (v7: the database tool's shared `.idea/dataSources.xml` is read, its
   URLs cleaned of user info and password-like parameters, and its data sources offered, never connected or added
@@ -78,6 +83,15 @@ folders, exclusions, SDK, libraries, version control) without converting or chan
     v2 behaviour 13a), and the excluded ones are left out of project-wide searches as before
     (SPEC-0148 v3 behaviour 7). The tree is read again with the project (Reload, Synchronize).
     Nothing in `.idea` is written. [OSS, GEN]
+10a. **External Libraries (v12):** the Project tree's "External Libraries" (SPEC-0061 v4 behaviour 16)
+    lists, for a reference project, its Java SDK as `< name >` followed by the folder of a JDK of that
+    feature release found on the machine (SPEC-0048 v3 behaviour 11), unless a build tool already
+    listed a toolchain, and after the other entries the names of the project libraries and of the
+    modules' own libraries that a module depends on and that have a class root outside the project
+    (another macro such as `$MAVEN_REPOSITORY$`, an absolute path, a path above the project), once
+    each and sorted. A library whose class roots all lie in the project is not listed there; its files
+    are in the tree where they lie. This is what the reference showed for the project it wrote (the
+    SDK and the downloaded JUnit5, not the jar under `lib/`). [OBS, gap EL1 of the F-004 comparison]
 11. **MCP (v2):** `idea_project` adds `folders`: each marked folder (project-relative), its role
     (`module`, `sources`, `tests`, `resources`, `test_resources`, `excluded`) and the module name
     shown in brackets. [ADR-0008]
@@ -106,7 +120,11 @@ folders, exclusions, SDK, libraries, version control) without converting or chan
       build `mvn -q compile exec:java` with `-Dexec.mainClass` and `-Dexec.args`; in a module of
       `.idea` alone, its source folders are compiled with `javac` into its output folder and
       `java` runs the class with the output folders of the module and the modules it depends on
-      and the class roots of its libraries that lie in the project on the class path.
+      and the class roots of its libraries that lie in the project on the class path. **v12:** before
+      that, the modules it depends on (directly or through others) are compiled the same way into their
+      output folders, every module after the modules it depends on and each once, so their classes are
+      there when the module is compiled; a module without an output or a source folder in the project
+      is skipped.
     - **JUnit:** a class, a method or a package in a module of a Maven build (`mvn test
       -Dtest=…`) or a Gradle build (`gradle test --tests …`, `./gradlew` when the module has it),
       as a test configuration with JUnit reports (SPEC-0097).
@@ -120,16 +138,18 @@ folders, exclusions, SDK, libraries, version control) without converting or chan
     - **v5 – HTTP Request** (`HttpClient.HttpRequestRunConfigurationType`): a configuration of
       SPEC-0047 v6 behaviour 17 with `http`: `file` from `path` (expanded, inside the project,
       ending in `.http` or `.rest`), `environment` from `environment` when not empty, and
-      `request` from `requestIdentifier` (the request's name). With `runType` naming all requests
-      of the file there is no `request`. Without `requestIdentifier`, a file whose only request it
-      can be gives no `request` either; otherwise, and for a position given by `index` alone, the
-      configuration is not translated, since how the reference counts positions is not known. Each
-      key is read from the `configuration` element's attribute or, failing that, from an `option`
-      of that name. **Assumption A1:** this format is not in the open sources; type id as listed
-      by Ferris IDEA's reader for a project of the reference (OBS-0071), keys and the wording of
-      `runType` (`Run all requests in file`) from general knowledge of such files. An observation
-      must confirm them; until then a configuration that does not fit is listed with its reason,
-      never guessed. Nothing is sent while reading. [GEN, assumption A1]
+      `request` as follows. **(v13, observed in OBS-0127)** The reference writes each key only when it
+      differs from its default: `runType` defaults to all requests of the file (`Run all requests in
+      file`), so a configuration without `runType`, or with that value, has no `request`; with `Run
+      single request` the request is named by `executionIdentifier` (the name after `###`) and placed
+      by `index`, its 1-based position among the file's requests, default 1. `request` is
+      `executionIdentifier` when given (`requestIdentifier`, the key of v5, is read the same way);
+      otherwise the request at `index`: its name, or no `request` when it is the file's only request.
+      A position past the file's last request, a request at that position without a name in a file of
+      several requests, or an `index` that is no number is not translated and is listed with that
+      reason. Each key is read from the `configuration` element's attribute or, failing that, from an
+      `option` of that name. The type id is the one the reference writes (OBS-0071, OBS-0127). Nothing
+      is sent while reading. [OBS-0127; GEN]
     - Any other type (npm and the other types of commercial plugins, whose format the open
       sources do not document, remote and compound configurations) and a configuration that
       lacks what its type needs (no main class, a module without a build tool for JUnit, a
@@ -167,9 +187,11 @@ folders, exclusions, SDK, libraries, version control) without converting or chan
     v6: `applies`, true when the scheme is switched on and `Project.xml` was read). **v9:** an `.ipr` project keeps its
     code style in the `.ipr` itself, one `ProjectCodeStyleConfiguration` component holding both
     the switch (`state`) and the embedded scheme (`code_scheme`); Ferris IDEA reads it with the same
-    values and rules, `file` names the `.ipr`; without that component there is no code style. It is
-    reported only: `applies` is false and formatting keeps to `.editorconfig` and Ferris IDEA's Code
-    Style (gap CS3). [OSS, ADR-0008, OBS-0109 CS2]
+    values and rules, `file` names the `.ipr`; without that component there is no code style. Until v10
+    it was reported only (gap CS3). **v11:** it applies by the same rule as the folder format's scheme
+    (switched on, no preferred IDE scheme, a scheme read): the project of a file without `.idea` above
+    it is the nearest folder with an `.ipr` (SPEC-0150 v7 behaviour 8), and `applies` says so.
+    [OSS, ADR-0008, OBS-0109 CS2]
 
 18. **v7 – Data sources (gap DS1 of OBS-0109):** in the folder format Ferris IDEA reads the shared
     `.idea/dataSources.xml`. The personal `dataSources.local.xml` and the folder `dataSources/` are never
@@ -270,15 +292,17 @@ folders, exclusions, SDK, libraries, version control) without converting or chan
 - **AK-14 (v5, behaviour 13)** The fixture `tests/idea-projects/http-configs` with HTTP request
   configurations (`crates/core/tests/it/ideaproject.rs`: `http_request_configurations_are_translated`):
   one request by name with an environment in `workspace.xml`, all requests of a file and the only request of
-  a file without a name in `.idea/runConfigurations`, each with `http` and no command; a position alone, a
-  missing name of a file with several requests and a file outside the project are listed with their reason
-  and as problems; the translated ones load as `run.toml` configurations without problems; MCP
+  a file without a name in `.idea/runConfigurations`, each with `http` and no command; **(v13)** a request by
+  `executionIdentifier`, by `index` 2 and by the default position 1, and a configuration without `runType`
+  (all requests), as the reference writes them; a position past the last request, an unnamed request in a
+  file of several requests and a file outside the project are listed with their reason and as problems; the translated ones load as `run.toml` configurations without problems; MCP
   `run_configurations` lists the `http` table of a translated one (`crates/mcp/tests/it/protocol.rs`:
   `an_http_run_configuration_needs_the_http_right`).
 - **AK-18 (v9, behaviour 17)** `crates/core/tests/it/ideaproject.rs`:
   `code_style_of_an_ipr_project`: an `.ipr` whose `ProjectCodeStyleConfiguration` holds the switch
   and a scheme (right margin 100, Java indent 2) reports them as the folder format does, with
   `file` naming the `.ipr`; the fixture `ipr-basic` without the component has no code style.
+  **v11:** `applies` is true for that `.ipr`; that the scheme reaches formatting is SPEC-0150 v7 AK-11.
 
 - **AK-15 (v7, behaviour 18)** `crates/core/tests/it/ideaproject.rs`: `data_sources_of_the_project`: a
   `dataSources.xml` with a SQLite file under `$PROJECT_DIR$`, PostgreSQL with user info, a password and a
@@ -298,14 +322,22 @@ folders, exclusions, SDK, libraries, version control) without converting or chan
   SQLite file's (`crates/database/src/idea_sources.rs`: `the_note_asks_for_a_user_only_where_one_logs_in`);
   MCP `add_idea_data_source` answers the same `note` (`crates/mcp/tests/it/protocol.rs`, the test of
   AK-16).
+- **AK-20 (v12, behaviour 13)** `crates/core/tests/it/ideaproject.rs`:
+  `an_application_compiles_the_modules_it_depends_on_first`: in the two-module layout the reference wrote
+  (`app` depends on `core`, `core` on a project library) the command of the Application configuration
+  compiles `core` before `app`, and with a JDK on the machine it runs and prints the greeting.
+- **AK-21 (v12, behaviour 10a)** `project_tree::tests::external_libraries_of_an_idea_project`
+  (`crates/workbench`): the entries are the SDK `< 17 >` with the JDK's folder (or alone without a JDK)
+  and `JUnit5`, not `textpad` whose jar lies in the project; a toolchain a build tool listed is kept and
+  the SDK not added.
 
 ## Out of scope
-Applying the code style of an `.ipr` project (v9 reads and reports it; gap CS3), code style options other than margin and indentation (v6
+Code style options other than margin and indentation (v6
 applies those two through SPEC-0150 v6 behaviour 8), inspection profiles (they are
 SPEC-0315's), the database tool's personal and generated files (behaviour 7; v7 reads the shared data sources
 only, behaviour 18), data sources of an `.ipr` project, drivers other than those of behaviour 18, artifacts, global (application-level) libraries and SDK
 definitions outside the project, run configuration types whose format the open sources do not
-document (npm and other commercial plugins; v5: except HTTP Request, behaviour 13, assumption A1), before-launch tasks of the reference's
+document (npm and other commercial plugins; v5: except HTTP Request, behaviour 13, observed in OBS-0127 since v13), before-launch tasks of the reference's
 configurations, writing or converting `.idea`.
 
 ## Known deviations from the reference

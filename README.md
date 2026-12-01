@@ -1,25 +1,37 @@
+<!-- mcp-name: io.github.DamienDrash/ferris-idea -->
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/design/assets/idecraft-symbol.svg">
-    <img src="docs/design/assets/idecraft-symbol-light.svg" width="72" height="72" alt="Ferris IDEA symbol: a square bracket open to the right around a small upright rectangle">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/design/assets/ferris-idea-banner.svg">
+    <img src="docs/design/assets/ferris-idea-banner-light.svg" width="100%" alt="Ferris IDEA. Your IDE. Your database. Your model. Rust-native IDE, built-in SQL client, bring your own AI. Beside the text the Ferris IDEA crab symbol in front of a schematic editor window.">
   </picture>
 </p>
 
 <h1 align="center">Ferris IDEA</h1>
 
 <p align="center">
-  <b>Your IDE. Your database. Your model.</b><br>
   A Rust-native IDE with a built-in SQL client, where you and the AI you choose build software together.
 </p>
 
 <p align="center">
   <a href="#development-status"><img alt="Status: 1.0" src="https://img.shields.io/badge/status-1.0-A3BE8C?style=flat-square"></a>
+  <a href="https://github.com/DamienDrash/ferris-idea/actions/workflows/ci.yml"><img alt="CI of the public repository" src="https://github.com/DamienDrash/ferris-idea/actions/workflows/ci.yml/badge.svg?branch=main"></a>
+  <a href="https://github.com/DamienDrash/ferris-idea/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/DamienDrash/ferris-idea?style=flat-square&label=release&color=88C0D0"></a>
+  <a href="https://github.com/DamienDrash/ferris-idea/releases"><img alt="Downloads of all releases" src="https://img.shields.io/github/downloads/DamienDrash/ferris-idea/total?style=flat-square&label=downloads&color=88C0D0"></a>
   <a href="#license"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-4C566A?style=flat-square"></a>
   <a href="#platforms-and-requirements"><img alt="Desktop window verified on macOS, Apple Silicon" src="https://img.shields.io/badge/desktop-macOS%20(Apple%20Silicon)-4C566A?style=flat-square"></a>
+  <a href="#what-an-agent-can-do-with-it"><img alt="MCP server" src="https://img.shields.io/badge/MCP-server-4C566A?style=flat-square"></a>
+  <br>
+  <!-- BADGE (earned, phase L): MCP Registry entry io.github.DamienDrash/ferris-idea, once published: https://registry.modelcontextprotocol.io/v0/servers?search=io.github.DamienDrash/ferris-idea -->
+  <!-- BADGE (earned, phase L): OpenSSF Scorecard, once a Scorecard run has published results: https://api.scorecard.dev/projects/github.com/DamienDrash/ferris-idea/badge -->
+  <a href="https://www.bestpractices.dev/projects/17348"><img alt="OpenSSF Best Practices" src="https://www.bestpractices.dev/projects/17348/badge"></a>
+  <!-- BADGE (earned): REUSE, once `reuse lint` passes on the public tree -->
+  <a href="https://github.com/DamienDrash/ferris-idea/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/DamienDrash/ferris-idea?style=flat-square&color=4C566A"></a>
+  <a href="https://github.com/sponsors/DamienDrash"><img alt="Sponsor on GitHub" src="https://img.shields.io/github/sponsors/DamienDrash?style=flat-square&label=sponsor&color=4C566A"></a>
 </p>
 
 <p align="center">
   <a href="#what-an-agent-can-do-with-it">AI harness</a> ·
+  <a href="#install">Install</a> ·
   <a href="#try-it-in-five-minutes">Try it</a> ·
   <a href="#features">Features</a> ·
   <a href="#development-status">Status</a> ·
@@ -1023,6 +1035,23 @@ you use the feature: `git`, `ssh`, `kubectl`, and per language a server and a de
 The MCP tool `language_servers` lists what Ferris IDEA found and names the install command for what
 is missing.
 
+## Install
+
+| Channel | Command or place | Status |
+|---|---|---|
+| Direct download, macOS on Apple Silicon | the signed and notarized DMG on the [latest release](https://github.com/DamienDrash/ferris-idea/releases/latest); open it and drag Ferris IDEA to Applications | Works |
+| Build from source, macOS on Apple Silicon (other systems: [Platforms](#platforms-and-requirements)) | [Build from Source](#build-from-source) | Works |
+| Homebrew (tap `damiendrash/tap`), macOS | — | Planned |
+| winget (`DamienDrash.FerrisIDEA`), Windows | — | Planned |
+| Scoop (bucket `DamienDrash/scoop-bucket`), Windows | — | Planned |
+| Chocolatey, Windows | — | Planned |
+| AUR, Arch Linux | — | Planned |
+| Flathub, Linux | — | Planned |
+
+The command line program is inside the app: `/Applications/FerrisIDEA.app/Contents/MacOS/ferris-idea`.
+An MCP client starts it as `ferris-idea mcp <project folder>`; step by step, also for AI agents
+that set it up themselves: [llms-install.md](llms-install.md).
+
 ## Build from Source
 
 Requirements: `git`, and the stable Rust toolchain with `rustfmt` and `clippy`, Rust 1.89 or newer,
@@ -1251,7 +1280,7 @@ Keep backups of what you open with it.
 
 The name and logo are not covered by the license: [TRADEMARKS.md](TRADEMARKS.md) says how the
 project wants them used. "Ferris IDEA" is not a registered trademark. Third-party parts keep their own licenses: [NOTICE](NOTICE),
-[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md), [LICENSES](LICENSES/README.md) and
+[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md), [LICENSES](docs/legal/THIRD_PARTY_LICENCES.md) and
 [PROVENANCE.md](docs/legal/PROVENANCE.md).
 
 ## Independent Project Notice
@@ -1269,6 +1298,8 @@ trademarks of their owners.
   action ids and menu titles of open areas were re-expressed from the same sources. All of it is
   recorded in [PROVENANCE.md](docs/legal/PROVENANCE.md).
 - **JetBrains Mono** (SIL OFL 1.1), the editor font, bundled unmodified with its license file.
+- **Inter** by Rasmus Andersson (SIL OFL 1.1): the tagline of the banner at the top of this page is
+  drawn from its outlines, together with JetBrains Mono; no font file is part of the banner.
 - **Nord** color palette (MIT): the color values of the Ferris IDEA themes and of the brand.
 - The Rust libraries this project stands on, among them GPUI, tree-sitter, ropey, gix, rmcp,
   wasmi, rustls, snow and libcrux, and the language servers and debug adapters of each language's

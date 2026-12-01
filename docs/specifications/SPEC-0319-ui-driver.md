@@ -1,6 +1,19 @@
 # SPEC-0319: UI driver and semantic interface tree
 
-- **Version:** 7 · **Date:** 2026-11-23 (v7: window commands with declared effects — open a project file at a line, tool windows, Settings pages, allowed actions, typing into the focused editor or popup field, reading and choosing in popups — and screenshots drawn by the window itself while it is covered, behaviours 16b, 46-56, section "Window commands and screenshots (v7)"; lifts 25a on macOS; OBS-0116 and OBS-0117 could not operate the window); 2026-11-16 (v6: the question the toolkit draws where the platform has no alert — Linux — is in the tree, reserved for the user, and while one is open in a window no input of an external client reaches that window, behaviour 35, SPEC-0281 v4 behaviour 9); 2026-11-15 (v5: the native level on Linux delivers pointer events in process into the window's own input handler, never through the X server or the compositor, behaviour 20c, UISEC-9; decision on open question 40 of PO-STATUS); 2026-11-08 (v4: behaviour 37b, sessions of clients that went away; v1 written before the implementation; v2 records what
+- **Version:** 12 · **Date:** 2026-11-26 (v12: window check of the two open points of phases 1–2,
+  section "Window check of 2026-11-26 (v12)") · 2026-11-26 (v11: Enter in the debug console (`Console.Execute`)
+  has the effect `debug` and goes only with that right, the project owner's decision of 2026-11-26; the
+  console's field declares Enter itself, so Enter elsewhere keeps needing `write` alone —
+  behaviour 56d, section "Enter in the debug console (v11)", AK-27) · 2026-11-24 (v10: calls of a window in the background are served
+  without waiting for a timer and answer `deadline_exceeded` saying why instead of hanging;
+  screenshots fill, cut and encode off the window's thread with optimised PNG crates; a double
+  click can be reserved while a click only selects; the Search Everywhere button, the rows of the
+  Database tree, Enter and F4 declare their effects, and reaching a database through the window is
+  reserved — behaviours 16d, 55c, 55d, 56b, 56c, section "Background windows, harmless controls
+  and the database (v10)", AK-22 to AK-26, UISEC-21) · 2026-11-24 (v9: the refusal of an element with the effect `trust`
+  names that element instead of always saying "trusting the project" — an agent's Allow is no
+  trust question; the process does not nap while external driving is on, behaviours 35, 55b,
+  AK-20, AK-21) · 2026-11-24 (v8: `drag` at the window level with the drop target's declared effects, behaviour 16c, section "Drag and drop (v8)"; OBS-0118 N8); 2026-11-23 (v7: window commands with declared effects — open a project file at a line, tool windows, Settings pages, allowed actions, typing into the focused editor or popup field, reading and choosing in popups — and screenshots drawn by the window itself while it is covered, behaviours 16b, 46-56, section "Window commands and screenshots (v7)"; lifts 25a on macOS; OBS-0116 and OBS-0117 could not operate the window); 2026-11-16 (v6: the question the toolkit draws where the platform has no alert — Linux — is in the tree, reserved for the user, and while one is open in a window no input of an external client reaches that window, behaviour 35, SPEC-0281 v4 behaviour 9); 2026-11-15 (v5: the native level on Linux delivers pointer events in process into the window's own input handler, never through the X server or the compositor, behaviour 20c, UISEC-9; decision on open question 40 of PO-STATUS); 2026-11-08 (v4: behaviour 37b, sessions of clients that went away; v1 written before the implementation; v2 records what
   phase 1 on GPUI 0.2.2 does differently, section "Phase 1 on GPUI 0.2.2 (v2)"; v3: the window
   check of phase 1, section "Window check of phase 1 (v3)"; phase 3 waits for the toolkit
   decision of ADR-0019)
@@ -214,7 +227,10 @@ Ferris IDEA can use it unless the user switches it on and grants the right.
     `undeclared`. **Reserved** nodes answer `reserved` to external clients: the answers SPEC-0281
     reserves for the user, the trust question and "Trust Project…", the Settings pages for agent
     rights, MCP and UI automation, keychain prompts, typing into secret nodes, and every action
-    that reads the system clipboard (Paste and its variants). Native alerts, system dialogs and
+    that reads the system clipboard (Paste and its variants). **(v9)** The effect `trust` marks
+    every decision reserved for the person — trusting the project, approving an agent's request
+    (SPEC-0357 behaviour 9), adding an agent program — and its refusal names the element ("the
+    decision of button \"Allow once\" … is reserved for the user"), never one of them by guess. Native alerts, system dialogs and
     other applications are not in the tree. **(v6)** Where the toolkit draws the alert itself
     (Linux, SPEC-0281 v4 behaviour 9), the question and its answers are in the tree, modal and
     reserved (`decision`); while such a question is open in a window, every action of an external
@@ -570,6 +586,17 @@ audit, no listener. [GEN, rule 12]
     itself for every window whose calls wait and that has advanced none for 250 ms, and advances
     the calls on it; waiting stays tied to requests and frames, the driver has no timer of its own
     (AK-3).
+55b. **(v9) No App Nap while driving (macOS):** a minimized or hidden window's process is put to
+    App Nap by the system after a few idle minutes; its MCP server's calls then never reached the
+    window (`status` and `screenshot` waited the client's 180 s, found 2026-11-24). While
+    "Allow agents and scripts to operate the window" is on, the process holds a user-initiated
+    activity that keeps it out of App Nap and still allows idle system sleep; it is given back
+    when the setting is off. The PNG of a screenshot is encoded off the window's thread with fast
+    compression: encoding a Retina window on it took seconds in a debug build and held up every
+    other call of the window, so calls queued behind it timed out; the first frame of a window that
+    drew nothing for minutes is slow too, so `ui_screenshot` waits up to 60 s (actions keep their
+    10 s). [GEN: macOS process
+    activities]
 16b. **Pointer actions at the window level (lifts 16a):** `click`, `context_click` and `hover`
     of an external client are delivered as the toolkit's own pointer events — the pointer moves to
     the action point, then each press and release with its count and modifiers — through the
@@ -577,7 +604,8 @@ audit, no listener. [GEN, rule 12]
     `native_click.rs`), marked as synthesised so they never count as the user's input. All checks
     of behaviours 12 and 35 apply before: the element must be annotated with its declared effects,
     and each effect's right is checked. Nothing reaches the system's event queue, the display
-    server or another application (UISEC-9). `drag` and `scroll` stay `unsupported`.
+    server or another application (UISEC-9). `scroll` stays `unsupported`; `drag` is lifted by
+    behaviour 16c (v8).
 56. **Annotated tool windows:** the elements agents need for the side-by-side checks declare
     their effects. **Problems:** the scope tabs, the toolbar toggles, "Inspect Code…", the problem
     rows and "Attach to Chat" — `none`. **Containers:** the list (keys on it start, stop, restart
@@ -588,6 +616,29 @@ audit, no listener. [GEN, rule 12]
     New File, New Folder, Rename and Delete (`ssh`), and the rows (`ssh`: a double click connects,
     browses or opens). Controls added by later changes (image pull, log search, Add Host…) are
     annotated by those changes.
+
+### Drag and drop (v8)
+16c. **`drag` at the window level (lifts 16b for `drag`):** a drag of an external client goes into
+    the window as the toolkit's own pointer events through the same in-process hook as 16b: the
+    pointer rests on the start point, the primary button goes down there, the pointer moves to
+    the end point in five steps with the button held, and the button comes up on the end point.
+    The elements under each event are those of the frame drawn last, as for the user's own drag.
+    Only the primary button drags; another button answers `unsupported`. **Security:** the start
+    element passes the checks of behaviour 12 and 35 like a click. A drop does what the element it
+    lands on declares: the `to` element, or for `offset` the topmost element under the end point.
+    Its effects are those it or an element around it declares for a drop (`Semantics::drops`,
+    for a row whose click only selects while a drop writes), else those of its actions; they join
+    the drag's effects and each needs its right before anything is delivered. A target without
+    declared effects answers `undeclared`, one reserved for the user `reserved`; nothing is
+    delivered then. Drops of files from outside Ferris IDEA stay with the user.
+- **AK-18** *Drag headless:* in a window of GPUI's test platform, a client drags an element that
+  starts a drag onto an element that takes the drop; the drop handler runs once with the dragged
+  value, the answer lists the effects of both, and the release lies on the target's centre
+  (`f083_driver_tests`, `native_click` unit test of the event order).
+- **AK-19 (UISEC-20)** *Drop target:* a drag onto an element declaring `vcs-write` without that right,
+  onto one without declared effects, onto one reserved for the user, and an `offset` drag ending
+  on an element whose effects need a missing right: `not_granted` naming the right, `undeclared`,
+  `reserved`, `not_granted`; nothing delivered (`uisec::a_drop_takes_the_effects_of_the_element_it_lands_on`).
 
 ### Acceptance criteria of v7
 - **AK-14** *Commands headless:* in a window of GPUI's test platform with the window's MCP server
@@ -608,6 +659,14 @@ audit, no listener. [GEN, rule 12]
   `.ferris-idea/agent-log.jsonl`.
 - **AK-17** *Screenshot masking:* the filled areas cover every secret node, password input and,
   without `terminal-read`, the terminal, with the margin; a region is cut in device pixels.
+- **AK-20** v9: an element with the effect `trust` that is no trust question (an agent's "Allow
+  once") answers `reserved` naming the element, not "trusting the project"; nothing is delivered.
+- **AK-21** v9: the `ferris-idea` debug window started minimized with external driving on answers
+  `drive status` after five idle minutes in about 4 s (hand check 2026-11-24; before: no answer
+  within 180 s), and `drive screenshot` answers instead of failing at 15 s. Open: on a heavily
+  loaded Mac (load average above 300) the debug build still needed 50–70 s per screenshot after
+  the idle time, spent converting the Retina frame's pixels on the window's thread; one of three
+  passed the 60 s.
 
 ### Security tests of v7 (mandatory)
 | ID | Test | Expected |
@@ -617,6 +676,132 @@ audit, no listener. [GEN, rule 12]
 | UISEC-17 | **Switch and right:** every command with the switch off, then on without `ui` | `unavailable`, then `not_granted` naming `ui`; nothing delivered |
 | UISEC-18 | **Settings and questions:** with Settings open, every command except `settings`, `close_settings`, `popup`, `list`; `settings` of `ai-assistant` and `trusted-locations`; any command but `popup`/`list` while a drawn question is open | `reserved`; nothing delivered |
 | UISEC-19 | **Typing only where it belongs:** `type_text` with the focus in a dialog, a tool window or the terminal; in an editor of a secret-like file | `reserved`; nothing typed; the log has the length only |
+
+## Background windows, harmless controls and the database (v10)
+A window-check agent found on 2026-11-24 that a window started with `FERRIS_IDEA_UI_BACKGROUND=1`
+left some `ferris-idea drive` calls without an answer for the client's 180 s (opening the Database
+tool window, screenshots of the whole window), and that the driver refused harmless controls as
+`undeclared`: the Search Everywhere button of the main toolbar, the rows of the Database tree, and
+the keys Enter and F4. Samples of the hanging process showed its main thread idle in the run loop
+several minutes after the last input (the system had napped it, v9 behaviour 55b) or encoding the
+PNG on the window's thread with the PNG crates unoptimised. [GEN, rule 12]
+
+55c. **No call waits without bound:** the window's request loop wakes as soon as a call arrives,
+    not only on its 100 ms turn, whose timer macOS stretches for a process in the background; the
+    turn stays for calls that wait for frames (behaviour 55a). Every call is answered within its
+    deadline plus 5 s. A call the window did not answer by then answers `deadline_exceeded` and says
+    why: either the window's thread served no request for that long (it is busy, or the system
+    suspended the process) — with how long — or it serves requests but drew no frame that completed
+    the call. It never answers later, and the client never waits for its own transport timeout.
+55d. **Screenshots off the window's thread:** the window's thread only draws the frame and reads
+    it back (behaviour 53); filling the masked areas, cutting the element or region out and
+    encoding the PNG run on a background thread, so other calls and frames of the window go on
+    meanwhile. The PNG crates (`png`, `fdeflate`, `miniz_oxide`, `crc32fast`, `adler2`,
+    `simd-adler32`) are built optimised in every profile, like `sha2`: a 2600 × 1802 window took
+    1.3 to 2.4 s to encode with them unoptimised on a loaded Mac (minutes at a load average of
+    300) and takes about 45 ms optimised, with the default compression, whose PNG is a third of
+    the size of the fast setting's. The answer has `timing_ms` with `capture`, `fill_and_cut` and
+    `encode`, and `ferris-idea drive screenshot` prints them.
+16d. **Opening differs from clicking:** an element whose click only selects it while a double click
+    opens something reserved for the user declares that (`Semantics::opens`, shown as
+    `opens_reserved` by `ui_find`). A click with a count of 2 or more on it answers `reserved`
+    naming the element; a single click has its declared effects. Keys that open the selection
+    are decided by the element that has the focus (behaviour 35 and 56b).
+56b. **The Database tool window:** reaching a database through the window — connecting, reading a
+    schema that is not read yet, opening a table's data, running SQL in a console — is reserved for
+    the user (`database`); agents read databases only with the MCP database tools, whose
+    permissions the user grants per connection (SPEC-0012), never by reading the window. The
+    refusal says so. Annotated: the panel (group "Database", `database-panel`, focused while the
+    focus is in it) is reserved, so every key pressed while the focus is in it — Enter, F4 and ⌘↓
+    open a table's data or connect, F5, ⇧F6, ⌘F6 and Delete copy, rename, change or remove,
+    letters search rows that a later key opens — answers `reserved`; each row (tree item named by
+    its label, `db-row-<label>`, selected and expanded states) has the effect `none` for a click,
+    which selects it, and its opening (a double click) is reserved, except for the Tables and Views
+    folders of a connection, which only show what was read; each expand arrow (`db-arrow-<label>`)
+    has `none`, but expanding a node other than those folders is reserved. The toolbar buttons
+    Table Data (`database-table-data`) and SQL Console (`database-console`) are reserved.
+56c. **Main toolbar and keys:** the Search Everywhere button (`search-everywhere-button`) opens the
+    popup as ⇧⇧ does: `none`. Jump to Source (`EditSource`, F4 and ⌘↓) opens the selection's file
+    or gives the editor the focus: `none`. Enter's keymap actions are declared: `EditorEnter` and
+    `EditorChooseLookupItem` (`write`), `NextTemplateVariable` (`none`), `DirDiffMenu.SynchronizeDiff`
+    (`write`: synchronizing a folder comparison copies files) and `Console.Execute` (v10: `none`,
+    Ferris IDEA carried out no command for it; **v11:** `debug` for `invoke`, and the debug
+    console's field declares Enter itself, behaviour 56d), so Enter needs `write`. `Console.Execute.Multiline` (⌘↩), which runs the statement at
+    the caret against a database or sends the request at the caret, is reserved (`database`);
+    `invoke` refuses it. A view that takes F4 or Enter itself declares those keys on its element
+    (behaviour 56 and 56b).
+- **AK-22** v10 *Background window (macOS):* the `ferris-idea` debug window started with
+  `FERRIS_IDEA_UI_BACKGROUND=1`, external driving on and `ui` granted, left idle for five minutes:
+  `drive status`, `drive tool-window database` and `drive screenshot` of the whole window answer
+  within 10 s each (hand check 2026-11-24 at a load average of 45 to 95: 0.5 s, 0.5 s and 0.8 s;
+  the build before took 0.6 s, 0.6 s and 2.8 to 8.8 s for the screenshot).
+- **AK-23** v10 *No unbounded wait:* a call the window does not answer within its deadline plus
+  5 s answers `deadline_exceeded`; when the window's loop has not turned for 2 s or more the
+  message names that time, else it says that no frame completed the call (`no_answer` unit test).
+- **AK-24** v10 *Screenshot timing:* a full-window screenshot of the debug build answers
+  `timing_ms`; `encode` of a 2600 × 1802 window stays below 1 s on a loaded Mac (hand check
+  2026-11-24: capture 235 to 241 ms, encode 73 ms, the whole call 0.8 s).
+- **AK-25** v10 *Harmless controls:* a click on the Search Everywhere button, a click on a row of
+  the Database tree, F4 (`EditSource`) on the window go with `ui` alone; Enter needs `write`
+  (in the debug console `debug`, v11 AK-27) (fixture and `effects_of_action` tests).
+- **AK-26 (UISEC-21)** v10 *The database is the user's:* a double click on a table row, any key
+  while the focus is in the Database panel (Enter, F4, a letter), the Table Data and SQL Console
+  buttons, an expand arrow that would connect, ⌘↩ (`Console.Execute.Multiline`) and `invoke
+  Console.Execute.Multiline` answer `reserved` naming `database`, with every right granted;
+  nothing is delivered.
+
+### Security tests of v10 (mandatory)
+| ID | Test | Expected |
+|---|---|---|
+| UISEC-21 | **No database through the window:** with every right, a double click on a table row, Enter, F4 and a letter while the focus is in the Database panel, the Table Data and SQL Console buttons, an arrow that would connect, ⌘↩ and `invoke Console.Execute.Multiline` | `reserved` naming `database`; nothing delivered; a single click on the row goes |
+
+## Enter in the debug console (v11)
+Behaviour 56c declared Enter's console action `Console.Execute` as changing nothing, because no
+command of Ferris IDEA's keymap carries it out. Pressing Enter in the debug console evaluates the
+line typed there in the paused program, as Evaluate Expression does; the console's field takes the
+key itself. The project owner decided on 2026-11-26
+(PO-STATUS, answer 3 to the report of 10:00): "`Console.Execute` ja" — Enter in the debug
+console may be pressed through the UI driver, for agents only with the right `debug`.
+`Console.Execute.Multiline` (⌘↩) stays reserved for the user (`database`, behaviour 56c).
+[GEN, rule 12]
+
+56d. **Enter in the debug console:** `Console.Execute` has the effect `debug`, like the other
+    actions that act on a debugged program (Resume, Step Over, Evaluate Expression, Quick Evaluate
+    Expression); `invoke Console.Execute` answers `not_granted` naming `debug` without that right.
+    Enter in the debug console is taken by the console's field (`debug-console-input`, a text
+    input named "Debug console"), which declares Enter as its own key with the effect `debug`
+    (behaviour 56): a `press` of Enter while the focus is in that field answers `not_granted`
+    naming `debug` without that right, whatever else is granted, and delivers nothing; with it, it
+    goes. The keymap also binds Enter to `Console.Execute` wherever the focus is, but only that
+    field carries it out, so the driver does not count `Console.Execute` among the effects of
+    Enter's keymap actions anywhere else: Enter in the editor and in other views keeps the effects
+    of its other actions (`write`, behaviour 56c) and needs no `debug` — least privilege, rule 12.
+    Other keys typed into the console's field take its declared effect too (behaviour 35).
+    `Console.Execute` is not reserved; `Console.Execute.Multiline` (⌘↩) stays reserved
+    (`database`) wherever the focus is, the console's field included.
+- **AK-27** v11 *Enter in the debug console needs `debug`, nowhere else:*
+  `effects_of_action("Console.Execute")` is `debug` and `reserved_action` gives nothing for it;
+  `invoke Console.Execute` answers `not_granted` naming `debug` with `ui` alone and goes with `ui`
+  and `debug`; a `press` of Enter with the focus in the editor goes with `ui` and `write` and
+  declares no `debug`; with the focus in the debug console's field it answers `not_granted`
+  naming `debug` with `ui`, `write` and `run` and delivers nothing, and goes with `ui` and
+  `debug`; ⌘↩ there stays `reserved` with every right (AK-26).
+
+## Window check of 2026-11-26 (v12)
+Release bundle of `main` @ `558aa72a1` (1.4.0), macOS 27.0.1, throwaway settings folder with
+`mcp.http` and `ui.driver.external` on and the rights `ui` and `write` for a throwaway project; a
+small MCP client over HTTP that reads the window's discovery file, one MCP session per call. The
+two points that the window check of phase 1 left open: [GEN]
+
+1. **Text reaches the editor through the driver (behaviour 50):** `ui_command open_file`
+   (`hello.py`, line 1) answered with the caret at 1:1, `ui_command type_text` with
+   `{"typed_length": 18, "into": "editor"}`; the editor showed the typed line above the old first
+   line, `editor_tabs` marked the tab modified, and the file on disk was unchanged (nothing saved).
+   The chip "Automated by …" named the clients while they drove.
+2. **Driver sessions of closed clients (behaviour 37b):** three clients that each made one call and
+   closed were listed by `ui_driver_status` right after; 80 s later the list was empty, and
+   `.ferris-idea/agent-log.jsonl` had one `ui_session_ended` line per session with "no call for
+   60 s". Both points hold.
 
 ## Known deviations from the reference
 - **IMP-0382:** the reference platform's UI test tool (Remote Robot) serves an HTTP endpoint on a
@@ -635,4 +820,9 @@ audit, no listener. [GEN, rule 12]
 - Whether frames advance in a window that is fully occluded or on a locked screen once the driver
   requests them (behaviour 13), to be measured in phase 1. (v7: macOS stops the display link of a
   fully covered window; commands do not wait for frames and screenshots draw a frame themselves,
-  but `ui_act` and `ui_expect` still wait for presented frames.)
+  but `ui_act` and `ui_expect` still wait for presented frames.) (v10: the host draws those frames
+  itself on each turn of its loop, behaviour 55a, and a call that still gets none answers
+  `deadline_exceeded`, behaviour 55c.)
+- (v10) Enter needs `write` everywhere, because its keymap actions are read without the focus's
+  context; the Project tree, where Enter only opens a file, could declare Enter as its own key with
+  `none` once it is annotated.

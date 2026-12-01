@@ -176,3 +176,113 @@ fn servers_in_safe_mode() {
     assert_eq!(safe_mode("gopls").0, SafeMode::Unchanged);
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// SPEC-0042 v28 AK-55 (behaviour 17a): in a project of the reference IDE without a build file
+/// jdtls gets the modules' source and test folders as `sourcePaths` and, in a trusted project
+/// only, the jars of the libraries as `referencedLibraries` (inside the project and in the local
+/// Maven repository; a jar outside both, a missing one and another macro left out).
+#[test]
+fn jdtls_gets_the_folders_and_libraries_of_an_idea_project() {
+    let base = std::env::temp_dir().join(format!("ferris-idea-idea-libs-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let (bin, root, repo) = (base.join("bin"), base.join("p"), base.join("m2"));
+    for d in [
+        bin.clone(),
+        root.join(".idea/libraries"),
+        root.join("core/src/core"),
+        root.join("core/test"),
+        root.join("app/src"),
+        root.join("lib"),
+        repo.join("org/x/1"),
+    ] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    std::fs::write(root.join("lib/textpad.jar"), b"PK").unwrap();
+    std::fs::write(root.join("lib/own.jar"), b"PK").unwrap();
+    std::fs::write(repo.join("org/x/1/x-1.jar"), b"PK").unwrap();
+    std::fs::write(base.join("outside.jar"), b"PK").unwrap();
+    std::fs::write(
+        root.join(".idea/modules.xml"),
+        r#"<project version="4"><component name="ProjectModuleManager"><modules>
+<module fileurl="file://$PROJECT_DIR$/core/core.iml" filepath="$PROJECT_DIR$/core/core.iml" />
+<module fileurl="file://$PROJECT_DIR$/app/app.iml" filepath="$PROJECT_DIR$/app/app.iml" />
+</modules></component></project>"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("core/core.iml"),
+        r#"<module type="JAVA_MODULE" version="4"><component name="NewModuleRootManager" inherit-compiler-output="true">
+<content url="file://$MODULE_DIR$"><sourceFolder url="file://$MODULE_DIR$/src" isTestSource="false" /><sourceFolder url="file://$MODULE_DIR$/test" isTestSource="true" /><sourceFolder url="file://$MODULE_DIR$/gone" isTestSource="false" /></content>
+<orderEntry type="inheritedJdk" /><orderEntry type="sourceFolder" forTests="false" />
+<orderEntry type="library" name="textpad" level="project" />
+<orderEntry type="module-library"><library><CLASSES><root url="jar://$MODULE_DIR$/../lib/own.jar!/" /></CLASSES></library></orderEntry>
+</component></module>"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("app/app.iml"),
+        r#"<module type="JAVA_MODULE" version="4"><component name="NewModuleRootManager" inherit-compiler-output="true">
+<content url="file://$MODULE_DIR$"><sourceFolder url="file://$MODULE_DIR$/src" isTestSource="false" /></content>
+<orderEntry type="inheritedJdk" /><orderEntry type="module" module-name="core" />
+</component></module>"#,
+    )
+    .unwrap();
+    let outside = base.join("outside.jar").display().to_string();
+    std::fs::write(
+        root.join(".idea/libraries/textpad.xml"),
+        format!(
+            r#"<component name="libraryTable"><library name="textpad"><CLASSES>
+<root url="jar://$PROJECT_DIR$/lib/textpad.jar!/" />
+<root url="jar://$PROJECT_DIR$/lib/missing.jar!/" />
+<root url="jar://$MAVEN_REPOSITORY$/org/x/1/x-1.jar!/" />
+<root url="jar://$USER_HOME$/y.jar!/" />
+<root url="jar://{outside}!/" />
+</CLASSES></library></component>"#
+        ),
+    )
+    .unwrap();
+    let path = std::env::join_paths([&bin]).unwrap();
+    program(&bin, "jdtls");
+    let full = resolve_for_mode(&path, LanguageId::Java, &root, false).unwrap();
+    let java = &full.initialization_options_with(&root, Some(repo.clone()))["settings"]["java"];
+    assert_eq!(
+        java["project"]["sourcePaths"],
+        serde_json::json!(["core/src", "core/test", "app/src"])
+    );
+    let lib = |p: PathBuf| p.display().to_string();
+    assert_eq!(
+        java["project"]["referencedLibraries"],
+        serde_json::json!([
+            lib(root.join("lib/own.jar")),
+            lib(root.join("lib/textpad.jar")),
+            lib(repo.join("org/x/1/x-1.jar")),
+        ])
+        .as_array()
+        .map(|a| {
+            let mut v: Vec<String> = a.iter().map(|s| s.as_str().unwrap().to_owned()).collect();
+            v.sort();
+            serde_json::json!(v)
+        })
+        .unwrap()
+    );
+    // Without the Maven repository its jar is left out.
+    let java = &full.initialization_options_with(&root, None)["settings"]["java"];
+    assert_eq!(
+        java["project"]["referencedLibraries"]
+            .as_array()
+            .map(Vec::len),
+        Some(2)
+    );
+    // Safe mode: the folders, no libraries.
+    let safe = resolve_for_mode(&path, LanguageId::Java, &root, true).unwrap();
+    let java = &safe.initialization_options_with(&root, Some(repo))["settings"]["java"];
+    assert_eq!(
+        java["project"]["sourcePaths"].as_array().map(Vec::len),
+        Some(3)
+    );
+    assert!(java["project"]["referencedLibraries"].is_null());
+    // A build file wins: neither.
+    std::fs::write(root.join("pom.xml"), "<project/>").unwrap();
+    assert!(crate::java_roots::referenced_libraries(&root, None).is_empty());
+    let _ = std::fs::remove_dir_all(&base);
+}

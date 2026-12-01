@@ -150,13 +150,7 @@ fn save_png(file: &Path, images: &[(String, String)]) -> Result<(), Failure> {
         .map_err(|e| Failure::Failed(format!("the image is not base64: {e}")))?;
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let mut out = options
-        .open(file)
+    let mut out = ferris_idea_core::private_fs::open(file, &mut options)
         .map_err(|e| Failure::Usage(format!("{}: {e}", file.display())))?;
     std::io::Write::write_all(&mut out, &bytes)
         .map_err(|e| Failure::Failed(format!("{}: {e}", file.display())))?;
@@ -531,10 +525,20 @@ fn print(json_out: bool, verb: &str, result: &Value) {
             "ok: {} holds",
             result["matcher"].as_str().unwrap_or("assertion")
         ),
-        "screenshot" => println!(
-            "ok: {}x{} pixels at scale {}, {} area(s) filled",
-            result["width"], result["height"], result["scale"], result["masked"]
-        ),
+        "screenshot" => {
+            println!(
+                "ok: {}x{} pixels at scale {}, {} area(s) filled",
+                result["width"], result["height"], result["scale"], result["masked"]
+            );
+            // Where the time went (`SPEC-0319` v10 behaviour 55d).
+            let t = &result["timing_ms"];
+            if t.is_object() {
+                println!(
+                    "time: capture {} ms, fill and cut {} ms, encode {} ms",
+                    t["capture"], t["fill_and_cut"], t["encode"]
+                );
+            }
+        }
         "popup" => {
             if result["open"] == json!(true) {
                 println!("{} popup:", result["kind"].as_str().unwrap_or("?"));

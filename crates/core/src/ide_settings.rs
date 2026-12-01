@@ -410,7 +410,13 @@ pub struct AppearanceSettings {
     /// The startup animation while start-up work runs (`SPEC-0355` v2 behaviour 23); on by
     /// default, off shows nothing.
     pub startup_animation: bool,
+    /// The zoom of every window in percent, 100 for none (`SPEC-0061` v20 behaviour 69; clamped
+    /// to [`IDE_ZOOMS`]).
+    pub ide_zoom: u16,
 }
+
+/// The smallest and the largest zoom of the windows in percent (`SPEC-0061` v20 behaviour 69).
+pub const IDE_ZOOMS: (u16, u16) = (50, 200);
 
 impl Default for AppearanceSettings {
     fn default() -> Self {
@@ -423,6 +429,7 @@ impl Default for AppearanceSettings {
             compact_mode: false,
             editor_scheme: String::new(),
             startup_animation: true,
+            ide_zoom: 100,
         }
     }
 }
@@ -496,6 +503,45 @@ pub struct AiSettings {
     /// default of 24 000.
     #[serde(default)]
     pub attachment_chars: usize,
+    /// Model for inline completion (`SPEC-0157` v3 behaviour 6); empty uses `model`.
+    #[serde(default)]
+    pub completion_model: String,
+    /// Endpoint for inline completion; empty uses `endpoint`. Its key is the one stored for its
+    /// host, never a second copy.
+    #[serde(default)]
+    pub completion_endpoint: String,
+    /// How inline completion asks (`SPEC-0157` v3 behaviour 7).
+    #[serde(default)]
+    pub completion_api: CompletionApi,
+}
+
+/// How inline completion asks its endpoint (`SPEC-0157` v3 behaviour 7).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CompletionApi {
+    /// Chat completions with a prompt that marks the caret.
+    #[default]
+    Chat,
+    /// The completions API with `prompt` and `suffix` (fill in the middle).
+    Fim,
+}
+
+impl CompletionApi {
+    /// The value kept in the settings file.
+    pub fn id(self) -> &'static str {
+        match self {
+            CompletionApi::Chat => "chat",
+            CompletionApi::Fim => "fim",
+        }
+    }
+
+    /// The name on the settings page.
+    pub fn label(self) -> &'static str {
+        match self {
+            CompletionApi::Chat => "Chat",
+            CompletionApi::Fim => "Fill in the middle",
+        }
+    }
 }
 
 /// How Claude with the user's Claude plan is used (`SPEC-0160` v2 behaviour 6).
@@ -854,6 +900,8 @@ impl IdeSettings {
             e.font_family = DEFAULT_FONT.into();
         }
         e.tabs = e.tabs.clone().clamped();
+        let a = &mut self.appearance;
+        a.ide_zoom = a.ide_zoom.clamp(IDE_ZOOMS.0, IDE_ZOOMS.1);
         let cs = &mut self.code_style;
         cs.right_margin = cs.right_margin.clamp(RIGHT_MARGINS.0, RIGHT_MARGINS.1);
         cs.indents
@@ -1271,6 +1319,9 @@ mod tests {
             ("ai.model", "local"),
             ("ai.subscription", "claude"),
             ("ai.claude_plan_mode", "terminal"),
+            ("ai.completion_api", "fim"),
+            ("ai.completion_endpoint", "http://localhost:8080/v1"),
+            ("ai.completion_model", "coder"),
             ("vcs.update_method", "rebase"),
             ("vcs.protected_branches", "release/*"),
             ("database.report_url", "off"),
@@ -1449,6 +1500,26 @@ mod tests {
         );
         std::fs::write(&file, "[appearance]\nstartup_animation = false\n").unwrap();
         assert!(!load_ide_settings(&file).appearance.startup_animation);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// SPEC-0061 v20 AK-38 (behaviour 69): the zoom is 100 % for a file written before it, kept
+    /// as written, and clamped to 50–200 %.
+    #[test]
+    fn ide_zoom_is_kept_and_clamped() {
+        let dir = std::env::temp_dir().join(format!("ferris-idea-zoom-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("settings.toml");
+        std::fs::write(&file, "[appearance]\nsync_with_os = true\n").unwrap();
+        assert_eq!(load_ide_settings(&file).appearance.ide_zoom, 100);
+        for (written, read) in [(125, 125), (20, 50), (900, 200)] {
+            std::fs::write(&file, format!("[appearance]\nide_zoom = {written}\n")).unwrap();
+            assert_eq!(
+                load_ide_settings(&file).appearance.ide_zoom,
+                read,
+                "{written}"
+            );
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -24,7 +24,7 @@ pub const DEBUG_PORTS: [u16; 3] = [5005, 5678, 9229];
 pub const DATABASE_PORTS: [u16; 6] = [5432, 3306, 1433, 1521, 6379, 27017];
 
 /// Words in a command line that mark a debug adapter or a debuggee waiting for a debugger.
-const DEBUG_WORDS: [&str; 7] = [
+const DEBUG_WORDS: [&str; 10] = [
     "jdwp",
     "debugpy",
     "lldb-server",
@@ -32,6 +32,9 @@ const DEBUG_WORDS: [&str; 7] = [
     "--inspect",
     "dlv",
     "ptvsd",
+    "js-debug",
+    "dapdebugserver",
+    "lldb-dap",
 ];
 
 /// One listening socket on the host.
@@ -256,6 +259,27 @@ fn listener_command(
         .unwrap_or_default()
 }
 
+/// The command of a debug adapter above `pid` (up to `stop`, this backend), if there is one. A
+/// program a debug adapter started can listen for its debugger without saying so on its command
+/// line: js-debug starts `node ./main.js` and opens the inspector through `NODE_OPTIONS`. Its port
+/// is a debug port all the same and is never offered or forwarded (`ADR-0025` §6, `SPEC-0322`;
+/// window check of 2026-11-26).
+fn debugger_above(pid: u32, tree: &HashMap<u32, (u32, String)>, stop: u32) -> Option<String> {
+    let mut at = tree.get(&pid)?.0;
+    for _ in 0..64 {
+        if at == stop || at <= 1 {
+            return None;
+        }
+        let (parent, command) = tree.get(&at)?;
+        let lower = command.to_lowercase();
+        if DEBUG_WORDS.iter().any(|w| lower.contains(w)) {
+            return Some(command.clone());
+        }
+        at = *parent;
+    }
+    None
+}
+
 /// Ports that programs started by this backend (terminals, runs and their children) listen on.
 pub fn detect() -> Vec<Listening> {
     let tree = processes();
@@ -264,7 +288,12 @@ pub fn detect() -> Vec<Listening> {
     let fresh = commands_of(&found.iter().map(|(pid, ..)| *pid).collect());
     let mut by_port: BTreeMap<u16, Listening> = BTreeMap::new();
     for (pid, address, port) in found {
-        let command = listener_command(pid, &fresh, &tree);
+        let mut command = listener_command(pid, &fresh, &tree);
+        if let Some(adapter) = debugger_above(pid, &tree, std::process::id()) {
+            // Only for the kind: the answer shows the program's name alone (SEC-10).
+            command.push(' ');
+            command.push_str(&adapter);
+        }
         by_port.entry(port).or_insert(Listening {
             port,
             address,
@@ -588,6 +617,37 @@ mod tests {
         // The kind follows the fresh command: a debugger is not offered as a service.
         let node: HashMap<u32, String> = [(7, "node --inspect=9230 app.js".to_owned())].into();
         assert_eq!(kind(9230, &listener_command(7, &node, &tree)), "debug");
+    }
+
+    /// Window check of 2026-11-26: js-debug started `node ./main.js` with the inspector opened
+    /// through `NODE_OPTIONS`, and its port was offered and forwarded as a service. A listener
+    /// below a debug adapter is a debuggee; one below the backend alone is not.
+    #[test]
+    fn a_program_below_a_debug_adapter_listens_for_its_debugger() {
+        let tree: HashMap<u32, (u32, String)> = [
+            (10, (1, "ferris-idea serve --stdio".to_owned())),
+            (
+                20,
+                (
+                    10,
+                    "node /opt/js-debug-1.95.3/js-debug/src/dapDebugServer.js /tmp/d/dap.sock"
+                        .to_owned(),
+                ),
+            ),
+            (30, (20, "node ./main.js".to_owned())),
+            (40, (10, "sh -c run".to_owned())),
+            (50, (40, "python3 -m http.server 8080".to_owned())),
+        ]
+        .into();
+        let adapter = debugger_above(30, &tree, 10).expect("below js-debug");
+        assert_eq!(kind(55944, &format!("node ./main.js {adapter}")), "debug");
+        assert_eq!(debugger_above(50, &tree, 10), None);
+        assert_eq!(
+            debugger_above(20, &tree, 10),
+            None,
+            "the adapter itself is named by its own line"
+        );
+        assert_eq!(kind(55944, "node ./main.js"), "service");
     }
 
     /// The fresh read covers the process asked for (this test process itself).

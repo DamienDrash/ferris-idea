@@ -1,6 +1,8 @@
 # SPEC-0067: Search Everywhere popup
 
-- **Version:** 13 · **Date:** 2026-11-17 (v13: the rows item of v5 had the number of Close, 5; it is behaviour 23 now, no change of behaviour); 2026-11-14 (v12: the focus goes back to the element that had it — a list or tree of the tool window, not only the window —, and a tool window counts as focused wherever in it the focus is, behaviour 21, AK-13; second window check of 2026-11-14; v11: `SearchEverywhere.NavigateToNextGroup` and `SearchEverywhere.NavigateToPrevGroup` go from group to group of the results, behaviour 22, AK-12; sixth package of docs/research/KEYMAP_COVERAGE.md; v10: the focus goes back to the tool window that had it when the popup closes or runs an action, behaviour 21); 2026-11-13 (v9: an Endpoints tab that searches the rows of the Endpoints tool window by path, HTTP method and handler, opened by `GotoUrlAction`, behaviour 20; v8: `TextSearchAction` opens the Text tab and ⇧Enter is the keymap action `OpenInRightSplit`, behaviour 19; v7: Tab, ⇧Tab and Enter of the popup are the keymap actions `SearchEverywhere.NextTab`, `SearchEverywhere.PrevTab` and `SearchEverywhere.SelectItem`, behaviour 18); 2026-11-12 (v6: the files are the project's own sources and the popup says what it left out, behaviour 13, SPEC-0031 v5); 2026-11-06 (v2: readable rows, raised popup; v3: action titles; v4: only
+- **Version:** 14 · **Date:** 2026-11-26 (v14: a `/` command per tab, completed by
+  `SearchEverywhere.CompleteCommand`, Tab, behaviour 24, AK-14; thirteenth package of
+  docs/research/KEYMAP_COVERAGE.md); 2026-11-17 (v13: the rows item of v5 had the number of Close, 5; it is behaviour 23 now, no change of behaviour); 2026-11-14 (v12: the focus goes back to the element that had it — a list or tree of the tool window, not only the window —, and a tool window counts as focused wherever in it the focus is, behaviour 21, AK-13; second window check of 2026-11-14; v11: `SearchEverywhere.NavigateToNextGroup` and `SearchEverywhere.NavigateToPrevGroup` go from group to group of the results, behaviour 22, AK-12; sixth package of docs/research/KEYMAP_COVERAGE.md; v10: the focus goes back to the tool window that had it when the popup closes or runs an action, behaviour 21); 2026-11-13 (v9: an Endpoints tab that searches the rows of the Endpoints tool window by path, HTTP method and handler, opened by `GotoUrlAction`, behaviour 20; v8: `TextSearchAction` opens the Text tab and ⇧Enter is the keymap action `OpenInRightSplit`, behaviour 19; v7: Tab, ⇧Tab and Enter of the popup are the keymap actions `SearchEverywhere.NextTab`, `SearchEverywhere.PrevTab` and `SearchEverywhere.SelectItem`, behaviour 18); 2026-11-12 (v6: the files are the project's own sources and the popup says what it left out, behaviour 13, SPEC-0031 v5); 2026-11-06 (v2: readable rows, raised popup; v3: action titles; v4: only
   Shift tapped alone counts, OBS-0021 item 12; v5: side-by-side comparison OBS-0023 — Classes and Text
   tabs, recent files, marks, footer, right split, preview, non-project items, filter, calculator,
   settings pages, Find window)
@@ -188,6 +190,21 @@ Everywhere.
     another group of the list is from `SearchEverywhereUI.java`, the stepping rule itself is
     Ferris IDEA's, GEN]
 
+24. **A command per tab (v14):** each tab has a command, `/` and its label in small letters:
+    `/all`, `/classes`, `/files`, `/symbols`, `/actions`, `/text`, `/endpoints`. While the query
+    is `/` and letters without a blank, a line under the field names the commands that start
+    with it, in the order of the tab row, and which tab Tab opens ("/all  /actions · ⇥ opens the
+    All tab"), or says that no command starts so; case does not matter.
+    `SearchEverywhere.CompleteCommand` (Tab in both bundled keymaps, on the key of
+    `SearchEverywhere.NextTab`) opens the tab of the first of those commands and empties the
+    query, so the next letters search that tab. On any other query, or a `/` query no command
+    starts with, the key goes on to the next action of its chord: Tab still switches to the next
+    tab (behaviour 18). Find Action lists the action as "Complete Command"; outside the popup it
+    does nothing. No MCP tool: `search_everywhere` takes the categories as a parameter
+    (behaviour 6). [OSS: id and keys of the ported keymaps, title from `ActionsBundle.properties`;
+    GEN: search popups that switch their scope by a typed prefix complete it with Tab; the
+    commands themselves are Ferris IDEA's, one per tab]
+
 ## Acceptance criteria
 - **AK-1** Rows grouped with empty groups hidden, selection skipping headings and wrapping, tab
   categories and limits (unit tests); search with cancellation stops early (unit test).
@@ -259,13 +276,20 @@ Everywhere.
   list, Find Action's Maximize Tool Window maximises that window, the window holds the focus
   again and the focused element is the one that had it; closing the popup without an action
   gives the focus back the same way.
+- **AK-14 (v14, behaviour 24)** `everywhere_model::tests::commands_complete_to_their_tab`: the
+  commands complete in tab order and in any case, a blank, a query without `/` and an unknown
+  command complete nothing, the hint line, Tab bound to the completion and to the next tab in both
+  bundled keymaps. In a window of the test harness
+  (`thirteenth_package_keymap.rs::tab_completes_a_command_of_search_everywhere`): on the Actions
+  tab `/fi` and Tab open the Files tab with an empty query; with `alpha` Tab opens the next tab and
+  keeps the query. Not compared next to the reference (OBS-0023 L18).
 
 ## Out of scope
-Jumping to the next or previous group of results and completing a command with Tab
-(`SearchEverywhere.NavigateToNextGroup`, `SearchEverywhere.NavigateToPrevGroup`,
-`SearchEverywhere.CompleteCommand`: the popup has neither operation).
+Until v11 jumping to the next or previous group of results, until v14 completing a command with
+Tab (behaviour 24).
 Usage-based ranking beyond recent files, symbols from language servers, a persistent index for very
-large workspaces, the reference's `/` commands (shortcuts to features of its plugins; OBS-0023 L18),
+large workspaces, the reference's own `/` commands (shortcuts to features of its plugins; OBS-0023
+L18: Ferris IDEA's commands are one per tab, behaviour 24),
 an "include disabled actions" switch (Ferris IDEA lists every action and says when one cannot run,
 v3), descriptions of actions in the footer and assigning a shortcut from the list (Keymap settings,
 SPEC-0105). Endpoints (v9): endpoints on the All tab, matching the query against a full URL with

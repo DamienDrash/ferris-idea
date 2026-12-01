@@ -35,8 +35,34 @@ credited in the release notes if they wish.
 
 ## Supported versions
 
-Only the latest version on `main` is supported. Earlier tags receive no fixes. There are no
-published releases or downloads yet.
+Only the latest release and the latest version on `main` are supported. Earlier releases receive
+no fixes.
+
+## Verifying a download
+
+Download only from the
+[releases of this repository](https://github.com/DamienDrash/ferris-idea/releases). Each file
+comes with a SHA-256 checksum; check it before you open the file:
+
+```sh
+shasum -a 256 -c FerrisIDEA-<version>-macos-arm64.dmg.sha256
+```
+
+The macOS app is signed with a Developer ID and notarized by Apple. After you copied it to
+Applications, both commands must succeed, and the second must name a notarized Developer ID:
+
+```sh
+codesign --verify --deep --strict --verbose=2 /Applications/FerrisIDEA.app
+spctl --assess --type execute --verbose /Applications/FerrisIDEA.app
+```
+
+Files that the release workflow of this repository builds also carry GitHub build provenance,
+listed in `SHA256SUMS`. Check one with the GitHub CLI:
+
+```sh
+gh attestation verify <file> --repo DamienDrash/ferris-idea
+sha256sum -c --ignore-missing SHA256SUMS
+```
 
 ## Scope
 
@@ -85,3 +111,6 @@ is already compromised; social engineering.
 
 The README lists these limits for users under
 [What the Model Does Not Cover](README.md#what-the-model-does-not-cover).
+
+The security design in one place (assets, trust boundaries, principles, countermeasures, residual
+risks): [docs/architecture/SECURITY_ASSURANCE.md](docs/architecture/SECURITY_ASSURANCE.md).

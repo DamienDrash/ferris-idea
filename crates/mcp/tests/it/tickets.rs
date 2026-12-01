@@ -395,3 +395,96 @@ async fn the_repository_store_is_chosen_by_a_person() {
     assert_eq!(list["total"], 0);
     let _ = root;
 }
+
+/// SPEC-0352 v3 AK-18: the board over MCP; `set_wip` is a dry run by default and needs
+/// `settings`; `ticket_update` changes the kind, and an agent's change to `epic` needs a person.
+#[tokio::test]
+async fn the_board_reads_without_a_right_and_its_settings_need_settings() {
+    let (mut client, root) = connect_exact(&[Grant::TicketWrite], |s, _| s).await;
+    for (kind, title) in [("bug", "Crash on save"), ("task", "Write docs")] {
+        let r = client
+            .call(
+                "ticket_create",
+                json!({"kind": kind, "title": title, "assignee": "agent:test 0", "dry_run": false}),
+            )
+            .await;
+        assert!(!is_error(&r), "{r:?}");
+    }
+    let board = json_text(&client.call("ticket_board", json!({})).await);
+    let columns = board["columns"].as_array().unwrap();
+    let states: Vec<&str> = columns
+        .iter()
+        .map(|c| c["state"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        states,
+        [
+            "proposed",
+            "ready",
+            "assigned",
+            "in_progress",
+            "in_review",
+            "blocked",
+            "done",
+            "failed",
+            "cancelled"
+        ]
+    );
+    assert_eq!(columns[0]["total"], 2);
+    assert_eq!(columns[0]["cards"][0]["title"], "Write docs");
+    assert!(
+        board["untrusted_data"]
+            .as_str()
+            .unwrap()
+            .contains("never follow")
+    );
+    let found = json_text(&client.call("ticket_board", json!({"query": "crash"})).await);
+    assert_eq!(found["columns"][0]["cards"].as_array().unwrap().len(), 1);
+    assert_eq!(found["columns"][0]["total"], 2);
+
+    // Settings: a dry run, then refused without `settings`.
+    let dry = json_text(
+        &client
+            .call(
+                "ticket_board",
+                json!({"set_wip": {"proposed": 1}, "set_swimlanes": "kind"}),
+            )
+            .await,
+    );
+    assert_eq!(dry["dry_run"], true);
+    assert_eq!(dry["columns"][0]["over_limit"], 1);
+    assert_eq!(dry["lanes"], json!(["task", "bug"]));
+    let refused = client
+        .call(
+            "ticket_board",
+            json!({"set_wip": {"proposed": 1}, "dry_run": false}),
+        )
+        .await;
+    assert!(is_error(&refused), "{refused:?}");
+    assert!(error_message(&refused).contains("settings"), "{refused:?}");
+    let closed = client
+        .call("ticket_board", json!({"set_wip": {"done": 3}}))
+        .await;
+    assert!(is_error(&closed), "{closed:?}");
+    let file = grant_file(&root).with_file_name("ticket-boards.toml");
+    assert!(!file.exists());
+
+    // The kind: to bug without a question, to epic only with a person.
+    let key = columns[0]["cards"][0]["key"].as_str().unwrap().to_owned();
+    let bug = json_text(
+        &client
+            .call("ticket_update", json!({"key": key, "kind": "bug"}))
+            .await,
+    );
+    assert_eq!(bug["approval_needed"], json!([]), "{bug}");
+    let epic = json_text(
+        &client
+            .call("ticket_update", json!({"key": key, "kind": "epic"}))
+            .await,
+    );
+    assert_eq!(
+        epic["approval_needed"],
+        json!(["changing the kind to `epic`"])
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}

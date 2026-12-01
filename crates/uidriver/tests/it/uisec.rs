@@ -81,6 +81,13 @@ fn uisec4_reserved_for_the_user() {
     let (r, c) = run_external(click("id=trust-project"), all);
     assert_eq!(r.unwrap_err().code, ErrorCode::Reserved);
     assert_eq!(delivered(&c), 0);
+    // An agent's Allow is refused naming the button, not as trusting the project (SPEC-0319 v9).
+    let (r, c) = run_external(click("id=agent-allow"), all);
+    let e = r.unwrap_err();
+    assert_eq!(e.code, ErrorCode::Reserved);
+    assert!(e.message.contains("\"Allow once\""), "{}", e.message);
+    assert!(!e.message.contains("trusting the project"), "{}", e.message);
+    assert_eq!(delivered(&c), 0);
     let typing = Op::Act {
         target: Target::Locator(Locator::id("connection-password")),
         action: Action::Type {
@@ -641,5 +648,291 @@ fn keys_take_the_effects_of_the_view_that_handles_them() {
     // Nothing focused, nothing declared: a letter is undeclared.
     let (r, n) = run(Target::Window, "s", false, &["ui", "run", "ports"]);
     assert_eq!(r.unwrap_err().code, ErrorCode::Undeclared);
+    assert_eq!(n, 0);
+}
+
+/// `SPEC-0319` v8 behaviour 16c: a drop does what the element it lands on declares. The drop
+/// target's effects join the drag's and need their rights; a target that declares nothing, or one
+/// reserved for the user, takes no drop of an external client, and nothing is delivered.
+#[test]
+fn a_drop_takes_the_effects_of_the_element_it_lands_on() {
+    let run = |to: Option<&str>, offset: Option<(f32, f32)>, grants: &[&str]| {
+        let mut engine = Engine::new();
+        let start = Instant::now();
+        let (actor, g) = external(grants);
+        let op = Op::Act {
+            target: Target::Locator(Locator::id("commit-message")),
+            action: Action::Drag {
+                to: to.map(|id| serde_json::json!({ "id": id })),
+                offset: offset.map(|(x, y)| ferris_idea_uidriver::action::Point { x, y }),
+            },
+            level: None,
+            force: false,
+        };
+        let id = engine.submit(WINDOW, request(op, actor, g), start).unwrap();
+        let (done, commands, _) =
+            run_until_done(&mut engine, id, start, Duration::from_secs(2), |f, _| {
+                tree(f, commit_window())
+            });
+        (done.expect("answered").reply.result, commands)
+    };
+    // Onto Commit: its vcs-write needs its right.
+    let (r, c) = run(Some("commit-button"), None, &["ui"]);
+    assert_eq!(r.unwrap_err().right.as_deref(), Some("vcs-write"));
+    assert_eq!(delivered(&c), 0);
+    let (r, c) = run(Some("commit-button"), None, &["ui", "vcs-write"]);
+    let r = r.unwrap();
+    assert_eq!(
+        r["effects"],
+        serde_json::json!(["none", "vcs-write"]),
+        "{r}"
+    );
+    assert_eq!(delivered(&c), 1);
+    // The inputs: the pointer rests on the start, the moves hold the button, the release is on
+    // the target's centre.
+    let inputs = c
+        .iter()
+        .find_map(|c| match c {
+            Command::Deliver { inputs, .. } => Some(inputs.clone()),
+            _ => None,
+        })
+        .unwrap();
+    assert!(matches!(
+        inputs.first(),
+        Some(ferris_idea_uidriver::Input::PointerMove { pressed: None, .. })
+    ));
+    assert!(matches!(
+        inputs.last(),
+        Some(ferris_idea_uidriver::Input::PointerUp { x, y, .. })
+            if (*x - 140.).abs() < 0.1 && (*y - 712.).abs() < 0.1
+    ));
+    // Onto an element without declared effects, or one reserved for the user: refused.
+    let (r, c) = run(Some("mystery"), None, &["ui", "write", "vcs-write", "run"]);
+    assert_eq!(r.unwrap_err().code, ErrorCode::Undeclared);
+    assert_eq!(delivered(&c), 0);
+    let (r, c) = run(Some("trust-project"), None, &["ui", "write", "vcs-write"]);
+    assert_eq!(r.unwrap_err().code, ErrorCode::Reserved);
+    assert_eq!(delivered(&c), 0);
+    // An offset drag lands on what lies at its end point: from the message field's centre
+    // (400, 575) by (-130, 137) onto Commit and Push, whose remote needs its right too.
+    let (r, c) = run(None, Some((-130., 137.)), &["ui", "vcs-write"]);
+    assert_eq!(r.unwrap_err().right.as_deref(), Some("remote"));
+    assert_eq!(delivered(&c), 0);
+}
+
+/// The Database tool window as its view annotates it (`SPEC-0319` v10 behaviour 56b): the panel
+/// reserved for every key, a connection row, the Tables folder, a table row whose double click
+/// opens its data, an arrow that would connect, the Table Data button; and Search Everywhere.
+fn database_window(focused: bool) -> Vec<El> {
+    use ferris_idea_uidriver::{AxAction, Reserved};
+    let mut els = commit_window();
+    els.push(El(
+        Semantics::new(Role::Group)
+            .name("Database")
+            .test_id("database-panel")
+            .focused(focused)
+            .effects(&[Effect::None])
+            .reserved(Reserved::Database),
+        r(0., 0., 400., 300.),
+    ));
+    let row = |label: &str, folder: bool| {
+        let s = Semantics::new(Role::TreeItem)
+            .name(label)
+            .test_id(format!("db-row-{label}"))
+            .action(AxAction::Click)
+            .effects(&[Effect::None]);
+        if folder {
+            s
+        } else {
+            s.opens_reserved(Reserved::Database)
+        }
+    };
+    els.push(El(row("lite", false), r(0., 20., 400., 24.)));
+    els.push(El(row("tables", true), r(0., 44., 400., 24.)));
+    els.push(El(row("items", false), r(0., 68., 400., 24.)));
+    els.push(El(
+        Semantics::new(Role::Button)
+            .name("Expand")
+            .test_id("db-arrow-lite")
+            .action(AxAction::Click)
+            .effects(&[Effect::None])
+            .reserved(Reserved::Database),
+        r(4., 24., 16., 16.),
+    ));
+    els.push(El(
+        Semantics::new(Role::Button)
+            .name("Table Data")
+            .test_id("database-table-data")
+            .action(AxAction::Click)
+            .reserved(Reserved::Database),
+        r(420., 0., 24., 24.),
+    ));
+    els.push(El(
+        Semantics::new(Role::Button)
+            .name("Search Everywhere")
+            .test_id("search-everywhere-button")
+            .action(AxAction::Click)
+            .effects(&[Effect::None]),
+        r(1200., 10., 24., 24.),
+    ));
+    els
+}
+
+/// UISEC-21, AK-25 and AK-26 (`SPEC-0319` v10 behaviours 16d, 56b, 56c): with every right, nothing
+/// reaches a database through the window — a double click on a table or connection row, keys
+/// while the focus is in the Database panel, the Table Data button, an arrow that would connect,
+/// ⌘↩ — and nothing is delivered; a single click on a row, Search Everywhere and F4 elsewhere go
+/// with `ui` alone, and Enter needs `write`.
+#[test]
+fn uisec21_no_database_through_the_window() {
+    let all = &[
+        "ui",
+        "write",
+        "vcs-write",
+        "run",
+        "debug",
+        "remote",
+        "ssh",
+        "http",
+        "ports",
+    ];
+    let run = |op: Op, focused: bool, grants: &[&str]| {
+        let mut engine = Engine::new();
+        let start = Instant::now();
+        let (actor, g) = external(grants);
+        let id = engine.submit(WINDOW, request(op, actor, g), start).unwrap();
+        let (done, commands, _) =
+            run_until_done(&mut engine, id, start, Duration::from_secs(2), |f, _| {
+                tree(f, database_window(focused))
+            });
+        (done.expect("answered").reply.result, delivered(&commands))
+    };
+    let clicks = |locator: &str, count: u8| Op::Act {
+        target: Target::Locator(Locator::parse(locator).unwrap()),
+        action: Action::Click {
+            button: Button::Left,
+            count,
+            modifiers: Vec::new(),
+            position: None,
+        },
+        level: None,
+        force: false,
+    };
+    let refused = |(r, n): (
+        Result<serde_json::Value, ferris_idea_uidriver::UiError>,
+        usize,
+    )| {
+        let e = r.unwrap_err();
+        assert_eq!(e.code, ErrorCode::Reserved, "{}", e.message);
+        assert!(e.message.contains("(database)"), "{}", e.message);
+        assert_eq!(n, 0, "nothing delivered: {}", e.message);
+        e
+    };
+    // A double click opens the table's data or connects: the user's.
+    let e = refused(run(clicks("id=db-row-items", 2), false, all));
+    assert!(e.message.contains("opening"), "{}", e.message);
+    assert!(e.hint.contains("MCP database tools"), "{}", e.hint);
+    refused(run(clicks("id=db-row-lite", 2), false, all));
+    // A single click selects: `ui` alone.
+    let (r, n) = run(clicks("id=db-row-items", 1), false, &["ui"]);
+    assert_eq!(r.unwrap()["effects"], serde_json::json!(["none"]));
+    assert_eq!(n, 1);
+    // A folder of what was read already opens with `ui` alone.
+    let (r, n) = run(clicks("id=db-row-tables", 2), false, &["ui"]);
+    assert!(r.is_ok(), "{r:?}");
+    assert_eq!(n, 1);
+    // The arrow that would connect and the Table Data button.
+    for id in ["id=db-arrow-lite", "id=database-table-data"] {
+        refused(run(clicks(id, 1), false, all));
+    }
+    // Every key while the focus is in the panel: Enter, F4, a letter of the speed search.
+    for keys in ["enter", "f4", "i"] {
+        refused(run(press(keys), true, all));
+    }
+    // ⌘↩ runs the statement at the caret, wherever the focus is.
+    refused(run(press("cmd-enter"), false, all));
+    // Elsewhere: Search Everywhere and F4 need `ui` alone, Enter needs `write`.
+    let (r, n) = run(clicks("id=search-everywhere-button", 1), false, &["ui"]);
+    assert!(r.is_ok(), "{r:?}");
+    assert_eq!(n, 1);
+    let (r, n) = run(press("f4"), false, &["ui"]);
+    assert_eq!(r.unwrap()["effects"], serde_json::json!(["none"]));
+    assert_eq!(n, 1);
+    let (r, n) = run(press("enter"), false, &["ui"]);
+    assert_eq!(r.unwrap_err().right.as_deref(), Some("write"));
+    assert_eq!(n, 0);
+    let (r, n) = run(press("enter"), false, &["ui", "write"]);
+    assert!(r.is_ok(), "{r:?}");
+    assert_eq!(n, 1);
+}
+
+/// A window with an editor and the debug console's field, one of them focused (`SPEC-0319` v11
+/// behaviour 56d).
+fn debug_console_window(console_focused: bool) -> Vec<El> {
+    use ferris_idea_uidriver::AxAction;
+    let mut els = commit_window();
+    els.push(El(
+        Semantics::new(Role::TextInput)
+            .name("Editor")
+            .test_id("editor-text")
+            .action(AxAction::Focus)
+            .focused(!console_focused),
+        r(0., 0., 800., 400.),
+    ));
+    els.push(El(
+        Semantics::new(Role::TextInput)
+            .name("Debug console")
+            .test_id("debug-console-input")
+            .action(AxAction::Focus)
+            .focused(console_focused)
+            .effects(&[Effect::Debug])
+            .handles_keys(&["enter"]),
+        r(0., 420., 800., 26.),
+    ));
+    els
+}
+
+/// AK-27 (`SPEC-0319` v11 behaviour 56d): Enter in the editor goes with `ui` and `write`, without
+/// `debug`; Enter while the focus is in the debug console's field answers `not_granted` naming
+/// `debug` and delivers nothing, and goes with `debug`; ⌘↩ stays reserved there.
+#[test]
+fn enter_in_the_debug_console_needs_debug_and_nowhere_else() {
+    let run = |op: Op, console: bool, grants: &[&str]| {
+        let mut engine = Engine::new();
+        let start = Instant::now();
+        let (actor, g) = external(grants);
+        let id = engine.submit(WINDOW, request(op, actor, g), start).unwrap();
+        let (done, commands, _) =
+            run_until_done(&mut engine, id, start, Duration::from_secs(2), |f, _| {
+                tree(f, debug_console_window(console))
+            });
+        (done.expect("answered").reply.result, delivered(&commands))
+    };
+    // The editor: `write` is enough, `debug` is not asked for.
+    let (r, n) = run(press("enter"), false, &["ui", "write"]);
+    let v = r.unwrap();
+    assert!(
+        !v["effects"].to_string().contains("debug"),
+        "{}",
+        v["effects"]
+    );
+    assert_eq!(n, 1);
+    let (r, n) = run(press("enter"), false, &["ui"]);
+    assert_eq!(r.unwrap_err().right.as_deref(), Some("write"));
+    assert_eq!(n, 0);
+    // The debug console's field: `debug`, whatever else is granted.
+    let (r, n) = run(press("enter"), true, &["ui", "write", "run"]);
+    let e = r.unwrap_err();
+    assert_eq!(
+        (e.code, e.right.as_deref()),
+        (ErrorCode::NotGranted, Some("debug"))
+    );
+    assert_eq!(n, 0);
+    let (r, n) = run(press("enter"), true, &["ui", "debug"]);
+    assert_eq!(r.unwrap()["effects"], serde_json::json!(["debug"]));
+    assert_eq!(n, 1);
+    // ⌘↩ runs a statement against a database, also from the console.
+    let (r, n) = run(press("cmd-enter"), true, &["ui", "write", "run", "debug"]);
+    assert_eq!(r.unwrap_err().code, ErrorCode::Reserved);
     assert_eq!(n, 0);
 }

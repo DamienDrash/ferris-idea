@@ -1,6 +1,8 @@
 # SPEC-0322: Remote debugging — debug adapters on the host, attach, containers and pods
 
-- **Version:** 7 · **Date:** 2026-11-19 (v7: a headless Delve server is attached to directly and
+- **Version:** 8 · **Date:** 2026-11-26 (v8: a program a debug adapter started is a debuggee, so its
+  ports are debug ports whatever its command line says, behaviour 3a, AK-21; window check of
+  2026-11-26); 2026-11-19 (v7: a headless Delve server is attached to directly and
   only on the host's loopback, behaviour 10; java-debug's exit code is not shown, behaviour 8; real
   Delve, lldb-dap and java-debug on a host with a break, AK-17–AK-20; v6: off Unix the socket adapters, Delve and java-debug are
   refused instead of listening on a loopback port, behaviours 2–4, SPEC-0321 v6 behaviour 8a; v5: where a stop is shown in a remote project, behaviour
@@ -50,6 +52,14 @@ port is opened on the window's machine, ever.
    While an adapter's port is open, `port.forward` refuses it as a debug port, whatever its command
    line says and whether or not the port list has seen it; `dap.start` names it as `adapter_port`.
    [OSS, ADR-0025 §6]
+3a. **(v8) Debuggees.** A program that a debug adapter started on the host is a debuggee: every port
+   it listens on is a debug port, also when its command line names no debugger. js-debug starts
+   `node ./main.js` and opens the Node.js inspector through `NODE_OPTIONS`, so the command line
+   alone made its inspector port a "service" that the port banner offered and `port.forward`
+   forwarded to the window's loopback (window check of 2026-11-26). The port list looks at the
+   processes between the listener and the backend; one whose command line marks a debug adapter
+   (`js-debug`, `dapDebugServer`, `lldb-dap`, `dlv`, `debugpy` and the other debug words) makes the
+   port a debug port, which is neither offered nor forwarded. [ADR-0025 §6]
 4. **java-debug** runs in a jdtls that the backend starts for the project (its own data folder, as
    SPEC-0097), with Ferris IDEA's small bundle beside it. java-debug's own listener is never started:
    the bundle serves the debug protocol on a Unix socket in a new folder of mode 0700, removed with
@@ -193,6 +203,8 @@ port is opened on the window's machine, ever.
   path, a local, Step Into and Step Out, a break while paused, Step Over, Resume, exit code, output.
 - **AK-20** A real java-debug in jdtls on the host: breakpoint in the stand-in path, a local, a break
   while paused, Step Over, Resume to the end; the end carries no exit code (behaviour 8).
+- **AK-21** (v8) A listener below a debug adapter on the host is a `debug` port (not offered, refused
+  by `port.forward`); a listener below the backend alone keeps its kind.
 
 ## Out of scope
 Containers and pods as attach targets of a local project (the same resolution would run locally;
@@ -212,3 +224,62 @@ loopback address only: while a program starts (normally well under a second), an
 could connect to the port the debugger waits on and pose as the program; it would reach the
 debugger, not the program, and the handshake rejects anything that is not JDWP. On a Windows host
 (v6) no adapter is started at all until it can listen privately.
+
+## Window check of 2026-11-26 (v8)
+Release bundle of `main` @ `558aa72a1` (1.4.0), macOS 27.0.1 on Apple silicon, throwaway settings
+folder, own SSH host list and home folder for the window; the host was this Mac through a throwaway
+`sshd` on 127.0.0.1 (key login only, own host key, post-quantum key exchange), with a throwaway home
+and settings folder for the host side; Node 24 with js-debug 1.95.3, Delve, lldb-dap from Xcode,
+JDK 25 with jdtls and java-debug 0.53.1, debugpy 1.8.21. The remote project was opened in a window
+with `remote_project_open` over the window's MCP server. [GEN]
+
+**Ran in the window (computer use, background clicks):**
+1. **js-debug** (Run › Debug Current File on `main.js`): stop at the breakpoint set in the
+   stand-in path, line highlighted and caret moved, `name = 'remote'`, frames as project frames,
+   Step Over to `text = 'hello remote'`. The adapter listened only on a Unix socket in its own
+   `/tmp/ferris-idea-dap-*` folder.
+2. **Finding, fixed in this version (behaviour 3a, AK-21):** while the program was paused, the port
+   banner offered "Port … is listening (node)" with Forward, and Forward forwarded the Node.js
+   inspector of the debuggee to the window's 127.0.0.1. The inspector runs any code its client
+   sends, so this broke "no debug port on the window's machine" (ADR-0025 §6). Cause: js-debug
+   starts `node ./main.js` and opens the inspector through `NODE_OPTIONS`; the port's kind came
+   from the listener's own command line only.
+
+**Ran through the window's MCP server on the window's remote project (host side real, the
+window's Debug tool window not involved):**
+3. **lldb-dap** (`c`, AK-19 host part): stop in `twice` at the stand-in path, `v = 21`, Step Out
+   with the return value 42, Step Over, Resume, exit code 3 and output `twice 42`.
+4. **Delve** (`go`, AK-17 host part): `go run .` built under `dlv dap` on a Unix socket, no TCP
+   listener, stop in `main.square` with `n = 7`, evaluation `n*3` = 21.
+5. **java-debug** (`java`, AK-20 host part): stop in `App.value()`; no listener of jdtls or the
+   program on anything but the loopback address (the program connects out to `127.0.0.1`).
+6. **`host:port`** (AK-8): attach to `debugpy --listen 127.0.0.1:5679` on the host, stop, Resume to
+   the next stop with the loop variable advanced, Stop detaches and the program keeps running.
+
+**Findings, not fixed (causes not clear enough for a small change):**
+7. **A break ends agent sessions on a window's project:** the SSH link was cut while the Delve
+   session (MCP) was paused; the window's project came back by itself, but the agent's DAP stream
+   answered "debug adapter I/O: broken pipe" from then on, and the debug console said the adapter had
+   ended. The adapters (`dlv dap`, the paused program, `lldb-dap`) kept running on the host after
+   `debug_stop`, below the first backend process, while the window went on with a second backend
+   process. The window's own js-debug session kept showing its pause after the break (not operated
+   further, see below).
+8. **`debug_hot_swap` does not take a remote session's file:** a project-relative path is resolved
+   in the local workspace ("No such file or directory") and the host path is refused as outside the
+   workspace. Hot swap of a remote Java session through the window was not reached.
+9. **A bundled window cannot use this Mac as a host without a backend build beside it:** the
+   bootstrap picks the running program when the platforms match and uploads the bundle's main
+   executable; outside the bundle its signature no longer matches (it is bound to the bundle's
+   `Info.plist`) and macOS kills it at start ("load code signature error 4", exit 137), so the
+   window says only "the backend closed the connection". With
+   `FERRIS_IDEA_BACKENDS_DIR/aarch64-apple-darwin/ferris-idea-serve` the project opened at once. The
+   bundle should carry `ferris-idea-serve` for its own platform, or the bootstrap should not pick a
+   bundled executable.
+
+**Not run:**
+- The Debug tool window steps after the first stop (Resume, Stop, Rerun, the console), the Debug of
+  `py`, `go`, `c` and `java` in the window, hot swap in the window, Attach to Process with
+  `host:port`, a headless Delve server (AK-18), the warning for an address outside the loopback
+  (behaviour 11) and "Reconnecting…" in the window's Debug console after a break: the person at the
+  Mac was working, and every click of the window check was cancelled as their input from 20:15 on.
+- `docker:` and `pod:` targets: deferred, VMs off to free the Mac.

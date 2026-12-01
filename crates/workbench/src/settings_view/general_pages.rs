@@ -129,6 +129,8 @@ impl SettingsView {
                 .px_2()
                 .py(px(2.))
                 .rounded(px(4.))
+                // White with a grey border on the dialog colour (SPEC-0060 v15 behaviour 20).
+                .bg(c(p.island))
                 .border_1()
                 .border_color(c(p.separator))
                 .text_xs()

@@ -3,6 +3,7 @@ import SwiftUI
 @main
 struct FerrisIDEAApp: App {
     @StateObject private var model = AppModel()
+    @Environment(\.scenePhase) private var phase
 
     var body: some Scene {
         WindowGroup {
@@ -14,6 +15,10 @@ struct FerrisIDEAApp: App {
                         await SelfTest.runIfAsked(model)
                     #endif
                 }
+                .onChange(of: phase) { _, now in
+                    // Back from a suspension: resume where the app left off (SPEC-0326 v4 b. 15).
+                    if now == .active { Task { await model.reconnect() } }
+                }
         }
     }
 }
@@ -22,27 +27,29 @@ struct ContentView: View {
     @EnvironmentObject private var model: AppModel
 
     var body: some View {
-        NavigationStack {
-            Group {
-                switch model.screen {
-                case .pair: PairView()
-                case .digits(let pairing): DigitsView(pairing: pairing)
-                case .open(let address): OpenView(address: address)
-                case .files(let project): FolderView(project: project, path: ".")
-                }
+        Group {
+            switch model.screen {
+            case .pair: NavigationStack { PairView() }
+            case .digits(let pairing): NavigationStack { DigitsView(pairing: pairing) }
+            case .project(let project): ProjectView(project: project)
             }
-            .disabled(model.busy)
-            .overlay { if model.busy { ProgressView() } }
         }
+        .overlay { if model.busy { ProgressView() } }
+        .alert(
+            model.notice ?? "", isPresented: .constant(model.notice != nil),
+            actions: { Button("OK") { model.notice = nil } })
     }
 }
 
-private struct ErrorRow: View {
+struct ErrorRow: View {
     @EnvironmentObject private var model: AppModel
 
     var body: some View {
         if let error = model.error {
-            Section { Text(error).foregroundStyle(.red) }
+            Section {
+                Text(error).foregroundStyle(.red)
+                Button("Reconnect") { Task { await model.reconnect() } }
+            }
         }
     }
 }
@@ -51,11 +58,13 @@ struct PairView: View {
     @EnvironmentObject private var model: AppModel
     @State private var address = ""
     @State private var code = ""
+    @State private var scanning = false
 
     var body: some View {
         Form {
             ErrorRow()
             Section("Pair with a computer") {
+                Button("Scan QR code") { scanning = true }
                 TextField("host:port, or an ferris-idea-pair:// link", text: $address)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
@@ -69,18 +78,32 @@ struct PairView: View {
                 Section("Paired") {
                     ForEach(model.hosts, id: \.address) { host in
                         Button {
-                            model.screen = .open(address: host.address)
+                            Task { await model.open(address: host.address) }
                         } label: {
                             VStack(alignment: .leading) {
-                                Text(host.address)
+                                Text(host.folder ?? host.address)
+                                if host.folder != nil { Text(host.address).font(.caption) }
                                 Text(host.fingerprint).font(.caption.monospaced())
+                            }
+                        }
+                        .swipeActions {
+                            Button("Forget", role: .destructive) {
+                                Task { await model.forget(host.address) }
                             }
                         }
                     }
                 }
             }
         }
+        .disabled(model.busy)
         .navigationTitle("Ferris IDEA")
+        .sheet(isPresented: $scanning) {
+            ScannerSheet { text in
+                Task {
+                    if await model.scanned(text) { scanning = false }
+                }
+            }
+        }
     }
 }
 
@@ -102,27 +125,27 @@ struct DigitsView: View {
                 Button("They differ", role: .destructive) { model.decline(pairing) }
             }
         }
+        .disabled(model.busy)
         .navigationTitle("Check the digits")
     }
 }
 
-struct OpenView: View {
+/// A project: files, search, runs and Git (SPEC-0326 v4 behaviour 24).
+struct ProjectView: View {
     @EnvironmentObject private var model: AppModel
-    let address: String
-    @State private var folder = ""
+    let project: RemoteProject
 
     var body: some View {
-        Form {
-            ErrorRow()
-            Section("Project folder on \(address)") {
-                TextField("/path/the/host/serves", text: $folder)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                Button("Open") { Task { await model.open(address: address, folder: folder) } }
-                    .disabled(folder.isEmpty)
-            }
+        TabView {
+            NavigationStack { FolderView(project: project, path: ".") }
+                .tabItem { Label("Files", systemImage: "folder") }
+            NavigationStack { SearchView(project: project) }
+                .tabItem { Label("Search", systemImage: "magnifyingglass") }
+            NavigationStack { RunView(project: project) }
+                .tabItem { Label("Run", systemImage: "play") }
+            NavigationStack { GitView(project: project) }
+                .tabItem { Label("Git", systemImage: "arrow.triangle.branch") }
         }
-        .navigationTitle("Open project")
     }
 }
 
@@ -142,54 +165,28 @@ struct FolderView: View {
                         FolderView(project: project, path: entry.path)
                     }
                 case .file:
-                    NavigationLink(entry.name) { FileView(project: project, path: entry.path) }
+                    NavigationLink(entry.name) { EditorView(project: project, path: entry.path) }
                 case .link:
                     Text(entry.name + " (link)").foregroundStyle(.secondary)
                 }
             }
         }
-        .navigationTitle(path == "." ? project.root() : path)
+        .navigationTitle(path == "." ? project.name() : path)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if path == "." {
                 Button("Close") { model.close(project) }
             }
         }
-        .task {
-            let project = self.project
-            let path = self.path
-            if let list = await model.run({ try project.list(path: path) }) {
-                entries = list
-            }
-        }
+        .refreshable { await load() }
+        .task { await load() }
     }
-}
 
-struct FileView: View {
-    @EnvironmentObject private var model: AppModel
-    let project: RemoteProject
-    let path: String
-    @State private var file: RemoteFile?
-
-    var body: some View {
-        ScrollView {
-            if let file {
-                Text(file.text ?? "This file is not text (\(file.size) bytes).")
-                    .font(.body.monospaced())
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding()
-                    .accessibilityIdentifier("file-text")
-            } else if let error = model.error {
-                Text(error).foregroundStyle(.red).padding()
-            }
-        }
-        .navigationTitle(path)
-        .navigationBarTitleDisplayMode(.inline)
-        .task {
-            let project = self.project
-            let path = self.path
-            file = await model.run { try project.readFile(path: path) }
+    private func load() async {
+        let project = self.project
+        let path = self.path
+        if let list = await model.run({ try project.list(path: path) }) {
+            entries = list
         }
     }
 }

@@ -1,6 +1,6 @@
 # SPEC-0242: Docker Compose
 
-- **Version:** 4 · **Date:** 2026-11-23 (v4: each line of the CLI's output once, gap D7 of the OBS-0116 window addendum; containers nested under their service with the project network, Compose projects of other folders grouped by their labels; gap D4 of OBS-0116; v1 2026-11-03; v2: the CLI's own `ssh` gets the
+- **Version:** 5 · **Date:** 2026-11-24 (v5: scaling a service and jumping to its source, gap G4 of OBS-0029; v4: each line of the CLI's output once, gap D7 of the OBS-0116 window addendum; containers nested under their service with the project network, Compose projects of other folders grouped by their labels; gap D4 of OBS-0116; v1 2026-11-03; v2: the CLI's own `ssh` gets the
   post-quantum key exchange, ADR-0025 v3; v3: the stand-in holds every jump host to it, ADR-0025 v5)
 - **Sources:** GEN (IDEs detect a project's Compose file, show its services with their containers
   and run up, down and logs per service; F-083), STD (Compose specification: default file names
@@ -9,7 +9,7 @@
   starting with a letter or digit), container labels `com.docker.compose.project` and
   `com.docker.compose.service`, v4 also `com.docker.compose.project.working_dir`, the project network
   `<project>_default`; the Compose CLI `up --detach`, `down`, `rm --stop --force`,
-  `--project-directory`, `-f`, `-p`; YAML block mappings), SPEC-0119, SPEC-0053, ADR-0008
+  `--project-directory`, `-f`, `-p`, v5 `up --detach --no-recreate --scale <service>=<n>` and the container label `com.docker.compose.container-number`; YAML block mappings), SPEC-0119, SPEC-0053, ADR-0008
 - **Feature matrix rows:** F-083
 
 ## Purpose
@@ -65,6 +65,18 @@ Run a project's Compose services from the IDE and see which of them run, next to
    `Network x Creating` without a terminal), so `up`/`down` over MCP and in the status line show each
    line once. [STD]
 
+10. **Scale (v5, G4):** `+` on a service of the folder's project opens a field `Scale <service> to:`
+    with the number of its containers; digits change it, Enter runs `up --detach --no-recreate
+    --scale <service>=<n> <service>` (0 to 20). Scaling down asks first: the header names the
+    containers that will go (the highest container numbers) and Enter again runs it. Escape
+    cancels. Services of other folders' projects are refused as for up and down. [STD]
+11. **Jump to source (v5, G4):** F4 on a service of the folder's project (or on one of its
+    containers) opens the Compose file that defines it at the line of its key under `services`
+    (the override file when only it names the service). [GEN]
+12. **MCP (v5):** `docker_compose` `services` adds `file` and `line` of each service; `scale` with
+    `service` and `replicas` defaults to `dry_run: true` and returns the command and, when scaling
+    down, the containers that would go; for real it needs the `run` right and is logged. [ADR-0008]
+
 ## Acceptance criteria
 - **AK-1** Unit: file detection order with overrides, project names, service keys from block YAML
   (comments, quoting, nested keys, flow style refused), states from labels, command lines
@@ -96,9 +108,16 @@ Run a project's Compose services from the IDE and see which of them run, next to
 - **AK-8** (v3) The stand-in refuses a classical jump host and a `ProxyCommand` of the user's own and
   reaches the target through two post-quantum hops (`crates/remote/tests/jump.rs`).
 
+- **AK-11 (v5)** Unit: the scale command line, the containers a scale-down removes, service key
+  lines with an override (`compose::scale_tests`); MCP `docker_compose scale` preview with the
+  containers that go, run against the fake CLI with its log entry, `services` with lines
+  (`crates/mcp/tests/it/containers_g.rs`); live 1 → 2 → 1 (`docker_g_live`);
+  window: `+` with a smaller number asks, Enter twice runs the fake CLI, F4 opens the file at the
+  line (`crates/workbench/tests/it/containers_tree_f083.rs`).
+
 ## Out of scope
 Profiles, several projects per folder, `extends` and `include`, environment interpolation in the
-project name, building images on their own, scaling, Compose files outside the project folder.
+project name, building images on their own, Compose files outside the project folder.
 
 ## Known deviations from the reference
 `down` never removes volumes, so database data in named volumes survives (IMP-0113); services are

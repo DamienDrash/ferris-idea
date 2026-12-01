@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 use super::access::{self, Admission, Audience, Kind, Person, Role, person_of};
 use super::{Body, Files, Handle, Meta, Out, Room, invalid, not_granted};
-use crate::backend::{Backend, Call, Right, RoomLink, SessionHandle};
+use crate::backend::{Backend, Call, Right, RoomLink, RoomSeat, SessionHandle};
 use crate::docs::{SetChange, StoreRecord, StoreSink};
 use crate::hello::hex;
 use crate::ot::TextOp;
@@ -348,6 +348,24 @@ impl RoomLink for Handle {
                 .cloned()
                 .collect()
         })
+    }
+
+    fn seat(&self, sid: &str) -> Option<RoomSeat> {
+        let inner = self.lock();
+        let room = inner.room.as_ref()?;
+        let p = room.participants.get(sid)?;
+        Some(RoomSeat {
+            name: p.person.name.clone(),
+            client: p.session.client().to_owned(),
+            guest: p.is_guest(),
+        })
+    }
+
+    fn notify_members(&self, method: &'static str, params: Value, except: &str) {
+        let _ = self.with(|room| {
+            room.notify_members(method, &params, except);
+            Ok(())
+        });
     }
 
     fn anonymous_link_live(&self, root: &Path, link: &str) -> bool {

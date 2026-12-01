@@ -165,7 +165,10 @@ pub fn button(id: impl Into<ElementId>, label: impl IntoElement, primary: bool) 
                 .border_color(c(p.accent))
                 .text_color(c(p.accent_text))
         })
-        .when(!primary, |d| d.hover(|s| s.bg(c(p.tree_hover))))
+        // White on a light grey dialog, as the theme's buttons (SPEC-0060 v15 behaviour 20).
+        .when(!primary, |d| {
+            d.bg(c(p.island)).hover(|s| s.bg(c(p.tree_hover)))
+        })
         .child(label)
 }
 
@@ -183,6 +186,8 @@ pub fn field_frame() -> Div {
         .rounded(px(CONTROL_CORNER))
         .border_1()
         .border_color(c(p.separator))
+        // White on a light grey dialog, as on an island (SPEC-0060 v15 behaviour 20).
+        .bg(c(p.island))
 }
 
 /// A content tab in a tool window header (`SPEC-0061` v4 behaviour 10): the tab padding left and

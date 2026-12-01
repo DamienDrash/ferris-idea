@@ -1,6 +1,8 @@
 # SPEC-0042: Language server registry
 
-- **Version:** 27 · **Date:** 2026-11-18 (v27: colour swatches in the gutter of CSS, SCSS, Less and HTML files and the MCP tool `document_colors`, behaviour 48, AK-52 to AK-54; OBS-0097 HC3; v26: the CSS server's obsolete alias values are left out of value completion and `flow` is offered for `display`, behaviour 45, AK-49; Find Usages and Quick Documentation on a class or id name in HTML, behaviours 46 and 47, AK-50 and AK-51; OBS-0087 W1, L5, L6); 2026-11-17 (v25: a PHP file opened in a running intelephense after its indexing gets its diagnostics at once, behaviour 43, AK-47; ruby-lsp's diagnostics are asked for, behaviour 44, AK-48; headless check of F-038, OBS-0081, where both took 30 s and Ruby's syntax errors were never shown; v24: files Ferris IDEA writes on disk outside an editor are told to the servers at once, behaviour 42, AK-46; headless check of F-011, OBS-0075, where the second of two renames over MCP left the other file with the old name); 2026-11-16 (v23: typescript-language-server's diagnostics come in steps and the last list is the answer, behaviour 41, AK-45; headless check of F-033, OBS-0072, where one in four `code_actions` calls missed "Add import" because only the syntax check's list had come; v22 is taken by an open change; v22: next to the reference, OBS-0069 G1 to G3: renaming a class or
+- **Version:** 28 · **Date:** 2026-11-24 (v28: jdtls in a project of the reference IDE without a build
+  file gets the source and test folders of its modules and, in a trusted project, the jars of its
+  libraries, behaviour 17a, AK-55; F-004 comparison next to the reference); 2026-11-18 (v27: colour swatches in the gutter of CSS, SCSS, Less and HTML files and the MCP tool `document_colors`, behaviour 48, AK-52 to AK-54; OBS-0097 HC3; v26: the CSS server's obsolete alias values are left out of value completion and `flow` is offered for `display`, behaviour 45, AK-49; Find Usages and Quick Documentation on a class or id name in HTML, behaviours 46 and 47, AK-50 and AK-51; OBS-0087 W1, L5, L6); 2026-11-17 (v25: a PHP file opened in a running intelephense after its indexing gets its diagnostics at once, behaviour 43, AK-47; ruby-lsp's diagnostics are asked for, behaviour 44, AK-48; headless check of F-038, OBS-0081, where both took 30 s and Ruby's syntax errors were never shown; v24: files Ferris IDEA writes on disk outside an editor are told to the servers at once, behaviour 42, AK-46; headless check of F-011, OBS-0075, where the second of two renames over MCP left the other file with the old name); 2026-11-16 (v23: typescript-language-server's diagnostics come in steps and the last list is the answer, behaviour 41, AK-45; headless check of F-033, OBS-0072, where one in four `code_actions` calls missed "Add import" because only the syntax check's list had come; v22 is taken by an open change; v22: next to the reference, OBS-0069 G1 to G3: renaming a class or
   id from a stylesheet or an HTML file keeps the `.` or `#` and changes every use in one step, a new name that is
   no CSS identifier is refused, a `class` or `id` value offers the names of the stylesheets with file and line,
   and Go to Declaration lands on the name, behaviours 28, 38–40, AK-39 to AK-44); 2026-11-14 (v21: definitions, references, type definitions and
@@ -216,6 +218,19 @@ one — instead of failing with "command not found" in the middle of a feature.
     starts (a restart picks up new folders). Nothing is written into the project: no `.project`,
     `.classpath` or settings file. With a build file nothing changes: jdtls imports the build. In
     safe mode the same roots are given (reading files runs no project code). [STD, GEN]
+17a. **Projects of the reference IDE (v28):** in a project without a build file that SPEC-0049 reads
+    (`.idea` or `.ipr`), the source and test folders its modules declare are the roots, in module
+    order, once each — folders below the project that exist, never the project folder itself; only
+    when no module declares one is the search of behaviour 17 made. Resource folders are not roots;
+    a package prefix of a folder is not passed on (jdtls has none). In a trusted project jdtls also
+    gets `java.project.referencedLibraries`: the class roots of the project libraries and of the
+    modules' own libraries that are jar files inside the project, or below `$MAVEN_REPOSITORY$`,
+    which stands for the local Maven repository `~/.m2/repository` when it exists — the path the
+    reference uses for libraries it downloads from Maven. Jars outside both, other macros, folders of
+    classes and missing files are left out, so a project file cannot hand the server arbitrary files
+    of the machine. In safe mode no libraries are given (the roots are). The libraries count like the
+    roots for the workspace data of behaviour 18: other libraries, renewed data. [OSS, STD, GEN;
+    F-004 comparison of 2026-11-24]
 18. **Workspace data of jdtls (v9):** jdtls keeps what it imported for a project in its workspace
     data folder and reuses it on the next start, so roots given later would not reach a project it
     already knows. Ferris IDEA therefore starts every jdtls with its own data folder for the project:
@@ -932,6 +947,13 @@ one — instead of failing with "command not found" in the middle of a feature.
   swatches on the lines of `red`, `#0000ff` and `rgb(0 128 0)` in the gutter with "red (#ff0000)"
   as the tooltip, a colour typed on another line gets its swatch, the page's `style` attribute
   shows white, a Rust file none.
+- **AK-55 (v28, behaviour 17a)** Unit test
+  `servers::safe_mode_tests::jdtls_gets_the_folders_and_libraries_of_an_idea_project`: a two-module
+  `.idea` project gives `sourcePaths` `core/src`, `core/test`, `app/src` (a missing folder left
+  out) and `referencedLibraries` with the project library's and the module library's jars and the
+  jar below the Maven repository; a missing jar, `$USER_HOME$` and a jar outside the project are
+  left out; without the repository its jar is left out; in safe mode the folders without libraries;
+  with a `pom.xml` no libraries.
 
 ## Out of scope
 Installing servers automatically, per-project server settings, servers over TCP, version checks;

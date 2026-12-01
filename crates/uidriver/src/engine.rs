@@ -17,8 +17,8 @@ use crate::error::{ErrorCode, UiError};
 use crate::expect::{Matcher, Outcome, evaluate};
 use crate::locator::Locator;
 use crate::security::{
-    self, Actor, Driving, Grants, HIGHLIGHT, StopSource, Supervisor, authorize, effects_of_action,
-    reserved_action,
+    self, Actor, Driving, Grants, HIGHLIGHT, StopSource, Supervisor, acts_only_in_its_view,
+    authorize, effects_of_action, reserved_action,
 };
 use crate::trace::{AuditFacts, CheckWait, Trace, TraceEntry};
 use crate::tree::{Effect, ElementId, ElementInfo, Rect, Reserved, Tree, UiNode, View};
@@ -749,7 +749,13 @@ fn key_facts(
     let own = receiver.and_then(|r| declared_around(tree, r));
     let mut out = Vec::new();
     for k in parse_keys(keys_text)? {
-        let actions = keys.actions_for(&k);
+        // An action that only its view carries out (Enter's `Console.Execute`) is not the key's
+        // elsewhere; that view declares the key itself (`SPEC-0319` v11 behaviour 56d).
+        let actions: Vec<String> = keys
+            .actions_for(&k)
+            .into_iter()
+            .filter(|a| !acts_only_in_its_view(a))
+            .collect();
         let handled_by_view = receiver.is_some_and(|r| handles_key(tree, r, &k));
         let (effects, reserved) = if handled_by_view {
             // Its view takes the key before the keymap: the view's effects, not the action's.
@@ -826,6 +832,94 @@ fn declared_around(tree: &Tree, node: &UiNode) -> Option<(Vec<Effect>, Option<Re
     effects.sort();
     effects.dedup();
     declared.then_some((effects, reserved))
+}
+
+/// What a drop on `node` does: on it and each element around it, the effects it declares for a
+/// drop, else those of its actions; `None` when none of them declares anything.
+fn drops_around(tree: &Tree, node: &UiNode) -> Option<(Vec<Effect>, Option<Reserved>)> {
+    let mut effects: Vec<Effect> = Vec::new();
+    let mut declared = false;
+    let mut reserved = None;
+    let mut at = Some(node);
+    while let Some(n) = at {
+        if let Some(list) = n.drops.as_ref().or(n.effects.as_ref()) {
+            declared = true;
+            effects.extend(list.iter().copied());
+        }
+        reserved = reserved.or(n.reserved);
+        at = n.parent.and_then(|p| tree.get(p));
+    }
+    effects.sort();
+    effects.dedup();
+    declared.then_some((effects, reserved))
+}
+
+/// The effects of the element a drag of an external client ends on: the `to` element, or the
+/// topmost element under the end point of an `offset` drag, with the elements around it
+/// (`SPEC-0319` v8 behaviour 16c). Refused when nothing there declares an effect, or when it is
+/// reserved for the user.
+fn drop_effects(
+    action: &Action,
+    tree: &Tree,
+    view: &View,
+    x: f32,
+    y: f32,
+    grants: &Grants,
+) -> Result<Vec<Effect>, UiError> {
+    let Action::Drag { to, offset } = action else {
+        return Ok(Vec::new());
+    };
+    let target = match (to, offset) {
+        (Some(l), _) => {
+            let l = Locator::from_json(l)?;
+            Some(one_now(&l, tree, view)?)
+        }
+        (None, Some(o)) => tree.topmost_at(x + o.x, y + o.y).map(|n| n.id),
+        (None, None) => None,
+    };
+    let Some(n) = target.and_then(|id| tree.get(id)) else {
+        return Err(UiError::new(
+            ErrorCode::Undeclared,
+            "undeclared: nothing at the end of the drag declares what a drop there does",
+            "drag onto an element that takes drops",
+        ));
+    };
+    match drops_around(tree, n) {
+        Some((_, Some(why))) => Err(UiError::new(
+            ErrorCode::Reserved,
+            format!(
+                "reserved: a drop on {} is reserved for the user ({})",
+                describe(n),
+                why.name()
+            ),
+            "the user does this in the window; nothing was delivered",
+        )),
+        Some((effects, None)) => {
+            if effects.contains(&Effect::Trust) {
+                return Err(UiError::new(
+                    ErrorCode::Reserved,
+                    "reserved: trusting the project is reserved for the user (trust)",
+                    "the user does this in the window; nothing was delivered",
+                ));
+            }
+            for effect in &effects {
+                if let Some(right) = effect.right()
+                    && !grants.has(right)
+                {
+                    return Err(UiError::not_granted(right, effect.meaning()));
+                }
+            }
+            Ok(effects)
+        }
+        None => Err(UiError::new(
+            ErrorCode::Undeclared,
+            format!(
+                "undeclared: {} declares no effect for a drop, so external clients may not drop on it",
+                describe(n)
+            ),
+            "the view must annotate the element with its effects (SPEC-0319 behaviour 35)",
+        )),
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -962,6 +1056,21 @@ fn act(
     }
     let level = level.unwrap_or_else(|| action.default_level());
     let point = node.map(|n| action_point(n, action));
+    // A drop does what the element it lands on declares: its effects join the drag's, and an
+    // element without declared effects takes no drop of an external client (`SPEC-0319` v8
+    // behaviour 16c).
+    if let (Action::Drag { .. }, Some((x, y))) = (action, point)
+        && p.request.actor.is_external()
+    {
+        match drop_effects(action, tree, &view, x, y, &p.request.grants) {
+            Ok(more) => {
+                p.effects.extend(more);
+                p.effects.sort();
+                p.effects.dedup();
+            }
+            Err(e) => return Progress::Done(Err(e)),
+        }
+    }
     for check in action.checks(force) {
         let Some(n) = node else { break };
         let info = || vec![ElementInfo::of(tree, n, &view)];

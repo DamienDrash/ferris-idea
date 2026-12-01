@@ -5,7 +5,7 @@ use std::net::{TcpListener, TcpStream};
 use std::sync::mpsc::{Sender, channel};
 use std::time::Duration;
 
-use ferris_idea_http::{ResolvedRequest, SendOptions, send, send_with};
+use ferris_idea_http::{ResolvedRequest, SendOptions, send, send_with, send_with_cookies};
 
 /// What the server saw: request line, headers, body.
 type Seen = (String, Vec<(String, String)>, String);
@@ -377,4 +377,56 @@ fn unresolved_placeholders_are_never_sent() {
         assert!((1..5).contains(&r), "{line}");
     }
     assert!(seen.try_recv().is_err(), "nothing else arrived");
+}
+
+/// `SPEC-0046` v7 behaviour 14, AK-19: cookies of a redirect and of a response go back with the
+/// next hop and the next request, from memory only.
+#[test]
+fn cookies_are_kept_in_memory_and_sent_back() {
+    let (port, seen) = server(vec![
+        "HTTP/1.1 302 Found\r\nLocation: /home\r\nSet-Cookie: session=abc; Path=/\r\nContent-Length: 0\r\n\r\n".into(),
+        "HTTP/1.1 200 OK\r\nSet-Cookie: theme=dark; Path=/\r\nSet-Cookie: old=1; Max-Age=0\r\nContent-Length: 2\r\n\r\nok".into(),
+        "HTTP/1.1 200 OK\r\nSet-Cookie: theme=x; Max-Age=0; Path=/\r\nContent-Length: 2\r\n\r\nok".into(),
+        "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok".into(),
+        "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok".into(),
+        "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok".into(),
+    ]);
+    let jar = ferris_idea_http::CookieJar::new();
+    let options = SendOptions::default();
+    let url = |p: &str| format!("http://127.0.0.1:{port}{p}");
+    let login = send_with_cookies(&request("GET", url("/login"), &[], ""), &options, &jar).unwrap();
+    assert_eq!(login.status, 200);
+    let (_, first, _) = seen.recv().unwrap();
+    assert_eq!(header(&first, "cookie"), None, "an empty jar sends nothing");
+    let (_, hop, _) = seen.recv().unwrap();
+    assert_eq!(
+        header(&hop, "cookie"),
+        Some("session=abc"),
+        "the redirect's cookie on the next hop"
+    );
+    // The next request: both cookies after the hand-written one; this response deletes `theme`.
+    send_with_cookies(
+        &request("GET", url("/me"), &[("Cookie", "mine=1")], ""),
+        &options,
+        &jar,
+    )
+    .unwrap();
+    let (_, me, _) = seen.recv().unwrap();
+    assert_eq!(
+        header(&me, "cookie"),
+        Some("mine=1; session=abc; theme=dark")
+    );
+    send_with_cookies(&request("GET", url("/me"), &[], ""), &options, &jar).unwrap();
+    let (_, again, _) = seen.recv().unwrap();
+    assert_eq!(
+        header(&again, "cookie"),
+        Some("session=abc"),
+        "the expired one is not sent"
+    );
+    // Without a jar nothing is sent; after clearing neither.
+    send_with(&request("GET", url("/me"), &[], ""), &options).unwrap();
+    assert_eq!(header(&seen.recv().unwrap().1, "cookie"), None);
+    assert_eq!(jar.clear(), 1);
+    send_with_cookies(&request("GET", url("/me"), &[], ""), &options, &jar).unwrap();
+    assert_eq!(header(&seen.recv().unwrap().1, "cookie"), None);
 }

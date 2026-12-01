@@ -168,6 +168,28 @@ impl WorkbenchView {
         cx.notify();
     }
 
+    /// Another member's run started or ended (`SPEC-0323` v13 behaviour 75): a note, and the run
+    /// opens read-only in the Run tool window when its owner is the person followed.
+    pub(super) fn room_run_event(&mut self, params: &Value, cx: &mut Context<Self>) {
+        let Some(news) = self.room_view().and_then(|v| v.run_news(params)) else {
+            return;
+        };
+        self.status = Some(news.note);
+        if let Some((run, title)) = news.watch
+            && let Some(handle) = self.remote_project.as_ref().and_then(|r| r.room.window)
+        {
+            cx.spawn(async move |this, cx| {
+                let _ = cx.update_window(handle, |_, window, cx| {
+                    let _ = this.update(cx, |this, cx| {
+                        this.remote_watch_run(run, title, window, cx);
+                    });
+                });
+            })
+            .detach();
+        }
+        cx.notify();
+    }
+
     /// Follows `go` in the window as soon as it can.
     fn room_go_later(&mut self, go: Go, cx: &mut Context<Self>) {
         let Some(handle) = self.remote_project.as_ref().and_then(|r| r.room.window) else {

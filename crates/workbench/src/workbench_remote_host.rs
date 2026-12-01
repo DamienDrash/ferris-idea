@@ -392,6 +392,38 @@ impl WorkbenchView {
         .detach();
     }
 
+    /// Shows another room member's run `run` read-only in the Run tool window under `title`
+    /// (`SPEC-0323` v13 behaviour 75).
+    pub(super) fn remote_watch_run(
+        &mut self,
+        run: String,
+        title: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(live) = self.remote_project.as_ref().map(|r| r.live.clone()) else {
+            return;
+        };
+        let view = self.ensure_run_view(window, cx);
+        let task = cx
+            .background_executor()
+            .spawn(async move { ferris_idea_remote::watch_host_run(&live, &run, &title) });
+        cx.spawn(async move |this, cx| {
+            let watched = task.await;
+            let _ = this.update(cx, |this, cx| {
+                match watched {
+                    Ok(run) => {
+                        view.update(cx, |v, cx| v.run_handle(&run.name, run.handle, cx));
+                        this.show_run = true;
+                    }
+                    Err(e) => this.status = Some(format!("Cannot watch the run: {}", reason(&e))),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     /// Debugs what `target` stands for on the host (`SPEC-0322` behaviour 16).
     pub(super) fn remote_debug(
         &mut self,

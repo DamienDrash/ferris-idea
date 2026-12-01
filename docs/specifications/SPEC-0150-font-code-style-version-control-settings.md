@@ -1,6 +1,8 @@
 # SPEC-0150: Font family, Code Style and Version Control settings
 
-- **Version:** 6 · **Date:** 2026-11-19 (v6: the project's own code scheme in `.idea/codeStyles`
+- **Version:** 7 · **Date:** 2026-11-24 (v7: an `.ipr` project's scheme is a third level too; the project
+  of a file is the nearest folder with `.idea` or an `.ipr`, behaviour 8, AK-11; gap CS3 of SPEC-0049 v9);
+  2026-11-19 (v6: the project's own code scheme in `.idea/codeStyles`
   between `.editorconfig` and Code Style, behaviour 8, AK-8 to AK-10; gap CS1 of OBS-0109, L2 of OBS-0085,
   decision in the status file of 2026-11-19); 2026-11-18 (v5: the indentation of an opened file is detected from its text where no `.editorconfig` sets it, behaviour 7, AK-7; OBS-0087 W4); 2026-11-15 (v4: the protected branches field in the semantic tree, AK-6; v3: SCSS and Less get rows of their own with two spaces, behaviour 2, OBS-0036 FM1); 2026-11-10 (v2: ligatures checkbox and MCP field)
 - **Sources:** GEN (IDE settings choose the editor font, set indentation per language and a right
@@ -71,7 +73,10 @@ force pushes.
 8. **v6 – The project's code scheme:** a project whose `.idea/codeStyles/codeStyleConfig.xml`
    turns on its own scheme (`USE_PER_PROJECT_SETTINGS`, SPEC-0049 v4 behaviour 17) has a third
    level between `.editorconfig` and Code Style. The project of a file is the nearest folder above
-   it that holds a `.idea` folder. Without that switch — also when only `Project.xml` exists, or the
+   it that holds a `.idea` folder or (**v7**) an `.ipr` file; in a folder with both, `.idea` counts
+   and the `.ipr` is not read (SPEC-0049 v3 behaviour 12). An `.ipr` project's switch and scheme are
+   its `ProjectCodeStyleConfiguration` component (SPEC-0049 v11 behaviour 17), and a change of the
+   `.ipr` is read again like a change of the scheme files. Without that switch — also when only `Project.xml` exists, or the
    project prefers a named IDE scheme — the scheme does not apply. Order, per value:
    - **Indentation** (indent, tab width, tabs or spaces) of a language: what the file's
      `.editorconfig` sets, else what the scheme's `codeStyleSettings` of that language writes in
@@ -157,6 +162,10 @@ force pushes.
 - **AK-10 (v6, behaviour 8)** `editor_view::tests`: the editor's right margin column follows
   `.editorconfig`, else the scheme, else Code Style; Reformat's indentation takes the scheme over
   the detected one and `.editorconfig` over both.
+- **AK-11 (v7, behaviour 8)** `ferris_idea_core::project_code_style::tests::the_scheme_of_an_ipr_project_applies`:
+  a file under a folder with an `.ipr` whose component switches the scheme on gets the scheme's Java
+  indent and right margin; a changed `.ipr` changes the stamp and the indent; switched off nothing
+  applies; with `.idea` beside it the `.ipr` is not read.
 
 ## Out of scope
 Code Style's wrapping, spaces, blank lines and arrangement options; editing the project's code

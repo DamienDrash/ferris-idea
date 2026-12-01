@@ -1,6 +1,10 @@
 # SPEC-0060: Themes and editor colour schemes
 
-- **Version:** 14 · **Date:** 2026-11-18 (v14: a system without any font draws the window in the
+- **Version:** 15 · **Date:** 2026-11-24 (v15: `Islands Light` outside the editor next to the reference, OBS-0122 L6
+  and L7: Search Everywhere marks matches in the theme's pale match colour and draws its header and footer in the
+  theme's inline popup grey, L8: the Settings dialog on the theme's dialog colour with white fields and buttons,
+  L9: Java annotations in one colour from `@` without waiting for the language server, L10: the current row and
+  cell of a result grid in the theme's selection colours; behaviour 20, AK-21); 2026-11-18 (v14: a system without any font draws the window in the
   bundled JetBrains Mono instead of stopping, behaviour 7, AK-20); 2026-11-17 (v13: `Islands Light` next to the reference, OBS-0079 L1
   and L2: an own editor scheme `Islands Light` over `Light` draws function and method
   declarations like plain text, static calls stay italic and are pinned by a window test; the
@@ -35,7 +39,11 @@
   equal to the bundled `750ce16`; `JavaHighlightingColors.java`: `METHOD_DECLARATION_ATTRIBUTES`
   falls back to `DEFAULT_FUNCTION_DECLARATION`; no code taken), GEN (jdtls 1.64's semantic tokens
   for the test file `Inventory.java`, recorded over the protocol: `totalValue` and `List.of` at
-  their calls are `method` with `static`, the declarations `method` with `declaration`)
+  their calls are `method` with `static`, the declarations `method` with `declaration`); v15: OBS-0122 (L6, L7),
+  OSS (`ManyIslandsLight.theme.json` and `ManyIslandsDark.theme.json` as bundled: `SearchMatch.startBackground`
+  `search-match-bg` = `#FEE6B1` light, `#BA9752` dark; `ComplexPopup.Header.background` and
+  `SearchEverywhere.Advertiser.background` `popup-bg-inline` = `gray-160` `#F7F8F9` light, the popup's own
+  background dark; no code taken)
 - **Feature matrix rows:** F-085, F-013
 
 ## Purpose
@@ -273,6 +281,47 @@ from the reference's own open theme files instead of hand-picked values.
       behaviour 4; `Light` chosen over `Islands Light` is now a scheme apart from the theme's own
       (teal declarations), no longer the same one. [OBS, OSS, GEN]
 
+20. **`Islands Light` outside the editor (v15, OBS-0122 L6–L10):**
+    - **Match colour (L6):** the characters a query matched in the rows of Search Everywhere (and
+      the matched text of its Text tab) are drawn on `SearchMatch.startBackground` of the theme:
+      `#FEE6B1` in `Islands Light`, `#BA9752` in `Islands Dark`. Until v15 they took the editor's
+      search result colour (`TEXT_SEARCH_RESULT_ATTRIBUTES`), a stronger yellow in the light
+      themes; a theme without the key keeps that colour, without a note (behaviour 15).
+    - **Header and footer (L7):** the row of tabs at the top of Search Everywhere is drawn on
+      `ComplexPopup.Header.background` and the footer with the path of the selected row on
+      `SearchEverywhere.Advertiser.background` (else `Popup.Advertiser.background`): light grey
+      `#F7F8F9` in `Islands Light`, set apart from the white list and field; in `Islands Dark` the
+      theme gives both the popup's own colour, so nothing changes there. A theme without the keys
+      draws them in the popup's colour, without a note.
+    - **Dialogs (L8):** the Settings dialog is drawn on the theme's dialog colour `*.background`
+      (`dialog-bg`: light grey `#F7F8F9` in `Islands Light`; in `Islands Dark` the island's colour,
+      so nothing changes there), where it took the island's white until v15; text fields (also the
+      search field above the pages) and the buttons other than the primary one keep the island's
+      colour on it (white, with the separator as border), as the reference shows them. The other values the reference
+      showed (OBS-0122): the selected page in the navigation as the focused tree selection, a blue
+      primary button, bottom tool windows as their own white island, the selected sub-tab as a
+      light blue pill.
+    - **Result grid (L10):** the row of the current cell, with its row number, is drawn on
+      `Table.lightSelectionBackground` (else `*.lightSelectionBackground`; pale blue `#E3EBFE` in
+      `Islands Light`), the current cell itself on the focused selection colour
+      `Tree.selectionBackground` (`#D0DFFE`) with its border, also over the colour of a changed
+      cell; cells of a selection of several cells keep the selection colour. Until v15 the row had
+      no colour and the current cell only its border; the reference shows the row pale blue and the
+      cell a stronger light blue (OBS-0122). A theme without the keys tints the row slightly
+      towards the text colour.
+    - **Annotations (L9):** a Java annotation is drawn in the annotation colour (`DEFAULT_METADATA`,
+      olive `#9E880D` in `Islands Light`) from its `@` to the end of its name, as soon as the file
+      opens. Until v15 the syntax query left the name to the language server's tokens (the
+      grammar's first pattern made it a variable, drawn in the text colour until jdtls answered,
+      the state OBS-0122 saw after 40 s on a loaded machine) and the `@` stayed an operator in the
+      text colour also afterwards; the reference draws `@` and name in one colour (checked beside
+      it on 2026-11-24 in `Islands Dark`: both `#B3AE60`).
+    - **Hover:** Ferris IDEA colours a tree or list row under the pointer with the theme's
+      `Tree.hoverBackground` (behaviour 9); the reference left the rows unchanged under the
+      driver's pointer in OBS-0122. Kept: the colour is the theme's own and shows where a click
+      lands.
+    [OBS, OSS]
+
 **Contrast, all bundled themes (v10; WCAG 2.2, AA = 4.5 : 1 for text, 3 : 1 for marks; checked
 2026-11-13 by `palette::tests::contrast_table`, 70 pairs per theme):** UI text and muted text on
 islands, the window and popups; links and the four status texts on islands and popups; error and
@@ -406,6 +455,16 @@ error text on the dark window background (3.97, used on islands only).
 - **AK-20 (v14, behaviour 7)** Linux test `font_last_resort` (workbench, its own test binary): with
   `FONTCONFIG_FILE` pointing to an empty configuration the toolkit finds no system font; after the
   bundled fonts are registered the system UI font resolves to JetBrains Mono, without a panic.
+
+- **AK-21 (v15, behaviour 20)** `palette::tests::popup_header_footer_and_match_follow_the_theme`:
+  `Islands Light` gives `#F7F8F9` for header and footer on a white popup and `#FEE6B1` for the match,
+  which differs from the editor's search result; `Islands Dark` gives the popup's colour for both and
+  `#BA9752`; the dialog colour `#F7F8F9` in `Islands Light` and the island's in `Islands Dark`; the
+  grid row `#E3EBFE` and the current cell `#D0DFFE` in `Islands Light`, a grid row other than the
+  island in `Islands Dark`.
+  `syntax::tests::java_annotation_at_sign_takes_the_annotation_role`: `@RestController` and
+  `@GetMapping` are one annotation span each without the server's tokens. In the window next to
+  the reference's values: OBS-0122, check of 2026-11-24 after v15.
 
 ## Out of scope
 Brand typography (Inter) in the application, a brand splash or about screen, a window icon on

@@ -12,6 +12,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.LaunchedEffect
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
 
 /** The Ferris IDEA Android app (ADR-0029, SPEC-0326). */
 class MainActivity : ComponentActivity() {
@@ -46,5 +48,11 @@ class MainActivity : ComponentActivity() {
                 if (selfTest != null) SelfTest.run(model, selfTest, this@MainActivity)
             }
         }
+    }
+
+    /** Back in the foreground: resume where the app left off (SPEC-0326 v4 behaviour 26). */
+    override fun onStart() {
+        super.onStart()
+        lifecycleScope.launch { model.reconnect() }
     }
 }

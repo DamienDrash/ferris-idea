@@ -386,7 +386,7 @@ fn ssh_starts_only_at_the_one_start_point() {
         "containers/src/compose.rs",
         "database/src/tunnel.rs",
         "vcs/src/remote.rs",
-        "workbench/src/workbench_view.rs",
+        "workbench/src/workbench_remote_files.rs",
     ] {
         assert!(
             users.iter().any(|c| c == known),

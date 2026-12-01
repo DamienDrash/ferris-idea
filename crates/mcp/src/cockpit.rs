@@ -18,15 +18,18 @@ use serde_json::{Value, json};
 use crate::effects::{Dry, Reach, ToolEffect, tool};
 use crate::{IdeServer, json_result, unix_time};
 
+pub mod github;
+pub mod work;
+
 /// The row of `project_cockpit` in the effects table (`SPEC-0053` v8 behaviour 13): it changes
 /// nothing, and reading may start a process.
 #[rustfmt::skip]
 pub(crate) const TOOL_EFFECTS: &[ToolEffect] = &[
-    tool("project_cockpit", &[], Dry::None, &[Reach::Process], &[]),
+    tool("project_cockpit", &[], Dry::None, &[Reach::Process, Reach::Network], &[crate::effects::HTTP]),
 ];
 
-/// The tiles of v1 in their order (behaviour 3).
-pub const TILES: [&str; 7] = [
+/// The tiles in their order (behaviour 3; v2 adds `flow`, `agents` and `pull_requests`).
+pub const TILES: [&str; 10] = [
     "tests",
     "build",
     "coverage",
@@ -34,6 +37,9 @@ pub const TILES: [&str; 7] = [
     "dependencies",
     "git",
     "delivery",
+    "flow",
+    "agents",
+    "pull_requests",
 ];
 /// Bounds and default of `period_days` (behaviour 1).
 pub const PERIOD_DAYS: (u32, u32, u32) = (1, 365, 30);
@@ -128,6 +134,16 @@ pub struct Inputs<'a> {
     pub period_days: u32,
     /// The tag pattern of deployments.
     pub deploy_tags: &'a str,
+    /// The ticket store's folder and its items (v2 behaviour 13).
+    pub tickets: Option<(&'a Path, &'a [ferris_idea_core::tickets::Ticket])>,
+    /// The session history folder beside the grant file (v2 behaviour 14).
+    pub sessions: Option<&'a Path>,
+    /// Questions open in the window now; `None` without a window (v2 behaviour 14).
+    pub waiting_approvals: Option<usize>,
+    /// The connected GitHub repository (v2 behaviour 15).
+    pub github: Option<&'a ferris_idea_core::cockpit_settings::GitHub>,
+    /// The pull request snapshot file (v2 behaviour 15).
+    pub pull_snapshot: Option<&'a Path>,
 }
 
 impl Inputs<'_> {
@@ -253,6 +269,7 @@ pub fn tests_tile(i: &Inputs<'_>) -> Tile {
         "green_share": round2(greens as f64 / recent.len() as f64),
         "runs_counted": recent.len(),
         "since_last_green_seconds": last_green.map(|t| i.as_of - t),
+        "green_runs_in_period": in_period.iter().filter(|r| green(&r.2)).count(),
         "flaky": "not counted: the test history does not keep the commit of a run",
     });
     tile
@@ -1018,37 +1035,162 @@ pub fn delivery_tile(i: &Inputs<'_>) -> Tile {
 /// The KPIs of ADR-0034 v1 does not compute, with the reason (behaviour 3).
 pub fn not_available() -> Value {
     json!([
-        {"kpis": "flow: lead time, cycle time, throughput, WIP, blocked, flow efficiency; incidents for the DORA keys", "reason": "waits for the tickets of ROADMAP M20.1/M20.2"},
-        {"kpis": "open pull requests and their age", "reason": "needs a connected hosting service, off by default (ADR-0034 question 5)"},
-        {"kpis": "agents: sessions, success rate, gate failures, cost and budget, waiting approvals", "reason": "waits for the session records of ROADMAP M19.10"},
+        {"kpis": "incidents in the DORA keys (failures linked to a deployment)", "reason": "v2 counts incidents in the flow tile only"},
+        {"kpis": "agents: success rate, cost and budget", "reason": "needs change sets linked to work items and priced usage (ROADMAP M19.7, M19.10)"},
         {"kpis": "databases: connections in use, slow queries", "reason": "not in this version"},
     ])
 }
 
 /// The whole cockpit (behaviours 1 to 3).
 pub fn cockpit(i: &Inputs<'_>, tiles: &[&str]) -> Value {
-    let chosen: Vec<Tile> = TILES
+    cockpit_with(i, tiles, false, &BTreeMap::new())
+}
+
+/// One tile by its id (behaviour 3).
+pub fn tile(i: &Inputs<'_>, id: &str) -> Tile {
+    match id {
+        "tests" => tests_tile(i),
+        "build" => build_tile(),
+        "coverage" => coverage_tile(i),
+        "inspections" => inspections_tile(i),
+        "dependencies" => dependencies_tile(i),
+        "git" => git_tile(i),
+        "flow" => work::flow_tile(i),
+        "agents" => work::agents_tile(i),
+        "pull_requests" => work::pull_requests_tile(i),
+        _ => delivery_tile(i),
+    }
+}
+
+/// The cockpit with the tiles in the order of `tiles` (all when empty), weekly series and the
+/// hints of `thresholds` (behaviours 1 to 3, v2 behaviours 17 to 19).
+pub fn cockpit_with(
+    i: &Inputs<'_>,
+    tiles: &[&str],
+    series: bool,
+    thresholds: &BTreeMap<String, ferris_idea_core::cockpit_settings::Threshold>,
+) -> Value {
+    let ids: Vec<&str> = if tiles.is_empty() {
+        TILES.to_vec()
+    } else {
+        tiles
+            .iter()
+            .copied()
+            .filter(|t| TILES.contains(t))
+            .collect()
+    };
+    let chosen: Vec<Value> = ids
         .iter()
-        .filter(|t| tiles.is_empty() || tiles.contains(t))
-        .map(|t| match *t {
-            "tests" => tests_tile(i),
-            "build" => build_tile(),
-            "coverage" => coverage_tile(i),
-            "inspections" => inspections_tile(i),
-            "dependencies" => dependencies_tile(i),
-            "git" => git_tile(i),
-            _ => delivery_tile(i),
+        .map(|id| {
+            let mut t = serde_json::to_value(tile(i, id)).unwrap_or(Value::Null);
+            if series && let Some(s) = work::series(i, id) {
+                t["series"] = s;
+            }
+            t
         })
         .collect();
+    let hints = ferris_idea_core::cockpit_settings::hints(&chosen, thresholds);
     json!({
         "as_of": i.as_of,
         "period_days": i.period_days,
         "period_start": i.start(),
         "deploy_tags": i.deploy_tags,
         "tiles": chosen,
+        "hints": hints,
         "not_available": not_available(),
-        "sent": "nothing: every value is computed on this machine (ADR-0007)",
+        "sent": "nothing: every value is computed on this machine (ADR-0007); only a Refresh of connected pull requests asks GitHub",
     })
+}
+
+/// What one computation of the saved cockpit uses besides the files.
+struct Call {
+    as_of: u64,
+    period_days: u32,
+    deploy_tags: String,
+    tiles: Vec<String>,
+    series: bool,
+    saved: ferris_idea_core::cockpit_settings::CockpitSettings,
+    waiting_approvals: Option<usize>,
+}
+
+/// The cockpit of `root` from the ticket store and session history beside `grant_file`, the test
+/// history in `history` and the user's cache folder (behaviour 1, v2 behaviours 13 to 20).
+fn compute_saved(
+    grant_file: Option<&Path>,
+    root: &Path,
+    history: Option<&Path>,
+    call: &Call,
+) -> Value {
+    let cache = ferris_idea_core::user_cache_dir();
+    let advisories = cache.as_ref().map(|d| d.join("osv"));
+    let snapshot = cache.as_ref().map(|d| work::snapshot_file(d, root));
+    let store = grant_file.map(|g| ferris_idea_core::tickets::workspace_store(g, root).0);
+    let loaded = store.as_ref().map(ferris_idea_core::tickets::Store::load);
+    let sessions = grant_file.map(ferris_idea_core::session_history::history_dir);
+    let i = Inputs {
+        root,
+        test_history: history,
+        advisories: advisories.as_deref(),
+        as_of: call.as_of,
+        period_days: call.period_days,
+        deploy_tags: &call.deploy_tags,
+        tickets: store
+            .as_ref()
+            .zip(loaded.as_ref())
+            .map(|(s, l)| (s.root(), l.tickets.as_slice())),
+        sessions: sessions.as_deref(),
+        waiting_approvals: call.waiting_approvals,
+        github: call.saved.github.as_ref(),
+        pull_snapshot: snapshot.as_deref(),
+    };
+    let names: Vec<&str> = call.tiles.iter().map(String::as_str).collect();
+    cockpit_with(&i, &names, call.series, &call.saved.thresholds)
+}
+
+/// The cockpit as the Cockpit tool window shows it (v2 behaviour 21): the saved choice of `root`
+/// beside `grant_file`, now, with weekly series; with `refresh` (the person's Refresh) the
+/// connected pull requests are fetched first (behaviour 15). A problem with the saved choice
+/// or the fetch is answered as `refresh_error`.
+pub fn for_window(
+    grant_file: &Path,
+    root: &Path,
+    history: Option<&Path>,
+    refresh: bool,
+    waiting_approvals: Option<usize>,
+) -> Value {
+    let (saved, problem) = ferris_idea_core::cockpit_settings::load(
+        &ferris_idea_core::cockpit_settings::cockpit_file(grant_file),
+        root,
+    );
+    let mut refresh_error = problem;
+    if refresh
+        && let Some(github) = saved.github.clone()
+        && let Some(cache) = ferris_idea_core::user_cache_dir()
+    {
+        let file = work::snapshot_file(&cache, root);
+        if let Err(e) = github::fetch(&github, &ferris_idea_database::SystemStore, unix_time())
+            .and_then(|snap| github::save_snapshot(&file, &snap))
+        {
+            refresh_error = Some(e);
+        }
+    }
+    let call = Call {
+        as_of: unix_time(),
+        period_days: saved
+            .period_days
+            .unwrap_or(PERIOD_DAYS.2)
+            .clamp(PERIOD_DAYS.0, PERIOD_DAYS.1),
+        deploy_tags: saved.deploy_tags.clone().unwrap_or_else(|| "v*".into()),
+        tiles: saved.tiles.clone(),
+        series: true,
+        saved,
+        waiting_approvals,
+    };
+    let mut answer = compute_saved(Some(grant_file), root, history, &call);
+    if let Some(e) = refresh_error {
+        answer["refresh_error"] = json!(e);
+    }
+    answer
 }
 
 /// Arguments of `project_cockpit`.
@@ -1058,25 +1200,43 @@ pub struct ProjectCockpitArgs {
     /// The time to compute at, seconds since the Unix epoch (default now); later records are left
     /// out, so the same data and as_of give the same answer.
     pub as_of: Option<u64>,
-    /// The period's length in days, 1 to 365 (default 30).
+    /// The period's length in days, 1 to 365 (default the saved choice, else 30).
     pub period_days: Option<u32>,
-    /// The tiles: tests, build, coverage, inspections, dependencies, git, delivery (default all).
+    /// The tiles in their order: tests, build, coverage, inspections, dependencies, git,
+    /// delivery, flow, agents, pull_requests (default the saved choice, else all).
     #[serde(default)]
     pub tiles: Vec<String>,
-    /// The tag pattern of deployments, `*` for any characters (default `v*`).
+    /// The tag pattern of deployments, `*` for any characters (default the saved choice, else
+    /// `v*`).
     pub deploy_tags: Option<String>,
+    /// Add weekly series to the tiles that have one (default false).
+    pub series: Option<bool>,
+    /// Ask GitHub for the open pull requests of the connected repository first (needs the
+    /// `http` right); otherwise the last snapshot is used.
+    pub refresh: Option<bool>,
 }
 
 #[tool_router(router = cockpit_router, vis = "pub(crate)")]
 impl IdeServer {
     #[tool(
-        description = "Read-only project cockpit, computed locally (nothing sent). Tiles: `tests`, `build`, `coverage`, `inspections`, `dependencies` (lock files against a local OSV copy, never downloaded), `git` and `delivery` (DORA metrics from tags matching `deploy_tags`). Each tile has its definition and sources, or `not_enough_data` with a reason instead of a guess; `not_available` names KPIs awaiting other data. `as_of` and `period_days` (1 to 365) make it deterministic. Needs no right."
+        description = "Read-only project cockpit, computed locally (nothing sent). Tiles: `tests`, `build`, `coverage`, `inspections`, `dependencies` (lock files against a local OSV copy, never downloaded), `git`, `delivery` (DORA metrics from tags matching `deploy_tags`), `flow` (throughput, lead and cycle time, WIP, blocked, flow efficiency, incidents from the tickets' event logs), `agents` (sessions, tool calls, errors, refusals, failed gates from the session history) and `pull_requests` (from the snapshot of a connected GitHub repository; off until connected with cockpit_settings). Each tile has its definition and sources, or `not_enough_data` with a reason instead of a guess; `series` adds weekly points; `hints` name values beyond the thresholds of cockpit_settings; `not_available` names KPIs awaiting other data. Tiles, period and tags default to the saved choice. `as_of` and `period_days` (1 to 365) make it deterministic. Ticket keys only, no ticket text. Needs no right."
     )]
     async fn project_cockpit(
         &self,
         Parameters(args): Parameters<ProjectCockpitArgs>,
     ) -> Result<CallToolResult, McpError> {
-        let period_days = args.period_days.unwrap_or(PERIOD_DAYS.2);
+        let grant = self.permissions.file.clone();
+        let root = self.workspace.root().to_path_buf();
+        let (saved, _) = grant.as_ref().map_or_else(Default::default, |g| {
+            ferris_idea_core::cockpit_settings::load(
+                &ferris_idea_core::cockpit_settings::cockpit_file(g),
+                &root,
+            )
+        });
+        let period_days = args
+            .period_days
+            .or(saved.period_days)
+            .unwrap_or(PERIOD_DAYS.2);
         if !(PERIOD_DAYS.0..=PERIOD_DAYS.1).contains(&period_days) {
             return Err(McpError::invalid_params(
                 format!("period_days is {} to {}", PERIOD_DAYS.0, PERIOD_DAYS.1),
@@ -1091,7 +1251,10 @@ impl IdeServer {
                 ));
             }
         }
-        let deploy_tags = args.deploy_tags.unwrap_or_else(|| "v*".into());
+        let deploy_tags = args
+            .deploy_tags
+            .or(saved.deploy_tags.clone())
+            .unwrap_or_else(|| "v*".into());
         if deploy_tags.is_empty()
             || deploy_tags.len() > 100
             || deploy_tags.starts_with('-')
@@ -1104,25 +1267,54 @@ impl IdeServer {
                 None,
             ));
         }
-        let root = self.workspace.root().to_path_buf();
         let history = self.test_history.clone();
-        let advisories = ferris_idea_core::user_cache_dir().map(|d| d.join("osv"));
+        let cache = ferris_idea_core::user_cache_dir();
+        let snapshot = cache.as_ref().map(|d| work::snapshot_file(d, &root));
         let as_of = args.as_of.unwrap_or_else(unix_time);
-        let tiles = args.tiles.clone();
-        let answer = tokio::task::spawn_blocking(move || {
-            let i = Inputs {
-                root: &root,
-                test_history: history.as_deref(),
-                advisories: advisories.as_deref(),
-                as_of,
-                period_days,
-                deploy_tags: &deploy_tags,
-            };
-            let names: Vec<&str> = tiles.iter().map(String::as_str).collect();
-            cockpit(&i, &names)
+        let tiles = if args.tiles.is_empty() {
+            saved.tiles.clone()
+        } else {
+            args.tiles.clone()
+        };
+        let series = args.series.unwrap_or(false);
+        let mut refresh_error = None;
+        if args.refresh.unwrap_or(false) {
+            let github = saved.github.clone().ok_or_else(|| {
+                McpError::invalid_params(
+                    "no GitHub repository is connected; connect one with cockpit_settings `github`",
+                    None,
+                )
+            })?;
+            self.require(ferris_idea_core::Grant::Http).await?;
+            let file = snapshot.clone().ok_or_else(|| {
+                McpError::invalid_params("no cache folder is known for the snapshot", None)
+            })?;
+            let now = unix_time();
+            let fetched = tokio::task::spawn_blocking(move || {
+                github::fetch(&github, &ferris_idea_database::SystemStore, now)
+                    .and_then(|snap| github::save_snapshot(&file, &snap))
+            })
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+            refresh_error = fetched.err();
+        }
+        let call = Call {
+            as_of,
+            period_days,
+            deploy_tags,
+            tiles,
+            series,
+            saved,
+            waiting_approvals: None,
+        };
+        let mut answer = tokio::task::spawn_blocking(move || {
+            compute_saved(grant.as_deref(), &root, history.as_deref(), &call)
         })
         .await
         .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        if let Some(e) = refresh_error {
+            answer["refresh_error"] = json!(e);
+        }
         json_result(answer)
     }
 }

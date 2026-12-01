@@ -19,6 +19,11 @@ drag Ferris IDEA to Applications. The program is then
 /Applications/FerrisIDEA.app/Contents/MacOS/ferris-idea
 ```
 
+**Linux (x86_64, aarch64):** the [latest release](https://github.com/DamienDrash/ferris-idea/releases/latest)
+has an AppImage, a Debian package and a portable archive (unsigned; check them against `SHA256SUMS`
+and with `gh attestation verify <file> --repo DamienDrash/ferris-idea`). The window is verified on
+macOS only.
+
 **Other systems:** there is no download yet. Build from source as the README says under
 [Build from Source](README.md#build-from-source) (`cargo build --release -p ferris-idea`); the
 program is then `target/release/ferris-idea` in the checkout. Other package managers (winget,

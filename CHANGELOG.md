@@ -11,6 +11,17 @@ are pull requests; a short hash marks a commit made without one.
 
 ## Unreleased
 
+## Ferris IDEA v1.5.1 — 2026-12-01
+
+Stage: stable
+
+### Added
+- Install on macOS (Apple Silicon) with Homebrew: `brew install --cask damiendrash/tap/ferris-idea` installs the notarized app and the `ferris-idea` command (#1297)
+
+### Fixed
+- Releases carry the Linux packages (portable archive, AppImage and Debian package for x86_64 and aarch64), which the release build of v1.5.0 could not make: the aarch64 build links with lld on the release runners, and downloads of the build tools retry every failed request (#1297)
+- `SHA256SUMS` of a release also lists the macOS DMG, so one file covers every download (#1297)
+
 ## Ferris IDEA v1.5.0 — 2026-12-01
 
 Stage: stable

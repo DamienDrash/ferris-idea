@@ -22,7 +22,7 @@
   <a href="#what-an-agent-can-do-with-it"><img alt="MCP server" src="https://img.shields.io/badge/MCP-server-4C566A?style=flat-square"></a>
   <br>
   <!-- BADGE (earned, phase L): MCP Registry entry io.github.DamienDrash/ferris-idea, once published: https://registry.modelcontextprotocol.io/v0/servers?search=io.github.DamienDrash/ferris-idea -->
-  <!-- BADGE (earned, phase L): OpenSSF Scorecard, once a Scorecard run has published results: https://api.scorecard.dev/projects/github.com/DamienDrash/ferris-idea/badge -->
+  <a href="https://scorecard.dev/viewer/?uri=github.com/DamienDrash/ferris-idea"><img alt="OpenSSF Scorecard" src="https://api.scorecard.dev/projects/github.com/DamienDrash/ferris-idea/badge"></a>
   <a href="https://www.bestpractices.dev/projects/17348"><img alt="OpenSSF Best Practices" src="https://www.bestpractices.dev/projects/17348/badge"></a>
   <!-- BADGE (earned): REUSE, once `reuse lint` passes on the public tree -->
   <a href="https://github.com/DamienDrash/ferris-idea/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/DamienDrash/ferris-idea?style=flat-square&color=4C566A"></a>
@@ -62,7 +62,7 @@ database tooling.
 
 > [!WARNING]
 > **Version 1.0 (v1.0.0), for two workflows.** A signed and notarized download for macOS on Apple
-> Silicon is on the [v1.0.0 release](https://github.com/DamienDrash/ferris-idea/releases/tag/v1.0.0);
+> Silicon is on the [latest release](https://github.com/DamienDrash/ferris-idea/releases/latest);
 > elsewhere you build it from source. The window is verified on macOS on Apple Silicon only. Of 57 feature rows, 37 are checked side by side against the reference; many newer
 > features have only automated tests. No external security review. Every known gap:
 > [Development Status](#development-status).
@@ -947,7 +947,7 @@ named in the [gate report](docs/quality/QG-1-REPORT.md). The gate is not a stage
 | Tests | 3,703 passed and 32 skipped in the Linux run of the workspace on 2026-11-15, including tests that return early without their external tool |
 | Feature rows compared side by side | 44 of 57; 12 more usable in the window or over MCP, 1 open |
 | Feature-presence score (own weighted measure, not a quality claim) | 94.2 %; 83.4 % of the weight compared side by side (the quality gate asks for 85 % and 50 %) |
-| Downloads, installers, releases | v1.0.0: a DMG for macOS on Apple Silicon, signed with a Developer ID, notarized and stapled |
+| Downloads, installers, releases | every release since v1.0.0: a DMG for macOS on Apple Silicon, signed with a Developer ID, notarized and stapled |
 
 <details>
 <summary><b>How each number was measured</b></summary>
@@ -1007,7 +1007,7 @@ What is missing or weak:
 
 ## Platforms and Requirements
 
-The [v1.0.0 release](https://github.com/DamienDrash/ferris-idea/releases/tag/v1.0.0) has a signed and
+The [latest release](https://github.com/DamienDrash/ferris-idea/releases/latest) has a signed and
 notarized DMG for macOS on Apple Silicon. On every other platform, build from source.
 
 | Target | State |
@@ -1041,7 +1041,7 @@ is missing.
 |---|---|---|
 | Direct download, macOS on Apple Silicon | the signed and notarized DMG on the [latest release](https://github.com/DamienDrash/ferris-idea/releases/latest); open it and drag Ferris IDEA to Applications | Works |
 | Build from source, macOS on Apple Silicon (other systems: [Platforms](#platforms-and-requirements)) | [Build from Source](#build-from-source) | Works |
-| Homebrew (tap `damiendrash/tap`), macOS | — | Planned |
+| Homebrew (tap `damiendrash/tap`), macOS on Apple Silicon | `brew install --cask damiendrash/tap/ferris-idea` (the notarized app, and the `ferris-idea` command) | Works |
 | winget (`DamienDrash.FerrisIDEA`), Windows | — | Planned |
 | Scoop (bucket `DamienDrash/scoop-bucket`), Windows | — | Planned |
 | Chocolatey, Windows | — | Planned |

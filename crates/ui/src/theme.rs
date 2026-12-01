@@ -216,14 +216,14 @@ pub fn parse_schemes(xml: &str) -> Result<Vec<SchemeFile>, ThemeError> {
             let mut attrs = BTreeMap::new();
             for a in e.attributes().flatten() {
                 attrs.insert(
-                    String::from_utf8_lossy(a.key.as_ref()).into_owned(),
+                    a.key.as_ref().to_owned(),
                     a.normalized_value(quick_xml::XmlVersion::Implicit1_0)
                         .map_err(|e| ThemeError::Xml(e.to_string()))?
                         .into_owned(),
                 );
             }
             match e.name().as_ref() {
-                b"scheme" => {
+                "scheme" => {
                     current = Some(SchemeFile {
                         name: attrs.get("name").cloned().unwrap_or_default(),
                         parent: attrs.get("parent_scheme").cloned(),
@@ -233,7 +233,7 @@ pub fn parse_schemes(xml: &str) -> Result<Vec<SchemeFile>, ThemeError> {
                     });
                 }
                 // An additional attributes file (`<list>` of attribute options, no scheme name).
-                b"list" if !empty => {
+                "list" if !empty => {
                     current = Some(SchemeFile {
                         name: String::new(),
                         parent: None,
@@ -243,9 +243,9 @@ pub fn parse_schemes(xml: &str) -> Result<Vec<SchemeFile>, ThemeError> {
                     });
                     in_attributes = true;
                 }
-                b"colors" => in_colors = !empty,
-                b"attributes" => in_attributes = !empty,
-                b"option" => {
+                "colors" => in_colors = !empty,
+                "attributes" => in_attributes = !empty,
+                "option" => {
                     let name = attrs.get("name").cloned().unwrap_or_default();
                     let value = attrs.get("value").map(String::as_str);
                     if let Some(scheme) = current.as_mut() {
@@ -305,9 +305,9 @@ pub fn parse_schemes(xml: &str) -> Result<Vec<SchemeFile>, ThemeError> {
         }
         match event {
             Event::End(e) => match e.name().as_ref() {
-                b"colors" => in_colors = false,
-                b"attributes" => in_attributes = false,
-                b"option" if in_attributes => {
+                "colors" => in_colors = false,
+                "attributes" => in_attributes = false,
+                "option" if in_attributes => {
                     // Only the closing tag of an attribute (its inner options are empty elements).
                     if let (Some(name), Some(scheme)) = (attr_name.take(), current.as_mut()) {
                         scheme
@@ -315,12 +315,12 @@ pub fn parse_schemes(xml: &str) -> Result<Vec<SchemeFile>, ThemeError> {
                             .insert(name, Attr::Value(std::mem::take(&mut style)));
                     }
                 }
-                b"scheme" => {
+                "scheme" => {
                     if let Some(s) = current.take() {
                         out.push(s);
                     }
                 }
-                b"list" => {
+                "list" => {
                     in_attributes = false;
                     if let Some(s) = current.take() {
                         out.push(s);

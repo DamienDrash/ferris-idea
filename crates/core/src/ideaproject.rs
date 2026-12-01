@@ -552,7 +552,7 @@ impl Element {
 
 fn element(start: &BytesStart) -> Result<Element, String> {
     let mut e = Element {
-        name: String::from_utf8_lossy(start.name().as_ref()).into_owned(),
+        name: start.name().as_ref().to_owned(),
         ..Element::default()
     };
     for a in start.attributes() {
@@ -560,10 +560,8 @@ fn element(start: &BytesStart) -> Result<Element, String> {
         let value = a
             .normalized_value(quick_xml::XmlVersion::Implicit1_0)
             .map_err(|e| e.to_string())?;
-        e.attrs.push((
-            String::from_utf8_lossy(a.key.as_ref()).into_owned(),
-            value.into_owned(),
-        ));
+        e.attrs
+            .push((a.key.as_ref().to_owned(), value.into_owned()));
     }
     Ok(e)
 }
@@ -586,12 +584,10 @@ fn parse_xml(text: &str) -> Result<Element, String> {
                 }
             }
             Event::Text(t) => {
-                let text = t.decode().map_err(|e| e.to_string())?;
-                stack.last_mut().expect("root").text.push_str(&text);
+                stack.last_mut().expect("root").text.push_str(&t);
             }
             Event::CData(t) => {
-                let text = String::from_utf8_lossy(&t).into_owned();
-                stack.last_mut().expect("root").text.push_str(&text);
+                stack.last_mut().expect("root").text.push_str(&t);
             }
             Event::GeneralRef(r) => {
                 let text = if r.is_char_ref() {
@@ -601,11 +597,11 @@ fn parse_xml(text: &str) -> Result<Element, String> {
                         .unwrap_or_default()
                 } else {
                     match &*r {
-                        b"lt" => "<",
-                        b"gt" => ">",
-                        b"amp" => "&",
-                        b"quot" => "\"",
-                        b"apos" => "'",
+                        "lt" => "<",
+                        "gt" => ">",
+                        "amp" => "&",
+                        "quot" => "\"",
+                        "apos" => "'",
                         _ => "",
                     }
                     .to_owned()

@@ -9,7 +9,7 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
-getrandom = "0.3"
+getrandom = "0.4"
 ferris-idea-core.workspace = true
 ferris-idea-editor.workspace = true
 ropey.workspace = true

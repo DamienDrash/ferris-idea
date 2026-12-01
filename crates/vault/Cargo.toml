@@ -11,9 +11,9 @@ publish.workspace = true
 # A small, audited set on purpose (ADR-0033 D8): RustCrypto primitives already in the tree, the
 # operating system's random source, constant-time encodings.
 [dependencies]
-chacha20poly1305 = { version = "0.10", default-features = false, features = ["alloc"] }
+chacha20poly1305 = { version = "0.11", default-features = false, features = ["alloc"] }
 data-encoding = "2"
-getrandom = "0.3"
+getrandom = "0.4"
 hkdf = "0.12"
 hmac = "0.12"
 serde.workspace = true

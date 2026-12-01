@@ -786,7 +786,7 @@ fn parse_pom(text: &str) -> Result<Pom, String> {
         })?;
         match event {
             Event::Start(t) => {
-                path.push(String::from_utf8_lossy(t.local_name().as_ref()).into_owned());
+                path.push(t.local_name().as_ref().to_owned());
             }
             Event::End(_) => {
                 let closed = path.join("/");
@@ -807,7 +807,7 @@ fn parse_pom(text: &str) -> Result<Pom, String> {
                 path.pop();
             }
             Event::Text(t) => {
-                let text = t.decode().map_err(|e| e.to_string())?.trim().to_owned();
+                let text = t.trim().to_owned();
                 if text.is_empty() {
                     continue;
                 }

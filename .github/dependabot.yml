@@ -1,0 +1,32 @@
+# Dependency updates, checked in the public repository. The public repository changes only by
+# export from the development repository (CONTRIBUTING.md, "Dependency updates"), so a pull request
+# opened here is not merged here: its CI run shows whether the update builds and passes, the
+# maintainer applies the same update in the development repository, and the next export carries
+# it. Dependabot then closes its pull request by itself, because the dependency is current on main.
+# A pull request that is not taken over is closed with a comment that says why.
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    # A new release is taken only after a week (supply-chain caution); security updates are not
+    # held back by this.
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    groups:
+      cargo-minor-and-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ["*"]

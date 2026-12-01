@@ -35,7 +35,7 @@ futures-lite.workspace = true
 oo7.workspace = true
 
 [dev-dependencies]
-curve25519-dalek = "4"
+curve25519-dalek = "5.1"
 ferris-idea-core.workspace = true
 ml-kem = { version = "0.3", features = ["getrandom"] }
 tempfile = "3"

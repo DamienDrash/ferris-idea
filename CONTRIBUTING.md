@@ -80,6 +80,24 @@ How branches of the project's own repository are checked before a merge (the ser
 merges, the window self-test and its groups) is described in
 [docs/testing/CHECKS_AND_SELFTEST.md](docs/testing/CHECKS_AND_SELFTEST.md).
 
+## Dependency updates
+
+Dependabot watches the Rust crates and the GitHub Actions of this repository every week
+([`.github/dependabot.yml`](.github/dependabot.yml)). A new release is proposed only once it is a
+week old; a security update comes at once. Because the public repository is written only by the
+export of each version, a Dependabot pull request there is **not merged there**:
+
+1. Its CI run shows whether the update builds and passes the tests.
+2. A maintainer applies the same update in the development repository, where it goes through the
+   full checks (Dependabot opens the same pull request there for the Rust crates).
+3. The next export brings it to `main`. Dependabot sees that the dependency is current and closes
+   its pull request by itself.
+4. An update that is not taken over is closed with a comment that gives the reason.
+
+Advisories that do not apply to the program are listed with their reason in
+`osv-scanner.toml` and [`deny.toml`](deny.toml); an advisory with a fixed
+release is fixed by updating, never by an entry there.
+
 ## Licensing of contributions
 
 Ferris IDEA is open source under the [Apache License 2.0](LICENSE.md); notes on the terms are in

@@ -5,7 +5,7 @@
 # After a release is published it writes the MCP Bundle ferris-idea-mcp-<v>.mcpb
 # (scripts/mcpb/build.py: a launcher for the installed Ferris IDEA, manifest, icon, licence; no copy
 # of the IDE), checks its manifest with the MCP Bundle tool, attaches it with its .sha256 file and
-# its build provenance to the release, and publishes server.json with the bundle's URL and SHA-256
+# its build provenance (also as the release file <bundle>.intoto.jsonl) to the release, and publishes server.json with the bundle's URL and SHA-256
 # to the MCP Registry as io.github.DamienDrash/ferris-idea. The Registry login is GitHub's OIDC
 # token of this run: no key, no password, no account login.
 #
@@ -92,15 +92,23 @@ jobs:
         with:
           name: mcpb
           path: out
-      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+      - id: attest
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: out/*.mcpb
       - name: Attach to the release (an existing bundle must be the same file)
         env:
           GH_TOKEN: ${{ github.token }}
+          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
         run: |
           set -euo pipefail
           f="ferris-idea-mcp-${TAG#v}.mcpb"
+          # The provenance as a release file (Sigstore bundle of the in-toto attestation, one JSON
+          # line), added once; a later run of the same bundle keeps the first one.
+          cp "$BUNDLE" "out/$f.intoto.jsonl"
+          if ! gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json assets -q '.assets[].name' | grep -qx "$f.intoto.jsonl"; then
+            gh release upload "$TAG" -R "$GITHUB_REPOSITORY" "out/$f.intoto.jsonl"
+          fi
           if gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json assets -q '.assets[].name' | grep -qx "$f"; then
             mkdir prior
             gh release download "$TAG" -R "$GITHUB_REPOSITORY" --dir prior --pattern "$f"

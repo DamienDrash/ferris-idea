@@ -69,8 +69,8 @@ behaviour 16); the files then lose `-unsigned` and get a `.minisig`.
 4. The maintainer publishes the draft.
 5. Publishing the release starts two workflows of the public repository ("After a release" below):
    **Manifests after a release** writes the manifests from the published release and offers them
-   as the branch `packaging/vX.Y.Z` (with a Packages run and, where allowed, a pull request) and
-   updates the tap; **MCP bundle and registry** attaches the MCP Bundle and publishes the version
+   as the branch `packaging/vX.Y.Z` (with a Packages run and, where allowed, a pull request);
+   **MCP bundle and registry** attaches the MCP Bundle and publishes the version
    to the MCP Registry. By hand the same is `python3 -I scripts/packaging/generate.py vX.Y.Z`.
 6. With the Packages workflow green, the manifests go to their places (table below). The next
    version's cut in the development repository runs `generate.py` for the newest public release
@@ -88,7 +88,7 @@ the release lacks is skipped with a note, and its manifest of an earlier release
 
 | Manager | What | File | Published in | Status |
 |---|---|---|---|---|
-| Homebrew cask | the app for macOS (notarized DMG) and the `ferris-idea` command | `homebrew/Casks/ferris-idea.rb` | tap `DamienDrash/homebrew-tap` | Published (v1.5.0, 2026-12-01) |
+| Homebrew cask | the app for macOS (notarized DMG) and the `ferris-idea` command | `homebrew/Casks/ferris-idea.rb` | tap `DamienDrash/homebrew-tap` | Published; follows each release on its own |
 | AUR | `ferris-idea-bin`, from the portable archives (x86_64, aarch64) | `aur/PKGBUILD`, `aur/.SRCINFO` | aur.archlinux.org | Planned |
 | Flatpak | `io.github.DamienDrash.FerrisIDEA`, from the portable archives | `flatpak/` (manifest, desktop entry, metainfo) | Flathub | Planned |
 | Scoop | Windows ZIP | `scoop/ferris-idea.json` | bucket `DamienDrash/scoop-bucket` | Planned, needs a Windows build |
@@ -108,8 +108,9 @@ and Scoop, Chocolatey and `winget validate` on Windows. A manager without a mani
 
 ### Publishing (maintainer)
 
-- **Homebrew:** copy `packaging/homebrew/Casks/ferris-idea.rb` into the tap's `Casks/` and push.
-  Users run `brew install --cask damiendrash/tap/ferris-idea`. Own tap, because homebrew-cask takes
+- **Homebrew:** nothing to do per release: the tap's workflow follows releases (see "After a
+  release"). A change to the cask other than version and checksum is copied from
+  `packaging/homebrew/Casks/ferris-idea.rb` into the tap's `Casks/` by hand. Users run `brew install --cask damiendrash/tap/ferris-idea`. Own tap, because homebrew-cask takes
   only software that is already well known.
 - **AUR:** push `PKGBUILD` and `.SRCINFO` to the Git repository of `ferris-idea-bin` on
   aur.archlinux.org (over SSH; needs an AUR account with an SSH key). Users run `yay -S ferris-idea-bin` or build it with
@@ -140,11 +141,7 @@ with the run's read-only token and compares the result with `main`. When the man
 - opens a pull request from it, if the repository lets workflows open pull requests (Settings ›
   Actions › General › "Allow GitHub Actions to create and approve pull requests"). That setting is
   off, so the run's summary links the branch instead. A pull request opened by a workflow does not
-  start the required checks by itself; the maintainer closes and reopens it once;
-- copies the cask into the tap `DamienDrash/homebrew-tap`, if the repository secret
-  `HOMEBREW_TAP_TOKEN` exists: a fine-grained token with "Contents: read and write" on that one
-  repository and nothing else, made by the maintainer. Without the secret the job says what to
-  copy by hand. The tap's own test installs the cask after every push.
+  start the required checks by itself; the maintainer closes and reopens it once.
 
 The development repository gets the manifests like any accepted outside change (the public
 repository is a one-way export), and its next version cut regenerates them anyway.
@@ -164,6 +161,24 @@ the program named in the bundle's setting "Ferris IDEA program". The macOS progr
 notarized only inside its app, so a copy outside it would not pass Gatekeeper. The zip is
 reproducible: the same version gives the same SHA-256, which is why the committed `server.json`
 can carry the bundle's checksum before the release exists.
+
+## Listings after a release
+
+Directories and package sources do not update by themselves. Each one follows a release this way,
+and none of them needs a secret of this repository:
+
+| Listing | Shows | How it follows a release |
+|---|---|---|
+| [MCP Registry](https://registry.modelcontextprotocol.io/v0/servers?search=io.github.DamienDrash/ferris-idea) `io.github.DamienDrash/ferris-idea` | version, bundle | **MCP bundle and registry** on `release: published` (GitHub OIDC login) |
+| Homebrew tap `DamienDrash/homebrew-tap`, cask `ferris-idea` | version, checksum | the tap's workflow `bump-ferris-idea.yml` checks the newest release every three hours with the tap's own token, compares the DMG's `.sha256` file with GitHub's digest of the DMG, commits the new version and starts the tap's install test |
+| [Glama](https://glama.ai/mcp/servers/DamienDrash/ferris-idea) | release, README, tools | its build reads version and checksum from `packaging/aur/PKGBUILD` on `main`, so it follows once the manifests of the release are merged; the maintainer then starts "Build & Release" in Glama's admin page (Glama has no trigger for it) |
+| [LobeHub](https://lobehub.com/mcp/damiendrash-ferris-idea) `damiendrash-ferris-idea` | version, description, install options | the maintainer's `lhm plugin update` (LobeHub's CLI under the maintainer's own login, which does not belong in a workflow) |
+| mcp.so, mcpservers.org, awesome lists | name, one-line description | no version; checked when the description of the product changes |
+
+After each release the maintainer runs a follow-up check that compares every listing with the
+release, runs the LobeHub update, names the manual Glama step and fails while a listing is behind;
+a scheduled check repeats it. The descriptions come from [`server.json`](../server.json) (MCP
+Registry, at most 100 characters) and the README (Glama, LobeHub's overview); change them there.
 
 ## Notes
 

@@ -75,8 +75,13 @@ jobs:
         run: |
           set -euo pipefail
           f="ferris-idea-mcp-${TAG#v}.mcpb"
-          python3 -I scripts/mcpb/build.py "${TAG#v}" out
-          cmp "released/$f" "out/$f" || { echo "::error::$f on the release differs from the tag's build"; exit 1; }
+          if [ -f scripts/mcpb/build.py ]; then
+            python3 -I scripts/mcpb/build.py "${TAG#v}" out
+            cmp "released/$f" "out/$f" || { echo "::error::$f on the release differs from the tag's build"; exit 1; }
+          else
+            # Releases up to v1.5.1: their tag has no build.py (the bundle was built later from main).
+            echo "::notice::the tag $TAG has no scripts/mcpb/build.py; only the .sha256 file was checked"
+          fi
           echo "sha256=$(sha256sum "released/$f" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
 
   publish:

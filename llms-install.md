@@ -9,7 +9,8 @@ files and previews need none. Stage: 1.0 for two workflows; details in the
 
 ## 1. Get the program
 
-**macOS on Apple Silicon:** download the DMG from the
+**macOS on Apple Silicon:** `brew install --cask damiendrash/tap/ferris-idea` installs the app and
+puts `ferris-idea` on the PATH. Or download the DMG from the
 [latest release](https://github.com/DamienDrash/ferris-idea/releases/latest) (signed with a
 Developer ID and notarized), check it against the `.sha256` file of the same release, open it and
 drag Ferris IDEA to Applications. The program is then
@@ -20,7 +21,7 @@ drag Ferris IDEA to Applications. The program is then
 
 **Other systems:** there is no download yet. Build from source as the README says under
 [Build from Source](README.md#build-from-source) (`cargo build --release -p ferris-idea`); the
-program is then `target/release/ferris-idea` in the checkout. Package managers (Homebrew, winget,
+program is then `target/release/ferris-idea` in the checkout. Other package managers (winget,
 Scoop and others) are planned, not available yet: [Install](README.md#install).
 
 Check: `ferris-idea --version` prints the version.

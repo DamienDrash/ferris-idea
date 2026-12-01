@@ -216,7 +216,7 @@ tools=$(cd "$tools" && pwd -P)
 fetch() { # fetch <url> <sha256> <name>
   if [ -f "$tools/$3" ] && [ "$(sha256 "$tools/$3")" = "$2" ]; then return 0; fi
   rm -f "$tools/$3" "$tools/$3.part"
-  curl -fsSL --proto '=https' --tlsv1.2 --retry 3 -o "$tools/$3.part" "$1" || fail "download failed: $1"
+  curl -fsSL --proto '=https' --tlsv1.2 --retry 3 --retry-all-errors -o "$tools/$3.part" "$1" || fail "download failed: $1"
   got=$(sha256 "$tools/$3.part")
   if [ "$got" != "$2" ]; then
     rm -f "$tools/$3.part"

@@ -82,7 +82,7 @@ the release lacks is skipped with a note, and its manifest of an earlier release
 
 | Manager | What | File | Published in | Status |
 |---|---|---|---|---|
-| Homebrew cask | the app for macOS (notarized DMG) and the `ferris-idea` command | `homebrew/Casks/ferris-idea.rb` | tap `DamienDrash/homebrew-tap` | Planned |
+| Homebrew cask | the app for macOS (notarized DMG) and the `ferris-idea` command | `homebrew/Casks/ferris-idea.rb` | tap `DamienDrash/homebrew-tap` | Published (v1.5.0, 2026-12-01) |
 | AUR | `ferris-idea-bin`, from the portable archives (x86_64, aarch64) | `aur/PKGBUILD`, `aur/.SRCINFO` | aur.archlinux.org | Planned |
 | Flatpak | `io.github.DamienDrash.FerrisIDEA`, from the portable archives | `flatpak/` (manifest, desktop entry, metainfo) | Flathub | Planned |
 | Scoop | Windows ZIP | `scoop/ferris-idea.json` | bucket `DamienDrash/scoop-bucket` | Planned, needs a Windows build |

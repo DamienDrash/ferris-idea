@@ -81,7 +81,7 @@ jobs:
         run: |
           sudo apt-get update -q
           sudo apt-get install -y -q libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libfontconfig-dev \
-            libfreetype-dev libx11-xcb-dev libxcb1-dev libvulkan-dev desktop-file-utils appstream
+            libfreetype-dev libx11-xcb-dev libxcb1-dev libvulkan-dev desktop-file-utils appstream lld
       - name: Rust toolchain of rust-toolchain.toml
         run: |
           if ! command -v rustup >/dev/null; then

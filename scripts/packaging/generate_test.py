@@ -101,6 +101,8 @@ class Typical(unittest.TestCase):
         self.assertIn('url "https://github.com/DamienDrash/ferris-idea/releases/download/'
                       'v#{version}/FerrisIDEA-#{version}-macos-arm64.dmg"', c)
         self.assertIn("depends_on arch: :arm64", c)
+        # Homebrew style: macOS only, and depends_on sorted by key (arch before macos).
+        self.assertIn("  depends_on arch: :arm64\n  depends_on :macos\n", c)
         self.assertIn('app "FerrisIDEA.app"', c)
         self.assertIn('binary "#{appdir}/FerrisIDEA.app/Contents/MacOS/ferris-idea"', c)
 
@@ -155,6 +157,7 @@ class Everything(unittest.TestCase):
         c = self.files["homebrew/Casks/ferris-idea.rb"]
         self.assertIn(f'sha256 "{h(1)}"', c)
         self.assertNotIn("depends_on arch", c)
+        self.assertIn("  depends_on :macos\n", c)
         self.assertIn("macos-universal.dmg", c)
 
     def test_signed_archive_before_unsigned(self):
@@ -209,6 +212,7 @@ class TwoDmgs(unittest.TestCase):
         self.assertIn(f'sha256 arm:   "{h(1)}",\n         intel: "{h(2)}"', c)
         self.assertIn("macos-#{arch}.dmg", c)
         self.assertNotIn("depends_on arch", c)
+        self.assertIn("  depends_on :macos\n", c)
 
 
 class Write(unittest.TestCase):

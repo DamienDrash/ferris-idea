@@ -3089,7 +3089,7 @@ dependencies = [
 name = "ferris-idea-claude-link"
 version = "1.5.1"
 dependencies = [
- "getrandom 0.3.4",
+ "getrandom 0.4.3",
  "serde",
  "serde_json",
  "tempfile",
@@ -3116,7 +3116,7 @@ dependencies = [
  "ferris-idea-http",
  "ferris-idea-win-acl",
  "flate2",
- "getrandom 0.3.4",
+ "getrandom 0.4.3",
  "gix-index",
  "ignore",
  "nix 0.28.0",
@@ -3341,7 +3341,7 @@ dependencies = [
  "ferris-idea-vault",
  "ferris-idea-vcs",
  "ferris-idea-web",
- "getrandom 0.3.4",
+ "getrandom 0.4.3",
  "http-body-util",
  "hyper",
  "hyper-util",
@@ -3398,7 +3398,7 @@ dependencies = [
  "ferris-idea-core",
  "ferris-idea-session",
  "futures-lite 2.6.1",
- "getrandom 0.3.4",
+ "getrandom 0.4.3",
  "hkdf 0.12.4",
  "keyring",
  "libc",
@@ -3508,7 +3508,7 @@ version = "1.5.1"
 dependencies = [
  "ferris-idea-core",
  "ferris-idea-editor",
- "getrandom 0.3.4",
+ "getrandom 0.4.3",
  "nix 0.28.0",
  "ropey",
  "serde",
@@ -3562,7 +3562,7 @@ dependencies = [
  "chacha20poly1305 0.10.1",
  "data-encoding",
  "ferris-idea-win-acl",
- "getrandom 0.3.4",
+ "getrandom 0.4.3",
  "hkdf 0.12.4",
  "hmac 0.12.1",
  "serde",

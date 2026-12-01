@@ -11,7 +11,7 @@ publish.workspace = true
 [dependencies]
 flate2 = "1"
 # Random bits of ticket ids (SPEC-0352 behaviour 9); already in the tree, same version.
-getrandom = "0.3"
+getrandom = "0.4"
 ferris-idea-http.workspace = true
 # Gitignore rules for the project's own sources (SPEC-0148 v3 behaviour 7): read from the files,
 # no git process.

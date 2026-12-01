@@ -11,7 +11,7 @@ publish.workspace = true
 # A small set on purpose: WebSocket framing without TLS (the link listens on 127.0.0.1 only), JSON,
 # and the operating system's random source for the token.
 [dependencies]
-getrandom = "0.3"
+getrandom = "0.4"
 serde.workspace = true
 serde_json = "1"
 tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }

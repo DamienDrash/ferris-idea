@@ -1,63 +1,97 @@
-# Release files of the public repository (docs/PACKAGING.md). Rules as for ci.yml: GitHub-hosted
-# runners only, no secrets, every `uses:` pinned to a full commit id with its release tag in a
-# comment (looked up on 2026-12-01), the token read-only except in the one publishing job.
+# Release files of the public repository (docs/PACKAGING.md, "How a release is made"). Rules as for
+# ci.yml: GitHub-hosted runners only, no secrets, every `uses:` pinned to a full commit id with its
+# release tag in a comment (looked up on 2026-12-01), the token read-only except in the jobs that
+# write to the release.
 #
-# On a tag vX.Y.Z it builds the Linux packages for x86_64 and aarch64 with scripts/release-linux.sh
-# (portable archive, AppImage, Debian package), writes SHA256SUMS over them, attests their build
-# provenance and adds them to the release of the tag, as a draft if there is none yet.
+# Releases of this repository are immutable once published: no file can be added, replaced or
+# deleted, and the tag cannot move. So every file goes onto the release while it is a DRAFT, and
+# publishing is the last step:
 #
-# Not built here:
-# - macOS: the signed and notarized DMG is built on the maintainer's Mac with
-#   scripts/release-macos.sh (the Developer ID never leaves that Mac) and uploaded with its
-#   .sha256 file by `gh release upload` (docs/RELEASE_MACOS.md).
-# - Windows: the desktop window has no Windows backend yet (docs/architecture/WINDOWS_PORT.md);
-#   there is no Windows file to build.
+# 1. draft (a tag vX.Y.Z is pushed): builds the Linux packages for x86_64 and aarch64 with
+#    scripts/release-linux.sh (portable archive, AppImage, Debian package) and the MCP Bundle with
+#    scripts/mcpb/build.py, attests their build provenance and adds them, with the provenance as
+#    ferris-idea-<v>.intoto.jsonl, to the draft release of the tag (created when there is none).
+#    A release of the tag that is already published is refused.
+# 2. The maintainer's Mac adds the signed and notarized DMG and its .sha256 file to the draft
+#    (scripts/release-macos.sh --upload, docs/RELEASE_MACOS.md; the Developer ID never leaves that
+#    Mac).
+# 3. finalize (started by hand): checks that the draft has exactly the expected files, their
+#    .sha256 files and the provenance of the files built here, writes SHA256SUMS over every file
+#    (the DMG included) and attests it (SHA256SUMS.intoto.jsonl), and with `publish` publishes the
+#    release, which is where it becomes immutable. Without `publish` it does all of that and leaves
+#    the draft a draft. Then it starts the workflows that follow a release (MCP Registry,
+#    manifests): a release published with this run's token starts no `release: published` workflow.
 #
+# Started by hand, `action` chooses:
+#   dry-run    builds every file as for a tag and only attaches them to the workflow run
+#   draft      as for a pushed tag, for the draft of `tag` (v<version> or v<version>-<suffix>). For a
+#              tag that was not pushed (a test), create the draft first with the maintainer's own
+#              login: the run's token may not create a release for a missing tag
+#   finalize   step 3 for the draft of `tag`; `publish` only for a pushed tag vX.Y.Z
+#
+# Not built here: Windows (no Windows backend of the window yet, docs/architecture/WINDOWS_PORT.md).
 # The Linux files carry -unsigned in their names: the project's minisign key is not in CI
-# (SPEC-0354 behaviour 3). SHA256SUMS and the provenance attestation are what this workflow
-# vouches for: `gh attestation verify <file> --repo DamienDrash/ferris-idea`.
-#
-# SHA256SUMS covers every download of the release: when the macOS DMG and its .sha256 file are on
-# the release before the tag is pushed (a draft made by the maintainer), they are checked against
-# that .sha256 file and listed too. Provenance is attested only for the files built here and for
-# SHA256SUMS itself; the DMG is covered only through its line in the attested SHA256SUMS (its
-# provenance would otherwise name this workflow as its builder, which it is not). The attestation
-# is also added to the release as ferris-idea-<version>.intoto.jsonl.
+# (SPEC-0354 behaviour 3). The provenance attestations are what this workflow vouches for:
+# `gh attestation verify <file> --repo DamienDrash/ferris-idea`. The DMG has no attestation of its
+# own (it was not built here); Apple's notarization and its line in the attested SHA256SUMS stand
+# for it.
 name: Release
 
 on:
   push:
     tags: ["v*"]
-  # Dry run: builds every file exactly as for a tag, publishes nothing (no release, no
-  # attestation); the files are attached to the workflow run instead.
   workflow_dispatch:
+    inputs:
+      action:
+        description: "dry-run: build only. draft: build and add to the draft of `tag`. finalize: check the draft of `tag`, write SHA256SUMS, publish only with `publish`"
+        type: choice
+        options: [dry-run, draft, finalize]
+        default: dry-run
+      tag:
+        description: "Release tag for draft and finalize, e.g. v1.6.0"
+        default: ""
+      publish:
+        description: "finalize: publish the release (immutable from then on)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ inputs.tag || github.ref_name }}
   cancel-in-progress: false
-
-env:
-  DRY_RUN: ${{ github.event_name == 'workflow_dispatch' }}
 
 jobs:
   version:
     name: Tag matches the version
+    if: github.event_name == 'push' || inputs.action != 'finalize'
     runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.v.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Compare the tag with Cargo.toml
-        if: env.DRY_RUN != 'true'
+        id: v
         env:
-          TAG: ${{ github.ref_name }}
+          EVENT: ${{ github.event_name }}
+          ACTION: ${{ inputs.action }}
+          TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
         run: |
+          set -euo pipefail
           version=$(python3 -I -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')
-          echo "Cargo.toml: $version, tag: $TAG"
-          [ "$TAG" = "v$version" ] || { echo "::error::tag $TAG does not match version $version"; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Cargo.toml: $version, tag: ${TAG:-none}"
+          if [ "$EVENT" = push ]; then
+            [ "$TAG" = "v$version" ] || { echo "::error::tag $TAG does not match version $version"; exit 1; }
+          elif [ "$ACTION" = draft ]; then
+            # By hand: v<version>, or v<version>-<suffix> (a test draft, which finalize never publishes).
+            [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "::error::unexpected tag '$TAG'"; exit 1; }
+            base=${TAG#v}
+            [ "${base%%-*}" = "$version" ] || { echo "::error::tag $TAG does not match version $version"; exit 1; }
+          fi
 
   linux:
     name: Linux ${{ matrix.arch }}
@@ -105,16 +139,53 @@ jobs:
             dist/*.deb
             dist/*.sha256
 
-  # The only job with write access. It publishes exactly the files the build jobs produced, so the
-  # checksums and the provenance cover what CI built and nothing else.
-  publish:
-    name: Checksums, provenance, release
-    needs: linux
+  # The MCP Bundle ferris-idea-mcp-<v>.mcpb: a launcher for the installed Ferris IDEA, manifest,
+  # icon, licence (no copy of the IDE). The zip is reproducible, so the MCP bundle and registry
+  # workflow can rebuild it from the tag and compare after the release is published.
+  mcpb:
+    name: MCP bundle
+    needs: version
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      # https://www.npmjs.com/package/@anthropic-ai/mcpb, looked up on 2026-12-01.
+      MCPB_VERSION: 2.1.2
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build
+        run: python3 -I scripts/mcpb/build.py "$VERSION" out
+      - name: Check the manifest with the MCP Bundle tool
+        run: |
+          set -euo pipefail
+          mkdir check
+          unzip -q out/*.mcpb -d check
+          npx --yes "@anthropic-ai/mcpb@${MCPB_VERSION}" validate check/manifest.json
+          sh -n check/server/ferris-idea-mcp
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mcpb
+          path: out/*
+          if-no-files-found: error
+
+  # Writes to the release, never to a published one. It adds exactly the files the build jobs
+  # produced, so the provenance covers what CI built and nothing else.
+  draft:
+    name: Provenance, files to the draft release
+    needs: [version, linux, mcpb]
+    if: github.event_name == 'push' || inputs.action == 'draft'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     permissions:
       contents: write
       id-token: write
       attestations: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
+      VERSION: ${{ needs.version.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -131,70 +202,176 @@ jobs:
             [ ! -e "assets/$b" ] || { echo "::error::two files named $b"; exit 1; }
             mv "$f" "assets/$b"
           done
-      - name: Files already on the release (the macOS DMG from the maintainer's Mac)
-        if: env.DRY_RUN != 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
+          ls -l assets
+      - name: The release is a draft, or there is none yet
+        id: state
         run: |
-          mkdir prior
-          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets -q '.assets[].name' |
-              { grep '^FerrisIDEA-' || true; } | while read -r name; do
-                gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir prior --pattern "$name"
-              done
+          set -euo pipefail
+          if draft=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null); then
+            [ "$draft" = true ] || {
+              echo "::error::release $TAG is already published; published releases are immutable, so its files cannot change. Release a new version."
+              exit 1
+            }
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
           fi
-          cd prior
-          for f in *.sha256; do
-            [ -e "$f" ] || continue
-            sha256sum -c "$f"
-          done
-          ls -l
-      - name: Write SHA256SUMS
-        run: |
-          mkdir -p prior
-          for d in assets prior; do
-            (cd "$d" && find . -maxdepth 1 -type f -printf '%f\n' | xargs -r -d '\n' sha256sum)
-          done | LC_ALL=C sort -k 2 > SHA256SUMS
-          ls -l assets prior
-          cat SHA256SUMS
-      - if: env.DRY_RUN != 'true'
-        id: attest
+      - id: attest
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: |
-            assets/*
-            SHA256SUMS
+          subject-path: assets/*
       # The provenance as a release file too, so it can be checked without the GitHub API: the
       # Sigstore bundle of the in-toto attestation above, one JSON line, whose subjects are the
-      # files built here and SHA256SUMS (which also lists the macOS DMG, see the header). Check:
+      # files built here. Check:
       # `gh attestation verify <file> --repo DamienDrash/ferris-idea --bundle ferris-idea-<v>.intoto.jsonl`.
       - name: Provenance file for the release
-        if: env.DRY_RUN != 'true'
         env:
           BUNDLE: ${{ steps.attest.outputs.bundle-path }}
-          TAG: ${{ github.ref_name }}
-        run: cp "$BUNDLE" "ferris-idea-${TAG#v}.intoto.jsonl"
-      - if: env.DRY_RUN == 'true'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: SHA256SUMS
-          path: SHA256SUMS
-      - name: Add to the release (a draft if the tag has none yet)
-        if: env.DRY_RUN != 'true'
+        run: cp "$BUNDLE" "assets/ferris-idea-$VERSION.intoto.jsonl"
+      - name: Add to the draft release (a new draft if the tag has none yet)
         env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
+          EXISTS: ${{ steps.state.outputs.exists }}
         run: |
-          version=${TAG#v}
+          set -euo pipefail
           # Release notes: the version's section of CHANGELOG.md.
-          awk -v head="## Ferris IDEA v$version " 'index($0, head) == 1 {on = 1; next} on && /^## / {exit} on' \
+          awk -v head="## Ferris IDEA v$VERSION " 'index($0, head) == 1 {on = 1; next} on && /^## / {exit} on' \
             src/CHANGELOG.md > notes.md
           [ -s notes.md ] || echo "Ferris IDEA $TAG" > notes.md
-          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            # Never replaces a file already there: an upload of an existing name fails.
-            gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" assets/* SHA256SUMS "ferris-idea-$version.intoto.jsonl"
+          if [ "$EXISTS" = true ]; then
+            # A draft can still change: a second run of this job replaces its own files.
+            gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber assets/*
           else
+            # Only for a pushed tag: the run's token may not create a release whose tag does not
+            # exist yet (GitHub answers 403). For a test draft started by hand, the maintainer
+            # creates the draft first: gh release create <tag> --draft --target <commit>.
             gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
-              --title "Ferris IDEA $TAG" --notes-file notes.md assets/* SHA256SUMS "ferris-idea-$version.intoto.jsonl"
+              --title "Ferris IDEA $TAG" --notes-file notes.md assets/* || {
+              echo "::error::no release $TAG and no such tag: push the tag, or create the draft first (gh release create $TAG --draft --target <commit>)"
+              exit 1
+            }
           fi
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,assets \
+            --jq '"draft: \(.isDraft)", (.assets[] | "  \(.name)  \(.size)")'
+
+  # Checks the draft, writes SHA256SUMS over every file and, with `publish`, publishes it.
+  finalize:
+    name: Check the draft, SHA256SUMS, publish
+    if: github.event_name == 'workflow_dispatch' && inputs.action == 'finalize'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ inputs.tag }}
+      PUBLISH: ${{ inputs.publish }}
+    steps:
+      - name: The release of the tag is a draft
+        id: v
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "::error::unexpected tag '$TAG'"; exit 1; }
+          version=${TAG#v}
+          version=${version%%-*}
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          draft=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft) ||
+            { echo "::error::no release $TAG"; exit 1; }
+          [ "$draft" = true ] || { echo "::error::release $TAG is already published (and immutable)"; exit 1; }
+          if [ "$PUBLISH" = true ]; then
+            [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
+              { echo "::error::only a release tag vX.Y.Z is published; $TAG can be checked, not published"; exit 1; }
+            gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.sha >/dev/null ||
+              { echo "::error::tag $TAG was not pushed; only the draft of a pushed tag is published"; exit 1; }
+          fi
+      - name: Download every file of the draft
+        run: |
+          set -euo pipefail
+          mkdir assets
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir assets
+          # Written again below: left over from an earlier finalize run without `publish`.
+          rm -f assets/SHA256SUMS assets/SHA256SUMS.intoto.jsonl
+          ls -l assets
+      - name: Exactly the expected files
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+        run: |
+          set -euo pipefail
+          export LC_ALL=C
+          v=$VERSION
+          printf '%s\n' \
+            "FerrisIDEA-$v-macos-arm64.dmg" "FerrisIDEA-$v-macos-arm64.dmg.sha256" \
+            "ferris-idea-$v-linux-x86_64-unsigned.tar.gz" "ferris-idea-$v-linux-aarch64-unsigned.tar.gz" \
+            "ferris-idea-$v-x86_64-unsigned.AppImage" "ferris-idea-$v-aarch64-unsigned.AppImage" \
+            "ferris-idea_${v}_amd64-unsigned.deb" "ferris-idea_${v}_arm64-unsigned.deb" \
+            "ferris-idea-$v-linux-x86_64-unsigned.sha256" "ferris-idea-$v-linux-aarch64-unsigned.sha256" \
+            "ferris-idea-mcp-$v.mcpb" "ferris-idea-mcp-$v.mcpb.sha256" \
+            "ferris-idea-$v.intoto.jsonl" | sort > expected
+          (cd assets && ls -1) | sort > present
+          missing=$(comm -23 expected present)
+          extra=$(comm -13 expected present)
+          [ -z "$missing" ] || echo "::error::missing on the draft: $(echo $missing)"
+          [ -z "$extra" ] || echo "::error::not expected on the draft: $(echo $extra)"
+          [ -z "$missing$extra" ]
+      - name: Checksum files
+        run: |
+          set -euo pipefail
+          cd assets
+          for f in *.sha256; do sha256sum -c "$f"; done
+      - name: Provenance of the files built by this workflow
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+        run: |
+          set -euo pipefail
+          cd assets
+          for f in *; do
+            case "$f" in FerrisIDEA-*-macos-* | *.intoto.jsonl) continue ;; esac
+            gh attestation verify "$f" --repo "$GITHUB_REPOSITORY" --bundle "ferris-idea-$VERSION.intoto.jsonl" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" >/dev/null
+            echo "provenance verified: $f"
+          done
+      - name: Write SHA256SUMS over every file
+        run: |
+          set -euo pipefail
+          (cd assets && find . -maxdepth 1 -type f -printf '%f\n' | LC_ALL=C sort | xargs -r -d '\n' sha256sum) > SHA256SUMS
+          cat SHA256SUMS
+      - id: attest
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: SHA256SUMS
+      - name: SHA256SUMS and its provenance to the draft
+        env:
+          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+        run: |
+          set -euo pipefail
+          cp "$BUNDLE" SHA256SUMS.intoto.jsonl
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber SHA256SUMS SHA256SUMS.intoto.jsonl
+      - name: Publish
+        if: inputs.publish
+        run: |
+          set -euo pipefail
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --verify-tag
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq '{tag_name, draft, immutable}'
+      - name: Not published
+        if: ${{ !inputs.publish }}
+        run: echo "Checked and SHA256SUMS written; $TAG stays a draft (run again with publish to publish it)."
+
+  # A release published with a run's own token starts no `release: published` workflow, so the
+  # workflows that follow a release are started here.
+  after-publish:
+    name: Start the workflows that follow a release
+    needs: finalize
+    if: inputs.publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ inputs.tag }}
+    steps:
+      - run: |
+          set -euo pipefail
+          gh workflow run mcp-bundle.yml --repo "$GITHUB_REPOSITORY" --ref "$TAG" -f tag="$TAG" -f publish=true
+          gh workflow run manifests.yml --repo "$GITHUB_REPOSITORY" -f tag="$TAG"

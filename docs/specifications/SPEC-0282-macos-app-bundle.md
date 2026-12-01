@@ -1,6 +1,6 @@
 # SPEC-0282: macOS app bundle and signed download
 
-- **Version:** 5 · **Date:** 2026-11-24 (v5: test bundles are signed with an Apple Development identity so the keychain's "Always allow" survives rebuilds, behaviour 4, AK-7; the project owner's decision of 2026-11-24, open question 37); 2026-11-18 (v4: without a project to reopen the Welcome window of SPEC-0355 appears instead of the folder chooser, behaviour 6); 2026-11-17 (v3: signing with an identity and the hardened runtime, the notarized and stapled DMG of a release, behaviours 4, 4a, 9–15, AK-4–AK-6; the project owner's decision of 2026-11-17 to publish 1.0 with a signed and notarized macOS download); 2026-11-15 (v2: a file opens its project and the file, SPEC-0094 v7 behaviours 18 and 19); 2026-11-04 (v1)
+- **Version:** 6 · **Date:** 2026-12-01 (v6: `--upload` adds the DMG to the draft release of its version and refuses a published one, because published releases are immutable, behaviours 15 and 16, AK-8; the project owner's decision of 2026-12-01 to make releases immutable); 2026-11-24 (v5: test bundles are signed with an Apple Development identity so the keychain's "Always allow" survives rebuilds, behaviour 4, AK-7; the project owner's decision of 2026-11-24, open question 37); 2026-11-18 (v4: without a project to reopen the Welcome window of SPEC-0355 appears instead of the folder chooser, behaviour 6); 2026-11-17 (v3: signing with an identity and the hardened runtime, the notarized and stapled DMG of a release, behaviours 4, 4a, 9–15, AK-4–AK-6; the project owner's decision of 2026-11-17 to publish 1.0 with a signed and notarized macOS download); 2026-11-15 (v2: a file opens its project and the file, SPEC-0094 v7 behaviours 18 and 19); 2026-11-04 (v1)
 - **Sources:** STD (Apple bundle layout `Contents/{Info.plist,MacOS,Resources}`, Info.plist keys
   `CFBundleIdentifier`, `CFBundleExecutable`, `CFBundleIconFile`, `CFBundleShortVersionString`,
   `CFBundleVersion`, `LSMinimumSystemVersion`, `NSHighResolutionCapable`, privacy usage
@@ -17,7 +17,8 @@ bundle built locally out of the same binary. Building it needs no Apple develope
 publishes nothing. For a release (v3), the same bundle is signed with the project's Developer ID,
 notarized by Apple and packed into a DMG that opens on any Mac without a Gatekeeper warning, also
 offline. Building the download uploads nothing to the release page; publishing it is a separate
-step that needs the project owner's approval.
+step that needs the project owner's approval. (v6) Releases are immutable once published, so the DMG
+is added to the release while it is still a draft.
 
 ## Behaviour
 
@@ -136,8 +137,19 @@ step that needs the project owner's approval.
    prints the release version. It also fails when `HEAD` moved during the run. At the end it
    writes `<dmg>.sha256` and prints the commit, the version, the DMG's path and its SHA-256.
 15. **Nothing is published.** The script talks only to Apple's notary and timestamp services; it
-   never creates a release, uploads to GitHub or anywhere else, or pushes a tag. Publishing the
-   DMG and its checksum is a separate step that needs the project owner's approval.
+   never creates or publishes a release, never pushes a tag, and uploads nothing unless `--upload`
+   is given (behaviour 16). Publishing the release is a separate step that needs the project
+   owner's approval.
+16. **Upload to the draft (v6).** With `--upload` the script adds the DMG and its `.sha256` file to
+   the release `v<version>` of the public repository (`FERRIS_IDEA_RELEASE_REPO`, default
+   `DamienDrash/ferris-idea`) with `gh`, and only while that release is a draft. It checks this
+   before the build (with `--check` too) and again just before the upload, and refuses, before any
+   upload: a release that is already published (published releases are immutable: no file can be
+   added or replaced, so the fix is a new version), a missing release (the tag push creates the
+   draft), a tag `v<version>` that is not on the built commit, and a draft that already has a file
+   of the DMG's name. A draft is not visible to the public; the release is published later, by the
+   release's finalize step, which checks every expected file and writes `SHA256SUMS` over all of
+   them, the DMG included.
 
 ## Acceptance criteria
 - **AK-1** Bundle build and checks with the debug binary in `scripts/ci-local.sh` (macOS); the
@@ -164,9 +176,13 @@ step that needs the project owner's approval.
   "Apple Development"), and `codesign -d -r-` prints the same designated requirement for two
   builds from different binaries; `FERRIS_IDEA_TEST_SIGN_IDENTITY=-` signs ad hoc; the script's
   output contains neither the certificate's name nor its hash.
+- **AK-8** (v6) `scripts/release-macos.sh --upload` refuses a published release, a missing
+  release, a tag that is not on the commit and a draft that already has the DMG, each with a
+  message that names the reason and uploads nothing; on a draft release it uploads the DMG and its
+  `.sha256` file.
 
 ## Out of scope
-An installer package, automatic updates, uploading the release (a separate, approved step); a
+An installer package, automatic updates, publishing the release (a separate, approved step); a
 universal binary (the DMG holds the architecture it was built on); opening folders dropped on the
 Dock icon while Ferris IDEA runs; a Windows installer.
 

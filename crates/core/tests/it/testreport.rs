@@ -504,3 +504,59 @@ test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; 
         Some("panicked at src/main.rs:10:18")
     );
 }
+
+/// Escaped entities, character references, CDATA, whitespace and non-ASCII text in a JUnit report,
+/// and the errors for a bad character reference and an unknown entity in an attribute. The values
+/// are the ones quick-xml 0.41 gave; the port to 0.42 keeps them.
+#[test]
+fn junit_entities_cdata_and_whitespace() {
+    let text = include_str!("../reports/junit-entities.xml");
+    let r = parse_report(text, None).unwrap();
+    let s = &r.suites[0];
+    assert_eq!(s.name, "a & b <suite>");
+    let t = &s.tests[0];
+    assert_eq!(t.name, "it's ✓ é");
+    assert_eq!(t.class.as_deref(), Some("pkg.\"Quoted\""));
+    assert_eq!(t.message.as_deref(), Some("left < right && x > 0"));
+    // Character references resolve, an unknown entity in text is dropped, line breaks and
+    // indentation stay.
+    assert_eq!(
+        t.details.as_deref(),
+        Some("line 1 & \"two\"\n  indented AB  end")
+    );
+    // CDATA stays raw (no entity resolution), text after it is appended.
+    assert_eq!(
+        t.output.as_deref(),
+        Some("raw &amp; <tag> kept\n  second line after")
+    );
+    let u = &s.tests[1];
+    assert_eq!(u.name, "ünïcödé 日本");
+    assert_eq!(u.details.as_deref(), Some("a&b"));
+
+    // Carriage returns and tabs in text are kept as they are.
+    let crlf = parse_report(
+        "<testsuite><testcase name=\"c\"><system-out>one\r\n  two\t</system-out></testcase></testsuite>",
+        Some(ReportFormat::Junit),
+    )
+    .unwrap();
+    assert_eq!(
+        crlf.suites[0].tests[0].output.as_deref(),
+        Some("one\r\n  two\t")
+    );
+
+    let bad_ref = parse_report(
+        "<testsuite><testcase name=\"x\"><failure>&#xZZ;</failure></testcase></testsuite>",
+        Some(ReportFormat::Junit),
+    );
+    assert!(
+        bad_ref
+            .unwrap_err()
+            .to_string()
+            .contains("malformed JUnit XML")
+    );
+    let bad_entity = parse_report(
+        "<testsuite><testcase name=\"&bogus;\"/></testsuite>",
+        Some(ReportFormat::Junit),
+    );
+    assert!(bad_entity.unwrap_err().to_string().contains("bogus"));
+}

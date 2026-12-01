@@ -1,16 +1,19 @@
-# MCP Bundle and the official MCP Registry (docs/PACKAGING.md, "MCP Registry"). Rules as for
-# ci.yml: GitHub-hosted runners only, no secrets, every `uses:` pinned to a full commit id with its
-# release tag in a comment, the token read-only except in the one publishing job.
+# MCP Registry entry of a release (docs/PACKAGING.md, "After a release"). Rules as for ci.yml:
+# GitHub-hosted runners only, no secrets, every `uses:` pinned to a full commit id with its release
+# tag in a comment, the token read-only.
 #
-# After a release is published it writes the MCP Bundle ferris-idea-mcp-<v>.mcpb
-# (scripts/mcpb/build.py: a launcher for the installed Ferris IDEA, manifest, icon, licence; no copy
-# of the IDE), checks its manifest with the MCP Bundle tool, attaches it with its .sha256 file and
-# its build provenance (also as the release file <bundle>.intoto.jsonl) to the release, and publishes server.json with the bundle's URL and SHA-256
-# to the MCP Registry as io.github.DamienDrash/ferris-idea. The Registry login is GitHub's OIDC
-# token of this run: no key, no password, no account login.
+# The MCP Bundle ferris-idea-mcp-<v>.mcpb (scripts/mcpb/build.py: a launcher for the installed
+# Ferris IDEA, manifest, icon, licence; no copy of the IDE) is built, checked and attested by the
+# Release workflow and added to the DRAFT release with its .sha256 file, because a published
+# release is immutable. After the release is published this workflow checks that the bundle on the
+# release matches its .sha256 file and is the file the tag's build.py writes (the zip is
+# reproducible), then publishes server.json with the bundle's URL and SHA-256 to the MCP Registry
+# as io.github.DamienDrash/ferris-idea. The Registry login is GitHub's OIDC token of this run: no
+# key, no password, no account login. It only reads the release.
 #
-# Manual run: builds the bundle as a workflow artifact only, unless `publish` is ticked (for a
-# release published before this workflow existed).
+# Started by the Release workflow's finalize step after it published a release (a release
+# published with a run's token starts no `release: published` workflow), on `release: published`
+# when the maintainer publishes by hand, or by hand: only the check, unless `publish` is ticked.
 name: MCP bundle and registry
 
 on:
@@ -22,7 +25,7 @@ on:
         description: "Published release tag, e.g. v1.5.1"
         required: true
       publish:
-        description: "Attach to the release and publish to the MCP Registry"
+        description: "Publish to the MCP Registry (otherwise only check the bundle on the release)"
         type: boolean
         default: false
 
@@ -35,17 +38,18 @@ concurrency:
 
 env:
   TAG: ${{ github.event.release.tag_name || inputs.tag }}
-  # https://www.npmjs.com/package/@anthropic-ai/mcpb, looked up on 2026-12-01.
-  MCPB_VERSION: 2.1.2
 
 jobs:
-  bundle:
-    name: Build and check the MCP bundle
+  check:
+    name: The bundle on the release
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    outputs:
+      sha256: ${{ steps.sum.outputs.sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: refs/tags/${{ env.TAG }}
           persist-credentials: false
       - name: The tag is a published release
         env:
@@ -55,76 +59,59 @@ jobs:
           [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::unexpected tag $TAG"; exit 1; }
           draft=$(gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json isDraft -q .isDraft)
           [ "$draft" = false ] || { echo "::error::release $TAG is a draft"; exit 1; }
-      - name: Build
-        run: python3 -I scripts/mcpb/build.py "${TAG#v}" out
-      - name: Check the manifest with the MCP Bundle tool
+      - name: Download the bundle and its checksum
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          mkdir check
-          unzip -q out/*.mcpb -d check
-          npx --yes "@anthropic-ai/mcpb@${MCPB_VERSION}" validate check/manifest.json
-          sh -n check/server/ferris-idea-mcp
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: mcpb
-          path: out/*
-          if-no-files-found: error
+          f="ferris-idea-mcp-${TAG#v}.mcpb"
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" --dir released --pattern "$f" --pattern "$f.sha256" || {
+            echo "::error::release $TAG has no $f: the Release workflow adds it to the draft; a published release cannot get it any more"
+            exit 1
+          }
+          (cd released && sha256sum -c "$f.sha256")
+      - name: The same file as the tag's build
+        id: sum
+        run: |
+          set -euo pipefail
+          f="ferris-idea-mcp-${TAG#v}.mcpb"
+          if [ -f scripts/mcpb/build.py ]; then
+            python3 -I scripts/mcpb/build.py "${TAG#v}" out
+            cmp "released/$f" "out/$f" || { echo "::error::$f on the release differs from the tag's build"; exit 1; }
+          else
+            # Releases up to v1.5.1: their tag has no build.py (the bundle was built later from main).
+            echo "::notice::the tag $TAG has no scripts/mcpb/build.py; only the .sha256 file was checked"
+          fi
+          echo "sha256=$(sha256sum "released/$f" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
 
   publish:
-    name: Attach and publish to the MCP Registry
-    needs: bundle
+    name: Publish to the MCP Registry
+    needs: check
     if: github.event_name == 'release' || inputs.publish
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
-      contents: write # attach the bundle to the release
-      id-token: write # build provenance and the MCP Registry's GitHub OIDC login
-      attestations: write
+      contents: read
+      id-token: write # the MCP Registry's GitHub OIDC login
     env:
       # https://github.com/modelcontextprotocol/registry/releases, checked with cosign below.
       MCP_PUBLISHER_VERSION: v1.8.1
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: refs/tags/${{ env.TAG }}
           persist-credentials: false
           path: src
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: mcpb
-          path: out
-      - id: attest
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          subject-path: out/*.mcpb
-      - name: Attach to the release (an existing bundle must be the same file)
-        env:
-          GH_TOKEN: ${{ github.token }}
-          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
-        run: |
-          set -euo pipefail
-          f="ferris-idea-mcp-${TAG#v}.mcpb"
-          # The provenance as a release file (Sigstore bundle of the in-toto attestation, one JSON
-          # line), added once; a later run of the same bundle keeps the first one.
-          cp "$BUNDLE" "out/$f.intoto.jsonl"
-          if ! gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json assets -q '.assets[].name' | grep -qx "$f.intoto.jsonl"; then
-            gh release upload "$TAG" -R "$GITHUB_REPOSITORY" "out/$f.intoto.jsonl"
-          fi
-          if gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json assets -q '.assets[].name' | grep -qx "$f"; then
-            mkdir prior
-            gh release download "$TAG" -R "$GITHUB_REPOSITORY" --dir prior --pattern "$f"
-            cmp "prior/$f" "out/$f" || { echo "::error::$f on the release differs from this build"; exit 1; }
-            echo "$f is already on the release, unchanged"
-          else
-            gh release upload "$TAG" -R "$GITHUB_REPOSITORY" "out/$f" "out/$f.sha256"
-          fi
       - name: Write server.json
+        env:
+          SHA: ${{ needs.check.outputs.sha256 }}
         run: |
           set -euo pipefail
           v="${TAG#v}"
           f="ferris-idea-mcp-$v.mcpb"
-          sha=$(sha256sum "out/$f" | cut -d' ' -f1)
+          [[ "$SHA" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::no checksum from the check job"; exit 1; }
           url="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$f"
-          jq --arg v "$v" --arg sha "$sha" --arg url "$url" '
+          jq --arg v "$v" --arg sha "$SHA" --arg url "$url" '
             .version = $v
             | .packages = [{registryType: "mcpb", identifier: $url, fileSha256: $sha, transport: {type: "stdio"}}]
           ' src/server.json > server.json

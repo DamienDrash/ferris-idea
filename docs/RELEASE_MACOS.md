@@ -5,8 +5,8 @@
 
 The download is a DMG with `FerrisIDEA.app`, signed with the project's Developer ID, notarized by
 Apple and stapled, so it opens on any Mac without a Gatekeeper warning, also offline.
-`scripts/release-macos.sh` builds and checks it. It uploads nothing: publishing the DMG on the
-release page is a separate step that needs the project owner's approval.
+`scripts/release-macos.sh` builds and checks it. With `--upload` it adds the DMG to the release's
+draft; publishing the release is a separate step that needs the project owner's approval.
 
 No credential, key, certificate hash, team ID or Apple account detail belongs in this repository,
 in a commit, a log or a release note. The scripts read them from the keychain or the environment
@@ -61,6 +61,14 @@ export FERRIS_IDEA_NOTARY_PROFILE=<profile>
 scripts/release-macos.sh --check   # preconditions only: clean tree, identity, credentials
 scripts/release-macos.sh           # build, sign, notarize, staple, check
 ```
+
+For a release, add `--upload` to both: the check then also asks GitHub whether the release `vX.Y.Z`
+of `DamienDrash/ferris-idea` (or `FERRIS_IDEA_RELEASE_REPO`) is a draft without a DMG, and the
+build ends by adding the DMG and its `.sha256` file to that draft with `gh`. Releases are
+immutable once published, so a published release is refused before anything is built; so are a
+missing release (push the tag first: the Release workflow creates the draft), a tag that is not on
+the commit, and a draft that already has the DMG. After the upload the script prints the commands
+of the finalize step ([PACKAGING.md](PACKAGING.md), "How a release is made").
 
 The run takes the release build's time plus two notarization rounds of usually a few minutes each
 (the app, then the DMG). It ends with the commit, the version, the DMG's path

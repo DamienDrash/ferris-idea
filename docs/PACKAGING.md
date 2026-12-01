@@ -1,7 +1,7 @@
 # Release files and package managers
 
-**Status:** v1 · 2026-12-01 · Experimental: the Release and Packages workflows have not run yet in
-the public repository. How the files of a release are built, which package managers carry them, and
+**Status:** v1 · 2026-12-01 · Experimental: the draft-then-publish order of the Release workflow
+(immutable releases) has been run against a test draft only, not yet for a version. How the files of a release are built, which package managers carry them, and
 how their manifests are made and tested.
 
 ## The files of a release
@@ -16,8 +16,15 @@ has these files. `<v>` is the version without the `v`.
 | `ferris-idea-<v>-x86_64-unsigned.AppImage`, `…-aarch64-unsigned.AppImage` | the same | the same | none |
 | `ferris-idea_<v>_amd64-unsigned.deb`, `…_arm64-unsigned.deb` | Debian 13, Ubuntu 24.04 or later | the same | none |
 | `ferris-idea-<v>-linux-<arch>-unsigned.sha256` | — | the same, one list per architecture | none |
-| `SHA256SUMS` | — | the Release workflow, over every file it built | provenance attestation |
-| `ferris-idea-<v>.intoto.jsonl` | — | the Release workflow (since v1.5.1) | the provenance attestation of the files above and `SHA256SUMS`, as a Sigstore bundle |
+| `ferris-idea-mcp-<v>.mcpb` and its `.sha256` | MCP clients (launches the installed Ferris IDEA) | the Release workflow: `scripts/mcpb/build.py` | none (see below) |
+| `ferris-idea-<v>.intoto.jsonl` | — | the Release workflow (since v1.5.1) | the provenance attestation of the Linux files and (after v1.5.1) the MCP Bundle, as a Sigstore bundle |
+| `SHA256SUMS` | — | the Release workflow's finalize step, over **every** file of the release (after v1.5.1 the DMG included) | `SHA256SUMS.intoto.jsonl` (after v1.5.1), its provenance attestation |
+
+**Releases are immutable** (for every release after v1.5.1, the project owner's decision of 2026-12-01). Once a
+release is published, GitHub lets nobody add, replace or delete a file or move its tag, and it
+attests the release itself (`gh release verify vX.Y.Z --repo DamienDrash/ferris-idea`). Every file
+therefore goes onto the release while it is a draft; publishing is the last step. Releases
+published before that stay changeable.
 
 **Linux files carry `-unsigned`** because the project's minisign key never enters CI
 ([SPEC-0354](specifications/SPEC-0354-linux-packages.md) behaviour 3). What vouches for them is
@@ -26,8 +33,9 @@ GitHub's build provenance: each file and `SHA256SUMS` is attested by the Release
 ```sh
 gh attestation verify ferris-idea-<v>-linux-x86_64-unsigned.tar.gz --repo DamienDrash/ferris-idea
 sha256sum -c --ignore-missing SHA256SUMS
-# without the GitHub API, against the attestation file of the release:
-gh attestation verify SHA256SUMS --repo DamienDrash/ferris-idea --bundle ferris-idea-<v>.intoto.jsonl
+# without the GitHub API, against the attestation files of the release:
+gh attestation verify ferris-idea-<v>-linux-x86_64-unsigned.tar.gz --repo DamienDrash/ferris-idea --bundle ferris-idea-<v>.intoto.jsonl
+gh attestation verify SHA256SUMS --repo DamienDrash/ferris-idea --bundle SHA256SUMS.intoto.jsonl
 ```
 
 shows that the file was built by that workflow from the tagged commit. A maintainer holding the key
@@ -51,30 +59,46 @@ behaviour 16); the files then lose `-unsigned` and get a `.minisig`.
 
 ## How a release is made
 
+Every file goes onto a **draft** release; publishing is the last step, after which nothing about
+the release can change.
+
 1. The version's commit is exported and tagged `vX.Y.Z` in the public repository.
 2. The tag starts the **Release** workflow (`.github/workflows/release.yml`). It checks that the tag
-   matches the version in `Cargo.toml`, builds the Linux files on GitHub's x86_64 and arm64 runners,
-   writes `SHA256SUMS`, attests the provenance of every file and adds them to the tag's release: to
-   the existing one, or to a new **draft** with the version's section of `CHANGELOG.md` as notes. It
-   never replaces a file that is already there. Its only write permission is in the last job. A run
-   started by hand (`workflow_dispatch`) builds the same files and publishes nothing.
-3. The maintainer builds the macOS DMG on a clean checkout of the tagged commit
-   (`scripts/release-macos.sh`, [RELEASE_MACOS.md](RELEASE_MACOS.md)) and uploads it with its
-   checksum file:
+   matches the version in `Cargo.toml`, builds the Linux files on GitHub's x86_64 and arm64 runners
+   and the MCP Bundle, attests their provenance (`ferris-idea-X.Y.Z.intoto.jsonl`) and adds them to
+   the tag's **draft** release, which it creates with the version's section of `CHANGELOG.md` as
+   notes when there is none. A release of the tag that is already published is refused. Only the
+   jobs that write to the release have write permission.
+3. The maintainer builds the macOS DMG on a clean checkout of the tagged commit and adds it with
+   its checksum file to the draft ([RELEASE_MACOS.md](RELEASE_MACOS.md)):
 
    ```sh
-   gh release upload vX.Y.Z FerrisIDEA-X.Y.Z-macos-arm64.dmg FerrisIDEA-X.Y.Z-macos-arm64.dmg.sha256 \
-     --repo DamienDrash/ferris-idea
+   scripts/release-macos.sh --check --upload   # also checks that vX.Y.Z is a draft without a DMG
+   scripts/release-macos.sh --upload           # build, sign, notarize, staple, check, upload to the draft
    ```
 
-   The DMG is not in `SHA256SUMS` and has no GitHub attestation: Apple's notarization ticket and its
-   own `.sha256` file stand for it.
-4. The maintainer publishes the draft.
-5. Publishing the release starts two workflows of the public repository ("After a release" below):
-   **Manifests after a release** writes the manifests from the published release and offers them
-   as the branch `packaging/vX.Y.Z` (with a Packages run and, where allowed, a pull request);
-   **MCP bundle and registry** attaches the MCP Bundle and publishes the version
-   to the MCP Registry. By hand the same is `python3 -I scripts/packaging/generate.py vX.Y.Z`.
+   It refuses a published release: that one can no longer take a file, and the fix is a new
+   version.
+4. The maintainer starts the **finalize** step, first without publishing:
+
+   ```sh
+   gh workflow run release.yml --repo DamienDrash/ferris-idea --ref vX.Y.Z -f action=finalize -f tag=vX.Y.Z
+   gh workflow run release.yml --repo DamienDrash/ferris-idea --ref vX.Y.Z -f action=finalize -f tag=vX.Y.Z -f publish=true
+   ```
+
+   It checks that the draft holds exactly the expected files (the DMG and its `.sha256`, the six
+   Linux files and their two `.sha256` lists, the MCP Bundle and its `.sha256`, the provenance
+   file), checks every `.sha256` file and the provenance of every file the workflow built, writes
+   `SHA256SUMS` over all of them and attests it (`SHA256SUMS.intoto.jsonl`). Without `publish` the
+   release stays a draft, which is the dry run; with `publish` it publishes the release, and only
+   the draft of a pushed tag `vX.Y.Z`. Publishing is the step that needs the project owner's
+   approval.
+5. Publishing starts two workflows of the public repository ("After a release" below; the finalize
+   step starts them itself, because a release published with a workflow's own token starts no
+   other workflow): **Manifests after a release** writes the manifests from the published release
+   and offers them as the branch `packaging/vX.Y.Z` (with a Packages run and, where allowed, a pull
+   request); **MCP bundle and registry** checks the bundle on the release and publishes the version
+   to the MCP Registry. By hand the first is `python3 -I scripts/packaging/generate.py vX.Y.Z`.
 6. With the Packages workflow green, the manifests go to their places (table below). The next
    version's cut in the development repository runs `generate.py` for the newest public release
    too, so an export never carries manifests older than that release: the cask's `brew audit`
@@ -134,7 +158,7 @@ and Scoop, Chocolatey and `winget validate` on Windows. A manager without a mani
 
 ## After a release
 
-Two workflows of the public repository start when a release is published. Both can be run by hand
+Two workflows of the public repository start when a release is published: the finalize step that publishes it starts them, and so does publishing by hand (`release: published`). Both can be run by hand
 for a tag (Actions tab, "Run workflow").
 
 **Manifests after a release** (`.github/workflows/manifests.yml`) runs `generate.py` for the tag
@@ -149,10 +173,12 @@ with the run's read-only token and compares the result with `main`. When the man
 The development repository gets the manifests like any accepted outside change (the public
 repository is a one-way export), and its next version cut regenerates them anyway.
 
-**MCP bundle and registry** (`.github/workflows/mcp-bundle.yml`) builds
-`ferris-idea-mcp-<v>.mcpb` with `scripts/mcpb/build.py`, checks its manifest with the MCP Bundle
-tool (`@anthropic-ai/mcpb validate`), attaches it, its `.sha256` file and its build provenance to the
-release, and publishes [`server.json`](../server.json) with the bundle's URL and SHA-256 to the
+**MCP bundle and registry** (`.github/workflows/mcp-bundle.yml`) only reads the release. The
+bundle `ferris-idea-mcp-<v>.mcpb` is built with `scripts/mcpb/build.py`, checked with the MCP Bundle
+tool (`@anthropic-ai/mcpb validate`) and attested by the Release workflow, which adds it with its
+`.sha256` file to the draft. After publishing, this workflow checks that the bundle on the release
+matches its `.sha256` file and is the file the tag's `build.py` writes, and publishes
+[`server.json`](../server.json) with the bundle's URL and SHA-256 to the
 official [MCP Registry](https://registry.modelcontextprotocol.io/v0/servers?search=io.github.DamienDrash/ferris-idea)
 as `io.github.DamienDrash/ferris-idea`. The Registry login is the run's GitHub OIDC token; no key or
 password is involved, and the `mcp-publisher` program is checked with cosign before it runs.
@@ -172,7 +198,7 @@ and none of them needs a secret of this repository:
 
 | Listing | Shows | How it follows a release |
 |---|---|---|
-| [MCP Registry](https://registry.modelcontextprotocol.io/v0/servers?search=io.github.DamienDrash/ferris-idea) `io.github.DamienDrash/ferris-idea` | version, bundle | **MCP bundle and registry** on `release: published` (GitHub OIDC login) |
+| [MCP Registry](https://registry.modelcontextprotocol.io/v0/servers?search=io.github.DamienDrash/ferris-idea) `io.github.DamienDrash/ferris-idea` | version, bundle | **MCP bundle and registry**, started by the finalize step that publishes the release (GitHub OIDC login) |
 | Homebrew tap `DamienDrash/homebrew-tap`, cask `ferris-idea` | version, checksum | the tap's workflow `bump-ferris-idea.yml` checks the newest release every three hours with the tap's own token, compares the DMG's `.sha256` file with GitHub's digest of the DMG, commits the new version and starts the tap's install test |
 | [Glama](https://glama.ai/mcp/servers/DamienDrash/ferris-idea) | release, README, tools | its build reads version and checksum from `packaging/aur/PKGBUILD` on `main`, so it follows once the manifests of the release are merged; the maintainer then starts "Build & Release" in Glama's admin page (Glama has no trigger for it) |
 | [LobeHub](https://lobehub.com/mcp/damiendrash-ferris-idea) `damiendrash-ferris-idea` | version, description, install options | the maintainer's `lhm plugin update` (LobeHub's CLI under the maintainer's own login, which does not belong in a workflow) |

@@ -2,8 +2,9 @@
 # "After a release"). Rules as for ci.yml: GitHub-hosted runners only, every `uses:` pinned to a
 # full commit id with its release tag in a comment, the token read-only except where a job says so.
 #
-# After a release is published (or by hand for a tag) it runs scripts/packaging/generate.py for
-# that tag and, when the manifests differ from main:
+# After a release is published it runs scripts/packaging/generate.py for that tag (started by the
+# Release workflow's finalize step that published it, on `release: published` when the maintainer
+# publishes by hand, or by hand for a tag) and, when the manifests differ from main:
 # 1. pushes them as the branch packaging/<tag> and starts the Packages workflow on it, which
 #    installs each manifest as a user would;
 # 2. opens a pull request from that branch, if the repository lets workflows open pull requests

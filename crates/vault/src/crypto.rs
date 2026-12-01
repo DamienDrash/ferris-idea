@@ -70,10 +70,20 @@ fn aad(keys: &Keys, meta: &EntryMeta, field: &str) -> Vec<u8> {
 
 fn seal(key: &[u8; 32], msg: &[u8], aad: &[u8]) -> Result<(String, String), VaultError> {
     let nonce = random::<24>()?;
-    let ct = XChaCha20Poly1305::new(Key::from_slice(key))
-        .encrypt(XNonce::from_slice(&nonce), Payload { msg, aad })
-        .map_err(|_| VaultError::Io("encryption failed".into()))?;
+    let ct = seal_with_nonce(key, nonce, msg, aad)?;
     Ok((HEXLOWER.encode(&nonce), HEXLOWER.encode(&ct)))
+}
+
+/// Ciphertext and tag of `msg` under `key` and `nonce`; the nonce must never repeat for a key.
+fn seal_with_nonce(
+    key: &[u8; 32],
+    nonce: [u8; 24],
+    msg: &[u8],
+    aad: &[u8],
+) -> Result<Vec<u8>, VaultError> {
+    XChaCha20Poly1305::new(&Key::from(*key))
+        .encrypt(&XNonce::from(nonce), Payload { msg, aad })
+        .map_err(|_| VaultError::Io("encryption failed".into()))
 }
 
 fn open(
@@ -86,11 +96,9 @@ fn open(
         || VaultError::Corrupt("an entry does not decrypt; the vault file was changed".into());
     let nonce = HEXLOWER.decode(nonce.as_bytes()).map_err(|_| bad())?;
     let ct = HEXLOWER.decode(ct.as_bytes()).map_err(|_| bad())?;
-    if nonce.len() != 24 {
-        return Err(bad());
-    }
-    XChaCha20Poly1305::new(Key::from_slice(key))
-        .decrypt(XNonce::from_slice(&nonce), Payload { msg: &ct, aad })
+    let nonce = XNonce::try_from(&nonce[..]).map_err(|_| bad())?;
+    XChaCha20Poly1305::new(&Key::from(*key))
+        .decrypt(&nonce, Payload { msg: &ct, aad })
         .map(Zeroizing::new)
         .map_err(|_| bad())
 }
@@ -182,4 +190,83 @@ pub(crate) fn verify_file(keys: &Keys, file: &VaultFile) -> Result<(), VaultErro
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn hex(s: &str) -> Vec<u8> {
+        HEXLOWER.decode(s.as_bytes()).unwrap()
+    }
+
+    /// Known answer of XChaCha20-Poly1305: the AEAD test vector of
+    /// draft-irtf-cfrg-xchacha-03, appendix A.3.1
+    /// (<https://datatracker.ietf.org/doc/html/draft-irtf-cfrg-xchacha-03#appendix-A.3.1>).
+    /// Guards the cipher across updates of `chacha20poly1305`.
+    #[test]
+    fn xchacha20_poly1305_matches_the_published_test_vector() {
+        let plaintext = b"Ladies and Gentlemen of the class of '99: If I could offer you only one \
+tip for the future, sunscreen would be it.";
+        let aad = hex("50515253c0c1c2c3c4c5c6c7");
+        let key: [u8; 32] = hex("808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f")
+            .try_into()
+            .unwrap();
+        let nonce: [u8; 24] = hex("404142434445464748494a4b4c4d4e4f5051525354555657")
+            .try_into()
+            .unwrap();
+        let expected = format!(
+            "{}{}",
+            "bd6d179d3e83d43b9576579493c0e939572a1700252bfaccbed2902c21396cbb\
+             731c7f1b0b4aa6440bf3a82f4eda7e39ae64c6708c54c216cb96b72e1213b452\
+             2f8c9ba40db5d945b11b69b982c1bb9e3f3fac2bc369488f76b2383565d3fff9\
+             21f9664c97637da9768812f615c68b13b52e",
+            // The tag.
+            "c0875924c1c7987947deafd8780acf49"
+        );
+
+        let sealed = seal_with_nonce(&key, nonce, plaintext, &aad).unwrap();
+        assert_eq!(HEXLOWER.encode(&sealed), expected);
+
+        let opened = open(&key, &HEXLOWER.encode(&nonce), &expected, &aad).unwrap();
+        assert_eq!(opened.as_slice(), plaintext);
+
+        // A changed tag, other associated data or a short nonce do not open.
+        let mut tampered = expected.clone();
+        tampered.replace_range(expected.len() - 2.., "48");
+        assert!(open(&key, &HEXLOWER.encode(&nonce), &tampered, &aad).is_err());
+        assert!(open(&key, &HEXLOWER.encode(&nonce), &expected, b"other").is_err());
+        assert!(open(&key, &HEXLOWER.encode(&nonce[..23]), &expected, &aad).is_err());
+    }
+
+    /// An entry sealed by chacha20poly1305 0.10.1 (before the update to 0.11) with a test key and
+    /// a dummy value still opens: the entry format of existing vaults is unchanged.
+    #[test]
+    fn an_entry_sealed_before_the_0_11_update_still_opens() {
+        let keys = Keys {
+            vk: Zeroizing::new([0x11; 32]),
+            vault_id: [0x22; 16],
+            counter: 0,
+        };
+        let stored: StoredEntry = serde_json::from_str(
+            r#"{"handle":"vlt_aaaaaaaaaaaaaaaaaaaaaaaaaa","name":"fixture","kind":"password","scope":{"projects":["/work/shop"],"uses":["database"],"hosts":["db.example:5432"]},"created_by":{"session":"s1","client":"test-client"},"created_at":1700000000,"expires_at":null,"seen_by_agent":true,"version":1,"key_nonce":"ae5d8a23860930c9b11da42a9d266268dc2930a42defbcae","key":"30799b618c5d4895399091d7f6e3b964391c13b6bfc3974ce0782941026d285df305c3275d6b8b6d631ba11644b2df68","value_nonce":"f54f7d302ba3c91dfc962651ac95569256cb7caa4806ec1a","value":"676df7a0b38e41f02a1fd22bbea042832505d7a0a0431161153a6c86b0f6ec97a027c2fe80544af8"}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            open_entry(&keys, &stored).unwrap().as_str(),
+            "dummy-fixture-0123456789"
+        );
+
+        // Bound to its metadata: another version is refused.
+        let mut moved = stored.clone();
+        moved.meta.version = 2;
+        assert!(open_entry(&keys, &moved).is_err());
+
+        // And a fresh entry round-trips.
+        let fresh = seal_entry(&keys, stored.meta.clone(), "dummy-fresh-0123456789").unwrap();
+        assert_eq!(
+            open_entry(&keys, &fresh).unwrap().as_str(),
+            "dummy-fresh-0123456789"
+        );
+    }
 }

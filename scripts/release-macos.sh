@@ -4,12 +4,16 @@
 # hardened runtime (scripts/bundle-macos.sh), notarized and stapled; then a DMG with the app,
 # signed, notarized and stapled; then the checks Gatekeeper makes, and the DMG's SHA-256.
 #
-# It uploads nothing to GitHub or anywhere else except the notary service: publishing the DMG is
-# a separate step that needs the project owner's approval. One-time setup and the release steps:
-# docs/RELEASE_MACOS.md.
+# Without --upload it sends nothing anywhere except to the notary service. With --upload it adds the
+# DMG and its .sha256 file to the DRAFT release v<version> of the public repository (SPEC-0282 v6
+# behaviour 16): published releases are immutable, so a published release is refused, and the
+# draft is published later by the Release workflow's finalize step, which needs the project
+# owner's approval. One-time setup and the release steps: docs/RELEASE_MACOS.md.
 #
 #   release-macos.sh             build, sign, notarize, staple, check; prints commit, version, SHA-256
 #   release-macos.sh --check     only the preconditions: clean tree, identity, notary credentials
+#                                (with --upload also: the release is a draft without a DMG)
+#   release-macos.sh --upload    as the first form, then add the DMG to the draft release
 #   release-macos.sh --out DIR   where the DMG goes (default: <target>/release-macos)
 #
 # Read from the environment at run time, never stored or printed:
@@ -18,6 +22,7 @@
 #   FERRIS_IDEA_NOTARY_KEY, FERRIS_IDEA_NOTARY_KEY_ID, FERRIS_IDEA_NOTARY_ISSUER
 #                             an App Store Connect API key: path of the .p8 file (readable by its
 #                             owner only), key ID and issuer ID
+#   FERRIS_IDEA_RELEASE_REPO     repository of the release for --upload (default DamienDrash/ferris-idea)
 set -eu
 # Variables under the former name (IDECRAFT_*) still count while today's is not set. rebrand:keep
 for former in $(env | sed -n 's/^IDECRAFT_\([A-Za-z0-9_]*\)=.*/\1/p'); do # rebrand:keep
@@ -27,13 +32,15 @@ export FERRIS_IDEA_NO_TAKEOVER=1 # the programs this script starts never move th
 cd "$(dirname "$0")/.."
 
 check_only=0
+upload=0
 target="${CARGO_TARGET_DIR:-target}"
 out=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --check) check_only=1 ;;
+    --upload) upload=1 ;;
     --out) out="$2"; shift ;;
-    *) echo "usage: $0 [--check] [--out DIR]" >&2; exit 2 ;;
+    *) echo "usage: $0 [--check] [--upload] [--out DIR]" >&2; exit 2 ;;
   esac
   shift
 done
@@ -101,8 +108,36 @@ notarytool() { # notarytool <subcommand> [args …], with the credentials added
   fi
 }
 
+# 4. With --upload: the release v<version> must be a draft (SPEC-0282 v6 behaviour 16). Once a
+#    release is published it is immutable: no file can be added or replaced, its tag cannot move.
+repo="${FERRIS_IDEA_RELEASE_REPO:-DamienDrash/ferris-idea}"
+draft_check() { # draft_check <DMG name pattern>: fails unless v$version on $repo is a draft without it
+  [ "$(git rev-parse -q --verify "refs/tags/v$version^{commit}" 2>/dev/null || true)" = "$commit" ] ||
+    fail "--upload: tag v$version is not on this commit; the DMG of a release is built from the tagged commit"
+  is_draft=$(gh release view "v$version" --repo "$repo" --json isDraft --jq .isDraft 2>/dev/null) ||
+    fail "--upload: no release v$version on $repo. Push the tag v$version there first: the Release workflow creates the draft (or log in: gh auth status)"
+  case "$is_draft" in
+    true) ;;
+    false) fail "--upload: release v$version on $repo is already published. Published releases are immutable: no file can be added or replaced. Release a new version instead" ;;
+    *) fail "--upload: cannot tell whether release v$version on $repo is a draft" ;;
+  esac
+  names=$(gh release view "v$version" --repo "$repo" --json assets --jq '.assets[].name') ||
+    fail "--upload: cannot list the files of release v$version"
+  for name in $names; do
+    case "$name" in
+      $1) fail "--upload: the draft v$version already has $name; delete it from the draft first (gh release delete-asset v$version $name --repo $repo)" ;;
+    esac
+  done
+}
+upload_note="nothing uploaded"
+if [ "$upload" = 1 ]; then
+  command -v gh >/dev/null || fail "--upload needs the GitHub CLI (gh)"
+  draft_check "FerrisIDEA-$version-macos-*.dmg"
+fi
+
 printf 'commit %s, version %s (%s)\n' "$commit" "$version" "$tag_note"
 printf 'identity: %s (from FERRIS_IDEA_SIGN_IDENTITY), notary: %s\n' "$kind" "$notary_kind"
+[ "$upload" = 0 ] || printf 'upload: release v%s on %s is a draft without a DMG\n' "$version" "$repo"
 if [ "$check_only" = 1 ]; then
   echo "preconditions met; --check builds, signs and sends nothing"
   exit 0
@@ -125,7 +160,7 @@ work="$out/work"
 rm -rf "$work"
 mkdir -p "$work"
 
-# 4. Release build, bundle, sign (behaviour 10): scripts/bundle-macos.sh with the identity.
+# 5. Release build, bundle, sign (behaviour 10): scripts/bundle-macos.sh with the identity.
 step "build and sign FerrisIDEA.app"
 FERRIS_IDEA_SIGN_IDENTITY="$identity" scripts/bundle-macos.sh --out "$work"
 app="$work/FerrisIDEA.app"
@@ -136,12 +171,12 @@ case "$(lipo -archs "$app/Contents/MacOS/ferris-idea")" in
   *) fail "unknown architecture of the binary" ;;
 esac
 
-# 5. Notarize and staple the app, so a copy outside the DMG opens offline too (behaviour 12).
+# 6. Notarize and staple the app, so a copy outside the DMG opens offline too (behaviour 12).
 ditto -c -k --keepParent "$app" "$work/FerrisIDEA.zip"
 notarize "$work/FerrisIDEA.zip"
 xcrun stapler staple -q "$app" || fail "stapling the app failed"
 
-# 6. The DMG: the stapled app and a link to /Applications, compressed, signed (behaviour 13).
+# 7. The DMG: the stapled app and a link to /Applications, compressed, signed (behaviour 13).
 step "DMG"
 dmg="$out/FerrisIDEA-$version-macos-$arch.dmg"
 stage="$work/dmg"
@@ -157,7 +192,7 @@ codesign --force --timestamp --sign "$identity" "$dmg" 2>"$work/dmg-sign.log" ||
 notarize "$dmg"
 xcrun stapler staple -q "$dmg" || fail "stapling the DMG failed"
 
-# 7. Checks (behaviour 14): what Gatekeeper checks on a downloaded file, on the app and on the DMG,
+# 8. Checks (behaviour 14): what Gatekeeper checks on a downloaded file, on the app and on the DMG,
 #    and the app inside the DMG as the user gets it.
 step "checks"
 codesign --verify --deep --strict "$app" || fail "app: codesign --verify --deep --strict"
@@ -182,7 +217,21 @@ hdiutil detach -quiet "$mnt" || hdiutil detach -quiet -force "$mnt" || true
 sum=$(shasum -a 256 "$dmg" | awk '{print $1}')
 printf '%s  %s\n' "$sum" "$(basename "$dmg")" >"$dmg.sha256"
 rm -rf "$work"
+
+# 9. With --upload: add the DMG and its checksum to the draft, checked again just before.
+if [ "$upload" = 1 ]; then
+  step "upload to the draft release v$version on $repo"
+  draft_check "$(basename "$dmg")"
+  gh release upload "v$version" "$dmg" "$dmg.sha256" --repo "$repo" ||
+    fail "the upload to the draft v$version failed; a partly uploaded file is removed with gh release delete-asset"
+  upload_note="added to the draft release v$version on $repo"
+fi
 step "done"
 printf 'Ferris IDEA %s from commit %s (%s)\n' "$version" "$commit" "$tag_note"
 printf 'artifact: %s\nSHA-256:  %s\n' "$dmg" "$sum"
-echo "signed (Developer ID Application, hardened runtime), notarized and stapled; nothing uploaded"
+echo "signed (Developer ID Application, hardened runtime), notarized and stapled; $upload_note"
+if [ "$upload" = 1 ]; then
+  echo "next: check and publish the release (docs/PACKAGING.md, \"How a release is made\"):"
+  echo "  gh workflow run release.yml --repo $repo --ref v$version -f action=finalize -f tag=v$version"
+  echo "  gh workflow run release.yml --repo $repo --ref v$version -f action=finalize -f tag=v$version -f publish=true"
+fi

@@ -455,7 +455,7 @@ impl KeymapFile {
             let (tag, closed) = match &event {
                 Event::Start(t) => (Some(t.clone()), false),
                 Event::Empty(t) => (Some(t.clone()), true),
-                Event::End(t) if t.name().as_ref() == b"action" => {
+                Event::End(t) if t.name().as_ref() == "action" => {
                     current = None;
                     continue;
                 }
@@ -469,18 +469,15 @@ impl KeymapFile {
                 let value = a
                     .normalized_value(quick_xml::XmlVersion::Implicit1_0)
                     .map_err(|e| KeymapError::Xml(e.to_string()))?;
-                attrs.insert(
-                    String::from_utf8_lossy(a.key.as_ref()).into_owned(),
-                    value.into_owned(),
-                );
+                attrs.insert(a.key.as_ref().to_owned(), value.into_owned());
             }
             let get = |k: &str| attrs.get(k).cloned();
             match tag.name().as_ref() {
-                b"keymap" => {
+                "keymap" => {
                     file.name = get("name").unwrap_or_default();
                     file.parent = get("parent");
                 }
-                b"action" => {
+                "action" => {
                     let id =
                         get("id").ok_or_else(|| KeymapError::Xml("action without id".into()))?;
                     // A later entry of the same action replaces the earlier one, as the
@@ -489,17 +486,16 @@ impl KeymapFile {
                     file.actions.insert(id.clone(), Vec::new());
                     current = (!closed).then_some(id);
                 }
-                name
-                @ (b"keyboard-shortcut" | b"mouse-shortcut" | b"keyboard-gesture-shortcut") => {
+                name @ ("keyboard-shortcut" | "mouse-shortcut" | "keyboard-gesture-shortcut") => {
                     let Some(id) = &current else { continue };
                     let shortcut = match name {
-                        b"keyboard-shortcut" => Shortcut::Keyboard {
+                        "keyboard-shortcut" => Shortcut::Keyboard {
                             first: Keystroke::parse(&get("first-keystroke").unwrap_or_default())?,
                             second: get("second-keystroke")
                                 .map(|s| Keystroke::parse(&s))
                                 .transpose()?,
                         },
-                        b"mouse-shortcut" => Shortcut::Mouse {
+                        "mouse-shortcut" => Shortcut::Mouse {
                             keystroke: get("keystroke").unwrap_or_default(),
                         },
                         _ => Shortcut::Gesture {

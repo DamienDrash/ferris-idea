@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites>
+  <testsuite name="a &amp; b &lt;suite&gt;" time="1.5">
+    <testcase classname="pkg.&quot;Quoted&quot;" name="it&apos;s &#x2713; &#233;">
+      <failure message="left &lt; right &amp;&amp; x &#62; 0">line 1 &amp; &#34;two&#34;
+  indented &#x41;&#66; &unknown; end</failure>
+      <system-out><![CDATA[raw &amp; <tag> kept
+  second line]]> after</system-out>
+    </testcase>
+    <testcase name="ünïcödé 日本">
+      <error message="crlf"><![CDATA[a]]>&amp;<![CDATA[b]]></error>
+    </testcase>
+  </testsuite>
+</testsuites>

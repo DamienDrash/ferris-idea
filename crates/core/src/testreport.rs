@@ -311,18 +311,18 @@ fn junit(xml: &str) -> Result<Vec<TestSuite>, ReportError> {
             Event::Empty(t) => (Some(t.clone()), true),
             Event::End(t) => {
                 match t.name().as_ref() {
-                    b"testsuite" if stack.len() > 1 => {
+                    "testsuite" if stack.len() > 1 => {
                         let done = stack.pop().unwrap_or_default();
                         if let Some(parent) = stack.last_mut() {
                             parent.suites.push(done);
                         }
                     }
-                    b"testcase" => {
+                    "testcase" => {
                         if let (Some(c), Some(s)) = (case.take(), stack.last_mut()) {
                             s.tests.push(c);
                         }
                     }
-                    b"failure" | b"error" | b"skipped" | b"system-out" | b"system-err" => {
+                    "failure" | "error" | "skipped" | "system-out" | "system-err" => {
                         sink = Sink::None
                     }
                     _ => {}
@@ -330,13 +330,11 @@ fn junit(xml: &str) -> Result<Vec<TestSuite>, ReportError> {
                 continue;
             }
             Event::Text(t) => {
-                let text = t.decode().map_err(|e| err(&reader, &e))?;
-                junit_text(&mut stack, &mut case, sink, &text);
+                junit_text(&mut stack, &mut case, sink, t);
                 continue;
             }
             Event::CData(t) => {
-                let text = String::from_utf8_lossy(t);
-                junit_text(&mut stack, &mut case, sink, &text);
+                junit_text(&mut stack, &mut case, sink, t);
                 continue;
             }
             Event::GeneralRef(r) => {
@@ -347,11 +345,11 @@ fn junit(xml: &str) -> Result<Vec<TestSuite>, ReportError> {
                         .unwrap_or_default()
                 } else {
                     match &**r {
-                        b"lt" => "<",
-                        b"gt" => ">",
-                        b"amp" => "&",
-                        b"quot" => "\"",
-                        b"apos" => "'",
+                        "lt" => "<",
+                        "gt" => ">",
+                        "amp" => "&",
+                        "quot" => "\"",
+                        "apos" => "'",
                         _ => "",
                     }
                     .to_owned()
@@ -369,15 +367,12 @@ fn junit(xml: &str) -> Result<Vec<TestSuite>, ReportError> {
             let value = a
                 .normalized_value(quick_xml::XmlVersion::Implicit1_0)
                 .map_err(|e| err(&reader, &e))?;
-            attrs.insert(
-                String::from_utf8_lossy(a.key.as_ref()).into_owned(),
-                value.into_owned(),
-            );
+            attrs.insert(a.key.as_ref().to_owned(), value.into_owned());
         }
         let get = |k: &str| attrs.get(k).cloned();
         let time = || attrs.get("time").and_then(|t| t.parse::<f64>().ok());
         match tag.name().as_ref() {
-            b"testsuite" => {
+            "testsuite" => {
                 let mut s = TestSuite::named(get("name").unwrap_or_default());
                 s.duration = time();
                 if empty {
@@ -388,7 +383,7 @@ fn junit(xml: &str) -> Result<Vec<TestSuite>, ReportError> {
                     stack.push(s);
                 }
             }
-            b"testcase" => {
+            "testcase" => {
                 let c = TestCase {
                     name: get("name").unwrap_or_default(),
                     class: get("classname"),
@@ -406,19 +401,19 @@ fn junit(xml: &str) -> Result<Vec<TestSuite>, ReportError> {
                     case = Some(c);
                 }
             }
-            name @ (b"failure" | b"error" | b"skipped") => {
+            name @ ("failure" | "error" | "skipped") => {
                 if let Some(c) = case.as_mut() {
                     c.status = match name {
-                        b"failure" => TestStatus::Failed,
-                        b"error" => TestStatus::Error,
+                        "failure" => TestStatus::Failed,
+                        "error" => TestStatus::Error,
                         _ => TestStatus::Skipped,
                     };
                     c.message = get("message").or(c.message.take());
                 }
                 sink = if empty { Sink::None } else { Sink::Details };
             }
-            b"system-out" if !empty => sink = Sink::Out,
-            b"system-err" if !empty => sink = Sink::Err,
+            "system-out" if !empty => sink = Sink::Out,
+            "system-err" if !empty => sink = Sink::Err,
             _ => {}
         }
     }

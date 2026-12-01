@@ -108,9 +108,9 @@ fn attributes(e: &BytesStart) -> Result<Attrs, String> {
             .normalized_value(quick_xml::XmlVersion::Implicit1_0)
             .map_err(|e| e.to_string())?;
         match a.key.as_ref() {
-            b"class" => class = Some(value.into_owned()),
-            b"enabled" => enabled = Some(value.trim() != "false"),
-            b"level" => level = Some(level_of(value.trim())),
+            "class" => class = Some(value.into_owned()),
+            "enabled" => enabled = Some(value.trim() != "false"),
+            "level" => level = Some(level_of(value.trim())),
             _ => {}
         }
     }
@@ -118,7 +118,7 @@ fn attributes(e: &BytesStart) -> Result<Attrs, String> {
 }
 
 fn name_of(e: &BytesStart) -> String {
-    String::from_utf8_lossy(e.name().as_ref()).into_owned()
+    e.name().as_ref().to_owned()
 }
 
 /// A child of the profile element being read.
@@ -426,7 +426,7 @@ fn item_class(i: &Item) -> Option<String> {
 fn is_my_name(e: &BytesStart) -> bool {
     e.attributes()
         .flatten()
-        .any(|a| a.key.as_ref() == b"name" && a.value.as_ref() == b"myName")
+        .any(|a| a.key.as_ref() == "name" && &*a.value == "myName")
 }
 
 fn item(raw: String, inner: String, tool: bool, (class, enabled, level): Attrs) -> Item {

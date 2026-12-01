@@ -164,13 +164,15 @@ def cask(rel, dmgs):
         head = (f'  arch arm: "arm64", intel: "x86_64"\n\n  version "{v}"\n'
                 f'  sha256 arm:   "{rel.sha(dmgs["arm64"])}",\n'
                 f'         intel: "{rel.sha(dmgs["x86_64"])}"\n')
-        url, depends = url_tail % "#{arch}", ""
+        url, arch = url_tail % "#{arch}", ""
     else:
         (a, name), = dmgs.items()
         head = f'  version "{v}"\n  sha256 "{rel.sha(name)}"\n'
         url = url_tail % a
-        depends = {"universal": "", "arm64": "  depends_on arch: :arm64\n\n",
-                   "x86_64": "  depends_on arch: :x86_64\n\n"}[a]
+        arch = {"universal": "", "arm64": "  depends_on arch: :arm64\n",
+                "x86_64": "  depends_on arch: :x86_64\n"}[a]
+    # Homebrew's style check (Homebrew/OSDependsOn) wants macOS-only casks to say so.
+    depends = f"  depends_on :macos\n{arch}\n"
     return f'''# {HEADER}
 cask "ferris-idea" do
 {head}

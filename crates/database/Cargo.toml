@@ -32,7 +32,7 @@ chrono = { version = "0.4", default-features = false, features = ["std"] }
 futures-util = { version = "0.3", default-features = false }
 roxmltree = "0.20"
 # Same version and features as GPUI's, so no new crates (SVG → PNG for the ER diagram export).
-resvg = { version = "0.45", default-features = false, features = ["text", "system-fonts", "memmap-fonts"] }
+resvg = { version = "0.50", default-features = false, features = ["text", "system-fonts", "memmap-fonts"] }
 tokio-util.workspace = true
 # The chain of a SQL Server's certificate checked against the profile's CA file alone (`SPEC-0116`
 # v7 behaviour 15); already in the workspace through rustls (ISC, MIT or Apache-2.0).

@@ -39,7 +39,8 @@ pub(crate) fn audit_key(keys: &Keys) -> Zeroizing<[u8; 32]> {
 
 /// HMAC-SHA-256 of `parts` under `key`, hex.
 pub(crate) fn mac_hex(key: &[u8], parts: &[&[u8]]) -> String {
-    let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(key).expect("HMAC takes any key length");
+    let mut mac =
+        <Hmac<Sha256> as hmac::KeyInit>::new_from_slice(key).expect("HMAC takes any key length");
     for p in parts {
         mac.update(p);
     }
@@ -51,7 +52,8 @@ pub(crate) fn mac_ok(key: &[u8], parts: &[&[u8]], tag: &str) -> bool {
     let Ok(tag) = HEXLOWER.decode(tag.as_bytes()) else {
         return false;
     };
-    let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(key).expect("HMAC takes any key length");
+    let mut mac =
+        <Hmac<Sha256> as hmac::KeyInit>::new_from_slice(key).expect("HMAC takes any key length");
     for p in parts {
         mac.update(p);
     }
@@ -268,5 +270,85 @@ tip for the future, sunscreen would be it.";
             open_entry(&keys, &fresh).unwrap().as_str(),
             "dummy-fresh-0123456789"
         );
+    }
+
+    /// Known answers of HMAC-SHA-256: RFC 4231, section 4, test cases 1, 2, 6 and 7
+    /// (<https://www.rfc-editor.org/rfc/rfc4231#section-4>); 6 and 7 use a key longer than the
+    /// block size. Guards the file and audit MACs across updates of `hmac` and `sha2`.
+    #[test]
+    fn hmac_sha256_matches_rfc_4231() {
+        let long_key = [0xaa_u8; 131];
+        let cases: [(&[u8], &[u8], &str); 4] = [
+            (
+                &[0x0b; 20],
+                b"Hi There",
+                "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7",
+            ),
+            (
+                b"Jefe",
+                b"what do ya want for nothing?",
+                "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843",
+            ),
+            (
+                &long_key,
+                b"Test Using Larger Than Block-Size Key - Hash Key First",
+                "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54",
+            ),
+            (
+                &long_key,
+                b"This is a test using a larger than block-size key and a larger than block-size \
+data. The key needs to be hashed before being used by the HMAC algorithm.",
+                "9b09ffa71b942fcb27635fbcd5b0e944bfdc63644f0713938a7f51535c3a35e2",
+            ),
+        ];
+        for (key, data, expected) in cases {
+            assert_eq!(mac_hex(key, &[data]), expected);
+            assert!(mac_ok(key, &[data], expected));
+            // Split input gives the same MAC as one part.
+            let (a, b) = data.split_at(data.len() / 2);
+            assert_eq!(mac_hex(key, &[a, b]), expected);
+        }
+        // A changed tag, a short tag or non-hex are refused.
+        let (key, data, good) = cases[0];
+        let mut bad = good.to_owned();
+        bad.replace_range(good.len() - 2.., "f8");
+        assert!(!mac_ok(key, &[data], &bad));
+        assert!(!mac_ok(key, &[data], &good[..32]));
+        assert!(!mac_ok(key, &[data], "not hex"));
+    }
+
+    /// Known answer of HKDF-SHA-256: RFC 5869, appendix A.1, test case 1
+    /// (<https://www.rfc-editor.org/rfc/rfc5869#appendix-A.1>). Guards the derived vault keys
+    /// across updates of `hkdf` and `sha2`.
+    #[test]
+    fn hkdf_sha256_matches_rfc_5869() {
+        let hk = Hkdf::<Sha256>::new(Some(&hex("000102030405060708090a0b0c")), &[0x0b; 22]);
+        let mut okm = [0u8; 42];
+        hk.expand(&hex("f0f1f2f3f4f5f6f7f8f9"), &mut okm).unwrap();
+        assert_eq!(
+            HEXLOWER.encode(&okm),
+            "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865"
+        );
+    }
+
+    /// The MAC key and a file MAC of a fixture vault (test key, vault id), computed independently
+    /// of this crate with Python's `hmac`/`hashlib` (HKDF per RFC 5869): MACs that vaults wrote
+    /// before the update to hmac 0.13 / hkdf 0.13 still verify.
+    #[test]
+    fn a_mac_written_before_the_0_13_update_still_verifies() {
+        let keys = Keys {
+            vk: Zeroizing::new([0x11; 32]),
+            vault_id: [0x22; 16],
+            counter: 0,
+        };
+        let mac_key = derive(&keys, MAC_INFO);
+        assert_eq!(
+            HEXLOWER.encode(mac_key.as_ref()),
+            "5c3e9cc46959040e13247748d3511a70aaca8ab65aedfab936be9610f7d431b1"
+        );
+        let bytes: &[u8] = br#"{"format":1,"fixture":"vault file bytes"}"#;
+        let stored = "0acc97db54e57b0b4b83273da10a055c8fa085f5c00d83adc13a88e2b35b3046";
+        assert!(mac_ok(mac_key.as_ref(), &[bytes], stored));
+        assert_eq!(mac_hex(mac_key.as_ref(), &[bytes]), stored);
     }
 }

@@ -202,7 +202,7 @@ and none of them needs a secret of this repository:
 | Homebrew tap `DamienDrash/homebrew-tap`, cask `ferris-idea` | version, checksum | the tap's workflow `bump-ferris-idea.yml` checks the newest release every three hours with the tap's own token, compares the DMG's `.sha256` file with GitHub's digest of the DMG, commits the new version and starts the tap's install test |
 | [Glama](https://glama.ai/mcp/servers/DamienDrash/ferris-idea) | release, README, tools | its build reads version and checksum from `packaging/aur/PKGBUILD` on `main`, so it follows once the manifests of the release are merged; the maintainer then starts "Build & Release" in Glama's admin page (Glama has no trigger for it) |
 | [LobeHub](https://lobehub.com/mcp/damiendrash-ferris-idea) `damiendrash-ferris-idea` | version, description, install options | the maintainer's `lhm plugin update` (LobeHub's CLI under the maintainer's own login, which does not belong in a workflow) |
-| mcp.so, mcpservers.org, awesome lists | name, one-line description | no version; checked when the description of the product changes |
+| mcp.so, [mcpservers.org](https://mcpservers.org/servers/damiendrash/ferris-idea), awesome lists | name, one-line description | no version; checked when the description of the product changes |
 
 After each release the maintainer runs a follow-up check that compares every listing with the
 release, runs the LobeHub update, names the manual Glama step and fails while a listing is behind;

@@ -1,0 +1,1173 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI Chat · Calm prototype</title>
+<style>
+/* ---------- tokens ---------- */
+:root{
+  --ui: Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --frame:#EBECF0; --island:#F7F8FA; --editor:#FFFFFF; --card:#FFFFFF; --pop:#FFFFFF;
+  --border:#DFE1E5; --border2:#C9CCD6; --divider:#EBECF0;
+  --fg:#000000; --fg2:#6C707E; --fg3:#A8ADBD;
+  --accent:#3574F0; --accent-h:#2E66D8; --on-accent:#FFFFFF; --link:#2F64D2;
+  --accent-soft:rgba(53,116,240,.12); --accent-line:rgba(53,116,240,.45);
+  --warn:#B57300; --warn-soft:rgba(232,166,0,.13); --err:#D2393D; --ok:#1F8A3A;
+  --hover:rgba(0,0,0,.055); --press:rgba(0,0,0,.09); --sel:#D4E2FF;
+  --me:#EAF1FE; --code:#F5F6F8; --diff-add:#DDF3E3; --diff-del:#FBE2E3;
+  --shadow:0 6px 24px rgba(20,24,40,.14), 0 1px 3px rgba(20,24,40,.08);
+  --cardshadow:0 1px 2px rgba(20,24,40,.05);
+  --e-kw:#0033B3; --e-st:#067D17; --e-cm:#8C8C8C; --e-nu:#1750EB; --e-fn:#00627A; --e-fg:#080808; --e-ln:#AEB3C2; --e-cur:#F5F8FE;
+  --stripe-active:#DFE1E5;
+  color-scheme: light;
+}
+[data-theme="dark"]{
+  --frame:#191A1C; --island:#2B2D30; --editor:#1E1F22; --card:#323438; --pop:#2F3135;
+  --border:#393B40; --border2:#4E5157; --divider:#35373B;
+  --fg:#DFE1E5; --fg2:#9DA0A8; --fg3:#6F737A;
+  --accent:#3574F0; --accent-h:#4682FA; --on-accent:#FFFFFF; --link:#6D9CF6;
+  --accent-soft:rgba(53,116,240,.16); --accent-line:rgba(84,138,247,.55);
+  --warn:#F2C55C; --warn-soft:rgba(242,197,92,.12); --err:#F2737A; --ok:#5FB865;
+  --hover:rgba(255,255,255,.06); --press:rgba(255,255,255,.1); --sel:#2E436E;
+  --me:#26334D; --code:#26282B; --diff-add:#24402D; --diff-del:#4A2A2E;
+  --shadow:0 8px 28px rgba(0,0,0,.45), 0 1px 3px rgba(0,0,0,.4);
+  --cardshadow:none;
+  --e-kw:#CF8E6D; --e-st:#6AAB73; --e-cm:#7A7E85; --e-nu:#2AACB8; --e-fn:#56A8F5; --e-fg:#BCBEC4; --e-ln:#4B5059; --e-cur:#26282E;
+  --stripe-active:#43454A;
+  color-scheme: dark;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden}
+body{font:13px/1.45 var(--ui);color:var(--fg);background:var(--frame);display:flex;flex-direction:column;-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}
+input,textarea{font:inherit;color:inherit}
+code,.mono{font-family:var(--mono);font-size:12px}
+:focus{outline:none}
+:focus-visible,.kf{outline:2px solid var(--accent)!important;outline-offset:2px}
+.ic{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round;flex:none;display:block}
+.ic.sm{width:14px;height:14px}
+.muted{color:var(--fg2)}
+.small{font-size:12px}
+::-webkit-scrollbar{width:8px;height:8px}::-webkit-scrollbar-thumb{background:var(--border2);border-radius:4px;border:2px solid transparent;background-clip:padding-box}::-webkit-scrollbar-track{background:transparent}
+.conv{-webkit-mask-image:linear-gradient(to bottom,transparent 0,#000 14px);mask-image:linear-gradient(to bottom,transparent 0,#000 14px)}
+.crow.s1 .chip .full{display:none}.crow:not(.s1) .chip.mode .short{display:none}
+.crow.s2 .chip.ans .pre{display:none}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:no-preference){.spin{animation:spin 2s linear infinite}}
+
+/* ---------- prototype bar (outside the IDE) ---------- */
+#bar{flex:none;display:flex;flex-wrap:wrap;align-items:center;gap:3px;padding:5px 8px;background:#111214;color:#C9CCD3;font-size:11px;border-bottom:1px solid #000}
+#bar .lbl{font-weight:600;color:#fff;margin-right:6px;letter-spacing:.02em}
+#bar button{padding:2px 5px;border-radius:4px;color:#C9CCD3;line-height:16px}
+#bar button:hover{background:#2A2C31}
+#bar button[aria-pressed="true"]{background:#3574F0;color:#fff}
+#bar .sep{width:1px;height:14px;background:#3A3C42;margin:0 4px}
+#bar .grp{display:flex;gap:2px;align-items:center}
+
+/* ---------- IDE frame ---------- */
+#ide{flex:1;min-height:0;display:flex;flex-direction:column;position:relative}
+.topbar{height:38px;flex:none;display:flex;align-items:center;gap:6px;padding:0 10px 0 12px}
+.tb-item{display:flex;align-items:center;gap:6px;padding:3px 8px;border-radius:6px;font-weight:500}
+.tb-item:hover{background:var(--hover)}
+.avatar{width:20px;height:20px;border-radius:5px;background:linear-gradient(135deg,#E8743B,#C7472B);color:#fff;font-size:10px;font-weight:700;display:grid;place-items:center}
+.tb-spacer{flex:1}
+.tb-ic{width:28px;height:28px;display:grid;place-items:center;border-radius:6px;color:var(--fg2)}
+.tb-ic.run{color:var(--ok)}
+.main{flex:1;min-height:0;display:flex;gap:0;padding:0 0 0 0}
+.stripe{width:40px;flex:none;display:flex;flex-direction:column;align-items:center;gap:4px;padding:4px 0}
+.stripe .sb{width:30px;height:30px;border-radius:7px;display:grid;place-items:center;color:var(--fg2);position:relative}
+.stripe .sb.on{background:var(--stripe-active);color:var(--fg)}
+.stripe .grow{flex:1}
+.badge{position:absolute;top:1px;right:0;min-width:14px;height:14px;border-radius:7px;background:var(--accent);color:#fff;font-size:9.5px;font-weight:700;line-height:14px;text-align:center;padding:0 3px}
+.isl{border-radius:10px;overflow:hidden;border:1px solid var(--border);min-width:0}
+.editor{flex:1;background:var(--editor);display:flex;flex-direction:column;position:relative;margin-right:6px}
+.etabs{height:36px;flex:none;display:flex;align-items:flex-end;gap:2px;padding:0 8px;border-bottom:1px solid var(--divider)}
+.etab{height:32px;display:flex;align-items:center;gap:6px;padding:0 10px;color:var(--fg2);border-bottom:2px solid transparent;white-space:nowrap}
+.etab.on{color:var(--fg);border-bottom-color:var(--accent)}
+.etab .fi{width:14px;height:14px;border-radius:3px;font-size:8px;font-weight:700;display:grid;place-items:center;color:#fff}
+.fi.rs{background:#B7410E}.fi.py{background:#3B78B4}.fi.log{background:#6C707E}
+.code-area{flex:1;min-height:0;overflow:hidden;font:12.5px/20px var(--mono);color:var(--e-fg);padding:8px 0}
+.cl{display:flex;white-space:pre}
+.cl.cur{background:var(--e-cur)}
+.cl .n{width:48px;flex:none;text-align:right;padding-right:16px;color:var(--e-ln)}
+.kw{color:var(--e-kw)}.st{color:var(--e-st)}.cm{color:var(--e-cm);font-style:italic}.nu{color:var(--e-nu)}.fn{color:var(--e-fn)}
+.term{height:210px;flex:none;border-top:1px solid var(--divider);display:flex;flex-direction:column;background:var(--editor)}
+.term-head{height:30px;display:flex;align-items:center;gap:8px;padding:0 10px;color:var(--fg2);border-bottom:1px solid var(--divider)}
+.term-head b{color:var(--fg);font-weight:600}
+.term-body{flex:1;padding:8px 12px;font:12px/18px var(--mono);white-space:pre;overflow:hidden;color:var(--e-fg)}
+.term-body .hl{color:var(--accent-h)}
+.statusbar{height:26px;flex:none;display:flex;align-items:center;gap:6px;padding:0 12px;color:var(--fg2);font-size:12px}
+.statusbar .sp{flex:1}
+.toast{position:absolute;right:14px;bottom:14px;max-width:360px;background:var(--pop);border:1px solid var(--border);box-shadow:var(--shadow);border-radius:8px;padding:10px 12px;display:flex;gap:8px;align-items:flex-start;z-index:5}
+.toast .ic{color:var(--accent);margin-top:2px}
+
+/* agent log tab */
+.log{flex:1;min-height:0;display:flex;flex-direction:column}
+.log-bar{height:34px;flex:none;display:flex;align-items:center;gap:6px;padding:0 10px;border-bottom:1px solid var(--divider)}
+.seg{display:flex;border:1px solid var(--border);border-radius:6px;overflow:hidden}
+.seg button{padding:2px 9px;font-size:12px;border-right:1px solid var(--border)}
+.seg button:last-child{border-right:0}
+.seg button.on{background:var(--accent-soft);color:var(--fg)}
+.log-body{flex:1;overflow:auto;padding:6px 0;font:12px/20px var(--mono);color:var(--e-fg)}
+.lr{display:grid;grid-template-columns:100px 58px 1fr;padding:0 12px;white-space:pre-wrap}
+.lr .t{color:var(--e-ln)}
+.lr .lv-ERROR{color:var(--err);font-weight:600}.lr .lv-WARN{color:var(--warn);font-weight:600}.lr .lv-INFO{color:var(--fg2)}
+.lr.err{background:var(--diff-del)}
+.lr .pj{font-family:var(--ui);font-size:11.5px;color:var(--link);margin-left:8px}
+.lr pre{margin:2px 0 4px;font:inherit;color:var(--e-fg)}
+
+/* ---------- tool window ---------- */
+.tw{flex:none;background:var(--island);display:flex;flex-direction:column;position:relative;min-width:0}
+.tw-head{height:38px;flex:none;display:flex;align-items:center;gap:4px;padding:0 6px 0 12px}
+.tw-title{font-weight:600;white-space:nowrap;margin-right:4px}
+.switcher{display:flex;align-items:center;gap:5px;min-width:0;height:26px;padding:0 6px;border-radius:6px;color:var(--fg)}
+.switcher:hover,.icb:hover,.chip:hover{background:var(--hover)}
+.switcher .t{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.switcher .who{color:var(--fg2);white-space:nowrap}
+.count{flex:none;min-width:16px;height:16px;border-radius:8px;background:var(--accent);color:#fff;font-size:10px;font-weight:700;display:grid;place-items:center;padding:0 4px}
+.hsp{flex:1;min-width:4px}
+.icb{width:26px;height:26px;flex:none;display:grid;place-items:center;border-radius:6px;color:var(--fg2)}
+.icb[disabled]{opacity:.45;cursor:default}
+
+.needs{flex:none;display:flex;align-items:center;gap:8px;margin:0 8px 6px;padding:5px 6px 5px 10px;border-radius:8px;background:var(--accent-soft);min-height:32px}
+.needs .ic{color:var(--accent)}
+.needs .txt{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.needs .more{color:var(--fg2)}
+
+.body{flex:1;min-height:0;display:flex;position:relative}
+.pinned{width:250px;flex:none;border-right:1px solid var(--divider);overflow:auto;padding:4px 6px}
+.conv{flex:1;min-width:0;overflow-y:auto;overflow-x:hidden;padding:14px 14px 12px;scroll-behavior:auto}
+.conv > * + *{margin-top:10px}
+.latest{position:absolute;left:50%;transform:translateX(-50%);bottom:8px;display:none;align-items:center;gap:4px;padding:3px 10px;border-radius:12px;background:var(--pop);border:1px solid var(--border);box-shadow:var(--shadow);font-size:12px}
+.latest.show{display:flex}
+
+.sysline{display:flex;gap:7px;align-items:flex-start;color:var(--fg2);font-size:12px}
+.sysline .ic{width:14px;height:14px;margin-top:2px}
+.sysline.warn .ic{color:var(--warn)}
+.sysline b{color:var(--fg);font-weight:600}
+.me{display:flex;justify-content:flex-end}
+.bubble{max-width:85%;background:var(--me);border-radius:10px 10px 3px 10px;padding:6px 10px;overflow-wrap:anywhere}
+.narrow .bubble{max-width:92%}
+.bchips{display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}
+.mchip{display:inline-flex;align-items:center;gap:4px;font-size:11.5px;color:var(--fg2);background:var(--island);border:1px solid var(--border);border-radius:5px;padding:0 6px;height:20px}
+.mchip .ic{width:12px;height:12px}
+.who{display:flex;align-items:center;gap:6px;font-weight:600}
+.who .ic{color:var(--fg2)}
+.who .muted{font-weight:400}
+.ans{margin:4px 0 0;overflow-wrap:anywhere}
+.ans code{background:var(--code);border:1px solid var(--border);padding:0 4px;border-radius:4px;font-size:11.5px}
+.afoot{display:flex;align-items:center;gap:10px;margin-top:6px;font-size:12px;color:var(--fg2)}
+.afoot .vr{display:flex;align-items:center;gap:2px}
+.link{color:var(--link);border-radius:4px;padding:0 2px}
+.link:hover{text-decoration:underline}
+
+.steps-row{display:flex;align-items:center;gap:6px;width:100%;text-align:left;color:var(--fg2);font-size:12px;height:24px;padding:0 4px;margin-left:-4px;border-radius:5px}
+.steps-row:hover{background:var(--hover)}
+.steps-row .steps-sum{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.steps-list{border-left:1px solid var(--border);margin:2px 0 0 7px;padding:2px 0 2px 12px}
+.step{display:flex;gap:7px;align-items:center;height:22px;font-size:12px;color:var(--fg)}
+.step .ic{width:14px;height:14px;color:var(--fg2)}
+.step span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.step.think{color:var(--fg2);font-style:italic}
+
+.plan{border:1px solid var(--border);border-radius:8px;padding:8px 10px;background:var(--card)}
+.plan-head{font-size:12px;color:var(--fg2);margin-bottom:4px}
+.plan ul{list-style:none;margin:0;padding:0}
+.plan li{display:flex;gap:8px;align-items:center;min-height:22px}
+.plan li .ic{width:14px;height:14px;color:var(--fg2)}
+.plan li.done{color:var(--fg2)}
+.plan li.done .ic{color:var(--ok)}
+.plan li.working .ic{color:var(--accent)}
+
+.code{border:1px solid var(--border);border-radius:8px;overflow:hidden;background:var(--code);margin-top:6px}
+.code-head{display:flex;align-items:center;gap:8px;height:28px;padding:0 4px 0 10px;border-bottom:1px solid var(--border);font-size:12px;color:var(--fg2)}
+.code-head .sp{flex:1}
+.code pre{margin:0;padding:8px 10px;font:12px/18px var(--mono);overflow-x:auto;color:var(--e-fg)}
+.caret{display:inline-block;width:7px;height:14px;background:var(--accent);vertical-align:-2px}
+
+.turn{border:1px solid var(--border);border-radius:8px;background:var(--card);padding:8px 10px;box-shadow:var(--cardshadow)}
+.turn-head{display:flex;align-items:center;gap:7px;font-weight:600}
+.turn-head .ic{color:var(--ok)}
+.turn-head .tm{margin-left:auto;font-weight:400;color:var(--fg2);font-size:12px}
+.files{margin:6px 0 8px}
+.file{display:flex;align-items:center;gap:8px;width:100%;height:24px;padding:0 4px;margin-left:-4px;border-radius:5px;text-align:left}
+.file:hover{background:var(--hover)}
+.file .p{flex:1;min-width:0;font-family:var(--mono);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.file .k{color:var(--fg2);font-size:12px}
+.file .n{font-family:var(--mono);font-size:11.5px;white-space:nowrap}
+.add{color:var(--ok)}.del{color:var(--err)}
+.acts{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.confirm{margin-top:8px;border-top:1px solid var(--divider);padding-top:8px}
+.confirm p{margin:0 0 8px}
+
+.btn{height:26px;display:inline-flex;align-items:center;gap:6px;padding:0 11px;border-radius:6px;border:1px solid var(--border2);background:transparent;white-space:nowrap;color:var(--fg)}
+.btn:hover{background:var(--hover)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent);font-weight:500}
+.btn.primary:hover{background:var(--accent-h)}
+.btn.sm{height:24px;padding:0 9px;font-size:12px}
+.btn[disabled]{opacity:.5;cursor:default}
+.btn .ic{width:14px;height:14px}
+.ptr{opacity:.85}
+
+/* status sentence */
+.status{flex:none;display:flex;align-items:center;gap:8px;padding:6px 10px 6px 14px;border-top:1px solid var(--divider);min-height:36px}
+.status .ic{color:var(--accent)}
+.status.fail .ic{color:var(--warn)}
+.status .sent{flex:1;min-width:0;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:anywhere}
+.status .age{color:var(--fg2);font-size:12px;font-variant-numeric:tabular-nums}
+
+/* request card */
+.card{flex:none;margin:0 8px 8px;max-height:50%;display:flex;flex-direction:column;background:var(--card);border:1px solid var(--border2);border-radius:8px;box-shadow:var(--cardshadow);min-height:0}
+.card.warn{border-color:var(--warn)}
+.card-scroll{overflow-y:auto;min-height:0;flex:1 1 auto;padding:10px 12px 4px}
+.card-head{display:flex;gap:8px;align-items:flex-start}
+.card-head > .ic{margin-top:2px;color:var(--accent)}
+.card.warn .card-head > .ic{color:var(--warn)}
+.ch-text{flex:1;min-width:0}
+.ch-title{font-weight:600;overflow-wrap:anywhere}
+.ch-meta{font-family:var(--mono);font-size:11.5px;font-weight:400;white-space:nowrap}
+.ch-sub{color:var(--fg2);font-size:12px;margin-top:1px;overflow-wrap:anywhere}
+.nav{display:flex;align-items:center;gap:2px;color:var(--fg2);font-size:12px;white-space:nowrap}
+.nav .icb{width:22px;height:22px}
+.card p{margin:8px 0 0}
+.card.over .card-actions{border-top:1px solid var(--divider)}
+.card-actions{flex:none;display:flex;flex-wrap:wrap;gap:6px;padding:8px 12px 4px}
+.disc{display:flex;align-items:center;gap:4px;margin:2px 8px 8px;padding:2px 4px;border-radius:5px;color:var(--fg2);font-size:12px}
+.disc:hover{background:var(--hover);color:var(--fg)}
+.disc .ic{width:14px;height:14px}
+.hint{display:none;align-items:center;gap:6px;padding:0 12px 6px;color:var(--fg2);font-size:12px}
+.hint.show{display:flex}
+.hint .ic{width:14px;height:14px}
+.diff{margin-top:8px;border:1px solid var(--border);border-radius:6px;overflow:hidden;background:var(--editor)}
+.diff-head{display:flex;align-items:center;gap:6px;height:26px;padding:0 4px 0 8px;border-bottom:1px solid var(--border);font-size:12px}
+.diff-head .p{font-family:var(--mono);font-size:11.5px;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.diff-body{overflow-x:auto;font:11.5px/19px var(--mono);color:var(--e-fg);padding:3px 0}
+.dl{display:flex;white-space:pre;min-width:max-content;padding-right:10px}
+.dl .ln{width:30px;flex:none;text-align:right;color:var(--e-ln);padding-right:6px}
+.dl .sg{width:14px;flex:none;text-align:center;color:var(--fg2)}
+.dl.ctx{color:var(--fg2)}
+.dl.add{background:var(--diff-add);color:var(--e-fg)}.dl.add .sg{color:var(--ok)}
+.dl.del{background:var(--diff-del);color:var(--e-fg)}.dl.del .sg{color:var(--err)}
+.cmd{margin-top:8px;border:1px solid var(--border);border-radius:6px;background:var(--editor);padding:7px 10px;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--e-fg)}
+.cmdmeta{margin-top:5px;color:var(--fg2);font-size:12px}
+.warnline{display:flex;gap:6px;align-items:center;margin-top:6px;font-size:12px;padding:4px 8px;border-radius:6px;background:var(--warn-soft)}
+.warnline .ic{width:14px;height:14px;color:var(--warn)}
+.quote{margin:8px 0 0;padding:2px 0 2px 10px;border-left:2px solid var(--border2);overflow-wrap:anywhere}
+.quote.clamp{display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden}
+.why{display:flex;gap:6px;width:100%;margin-top:2px}
+.why input{flex:1;min-width:0;height:26px;border:1px solid var(--border2);border-radius:6px;background:var(--editor);padding:0 8px}
+.why input:focus{border-color:var(--accent);outline:1px solid var(--accent)}
+.raw{margin-top:8px;border:1px solid var(--border);border-radius:6px;background:var(--editor)}
+.raw-head{display:flex;align-items:center;height:26px;padding:0 6px 0 8px;border-bottom:1px solid var(--border);font-size:12px;color:var(--fg2)}
+.raw-head .sp{flex:1}
+.raw pre{margin:0;padding:6px 8px;font:11.5px/17px var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;color:var(--e-fg)}
+.methods{margin-top:10px;display:flex;flex-direction:column;gap:6px}
+.method{display:grid;grid-template-columns:172px 1fr;align-items:center;column-gap:10px}
+.method .btn{justify-content:flex-start;overflow:hidden}
+.narrow .method{grid-template-columns:1fr;row-gap:2px}
+.narrow .method .btn{justify-self:start}
+.method .d{color:var(--fg2);font-size:12px}
+.plain{margin-top:6px}
+
+/* composer */
+.comp{flex:none;padding:0 8px 8px}
+.qpill{display:flex;align-items:center;gap:6px;margin:0 0 6px;padding:3px 4px 3px 10px;border-radius:6px;border:1px dashed var(--border2);font-size:12px;color:var(--fg2)}
+.qpill .t{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--fg)}
+.field{background:var(--editor);border:1px solid var(--border2);border-radius:8px;padding:6px 8px 4px}
+.field:focus-within{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+.field.framed{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+.field.dis{opacity:.75}
+.fchips{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:4px}
+.cchip{display:inline-flex;align-items:center;gap:4px;height:22px;padding:0 7px;border-radius:5px;font-size:12px;border:1px solid var(--border2);color:var(--fg)}
+.cchip.off{border-style:dashed;color:var(--fg2)}
+.cchip .ic{width:12px;height:12px}
+.field textarea{display:block;width:100%;border:0;background:transparent;resize:none;padding:2px 0;line-height:19px;height:42px}
+.field textarea:focus-visible{outline:none!important}
+.field textarea::placeholder{color:var(--fg2);opacity:1}
+.crow{display:flex;align-items:center;gap:4px;margin-top:6px;min-width:0}
+.chip{display:inline-flex;align-items:center;gap:4px;height:26px;padding:0 6px;font-size:12px;border-radius:6px;color:var(--fg);min-width:0;white-space:nowrap}
+.chip .lab{overflow:hidden;text-overflow:ellipsis;min-width:0}
+.chip .pre{color:var(--fg2)}
+.chip .ic{color:var(--fg2)}
+.chip .ic.sm{width:12px;height:12px}
+.chip.mode-noq{background:var(--warn-soft)}
+.chip.mode-noq .ic{color:var(--warn)}
+.chip[aria-expanded="true"]{background:var(--press)}
+.send{width:28px;height:28px;flex:none;border-radius:7px;display:grid;place-items:center;background:var(--accent);color:#fff}
+.send[disabled]{background:var(--border);color:var(--fg2);cursor:default}
+.ansrow{flex:none;display:flex;align-items:center;padding:0 8px 4px}
+
+/* popovers */
+.pop{position:absolute;left:8px;right:8px;max-width:420px;background:var(--pop);border:1px solid var(--border);border-radius:10px;box-shadow:var(--shadow);padding:6px;z-index:10;max-height:calc(100% - 60px);overflow:auto}
+.pop-title{display:flex;align-items:center;gap:6px;font-weight:600;padding:4px 8px 6px}
+.pop-title .sp{flex:1}
+.sec{font-size:11.5px;color:var(--fg2);padding:6px 8px 2px;font-weight:500}
+.pitem{display:flex;align-items:center;gap:8px;width:100%;min-height:28px;padding:3px 8px;border-radius:6px;text-align:left}
+.pitem:hover,.pitem.cur{background:var(--hover)}
+.pitem .main-t{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pitem .r{color:var(--fg2);font-size:12px;white-space:nowrap}
+.pitem .ic.st-approval,.pitem .ic.st-input,.pitem .ic.st-signin{color:var(--accent)}
+.pitem .ic.st-failed{color:var(--warn)}
+.pitem .ic.st-done{color:var(--ok)}
+.pitem .ic.st-working{color:var(--accent)}
+.pitem .ic.st-idle,.pitem .ic.st-stopped{color:var(--fg2)}
+.pitem.two{align-items:flex-start;padding:5px 8px}
+.pitem.two .ic{margin-top:2px}
+.pitem .col{flex:1;min-width:0}
+.pitem .col .d{color:var(--fg2);font-size:12px;white-space:normal}
+.pitem .col .tl{display:flex;gap:8px;align-items:baseline}
+.pitem .col .tl .main-t{flex:1}
+.radio{width:14px;height:14px;border-radius:50%;border:1.5px solid var(--border2);flex:none;margin-top:3px;position:relative}
+.radio.on{border-color:var(--accent)}
+.radio.on::after{content:"";position:absolute;inset:2.5px;border-radius:50%;background:var(--accent)}
+.pdiv{height:1px;background:var(--divider);margin:5px 4px}
+.infobox{margin:2px 8px 6px 30px;padding:8px 10px;border-radius:6px;background:var(--accent-soft);font-size:12px}
+.infobox p{margin:0 0 6px}
+.confirm-in{margin:2px 8px 6px 30px;padding:8px 10px;border-radius:6px;border:1px solid var(--warn);background:var(--warn-soft);font-size:12px}
+.confirm-in p{margin:0 0 8px}
+.pfoot{display:flex;flex-wrap:wrap;gap:4px 12px;padding:4px 8px;font-size:12px}
+.pfoot .dis{color:var(--fg3)}
+
+/* welcome */
+.welcome{display:flex;flex-direction:column;gap:12px;padding-top:10px}
+.wl-hero{padding:4px 2px 2px}
+.wl-mark{width:28px;height:28px;border-radius:8px;background:var(--accent-soft);color:var(--accent);display:grid;place-items:center;margin-bottom:10px}
+.welcome h2,.empty h2{font-size:15px;font-weight:600;margin:0 0 4px}
+.welcome p{margin:0}
+.wcard{background:var(--card);border:1px solid var(--border);border-radius:8px;padding:10px 12px;box-shadow:var(--cardshadow)}
+.wcard h3{display:flex;align-items:center;gap:7px;margin:0 0 4px;font-size:13px;font-weight:600}
+.wcard h3 .ic{color:var(--fg2)}
+.wcard p{margin:0 0 8px;color:var(--fg2)}
+.arow{display:flex;align-items:center;gap:8px;min-height:30px}
+.arow .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.arow .ic{color:var(--fg2)}
+.wnote{display:flex;align-items:center;gap:6px;margin-top:6px;font-size:12px;color:var(--fg2)}
+.wnote .ic{width:14px;height:14px}
+.opt{display:flex;gap:8px;align-items:flex-start;width:100%;text-align:left;padding:5px 6px;border-radius:6px}
+.opt:hover{background:var(--hover)}
+.opt .d{color:var(--fg2);font-size:12px}
+.empty{padding:28px 4px 0}
+.empty p{margin:0;color:var(--fg2)}
+.toonarrow{padding:20px;color:var(--fg2);text-align:center}
+
+/* pinned list (wide) */
+.pinned .pitem{min-height:26px}
+</style>
+</head>
+<body>
+<div id="bar" role="toolbar" aria-label="Prototype states (not part of the design)"></div>
+<div id="ide"></div>
+
+<script>
+"use strict";
+/* ================= icons (own drawings, 16x16, 1.5 px stroke) ================= */
+const P = {
+  working:'<path d="M8 2.25A5.75 5.75 0 1 1 2.25 8"/>',
+  input:'<path d="M2.75 3.25h10.5v7.5H7.5l-3 2.5v-2.5H2.75z"/><circle cx="8" cy="7" r=".9" fill="currentColor" stroke="none"/>',
+  approval:'<path d="M8 1.75 14.25 8 8 14.25 1.75 8Z"/><path d="M8 5v3.5"/><circle cx="8" cy="11" r=".6" fill="currentColor"/>',
+  signin:'<circle cx="5.25" cy="10.75" r="2.75"/><path d="M7.25 8.75 13.25 2.75M10.75 5.25l1.75 1.75M12.25 3.75l1.25 1.25"/>',
+  idle:'<circle cx="8" cy="8" r="5.25"/>',
+  done:'<circle cx="8" cy="8" r="5.75"/><path d="M5.5 8.25 7.25 10l3.25-3.75"/>',
+  failed:'<path d="M8 2.25 14 13H2z"/><path d="M8 6.25v3"/><circle cx="8" cy="11.1" r=".6" fill="currentColor"/>',
+  stopped:'<rect x="4.25" y="4.25" width="7.5" height="7.5" rx="1" fill="currentColor"/>',
+  unknown:'<circle cx="8" cy="8" r="5.75"/><path d="M6.4 6.4a1.7 1.7 0 1 1 2.3 1.6c-.5.2-.7.5-.7 1v.3"/><circle cx="8" cy="11.1" r=".6" fill="currentColor"/>',
+  shield:'<path d="M8 1.75 13.25 3.5v4c0 3.2-2.3 5.6-5.25 6.75C5.05 13.1 2.75 10.7 2.75 7.5v-4Z"/>',
+  noq:'<path d="M8 1.75 13.25 3.5v4c0 3.2-2.3 5.6-5.25 6.75C5.05 13.1 2.75 10.7 2.75 7.5v-4Z"/><path d="M8 5v3.25"/><circle cx="8" cy="10.6" r=".6" fill="currentColor"/>',
+  eye:'<path d="M1.75 8s2.3-4.25 6.25-4.25S14.25 8 14.25 8 11.95 12.25 8 12.25 1.75 8 1.75 8z"/><circle cx="8" cy="8" r="1.75"/>',
+  chat:'<path d="M2.25 2.75h7.5V8H5.5L3.25 9.75V8h-1z"/><path d="M11.75 6h2v5.5h-1v1.75L10.5 11.5H6.75V10"/>',
+  agent:'<path d="M8 1.75 13.4 4.875v6.25L8 14.25 2.6 11.125v-6.25z"/><circle cx="8" cy="8" r="2"/>',
+  term:'<rect x="1.75" y="2.75" width="12.5" height="10.5" rx="1.5"/><path d="M4.5 6.25 6.5 8l-2 1.75M8 10.25h3.5"/>',
+  read:'<path d="M3.75 1.75h5.5l3 3v9.5h-8.5z"/><path d="M9 1.75v3.25h3.25M5.75 8.25h4.5M5.75 10.75h4.5"/>',
+  edit:'<path d="M10.5 2.75 13.25 5.5 6 12.75H3.25V10z"/><path d="M9 4.25l2.75 2.75"/>',
+  run:'<path d="M3.5 4.5 7 8l-3.5 3.5M8.5 11.5h4"/>',
+  search:'<circle cx="7" cy="7" r="4.25"/><path d="m10.25 10.25 3.5 3.5"/>',
+  think:'<path d="M4.75 12.25a2.75 2.75 0 0 1-.4-5.47 3.75 3.75 0 0 1 7.2-.78 2.75 2.75 0 0 1 .2 6.25z"/>',
+  fetch:'<path d="M8 1.75v7M5.25 6.25 8 9l2.75-2.75M2.25 10v3.25h11.5V10"/>',
+  undo:'<path d="M5.75 3.25 2.75 6.25l3 3"/><path d="M2.75 6.25h6.5a3.5 3.5 0 0 1 0 7H6.5"/>',
+  redo:'<path d="M10.25 3.25l3 3-3 3"/><path d="M13.25 6.25h-6.5a3.5 3.5 0 0 0 0 7H9.5"/>',
+  plus:'<path d="M8 3v10M3 8h10"/>',
+  more:'<circle cx="3.5" cy="8" r="1" fill="currentColor" stroke="none"/><circle cx="8" cy="8" r="1" fill="currentColor" stroke="none"/><circle cx="12.5" cy="8" r="1" fill="currentColor" stroke="none"/>',
+  chevd:'<path d="m4.5 6.25 3.5 3.5 3.5-3.5"/>',
+  chevr:'<path d="m6.25 4.5 3.5 3.5-3.5 3.5"/>',
+  chevl:'<path d="m9.75 4.5-3.5 3.5 3.5 3.5"/>',
+  close:'<path d="m4.25 4.25 7.5 7.5M11.75 4.25l-7.5 7.5"/>',
+  send:'<path d="M8 13V3.5M4 7.25 8 3.25l4 4"/>',
+  stop:'<rect x="4.5" y="4.5" width="7" height="7" rx="1" fill="currentColor"/>',
+  copy:'<rect x="5.25" y="5.25" width="8" height="8" rx="1.25"/><path d="M10.75 5.25V3.5a.75.75 0 0 0-.75-.75H3.5a.75.75 0 0 0-.75.75V10c0 .41.34.75.75.75h1.75"/>',
+  info:'<circle cx="8" cy="8" r="5.75"/><path d="M8 7.25v4"/><circle cx="8" cy="5" r=".6" fill="currentColor"/>',
+  file:'<path d="M4 1.75h5l3 3v9.5H4z"/><path d="M9 1.75v3h3"/>',
+  down:'<path d="M8 3v9.5M4.25 8.75 8 12.5l3.75-3.75"/>',
+  pointer:'<path d="M4.5 2.25v10l2.6-2.4 1.8 4 1.6-.7-1.8-3.9h3.55z"/>',
+  list:'<path d="M5.75 4h7.5M5.75 8h7.5M5.75 12h7.5"/><circle cx="2.75" cy="4" r=".6" fill="currentColor"/><circle cx="2.75" cy="8" r=".6" fill="currentColor"/><circle cx="2.75" cy="12" r=".6" fill="currentColor"/>',
+  open:'<path d="M9 2.75h4.25V7M13.25 2.75 7.5 8.5M11.25 9.5v3.75h-8.5v-8.5H6.5"/>',
+  folder:'<path d="M1.75 4.25v8.5h12.5V5.75H7.5L6 4.25z"/>',
+  commit:'<circle cx="8" cy="8" r="2.5"/><path d="M1.75 8h3.75M10.5 8h3.75"/>',
+  struct:'<rect x="2" y="2.25" width="4" height="3.5" rx=".75"/><rect x="10" y="10.25" width="4" height="3.5" rx=".75"/><path d="M4 5.75v6.25h6"/>',
+  problems:'<circle cx="8" cy="8" r="5.75"/><path d="M8 5v3.5"/><circle cx="8" cy="11" r=".6" fill="currentColor"/>',
+  git:'<circle cx="4.5" cy="3.75" r="1.5"/><circle cx="4.5" cy="12.25" r="1.5"/><circle cx="11.5" cy="6.25" r="1.5"/><path d="M4.5 5.25v5.5M11.5 7.75c0 2-3 2.25-5.75 3.5"/>',
+  bell:'<path d="M4 11.25V7a4 4 0 0 1 8 0v4.25l1.25 1.25H2.75z"/><path d="M6.5 13.75h3"/>',
+  db:'<ellipse cx="8" cy="3.75" rx="5" ry="1.75"/><path d="M3 3.75v8.5c0 1 2.25 1.75 5 1.75s5-.75 5-1.75v-8.5M3 8c0 1 2.25 1.75 5 1.75S13 9 13 8"/>',
+  ai:'<path d="M2.75 3.25h10.5v7.5H7.5l-3 2.5v-2.5H2.75z"/><path d="M8 5v3.5M6.25 6.75h3.5"/>',
+  play:'<path d="M5 3.25v9.5L12.5 8z"/>',
+  bug:'<path d="M5.25 6.25a2.75 2.75 0 0 1 5.5 0v4a2.75 2.75 0 0 1-5.5 0z"/><path d="M2.75 8.25h2.5M10.75 8.25h2.5M3.5 4.75l1.75 1.5M12.5 4.75l-1.75 1.5M3.5 12.25l1.75-1.25M12.5 12.25l-1.75-1.25"/>',
+  branch:'<circle cx="4.5" cy="3.75" r="1.5"/><circle cx="4.5" cy="12.25" r="1.5"/><path d="M4.5 5.25v5.5"/>',
+  sliders:'<path d="M2.5 4.5h6M11.5 4.5h2M2.5 11.5h2M7.5 11.5h6"/><circle cx="10" cy="4.5" r="1.5"/><circle cx="6" cy="11.5" r="1.5"/>',
+  check:'<path d="m3.5 8.5 3 3 6-6.5"/>',
+  log:'<rect x="2.25" y="1.75" width="11.5" height="12.5" rx="1.5"/><path d="M5 5h6M5 8h6M5 11h3.5"/>',
+};
+const ic = (n, cls='') => `<svg class="ic ${cls}" viewBox="0 0 16 16" aria-hidden="true">${P[n]||''}</svg>`;
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const strip = s => String(s).replace(/<[^>]+>/g,'');
+
+/* ================= data ================= */
+const ANS = {
+  chat:  {kind:'chat',  name:'Llama', label:'llama3.1 · on this computer', short:'llama3.1', tip:'Model llama3.1 at http://localhost:11434 (no key)'},
+  codex: {kind:'agent', name:'Codex', label:'Codex', short:'Codex', tip:'Codex (codex-acp). Model set by Codex'},
+  gemini:{kind:'agent', name:'Gemini CLI', label:'Gemini CLI', short:'Gemini CLI', tip:'Gemini CLI. Model gemini-2.5-pro'},
+  anti:  {kind:'agent', name:'Antigravity', label:'Antigravity', short:'Antigravity', tip:'Antigravity'},
+  cc:    {kind:'term',  name:'Claude Code', label:'Claude Code (in terminal)', short:'Claude Code', tip:'Claude Code runs in its own terminal'},
+};
+const KIC = {chat:'chat', agent:'agent', term:'term'};
+const TITLES = {codex:'Fix the parser', gemini:'Add retry to fetch', anti:'Rename module', cc:'Write the README', chat:'What does mean() do?'};
+const PAR = {codex:'working', gemini:'appr-cmd', anti:'done', cc:'input', chat:'answered'};
+const NEEDS = ['question','appr-edit','appr-cmd','signin','input'];
+const ORDER = ['gemini','cc','codex','anti','chat'];
+
+const SCENES = [
+  ['s1','S1','First run, nothing configured',{cur:null,welcome:'first'}],
+  ['s1off','S1 off','AI help is off',{cur:null,welcome:'off'}],
+  ['s2','S2','Chat only (local model)',{cur:'chat',sess:{chat:'empty'}}],
+  ['s3','S3','Chat streaming with code block',{cur:'chat',sess:{chat:'streaming'},ui:{queued:'And add a docstring'}}],
+  ['s4','S4','Agent working',{cur:'codex',sess:{codex:'working'}}],
+  ['s5','S5','Agent asks a question',{cur:'codex',sess:{codex:'question'}}],
+  ['s6e','S6 edit','Approval with diff',{cur:'codex',sess:{codex:'appr-edit'}}],
+  ['s6c','S6 cmd','Approval for a command',{cur:'codex',sess:{codex:'appr-cmd'}}],
+  ['s7','S7','Sign-in needed',{cur:'gemini',sess:{gemini:'signin'}}],
+  ['s8','S8','Model not in plan',{cur:'codex',sess:{codex:'err-plan'}}],
+  ['s8d','S8 raw','Model not in plan, details open',{cur:'codex',sess:{codex:'err-plan'},ui:{details:true}}],
+  ['s9','S9','Agent crashed',{cur:'gemini',sess:{gemini:'crashed'}}],
+  ['s9log','S9 log','Agent log as editor tab',{cur:'gemini',sess:{gemini:'crashed'},ui:{logTab:true}}],
+  ['s10','S10','Turn done, changed files',{cur:'codex',sess:{codex:'done'}}],
+  ['s10u','S10 undo','Undo turn, inline confirmation',{cur:'codex',sess:{codex:'done'},ui:{undo:'confirm'}}],
+  ['s11','S11','Parallel: needs-you line',{cur:'codex',sess:PAR}],
+  ['s11sw','S11 list','Parallel: conversation switcher',{cur:'codex',sess:PAR,pop:'switcher'}],
+  ['s11cc','S11 term','Claude Code in its terminal',{cur:'cc',sess:PAR,ui:{term:true}}],
+  ['s12m','S12 mode','Mode list',{cur:'codex',sess:{codex:'ready'},pop:'mode'}],
+  ['s12q','S12 confirm','No questions: informed confirmation',{cur:'codex',sess:{codex:'ready'},pop:'mode',ui:{noqConfirm:true}}],
+  ['s12a','S12 model','Who answers; model set by the agent',{cur:'codex',sess:{codex:'ready'},pop:'answers',ui:{modelInfo:true}}],
+  ['s13','S13','Narrow 320 px',{cur:'codex',sess:Object.assign({},PAR,{codex:'appr-edit'}),w:320}],
+  ['s14','S14','Keyboard focus visible',{cur:'codex',sess:{codex:'appr-edit'},focus:'reject'}],
+  ['s15','S15','Dark theme',{cur:'codex',sess:{codex:'appr-edit'},t:'dark'}],
+  ['wide','Wide','≥ 640 px, conversations beside',{cur:'codex',sess:PAR,w:760,ui:{pinned:true}}],
+];
+const SC = Object.fromEntries(SCENES.map(s=>[s[0],s]));
+
+let S = {scene:'s4', t:'light', w:400, cur:'codex', sess:{}, ui:{}, pop:null, extra:{}, mode:{}, userW:null};
+
+/* ================= helpers for conversation items ================= */
+const N = () => S.w < 360;          // narrow: shorten labels
+const M = () => S.w < 400;          // medium: code actions collapse
+const line = (icon, html, cls='') => `<div class="sysline ${cls}">${ic(icon)}<span>${html}</span></div>`;
+const me = (t, chips=[]) => `<div class="me"><div class="bubble">${esc(t)}${chips.length?`<div class="bchips">${chips.map(c=>`<span class="mchip">${ic('file')}${esc(c)}</span>`).join('')}</div>`:''}</div></div>`;
+const who = (id, meta='') => { const a=ANS[id]; return `<div class="who">${ic(KIC[a.kind])}<span>${a.name}</span>${meta?`<span class="muted">${meta}</span>`:''}</div>`; };
+const para = h => `<p class="ans">${h}</p>`;
+function steps(id, sum, time, rows){
+  const open = !!S.ui['steps'+id];
+  return `<div class="steps"><button class="steps-row" data-act="steps" data-id="${id}" data-fid="steps${id}" aria-expanded="${open}" title="${N()?time:''}">${ic(open?'chevd':'chevr','sm')}<span class="steps-sum">${sum}</span>${N()?'':`<span>${time}</span>`}</button>${open?`<div class="steps-list" role="group">${rows.map(r=>`<div class="step ${r[0]==='think'?'think':''}">${ic(r[0])}<span>${r[1]}</span></div>`).join('')}</div>`:''}</div>`;
+}
+function plan(name, items){
+  return `<div class="plan"><div class="plan-head">${name}'s plan · ${items.length} steps</div><ul>${items.map(([s,t])=>`<li class="${s}">${ic(s==='done'?'done':s==='working'?'working':'idle')}<span>${t}</span></li>`).join('')}</ul></div>`;
+}
+function codeBlock(lang, code, streaming){
+  const acts = M() ? `<button class="link" data-act="note" data-msg="Copied the code block.">Copy</button><button class="icb" title="Insert at caret, Replace selection, Apply…" data-act="note" data-msg="More: Insert at caret, Replace selection, Apply…">${ic('more')}</button>`
+    : `<button class="link" data-act="note" data-msg="Copied the code block.">Copy</button><button class="link" data-act="note" data-msg="Inserts at the caret in stats.py.">Insert</button><button class="icb" title="Replace selection, Apply…" data-act="note" data-msg="More: Replace selection, Apply…">${ic('more')}</button>`;
+  return `<div class="code" tabindex="0" aria-label="Code block, ${lang}"><div class="code-head"><span>${lang}</span><span class="sp"></span>${acts}</div><pre>${hl(code,'py')}${streaming?'<span class="caret"></span>':''}</pre></div>`;
+}
+function turnCard(n, id, files, time, undoable=true){
+  const a = ANS[id].name, u = S.ui.undo;
+  const fl = files.map((f,i)=>`<button class="file" data-act="note" data-msg="Opens the diff of ${f[0]} for turn ${n}." data-fid="file${i}">${ic('file','sm')}<span class="p">${f[0]}</span><span class="k">${f[1]}</span><span class="n">${f[2]}</span></button>`).join('');
+  if (u==='done' && undoable) return `<div class="turn" role="article" aria-label="Turn ${n} undone"><div class="turn-head">${ic('undo')}<span>Turn ${n} · undone</span><span class="tm">${time}</span></div><p class="muted small" style="margin:6px 0 8px">The ${files.length} files are back as they were before turn ${n}. Commands ${a} ran were not undone.</p><div class="acts"><button class="btn sm" data-act="redo" data-fid="redo">${ic('redo')}Redo</button></div></div>`;
+  return `<div class="turn" role="article" aria-label="Turn ${n}, ${files.length} files changed"><div class="turn-head">${ic('done')}<span>Turn ${n} · ${a} changed ${files.length} file${files.length>1?'s':''}</span><span class="tm">${time}</span></div><div class="files">${fl}</div>
+  ${u==='confirm' && undoable ? `<div class="confirm" role="group" aria-label="Undo turn ${n}?"><p>Put back <code>src/lexer.rs</code> and remove <code>tests/lexer_test.rs</code> as before turn ${n}? Commands ${a} ran (<code>cargo test</code>) are not undone.</p><div class="acts"><button class="btn sm primary" data-act="undo-do" data-fid="undo-do">Undo turn ${n}</button><button class="btn sm" data-act="undo-cancel" data-fid="undo-cancel">Cancel</button></div></div>`
+  : `<div class="acts"><button class="btn sm" data-act="note" data-msg="Opens all files of turn ${n} in the diff viewer." data-fid="review">Review changes</button><button class="btn sm" data-act="undo" data-fid="undo" ${undoable?'':'disabled title="Undo the later turns first"'}>${ic('undo')}Undo this turn</button></div>`}</div>`;
+}
+const diffRows = [
+  ['ctx',18,'        let start = self.pos;'],
+  ['ctx',19,'        let mut i = start;'],
+  ['del',20,'        while i < len - 1 {'],
+  ['add',20,'        // the bound is exclusive'],
+  ['add',21,'        while i < len {'],
+  ['ctx',22,'            if is_delim(bytes[i]) {'],
+];
+function diffBlock(){
+  return `<div class="diff" tabindex="0" data-fid="diff" aria-label="Change to src/lexer.rs, 2 added, 1 removed"><div class="diff-head">${ic('file','sm')}<span class="p">src/lexer.rs</span><button class="link" data-act="note" data-msg="Opens the change read-only in the diff viewer.">Open in diff</button></div><div class="diff-body">${diffRows.map(r=>`<div class="dl ${r[0]}"><span class="ln">${r[1]}</span><span class="sg">${r[0]==='add'?'+':r[0]==='del'?'−':' '}</span><span>${esc(r[2])}</span></div>`).join('')}</div></div>`;
+}
+function allowActs(what){
+  const why = S.ui.why;
+  return `<button class="btn primary" data-act="allow" data-trust="1" data-fid="allow" title="Only you can allow this. Click Allow once." aria-label="Allow once: ${what}. Only you can allow; click with the pointer">Allow once</button>
+  <button class="btn" data-act="reject" data-fid="reject">Don't allow</button>
+  <button class="btn" data-act="why" data-fid="whybtn" aria-expanded="${!!why}">${N()?'Tell why…':"Don't allow, tell why…"}</button>
+  ${why?`<div class="why"><input data-fid="why" id="whyin" placeholder="Why not? Sent to the agent" aria-label="Reason for not allowing"><button class="btn sm" data-act="why-send">Send</button></div>`:''}`;
+}
+function card(o){
+  return `<section class="card ${o.cls||''}" id="card" role="region" tabindex="0" data-fid="card" aria-label="${esc(strip(o.head))}">
+  <div class="card-scroll" id="cardscroll">
+    <div class="card-head">${ic(o.icon)}<div class="ch-text"><div class="ch-title">${o.head}${o.meta?` <span class="ch-meta">${o.meta}</span>`:''}</div>${o.sub?`<div class="ch-sub">${o.sub}</div>`:''}</div>${o.nav||''}</div>
+    ${o.body||''}
+  </div>
+  ${o.actions?`<div class="card-actions">${o.actions}</div>`:''}
+  ${o.trust?`<div class="hint" id="hint">${ic('pointer')}<span>${o.trust}</span></div>`:''}
+  ${o.details?`<button class="disc" data-act="details" data-fid="details" aria-expanded="${!!S.ui.details}">${ic(S.ui.details?'chevd':'chevr')}${o.details}</button>`:''}
+</section>`;
+}
+const status = (icon, text, age, btn, act, cls='') => ({icon,text,age,btn,act,cls});
+
+/* ================= session renderers ================= */
+function render_codex(st){
+  const nm='Codex';
+  const R = {title:TITLES.codex, a:'codex', mode:S.mode.codex||'asks', items:[], comp:{placeholder:`Reply to ${nm}…`}};
+  const start = line('shield', `${nm} starts in <b>Asks before changes</b>.`);
+  const ask = me('Fix the off-by-one in the tokenizer', ['lexer.rs']);
+  const s1 = steps(1,'Read 3 files · searched once','10:14',[['read','Read src/lexer.rs'],['read','Read src/token.rs'],['search','Searched “len - 1” in src'],['think','The loop bound looks one short of the end.'],['read','Read tests/lexer_test.rs']]);
+  const p1 = para("I'll look at how tokens are counted first.");
+  const p2 = para('The loop stops one character early because the bound is <code>len - 1</code>. I\'ll change the bound and add a test for the last token.');
+  const working = [start, ask, who('codex'), p1, s1, p2];
+  if (st==='ready'){
+    R.title='New conversation';
+    R.items=[start, `<div class="empty"><h2>Tell Codex what to change.</h2><p>Codex works in ~/proj/ferris and asks before every change. Attach files with + or type @.</p></div>`];
+    R.comp.placeholder='Ask Codex to do something…';
+  } else if (st==='working'){
+    R.items=[...working, plan(nm,[['done','Find where tokens end'],['working','Fix the loop bound'],['todo','Add a test for the last token']])];
+    R.status=status('working',`${nm} is editing <b>src/lexer.rs</b>…`,'0:42','Stop','stop');
+    R.comp.placeholder=`Add a follow-up for ${nm}… (sent after this turn)`;
+  } else if (st==='question'){
+    R.items=[...working.slice(0,5), para('Before I change the bound, one question.')];
+    if (S.ui.answered){
+      R.items.push(line('input',`${nm} asked: “Should the fix also cover the CRLF case…”`), me(S.ui.answered));
+      R.status=status('working',`${nm} is editing <b>src/lexer.rs</b>…`,'0:01','Stop','stop');
+      R.comp.placeholder=`Add a follow-up for ${nm}… (sent after this turn)`;
+    } else {
+      R.status=status('input',`${nm} is waiting for your answer`,'0:08','Stop','stop');
+      R.card=card({icon:'input',head:`${nm} asks you`,body:`<blockquote class="quote ${S.ui.more?'':'clamp'}" tabindex="0">Should the fix also cover the CRLF case (\\r\\n), or only LF line endings? The tests only use LF today, but the usage example in docs/usage.md is saved with Windows line endings, and the tokenizer treats \\r as part of a word. Fixing both would change how two existing tests count tokens.</blockquote><button class="link small plain" data-act="more" data-fid="more">${S.ui.more?'Show less':'Show more'}</button><p class="muted small" style="margin:6px 0 4px">Answer in the field below.</p>`});
+      R.comp.placeholder=`Answer ${nm}…`; R.comp.framed=true; R.focusField=true;
+    }
+  } else if (st==='appr-edit'){
+    R.items=[...working, plan(nm,[['done','Find where tokens end'],['working','Fix the loop bound'],['todo','Add a test for the last token']])];
+    if (S.ui.decided){ R.items.push(S.ui.decided); R.status=status('working',`${nm} is running <b>cargo test</b>…`,'0:02','Stop','stop'); R.comp.placeholder=`Add a follow-up for ${nm}… (sent after this turn)`; }
+    else {
+      R.status=status('approval',`${nm} is waiting for your approval`,'0:12','Stop','stop');
+      R.card=card({icon:'approval',head:`${nm} wants to change <b>src/lexer.rs</b>`,meta:'<span class="add">+2</span> <span class="del">−1</span>',sub:`${nm} calls it: “Fix loop bound”`,
+        body: diffBlock() + (S.ui.details?`<div class="raw"><div class="raw-head"><span>Request from Codex · masked</span></div><pre>kind: edit\ntool call: call_••••7c1e\npath: src/lexer.rs\ntitle: "Fix loop bound"</pre></div>`:`<p class="muted small">Allow once covers this change only.</p>`),
+        actions: allowActs('change src/lexer.rs'), trust:'Only you can allow this — click Allow once.', details:'Details'});
+      R.comp.placeholder=`Add a follow-up for ${nm}… (sent after this turn)`;
+    }
+  } else if (st==='appr-cmd'){
+    const reqs=[{cmd:'cargo test -p lexer',title:'Run tests',meta:'in ~/proj/ferris (your project) · may change files'},
+                {cmd:'rm -rf target/debug/incremental',title:'Clean stale build files',meta:'in ~/proj/ferris (your project)',warn:'This command <b>deletes files</b>.'}];
+    const i=S.ui.req||0, r=reqs[i];
+    R.items=[...working, steps(2,'Edited 1 file','10:16',[['edit','Edited src/lexer.rs']]), line('check','You allowed: change src/lexer.rs'), para('Now I\'ll run the lexer tests.')];
+    if (S.ui.decided){ R.items.push(S.ui.decided); R.status=status('working',`${nm} is running <b>cargo test</b>…`,'0:01','Stop','stop'); }
+    else {
+      R.status=status('approval',`${nm} is waiting for your approval`,'0:05','Stop','stop');
+      R.card=card({icon:'approval',head:`${nm} wants to run a command`,sub:`${nm} calls it: “${r.title}”`,
+        nav:`<span class="nav"><button class="icb" data-act="req" data-d="-1" aria-label="Previous request" ${i===0?'disabled':''}>${ic('chevl')}</button><span>${i+1} of 2</span><button class="icb" data-act="req" data-d="1" aria-label="Next request" ${i===1?'disabled':''}>${ic('chevr')}</button></span>`,
+        body:`<div class="cmd mono" tabindex="0" data-fid="cmd" aria-label="Command">${esc(r.cmd)}</div><div class="cmdmeta">${r.meta}</div>${r.warn?`<div class="warnline">${ic('failed')}<span>${r.warn} Information only; you decide.</span></div>`:''}<p class="muted small">Allow once runs this exact command one time.</p>`,
+        actions: allowActs('run '+r.cmd), trust:'Only you can allow this — click Allow once.', details:'Details'});
+    }
+    R.comp.placeholder=`Add a follow-up for ${nm}… (sent after this turn)`;
+  } else if (st==='err-plan'){
+    R.items=[start, line('failed','Codex couldn\'t answer (model not available) · 10:12','warn')];
+    const ex = `<p>Codex takes its model from its own settings file. Pick a model your plan includes there, then send again.</p>`;
+    const raw = `<div class="raw"><div class="raw-head"><span>From Codex · masked</span><span class="sp"></span><button class="link" data-act="note" data-msg="Copied the masked details.">Copy</button></div><pre>error: model_not_in_accessible_catalog
+{
+  "code": "model_not_in_accessible_catalog",
+  "message": "The 'gpt-6.2-sol' model is not supported when using Codex with a ChatGPT account.",
+  "request_id": "req_••••••••3f2a"
+}</pre></div><p class="muted small">Starting Codex with arguments? <code>-c model=&lt;name&gt;</code> sets the model too.</p>`;
+    R.card=card({cls:'warn',icon:'failed',head:'Codex can\'t use gpt-6.2-sol with your ChatGPT account.',body:S.ui.details?raw:ex,
+      actions:`<button class="btn primary" data-act="note" data-fid="primary" data-msg="Opens ~/.codex/config.toml in an editor tab. Ferris IDEA never edits it itself.">Open Codex settings</button><button class="btn" data-act="resend" data-fid="resend">Send again</button>`,details:'Details from Codex'});
+    R.comp.value = S.ui.draft ?? 'Fix the off-by-one in the tokenizer';
+    R.comp.placeholder='Fix the off-by-one in the tokenizer';
+  } else if (st==='done' || st==='stopped'){
+    const files = st==='done' ? [['src/lexer.rs','modified','+2 −1'],['tests/lexer_test.rs','added','+18']] : [['src/lexer.rs','modified','+2 −1']];
+    R.items=[...working, steps(3, st==='done'?'Edited 2 files · ran 1 command':'Edited 1 file','10:20',[['edit','Edited src/lexer.rs'],['edit','Added tests/lexer_test.rs'],['run','Ran cargo test -p lexer — exit 0']])];
+    if (st==='done') R.items.push(para('Fixed: the loop now includes the last character. I added a test that splits <code>"a b"</code> into two tokens.'));
+    else R.items.push(line('stopped','You stopped Codex. What changed so far is listed below.'));
+    R.items.push(turnCard(2,'codex',files, st==='done'?'10:21':'10:15'));
+  }
+  (S.extra.codex||[]).forEach(x=>R.items.push(x));
+  return R;
+}
+
+function render_gemini(st){
+  const nm='Gemini CLI';
+  const R={title:TITLES.gemini,a:'gemini',mode:S.mode.gemini||'asks',items:[],comp:{placeholder:`Reply to ${nm}…`}};
+  const start=line('shield',`${nm} starts in <b>Asks before changes</b>.`), ask=me('Add a retry with backoff to fetch_index()',['fetch.rs']);
+  if (st==='signin'){
+    R.items=[start, ask];
+    if (S.ui.signing){ R.status=status('signin',`${nm} is waiting for the sign-in to finish (browser opened by ${nm})…`,'','Cancel','signin-cancel'); R.comp.hidden=true; R.compNote=true; }
+    else {
+      const methods=[['Sign in with Google','for a personal account'],['Use a Gemini API key','the key is set in Gemini CLI\'s own settings'],['Use Vertex AI','for Google Cloud projects']];
+      const more=[['Use this Cloud Shell\'s login','only inside Cloud Shell']];
+      const all = S.ui.moreWays ? methods.concat(more) : methods;
+      R.card=card({icon:'signin',head:`${nm} needs you to sign in`,
+        body:`<p>Choose how. ${nm} opens the sign-in itself; Ferris IDEA never sees your password or key.</p><div class="methods">${all.map((m,i)=>`<div class="method"><button class="btn ${i===0?'primary':''}" data-act="signin" data-trust="1" data-fid="m${i}" title="Only you can start a sign-in. Click it." aria-label="${m[0]}, ${m[1]}. Click with the pointer">${m[0]}</button><span class="d">${m[1]}</span></div>`).join('')}</div>
+        ${S.ui.moreWays?'':`<button class="disc" style="margin:6px 0 0 -4px" data-act="moreways" data-fid="moreways">${ic('chevr')}More ways (1)</button>`}
+        ${S.ui.details?`<div class="raw"><div class="raw-head"><span>Reason from ${nm} · masked</span></div><pre>authentication required: no cached credentials (auth_type unset)</pre></div>`:''}`,
+        trust:'Only you can start a sign-in — click a method.', details:'Details'});
+      R.comp.hidden=true;
+    }
+  } else if (st==='crashed'){
+    R.items=[start, ask];
+    R.card=card({cls:'warn',icon:'failed',head:`${nm} stopped unexpectedly.`,
+      body: S.ui.details?`<div class="raw"><div class="raw-head"><span>Last lines of the agent log · cleaned, masked</span><span class="sp"></span><button class="link" data-act="note" data-msg="Copied the masked lines.">Copy</button></div><pre>10:14:02 ERROR could not read settings.json: line 30 column 25
+10:14:02 ERROR {"code":"SETTINGS_PARSE","detail":"expected ',' or '}'"}
+10:14:02 INFO  exited with code 1</pre></div>`
+      : `<p>It ended with exit code 1 while starting. Its last message:</p><div class="cmd mono">could not read settings.json: line 30 column 25</div>`,
+      actions:`<button class="btn primary" data-act="note" data-fid="primary" data-msg="Opens ~/.gemini/settings.json at line 30 in an editor tab.">Open settings.json at line 30</button><button class="btn" data-act="restart" data-fid="restart">Start again</button><button class="btn" data-act="showlog" data-fid="showlog">${ic('log')}Show agent log</button>`, details:'Details'});
+    R.comp.placeholder='Write your next message…'; R.comp.startSend=true;
+  } else if (st==='appr-cmd' || st==='working'){
+    R.items=[start, ask]; if (S.ui.signedLine) R.items.push(line('check','Signed in to Gemini CLI'));
+    R.items.push(who('gemini'), para('I\'ll check what the index server returns before adding the retry.'), steps(4,'Read 2 files','10:08',[['read','Read src/fetch.rs'],['read','Read src/index.rs']]));
+    if (st==='appr-cmd'){
+      R.status=status('approval',`${nm} is waiting for your approval`,'6:10','Stop','stop');
+      R.card=card({icon:'approval',head:`${nm} wants to run a command`,sub:`${nm} calls it: “Check index server”`,
+        body:`<div class="cmd mono" tabindex="0">curl -fsS https://index.example.org/v2/status</div><div class="cmdmeta">in ~/proj/ferris (your project)</div><div class="warnline">${ic('failed')}<span>This command <b>reaches the network</b>. Information only; you decide.</span></div><p class="muted small">Allow once runs this exact command one time.</p>`,
+        actions: allowActs('run curl'), trust:'Only you can allow this — click Allow once.', details:'Details'});
+    } else {
+      R.items.push(S.ui.gdecided || line('check','You allowed: run curl -fsS https://index.example.org/v2/status'));
+      R.status=status('working',`${nm} is running <b>curl</b>…`,'0:03','Stop','stop');
+    }
+  }
+  (S.extra.gemini||[]).forEach(x=>R.items.push(x));
+  return R;
+}
+function render_anti(){
+  return {title:TITLES.anti,a:'anti',mode:'asks',items:[line('shield','Antigravity starts in <b>Asks before changes</b>.'), me('Rename the util module to support'), who('anti'), para('Renamed <code>util</code> to <code>support</code> and updated the two imports.'), turnCard(1,'anti',[['src/support.rs','renamed','±0'],['src/main.rs','modified','+2 −2']],'10:05')],comp:{placeholder:'Reply to Antigravity…'}};
+}
+function render_cc(st){
+  const R={title:TITLES.cc,a:'cc',mode:'asks',items:[],comp:{placeholder:'Type in Claude Code\'s terminal',term:true,disabled:true}};
+  R.items=[line('term','Claude Code runs in its own terminal. Its questions and approvals are answered there.'), me('Write the README for the lexer crate'), line('shield','Claude Code reports mode <b>Asks before changes</b>.'), who('cc'), para('I read the crate and drafted the sections Overview, Usage and Limits.'), steps(5,'Read 4 files · wrote 1 file','10:01',[['read','Read Cargo.toml'],['read','Read src/lexer.rs'],['read','Read src/token.rs'],['read','Read src/lib.rs'],['edit','Wrote README.md']])];
+  if (st==='input'){
+    R.status=status('input','Claude Code is waiting for you in its terminal','3:20');
+    R.card=card({icon:'term',head:'Claude Code asks in its terminal',body:`<blockquote class="quote">Should I include a usage example with the command-line tool?</blockquote><p class="muted small">Answer it there; this window shows what Claude Code reports.</p>`,
+      actions:`<button class="btn primary" data-act="showterm" data-fid="showterm">${ic('term')}Show terminal</button>`});
+  }
+  return R;
+}
+function render_chat(st){
+  const R={title:TITLES.chat,a:'chat',items:[],comp:{placeholder:'Ask a follow-up…'}};
+  const q1=[me('What does mean() do?',['stats.py:4-10']), who('chat','llama3.1'), para('It returns the average of a list: it adds the numbers and divides by how many there are. An empty list raises <code>ZeroDivisionError</code>.'),
+    `<div class="afoot"><span>llama3.1 · 0:04</span><button class="link" data-act="note" data-msg="Copied the answer.">Copy</button><button class="link" data-act="note" data-msg="Asks llama3.1 again.">Regenerate</button></div>`];
+  const code='def mean(xs):\n    return sum(xs) / len(xs)';
+  if (st==='empty'){
+    R.title='New conversation';
+    R.items=[`<div class="empty"><h2>Ask about your code.</h2><p>Attach the open file with the chip below, or type @ to pick a file.</p></div>`];
+    R.comp.placeholder='Ask a question…';
+    R.comp.chips=[{label:'stats.py:1-16',on:!!S.ui.chipOn}];
+  } else if (st==='streaming' || st==='chatstopped'){
+    R.items=[...q1, me('Can it be shorter?',['stats.py:4-10']), who('chat','llama3.1'), para('Here is a shorter version:'), codeBlock('python','def mean(xs):\n    return sum(xs) / ', st==='streaming')];
+    if (st==='streaming'){ R.status=status('working','Llama is answering…','0:06','Stop','stop'); R.comp.placeholder='Ask a follow-up… (Enter sends after this answer)'; R.comp.queued=S.ui.queued; }
+    else R.items.push(line('stopped','Stopped by you.'));
+  } else if (st==='answered' || st==='thinking'){
+    R.items=[...q1, me('Can it be shorter?',['stats.py:4-10']), who('chat','llama3.1'), para('Here is a shorter version:'), codeBlock('python',code,false), para('It still raises on an empty list; add a guard if that can happen.'),
+      `<div class="afoot"><span>llama3.1 · 0:09</span><button class="link" data-act="note" data-msg="Copied the answer.">Copy</button><button class="link" data-act="note" data-msg="Asks llama3.1 again.">Regenerate</button><span class="vr"><button class="icb" style="width:20px;height:20px" aria-label="Previous variant">${ic('chevl','sm')}</button>2/3<button class="icb" style="width:20px;height:20px" aria-label="Next variant">${ic('chevr','sm')}</button></span></div>`];
+    if (st==='thinking') R.status=status('working','Llama is answering…','0:01','Stop','stop');
+  }
+  (S.extra.chat||[]).forEach(x=>R.items.push(x));
+  return R;
+}
+function renderSession(id){
+  const st=S.sess[id];
+  if (id==='codex') return render_codex(st);
+  if (id==='gemini') return render_gemini(st);
+  if (id==='anti') return render_anti(st);
+  if (id==='cc') return render_cc(st);
+  return render_chat(st);
+}
+
+/* session meta for switcher and needs line */
+function meta(id){
+  const st=S.sess[id], g=id==='gemini';
+  switch(st){
+    case 'working': return ['working', id==='gemini'?'running':'editing', g?'0:03':'0:42'];
+    case 'streaming': case 'thinking': return ['working','answering','0:06'];
+    case 'question': return ['input','question','0:08'];
+    case 'appr-edit': case 'appr-cmd': return ['approval','approval', g?'6m':'0:12'];
+    case 'signin': return ['signin','sign-in','1m'];
+    case 'err-plan': case 'crashed': return ['failed','failed','10:12'];
+    case 'done': return ['done','done · 2 files', id==='anti'?'10:05':'10:21'];
+    case 'input': return ['input','in terminal','3m'];
+    case 'answered': return ['done','answered','09:40'];
+    case 'stopped': return ['stopped','stopped','10:15'];
+    default: return ['idle','ready',''];
+  }
+}
+function needSentence(id){
+  const st=S.sess[id], nm=ANS[id].name, your=N()?'':'your ';
+  if (st==='question') return `${nm} asks you a question`;
+  if (st==='signin') return `${nm} needs you to sign in`;
+  if (st==='input') return `${nm} needs you in its terminal`;
+  return `${nm} needs ${your}approval`;
+}
+const needsList = () => ORDER.filter(id=>S.sess[id] && NEEDS.includes(S.sess[id]) && id!==S.cur);
+
+/* ================= tool window parts ================= */
+function header(R){
+  const n=needsList().length;
+  const sw = R ? `<button class="switcher" id="switcher" data-act="pop" data-pop="switcher" data-fid="switcher" aria-haspopup="listbox" aria-expanded="${S.pop==='switcher'}" title="${esc(R.title)} · ${ANS[R.a].name}" aria-label="Conversation: ${esc(R.title)}, ${ANS[R.a].name}.${n?` ${n} other${n>1?'s':''} need${n>1?'':'s'} you`:''}"><span class="t">${esc(R.title)}</span>${N()?'':`<span class="who">· ${ANS[R.a].short}</span>`}${ic('chevd','sm')}${n?`<span class="count" aria-hidden="true">${n}</span>`:''}</button>` : '';
+  return `<div class="tw-head" role="toolbar" aria-label="AI Chat"><span class="tw-title">AI Chat</span>${sw}<span class="hsp"></span><button class="icb" data-act="new" data-fid="new" title="New conversation (⌘N)" aria-label="New conversation">${ic('plus')}</button><button class="icb" data-act="pop" data-pop="more" data-fid="more" title="More" aria-label="More">${ic('more')}</button></div>`;
+}
+function needsLine(){
+  const l=needsList(); if(!l.length || S.ui.needsHidden) return '';
+  const id=l[0], [icn]=meta(id);
+  return `<div class="needs" role="region" aria-label="Needs you">${ic(icn)}<span class="txt">${needSentence(id)}${l.length>1?` <span class="more">· +${l.length-1}${N()?'':' more'}</span>`:''}</span><button class="btn sm" data-act="go" data-id="${id}" data-fid="go" aria-label="Go to ${ANS[id].name}, ${meta(id)[1]}">Go</button>${N()?'':`<button class="icb" data-act="hide-needs" title="Hide until something new" aria-label="Hide">${ic('close','sm')}</button>`}</div>`;
+}
+function statusRow(s, R){
+  if(!s) return '';
+  let text=s.text;
+  if (S.ui.escArm) text=`Press Esc again to stop ${ANS[R.a].name}`;
+  return `<div class="status ${s.cls}" role="status" id="status" title="${N()&&s.age?'Since '+s.age:''}">${ic(s.icon, s.icon==='working'?'spin':'')}<span class="sent">${text}</span>${s.age&&!N()?`<span class="age">${s.age}</span>`:''}${s.btn?`<button class="btn sm" data-act="${s.act}" data-fid="statusbtn" aria-label="${s.btn} ${ANS[R.a].name}">${s.btn==='Stop'?ic('stop'):''}${s.btn}</button>`:''}</div>`;
+}
+function answersChip(a){
+  const A = a ? ANS[a] : null;
+  const lab = A ? (N()?A.short:`<span class="pre">Answers:</span> ${A.label}`) : (N()?'Nobody yet':'<span class="pre">Answers:</span> nobody yet');
+  return `<button class="chip ans" data-act="pop" data-pop="answers" data-fid="answers" aria-haspopup="listbox" aria-expanded="${S.pop==='answers'}" title="${A?esc(A.tip):'Connect a model or set up an agent'}" aria-label="Answers: ${A?A.label:'nobody yet'}">${ic(A?KIC[A.kind]:'chat')}<span class="lab">${lab}</span>${ic('chevd','sm')}</button>`;
+}
+const MODES = {asks:['shield','Asks before changes','Asks','Default','Asks before each edit and command.'], ro:['eye','Read only','Read only','Read Only','Reads and answers; changes nothing.'], noq:['noq','No questions','No questions','Full Access','Edits files and runs commands without asking.']};
+function modeChip(m){
+  const d=MODES[m];
+  return `<button class="chip mode ${m==='noq'?'mode-noq':''}" data-act="pop" data-pop="mode" data-fid="mode" aria-haspopup="listbox" aria-expanded="${S.pop==='mode'}" title="${d[1]} (Codex: “${d[3]}”). ${d[4]}" aria-label="Mode: ${d[1]}">${ic(d[0])}<span class="lab">${N()?d[2]:`<span class="full">${d[1]}</span><span class="short">${d[2]}</span>`}</span>${ic('chevd','sm')}</button>`;
+}
+function composer(R){
+  const c=R.comp||{};
+  const a=R.a, ag = a && ANS[a].kind!=='chat';
+  const val = c.value ?? S.ui.draft ?? '';
+  let send;
+  if (c.term) send = R.card ? `<button class="send" data-act="showterm" data-fid="send" title="Show terminal" aria-label="Show Claude Code's terminal">${ic('term')}</button>` : `<button class="btn primary sm" data-act="showterm" data-fid="send">Show terminal</button>`;
+  else if (c.startSend && val) send=`<button class="btn primary sm" data-act="restart-send" data-fid="send">Start again and send</button>`;
+  else send=`<button class="send" data-act="send" data-fid="send" ${c.disabled||!val?'disabled':''} title="${c.disabled?'Connect a model or set up an agent first':'Send (Enter)'}" aria-label="Send">${ic('send')}</button>`;
+  const chips = (c.chips||[]).map(ch=>`<button class="cchip ${ch.on?'':'off'}" role="checkbox" aria-checked="${ch.on}" data-act="chip" data-fid="cchip" title="${ch.on?'Attached. Click to remove':'Offered, not attached. Click to attach'}" aria-label="${ch.on?'Attached':'Offer'} stats.py lines 1 to 16${ch.on?'':', not attached'}">${ic('file')}${ch.label}${ch.on?ic('close','sm'):''}</button>`).join('');
+  return `<div class="comp">
+   ${c.queued?`<div class="qpill">${ic('down','sm')}Queued:<span class="t">${esc(c.queued)}</span><button class="link" data-act="q-edit">Edit</button><button class="icb" style="width:20px;height:20px" data-act="q-del" aria-label="Remove queued message">${ic('close','sm')}</button></div>`:''}
+   <div class="field ${c.framed?'framed':''} ${c.disabled?'dis':''}">${chips?`<div class="fchips">${chips}</div>`:''}<textarea id="field" data-fid="field" rows="2" placeholder="${esc(c.placeholder||'')}" aria-label="Message to ${a?ANS[a].name:'AI Chat'}" ${c.disabled?'disabled':''}>${esc(val)}</textarea></div>
+   <div class="crow"><button class="icb" data-act="pop" data-pop="ctx" data-fid="ctx" title="Add context" aria-label="Add context" ${c.disabled&&!a?'disabled':''}>${ic('plus')}</button>${answersChip(a)}${ag&&ANS[a].kind==='agent'||a==='cc'?modeChip(R.mode||'asks'):''}<span class="hsp"></span>${send}</div>
+  </div>`;
+}
+
+/* popovers */
+function popSwitcher(top){
+  const groups=[['Needs you',ORDER.filter(id=>S.sess[id]&&(NEEDS.includes(S.sess[id])||['err-plan','crashed'].includes(S.sess[id])))],
+                ['Working',ORDER.filter(id=>S.sess[id]&&['working','streaming','thinking'].includes(S.sess[id]))],
+                ['Recent',ORDER.filter(id=>S.sess[id]&&['done','answered','stopped','ready','empty'].includes(S.sess[id]))]];
+  let h='';
+  for (const [g,ids] of groups){ if(!ids.length) continue; h+=`<div class="sec" role="presentation">${g}</div>`+ids.map(id=>row(id)).join(''); }
+  h+=`<div class="sec">Earlier (Claude Code)</div><div class="pitem" role="option">${ic('idle','st-idle')}<span class="main-t">Claude Code — Refactor imports</span><button class="btn sm" data-act="note" data-msg="Continues the earlier Claude Code session in its terminal.">Continue</button></div>`;
+  const wide = S.w>=640;
+  return `<div class="pop" id="pop" role="listbox" aria-label="Conversations" style="top:${top}px"><div class="pop-title">Conversations<span class="sp"></span><button class="icb" aria-label="Search conversations" data-act="note" data-msg="Type to filter conversations.">${ic('search')}</button></div>${h}<div class="pdiv"></div><div class="pfoot"><button class="link ${wide?'':'dis'}" ${wide?'data-act="pin"':'disabled title="Needs a window at least 640 px wide"'}>Show conversations beside</button><button class="link" data-act="note" data-msg="Opens the conversations in an editor tab.">Open in editor tab</button></div></div>`;
+}
+function row(id, pinned){
+  const [icn,word,age]=meta(id), cur=id===S.cur;
+  const title=`${ANS[id].name} — ${TITLES[id]}${cur&&!pinned?' (current)':''}`;
+  if (pinned) return `<button class="pitem two ${cur?'cur':''}" role="option" aria-selected="${cur}" data-act="select" data-id="${id}" data-fid="prow-${id}" title="${esc(title)}" aria-label="${esc(ANS[id].name+', '+TITLES[id]+', '+word+(age?', '+age:''))}">${ic(icn,'st-'+icn)}<span class="col"><span class="tl"><span class="main-t">${esc(TITLES[id])}</span></span><span class="d">${ANS[id].name} · ${word}${age?' · '+age:''}</span></span></button>`;
+  return `<button class="pitem ${cur?'cur':''}" role="option" aria-selected="${cur}" data-act="select" data-id="${id}" data-fid="row-${id}" title="${esc(title)}" aria-label="${esc(ANS[id].name+', '+TITLES[id]+', '+word+(age?', '+age:''))}">${ic(icn,'st-'+icn)}<span class="main-t">${esc(title)}</span><span class="r">${word}${age?' · '+age:''}</span></button>`;
+}
+function popAnswers(bottom){
+  const cur=S.cur ? ANS[S.cur] : null, has = S.cur && S.sess[S.cur] && !['ready','empty'].includes(S.sess[S.cur]);
+  const r=(id,label,right,sel,extra='')=>`<button class="pitem two" role="option" aria-selected="${sel}" data-act="ans" data-id="${id}" data-fid="a-${id}"><span class="radio ${sel?'on':''}"></span><span class="col"><span class="tl"><span class="main-t">${label}</span><span class="r">${right}</span></span>${extra}</span></button>`;
+  const newc = id => has && S.cur!==id ? `<span class="d">starts a new conversation</span>` : '';
+  const info = S.ui.modelInfo ? `<div class="infobox" role="note"><p>Codex doesn't let other programs choose its model. It uses the model in <code>~/.codex/config.toml</code>.</p><button class="link" data-act="note" data-msg="Opens ~/.codex/config.toml in an editor tab.">Open that file</button></div>` : '';
+  return `<div class="pop" id="pop" role="listbox" aria-label="Who answers" style="bottom:${bottom}px">
+   <div class="pop-title">Who answers</div>
+   <div class="sec">Chat</div>${r('chat','llama3.1','on this computer',S.cur==='chat',newc('chat'))}${r('qwen','qwen2.5-coder','on this computer',false,newc('qwen'))}
+   <div class="sec">Agents</div>
+   <div style="display:flex;align-items:center">${r('codex','Codex',`model: set by Codex`,S.cur==='codex',newc('codex'))}<button class="icb" data-act="modelinfo" data-fid="minfo" aria-expanded="${!!S.ui.modelInfo}" title="Why no model choice?" aria-label="Why Codex offers no model choice">${ic('info')}</button></div>${info}
+   ${r('gemini','Gemini CLI','model: gemini-2.5-pro ›',S.cur==='gemini',newc('gemini'))}
+   ${r('cc','Claude Code (in terminal)','model: its default ›',S.cur==='cc',newc('cc'))}
+   <div class="pdiv"></div>
+   <button class="pitem" data-act="note" data-msg="Shows a setup card for agents found on this computer.">${ic('plus')}<span class="main-t">Set up an agent found on this computer…</span><span class="r">2</span></button>
+   <button class="pitem" data-act="note" data-msg="Opens Settings › Tools › AI Assistant.">${ic('sliders')}<span class="main-t">AI settings…</span></button></div>`;
+}
+function popMode(bottom){
+  const m=S.mode.codex||'asks';
+  const r=k=>{const d=MODES[k];return `<button class="pitem two" role="option" aria-selected="${m===k}" data-act="mode" data-id="${k}" data-fid="mo-${k}"><span class="radio ${m===k?'on':''}"></span><span class="col"><span class="tl"><span class="main-t" style="display:flex;align-items:center;gap:5px">${d[1]}${k==='noq'?`<span style="color:var(--warn)">${ic('failed','sm')}</span>`:''}</span><span class="r">Codex: “${d[3]}”</span></span><span class="d">${d[4]}</span></span></button>`;};
+  const conf = S.ui.noqConfirm ? `<div class="confirm-in" role="group" aria-label="Confirm No questions"><p>Codex will change files and run commands in <b>~/proj/ferris</b> without asking you, until you switch back or this conversation ends.</p><div class="acts"><button class="btn sm primary" data-act="noq-yes" data-trust="1" data-fid="noq-yes" title="Only you can switch this. Click it.">Switch to No questions</button><button class="btn sm" data-act="noq-no" data-fid="noq-no">Cancel</button></div></div>` : '';
+  return `<div class="pop" id="pop" role="listbox" aria-label="How Codex works" style="bottom:${bottom}px"><div class="pop-title">How Codex works</div>${r('asks')}${r('ro')}${r('noq')}${conf}<div class="pdiv"></div><div class="pfoot"><span class="muted">A new conversation always starts in Asks before changes.</span></div></div>`;
+}
+function popMore(top){
+  const ag = S.cur && ANS[S.cur].kind!=='chat';
+  return `<div class="pop" id="pop" role="menu" style="top:${top}px;left:auto;width:260px">
+  ${ag?`<button class="pitem" role="menuitem" data-act="showlog">${ic('log')}<span class="main-t">Agent log</span></button>`:''}
+  <button class="pitem" role="menuitem" data-act="note" data-msg="Double-click the title to rename, too.">${ic('edit')}<span class="main-t">Rename conversation</span></button>
+  <button class="pitem" role="menuitem" ${S.w>=640?'data-act="pin"':'disabled title="Needs a window at least 640 px wide"'}>${ic('list')}<span class="main-t" ${S.w>=640?'':'style="color:var(--fg3)"'}>Show conversations beside</span></button>
+  <button class="pitem" role="menuitem" data-act="note" data-msg="Opens AI Chat in an editor tab.">${ic('open')}<span class="main-t">Open in editor tab</span></button>
+  <div class="pdiv"></div>
+  <button class="pitem" role="menuitem" data-act="note" data-msg="Opens Settings › Tools › AI Assistant.">${ic('sliders')}<span class="main-t">AI settings…</span></button></div>`;
+}
+function popCtx(bottom){
+  const items=[['file','Current file'],['edit','Selection'],['read','Files…'],['struct','Symbol…'],['problems','Problems'],['term','Terminal output'],['git','Git diff'],['commit','Commit…'],['db','Database object…'],['folder','Project structure']];
+  return `<div class="pop" id="pop" role="menu" aria-label="Add context" style="bottom:${bottom}px;width:240px;right:auto"><div class="pop-title">Add context</div>${items.map(i=>`<button class="pitem" role="menuitem" data-act="note" data-msg="Adds ${i[1].replace('…','')} as a chip. Nothing is sent until you press Send.">${ic(i[0])}<span class="main-t">${i[1]}</span></button>`).join('')}</div>`;
+}
+
+/* welcome (S1) */
+function welcome(kind){
+  const off = kind==='off';
+  let chat;
+  if (S.ui.connect){
+    const pick=S.ui.connectPick||'local';
+    const o=(k,t,d)=>`<button class="opt" data-act="cpick" data-id="${k}" role="radio" aria-checked="${pick===k}"><span class="radio ${pick===k?'on':''}"></span><span><div>${t}</div><div class="d">${d}</div></span></button>`;
+    chat=`<section class="wcard"><h3>${ic('chat')}Connect a model</h3>${o('local','On this computer','Ollama, LM Studio and similar')}${o('key','A service with an API key','the key is entered on the Settings page only')}${o('addr','Another address','any OpenAI-compatible endpoint')}
+    <div style="margin-top:8px">${pick==='local'?(S.ui.probed?`<div class="muted small" style="margin-bottom:4px">Found at localhost:11434:</div>${['llama3.1','qwen2.5-coder'].map(m=>`<div class="arow">${ic('chat')}<span class="nm">${m}</span><button class="btn sm" data-act="usemodel">Use</button></div>`).join('')}`:`<button class="btn" data-act="probe" data-fid="probe">${ic('search')}Look for a model server on this computer</button><div class="muted small" style="margin-top:4px">Asks localhost:11434 and localhost:1234 once, nothing else.</div>`):`<button class="btn" data-act="note" data-msg="Opens Settings › Tools › AI Assistant; keys are stored in the keychain.">Open AI settings…</button>`}</div></section>`;
+  } else chat=`<section class="wcard"><h3>${ic('chat')}Chat with a model</h3><p>Use a model on this computer (Ollama, LM Studio) or a service with an API key.</p><button class="btn ${off?'':'primary'}" ${off?'disabled title="Turn on AI help first"':'data-act="connect" data-fid="connect"'}>Connect a model…</button></section>`;
+  const ag=[['term','Claude Code','Use in terminal','useterm'],['agent','Codex (codex-acp)','Set up…','setup'],['agent','Gemini CLI','Set up…','setup']];
+  const agents = S.ui.setup ? `<section class="wcard"><h3>${ic('agent')}Add Codex</h3><p>Adds Codex to <code>agent-host.toml</code> in your settings folder:</p><div class="cmd mono">command = "/opt/homebrew/bin/codex-acp"</div><p class="muted small" style="margin:6px 0 8px">The file is readable by you only. Codex starts in Asks before changes.</p><div class="acts"><button class="btn primary" data-act="addagent" data-trust="1" data-fid="add" title="Only you can add an agent. Click Add Codex.">Add Codex</button><button class="btn" data-act="setup-cancel">Cancel</button></div></section>`
+   : `<section class="wcard"><h3>${ic('agent')}Let an agent work on your code</h3><div class="muted small">Found on this computer:</div>${ag.map(a=>`<div class="arow">${ic(a[0])}<span class="nm">${a[1]}</span><button class="btn sm" ${off?'disabled title="Turn on AI help first"':`data-act="${a[3]}"`}>${off?'Turn on AI help first':a[2]}</button></div>`).join('')}<div class="wnote">${ic('shield')}Agents ask you before every change.</div></section>`;
+  const hero = off ? `<div class="wl-hero"><div class="wl-mark">${ic('ai')}</div><h2>AI help is off.</h2><p class="muted" style="margin-bottom:10px">Turn it on to ask about your code or let an agent work on it. Nothing is sent anywhere while it is off.</p><button class="btn primary" data-act="note" data-fid="turnon" data-msg="Opens Settings › Tools › AI Assistant with the switch focused.">Turn on in Settings…</button></div>`
+   : `<div class="wl-hero"><div class="wl-mark">${ic('ai')}</div><h2>Ask about your code in plain words.</h2><p class="muted">Nothing is sent until you press Send, and only what you attach goes with it.</p></div>`;
+  return `<div class="welcome">${hero}${chat}${agents}</div>`;
+}
+
+function renderTW(){
+  const tw=document.getElementById('tw'); if(!tw) return;
+  if (S.w < 300){ tw.innerHTML=`<div class="toonarrow">Make the window wider to use AI Chat</div>`; return; }
+  let R=null, conv, comp;
+  if (S.cur){ R=renderSession(S.cur); conv=R.items.join(''); }
+  else { conv=welcome(S.welcome); }
+  const st = R ? statusRow(R.status, R) : '';
+  if (R) comp = composer(R);
+  else comp = composer({a:null,comp:{disabled:true,placeholder:S.welcome==='off'?'AI help is off':'Ask a question… (connect a model first)'}});
+  const cardH = R && R.card ? R.card : '';
+  const hidden = R && R.comp && R.comp.hidden;
+  const ansRow = hidden ? `<div class="ansrow">${answersChip(R.a)}<span class="hsp"></span></div>` : '';
+  const pinned = S.ui.pinned && S.w>=640 ? `<div class="pinned" role="listbox" aria-label="Conversations"><div class="sec">Needs you</div>${ORDER.filter(id=>S.sess[id]&&NEEDS.includes(S.sess[id])).map(id=>row(id,true)).join('')}<div class="sec">Working</div>${ORDER.filter(id=>S.sess[id]&&['working','streaming'].includes(S.sess[id])).map(id=>row(id,true)).join('')}<div class="sec">Recent</div>${ORDER.filter(id=>S.sess[id]&&['done','answered','stopped'].includes(S.sess[id])).map(id=>row(id,true)).join('')}</div>` : '';
+  tw.className='tw isl'+(N()?' narrow':'');
+  tw.innerHTML = header(R) + (pinned?'':needsLine()) +
+    `<div class="body">${pinned}<div class="conv" id="conv" role="feed" aria-label="Conversation${R?' with '+ANS[R.a].name:''}">${conv}</div><button class="latest" id="latest" data-act="latest">${ic('down','sm')}Latest</button></div>` +
+    st + ansRow + cardH + (hidden?'':comp);
+  // popovers
+  if (S.pop){
+    const head=38, twb=tw.getBoundingClientRect().bottom;
+    const crow=tw.querySelector('.comp .crow')||tw.querySelector('.ansrow');
+    const up = crow ? Math.round(twb - crow.getBoundingClientRect().top + 4) : 60;
+    let h='';
+    if (S.pop==='switcher') h=popSwitcher(head+2);
+    else if (S.pop==='answers') h=popAnswers(up);
+    else if (S.pop==='mode') h=popMode(up);
+    else if (S.pop==='more') h=popMore(head);
+    else if (S.pop==='ctx') h=popCtx(up);
+    tw.insertAdjacentHTML('beforeend',h);
+    if (S.pop==='more'){ const p=tw.querySelector('#pop'); p.style.right='8px'; }
+  }
+  const c=document.getElementById('conv');
+  if (c && !S.ui.keepScroll) c.scrollTop=c.scrollHeight;
+  S.ui.keepScroll=false;
+  if (R && R.focusField) S._focusField=true;
+}
+
+/* ================= editor area ================= */
+const RS = `//! Splits source text into tokens.
+use crate::token::{Token, TokenKind};
+
+pub struct Lexer<'a> {
+    src: &'a str,
+    pos: usize,
+}
+
+impl<'a> Lexer<'a> {
+    pub fn new(src: &'a str) -> Self {
+        Lexer { src, pos: 0 }
+    }
+
+    /// Returns the next token, or None at the end.
+    pub fn next_token(&mut self) -> Option<Token> {
+        let bytes = self.src.as_bytes();
+        let len = bytes.len();
+        let start = self.pos;
+        let mut i = start;
+        while i < len - 1 {
+            if is_delim(bytes[i]) {
+                break;
+            }
+            i += 1;
+        }
+        self.pos = i;
+        (i > start).then(|| Token::new(TokenKind::Word, start, i))
+    }
+}
+
+fn is_delim(b: u8) -> bool {
+    matches!(b, b' ' | b'\\n' | b'\\t' | b',')
+}`;
+const PY = `"""Small statistics helpers."""
+
+
+def mean(xs):
+    total = 0
+    count = 0
+    for x in xs:
+        total += x
+        count += 1
+    return total / count
+
+
+def median(xs):
+    s = sorted(xs)
+    mid = len(s) // 2
+    return s[mid] if len(s) % 2 else (s[mid - 1] + s[mid]) / 2`;
+function hl(src, lang){
+  const kw = lang==='rs' ? /^(use|pub|struct|impl|fn|let|mut|while|if|break|return|self|Self|Option|matches|crate|usize|u8|bool|str|None|true|false)$/ : /^(def|return|for|in|if|else|from|import|None|and|or|not)$/;
+  const re = lang==='rs' ? /(\/\/.*$)|("(?:[^"\\]|\\.)*"|b'(?:[^'\\]|\\.)*')|(\b\d+\b)|(\b[A-Za-z_]\w*\b)|([^\w"'\/]+|.)/gm
+                         : /(#.*$)|("""[^"]*"""|"(?:[^"\\]|\\.)*"|'[^']*')|(\b\d+\b)|(\b[A-Za-z_]\w*\b)|([^\w"'#]+|.)/gm;
+  return src.replace(re,(m,c,s,n,w,o,off,str)=>{
+    if(c) return `<span class="cm">${esc(m)}</span>`; if(s) return `<span class="st">${esc(m)}</span>`; if(n) return `<span class="nu">${m}</span>`;
+    if(w){ if(kw.test(w)) return `<span class="kw">${m}</span>`; if(str[off+m.length]==='(' || str[off+m.length]==='!') return `<span class="fn">${m}</span>`; return m; }
+    return esc(m);
+  });
+}
+function editorHTML(){
+  const chatScene = S.cur==='chat';
+  const tabs = [['rs','lexer.rs'],['rs','token.rs'],['py','stats.py']];
+  let active = chatScene?'stats.py':'lexer.rs';
+  if (S.ui.logTab) { tabs.push(['log','Gemini CLI — agent log']); active='Gemini CLI — agent log'; }
+  const th = tabs.map(t=>`<div class="etab ${t[1]===active?'on':''}"><span class="fi ${t[0]}">${t[0]==='rs'?'R':t[0]==='py'?'P':'L'}</span>${t[1]}</div>`).join('');
+  let body;
+  if (S.ui.logTab){
+    const L=[['10:14:02.118','INFO','Starting Gemini CLI 0.9.1 (ACP)'],['10:14:02.240','INFO','Reading settings from ~/.gemini/settings.json'],['10:14:02.244','WARN','Unknown key "theme" ignored'],['10:14:02.251','ERROR','could not read settings.json: line 30 column 25'],['10:14:02.252','ERROR','{"code":"SETTINGS_PARSE","detail":"expected \',\' or \'}\'","token":"••••••••"}','json'],['10:14:02.260','INFO','Exited with code 1']];
+    body=`<div class="log"><div class="log-bar"><div class="seg" role="radiogroup" aria-label="Level"><button class="on">All</button><button>Errors (2)</button><button>Warnings (1)</button></div><span class="muted small" style="margin-left:6px">ANSI codes removed · secrets masked · read-only</span><span style="flex:1"></span><button class="btn sm">${ic('copy')}Copy all</button></div><div class="log-body">${L.map(l=>`<div class="lr ${l[1]==='ERROR'?'err':''}"><span class="t">${l[0]}</span><span class="lv-${l[1]}">${l[1]}</span><span>${l[3]?`${esc('{ JSON }')}<span class="pj">Pretty ▾</span><pre>{
+  "code": "SETTINGS_PARSE",
+  "detail": "expected ',' or '}'",
+  "token": "••••••••"
+}</pre>`:esc(l[2])}</span></div>`).join('')}</div></div>`;
+  } else {
+    const src = chatScene?PY:RS, lang=chatScene?'py':'rs';
+    const lines = hl(src,lang).split('\n');
+    const curL = chatScene?4:20;
+    body = `<div class="code-area">${lines.map((l,i)=>`<div class="cl ${i+1===curL?'cur':''}"><span class="n">${i+1}</span><span>${l||' '}</span></div>`).join('')}</div>`;
+  }
+  const term = S.ui.term ? `<div class="term"><div class="term-head">${ic('term','sm')}<b>Terminal</b><span>Claude Code — Write the README</span><span style="flex:1"></span><button class="icb" data-act="hideterm" aria-label="Hide terminal">${ic('close','sm')}</button></div><div class="term-body"><span class="hl">● Claude Code</span>  README for the lexer crate
+  Drafted README.md (Overview, Usage, Limits).
+
+  <span class="hl">?</span> Should I include a usage example with the command-line tool?
+    1. Yes, add a short example
+    2. No, keep it to the library API
+    3. Something else…
+
+<span class="hl">❯</span> █</div></div>` : '';
+  return `<div class="etabs">${th}</div>${body}${term}`;
+}
+
+/* ================= frame ================= */
+function frame(){
+  const n = Object.keys(S.sess).filter(id=>NEEDS.includes(S.sess[id])).length;
+  document.getElementById('ide').innerHTML = `
+  <div class="topbar"><div class="tb-item"><span class="avatar">FE</span>ferris${ic('chevd','sm')}</div><div class="tb-item muted">${ic('branch','sm')}main${ic('chevd','sm')}</div><span class="tb-spacer"></span><div class="tb-item muted">lexer tests${ic('chevd','sm')}</div><span class="tb-ic run">${ic('play')}</span><span class="tb-ic">${ic('bug')}</span><span class="tb-ic">${ic('search')}</span><span class="tb-ic">${ic('sliders')}</span></div>
+  <div class="main">
+    <div class="stripe"><span class="sb on">${ic('folder')}</span><span class="sb">${ic('commit')}</span><span class="sb">${ic('struct')}</span><span class="grow"></span><span class="sb">${ic('run')}</span><span class="sb">${ic('term')}</span><span class="sb">${ic('problems')}</span><span class="sb">${ic('git')}</span></div>
+    <div class="editor isl" id="editor">${editorHTML()}</div>
+    <div class="tw isl" id="tw" style="width:${S.w}px"></div>
+    <div class="stripe"><span class="sb on" title="AI Chat${n?` — ${n} need${n>1?'':'s'} you`:''}">${ic('ai')}${n?`<span class="badge">${n}</span>`:''}</span><span class="sb">${ic('bell')}</span><span class="sb">${ic('db')}</span></div>
+  </div>
+  <div class="statusbar">ferris › src › ${S.cur==='chat'?'stats.py':'lexer.rs'}<span class="sp"></span>${S.cur==='chat'?'4:1':'20:23'}&nbsp;&nbsp;LF&nbsp;&nbsp;UTF-8&nbsp;&nbsp;4 spaces</div>
+  ${S.toast?`<div class="toast" role="status">${ic('info')}<span>${esc(S.toast)}</span></div>`:''}`;
+  renderTW();
+}
+
+/* ================= bar ================= */
+function bar(){
+  const b=document.getElementById('bar');
+  b.innerHTML = `<span class="lbl">Calm</span><span class="grp">${SCENES.map(s=>`<button data-scene="${s[0]}" aria-pressed="${S.scene===s[0]}" title="${esc(s[2])}">${s[1]}</button>`).join('')}</span><span class="sep"></span>
+  <span class="grp"><button data-theme="light" aria-pressed="${S.t==='light'}">Light</button><button data-theme="dark" aria-pressed="${S.t==='dark'}">Dark</button></span><span class="sep"></span>
+  <span class="grp">${[320,400,480,560,760].map(w=>`<button data-w="${w}" aria-pressed="${S.w===w}">${w}</button>`).join('')}</span>`;
+}
+
+/* ================= state, hash ================= */
+function load(id, opts={}){
+  const sc = SC[id] || SC.s4, cfg=sc[3];
+  S.scene=sc[0];
+  S.cur=cfg.cur; S.welcome=cfg.welcome; S.sess=JSON.parse(JSON.stringify(cfg.sess||{}));
+  S.ui=Object.assign({}, cfg.ui||{}); S.pop=cfg.pop||null; S.extra={}; S.mode={}; S.toast=null;
+  S.t = opts.t || cfg.t || S.t || 'light';
+  S.w = +(opts.w || cfg.w || S.userW || 400);
+  S.focus = cfg.focus;
+}
+function writeHash(){ history.replaceState(null,'',`#s=${S.scene}&t=${S.t}&w=${S.w}`); }
+function readHash(){
+  const h=new URLSearchParams(location.hash.slice(1));
+  const opts={}; if(h.get('t')) opts.t=h.get('t'); if(h.get('w')) opts.w=+h.get('w');
+  load(h.get('s')||'s4', opts);
+}
+function apply(){
+  document.documentElement.dataset.theme=S.t;
+  bar(); frame(); writeHash(); afterRender();
+}
+function fitRow(){
+  document.querySelectorAll('.crow').forEach(r=>{
+    r.classList.remove('s1','s2');
+    const over=()=>[...r.querySelectorAll('.chip .lab')].some(l=>l.scrollWidth>l.clientWidth+1);
+    if(over()) r.classList.add('s1');
+    if(over()) r.classList.add('s2');
+  });
+  const c=document.getElementById('card'), cs=document.getElementById('cardscroll');
+  if(c&&cs) c.classList.toggle('over', cs.scrollHeight>cs.clientHeight+1);
+}
+function afterRender(){
+  fitRow();
+  if (S.focus==='reject'){ const el=document.querySelector('[data-fid="reject"]'); if(el){ el.focus({preventScroll:true}); el.classList.add('kf'); } S.focus=null; }
+  if (S._focusField){ const f=document.getElementById('field'); if(f) f.focus({preventScroll:true}); S._focusField=false; }
+  if (S.pop && S.ui.noqConfirm){ const y=document.querySelector('[data-fid="noq-no"]'); if(y) y.focus({preventScroll:true}); }
+  else if (S.pop){ const p=document.querySelector('#pop .pitem[aria-selected="true"]')||document.querySelector('#pop .pitem, #pop button'); if(p && !S._noPopFocus) p.focus({preventScroll:true}); }
+  const conv=document.getElementById('conv'), lt=document.getElementById('latest');
+  if (conv&&lt) conv.addEventListener('scroll',()=>{ lt.classList.toggle('show', conv.scrollHeight-conv.scrollTop-conv.clientHeight>40); });
+}
+function rerender(keepFocus=true){
+  const a=document.activeElement, fid=a&&a.dataset?a.dataset.fid:null;
+  const fld=document.getElementById('field'); if(fld && !fld.disabled) S.ui.draft=fld.value;
+  frame(); bar();
+  if (keepFocus && fid){ const el=document.querySelector(`[data-fid="${fid}"]`); if(el) el.focus({preventScroll:true}); }
+  afterRender();
+}
+let toastT;
+function toast(msg){ S.toast=msg; clearTimeout(toastT); toastT=setTimeout(()=>{S.toast=null; const t=document.querySelector('.toast'); if(t) t.remove();},3800); rerender(); }
+
+/* ================= interactions ================= */
+document.addEventListener('click', e=>{
+  const sb=e.target.closest('#bar button');
+  if (sb){
+    if (sb.dataset.scene){ load(sb.dataset.scene); apply(); }
+    else if (sb.dataset.theme){ S.t=sb.dataset.theme; apply(); }
+    else if (sb.dataset.w){ S.w=+sb.dataset.w; S.userW=S.w; apply(); }
+    return;
+  }
+  const t=e.target.closest('[data-act]');
+  if (!t){ if (S.pop && !e.target.closest('#pop')){ S.pop=null; S.ui.noqConfirm=false; rerender(false);} return; }
+  if (t.disabled) return;
+  if (t.dataset.trust && e.detail===0){ // keyboard activation of a pointer-only button
+    const h=document.getElementById('hint'); if(h) h.classList.add('show');
+    toast('Only you can do this with the pointer. Keys never allow, sign in or add.'); return;
+  }
+  act(t.dataset.act, t, e);
+});
+function act(a, t){
+  const cur=S.cur, nm=cur?ANS[cur].name:'';
+  switch(a){
+    case 'steps': S.ui['steps'+t.dataset.id]=!S.ui['steps'+t.dataset.id]; S.ui.keepScroll=true; return rerender();
+    case 'pop': { const p=t.dataset.pop; S.pop = S.pop===p?null:p; if(!S.pop) S.ui.noqConfirm=false; return rerender(!S.pop); }
+    case 'select': S.cur=t.dataset.id; S.pop=null; S.ui={pinned:S.ui.pinned, term:t.dataset.id==='cc'}; return rerender(false);
+    case 'go': { const id=t.dataset.id; S.cur=id; S.ui={term:id==='cc'}; rerender(false); const c=document.getElementById('card'); if(c) c.focus(); return; }
+    case 'hide-needs': S.ui.needsHidden=true; return rerender(false);
+    case 'new': S.cur='chat'; S.sess.chat = S.sess.chat && S.sess.chat!=='empty' ? S.sess.chat : 'empty'; if(S.sess.chat!=='empty'){ S.sess.chatNew=1; } S.sess.chat='empty'; S.ui={}; S._focusField=true; return rerender(false);
+    case 'ans': {
+      const id=t.dataset.id; S.pop=null; S.ui.modelInfo=false;
+      if (id==='qwen'){ S.cur='chat'; if(S.sess.chat!=='empty'){ (S.extra.chat=S.extra.chat||[]).push(line('chat','From here on: <b>qwen2.5-coder</b> (on this computer)')); } return rerender(false); }
+      if (!S.sess[id]) S.sess[id] = id==='chat'?'empty': id==='cc'?'input':'ready';
+      if (id==='gemini' && S.sess[id]==='ready') S.sess[id]='signin';
+      S.cur=id; return rerender(false);
+    }
+    case 'modelinfo': S.ui.modelInfo=!S.ui.modelInfo; S._noPopFocus=true; rerender(); S._noPopFocus=false; return;
+    case 'mode': { const k=t.dataset.id; if(k==='noq'){ S.ui.noqConfirm=true; S._noPopFocus=true; rerender(false); S._noPopFocus=false; const y=document.querySelector('[data-fid="noq-no"]'); if(y) y.focus(); return; }
+      const prev=S.mode.codex||'asks'; S.mode.codex=k; S.pop=null; S.ui.noqConfirm=false; if(prev!==k)(S.extra.codex=S.extra.codex||[]).push(line(MODES[k][0],`You changed the mode to <b>${MODES[k][1]}</b>.`)); return rerender(false); }
+    case 'noq-yes': S.mode.codex='noq'; S.pop=null; S.ui.noqConfirm=false; (S.extra.codex=S.extra.codex||[]).push(line('noq','You switched Codex to <b>No questions</b> for this conversation. It now edits and runs commands without asking.','warn')); return rerender(false);
+    case 'noq-no': S.ui.noqConfirm=false; return rerender(false);
+    case 'allow': case 'reject': {
+      const which = cur==='gemini' ? 'run curl -fsS https://index.example.org/v2/status' : S.sess[cur]==='appr-edit' ? 'change src/lexer.rs' : 'run '+(S.ui.req? 'rm -rf target/debug/incremental':'cargo test -p lexer');
+      const ln = a==='allow' ? line('check',`You allowed: ${esc(which)}`) : line('close',`You didn't allow: ${esc(which)}`);
+      if (cur==='gemini'){ S.sess.gemini='working'; S.ui.gdecided=ln; }
+      else S.ui.decided=ln;
+      S.ui.why=false; S.ui.details=false; return rerender(false);
+    }
+    case 'why': S.ui.why=!S.ui.why; rerender(false); { const w=document.getElementById('whyin'); if(w) w.focus(); } return;
+    case 'why-send': { const v=(document.getElementById('whyin')||{}).value||'(no reason given)'; const which = S.sess[cur]==='appr-edit'?'change src/lexer.rs':'run the command';
+      const ln=line('close',`You didn't allow: ${which} — “${esc(v)}”`); if(cur==='gemini'){S.sess.gemini='working';S.ui.gdecided=ln;} else S.ui.decided=ln; S.ui.why=false; return rerender(false); }
+    case 'req': S.ui.req=Math.max(0,Math.min(1,(S.ui.req||0)+ +t.dataset.d)); return rerender();
+    case 'details': S.ui.details=!S.ui.details; rerender(); { const c=document.getElementById('cardscroll'); if(c) c.scrollTop=0; const cd=document.getElementById('card'); if(cd) cd.scrollIntoView({block:'nearest'}); } return;
+    case 'more': S.ui.more=!S.ui.more; return rerender();
+    case 'moreways': S.ui.moreWays=true; return rerender(false);
+    case 'signin': S.ui.signing=true; rerender(false); setTimeout(()=>{ if(S.cur==='gemini'&&S.ui.signing){ S.ui={signedLine:true}; S.sess.gemini='appr-cmd'; rerender(false);} },2500); return;
+    case 'signin-cancel': S.ui.signing=false; return rerender(false);
+    case 'restart': case 'restart-send': S.sess.gemini='appr-cmd'; S.ui={}; return rerender(false);
+    case 'resend': S.sess.codex='working'; S.ui={}; return rerender(false);
+    case 'showlog': S.ui.logTab=true; S.pop=null; return rerender(false);
+    case 'showterm': S.ui.term=true; return rerender(false);
+    case 'hideterm': S.ui.term=false; return rerender(false);
+    case 'stop': {
+      const st=S.sess[cur];
+      if (cur==='chat') S.sess.chat='chatstopped';
+      else if (cur==='codex') S.sess.codex='stopped';
+      else { S.sess[cur]='done'; }
+      S.ui.escArm=false; S.ui.decided=null; return rerender(false);
+    }
+    case 'undo': S.ui.undo='confirm'; rerender(false); { const b=document.querySelector('[data-fid="undo-cancel"]'); if(b) b.focus(); } return;
+    case 'undo-cancel': S.ui.undo=null; return rerender(false);
+    case 'undo-do': S.ui.undo='done'; return rerender(false);
+    case 'redo': S.ui.undo=null; return rerender(false);
+    case 'chip': S.ui.chipOn=!S.ui.chipOn; return rerender();
+    case 'q-del': S.ui.queued=null; return rerender(false);
+    case 'q-edit': S.ui.draft=S.ui.queued; S.ui.queued=null; S._focusField=true; return rerender(false);
+    case 'latest': { const c=document.getElementById('conv'); c.scrollTop=c.scrollHeight; return; }
+    case 'send': return send();
+    case 'pin': S.ui.pinned=true; S.pop=null; return rerender(false);
+    // welcome
+    case 'connect': S.ui.connect=true; return rerender(false);
+    case 'cpick': S.ui.connectPick=t.dataset.id; S.ui.probed=false; return rerender();
+    case 'probe': S.ui.probed=true; return rerender(false);
+    case 'usemodel': S.cur='chat'; S.sess={chat:'empty'}; S.ui={}; S._focusField=true; return rerender(false);
+    case 'setup': S.ui.setup='codex'; return rerender(false);
+    case 'setup-cancel': S.ui.setup=null; return rerender(false);
+    case 'addagent': S.cur='codex'; S.sess={codex:'ready'}; S.ui={}; S._focusField=true; return rerender(false);
+    case 'useterm': S.cur='cc'; S.sess={cc:'input'}; S.ui={}; return rerender(false);
+    case 'note': return toast(t.dataset.msg||'');
+  }
+}
+function send(){
+  const f=document.getElementById('field'); if(!f||f.disabled) return;
+  const v=f.value.trim(); if(!v) return;
+  const cur=S.cur, st=S.sess[cur];
+  S.ui.draft='';
+  if (cur==='codex' && st==='question' && !S.ui.answered){ S.ui.answered=v; return rerender(false); }
+  if (cur==='codex' && st==='err-plan'){ S.sess.codex='working'; S.ui={}; return rerender(false); }
+  if (cur==='gemini' && st==='crashed'){ S.sess.gemini='appr-cmd'; S.ui={}; return rerender(false); }
+  const busy = ['working','streaming','thinking'].includes(st) || (S.ui.decided && st.startsWith('appr')) || st==='appr-edit' || st==='appr-cmd' || st==='question';
+  if (busy){ S.ui.queued=v; S._focusField=true; return rerender(false); }
+  if (cur==='chat'){
+    if (st==='empty'){ S.extra.chat=[]; S.sess.chat='answered'; S.extra.chat=[]; }
+    (S.extra.chat=S.extra.chat||[]).push(me(v, S.ui.chipOn?['stats.py:1-16']:[]));
+    if (S.sess.chat==='answered' && !S._hadChat){ }
+    S.sess.chat='thinking'; S.ui.chipOn=false; rerender(false);
+    setTimeout(()=>{ if(S.sess.chat==='thinking'){ S.extra.chat.push(who('chat','llama3.1'), para('This prototype does not call a model. A real answer would stream in here, with code blocks as soon as their fence opens.')); S.sess.chat='answered'; rerender(false);} },1400);
+    return;
+  }
+  if (ANS[cur].kind==='agent'){ (S.extra[cur]=S.extra[cur]||[]).push(me(v)); S.sess[cur]='working'; S.ui={}; return rerender(false); }
+}
+document.addEventListener('keydown', e=>{
+  const a=document.activeElement;
+  if (a && a.id==='field' && e.key==='Enter' && !e.shiftKey){ e.preventDefault(); return send(); }
+  if (a && a.id==='whyin' && e.key==='Enter'){ e.preventDefault(); return act('why-send', a); }
+  if (S.pop && (e.key==='ArrowDown'||e.key==='ArrowUp')){
+    const items=[...document.querySelectorAll('#pop .pitem:not([disabled])')]; const i=items.indexOf(a);
+    const n=items[(i + (e.key==='ArrowDown'?1:-1) + items.length) % items.length]; if(n){ e.preventDefault(); n.focus(); } return;
+  }
+  if (e.key==='Escape'){
+    // 1. innermost open thing
+    if (S.pop){ if(S.ui.noqConfirm){ S.ui.noqConfirm=false; } else S.pop=null; rerender(false); const s=document.querySelector('[data-fid="switcher"]'); return; }
+    if (S.ui.why||S.ui.details||S.ui.undo==='confirm'){ S.ui.why=false; S.ui.details=false; if(S.ui.undo==='confirm')S.ui.undo=null; return rerender(false); }
+    // 2. stop rule from the field
+    const st=S.cur&&S.sess[S.cur];
+    if (a && a.id==='field' && st && ['working','streaming','thinking'].includes(st)){
+      if (S.cur==='chat') return act('stop');
+      if (S.ui.escArm){ S.ui.escArm=false; return act('stop'); }
+      S.ui.escArm=true; rerender(); setTimeout(()=>{ if(S.ui.escArm){S.ui.escArm=false; rerender();} },2000); return;
+    }
+    // 3. back to the editor
+    if (a) a.blur(); toast(e.shiftKey?'⇧Esc hides the AI Chat window.':'Focus returns to the editor; the window stays open.');
+  }
+  if ((e.metaKey||e.ctrlKey) && e.key.toLowerCase()==='e' && document.getElementById('tw').contains(a)){ e.preventDefault(); S.pop='switcher'; rerender(false); }
+});
+document.addEventListener('focusin', e=>{ const h=document.getElementById('hint'); if(!h) return; h.classList.toggle('show', !!(e.target.dataset && e.target.dataset.trust)); });
+window.addEventListener('hashchange', ()=>{ const h=new URLSearchParams(location.hash.slice(1)); if((h.get('s')||'s4')!==S.scene || h.get('t')!==S.t || +h.get('w')!==S.w){ readHash(); apply(); } });
+
+readHash(); apply();
+</script>
+</body>
+</html>

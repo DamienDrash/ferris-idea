@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD};
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use sha1::Sha1;
 use sha2::{Digest, Sha256};
 
@@ -430,6 +430,28 @@ mod tests {
         assert_eq!(check(&known, &good).name(), "matches");
         assert_eq!(check(&known, &other).name(), "different");
         assert_eq!(check(&[], &good).name(), "unknown");
+    }
+
+    /// Known answer of HMAC-SHA1 through the hashed-name check: RFC 2202, section 3, test case 2
+    /// (<https://www.rfc-editor.org/rfc/rfc2202#section-3>), key "Jefe" as the salt. Guards the
+    /// matching of hashed `known_hosts` names across updates of `hmac` and `sha1`.
+    #[test]
+    fn hashed_names_match_rfc_2202_hmac_sha1() {
+        // effcdf6ae5eb2fa2d27416d5f184df9c259a7c79, base64.
+        let pattern = "|1|SmVmZQ==|7/zfauXrL6LSdBbV8YTfnCWafHk=";
+        assert!(pattern_names(pattern, "what do ya want for nothing?"));
+        assert!(!pattern_names(pattern, "what do ya want for nothing!"));
+    }
+
+    /// A hashed entry in the `ssh-keygen -H` format, computed independently of this crate with
+    /// Python's `hmac`/`hashlib` (salt twenty 0x07 bytes, name "dev.example.com"): entries in
+    /// existing `known_hosts` files still match after the update to hmac 0.13.
+    #[test]
+    fn a_fixed_hashed_entry_still_matches() {
+        let pattern = "|1|BwcHBwcHBwcHBwcHBwcHBwcHBwc=|LxeQ726Yw4BMSfTxUkHYmMmoviE=";
+        assert!(pattern_names(pattern, "dev.example.com"));
+        assert!(!pattern_names(pattern, "dev.example.org"));
+        assert!(!pattern_names(pattern, "[dev.example.com]:2222"));
     }
 
     #[test]

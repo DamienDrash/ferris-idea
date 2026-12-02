@@ -1,0 +1,1178 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Atlas — AI Chat prototype</title>
+<!--
+  Ferris IDEA · AI Chat redesign · entry "Atlas" · clickable prototype.
+  Self-contained: no network, no fonts or scripts from elsewhere. Icons are own inline SVGs.
+  URL: index.html#s=<state>&t=light|dark&w=<px>   e.g. #s=6a&t=dark&w=400
+  States: 1 1b 2 2b 3 4 4b 5 6a 6b 6c 6d 7a 7b 8a 8b 9a 9b 10a 10b 11a 11b 11c 12a 12b 12c 12d 12e 13a 13b 14 15a 15b 15c
+  This is a design mock-up, not the product.
+-->
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{background:#0E0F11;font:13px/1.45 Inter,"Inter Variable",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow:hidden;-webkit-font-smoothing:antialiased;color:var(--fg)}
+.mono,code,pre,kbd{font-family:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;margin:0;cursor:pointer;text-align:left}
+button:disabled{cursor:default}
+input,textarea{font:inherit;color:inherit}
+p{margin:0}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+
+/* ---------- themes (IntelliJ New UI-like) ---------- */
+:root[data-theme=dark]{
+ --frame:#141517;--editor:#1E1F22;--panel:#2B2D30;--card:#232528;--code:#1C1D20;--pop:#2B2D30;
+ --border:#393B40;--border2:#4E5157;--fg:#DFE1E5;--muted:#9EA1A9;--faint:#6F737A;
+ --accent:#3574F0;--accent-tx:#6E9DF8;--accent-soft:rgba(53,116,240,.16);--sel:#2E436E;--hover:rgba(255,255,255,.06);
+ --warn:#F2C55C;--warn-soft:rgba(242,197,92,.10);--err:#F2707B;--err-soft:rgba(242,112,123,.10);--ok:#5FB865;
+ --add:rgba(84,170,98,.20);--del:rgba(230,95,95,.20);--addtx:#7CC487;--deltx:#F08A8A;
+ --shadow:0 10px 28px rgba(0,0,0,.5),0 0 0 1px #43454A;--btn:#393B40;--btnb:#4E5157;--field:#1E1F22;
+ --sk:#CF8E6D;--ss:#6AAB73;--sc:#7A7E85;--sn:#2AACB8;--sf:#56A8F5;--st:#BCBEC4;--sl:#20999D;--sm:#B3AE60;--hlrow:#26282E;
+}
+:root[data-theme=light]{
+ --frame:#E4E6EB;--editor:#FFFFFF;--panel:#F7F8FA;--card:#FFFFFF;--code:#F7F8FA;--pop:#FFFFFF;
+ --border:#DFE1E5;--border2:#C9CCD6;--fg:#000000;--muted:#6C707E;--faint:#A8ADBD;
+ --accent:#3574F0;--accent-tx:#2E62D1;--accent-soft:rgba(53,116,240,.10);--sel:#D4E2FF;--hover:rgba(0,0,0,.045);
+ --warn:#B07800;--warn-soft:rgba(224,160,0,.10);--err:#CC2F3C;--err-soft:rgba(220,60,70,.07);--ok:#1F8A3A;
+ --add:rgba(70,170,90,.16);--del:rgba(230,80,80,.13);--addtx:#1C7A33;--deltx:#C2303C;
+ --shadow:0 10px 28px rgba(0,0,0,.16),0 0 0 1px #DFE1E5;--btn:#FFFFFF;--btnb:#C9CCD6;--field:#FFFFFF;
+ --sk:#0033B3;--ss:#067D17;--sc:#8C8C8C;--sn:#1750EB;--sf:#00627A;--st:#000000;--sl:#20999D;--sm:#9E880D;--hlrow:#F5F8FE;
+}
+
+/* ---------- prototype bar (outside the product) ---------- */
+#bar{height:62px;padding:6px 12px;background:#0E0F11;color:#C9CCD3;border-bottom:1px solid #24262A;display:flex;flex-direction:column;gap:6px;font-size:12px}
+.bar-row{display:flex;align-items:center;gap:4px;height:22px;white-space:nowrap;min-width:0}
+.bar-brand{font-weight:600;color:#fff;margin-right:10px;font-size:12.5px}
+.bar-brand span{font-weight:400;color:#80848D;margin-left:6px}
+.bb{height:22px;min-width:30px;padding:0 8px;border:1px solid #2E3035;background:#17181B;border-radius:5px;color:#C9CCD3;font-size:12px;text-align:center}
+.bb:hover{background:#202226}
+.bb.on{background:#3574F0;border-color:#3574F0;color:#fff}
+.bar-sep{width:1px;height:16px;background:#2E3035;margin:0 8px;flex:none}
+.bar-cap{color:#8B8F98;margin-left:10px;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.bar-lbl{color:#80848D;margin-right:4px}
+.sp{flex:1 1 auto;min-width:0}
+
+/* ---------- IDE frame ---------- */
+.ide{height:calc(100% - 62px);background:var(--frame);display:flex;flex-direction:column;color:var(--fg)}
+.mt{height:40px;flex:none;display:flex;align-items:center;gap:6px;padding:0 10px}
+.lights{display:flex;gap:7px;margin-right:10px}.lights i{width:11px;height:11px;border-radius:50%;background:var(--border2);display:block}
+.mtw{display:flex;align-items:center;gap:6px;height:28px;padding:0 8px;border-radius:6px;color:var(--fg);font-weight:500}
+.mtw:hover{background:var(--hover)}
+.av{width:20px;height:20px;border-radius:5px;background:#3574F0;color:#fff;font-size:11px;font-weight:600;display:grid;place-items:center}
+.mid{flex:1;min-height:0;display:flex;padding:0 0 0 0}
+.stripe{width:40px;flex:none;display:flex;flex-direction:column;align-items:center;gap:4px;padding:2px 0 8px}
+.stripe .grow{flex:1}
+.sbtn{position:relative;width:30px;height:30px;border-radius:6px;display:grid;place-items:center;color:var(--muted)}
+.sbtn:hover{background:var(--hover)}
+.sbtn.on{background:var(--sel);color:var(--fg)}
+.badge{position:absolute;top:-2px;right:-3px;min-width:15px;height:15px;padding:0 4px;border-radius:8px;background:var(--accent);color:#fff;font-size:10px;font-weight:600;line-height:15px;text-align:center;box-shadow:0 0 0 2px var(--frame)}
+.island{background:var(--panel);border-radius:10px;overflow:hidden;min-height:0}
+.ed{flex:1;min-width:0;background:var(--editor);display:flex;flex-direction:column;margin:0 6px 6px 0;position:relative}
+.twwrap{flex:none;margin:0 0 6px 0;position:relative;display:flex}
+.tw{flex:1;display:flex;flex-direction:column;min-width:0;position:relative}
+.sbar{height:26px;flex:none;display:flex;align-items:center;gap:14px;padding:0 12px;color:var(--muted);font-size:12px}
+.crumbs{display:flex;align-items:center;gap:4px}
+.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round;vertical-align:middle}
+.i .f{fill:currentColor;stroke:none}
+.i.s14{width:14px;height:14px}
+.i.s12{width:12px;height:12px}
+
+/* editor */
+.tabs{height:38px;flex:none;display:flex;align-items:stretch;border-bottom:1px solid var(--border);padding:0 6px;gap:2px;overflow:hidden}
+.tab{display:flex;align-items:center;gap:6px;padding:0 10px;color:var(--muted);position:relative;white-space:nowrap}
+.tab:hover{color:var(--fg)}
+.tab.on{color:var(--fg)}
+.tab.on::after{content:"";position:absolute;left:6px;right:6px;bottom:0;height:2px;border-radius:2px;background:var(--accent)}
+.tab .x{opacity:.0;width:16px;height:16px;border-radius:4px;display:grid;place-items:center}
+.tab:hover .x,.tab.on .x{opacity:.7}
+.code{flex:1;overflow:auto;padding:8px 0;font:13px/20px "JetBrains Mono",ui-monospace,Menlo,monospace;outline:none}
+.cl{display:flex;white-space:pre}
+.cl.hl{background:var(--hlrow)}
+.gn{width:56px;flex:none;text-align:right;padding-right:22px;color:var(--faint);user-select:none}
+.xk{color:var(--sk)}.xs{color:var(--ss)}.xc{color:var(--sc);font-style:italic}.xn{color:var(--sn)}.xf{color:var(--sf)}.xt{color:var(--st)}.xl{color:var(--sl)}.xm{color:var(--sm)}
+.edbanner{display:flex;align-items:center;gap:10px;padding:8px 14px;background:var(--accent-soft);border-bottom:1px solid var(--border);flex:none}
+.dv{flex:1;display:grid;grid-template-columns:1fr 1fr;min-height:0;overflow:auto}
+.dv .col{border-right:1px solid var(--border);min-width:0;overflow-x:auto;scrollbar-width:thin}
+.dv .col>div{min-width:max-content}
+.dv h4{margin:0;padding:6px 14px;font:600 12px Inter,system-ui,sans-serif;color:var(--muted);border-bottom:1px solid var(--border);position:sticky;top:0;background:var(--editor)}
+.dv .cl{font:12.5px/20px "JetBrains Mono",ui-monospace,Menlo,monospace}
+.dv .gn{width:44px;padding-right:12px}
+.cl.a{background:var(--add)}.cl.d{background:var(--del)}.cl.e{background:repeating-linear-gradient(135deg,transparent 0 6px,var(--hover) 6px 7px)}
+.logbar{display:flex;align-items:center;gap:8px;padding:6px 12px;border-bottom:1px solid var(--border);flex:none}
+.seg{display:flex;border:1px solid var(--border2);border-radius:6px;overflow:hidden}
+.seg button{padding:2px 10px;font-size:12px}
+.seg button.on{background:var(--sel)}
+.logl{display:flex;gap:12px;white-space:pre;font:12.5px/20px "JetBrains Mono",ui-monospace,Menlo,monospace;padding:0 14px}
+.lv{width:44px;flex:none;font-weight:600}
+.lv.E{color:var(--err)}.lv.W{color:var(--warn)}.lv.I{color:var(--muted)}
+.lt{color:var(--faint);flex:none}
+.logl>span:last-child{white-space:pre-wrap;overflow-wrap:anywhere;min-width:0}
+.anno{position:absolute;left:16px;bottom:16px;max-width:430px;padding:12px 14px;border-radius:10px;background:var(--panel);box-shadow:var(--shadow);font-size:12px;color:var(--muted)}
+.anno b{color:var(--fg)}
+.anno ol{margin:6px 0 0 18px;padding:0}
+
+/* ---------- tool window ---------- */
+.tw-h{height:40px;flex:none;display:flex;align-items:center;gap:4px;padding:0 6px 0 12px;border-bottom:1px solid var(--border)}
+.tw-title{font-weight:600;margin-right:6px;white-space:nowrap}
+.switch{flex:1 1 auto;min-width:0;height:28px;display:flex;align-items:center;gap:6px;padding:0 6px 0 8px;border:1px solid var(--border2);border-radius:6px;background:var(--field)}
+.switch:hover{border-color:var(--faint)}
+.switch:disabled{opacity:.6}
+.switch .nm{font-weight:600;white-space:nowrap;flex:none}
+.switch .tt{color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;flex:1}
+.switch .i:last-child{color:var(--muted)}
+.count{flex:none;height:22px;min-width:22px;padding:0 7px;border-radius:11px;background:var(--accent);color:#fff;font-size:12px;font-weight:600;text-align:center;line-height:22px}
+.ib{width:28px;height:28px;flex:none;border-radius:6px;display:grid;place-items:center;color:var(--muted)}
+.ib:hover{background:var(--hover);color:var(--fg)}
+.ib.sm{width:24px;height:24px}
+.ib.on{background:var(--hover);color:var(--fg)}
+.c-acc{color:var(--accent-tx)}.c-ok{color:var(--ok)}.c-err{color:var(--err)}.c-warn{color:var(--warn)}.c-mut{color:var(--muted)}.c-fg{color:var(--fg)}
+.banner{flex:none;display:flex;align-items:center;gap:8px;min-height:34px;padding:4px 6px 4px 12px;background:var(--accent-soft);border-bottom:1px solid var(--border)}
+.banner .bt{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.banner .bt b{font-weight:600}
+.txw{flex:1;min-height:0;position:relative;display:flex}
+.tx{-webkit-mask-image:linear-gradient(to bottom,transparent 0,#000 14px);mask-image:linear-gradient(to bottom,transparent 0,#000 14px);flex:1;overflow-y:auto;overflow-x:hidden;padding:12px 12px 16px;outline:none;scrollbar-width:thin}
+.newest{position:absolute;left:50%;bottom:8px;transform:translateX(-50%);display:none;align-items:center;gap:4px;height:24px;padding:0 10px;border-radius:12px;background:var(--pop);box-shadow:var(--shadow);font-size:12px}
+.txw.up .newest{display:flex}
+
+/* entries */
+.e{margin:0 0 12px}
+.who{display:flex;align-items:center;gap:6px;font-weight:600;margin-bottom:4px;min-width:0}
+.who .t{margin-left:auto;font-weight:400;color:var(--muted);font-size:12px}
+.mav{width:18px;height:18px;border-radius:5px;display:grid;place-items:center;font-size:10px;font-weight:700;background:var(--hover);color:var(--muted);flex:none;border:1px solid var(--border)}
+.ubox{padding:8px 10px;border-radius:8px;background:var(--card);border:1px solid var(--border);white-space:pre-wrap;overflow-wrap:anywhere}
+.ubox .chip{margin:0 0 6px}
+.txt{white-space:pre-wrap;overflow-wrap:anywhere}
+.row{display:flex;align-items:center;gap:7px;width:100%;min-height:26px;padding:3px 6px;margin:0 0 2px;border-radius:6px;min-width:0}
+.row:hover{background:var(--hover)}
+.row .verb{font-weight:500;flex:none}
+.row .tgt{color:var(--fg);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;flex:0 1 auto}
+.row .meta{color:var(--muted);white-space:nowrap;flex:none}
+.row .rt{margin-left:auto;display:flex;align-items:center;gap:5px;color:var(--muted);font-size:12px;flex:none;padding-left:6px}
+.row .ti{color:var(--muted)}
+.th .rl{color:var(--muted)}
+.rowgrp{margin:0 0 10px}
+.rowgrp+.e,.rowgrp+.card,.rowgrp+.sys,.rowgrp+.res{margin-top:10px}
+.out{margin:2px 0 6px 29px;padding:8px 10px;border-radius:6px;background:var(--code);border:1px solid var(--border);font-size:12px;line-height:18px;white-space:pre;overflow-x:auto;color:var(--fg)}
+.thb{margin:0 0 6px 29px;color:var(--muted);white-space:pre-wrap}
+.minor{font-size:12px;color:var(--accent-tx);margin:0 0 6px 29px;display:inline-block}
+.plan{padding:8px 10px;border-radius:8px;border:1px solid var(--border);margin:0 0 12px}
+.plan-h{display:flex;align-items:center;gap:7px;font-weight:500;margin-bottom:4px}
+.plan-h span{color:var(--muted);font-weight:400}
+.pi{display:flex;align-items:flex-start;gap:7px;padding:2px 0 2px 1px}
+.pi .i{margin-top:2px}
+.pi.ok{color:var(--muted)}
+.pi.ok span{text-decoration:line-through;text-decoration-color:var(--faint)}
+.sys{display:flex;align-items:flex-start;gap:7px;color:var(--muted);font-size:12px;margin:0 0 10px;padding:0 6px}
+.sys .i{margin-top:1px}
+.sys.warn{color:var(--fg)}
+.sys.warn .i{color:var(--warn)}
+.res{display:flex;align-items:flex-start;gap:7px;font-size:12px;padding:4px 6px;margin:0 0 8px;color:var(--muted)}
+.res .i{margin-top:1px}
+.res q{color:var(--fg)}
+
+/* cards */
+.card{position:relative;border:1px solid var(--border);border-radius:8px;background:var(--card);padding:10px 12px 10px 14px;margin:0 0 12px;outline:none}
+.card::before{content:"";position:absolute;left:-1px;top:-1px;bottom:-1px;width:3px;border-radius:8px 0 0 8px;background:transparent}
+.card.b-acc::before{background:var(--accent)}
+.card.b-err::before{background:var(--err)}
+.card.b-warn::before{background:var(--warn)}
+.card-h{display:flex;align-items:flex-start;gap:8px;font-weight:600;margin-bottom:6px}
+.card-h .i{margin-top:1px}
+.card-h .ct{min-width:0;overflow-wrap:anywhere}
+.card p{margin:0 0 6px}
+.card .muted{color:var(--muted)}
+.clamp{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.acts{display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:6px;margin-top:8px}
+.acts.l{justify-content:flex-start}
+.acts .sp{flex:1 1 0}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:26px;padding:0 11px;border-radius:5px;border:1px solid var(--btnb);background:var(--btn);white-space:nowrap;font-size:13px;flex:none}
+.btn:hover{filter:brightness(1.08)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+.btn.sm{height:24px;padding:0 8px;font-size:12px}
+.btn.ghost{border-color:transparent;background:transparent;color:var(--accent-tx);padding:0 4px}
+.btn.ghost:hover{background:var(--hover);filter:none}
+.btn:disabled{opacity:.45;filter:none}
+.btn .kbd,.tb .kbd{margin-left:2px}
+.kbd{font:11px/1 "JetBrains Mono",ui-monospace,monospace;color:var(--muted)}
+.btn.primary .kbd{color:rgba(255,255,255,.8)}
+.det{background:none;border:0;color:var(--accent-tx);font-size:12px;display:inline-flex;align-items:center;gap:2px;height:24px;padding:0 4px;border-radius:4px}
+.det:hover{background:var(--hover)}
+.frow{display:flex;align-items:center;gap:7px;min-height:24px;padding:2px 4px;margin:0 -4px;border-radius:5px;min-width:0}
+.frow:hover{background:var(--hover)}
+.frow .fp{font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;flex:0 1 auto}
+.frow .fs{color:var(--muted);font-size:12px;margin-left:auto;padding-left:8px;flex:none}
+.add{color:var(--addtx);font:12px "JetBrains Mono",ui-monospace,monospace;flex:none}
+.del{color:var(--deltx);font:12px "JetBrains Mono",ui-monospace,monospace;flex:none}
+.diff{margin:6px 0;border:1px solid var(--border);border-radius:6px;background:var(--code);font-size:12px;line-height:19px;overflow:hidden;position:relative}
+.diff .sc-x{overflow-x:auto;scrollbar-width:thin}
+.diff .dl{display:flex;white-space:pre;min-width:max-content}
+.diff .ln{width:30px;flex:none;text-align:right;padding-right:6px;color:var(--faint)}
+.diff .sg{width:16px;flex:none;text-align:center;color:var(--muted)}
+.diff .dl.a{background:var(--add)}.diff .dl.a .sg{color:var(--addtx)}
+.diff .dl.d{background:var(--del)}.diff .dl.d .sg{color:var(--deltx)}
+.diff .dmore{padding:2px 8px;color:var(--muted);font-family:Inter,system-ui,sans-serif;border-top:1px solid var(--border)}
+.diff::after{content:"";position:absolute;top:0;right:0;bottom:24px;width:28px;background:linear-gradient(90deg,transparent,var(--code));pointer-events:none}
+.cmd{margin:4px 0 4px;padding:7px 10px;border-radius:6px;background:var(--code);border:1px solid var(--border);font-size:12.5px;line-height:19px;white-space:pre-wrap;overflow-wrap:anywhere}
+.cmd .pr{color:var(--muted);user-select:none}
+.cwd{font-size:12px;color:var(--muted);margin:0 0 6px}
+.cwd .mono{color:var(--fg)}
+.scope{font-size:12px;color:var(--muted)}
+.note{display:flex;gap:6px;margin-top:8px}
+.fld{flex:1;min-width:0;height:26px;padding:0 8px;border:1px solid var(--border2);border-radius:5px;background:var(--field);outline:none}
+.fld:focus{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+.raw{margin:6px 0;border:1px solid var(--border);border-radius:6px;background:var(--code)}
+.raw-h{display:flex;align-items:center;gap:6px;padding:2px 4px 2px 10px;border-bottom:1px solid var(--border);font-size:12px;color:var(--muted)}
+.raw pre{margin:0;padding:8px 10px;font-size:12px;line-height:18px;white-space:pre-wrap;overflow-wrap:anywhere}
+.logline{font-size:12px;padding:6px 8px;border-radius:6px;background:var(--code);border:1px solid var(--border);overflow-wrap:anywhere;margin:4px 0 6px}
+.meth{margin:0 0 8px}
+.meth .md{font-size:12px;color:var(--muted);margin:3px 0 0 2px}
+.form{display:grid;grid-template-columns:auto 1fr;gap:8px 10px;align-items:center;margin:8px 0 2px}
+.form label{color:var(--muted)}
+.sel{display:flex;align-items:center;gap:6px;height:26px;padding:0 6px 0 8px;border:1px solid var(--border2);border-radius:5px;background:var(--field);min-width:0}
+.sel span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.warnline{display:flex;gap:6px;align-items:flex-start;font-size:12px;margin:0 0 6px}
+.warnline .i{color:var(--warn);margin-top:1px}
+
+/* chat answer */
+.ans p{margin:0 0 8px}
+.ans code{font-size:12px;padding:1px 4px;border-radius:4px;background:var(--code);border:1px solid var(--border)}
+.cb{border:1px solid var(--border);border-radius:8px;background:var(--code);margin:0 0 8px;overflow:hidden}
+.cb-h{display:flex;align-items:center;gap:2px;height:30px;padding:0 4px 0 10px;border-bottom:1px solid var(--border);color:var(--muted);font-size:12px}
+.cb pre{margin:0;padding:8px 10px;font-size:12px;line-height:19px;overflow-x:auto;scrollbar-width:thin}
+.caret{display:inline-block;width:7px;height:14px;background:var(--accent);vertical-align:-2px;margin-left:1px}
+.afoot{display:flex;align-items:center;gap:2px;font-size:12px;color:var(--muted)}
+.afoot .btn.ghost{color:var(--muted);height:22px}
+.empty{padding:28px 10px 0;color:var(--muted);text-align:center}
+.empty .big{width:28px;height:28px;color:var(--faint);margin-bottom:8px}
+.empty b{display:block;color:var(--fg);font-weight:600;margin-bottom:4px;font-size:14px}
+.start{padding:8px 4px}
+.start h2{font-size:15px;margin:6px 0 4px;font-weight:600}
+.start .lead{color:var(--muted);margin-bottom:16px}
+.sc-card{border:1px solid var(--border);border-radius:10px;background:var(--card);padding:12px 14px;margin-bottom:10px}
+.sc-card h3{margin:0 0 4px;font-size:13px;font-weight:600;display:flex;align-items:center;gap:8px}
+.sc-card p{color:var(--muted)}
+
+/* status line and composer */
+.status{flex:none;display:flex;align-items:center;gap:7px;height:32px;padding:0 6px 0 12px;border-top:1px solid var(--border);min-width:0}
+.status .sw{font-weight:600;flex:none}
+.status .sd{color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;flex:1}
+.status .sd .c-warn{color:var(--warn)}
+.status .ro{color:var(--muted);font-size:12px;white-space:nowrap;flex:none}
+.cmp{flex:none;margin:0 8px 8px;border:1px solid var(--border2);border-radius:8px;background:var(--field);padding:6px 6px 4px 8px}
+.cmp:focus-within{border-color:var(--accent)}
+.cmp.ask{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+.cmp.dis{opacity:.7}
+.status + .cmp,.cmp.first{margin-top:0}
+.cmp-top{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-height:24px}
+.chip{display:inline-flex;align-items:center;gap:5px;height:22px;padding:0 7px;border-radius:5px;border:1px solid var(--border2);font-size:12px;color:var(--fg);max-width:100%;white-space:nowrap}
+.chip.off{border-style:dashed;color:var(--muted)}
+.chip.on{background:var(--accent-soft);border-color:var(--accent)}
+.chip.q{border-color:var(--border2);background:var(--hover)}
+.chip .x{display:grid;place-items:center;width:14px;height:14px;border-radius:3px}
+.ta{display:block;width:100%;resize:none;border:0;outline:none;background:transparent;padding:4px 0;min-height:40px;line-height:20px}
+.ta::placeholder{color:var(--muted)}
+.ctb{display:flex;align-items:center;gap:0;min-width:0}
+.ctb .tb .i{width:14px;height:14px}
+.tb{display:inline-flex;align-items:center;gap:4px;height:24px;padding:0 4px;border-radius:5px;color:var(--muted);white-space:nowrap;font-size:12px;min-width:0;flex:0 1 auto;overflow:hidden}
+.tb span{overflow:hidden;text-overflow:ellipsis}
+.tb:hover{background:var(--hover);color:var(--fg)}
+.tb.warn{color:var(--fg)}
+.tb.warn .i:first-child{color:var(--warn)}
+.tb.ro{cursor:default}
+.tb:focus-visible,.tb.kf{outline-offset:0!important}
+.tag{font-size:10.5px;padding:0 5px;border-radius:4px;border:1px solid var(--border2);color:var(--muted);line-height:15px}
+.send{margin-left:auto;flex:none;padding:0 10px}
+.ctb .tb:first-child{margin-left:-4px}
+.changes{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--accent-tx);padding:0 0 4px;border-bottom:1px solid var(--border);margin:0 -2px 4px;}
+.ended{flex:none;margin:0 8px 8px;padding:8px 10px;border:1px dashed var(--border2);border-radius:8px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.ended span{flex:1 1 140px;color:var(--muted)}
+
+/* popups */
+#layer{position:fixed;inset:0;pointer-events:none;z-index:10}
+#layer>*{pointer-events:auto}
+.pop{position:fixed;background:var(--pop);border-radius:10px;box-shadow:var(--shadow);padding:4px;color:var(--fg);max-height:calc(100vh - 120px);overflow:auto}
+.pop-h{display:flex;align-items:center;gap:8px;padding:6px 8px 6px;font-weight:600}
+.pop-h .fld{height:24px;font-weight:400;font-size:12px}
+.mg{padding:8px 8px 3px;font-size:11.5px;font-weight:600;color:var(--muted)}
+.mi{display:flex;align-items:center;gap:8px;width:100%;min-height:26px;padding:3px 8px;border-radius:6px;min-width:0}
+.mi:hover,.mi:focus{background:var(--sel);outline:none}
+.mi:disabled{color:var(--muted);background:none}
+.mi .ml{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mi .mr{color:var(--muted);font-size:12px;flex:none}
+.msep{height:1px;background:var(--border);margin:4px 6px}
+.srow .sn{flex:1;min-width:0;display:flex;align-items:baseline;gap:0;overflow:hidden;white-space:nowrap}
+.srow .sn b{font-weight:600;flex:none}
+.srow .sn .stt{color:var(--muted);overflow:hidden;text-overflow:ellipsis;min-width:0}
+.srow .sn .shown{color:var(--muted);font-size:11.5px;margin-left:6px;flex:none}
+.srow .sw{flex:none;font-size:12px}
+.srow .sa{flex:none;width:62px;text-align:right;color:var(--muted);font-size:12px}
+.srow .dot{width:6px;height:6px;border-radius:50%;flex:none;background:transparent}
+.srow .dot.on{background:var(--accent)}
+.srow.cur{background:var(--hover)}
+.srow2{flex-direction:column;align-items:stretch;gap:0;padding:4px 8px}
+.srow2 .l1,.srow2 .l2{display:flex;align-items:center;gap:8px;min-width:0}
+.srow2 .l2{padding-left:24px;font-size:12px;color:var(--muted)}
+.mrow{align-items:flex-start;padding:5px 8px}
+.mrow .rad{width:14px;height:14px;border-radius:50%;border:1.5px solid var(--border2);margin-top:2px;flex:none;display:grid;place-items:center}
+.mrow .rad.on{border-color:var(--accent)}
+.mrow .rad.on::after{content:"";width:6px;height:6px;border-radius:50%;background:var(--accent)}
+.mrow .mt2{flex:1;min-width:0}
+.mrow .mt2 .an{color:var(--muted)}
+.mrow .mt2 .wn{display:flex;gap:6px;color:var(--fg);font-size:12px;margin-top:2px}
+.mrow .mt2 .wn .i{color:var(--warn)}
+.confirm{margin:4px;padding:10px;border-radius:8px;background:var(--warn-soft);border:1px solid var(--border)}
+.confirm p{margin:0 0 8px}
+.pinfo{padding:8px 10px 10px}
+.pinfo p{margin:0 0 8px}
+.pinfo .path{font-size:12px;padding:5px 8px;border-radius:5px;background:var(--code);border:1px solid var(--border);margin:0 0 8px}
+.toast{position:fixed;left:50%;bottom:46px;transform:translateX(-50%);max-width:560px;padding:8px 14px;border-radius:8px;background:var(--pop);box-shadow:var(--shadow);font-size:12.5px;z-index:20;color:var(--fg)}
+.modal-bg{position:fixed;inset:0;background:rgba(0,0,0,.35);display:grid;place-items:center}
+.modal{width:520px;background:var(--panel);border-radius:12px;box-shadow:var(--shadow);padding:16px 18px}
+.modal h3{margin:0 0 4px;font-size:14px}
+.modal .found{display:flex;align-items:center;gap:10px;padding:8px 0;border-top:1px solid var(--border)}
+.modal .found .ml{flex:1;min-width:0}
+.modal .found .ml div:last-child{color:var(--muted);font-size:12px}
+
+/* focus (S14) */
+:focus{outline:none}
+:focus-visible,.kf{outline:2px solid var(--accent)!important;outline-offset:2px}
+.mi:focus-visible,.row:focus-visible,.frow:focus-visible,.srow:focus-visible{outline-offset:-2px;background:var(--sel)}
+.card:focus-visible,.card.kf{outline-offset:2px}
+.ta:focus-visible{outline:none!important}
+.grey .tw,.grey #layer .pop{filter:grayscale(1)}
+
+/* narrow */
+.tw.narrow .tx{padding:10px 8px 14px}
+.tw.narrow .card{padding:9px 10px 9px 12px}
+.tw.narrow .cmp{margin:0 6px 6px}
+.tw.narrow .out,.tw.narrow .thb,.tw.narrow .minor{margin-left:22px}
+</style>
+</head>
+<body>
+<div id="bar"></div>
+<div id="ide" class="ide"></div>
+<div id="layer"></div>
+<div id="live" class="sr" aria-live="polite"></div>
+<script>
+"use strict";
+const $=s=>document.querySelector(s);
+const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let _u=0;const uid=()=>'e'+(++_u);
+
+/* ---------- icons: own 16 px SVGs, 1.5 px stroke ---------- */
+const BUB='M2.5 4a1.5 1.5 0 0 1 1.5-1.5h8A1.5 1.5 0 0 1 13.5 4v5.5A1.5 1.5 0 0 1 12 11H7.2L4.5 13.4V11H4a1.5 1.5 0 0 1-1.5-1.5z';
+const SHIELD='M8 1.9 13 3.7v3.9c0 3.1-2.1 5.3-5 6.5-2.9-1.2-5-3.4-5-6.5V3.7z';
+const P={
+ working:'<circle cx="8" cy="8" r="5.75"/><path class="f" d="M8 2.25a5.75 5.75 0 0 0 0 11.5z"/>',
+ approval:`<path d="${SHIELD}"/><path d="M5.9 8h4.2"/>`,
+ input:`<path d="${BUB}"/><path d="M6.6 5.4a1.45 1.45 0 1 1 2.1 1.3c-.45.24-.7.55-.7 1v.1"/><circle class="f" cx="8" cy="9.2" r=".7"/>`,
+ signin:'<circle cx="5.2" cy="8" r="2.7"/><path d="M7.9 8h6.1M12.2 8v2.3M14 8v1.7"/>',
+ failed:'<path d="M7.1 2.6a1 1 0 0 1 1.8 0l5.4 9.6a1 1 0 0 1-.9 1.5H2.6a1 1 0 0 1-.9-1.5z"/><path d="M8 6.2v3.1"/><circle class="f" cx="8" cy="11.4" r=".75"/>',
+ done:'<circle cx="8" cy="8" r="5.75"/><path d="m5.5 8.2 1.7 1.7 3.3-3.6"/>',
+ idle:'<circle cx="8" cy="8" r="5.25"/>',
+ stopped:'<rect x="3.5" y="3.5" width="9" height="9" rx="1.5"/>',
+ terminal:'<rect x="1.75" y="2.75" width="12.5" height="10.5" rx="1.75"/><path d="m4.6 6.2 2 1.8-2 1.8M8.2 10.2h3"/>',
+ thought:'<path d="M8 2.4 13.6 8 8 13.6 2.4 8z"/>',
+ read:'<path d="M4 1.9h5.2l2.8 2.8v9.4H4z"/><path d="M9 2v3h3M6 8h4M6 10.5h4"/>',
+ search:'<circle cx="7" cy="7" r="4.2"/><path d="m10.1 10.1 3.6 3.6"/>',
+ edit:'<path d="m10.6 2.6 2.8 2.8-7.7 7.7-3.4.6.6-3.4z"/><path d="m9.2 4 2.8 2.8"/>',
+ run:'<path d="M5 3.1v9.8a.5.5 0 0 0 .76.43l7.6-4.9a.5.5 0 0 0 0-.84l-7.6-4.9A.5.5 0 0 0 5 3.1z"/>',
+ fetch:'<path d="M8 2.2v7.3M5.1 6.7 8 9.6l2.9-2.9M2.6 10.6v2.6h10.8v-2.6"/>',
+ trash:'<path d="M3 4.5h10M6.2 4.5V3h3.6v1.5M4.4 4.5l.6 9h6l.6-9"/>',
+ plus:'<path d="M8 3v10M3 8h10"/>',
+ more:'<circle class="f" cx="3.5" cy="8" r="1.1"/><circle class="f" cx="8" cy="8" r="1.1"/><circle class="f" cx="12.5" cy="8" r="1.1"/>',
+ minus:'<path d="M3.5 8h9"/>',
+ chev:'<path d="m4.5 6.2 3.5 3.5 3.5-3.5"/>',
+ chevr:'<path d="m6.2 4.5 3.5 3.5-3.5 3.5"/>',
+ chevl:'<path d="M9.8 4.5 6.3 8l3.5 3.5"/>',
+ x:'<path d="m4.5 4.5 7 7m0-7-7 7"/>',
+ stop:'<rect class="f" x="4" y="4" width="8" height="8" rx="1.5"/>',
+ send:'<path d="M8 13V3.5M4 7.2 8 3.2l4 4"/>',
+ mode:`<path d="${SHIELD}"/>`,
+ model:'<rect x="4" y="4" width="8" height="8" rx="1.5"/><path d="M6.3 1.8V4M9.7 1.8V4M6.3 12v2.2M9.7 12v2.2M1.8 6.3H4M1.8 9.7H4M12 6.3h2.2M12 9.7h2.2"/>',
+ info:'<circle cx="8" cy="8" r="5.75"/><path d="M8 7.3v3.6"/><circle class="f" cx="8" cy="5.1" r=".75"/>',
+ copy:'<rect x="5.2" y="5.2" width="8" height="8" rx="1.5"/><path d="M10.8 5.2V3.6a1 1 0 0 0-1-1H3.6a1 1 0 0 0-1 1v6.2a1 1 0 0 0 1 1h1.6"/>',
+ undo:'<path d="M5.5 3.5 2.6 6.4l2.9 2.9"/><path d="M2.8 6.4h6.7a3.8 3.8 0 0 1 0 7.6H7"/>',
+ diff:'<rect x="2" y="2.5" width="5" height="11" rx="1"/><rect x="9" y="2.5" width="5" height="11" rx="1"/>',
+ log:'<path d="M3 3.5h10M3 6.5h10M3 9.5h7M3 12.5h5"/>',
+ file:'<path d="M4 1.9h5.2l2.8 2.8v9.4H4z"/><path d="M9 2v3h3"/>',
+ fileadd:'<path d="M4 1.9h5.2l2.8 2.8v9.4H4z"/><path d="M8 7v4.5M5.75 9.25h4.5"/>',
+ check:'<path d="m3.5 8.4 2.9 2.9 6.1-6.6"/>',
+ plan:'<path d="M2.5 4.2 3.6 5.3 5.5 3.3M2.5 9.2l1.1 1.1 1.9-2M7.5 4.3h6M7.5 9.3h6M7.5 13h4"/>',
+ insert:'<path d="M8 2.5v7M5 6.5l3 3 3-3M3 12.5h10"/>',
+ replace:'<path d="M3 5.5h8.5L9.3 3.3M13 10.5H4.5l2.2 2.2"/>',
+ down:'<path d="M8 3v9.5M4 8.8l4 4 4-4"/>',
+ restart:'<path d="M13 8a5 5 0 1 1-1.5-3.6"/><path d="M11.8 1.9v2.8H9"/>',
+ ext:'<path d="M9.5 2.5h4v4M13.5 2.5 7.5 8.5M12 9.5v3.5a.5.5 0 0 1-.5.5H3a.5.5 0 0 1-.5-.5V4.5A.5.5 0 0 1 3 4h3.5"/>',
+ chat:`<path d="${BUB}"/><path d="M5.5 5.8h5M5.5 8h3"/>`,
+ folder:'<path d="M2 4.2a1 1 0 0 1 1-1h3.3l1.4 1.5H13a1 1 0 0 1 1 1V12a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1z"/>',
+ branch:'<circle cx="4.5" cy="3.8" r="1.5"/><circle cx="4.5" cy="12.2" r="1.5"/><circle cx="11.5" cy="5.5" r="1.5"/><path d="M4.5 5.3v5.4M11.5 7c0 2.5-3 2.5-6.2 4"/>',
+ gear:'<circle cx="8" cy="8" r="2.2"/><path d="M8 1.8v2M8 12.2v2M1.8 8h2M12.2 8h2M3.6 3.6 5 5M11 11l1.4 1.4M3.6 12.4 5 11M11 5l1.4-1.4"/>',
+ bell:'<path d="M4 11V7.2a4 4 0 0 1 8 0V11l1.2 1.3H2.8zM6.6 13.8a1.5 1.5 0 0 0 2.8 0"/>',
+ db:'<ellipse cx="8" cy="3.8" rx="5" ry="1.8"/><path d="M3 3.8v8.4c0 1 2.2 1.8 5 1.8s5-.8 5-1.8V3.8M3 8c0 1 2.2 1.8 5 1.8s5-.8 5-1.8"/>',
+ commit:'<circle cx="8" cy="8" r="2.5"/><path d="M1.8 8h3.7M10.5 8h3.7"/>',
+ structure:'<path d="M3 3h4v3H3zM9 10h4v3H9zM5 6v5.5h4"/>',
+ rust:'<circle cx="8" cy="8" r="5.5"/><path d="M6 10.5V5.5h2.4a1.4 1.4 0 0 1 0 2.8H6M8.2 8.3l1.9 2.2"/>',
+ toml:'<path d="M4 1.9h5.2l2.8 2.8v9.4H4z"/><path d="M6 8h4M8 8v4"/>',
+};
+const ic=(n,c='')=>`<svg class="i ${c}" viewBox="0 0 16 16" aria-hidden="true">${P[n]||''}</svg>`;
+
+/* ---------- status vocabulary ---------- */
+const STAT={
+ working:{w:'Working',i:'working',c:'c-fg'},
+ answering:{w:'Answering',i:'working',c:'c-fg'},
+ input:{w:'Needs input',i:'input',c:'c-acc',need:1},
+ approval:{w:'Needs approval',i:'approval',c:'c-acc',need:1},
+ signin:{w:'Needs sign-in',i:'signin',c:'c-acc',need:1},
+ failed:{w:'Failed',i:'failed',c:'c-err'},
+ done:{w:'Done',i:'done',c:'c-ok'},
+ idle:{w:'Idle',i:'idle',c:'c-mut'},
+ ready:{w:'Ready',i:'idle',c:'c-mut'},
+ stopped:{w:'Stopped',i:'stopped',c:'c-mut'},
+ new:{w:'Not started',i:'terminal',c:'c-mut'},
+};
+function sIcon(s){ if(s.kind==='cc'||s.kind==='earlier') return s.kind==='earlier'?'restart':'terminal'; return STAT[s.status].i; }
+function sCls(s){ return s.kind==='earlier'?'c-mut':STAT[s.status].c; }
+function sWord(s){ if(s.kind==='earlier') return 'Continue…'; if(s.kind==='cc'&&s.status==='input') return 'Answer in terminal'; return STAT[s.status].w; }
+const needs=s=>s.kind!=='earlier'&&STAT[s.status]&&STAT[s.status].need;
+
+const MODES={
+ codex:[{id:'default',our:'Asks before changes',ag:'Default',short:'Asks first'},{id:'ro',our:'Read only',ag:'Read Only',short:'Read only'},{id:'full',our:'Edits and commands without asking',ag:'Full Access',short:'No questions',noq:1}],
+ cc:[{id:'manual',our:'Asks before changes',ag:'Manual',short:'Asks first'},{id:'accept',our:'Edits without asking',ag:'Accept edits',short:'No questions',noq:1},{id:'plan',our:'Plans only',ag:'Plan',short:'Plans only'}],
+};
+const CHAT_MODELS=['llama3.1','qwen2.5-coder:14b','deepseek-coder-v2:16b','mistral-nemo','phi4','codegemma:7b'];
+
+/* ---------- sample code ---------- */
+const PARSER=`use crate::ast::{Expr, List};
+use crate::lexer::{Lexer, Token};
+use crate::error::Result;
+
+pub struct Parser<'a> {
+    lexer: Lexer<'a>,
+    current: Token,
+}
+
+impl<'a> Parser<'a> {
+    pub fn new(src: &'a str) -> Self {
+        let mut lexer = Lexer::new(src);
+        let current = lexer.next_token();
+        Parser { lexer, current }
+    }
+
+    fn peek(&self) -> Token {
+        self.current.clone()
+    }
+
+    /// Parses \`[a, b, c]\` into a list expression.
+    fn parse_list(&mut self) -> Result<List> {
+        self.expect(Token::LBracket)?;
+        let mut items = Vec::new();
+        loop {
+            items.push(self.parse_expr()?);
+            if self.peek() == Token::Comma {
+                self.advance();
+            } else {
+                break;
+            }
+        }
+        self.expect(Token::RBracket)?;
+        Ok(List { items })
+    }
+}`;
+const PARSER_NEW=PARSER.replace('/// Parses `[a, b, c]` into a list expression.','/// Parses `[a, b, c]` and `[a, b, c,]` into a list.').replace('        loop {\n','        // A comma right before `]` ends the list: `[1, 2,]`.\n        while self.peek() != Token::RBracket {\n');
+const LINE0=20; // first line number shown in the editor
+
+function hl(src){
+ const re=/(\/\/[^\n]*)|("(?:\\.|[^"\\])*")|('[a-z]+\b(?!'))|\b(fn|let|mut|pub|use|impl|struct|loop|if|else|break|return|self|Self|crate|while|for|in|match|mod|enum|const|true|false)\b|\b([A-Z][A-Za-z0-9_]*)\b|\b(\d+)\b|\b([a-z_][a-z0-9_]*)(?=\()|([a-z_]+!)/g;
+ let out='',last=0,m;
+ while((m=re.exec(src))){out+=esc(src.slice(last,m.index));const c=m[1]?'xc':m[2]?'xs':m[3]?'xl':m[4]?'xk':m[5]?'xt':m[6]?'xn':m[7]?'xf':'xm';out+=`<span class="${c}">${esc(m[0])}</span>`;last=re.lastIndex;}
+ return out+esc(src.slice(last));
+}
+
+/* ---------- state ---------- */
+const VARIANTS=[
+ ['1','First run','S1 · assistant off, nothing configured: one next step per path'],
+ ['1b','Chat switched off','S1 · chat configured but off; agents not found'],
+ ['2','Empty chat','S2 · chat with a local model, no agents; open file offered, not included'],
+ ['2b','+ menu, no agents','S2 · New session menu when no agent is set up'],
+ ['3','Streaming answer','S3 · answer streams; unfinished code block says writing…'],
+ ['4','Working','S4 · tool rows, collapsed thought, plan, status line with the only Stop, queued message'],
+ ['4b','Stalled','S4 · no event for over a minute: said in the status line'],
+ ['5','Question','S5 · question card; composer accented, focus not moved'],
+ ['6a','Edit approval','S6 · edit request with diff preview; Allow once is pointer-only'],
+ ['6b','Command approval','S6 · shell command shown in full with its folder'],
+ ['6c','Reject with note','S6 · Reject… opens a note that goes to the agent'],
+ ['6d','Diff viewer','S6 · proposal in the IDE diff viewer; the decision stays in AI Chat'],
+ ['7a','Sign-in','S7 · sign-in methods as the session\'s first content'],
+ ['7b','Signing in','S7 · waiting for the agent\'s browser window'],
+ ['8a','Model not in plan','S8 · mapped error, raw details hidden'],
+ ['8b','Details open','S8 · Details replaces the summary in place (masked raw text)'],
+ ['9a','Crashed','S9 · crash card with one cleaned log line; composer replaced'],
+ ['9b','Agent log tab','S9 · stderr lives in an editor tab, cleaned and masked'],
+ ['10a','Turn done','S10 · changed files, Review changes, Undo turn'],
+ ['10b','Undo confirm','S10 · Undo names what it restores and what it cannot'],
+ ['11a','Banner and count','S11 · four sessions; banner and count for the ones that need you'],
+ ['11b','Session switcher','S11 · switcher grouped: Needs you first, with age'],
+ ['11c','Claude Code waits','S11 · terminal session: answer in its terminal'],
+ ['12a','Mode list','S12 · mode picker: our label first, agent\'s name in parentheses'],
+ ['12b','Mode confirm','S12 · a mode without questions needs an explicit Switch'],
+ ['12c','Model set by agent','S12 · the agent offers no model choice: where the model lives'],
+ ['12d','Claude Code start','S12 · Claude Code: mode and model before the terminal opens'],
+ ['12e','Chat models','S12 · chat model picker with local marker'],
+ ['13a','320 px working','S13 · narrow: short labels, step text in tooltip, banner names the count'],
+ ['13b','320 px approval','S13 · narrow approval card: full text, 8 preview lines, buttons wrap only when they do not fit'],
+ ['14','Focus visible','S14 · focus rings on switcher, card and Mode; Allow once skipped by Tab'],
+ ['15a','Light approval','S15 · Ferris IDEA Light'],
+ ['15b','Light switcher','S15 · switcher popup in light'],
+ ['15c','Greyscale check','S15 · switcher in greyscale: shapes and words carry the state'],
+];
+const groupOf=id=>id.replace(/[a-z]$/,'');
+const ST={state:'4',theme:'dark',w:400,userW:400,userTheme:'dark',grey:false};
+let M=null;
+
+/* ---------- entry factories ---------- */
+const E={
+ start:(n='codex-1',m='Asks before changes (Default)')=>({t:'sys',icon:'mode',text:`${n} started in ${m}.`}),
+ prompt:()=>({t:'user',time:'10:41',text:'Accept trailing commas in lists. Add a test.',chips:['parser.rs:20-56']}),
+ thought:()=>({t:'thought',id:uid(),secs:6,text:'The loop ends after an item unless a comma follows. With a trailing comma it calls parse_expr on the closing bracket and fails, so the check for the bracket has to move to the top of the loop.'}),
+ read:()=>({t:'tool',id:uid(),kind:'read',verb:'Read',tgt:'src/parser.rs',st:'done',out:'src/parser.rs · 56 lines\n20  /// Parses `[a, b, c]` into a list expression.\n21  fn parse_list(&mut self) -> Result<List> {\n22      self.expect(Token::LBracket)?;\n…'}),
+ search:()=>({t:'tool',id:uid(),kind:'search',verb:'Search',tgt:'"parse_list"',meta:'· 4 matches',st:'done',out:'src/parser.rs:21     fn parse_list(&mut self) -> Result<List> {\nsrc/parser.rs:88     Token::LBracket => self.parse_list(),\nsrc/expr.rs:14       // see Parser::parse_list\ntests/lists.rs:3     fn parse_list_empty() {'}),
+ plan:(n)=>({t:'plan',items:[['Find where lists are parsed',n>0],['Allow a comma before the closing bracket',n>1],['Add a test for trailing commas',n>2]]}),
+ msg1:()=>({t:'msg',who:'codex-1',text:'The list parser stops at the closing bracket only when the last item has no comma. I\'ll check for the closing bracket at the top of the loop in parse_list, then add a test.'}),
+ run:(st,el)=>({t:'tool',id:uid(),kind:'run',verb:'Run',tgt:'cargo test -p parser',st,el:el||'0:08',out:'running 38 tests\ntest lists::empty ... ok\ntest lists::nested ... ok\ntest lists::trailing_comma ... ok\n…\ntest result: ok. 38 passed; 0 failed'}),
+ edit:()=>({t:'tool',id:uid(),kind:'edit',verb:'Edit',tgt:'src/parser.rs',meta:'',add:3,del:2,st:'done',out:'@@ -20,6 +20,7 @@\n-    /// Parses `[a, b, c]` into a list expression.\n+    /// Parses `[a, b, c]` and `[a, b, c,]` into a list.\n…'}),
+ newtest:()=>({t:'tool',id:uid(),kind:'edit',verb:'Create',tgt:'tests/trailing_comma.rs',meta:'',add:24,del:0,st:'done',out:'#[test]\nfn list_with_trailing_comma() {\n    assert_eq!(parse("[1, 2,]"), parse("[1, 2]"));\n}\n…'}),
+ allowed:(t)=>({t:'res',ok:true,text:`Allowed once: ${t}`}),
+ editCard:()=>({t:'card',k:'edit',id:uid(),files:[{p:'src/parser.rs',a:3,d:2}]}),
+ cmdCard:(cmd='cargo test -p parser -- --nocapture')=>({t:'card',k:'cmd',id:uid(),cmd,cwd:'~/demo'}),
+ turn:(n=1)=>({t:'card',k:'turn',id:uid(),n,time:'10:52',files:[{p:'src/parser.rs',s:'modified',a:3,d:2,i:'edit'},{p:'tests/trailing_comma.rs',s:'added',a:24,d:0,i:'fileadd'}]}),
+ doneMsg:()=>({t:'msg',who:'codex-1',text:'Done. parse_list now accepts a comma right before the closing bracket, and tests/trailing_comma.rs covers lists with and without one. All 38 tests pass.'}),
+};
+function sChat(o){return Object.assign({id:'chat',kind:'chat',name:'Chat',title:'llama3.1 · local',status:'idle',age:'',model:'llama3.1',entries:[],queued:[],draft:'',chips:[{l:'parser.rs',on:false}]},o||{});}
+function sCodex1(o){return Object.assign({id:'codex-1',kind:'agent',agent:'Codex',name:'codex-1',title:'fix the parser',status:'working',wait:0,age:'1m',slAge:'1 min 12 s',slStep:'running cargo test',mode:'default',modes:'codex',modelSet:'Codex',reported:'gpt-5',entries:[],queued:[],draft:'',chips:[{l:'parser.rs:20-56',on:false}]},o||{});}
+function sCodex2(){return {id:'codex-2',kind:'agent',agent:'Codex',name:'codex-2',title:'add an index',status:'approval',wait:40,age:'40s',slAge:'since 0:40',mode:'default',modes:'codex',modelSet:'Codex',queued:[],draft:'',chips:[],
+ entries:[E.start('codex-2'),{t:'user',time:'10:44',text:'Add an index on users.email and run the migration tests.',chips:[]},{t:'tool',id:uid(),kind:'read',verb:'Read',tgt:'migrations/0007_users.sql',st:'done',out:'CREATE TABLE users (\n  id INTEGER PRIMARY KEY,\n  email TEXT NOT NULL\n);'},{t:'msg',who:'codex-2',text:'The index goes into a new migration. First I\'ll run the migration tests to see where they stand.'},E.cmdCard('cargo test -p store -- migrations')]};}
+function sCodex3(){return {id:'codex-3',kind:'agent',agent:'Codex',name:'codex-3',title:'rename module',status:'done',age:'10:15',unseen:true,slAge:'turn ended 10:15',mode:'default',modes:'codex',modelSet:'Codex',queued:[],draft:'',chips:[],
+ entries:[E.start('codex-3'),{t:'user',time:'10:09',text:'Rename the module util to text_util and fix the imports.',chips:[]},{t:'tool',id:uid(),kind:'edit',verb:'Edit',tgt:'6 files',add:7,del:7,st:'done',out:'src/lib.rs, src/text_util.rs, …'},{t:'msg',who:'codex-3',text:'Renamed the module and updated 6 imports. The build is clean.'}]};}
+function sGemini2(o){return Object.assign({id:'gemini-2',kind:'agent',agent:'Gemini CLI',name:'gemini-2',title:'new session',status:'signin',wait:180,age:'3m',slAge:'since 3 min',modes:null,modelSet:'Gemini CLI',queued:[],draft:'',chips:[],
+ entries:[{t:'card',k:'signin',id:uid(),agent:'Gemini CLI',methods:[['Log in with Google','Use your personal Google account.'],['Gemini API key','Use a key from your environment or the agent\'s own settings.'],['Vertex AI','Use a Google Cloud project.']]}]},o||{});}
+function sCC1(){return {id:'cc-1',kind:'cc',agent:'Claude Code',name:'Claude Code',title:'add a test',status:'input',wait:30,age:'30s',slAge:'in its terminal',ccMode:'Asks before changes (Manual)',queued:[],draft:'',chips:[],
+ entries:[{t:'sys',icon:'terminal',text:'Claude Code started in a terminal tab of this project in Asks before changes (Manual).'},{t:'user',time:'10:38',text:'Add a test for the trailing comma in lists.',chips:[]},{t:'sys',icon:'edit',text:'Claude Code changed tests/lists.rs (+18).'},{t:'card',k:'ccwait',id:uid(),text:'Run the new test with --nocapture so you can see the parser output? (y/n)'}]};}
+function sEarlier(){return {id:'cc-old',kind:'earlier',name:'Claude Code',title:'refactor the io layer',status:'idle',age:'Yesterday',entries:[],queued:[],chips:[]};}
+
+function workingEntries(){return [E.start(),E.prompt(),E.thought(),E.read(),E.search(),E.plan(1),E.msg1(),E.run('running')];}
+function doneEntries(){return [E.start(),E.prompt(),E.thought(),E.read(),E.search(),E.plan(3),E.msg1(),E.allowed('edit src/parser.rs'),E.edit(),E.allowed('create tests/trailing_comma.rs'),E.newtest(),E.allowed('run cargo test -p parser'),E.run('done'),E.doneMsg(),E.turn(1)];}
+function world(list,shown,extra){return Object.assign({sessions:list,shown,popup:null,anchor:null,follow:true,tabs:[{id:'parser',title:'parser.rs',icon:'rust'},{id:'lib',title:'lib.rs',icon:'rust'}],tab:'parser',demoFocus:false,logFilter:'all',setup:null},extra||{});}
+
+const PRESETS={
+ '1':()=>world([],null,{setup:{chat:'none',found:true}}),
+ '1b':()=>world([],null,{setup:{chat:'off',found:false}}),
+ '2':()=>world([sChat()],'chat',{noAgents:true}),
+ '2b':()=>world([sChat()],'chat',{noAgents:true,popup:'new',anchor:'newbtn'}),
+ '3':()=>world([sChat({status:'answering',slAge:'4 s',entries:[{t:'user',time:'10:30',text:'How do I make parse_list accept a trailing comma?',chips:['parser.rs:20-56']},answerEntry(true)]})],'chat',{noAgents:true}),
+ '4':()=>world([sCodex1({entries:workingEntries(),queued:['Also run clippy on the parser crate.']}),sChat()],'codex-1'),
+ '4b':()=>world([sCodex1({entries:workingEntries().map(e=>e.kind==='run'?Object.assign(e,{el:'1:21'}):e),slAge:'2 min 30 s',stall:true})],'codex-1'),
+ '5':()=>world([sCodex1({status:'input',slAge:'since 0:40',entries:[E.start(),E.prompt(),E.thought(),E.read(),E.search(),E.allowed('edit src/parser.rs'),E.edit(),E.allowed('run cargo test -p parser'),E.run('done'),{t:'msg',who:'codex-1',text:'parse_list now accepts a comma right before the closing bracket, and the parser tests pass. Before I add the test file, one question:'},{t:'card',k:'question',id:uid(),long:true,text:'Should the trailing comma also be allowed in function arguments and in tuple patterns, or only in list literals? The grammar treats them as separate rules, and allowing it in arguments also changes how the formatter prints long calls, so I would rather ask before touching those rules. If only lists, I will add the test and stop there.'}]}),sChat()],'codex-1'),
+ '6a':()=>world([sCodex1({status:'approval',slAge:'since 0:12',entries:[E.start(),E.prompt(),E.thought(),E.read(),E.search(),E.plan(1),E.msg1(),E.editCard()]}),sChat()],'codex-1'),
+ '6b':()=>world([sCodex1({status:'approval',slAge:'since 0:12',entries:cmdEntries()}),sChat()],'codex-1'),
+ '6c':()=>{const w=PRESETS['6b']();const c=cur(w).entries.at(-1);c.note=true;c.noteText='Run only the unit tests; the doc tests are slow.';return w;},
+ '6d':()=>{const w=PRESETS['6a']();w.tabs.push({id:'diff',title:'Proposed: parser.rs',icon:'diff'});w.tab='diff';return w;},
+ '7a':()=>world([sGemini2(),sChat()],'gemini-2'),
+ '7b':()=>{const w=PRESETS['7a']();const s=cur(w);s.status='working';s.slAge='0:06';s.slStep='signing in';s.entries[0].signing='Log in with Google';return w;},
+ '8a':()=>world([sCodex1({status:'input',slAge:'turn ended with an error',entries:[E.start(),E.prompt(),{t:'card',k:'errmodel',id:uid()}]}),sChat()],'codex-1'),
+ '8b':()=>{const w=PRESETS['8a']();cur(w).entries.at(-1).open=true;return w;},
+ '9a':()=>world([sCodex1({status:'failed',slAge:'10:47',entries:[E.start(),E.prompt(),E.thought(),E.read(),E.search(),Object.assign(E.run('failed'),{el:'0:21'}),{t:'card',k:'crash',id:uid()}]}),sChat()],'codex-1'),
+ '9b':()=>{const w=PRESETS['9a']();w.tabs.push({id:'log',title:'Agent log — codex-1',icon:'log'});w.tab='log';return w;},
+ '10a':()=>world([sCodex1({status:'idle',slAge:'turn ended 10:52',changes:2,entries:doneEntries()}),sChat()],'codex-1'),
+ '10b':()=>{const w=PRESETS['10a']();cur(w).entries.at(-1).confirm=true;return w;},
+ '11a':()=>world(parallel(),'codex-1'),
+ '11b':()=>world(parallel(),'codex-1',{popup:'switcher',anchor:'switcher'}),
+ '11c':()=>world(parallel(),'cc-1'),
+ '12a':()=>world([sCodex1({status:'idle',slAge:'turn ended 10:52',changes:2,entries:doneEntries()}),sChat()],'codex-1',{popup:'mode',anchor:'mode'}),
+ '12b':()=>{const w=PRESETS['12a']();w.modeConfirm='full';return w;},
+ '12c':()=>world([sCodex1({status:'idle',slAge:'turn ended 10:52',changes:2,entries:doneEntries()}),sChat()],'codex-1',{popup:'modelinfo',anchor:'model'}),
+ '12d':()=>world([{id:'cc-2',kind:'cc',agent:'Claude Code',name:'Claude Code',title:'new session',status:'new',age:'now',queued:[],draft:'',chips:[],ccSel:'manual',entries:[{t:'card',k:'ccstart',id:uid()}]},sCodex1({status:'idle',slAge:'turn ended 10:52',entries:doneEntries()}),sChat()],'cc-2'),
+ '12e':()=>world([sChat({entries:[{t:'user',time:'10:30',text:'How do I make parse_list accept a trailing comma?',chips:['parser.rs:20-56']},answerEntry(false)]})],'chat',{popup:'chatmodel',anchor:'model',noAgents:true}),
+ '13a':()=>world(parallel(),'codex-1'),
+ '13b':()=>PRESETS['6a'](),
+ '14':()=>Object.assign(PRESETS['6b'](),{demoFocus:true,tab:'lib'}),
+ '15a':()=>PRESETS['6a'](),
+ '15b':()=>PRESETS['11b'](),
+ '15c':()=>PRESETS['11b'](),
+};
+const PRESET_W={'13a':320,'13b':320};
+const PRESET_T={'15a':'light','15b':'light','15c':'dark'};
+function cmdEntries(){return [E.start(),E.prompt(),E.thought(),E.read(),E.search(),E.plan(2),E.msg1(),E.allowed('edit src/parser.rs'),E.edit(),{t:'msg',who:'codex-1',text:'Now I\'ll run the parser tests with their output.'},E.cmdCard()];}
+function parallel(){return [sCodex1({entries:workingEntries()}),sCodex2(),sCodex3(),sCC1(),sChat(),sEarlier()];}
+
+const ANSWER_P1='Move the check for the closing bracket to the top of the loop. A comma is then always followed either by another item or by `]`, so `[1, 2,]` parses like `[1, 2]`:';
+const ANSWER_CODE=`fn parse_list(&mut self) -> Result<List> {
+    self.expect(Token::LBracket)?;
+    let mut items = Vec::new();
+    while self.peek() != Token::RBracket {
+        items.push(self.parse_expr()?);
+        if self.peek() == Token::Comma {
+            self.advance();
+        } else {
+            break;
+        }
+    }
+    self.expect(Token::RBracket)?;
+    Ok(List { items })
+}`;
+const ANSWER_P2='Add a test with `[1, 2,]` and one with `[,]`, which should still be an error.';
+function answerEntry(streaming){
+ if(streaming) return {t:'answer',id:uid(),model:'llama3.1',streaming:true,blocks:[{p:ANSWER_P1},{code:{lang:'rust',text:ANSWER_CODE.split('\n').slice(0,6).join('\n'),done:false}}]};
+ return {t:'answer',id:uid(),model:'llama3.1',streaming:false,variant:[2,2],blocks:[{p:ANSWER_P1},{code:{lang:'rust',text:ANSWER_CODE,done:true}},{p:ANSWER_P2}]};
+}
+const cur=(w=M)=>w&&w.sessions.find(s=>s.id===w.shown);
+const findE=id=>{for(const s of M.sessions)for(const e of s.entries)if(e.id===id)return [e,s];return [null,null];};
+
+/* ---------- render: prototype bar ---------- */
+function renderBar(){
+ const g=groupOf(ST.state);
+ const groups=[...new Set(VARIANTS.map(v=>groupOf(v[0])))];
+ const vs=VARIANTS.filter(v=>groupOf(v[0])===g);
+ const cap=(VARIANTS.find(v=>v[0]===ST.state)||[])[2]||'';
+ $('#bar').innerHTML=`<div class="bar-row"><span class="bar-brand">Atlas<span>AI Chat prototype · not the product</span></span><span class="bar-lbl">State</span>${groups.map(x=>`<button class="bb ${x===g?'on':''}" data-a="bar-g" data-g="${x}" title="${esc((VARIANTS.find(v=>groupOf(v[0])===x)||[])[2])}">S${x}</button>`).join('')}<span class="sp"></span><span class="bar-lbl">Theme</span><button class="bb ${ST.theme==='dark'?'on':''}" data-a="bar-t" data-t="dark">Dark</button><button class="bb ${ST.theme==='light'?'on':''}" data-a="bar-t" data-t="light">Light</button><span class="bar-sep"></span><span class="bar-lbl">Width</span>${[320,400,480,560].map(w=>`<button class="bb ${ST.w===w?'on':''}" data-a="bar-w" data-w="${w}">${w}</button>`).join('')}</div>
+ <div class="bar-row">${vs.map(v=>`<button class="bb ${v[0]===ST.state?'on':''}" data-a="bar-v" data-v="${v[0]}">${esc(v[1])}</button>`).join('')}<span class="bar-cap">${esc(cap)}</span><span class="sp"></span><span class="bar-cap">#s=${ST.state}&amp;t=${ST.theme}&amp;w=${ST.w}</span></div>`;
+}
+
+/* ---------- render: IDE ---------- */
+function render(){
+ const ae=document.activeElement;const fid=ae&&ae.dataset?ae.dataset.fid:null;
+ let ss=null,se=null;if(ae&&ae.tagName==='TEXTAREA'){ss=ae.selectionStart;se=ae.selectionEnd;}
+ const tx=$('#tx');const st=tx?tx.scrollTop:0;
+ document.documentElement.dataset.theme=ST.theme;
+ document.documentElement.classList.toggle('grey',ST.grey);
+ renderBar();
+ const need=M.sessions.filter(needs);
+ $('#ide').innerHTML=`
+ <div class="mt"><div class="lights"><i></i><i></i><i></i></div>
+  <button class="mtw"><span class="av">D</span>demo${ic('chev','s12 c-mut')}</button>
+  <button class="mtw">${ic('branch','c-mut')}main${ic('chev','s12 c-mut')}</button>
+  <span class="sp"></span>
+  <button class="mtw">${ic('run','c-ok')}parser tests${ic('chev','s12 c-mut')}</button>
+  <button class="ib">${ic('search')}</button><button class="ib">${ic('gear')}</button></div>
+ <div class="mid">
+  <div class="stripe"><button class="sbtn" title="Project">${ic('folder')}</button><button class="sbtn" title="Commit">${ic('commit')}</button><button class="sbtn" title="Structure">${ic('structure')}</button><span class="grow"></span><button class="sbtn" title="Terminal">${ic('terminal')}</button><button class="sbtn" title="Problems">${ic('failed')}</button></div>
+  <div class="island ed" id="ed">${renderEditor()}</div>
+  <div class="twwrap" style="width:${ST.w}px"><div class="island tw ${ST.w<360?'narrow':''}" id="tw">${renderTW(need)}</div></div>
+  <div class="stripe"><button class="sbtn on" title="AI Chat${need.length?` — ${need.length} session${need.length>1?'s':''} need${need.length>1?'':'s'} you`:''}">${ic('chat')}${need.length?`<span class="badge">${need.length}</span>`:''}</button><button class="sbtn" title="Database">${ic('db')}</button><button class="sbtn" title="Notifications">${ic('bell')}</button></div>
+ </div>
+ <div class="sbar"><span class="crumbs">demo ${ic('chevr','s12')} src ${ic('chevr','s12')} parser.rs ${ic('chevr','s12')} parse_list</span><span class="sp"></span><span>41:5</span><span>LF</span><span>UTF-8</span><span>4 spaces</span></div>`;
+ renderLayer();
+ const t2=$('#tx');
+ if(t2){ if(M.follow) t2.scrollTop=t2.scrollHeight; else t2.scrollTop=st;
+  if(M.scrollTo){const el=document.querySelector(`[data-eid="${M.scrollTo}"]`);if(el)el.scrollIntoView({block:'nearest'});M.scrollTo=null;}
+  updUp(t2);}
+ const ta=$('.ta');if(ta){const s=cur();ta.value=s?s.draft||'':'';}
+ if(M.focus){const el=document.querySelector(`[data-fid="${M.focus}"]`);M.focus=null;if(el)el.focus();}
+ else if(fid){const el=document.querySelector(`[data-fid="${CSS.escape(fid)}"]`);if(el){el.focus({preventScroll:true});if(ss!=null&&el.setSelectionRange)el.setSelectionRange(ss,se);}}
+ if(M.demoFocus){['switcher','mode'].forEach(f=>{const el=document.querySelector(`[data-fid="${f}"]`);if(el)el.classList.add('kf');});const c=document.querySelector('.card[data-wait]');if(c){c.focus({preventScroll:true});c.classList.add('kf');}}
+}
+function updUp(t){const up=t.scrollHeight-t.scrollTop-t.clientHeight>24;t.parentElement.classList.toggle('up',up);}
+
+function renderEditor(){
+ const tabs=`<div class="tabs" role="tablist">${M.tabs.map(t=>`<button class="tab ${t.id===M.tab?'on':''}" data-a="tab" data-id="${t.id}" role="tab">${ic(t.icon,'s14 '+(t.icon==='rust'?'c-warn':'c-mut'))}${esc(t.title)}<span class="x" data-a="tabclose" data-id="${t.id}">${ic('x','s12')}</span></button>`).join('')}</div>`;
+ let body='';
+ if(M.tab==='diff'||M.tab==='turndiff'){
+  const s=M.sessions.find(x=>x.id==='codex-1')||cur();
+  const o=PARSER.split('\n'),n=PARSER_NEW.split('\n');
+  // align: old has 1 fewer line at the loop; insert an empty row
+  const li=o.findIndex(l=>l.trim()==='loop {');
+  const oo=o.slice(),flag=[];
+  oo.splice(li,0,null);
+  const rows=(arr,side)=>arr.map((l,i)=>{
+   const lnOld=i<li?i:i-1, other=side==='o'?n[i]:oo[i];
+   let cls='';
+   if(l===null)cls='e';else if(l!==other)cls=side==='o'?'d':'a';
+   const num=l===null?'':(side==='o'?(i<=li?i:i-1):i)+LINE0;
+   return `<div class="cl ${cls}"><span class="gn">${num}</span><span>${l===null?'':hl(l)||' '}</span></div>`;}).join('');
+  const prop=M.tab==='diff';
+  body=`<div class="edbanner">${ic(prop?'approval':'done',prop?'c-acc':'c-ok')}<span>${prop?'<b>Proposed by codex-1</b> — decide in AI Chat. This view is read-only.':'<b>Turn 1 of codex-1</b> · 2 files changed · src/parser.rs (1 of 2)'}</span><span class="sp"></span>${prop?'<button class="btn sm" data-a="backreq">Back to the request</button>':''}</div>
+  <div class="dv"><div class="col"><h4>parser.rs · ${prop?'on disk':'before turn 1'}</h4><div style="padding:6px 0">${rows(oo,'o')}</div></div><div class="col"><h4>parser.rs · ${prop?'proposed':'after turn 1'}</h4><div style="padding:6px 0">${rows(n,'n')}</div></div></div>`;
+ } else if(M.tab==='log'){
+  const L=[['10:46:51','I','codex_core::session: session started, model reported: gpt-5'],['10:46:52','I','codex_acp: prompt received (1 content block)'],['10:46:58','I','codex_core::exec: run "cargo test -p parser" in ~/demo'],['10:47:02','W','codex_core::config: unknown key "sandbox_mod" in ~/.codex/config.toml, ignored'],['10:47:09','I','codex_core::client: POST /v1/responses Authorization: Bearer ••••••••'],['10:47:12','E','codex_core: failed to read config: line 30, column 25: unknown variant `workspace-wirte`'],['10:47:12','E','codex_acp: session ended: exit code 101'],['10:47:12','I','{ "type": "process_exit", "code": 101, "signal": null }']];
+  const shown=M.logFilter==='all'?L:L.filter(l=>l[1]!=='I');
+  body=`<div class="logbar">${ic('log','c-mut')}<b>Agent log — codex-1</b><span class="c-mut" style="font-size:12px">read-only · ANSI removed · secrets masked</span><span class="sp"></span><div class="seg"><button class="${M.logFilter==='all'?'on':''}" data-a="logf" data-v="all">All</button><button class="${M.logFilter==='we'?'on':''}" data-a="logf" data-v="we">Warnings and errors</button></div><button class="btn sm" data-a="toast" data-m="Copied the masked log.">${ic('copy','s14')}Copy</button></div>
+  <div class="code" tabindex="0" style="padding-top:10px">${shown.map(l=>`<div class="logl"><span class="lt">${l[0]}</span><span class="lv ${l[1]}">${{I:'INFO',W:'WARN',E:'ERROR'}[l[1]]}</span><span>${esc(l[2])}</span></div>`).join('')}</div>`;
+ } else if(M.tab==='config'){
+  const C=['# Codex settings (your own file; Ferris IDEA does not read it)','','model = "gpt-6.2-sol"','approval_policy = "on-request"','','[model_providers.openai]','name = "OpenAI"'];
+  body=`<div class="code" tabindex="0" id="edfocus">${C.map((l,i)=>`<div class="cl ${i===2?'hl':''}"><span class="gn">${i+1}</span><span>${l.startsWith('#')?`<span class="xc">${esc(l)}</span>`:esc(l).replace(/(&quot;[^&]*&quot;)/g,'<span class="xs">$1</span>').replace(/^(\[.*\])$/,'<span class="xk">$1</span>')}</span></div>`).join('')}</div>`;
+ } else if(M.tab==='lib'){
+  body=`<div class="code" tabindex="0" id="edfocus">${'pub mod ast;\npub mod error;\npub mod lexer;\npub mod parser;\n\npub use parser::Parser;'.split('\n').map((l,i)=>`<div class="cl"><span class="gn">${i+1}</span><span>${hl(l)||' '}</span></div>`).join('')}</div>`;
+ } else {
+  body=`<div class="code" tabindex="0" id="edfocus" data-fid="editor">${PARSER.split('\n').map((l,i)=>`<div class="cl ${i+LINE0===41?'hl':''}"><span class="gn">${i+LINE0}</span><span>${hl(l)||' '}</span></div>`).join('')}</div>`;
+ }
+ let anno='';
+ if(M.demoFocus) anno=`<div class="anno"><b>Keyboard (S14).</b> Focus rings shown on the session switcher, the waiting card and Mode. Tab order:<ol><li>Switcher → needs-you count → + → ⋯</li><li>Banner “Go to” (when shown)</li><li>Transcript (↑/↓ between entries; Tab into a card: Details, Reject…, Reject)</li><li>Stop → chips → + → field → Mode → Model → Send</li></ol><div style="margin-top:6px">Allow once is skipped by Tab: only you can allow, with the pointer (§4.5 proposes a Space-twice path).</div></div>`;
+ return tabs+body+anno;
+}
+
+/* ---------- render: tool window ---------- */
+function renderTW(need){
+ const s=cur(), narrow=ST.w<360;
+ const others=need.filter(x=>x.id!==M.shown).sort((a,b)=>(b.wait||0)-(a.wait||0));
+ let h=`<div class="tw-h">${narrow?'':'<span class="tw-title">AI Chat</span>'}
+  <button class="switch" data-a="switcher" data-fid="switcher" id="switcher" ${s?'':'disabled'} aria-haspopup="listbox" aria-expanded="${M.popup==='switcher'}" title="${s?esc(swTip(s)):'No session yet'}">
+   ${s?`<span class="${sCls(s)}">${ic(sIcon(s))}</span><span class="nm">${esc(s.name)}</span><span class="tt">· ${esc(s.title)}</span>`:'<span class="tt">No session</span>'}${ic('chev')}</button>
+  ${need.length?`<button class="count" data-a="switcher" data-fid="count" title="${need.length} session${need.length>1?'s':''} need${need.length>1?'':'s'} you; show them" aria-label="${need.length} sessions need you; show them">${need.length}</button>`:''}
+  <button class="ib ${M.popup==='new'?'on':''}" data-a="new" data-fid="newbtn" id="newbtn" title="New session" aria-label="New session">${ic('plus')}</button>
+  ${s?`<button class="ib ${M.popup==='more'?'on':''}" data-a="more" data-fid="morebtn" id="morebtn" title="More for this session" aria-label="More for this session">${ic('more')}</button>`:''}
+  <button class="ib" data-a="toast" data-m="Hides the tool window (⇧Esc)." data-fid="hide" title="Hide (⇧Esc)">${ic('minus')}</button></div>`;
+ if(others.length){
+  const o=others[0];
+  const txt=narrow?`<b>${others.length} session${others.length>1?'s':''} need${others.length>1?'':'s'} you</b>`:`<b>${esc(o.name)}</b> ${bannerVerb(o)}${others.length>1?` · ${others.length-1} more`:''}`;
+  h+=`<div class="banner" role="region" aria-label="Sessions that need you"><span class="${sCls(o)}">${ic(sIcon(o))}</span><span class="bt" role="status">${txt}</span><button class="btn sm" data-a="goto" data-fid="goto">Go to <span class="kbd">F2</span></button></div>`;
+ }
+ if(!s){ h+=`<div class="txw"><div class="tx" id="tx">${startPage()}</div></div>`; return h; }
+ h+=`<div class="txw"><div class="tx" id="tx" role="feed" tabindex="0" data-fid="tx" aria-label="Conversation with ${esc(s.name)}">${transcript(s)}</div><button class="newest" data-a="newest">${ic('down','s14')}Newest</button></div>`;
+ h+=statusLine(s,narrow);
+ h+=composer(s,narrow);
+ return h;
+}
+function swTip(s){return s.kind==='chat'?`Chat · ${s.model} · endpoint http://localhost:11434/v1 (local)`:`${s.name} · ${s.title} · ${sWord(s)}`;}
+function bannerVerb(o){
+ if(o.kind==='cc') return 'waits in its terminal';
+ return {approval:'needs your approval',signin:'needs you to sign in',input:'asks you a question'}[o.status]||'needs you';
+}
+function startPage(){
+ const st=M.setup||{};
+ const chatCard=st.chat==='off'
+  ?`<div class="sc-card"><h3>${ic('chat','c-mut')}Chat with a model</h3><p>The chat is switched off in Settings. Your endpoint (localhost:11434) is kept.</p><div class="acts"><button class="btn primary" data-a="setupchat" data-fid="setup">Switch on in Settings…</button></div></div>`
+  :`<div class="sc-card"><h3>${ic('chat','c-mut')}Chat with a model</h3><p>Ask about code using a model you choose: a local server such as Ollama, or any OpenAI-compatible endpoint.</p><div class="acts"><button class="btn primary" data-a="setupchat" data-fid="setup">Set up chat…</button></div></div>`;
+ const agentCard=st.found
+  ?`<div class="sc-card"><h3>${ic('terminal','c-mut')}Work with an agent</h3><p>Found on this computer: Codex, Gemini CLI. Claude Code is installed.</p><p style="margin-top:4px">An agent can read and change files in this project. It asks before changes until you choose otherwise.</p><div class="acts"><button class="btn" data-a="find" data-fid="find">Add agents…</button><button class="btn" data-a="newcc" data-fid="cc">Claude Code…</button></div></div>`
+  :`<div class="sc-card"><h3>${ic('terminal','c-mut')}Work with an agent</h3><p>No agent program was found on this computer. Codex, Gemini CLI, Antigravity and the Claude Code adapter can be added once installed.</p><div class="acts l"><button class="btn ghost" data-a="editcfg" data-fid="editcfg">Edit agent configuration</button></div></div>`;
+ return `<div class="start"><h2>AI help is not set up yet</h2><p class="lead">Nothing is sent anywhere until you set it up and ask.</p>${chatCard}${agentCard}</div>`;
+}
+
+function transcript(s){
+ if(!s.entries.length){
+  if(s.kind==='chat') return `<div class="empty">${ic('chat','big')}<b>Ask about your code.</b>The open file is offered below; click it to include it.<br><b style="display:inline;font-weight:400;color:var(--fg)">+</b> adds more context, <b style="display:inline;font-weight:400;color:var(--fg)">@</b> picks a file.</div>`;
+  if(s.status==='ready') return '';
+ }
+ return s.entries.map(e=>entry(e,s)).join('');
+}
+function entry(e,s){
+ const nm=s.name;
+ switch(e.t){
+ case 'sys': return `<div class="sys ${e.warn?'warn':''}">${ic(e.icon||'info','s14')}<span>${esc(e.text)}</span></div>`;
+ case 'res': return `<div class="res">${ic(e.ok?'done':'x','s14 '+(e.ok?'c-ok':'c-err'))}<span>${esc(e.text)}${e.note?` — <q>${esc(e.note)}</q>`:''}</span></div>`;
+ case 'user': return `<div class="e" role="article" aria-label="You, ${e.time}"><div class="who"><span>You</span><span class="t">${e.time}</span></div><div class="ubox">${(e.chips||[]).map(c=>`<span class="chip">${ic('file','s12 c-mut')}${esc(c)}</span><br>`).join('')}${esc(e.text)}</div></div>`;
+ case 'msg': return `<div class="e" role="article" aria-label="${esc(e.who)}"><div class="who"><span class="mav">${esc(e.who[0].toUpperCase())}</span><span>${esc(e.who)}</span></div><div class="txt">${esc(e.text)}</div></div>`;
+ case 'thought': return `<div class="rowgrp"><button class="row th" data-a="toggle" data-id="${e.id}" data-fid="${e.id}" aria-expanded="${!!e.open}"><span class="ti">${ic('thought')}</span><span class="rl">Thought for ${e.secs} s</span><span class="rt">${ic(e.open?'chev':'chevr','s14')}</span></button>${e.open?`<div class="thb">${esc(e.text)}</div>`:''}</div>`;
+ case 'tool': {
+  const right=e.st==='running'?`<span class="c-fg">${ic('working','s14')}</span>${e.el}`:e.st==='failed'?`<span class="c-err">${ic('failed','s14')}</span>failed`:e.st==='stopped'?`${ic('stopped','s14')}stopped`:`<span class="c-ok">${ic('check','s14')}</span>`;
+  const meta=e.add!=null?`<span class="add">+${e.add}</span>${e.del?`<span class="del">−${e.del}</span>`:''}`:(e.meta?`<span class="meta">${esc(e.meta)}</span>`:'');
+  return `<div class="rowgrp" style="margin:0"><button class="row" data-a="toggle" data-id="${e.id}" data-fid="${e.id}" aria-expanded="${!!e.open}" title="${esc(e.verb+' '+e.tgt)}"><span class="ti">${ic(e.kind)}</span><span class="verb">${esc(e.verb)}</span><span class="tgt mono">${esc(e.tgt)}</span>${meta}<span class="rt">${right}</span></button>${e.open?`<div class="out mono">${esc(e.out)}</div><button class="minor btn ghost" data-a="showlog">Show all in agent log</button>`:''}</div>`;}
+ case 'plan': {const d=e.items.filter(x=>x[1]).length;return `<div class="plan" style="margin-top:8px"><div class="plan-h">${ic('plan','c-mut')}Plan <span>· ${d} of ${e.items.length} done</span></div>${e.items.map(x=>`<div class="pi ${x[1]?'ok':''}">${ic(x[1]?'done':'idle','s14 '+(x[1]?'c-ok':'c-mut'))}<span>${esc(x[0])}</span></div>`).join('')}</div>`;}
+ case 'answer': return answer(e);
+ case 'card': return card(e,s);
+ }
+ return '';
+}
+function answer(e){
+ const blocks=e.blocks.map(b=>{
+  if(b.p!=null) return `<p>${esc(b.p).replace(/`([^`]+)`/g,'<code>$1</code>')}</p>`;
+  const c=b.code;
+  const acts=c.done?`<button class="ib sm" title="Copy" data-a="toast" data-m="Copied the code block.">${ic('copy','s14')}</button><button class="ib sm" title="Insert at caret" data-a="toast" data-m="Inserted at the caret in parser.rs.">${ic('insert','s14')}</button><button class="ib sm" title="Replace selection" data-a="toast" data-m="No selection in the editor.">${ic('replace','s14')}</button><button class="btn ghost sm" data-a="toast" data-m="Apply… shows the inline diff preview, with Open in diff viewer ⌘D.">Apply…</button>`:`<span>writing…</span>`;
+  return `<div class="cb"><div class="cb-h"><span class="mono">${c.lang}</span><span class="sp"></span>${acts}</div><pre class="mono">${hl(c.text)}${c.done?'':'<span class="caret"></span>'}</pre></div>`;
+ }).join('');
+ const foot=e.streaming?'':`<div class="afoot"><span>${esc(e.model)}</span><span class="sp"></span><button class="btn ghost" data-a="toast" data-m="Copied the answer as Markdown.">Copy</button><button class="btn ghost" data-a="toast" data-m="Asks again; the new answer becomes variant 3 of 3.">Regenerate</button>${e.variant?`<span class="mono" aria-label="Answer ${e.variant[0]} of ${e.variant[1]}" style="margin-left:4px">‹ ${e.variant[0]} / ${e.variant[1]} ›</span>`:''}</div>`;
+ return `<div class="e ans" role="article" aria-label="Assistant, ${esc(e.model)}"><div class="who"><span class="mav">A</span><span>Assistant</span><span class="c-mut" style="font-weight:400">· ${esc(e.model)}</span></div>${blocks}${foot}</div>`;
+}
+function cardWrap(e,{bar='',icon,icls='',title,body='',acts='',wait=false,label}){
+ return `<div class="card ${bar?'b-'+bar:''}" tabindex="0" role="group" aria-label="${esc(label||title)}" data-eid="${e.id}" data-fid="card-${e.id}" ${wait?'data-wait="1"':''}><div class="card-h"><span class="${icls}">${ic(icon)}</span><span class="ct" role="heading" aria-level="3">${title}</span></div>${body}${acts}</div>`;
+}
+const TRUST='title="Only you can allow this, with the pointer" tabindex="-1"';
+function card(e,s){
+ const nm=esc(s.name);
+ switch(e.k){
+ case 'question': return cardWrap(e,{bar:'acc',icon:'input',icls:'c-acc',title:`${nm} asks you`,wait:true,
+   body:`<p class="${e.open?'':'clamp'}">${esc(e.text)}</p>`,
+   acts:e.long?`<div class="acts" style="margin-top:2px"><button class="det" data-a="toggle" data-id="${e.id}" data-fid="det-${e.id}">${e.open?'Show less':'Details'}${ic(e.open?'chev':'chevr','s12')}</button></div>`:''});
+ case 'edit': case 'cmd': {
+  let body;
+  if(e.k==='edit'){
+   const f=e.files[0];
+   const narrow=ST.w<360;
+   const D=[['20','d','    /// Parses `[a, b, c]` into a list expression.'],['20','a','    /// Parses `[a, b, c]` and `[a, b, c,]` into a list.'],['21','','    fn parse_list(&mut self) -> Result<List> {'],['22','','        self.expect(Token::LBracket)?;'],['23','','        let mut items = Vec::new();'],['24','d','        loop {'],['24','a','        // A comma right before `]` ends the list: `[1, 2,]`.'],['25','a','        while self.peek() != Token::RBracket {']];
+   const rows=(narrow?D.slice(0,8):D);
+   body=`<div class="frow" data-a="diffview" data-fid="f-${e.id}" tabindex="0">${ic('edit','s14 c-mut')}<span class="fp mono">${esc(f.p)}</span><span class="fs"><span class="add">+${f.a}</span> <span class="del">−${f.d}</span></span></div>
+   <div class="diff mono" role="code" aria-label="Diff preview of ${esc(f.p)}"><div class="sc-x">${rows.map(r=>`<div class="dl ${r[1]}"><span class="ln">${r[0]}</span><span class="sg">${r[1]==='a'?'+':r[1]==='d'?'−':''}</span><span>${hl(r[2])}</span></div>`).join('')}</div><div class="dmore">… 9 more lines</div></div>
+   <div class="acts l" style="margin:0 0 8px"><button class="btn sm" data-a="diffview" data-fid="dv-${e.id}">${ic('diff','s14')}Open in diff viewer <span class="kbd">⌘D</span></button></div>
+   <p class="scope">Allow once lets ${nm} make exactly these changes now. It will ask again for the next change.</p>`;
+  } else {
+   body=`<div class="cmd mono"><span class="pr">$ </span>${esc(e.cmd)}</div><div class="cwd">in <span class="mono">${esc(e.cwd)}</span> (the project folder)</div><p class="scope">Allow once runs this command one time, as written. It will ask again for the next command.</p>`;
+  }
+  const acts=e.note
+   ?`<div class="note"><input class="fld" data-fid="note-${e.id}" id="note-${e.id}" placeholder="Tell ${nm} why (optional)" value="${esc(e.noteText||'')}" aria-label="Tell ${nm} why (optional)"></div><div class="acts"><button class="btn" data-a="notecancel" data-id="${e.id}" data-fid="nc-${e.id}">Cancel</button><button class="btn primary" data-a="notesend" data-id="${e.id}" data-fid="ns-${e.id}">Reject and send</button></div>`
+   :`<div class="acts"><button class="btn" data-a="rejectnote" data-id="${e.id}" data-fid="rn-${e.id}">Reject…</button><button class="btn" data-a="reject" data-id="${e.id}" data-fid="rj-${e.id}">Reject</button><button class="btn primary" data-a="allow" data-id="${e.id}" ${TRUST}>Allow once</button></div>`;
+  return cardWrap(e,{bar:'acc',icon:'approval',icls:'c-acc',wait:true,title:e.k==='edit'?`${nm} wants to edit 1 file`:`${nm} wants to run a command`,body,acts,label:(e.k==='edit'?`${s.name} wants to edit 1 file`:`${s.name} wants to run a command`)+'. Only you can allow this, with the pointer.'});}
+ case 'signin': {
+  if(e.signing){
+   return cardWrap(e,{bar:'acc',icon:'signin',icls:'c-acc',title:`Signing in with ${esc(e.signing)}…`,wait:false,
+    body:`<p>Finish it in the window the agent opened. Ferris IDEA never sees your password or key.</p>`,
+    acts:`<div class="acts"><button class="btn" data-a="signcancel" data-id="${e.id}" data-fid="sc-${e.id}">Cancel</button></div>`});
+  }
+  return cardWrap(e,{bar:'acc',icon:'signin',icls:'c-acc',wait:true,title:`${esc(e.agent)} needs you to sign in`,
+   body:`<p>Choose how. The agent opens your browser or its own window; Ferris IDEA never sees your password or key.</p><div style="margin-top:10px">${e.methods.map((m,i)=>`<div class="meth"><button class="btn ${i===0?'primary':''}" data-a="signin" data-id="${e.id}" data-i="${i}" ${TRUST.replace('allow this','choose how to sign in')}>${esc(m[0])}</button><div class="md">${esc(m[1])}</div></div>`).join('')}</div>${e.open?`<div class="raw"><div class="raw-h">Reason from ${esc(e.agent)} (masked)</div><pre class="mono">Authentication required: no cached credentials found for this account.\nsign in through the agent to open the session.</pre></div>`:''}`,
+   acts:`<div class="acts" style="margin-top:0"><button class="det" data-a="toggle" data-id="${e.id}" data-fid="det-${e.id}">${e.open?'Hide details':'Details'}${ic(e.open?'chev':'chevr','s12')}</button></div>`});}
+ case 'errmodel': {
+  const sum=`<p>Your ChatGPT account does not include this model. Choose a model your plan includes in Codex's settings, or have Codex use an API key instead.</p><p class="muted" style="font-size:12px">The model is set in <span class="mono">~/.codex/config.toml</span> (model = …).</p>`;
+  const raw=`<div class="raw"><div class="raw-h">Raw message from Codex · masked<span class="sp"></span><button class="btn ghost sm" data-a="toast" data-m="Copied the masked text.">${ic('copy','s14')}Copy</button></div><pre class="mono">{
+  "error": {
+    "type": "invalid_request_error",
+    "code": "model_not_supported",
+    "message": "The 'gpt-6.2-sol' model is not supported when using Codex with a ChatGPT account."
+  },
+  "status": 400,
+  "request_id": "req_••••••••••••"
+}</pre></div>`;
+  return cardWrap(e,{bar:'err',icon:'failed',icls:'c-err',title:'Codex can’t use the model gpt-6.2-sol',body:e.open?raw:sum,
+   acts:`<div class="acts"><button class="btn primary" data-a="opensettings" data-fid="os-${e.id}">Open Codex settings</button><button class="btn" data-a="tryagain" data-fid="ta-${e.id}">Try again</button><span class="sp"></span><button class="det" data-a="toggle" data-id="${e.id}" data-fid="det-${e.id}">${e.open?'Hide details':'Details'}${ic(e.open?'chev':'chevr','s12')}</button></div>`});}
+ case 'crash': {
+  const body=e.open
+   ?`<div class="raw"><div class="raw-h">Last 8 lines of the agent log · cleaned, masked<span class="sp"></span><button class="btn ghost sm" data-a="toast" data-m="Copied the masked lines.">${ic('copy','s14')}Copy</button></div><pre class="mono">10:46:58 INFO  run "cargo test -p parser" in ~/demo
+10:47:02 WARN  unknown key "sandbox_mod" in config, ignored
+10:47:09 INFO  POST /v1/responses Bearer ••••••••
+10:47:12 ERROR failed to read config: line 30, column 25:
+               unknown variant \`workspace-wirte\`
+10:47:12 ERROR session ended: exit code 101</pre></div>`
+   :`<p>The program ended with exit code 101 during the turn. Last error in its log:</p><div class="logline mono">ERROR codex_core: failed to read config: line 30, column 25: unknown variant \`workspace-wirte\`</div>`;
+  return cardWrap(e,{bar:'err',icon:'failed',icls:'c-err',title:`${nm} stopped unexpectedly`,body,
+   acts:`<div class="acts"><button class="btn primary" data-a="restart" data-fid="rs-${e.id}">Restart session</button><button class="btn" data-a="showlog" data-fid="sl-${e.id}">Show agent log</button><span class="sp"></span><button class="det" data-a="toggle" data-id="${e.id}" data-fid="det-${e.id}">${e.open?'Hide details':'Details'}${ic(e.open?'chev':'chevr','s12')}</button></div>`});}
+ case 'turn': {
+  if(e.undone) return `<div class="res" data-eid="${e.id}">${ic('undo','s14')}<span>Turn ${e.n} undone · ${e.files.length} files put back</span></div>`;
+  const files=e.files.map(f=>`<div class="frow" tabindex="0" data-a="review" data-fid="tf-${e.id}-${f.p}">${ic(f.i,'s14 c-mut')}<span class="fp mono">${esc(f.p)}</span><span class="fs">${f.s}</span><span class="add">+${f.a}</span>${f.d?`<span class="del">−${f.d}</span>`:''}</div>`).join('');
+  const acts=e.confirm
+   ?`<div class="confirm" style="margin:8px 0 0"><p>Undo turn ${e.n} puts back ${e.files.length} files as they were before the turn: <span class="mono">src/parser.rs</span>, <span class="mono">tests/trailing_comma.rs</span> (it will be deleted). Commands the agent ran are not undone.</p><div class="acts" style="margin:0"><button class="btn" data-a="undocancel" data-id="${e.id}" data-fid="uc-${e.id}">Cancel</button><button class="btn primary" data-a="undoconfirm" data-id="${e.id}" data-fid="uy-${e.id}">Undo turn ${e.n}</button></div></div>`
+   :`<div class="acts"><button class="btn" data-a="review" data-fid="rv-${e.id}">${ic('diff','s14')}Review changes <span class="kbd">⌘D</span></button><span class="sp"></span><button class="btn" data-a="undo" data-id="${e.id}" data-fid="un-${e.id}">${ic('undo','s14')}Undo turn ${e.n}…</button></div>`;
+  return cardWrap(e,{icon:'done',icls:'c-ok',title:`Turn ${e.n} done <span class="c-mut" style="font-weight:400">· ${e.time} · ${e.files.length} files changed</span>`,body:files,acts,label:`Turn ${e.n} done, ${e.files.length} files changed`});}
+ case 'ccwait': return cardWrap(e,{bar:'acc',icon:'terminal',icls:'c-acc',wait:true,title:'Claude Code is waiting for you in its terminal',
+   body:`<p class="txt">“${esc(e.text)}”</p><p class="scope">Answer it there; Ferris IDEA can’t answer for Claude Code.</p>`,
+   acts:`<div class="acts"><button class="btn primary" data-a="showterm" data-fid="st-${e.id}">${ic('terminal','s14')}Show terminal</button></div>`});
+ case 'ccstart': {
+  const m=MODES.cc.find(x=>x.id===s.ccSel);
+  return cardWrap(e,{icon:'terminal',icls:'c-mut',title:'Start Claude Code in a terminal',
+   body:`<p>Claude Code runs in a terminal tab of this project and uses your own Claude Code sign-in.</p><div class="form"><label for="ccm">Mode</label><button class="sel ${m.noq?'':''}" id="ccmode" data-a="ccmode" data-fid="ccmode">${m.noq?ic('failed','s14 c-warn'):''}<span>${esc(m.our)} (${esc(m.ag)})</span>${ic('chev','s14 c-mut')}</button><label for="ccmodel">Model</label><input class="fld" id="ccmodel" data-fid="ccmodel" placeholder="Claude Code’s default"></div>${m.noq?`<div class="warnline" style="margin-top:6px">${ic('failed','s14')}<span>You will not be asked before file changes.</span></div>`:''}`,
+   acts:`<div class="acts"><button class="btn primary" data-a="ccstart" data-fid="ccgo">${ic('terminal','s14')}Start in terminal</button></div>`});}
+ }
+ return '';
+}
+
+function statusLine(s,narrow){
+ if(s.kind==='chat'&&s.status!=='answering') return '';
+ if(s.status==='new') return '';
+ const S=STAT[s.status];
+ let word=S.w, icn=S.i, cls=S.c, det=s.slAge||'';
+ if(s.status==='ready'){det='waits for your first task';}
+ if(s.status==='stopped'){word='Stopped by you';}
+ if(s.kind==='cc'){icn='terminal';}
+ const step=s.slStep&&s.status==='working'?s.slStep:'';
+ const stall=s.stall?' · <span class="c-warn">no news for 1 min</span>':'';
+ const full=`${word} · ${det}${step?' · '+step:''}${s.stall?' · no news for 1 min':''}`;
+ const reqs=s.entries.filter(e=>e.t==='card'&&(e.k==='edit'||e.k==='cmd')).length;
+ const canStop=['working','answering','approval','signin'].includes(s.status)||(s.kind==='cc'&&s.status==='input');
+ const ro=s.kind==='cc'&&s.ccMode&&!narrow?`<span class="ro" title="Reported mode: ${esc(s.ccMode)}. Change it in Claude Code’s terminal (Shift+Tab)">Mode: ${esc((s.ccMode.match(/\((?:asked for )?([A-Za-z ]+?)[,)]/)||[,''])[1])}</span>`:'';
+ return `<div class="status" role="status" title="${esc(full)}" aria-label="${esc(full)}"><span class="${cls}">${ic(icn)}</span><span class="sw">${word}</span><span class="sd">· ${esc(det)}${reqs>1?` · ${reqs} requests`:''}${step&&!narrow?' · '+esc(step):''}${stall}</span>${ro}${canStop?`<button class="btn sm" data-a="stop" data-fid="stop" title="Stop (⌘F2)">${ic('stop','s14')}Stop <span class="kbd">⌘F2</span></button>`:''}</div>`;
+}
+function composer(s,narrow){
+ const first=(s.kind==='chat'&&s.status!=='answering')||s.status==='new'?'first':'';
+ if(s.status==='new') return '';
+ if(s.status==='failed') return `<div class="ended">${ic('failed','s14 c-err')}<span>This session has ended. Restart it to go on.</span><button class="btn" data-a="restart" data-fid="restart2">${ic('restart','s14')}Restart session</button></div>`;
+ if(s.kind==='cc') return `<div class="ended" style="border-style:solid">${ic('terminal','s14 c-mut')}<span>Type in Claude Code’s terminal.</span><button class="btn" data-a="showterm" data-fid="showterm2">Show terminal</button></div>`;
+ const waitCard=s.entries.some(e=>e.t==='card'&&(e.k==='edit'||e.k==='cmd'));
+ const signin=s.status==='signin'||(s.status==='working'&&s.slStep==='signing in');
+ let ph;
+ if(s.kind==='chat') ph=s.status==='answering'?'Enter sends when the answer is done':`Ask ${s.model} about your code…`;
+ else if(signin) ph='Sign in above to open the session';
+ else if(s.status==='input'&&s.entries.some(e=>e.k==='question')) ph=`Answer ${s.name}…`;
+ else if(waitCard) ph='Decide on the request above. A message here goes with Reject.';
+ else if(s.status==='working') ph=`Message ${s.name} (sent when this turn ends)`;
+ else ph=`Message ${s.name}…`;
+ const ask=s.status==='input'&&s.entries.some(e=>e.k==='question');
+ const chips=(s.chips||[]).map((c,i)=>`<button class="chip ${c.on?'on':'off'}" data-a="chip" data-i="${i}" data-fid="chip-${i}" title="${c.on?'Included; click to leave out':'Offered, not sent; click to include'}" aria-pressed="${c.on}">${ic(c.on?'check':'file','s12 '+(c.on?'c-acc':'c-mut'))}${esc(c.l)}</button>`).join('');
+ const queued=(s.queued||[]).map((q,i)=>`<span class="chip q" title="Sends when this turn ends">${ic('send','s12 c-mut')}<span class="c-mut">Queued:</span> <span style="overflow:hidden;text-overflow:ellipsis">${esc(q)}</span><button class="x" data-a="unqueue" data-i="${i}" title="Remove from queue">${ic('x','s12')}</button></span>`).join('');
+ let tb='';
+ if(s.kind==='chat'){
+  tb=`<button class="tb" data-a="chatmodel" data-fid="model" id="model" title="Model for this chat · endpoint localhost:11434">${ic('model')}<span>${esc(s.model)}</span><span class="tag">local</span>${ic('chev','s12')}</button>`;
+ } else {
+  if(s.modes){const m=MODES[s.modes].find(x=>x.id===s.mode);
+   tb+=`<button class="tb ${m.noq?'warn':''}" data-a="mode" data-fid="mode" id="mode" title="Mode: ${esc(m.our)} (${esc(m.ag)})${m.noq?' — you will not be asked before changes':''}" aria-label="Mode: ${esc(m.our)}${m.noq?', no questions':''}">${ic(m.noq?'failed':'mode')}<span>${esc(narrow?m.short:m.our)}</span>${ic('chev','s12')}</button>`;}
+  tb+=`<button class="tb" data-a="modelinfo" data-fid="model" id="model" title="${esc(s.agent)} does not offer a model choice here">${narrow?'':''}<span>${narrow?esc(s.agent.split(' ')[0]):'Model: set by '+esc(s.agent)}</span>${ic('info','s14')}</button>`;
+ }
+ const disabled=signin||s.status==='answering'||(s.status==='working'&&false);
+ const changes=s.changes?`<button class="changes" data-a="review">${ic('diff','s14')}${s.changes} files changed in this session <span class="kbd">⌘D</span></button>`:'';
+ return `<div class="cmp ${first} ${ask?'ask':''} ${signin?'dis':''}">${changes}${queued?`<div class="cmp-top" style="margin-bottom:4px">${queued}</div>`:''}<div class="cmp-top">${chips}<button class="ib sm" data-a="ctx" data-fid="ctx" title="Add context (⌘/) · @ picks a file" aria-label="Add context">${ic('plus','s14')}</button></div>
+ <textarea class="ta" rows="2" data-fid="field" placeholder="${esc(ph)}" aria-label="Message to ${esc(s.name)}" ${signin?'disabled':''}></textarea>
+ <div class="ctb">${tb}<button class="btn primary sm send" data-a="send" data-fid="send" ${(!s.draft||disabled)?'disabled':''} title="Send (↩)">Send</button></div></div>`;
+}
+
+/* ---------- popups ---------- */
+function renderLayer(){
+ const L=$('#layer');let h='';
+ const s=cur(), narrow=ST.w<360;
+ if(M.popup==='switcher') h=switcherPop(narrow);
+ else if(M.popup==='new') h=menuPop('new',newItems());
+ else if(M.popup==='more') h=menuPop('more',moreItems(s));
+ else if(M.popup==='mode') h=modePop(s);
+ else if(M.popup==='ccmode') h=ccModePop(s);
+ else if(M.popup==='chatmodel') h=chatModelPop(s);
+ else if(M.popup==='modelinfo') h=modelInfoPop(s);
+ if(M.modal==='find') h+=findModal();
+ if(M.toast) h+=`<div class="toast" role="status">${esc(M.toast)}</div>`;
+ L.innerHTML=h;
+ const pop=L.querySelector('.pop');
+ if(pop) placePop(pop);
+}
+function placePop(pop){
+ const tw=$('#tw').getBoundingClientRect();
+ const a=document.getElementById(M.anchor);const r=a?a.getBoundingClientRect():tw;
+ const narrow=ST.w<360;let w,x,y;
+ if(M.popup==='switcher'){w=narrow?ST.w-8:Math.max(ST.w-12,430);pop.style.width=w+'px';x=narrow?tw.left+4:tw.right-w-6;y=tw.top+42;}
+ else if(M.popup==='new'||M.popup==='more'){w=Math.min(290,ST.w-8);pop.style.width=w+'px';x=r.right-w;y=r.bottom+4;}
+ else {w=Math.min(narrow?ST.w-12:360,ST.w-12);pop.style.width=w+'px';x=Math.max(tw.left+6,Math.min(r.left-4,tw.right-w-6));if(M.popup==='ccmode'){y=r.bottom+4;}else{y=r.top-pop.offsetHeight-6;}}
+ x=Math.max(4,Math.min(x,innerWidth-pop.offsetWidth-4));
+ pop.style.left=x+'px';pop.style.top=Math.max(4,y)+'px';
+}
+function switcherPop(narrow){
+ const S=M.sessions;
+ const byWait=(a,b)=>(b.wait||0)-(a.wait||0);
+ const q=(M.filter||'').toLowerCase();
+ const f=x=>!q||(x.name+' '+x.title).toLowerCase().includes(q);
+ const groups=[['Needs you',S.filter(x=>needs(x)&&f(x)).sort(byWait)],['Running',S.filter(x=>!needs(x)&&x.kind!=='earlier'&&['working','answering'].includes(x.status)&&f(x))],['Chats and idle',S.filter(x=>!needs(x)&&x.kind!=='earlier'&&!['working','answering','new'].includes(x.status)&&f(x))],['Earlier Claude Code sessions',S.filter(x=>x.kind==='earlier'&&f(x))]];
+ const row=x=>{
+  const shown=x.id===M.shown;
+  const label=`${x.name}, ${x.title}, ${sWord(x)}${x.age?', '+x.age:''}${x.unseen?', not seen':''}`;
+  if(narrow) return `<button class="mi srow srow2 ${shown?'cur':''}" role="option" aria-selected="${shown}" data-a="show" data-id="${x.id}" data-mi aria-label="${esc(label)}"><span class="l1"><span class="${sCls(x)}">${ic(sIcon(x))}</span><span class="sn"><b>${esc(x.name)}</b><span class="stt">&nbsp;· ${esc(x.title)}</span></span><span class="dot ${x.unseen?'on':''}"></span></span><span class="l2">${esc(sWord(x))}${x.age?' · '+esc(x.age):''}${shown?' · shown':''}</span></button>`;
+  return `<button class="mi srow ${shown?'cur':''}" role="option" aria-selected="${shown}" data-a="show" data-id="${x.id}" data-mi aria-label="${esc(label)}"><span class="${sCls(x)}">${ic(sIcon(x))}</span><span class="sn"><b>${esc(x.name)}</b><span class="stt">&nbsp;· ${esc(x.title)}</span>${shown?'<span class="shown">shown</span>':''}</span><span class="sw ${needs(x)?'c-acc':'c-mut'}">${esc(sWord(x))}</span><span class="sa">${esc(x.age||'')}</span><span class="dot ${x.unseen?'on':''}" title="${x.unseen?'Not seen yet':''}"></span></button>`;
+ };
+ return `<div class="pop" role="dialog" aria-label="Sessions"><div class="pop-h">Sessions<span class="sp"></span><input class="fld" style="max-width:150px" placeholder="Filter…" data-fid="filter" id="filter" value="${esc(M.filter||'')}" aria-label="Filter sessions"></div><div role="listbox">${groups.filter(g=>g[1].length).map(g=>`<div class="mg" role="heading">${g[0]}</div>${g[1].map(row).join('')}`).join('')}</div><div class="msep"></div><button class="mi" data-a="newchat" data-mi>${ic('chat','c-mut')}<span class="ml">New chat</span><span class="mr">⌘N</span></button><button class="mi" data-a="new" data-mi>${ic('plus','c-mut')}<span class="ml">New agent session</span>${ic('chevr','s14 c-mut')}</button></div>`;
+}
+function newItems(){
+ const it=[['newchat','Chat with llama3.1 (local)','⌘N','chat']];
+ it.push(['-g','Agents']);
+ if(M.noAgents) it.push(['','No agents set up','','',true]);
+ else { it.push(['newagent:codex','Codex','','terminal'],['newagent:gemini','Gemini CLI','','terminal'],['newcc','Claude Code (Terminal)…','','terminal']); }
+ it.push(['-']);
+ it.push(['find',M.noAgents?'Find agents on this computer…  (2 found)':'Find agents on this computer…','','search'],['editcfg','Edit agent configuration','','file']);
+ return it;
+}
+function moreItems(s){
+ const it=[['toast:Rename session…','Rename session…','',''],['review','Session changes','⌘D','diff'],['showlog','Show agent log','','log']];
+ if(s&&s.kind==='cc') it.push(['showterm','Show terminal','','terminal']);
+ it.push(['toast:Copied the conversation as Markdown (masked).','Copy conversation as Markdown','','copy'],['toast:Close this session? A working agent is stopped first.','Close session…','','x'],['-'],['toast:Opens Settings › Notifications › AI Chat.','Notification settings…','','bell'],['toast:Opens Settings › Tools › AI Assistant.','AI settings…','','gear']);
+ if(s&&s.kind==='chat') return it.filter(x=>x[0]!=='showlog'&&x[0]!=='review');
+ return it;
+}
+function menuPop(kind,items){
+ return `<div class="pop" role="menu" aria-label="${kind==='new'?'New session':'More for this session'}">${kind==='new'?'<div class="pop-h">New session</div>':''}${items.map(x=>{
+  if(x[0]==='-') return '<div class="msep"></div>';
+  if(x[0]==='-g') return `<div class="mg">${x[1]}</div>`;
+  return `<button class="mi" role="menuitem" data-a="${x[0].split(':')[0]==='toast'?'toast':x[0].split(':')[0]}" data-m="${esc(x[0].split(':').slice(1).join(':'))}" data-v="${esc(x[0].split(':')[1]||'')}" data-mi ${x[4]?'disabled':''}>${x[3]?ic(x[3],'c-mut'):'<span style="width:16px"></span>'}<span class="ml">${esc(x[1])}</span>${x[2]?`<span class="mr">${x[2]}</span>`:''}</button>`;}).join('')}</div>`;
+}
+function modePop(s){
+ const ms=MODES[s.modes];
+ return `<div class="pop" role="listbox" aria-label="Mode for ${esc(s.name)}"><div class="pop-h">Mode for ${esc(s.name)}</div>${ms.map(m=>`<button class="mi mrow" role="option" aria-selected="${m.id===s.mode}" data-a="setmode" data-v="${m.id}" data-mi><span class="rad ${m.id===s.mode?'on':''}"></span><span class="mt2"><span>${esc(m.our)}</span> <span class="an">(${esc(m.ag)})</span>${m.id==='default'?' <span class="an">· safest, used at start</span>':''}${m.noq?`<span class="wn">${ic('failed','s14')}You will not be asked before changes.</span>`:''}</span>${m.id===s.mode?ic('check','s14 c-acc'):''}</button>`).join('')}
+ ${M.modeConfirm?`<div class="confirm"><p>${esc(s.name)} will change files and run commands without asking until you change the mode. Switch?</p><div class="acts" style="margin:0"><button class="btn" data-a="modecancel" data-mi>Cancel</button><button class="btn primary" data-a="modeswitch" data-mi>Switch</button></div></div>`:''}</div>`;
+}
+function ccModePop(s){
+ return `<div class="pop" role="listbox" aria-label="Mode for Claude Code"><div class="pop-h">Mode for Claude Code</div>${MODES.cc.map(m=>`<button class="mi mrow" data-a="setccmode" data-v="${m.id}" data-mi><span class="rad ${m.id===s.ccSel?'on':''}"></span><span class="mt2"><span>${esc(m.our)}</span> <span class="an">(${esc(m.ag)})</span>${m.noq?`<span class="wn">${ic('failed','s14')}You will not be asked before file changes.</span>`:''}</span></button>`).join('')}</div>`;
+}
+function chatModelPop(s){
+ return `<div class="pop" role="listbox" aria-label="Model for this chat"><div class="pop-h">Model for this chat<span class="sp"></span><span class="tag">local · localhost:11434</span></div>${CHAT_MODELS.map((m,i)=>`<button class="mi" role="option" aria-selected="${m===s.model}" data-a="setmodel" data-v="${m}" data-mi>${m===s.model?ic('check','s14 c-acc'):'<span style="width:16px"></span>'}<span class="ml mono" style="font-size:12px">${m}</span>${i===0?'<span class="mr">default</span>':''}</button>`).join('')}<div class="msep"></div><div class="mg" style="font-weight:400;padding:4px 8px 6px">Applies to this chat only. New chats use the default from Settings.</div></div>`;
+}
+function modelInfoPop(s){
+ const known=s.agent==='Codex';
+ return `<div class="pop" role="dialog" aria-label="Model for ${esc(s.name)}"><div class="pop-h">${ic('model','c-mut')}Model for ${esc(s.name)}</div><div class="pinfo">${known?`<p>Codex does not offer a model choice to Ferris IDEA. It uses the model from its own settings:</p><div class="path mono">~/.codex/config.toml &nbsp;<span class="c-mut">(model = "…")</span></div>${s.reported?`<p>The model it reported last: <span class="mono">${esc(s.reported)}</span>.</p>`:''}<div class="acts l" style="margin:0 0 8px"><button class="btn" data-a="opensettings" data-mi>Open Codex settings</button><button class="btn" data-a="toast" data-m="Copied ~/.codex/config.toml" data-mi>${ic('copy','s14')}Copy path</button></div><p class="c-mut" style="font-size:12px;margin:0">A change there applies to the next session.</p>`:`<p>${esc(s.agent)} does not offer a model choice here; it uses the model from its own settings.</p>`}</div></div>`;
+}
+function findModal(){
+ const f=M.found||{codex:false,gemini:false};
+ const row=(k,n,p)=>`<div class="found">${ic('terminal','c-mut')}<div class="ml"><div>${n}</div><div class="mono">${p}</div></div>${f[k]?`<span class="c-ok" style="display:flex;gap:4px;align-items:center">${ic('check','s14')}Added</span>`:`<button class="btn primary" data-a="addagent" data-v="${k}" ${TRUST.replace('allow this','add an agent')}>Add</button>`}</div>`;
+ return `<div class="modal-bg" data-a="closemodal"><div class="modal" role="dialog" aria-label="Agents on this computer" onclick="event.stopPropagation()"><h3>Agents on this computer</h3><p class="c-mut" style="margin-bottom:10px">Add writes the agent to agent-host.toml (only readable by you). Nothing starts until you start a session.</p>${row('codex','Codex (through codex-acp)','/opt/homebrew/bin/codex-acp')}${row('gemini','Gemini CLI','~/.npm-global/bin/gemini --experimental-acp')}<div class="acts" style="margin-top:12px"><button class="btn" data-a="closemodal" data-fid="mclose">Close</button></div></div></div>`;
+}
+
+/* ---------- actions ---------- */
+let toastT=null;
+function toast(m){M.toast=m;renderLayer();clearTimeout(toastT);toastT=setTimeout(()=>{M.toast=null;renderLayer();},2600);}
+function live(t){const l=$('#live');l.textContent='';setTimeout(()=>l.textContent=t,30);}
+function show(id){const s=M.sessions.find(x=>x.id===id);if(!s)return;if(s.kind==='earlier'){M.popup=null;toast('Continue this Claude Code session in a new terminal tab? (Continue / Cancel)');return;}M.shown=id;s.unseen=false;M.popup=null;M.follow=true;M.filter='';
+ const c=s.entries.find(e=>e.t==='card'&&!e.signing&&['question','edit','cmd','signin','ccwait'].includes(e.k));M.focus=c?(c.k==='question'?'field':'card-'+c.id):null;render();}
+function gotoNext(){const need=M.sessions.filter(needs).filter(x=>x.id!==M.shown).sort((a,b)=>(b.wait||0)-(a.wait||0));if(need.length){show(need[0].id);live(`${need[0].name}, ${sWord(need[0]).toLowerCase()}`);}else{const s=cur();if(s&&needs(s)){const c=document.querySelector('.card[data-wait]');c&&c.focus();}}}
+function nowT(){return '10:53';}
+function finishTurn(s){
+ s.status='idle';s.slAge='turn ended '+nowT();s.slStep='';s.changes=(s.changes||0)+2;
+ s.entries.push(E.doneMsg(),Object.assign(E.turn(1),{time:nowT()}));
+ live(`${s.name} finished turn 1, 2 files changed`);
+}
+function later(ms,fn){setTimeout(()=>{fn();render();},ms);}
+function act(a,d,el){
+ const s=cur();
+ switch(a){
+ case 'bar-g': applyState(VARIANTS.find(v=>groupOf(v[0])===d.g)[0]);break;
+ case 'bar-v': applyState(d.v);break;
+ case 'bar-t': ST.theme=ST.userTheme=d.t;ST.grey=false;syncHash();render();break;
+ case 'bar-w': ST.w=ST.userW=+d.w;syncHash();render();break;
+ case 'switcher': if(!s)return;M.popup=M.popup==='switcher'?null:'switcher';M.anchor='switcher';M.filter='';render();if(M.popup){M.focus=null;setTimeout(()=>{const r=document.querySelector('.srow.cur')||document.querySelector('[data-mi]');r&&r.focus();},0);}break;
+ case 'show': show(d.id);break;
+ case 'goto': gotoNext();break;
+ case 'new': M.popup=M.popup==='new'?null:'new';M.anchor='newbtn';render();focusFirst();break;
+ case 'more': M.popup=M.popup==='more'?null:'more';M.anchor='morebtn';render();focusFirst();break;
+ case 'mode': M.popup=M.popup==='mode'?null:'mode';M.anchor='mode';M.modeConfirm=null;render();focusFirst();break;
+ case 'chatmodel': M.popup=M.popup==='chatmodel'?null:'chatmodel';M.anchor='model';render();focusFirst();break;
+ case 'modelinfo': M.popup=M.popup==='modelinfo'?null:'modelinfo';M.anchor='model';render();focusFirst();break;
+ case 'ccmode': M.popup=M.popup==='ccmode'?null:'ccmode';M.anchor='ccmode';render();focusFirst();break;
+ case 'setccmode': s.ccSel=d.v;M.popup=null;M.focus='ccmode';render();break;
+ case 'setmode': {const m=MODES[s.modes].find(x=>x.id===d.v);if(m.noq&&s.mode!==m.id){M.modeConfirm=m.id;render();focusFirst('.confirm [data-mi]');return;}
+  const was=MODES[s.modes].find(x=>x.id===s.mode);s.mode=m.id;M.popup=null;M.modeConfirm=null;if(was.id!==m.id)s.entries.push({t:'sys',icon:'mode',text:`Mode changed to ${m.our} (${m.ag}) by you.`});M.focus='mode';M.follow=true;render();break;}
+ case 'modeswitch': {const m=MODES[s.modes].find(x=>x.id===M.modeConfirm);s.mode=m.id;s.entries.push({t:'sys',icon:'failed',warn:true,text:`Mode changed to ${m.our} (${m.ag}) by you. You will not be asked before changes.`});M.popup=null;M.modeConfirm=null;M.focus='mode';M.follow=true;live(`${s.name} now changes files without asking`);render();break;}
+ case 'modecancel': M.modeConfirm=null;render();focusFirst();break;
+ case 'setmodel': s.model=d.v;s.title=d.v+' · local';M.popup=null;M.focus='model';render();break;
+ case 'toggle': {const [e]=findE(d.id);e.open=!e.open;if(e.t==='card'){M.follow=false;M.scrollTo=e.id;}render();break;}
+ case 'allow': {const [e,ss]=findE(d.id);const i=ss.entries.indexOf(e);
+  if(e.k==='edit'){ss.entries.splice(i,1,E.allowed('edit src/parser.rs'),E.edit());ss.status='working';ss.slAge='1 min 30 s';ss.slStep='writing';M.follow=true;render();
+   later(900,()=>{ss.entries.push(E.allowed('create tests/trailing_comma.rs'),E.newtest());});
+   later(1900,()=>{finishTurn(ss);});}
+  else {const r=E.run('running','0:01');r.tgt=e.cmd;ss.entries.splice(i,1,E.allowed('run '+e.cmd),r);ss.status='working';ss.slAge='1 min 40 s';ss.slStep='running cargo test';M.follow=true;render();
+   later(1600,()=>{r.st='done';ss.entries.push(E.newtest());});
+   later(2400,()=>{finishTurn(ss);});}
+  break;}
+ case 'reject': {const [e,ss]=findE(d.id);const i=ss.entries.indexOf(e);ss.entries.splice(i,1,{t:'res',ok:false,text:`Rejected: ${e.k==='cmd'?e.cmd:'edit src/parser.rs'}`});ss.entries.push({t:'sys',icon:'idle',text:`${ss.name} ended the turn after the rejection.`});ss.status='idle';ss.slAge='turn ended '+nowT();M.follow=true;M.focus='field';render();break;}
+ case 'rejectnote': {const [e]=findE(d.id);e.note=true;M.focus='note-'+e.id;render();break;}
+ case 'notecancel': {const [e]=findE(d.id);e.note=false;M.focus='rn-'+e.id;render();break;}
+ case 'notesend': {const [e,ss]=findE(d.id);const v=($('#note-'+e.id)||{}).value||'';const i=ss.entries.indexOf(e);ss.entries.splice(i,1,{t:'res',ok:false,text:`Rejected: ${e.k==='cmd'?e.cmd:'edit src/parser.rs'}`,note:v});if(v)ss.entries.push({t:'user',time:nowT(),text:v,chips:[]});ss.status='working';ss.slAge='0:02';ss.slStep='thinking';M.follow=true;render();
+  later(1400,()=>{const r=E.run('running','0:01');r.tgt='cargo test -p parser --lib';ss.entries.push({t:'msg',who:ss.name,text:'Understood, only the unit tests then.'},Object.assign(E.cmdCard('cargo test -p parser --lib'),{}));ss.status='approval';ss.slAge='since 0:01';});break;}
+ case 'diffview': if(!M.tabs.find(t=>t.id==='diff'))M.tabs.push({id:'diff',title:'Proposed: parser.rs',icon:'diff'});M.tab='diff';M.popup=null;render();break;
+ case 'backreq': {M.tab='parser';const c=document.querySelector('.card[data-wait]');M.focus=c?c.dataset.fid:null;render();break;}
+ case 'review': if(!M.tabs.find(t=>t.id==='turndiff'))M.tabs.push({id:'turndiff',title:'Changes: turn 1',icon:'diff'});M.tab='turndiff';M.popup=null;render();break;
+ case 'showlog': if(!M.tabs.find(t=>t.id==='log'))M.tabs.push({id:'log',title:'Agent log — '+(s&&s.kind!=='chat'?s.name:'codex-1'),icon:'log'});M.tab='log';M.popup=null;render();break;
+ case 'logf': M.logFilter=d.v;render();break;
+ case 'tab': if(el.closest('.x'))return;M.tab=d.id;render();break;
+ case 'tabclose': M.tabs=M.tabs.filter(t=>t.id!==d.id);if(M.tab===d.id)M.tab='parser';if(!M.tabs.length)M.tabs=[{id:'parser',title:'parser.rs',icon:'rust'}];render();break;
+ case 'opensettings': if(!M.tabs.find(t=>t.id==='config'))M.tabs.push({id:'config',title:'config.toml',icon:'toml'});M.tab='config';M.popup=null;render();break;
+ case 'tryagain': s.draft='Accept trailing commas in lists. Add a test.';M.focus='field';render();toast('The failed prompt is back in the field. It is not sent until you press Send.');break;
+ case 'restart': s.status='ready';s.slAge='';s.entries.push({t:'sys',icon:'restart',text:'Restarted · new codex-1 session. The earlier conversation stays above.'},E.start());M.follow=true;M.focus='field';render();break;
+ case 'undo': {const [e]=findE(d.id);e.confirm=true;M.focus='uc-'+e.id;M.scrollTo=e.id;M.follow=false;render();break;}
+ case 'undocancel': {const [e]=findE(d.id);e.confirm=false;M.focus='un-'+e.id;render();break;}
+ case 'undoconfirm': {const [e,ss]=findE(d.id);e.undone=true;ss.changes=0;live(`Turn ${e.n} undone, ${e.files.length} files put back`);M.focus='field';render();break;}
+ case 'signin': {const [e,ss]=findE(d.id);e.signing=e.methods[+d.i][0];ss.status='working';ss.slAge='0:01';ss.slStep='signing in';render();
+  later(2600,()=>{if(!e.signing)return;const i=ss.entries.indexOf(e);ss.entries.splice(i,1,{t:'res',ok:true,text:`Signed in with ${e.signing}.`},{t:'sys',icon:'mode',text:`${ss.name} opened a session in Asks before changes (Default).`});ss.status='ready';ss.slStep='';ss.modes='codex';ss.mode='default';ss.title='new session';});break;}
+ case 'signcancel': {const [e,ss]=findE(d.id);e.signing=null;ss.status='signin';ss.slAge='since 0:01';ss.slStep='';render();break;}
+ case 'showterm': M.popup=null;toast('Brings the Claude Code terminal tab to the front, with focus in it.');break;
+ case 'ccstart': {s.status='working';s.slAge='0:01';s.slStep='';s.ccMode=MODES.cc.find(m=>m.id===s.ccSel).our+' (asked for '+MODES.cc.find(m=>m.id===s.ccSel).ag+', not confirmed yet)';s.entries=[{t:'sys',icon:'terminal',text:`Claude Code started in a terminal tab of this project. Asked for ${MODES.cc.find(m=>m.id===s.ccSel).ag}.`}];render();toast('Opened the Claude Code terminal tab.');break;}
+ case 'chip': s.chips[+d.i].on=!s.chips[+d.i].on;render();break;
+ case 'unqueue': s.queued.splice(+d.i,1);render();break;
+ case 'ctx': toast('+ adds context: files, the selection, problems, a database object. @ in the field picks a file.');break;
+ case 'send': send();break;
+ case 'stop': stop();break;
+ case 'newest': M.follow=true;const t=$('#tx');t.scrollTop=t.scrollHeight;updUp(t);break;
+ case 'newchat': {const n=M.sessions.filter(x=>x.kind==='chat').length+1;const c=sChat({id:'chat-'+n,name:'Chat '+n});M.sessions.unshift(c);M.shown=c.id;M.popup=null;M.focus='field';render();break;}
+ case 'newagent': {const g=d.v==='gemini';const id=(g?'gemini-':'codex-')+(M.sessions.length+3);
+  if(g){const x=sGemini2({id,name:id,wait:0,age:'now',slAge:'since 0:00'});M.sessions.unshift(x);M.shown=id;}
+  else {const x=sCodex1({id,name:id,title:'new session',status:'working',age:'now',slAge:'0:01',slStep:'starting',entries:[{t:'sys',icon:'working',text:'Starting Codex…'}],chips:[{l:'parser.rs:20-56',on:false}]});M.sessions.unshift(x);M.shown=id;
+   later(1100,()=>{x.entries=[E.start(id)];x.status='ready';x.slStep='';x.age='now';});}
+  M.popup=null;render();break;}
+ case 'newcc': {const x={id:'cc-'+(M.sessions.length+5),kind:'cc',agent:'Claude Code',name:'Claude Code',title:'new session',status:'new',age:'now',queued:[],draft:'',chips:[],ccSel:'manual',entries:[{t:'card',k:'ccstart',id:uid()}]};M.sessions.unshift(x);M.shown=x.id;M.popup=null;render();break;}
+ case 'find': case 'addagents': M.popup=null;M.modal='find';render();break;
+ case 'addagent': M.found=M.found||{};M.found[d.v]=true;renderLayer();break;
+ case 'closemodal': M.modal=null;if(M.found&&(M.found.codex||M.found.gemini)&&!M.sessions.length){toast('Added. Start an agent from + New session.');}render();break;
+ case 'editcfg': if(!M.tabs.find(t=>t.id==='config'))M.tabs.push({id:'config',title:'config.toml',icon:'toml'});M.popup=null;toast('Opens agent-host.toml in the editor.');render();break;
+ case 'setupchat': toast('Settings › Tools › AI Assistant (simulated: the chat is now set up).');later(700,()=>{const keep={tabs:M.tabs};M=world([sChat()],'chat',{noAgents:!(M.setup&&M.setup.found)});M.tabs=keep.tabs;});break;
+ case 'toast': M.popup=null;toast(d.m||el.textContent.trim());render();break;
+ }
+}
+function focusFirst(sel){setTimeout(()=>{const el=document.querySelector(sel||'#layer [data-mi]:not([disabled])');el&&el.focus();},0);}
+function send(){
+ const s=cur();if(!s||!s.draft)return;
+ const text=s.draft;s.draft='';
+ if(s.kind==='chat'){
+  if(s.status==='answering')return;
+  s.entries.push({t:'user',time:nowT(),text,chips:s.chips.filter(c=>c.on).map(c=>c.l)});
+  const a={t:'answer',id:uid(),model:s.model,streaming:true,blocks:[{p:''}]};s.entries.push(a);s.status='answering';s.slAge='0 s';M.follow=true;render();
+  const P1=ANSWER_P1,C=ANSWER_CODE;let i=0,j=0,sec=0;
+  const tick=setInterval(()=>{
+   if(s.status!=='answering'){clearInterval(tick);return;}
+   if(i<P1.length){i=Math.min(P1.length,i+9);a.blocks[0].p=P1.slice(0,i);}
+   else{if(!a.blocks[1])a.blocks.push({code:{lang:'rust',text:'',done:false}});j=Math.min(C.length,j+14);a.blocks[1].code.text=C.slice(0,j);if(j>=C.length){a.blocks[1].code.done=true;a.blocks.push({p:ANSWER_P2});a.streaming=false;s.status='idle';clearInterval(tick);live('Answer complete, 16 lines, 1 code block');}}
+   sec+=.08;s.slAge=Math.round(sec)+' s';
+   if(M.shown===s.id&&!M.popup)render();},80);
+  return;
+ }
+ if(s.status==='working'){s.queued.push(text);render();return;}
+ const hadCard=s.entries.findIndex(e=>e.t==='card'&&(e.k==='edit'||e.k==='cmd'));
+ if(hadCard>=0){const e=s.entries[hadCard];e.note=true;e.noteText=text;M.focus='ns-'+e.id;render();return;}
+ s.entries.push({t:'user',time:nowT(),text,chips:s.chips.filter(c=>c.on).map(c=>c.l)});
+ s.status='working';s.slAge='0:01';s.slStep='thinking';M.follow=true;M.focus='field';render();
+ later(900,()=>{s.entries.push(E.thought(),E.read());s.slStep='reading src/parser.rs';});
+ later(2000,()=>{s.entries.push({t:'msg',who:s.name,text:'I\'ll make the change in parse_list.'},E.editCard());s.status='approval';s.slAge='since 0:00';s.slStep='';live(`${s.name} needs your approval`);});
+}
+function stop(){
+ const s=cur();if(!s)return;
+ if(s.kind==='chat'){if(s.status!=='answering')return;s.status='idle';const a=s.entries.at(-1);a.streaming=false;a.blocks.forEach(b=>{if(b.code)b.code.done=true;});a.blocks.push({p:'(Stopped by you.)'});render();return;}
+ s.entries.forEach(e=>{if(e.t==='tool'&&e.st==='running')e.st='stopped';});
+ s.entries=s.entries.filter(e=>!(e.t==='card'&&(e.k==='edit'||e.k==='cmd'||e.k==='ccwait')));
+ s.entries.push({t:'sys',icon:'stopped',text:'Stopped by you · '+nowT()});
+ s.status='stopped';s.slAge=nowT();s.queued=[];M.follow=true;render();
+}
+
+/* ---------- events ---------- */
+document.addEventListener('click',ev=>{
+ const el=ev.target.closest('[data-a]');
+ if(!el){ if(M.popup&&!ev.target.closest('.pop')){M.popup=null;M.modeConfirm=null;render();} return; }
+ if(el.disabled)return;
+ if(M.popup&&!el.closest('.pop')&&!['switcher','new','more','mode','chatmodel','modelinfo','ccmode'].includes(el.dataset.a)){M.popup=null;M.modeConfirm=null;}
+ act(el.dataset.a,el.dataset,el);
+});
+document.addEventListener('input',ev=>{
+ if(ev.target.classList.contains('ta')){const s=cur();s.draft=ev.target.value;const b=$('[data-fid=send]');if(b)b.disabled=!s.draft||s.status==='answering';}
+ if(ev.target.id==='filter'){M.filter=ev.target.value;renderLayer();const f=$('#filter');f.focus();f.setSelectionRange(f.value.length,f.value.length);}
+});
+document.addEventListener('scroll',ev=>{if(ev.target.id==='tx'){const t=ev.target;M.follow=t.scrollHeight-t.scrollTop-t.clientHeight<24;updUp(t);}},true);
+document.addEventListener('keydown',ev=>{
+ const k=ev.key, inTa=ev.target.classList&&ev.target.classList.contains('ta');
+ if(k==='Escape'){
+  ev.preventDefault();
+  if(M.modal){M.modal=null;render();return;}
+  if(M.popup){const a=M.anchor;M.popup=null;M.modeConfirm=null;M.focus=a==='switcher'?'switcher':a==='newbtn'?'newbtn':a==='morebtn'?'morebtn':a;render();return;}
+  const note=document.querySelector('.note .fld');if(note&&ev.target===note){const id=note.id.slice(5);act('notecancel',{id});return;}
+  const s=cur();if(inTa&&s&&s.kind==='chat'&&s.status==='answering'){stop();return;}
+  const ed=$('#edfocus');ed&&ed.focus();return;
+ }
+ if(k==='F2'&&!ev.metaKey&&!ev.ctrlKey){ev.preventDefault();gotoNext();return;}
+ if(k==='F2'&&(ev.metaKey||ev.ctrlKey)){ev.preventDefault();stop();return;}
+ if((ev.metaKey||ev.ctrlKey)&&k.toLowerCase()==='d'&&ev.target.closest&&ev.target.closest('#tw')){ev.preventDefault();const c=ev.target.closest('.card');if(c&&c.querySelector('[data-a=diffview]'))act('diffview',{});else act('review',{});return;}
+ if(inTa&&k==='Enter'&&!ev.shiftKey){ev.preventDefault();send();return;}
+ if(M.popup&&(k==='ArrowDown'||k==='ArrowUp')){ev.preventDefault();const items=[...document.querySelectorAll('#layer [data-mi]:not([disabled])')];let i=items.indexOf(document.activeElement);i=k==='ArrowDown'?(i+1)%items.length:(i-1+items.length)%items.length;items[i]&&items[i].focus();return;}
+ if((k==='Enter'||k===' ')&&ev.target.matches&&ev.target.matches('.frow[data-a]')){ev.preventDefault();ev.target.click();return;}
+ if(k===' '&&ev.target.matches&&ev.target.matches('[data-a=allow],[data-a=signin]')){ev.preventDefault();toast('Only you can allow this, with the pointer. (The proposal in §4.5 adds Space twice from the platform keyboard.)');}
+ if(ev.target.id==='tx'&&(k==='ArrowDown'||k==='ArrowUp')){ev.preventDefault();const items=[...document.querySelectorAll('#tx .row,#tx .card')];if(items.length)items[k==='ArrowDown'?0:items.length-1].focus();}
+});
+
+/* ---------- state from URL ---------- */
+function parseHash(){
+ const o={};location.hash.slice(1).split('&').forEach(p=>{const [k,v]=p.split('=');if(k)o[k]=decodeURIComponent(v||'');});return o;
+}
+function applyState(id,fromHash){
+ id=String(id||'4').replace(/^s/i,'');if(!PRESETS[id])id='4';
+ _u=0;ST.state=id;M=PRESETS[id]();
+ const h=fromHash||{};
+ ST.theme=h.t||PRESET_T[id]||ST.userTheme;
+ ST.w=+(h.w||PRESET_W[id]||ST.userW);
+ ST.grey=id==='15c';
+ if(!fromHash)syncHash();
+ render();
+}
+function syncHash(){history.replaceState(null,'',`#s=${ST.state}&t=${ST.theme}&w=${ST.w}`);}
+function fromHash(){const h=parseHash();if(h.w)ST.userW=+h.w;if(h.t)ST.userTheme=h.t;applyState(h.s||'4',h);}
+window.addEventListener('hashchange',fromHash);
+window.addEventListener('resize',()=>renderLayer());
+fromHash();
+</script>
+</body>
+</html>

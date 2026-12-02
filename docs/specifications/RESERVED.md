@@ -46,3 +46,4 @@ decision 6).
 | SPEC-0361 | Capability registry | m10-capability-spec, m10-capability-registry, m10-capability-cli | 2026-11-25 |
 | SPEC-0362 | Project cockpit | m20-4-cockpit-spec, m20-4-cockpit-core, m20-4-cockpit-mcp, m20-4-cockpit-ui | 2026-11-25 |
 | ADR-0038 | Open-source licence: Apache-2.0 | relicense-apache-2-0 | 2026-11-25 |
+| SPEC-0363 | AI Chat window: sessions, needs-you dock, queue and agent inbox | DamienDrash/ai-chat-redesign-29fb05, DamienDrash/ai-chat-r1-sessions, DamienDrash/ai-chat-r2-dock, DamienDrash/ai-chat-r3-queue, DamienDrash/ai-chat-r4-inbox | 2026-12-01 |

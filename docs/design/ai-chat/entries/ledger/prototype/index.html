@@ -1,0 +1,1239 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ledger prototype</title>
+<style>
+:root{
+  --ui: Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+[data-theme=dark]{
+  --frame:#141517; --editor:#1E1F22; --panel:#2B2D30; --island:#313338; --code:#1E1F22; --pop:#2B2D30;
+  --border:#393B40; --border-strong:#4E5157; --hover:#393B40; --sel:#2E436E; --ask:#2D3446;
+  --text:#DFE1E5; --muted:#9DA0A8; --faint:#6F737A;
+  --accent:#3574F0; --accent-hover:#4682FA; --focus:#548AF7; --link:#6D9DF7;
+  --warn:#E5B84C; --warn-bg:#3A3226; --err:#F0686F; --err-bg:#3F2A2C; --ok:#6CBA72; --ok-bg:#26352A;
+  --add:#73BD79; --add-bg:rgba(84,155,90,.16); --del:#F0787E; --del-bg:rgba(220,90,90,.15);
+  --vcs-mod:#3F5A91; --vcs-add:#3E6B44;
+  --shadow:0 10px 28px rgba(0,0,0,.5),0 0 0 1px #43454A;
+  --k:#CF8E6D; --s:#6AAB73; --c:#7A7E85; --n:#2AACB8; --f:#56A8F5; --t:#C3A8EB;
+  --chrome:#0B0C0E; --chrome-text:#C9CCD3; --chrome-btn:#1F2124; --chrome-on:#3574F0;
+}
+[data-theme=light]{
+  --frame:#E7E8EC; --editor:#FFFFFF; --panel:#F7F8FA; --island:#FFFFFF; --code:#F7F8FA; --pop:#FFFFFF;
+  --border:#E3E5EA; --border-strong:#C9CCD6; --hover:#EBECF0; --sel:#D5E1FF; --ask:#EDF3FF;
+  --text:#000000; --muted:#6C707E; --faint:#A8ADBD;
+  --accent:#3574F0; --accent-hover:#2F66D6; --focus:#3574F0; --link:#2F66D6;
+  --warn:#9A6200; --warn-bg:#FFF4DA; --err:#C7313F; --err-bg:#FFEDEE; --ok:#1F7F38; --ok-bg:#E7F4EA;
+  --add:#1F7F38; --add-bg:#E5F3E8; --del:#C7313F; --del-bg:#FCE9EA;
+  --vcs-mod:#AEC4F5; --vcs-add:#A9D9B2;
+  --shadow:0 10px 28px rgba(20,25,40,.16),0 0 0 1px #D9DBE1;
+  --k:#0033B3; --s:#067D17; --c:#8C8C8C; --n:#1750EB; --f:#00627A; --t:#7A2EA8;
+  --chrome:#2A2C31; --chrome-text:#E3E5EA; --chrome-btn:#3A3D43; --chrome-on:#3574F0;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--frame);color:var(--text);font:13px/1.4 var(--ui);-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;margin:0;cursor:pointer;text-align:left}
+button:disabled{cursor:default}
+code,pre,.mono{font-family:var(--mono)}
+svg{display:block;flex:none}
+:focus{outline:none}
+:focus-visible,.kf{outline:2px solid var(--focus)!important;outline-offset:1px}
+
+/* ---------- prototype chrome (outside the IDE) ---------- */
+#proto{position:absolute;top:0;left:0;right:0;height:56px;background:var(--chrome);color:var(--chrome-text);padding:5px 10px 0;font-size:11.5px;z-index:50}
+#proto .r1{display:flex;gap:3px;overflow-x:auto;scrollbar-width:none;white-space:nowrap}
+#proto .r2{display:flex;align-items:center;gap:8px;margin-top:4px;height:20px}
+#proto .pb{height:22px;padding:0 7px;border-radius:5px;background:var(--chrome-btn);color:var(--chrome-text);font-size:11px;flex:none}
+#proto .pb.on{background:var(--chrome-on);color:#fff}
+#proto .cap{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;opacity:.85}
+#proto .tag{opacity:.55;margin-right:2px}
+
+/* ---------- IDE frame ---------- */
+#ide{position:absolute;top:56px;left:0;right:0;bottom:0;display:flex;flex-direction:column}
+.tb{height:38px;display:flex;align-items:center;gap:10px;padding:0 10px;flex:none;color:var(--text)}
+.tb .proj{display:flex;align-items:center;gap:7px;font-weight:600}
+.avatar{width:20px;height:20px;border-radius:5px;background:#B5613A;color:#fff;font-size:10px;font-weight:700;display:grid;place-items:center}
+.tb .mut{color:var(--muted);display:flex;align-items:center;gap:4px}
+.tb .sp{flex:1}
+.main{flex:1;min-height:0;display:flex;gap:5px;padding:0 0 0 0}
+.stripe{width:38px;flex:none;display:flex;flex-direction:column;align-items:center;gap:4px;padding-top:2px}
+.stripe .sb{width:30px;height:30px;border-radius:7px;display:grid;place-items:center;color:var(--muted);position:relative}
+.stripe .sb.on{background:var(--sel);color:var(--text)}
+.stripe .sp{flex:1}
+.badge{position:absolute;top:-2px;right:-3px;min-width:15px;height:15px;border-radius:8px;background:var(--warn);color:#1E1F22;font:700 10px/15px var(--ui);text-align:center;padding:0 3px}
+.sbar{height:26px;flex:none;display:flex;align-items:center;gap:14px;padding:0 14px;color:var(--muted);font-size:12px}
+.sbar .sp{flex:1}
+
+/* ---------- editor ---------- */
+.editor{flex:1;min-width:0;background:var(--editor);border-radius:10px;display:flex;flex-direction:column;overflow:hidden}
+.etabs{height:36px;display:flex;align-items:flex-end;gap:2px;padding:0 8px;border-bottom:1px solid var(--border);flex:none}
+.etab{height:36px;display:flex;align-items:center;gap:6px;padding:0 12px;color:var(--muted);position:relative;font-size:12.5px}
+.etab.on{color:var(--text)}
+.etab.on::after{content:"";position:absolute;left:8px;right:8px;bottom:0;height:2px;border-radius:2px;background:var(--accent)}
+.revbar{display:flex;align-items:center;gap:6px;height:32px;padding:0 10px 0 12px;background:var(--panel);border-bottom:1px solid var(--border);font-size:12.5px;flex:none}
+.revbar .sp{flex:1}
+.code{flex:1;overflow:hidden;padding-top:6px;font:12.5px/20px var(--mono)}
+.ln-row{display:flex;height:20px;white-space:pre}
+.gut{width:46px;text-align:right;padding-right:6px;color:var(--faint);flex:none}
+.mk{width:12px;flex:none;position:relative}
+.mk .v{position:absolute;left:1px;top:0;bottom:0;width:3px}
+.mk .v.mod{background:var(--vcs-mod)} .mk .v.add{background:var(--vcs-add)}
+.mk .h{position:absolute;left:6px;top:0;bottom:0;width:5px;background:repeating-linear-gradient(135deg,var(--muted) 0 1.4px,transparent 1.4px 3.6px)}
+.ln-row.cur{background:rgba(127,127,127,.08)}
+.tk-k{color:var(--k)} .tk-s{color:var(--s)} .tk-c{color:var(--c);font-style:italic} .tk-n{color:var(--n)} .tk-f{color:var(--f)} .tk-t{color:var(--t)}
+
+/* ---------- tool window ---------- */
+.tw{flex:none;background:var(--panel);border-radius:10px;position:relative;display:flex;flex-direction:column;overflow:hidden;margin-right:0}
+.tw-h{height:40px;flex:none;display:flex;align-items:center;gap:2px;padding:0 6px 0 12px}
+.tw-title{font-weight:600;margin-right:6px;white-space:nowrap}
+.switch{display:flex;align-items:center;gap:6px;height:28px;padding:0 6px 0 8px;border-radius:6px;min-width:0;flex:0 1 auto;border:1px solid var(--border)}
+.switch:hover{background:var(--hover)}
+.switch .lbl{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.switch .lbl b{font-weight:600}
+.tw-h .sp{flex:1 1 4px;min-width:4px}
+.hb{width:28px;height:28px;border-radius:6px;display:grid;place-items:center;color:var(--muted);flex:none}
+.hb:hover:not(:disabled){background:var(--hover);color:var(--text)}
+.hb:disabled{opacity:.4}
+
+.ledger{flex:1 1 auto;min-height:120px;overflow-y:auto;padding:6px 8px 14px;-webkit-mask-image:linear-gradient(transparent 0,#000 10px);mask-image:linear-gradient(transparent 0,#000 10px);position:relative;scrollbar-width:thin;scrollbar-color:var(--border-strong) transparent}
+.ledger::-webkit-scrollbar,.tray::-webkit-scrollbar,.diff::-webkit-scrollbar,.cb pre::-webkit-scrollbar,.sheet-b::-webkit-scrollbar{width:8px;height:8px}
+.ledger::-webkit-scrollbar-thumb,.tray::-webkit-scrollbar-thumb,.diff::-webkit-scrollbar-thumb,.cb pre::-webkit-scrollbar-thumb,.sheet-b::-webkit-scrollbar-thumb{background:var(--border-strong);border-radius:4px}
+.ledger-wrap{flex:1 1 auto;min-height:120px;position:relative;display:flex;flex-direction:column}
+.latest{align-self:center;flex:none;margin:4px 0 6px;height:24px;padding:0 10px 0 7px;border-radius:12px;background:var(--pop);box-shadow:var(--shadow);display:flex;align-items:center;gap:4px;font-size:12px;z-index:5}
+
+.rec{border-radius:8px;margin:1px 0;position:relative}
+.rec.open{background:var(--island);margin:6px 0;padding-bottom:10px;box-shadow:inset 0 0 0 1px var(--border)}
+.rec.fin::before{content:"";position:absolute;left:0;top:6px;bottom:6px;width:2px;border-radius:2px;background:var(--focus)}
+.rh{display:flex;align-items:center;gap:6px;height:28px;padding:0 8px 0 6px;border-radius:7px;width:100%}
+.rec:not(.open) .rh:hover{background:var(--hover)}
+.rh .chev{color:var(--muted)}
+.rh .num{font:11.5px var(--mono);color:var(--muted);min-width:12px;text-align:right}
+.rh .ttl{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rec.open .rh .ttl{font-weight:600}
+.rs{display:flex;align-items:center;gap:5px;color:var(--muted);font-size:12px;white-space:nowrap;flex:none}
+.rs .w{font-weight:500}
+
+.g{width:12px;height:12px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.c-working{color:var(--accent)} .c-approval,.c-answer,.c-signin,.c-terminal{color:var(--warn)}
+.c-ready,.c-unknown{color:var(--muted)} .c-done{color:var(--ok)} .c-failed{color:var(--err)}
+.spin{animation:spin 1.6s linear infinite;transform-origin:50% 50%}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.spin{animation:none}}
+.ic{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round}
+
+.sec{padding:8px 14px 0 30px}
+.sec-h{display:flex;align-items:center;gap:8px;min-height:20px;margin-bottom:3px;font-size:10.5px;font-weight:600;letter-spacing:.07em;text-transform:uppercase;color:var(--muted)}
+.sec-h .r{margin-left:auto;display:flex;align-items:center;gap:6px;text-transform:none;letter-spacing:0;font-weight:400;font-size:11.5px}
+.sec-h .cnt{text-transform:none;letter-spacing:0;font-weight:400;font-size:12px;color:var(--text)}
+.tw.narrow .sec{padding:6px 10px 0 12px}
+.tw.narrow .sec-h{text-transform:none;letter-spacing:0;font-size:11.5px;font-weight:600;color:var(--muted)}
+
+.ask{background:var(--ask);border-radius:8px;padding:6px 10px 7px;overflow-wrap:anywhere}
+.chips{display:flex;flex-wrap:wrap;gap:4px;margin-top:5px}
+.ctx{display:inline-flex;align-items:center;gap:4px;height:22px;padding:0 7px;border-radius:5px;font:11.5px var(--mono);color:var(--muted);border:1px solid var(--border-strong);white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+.ctx.offer{border-style:dashed}
+.ctx.on{color:var(--text)}
+
+.row{display:flex;align-items:center;gap:7px;min-height:24px;font-size:12.5px;width:100%}
+.row .ic{color:var(--muted)}
+.row .verb{color:var(--muted);width:36px;flex:none}
+.row .tgt{font:12px var(--mono);flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row .meta{font:11.5px var(--mono);white-space:nowrap;flex:none}
+.row .st{font-size:11.5px;color:var(--muted);white-space:nowrap;flex:none}
+.row .st.wait{color:var(--warn);font-weight:500}
+.row .st.fail{color:var(--err)}
+.tw.narrow .row .meta.opt{display:none}
+.add{color:var(--add)} .del{color:var(--del)}
+button.row{border-radius:5px} button.row:hover{background:var(--hover)}
+.quote{border-left:2px solid var(--border-strong);padding:3px 0 3px 10px;margin:4px 0;white-space:pre-wrap;overflow-wrap:anywhere;font-size:12.5px}
+.quote.dim{color:var(--muted)}
+.quote .who{display:block;font-size:11px;color:var(--muted);margin-bottom:2px}
+.plan{margin:4px 0 2px;padding:6px 10px;border:1px solid var(--border);border-radius:7px}
+.plan-h{font-size:12px;color:var(--muted);margin-bottom:3px}
+.plan-i{display:flex;align-items:center;gap:7px;font-size:12.5px;min-height:21px}
+.box{width:12px;height:12px;border-radius:3px;border:1.4px solid var(--muted);flex:none;display:grid;place-items:center}
+.box.on{background:var(--ok);border-color:var(--ok);color:#fff}
+.plan-i.done span:not(.box){color:var(--muted)}
+
+.prose{font-size:13px;overflow-wrap:anywhere}
+.prose p{margin:4px 0 6px}
+.prose code.i{font-size:12px;background:var(--hover);padding:1px 4px;border-radius:4px}
+.caret{display:inline-block;width:7px;height:14px;background:var(--accent);vertical-align:-2px;margin-left:1px;animation:blink 1s steps(1) infinite}
+@keyframes blink{50%{opacity:0}}
+.cb{border:1px solid var(--border);border-radius:8px;overflow:hidden;margin:6px 0;background:var(--code)}
+.cb-h{display:flex;align-items:center;gap:2px;height:28px;padding:0 4px 0 10px;border-bottom:1px solid var(--border);font-size:11.5px;color:var(--muted)}
+.cb-h .sp{flex:1}
+.cb pre{margin:0;padding:8px 10px;overflow-x:auto;font:12px/1.55 var(--mono)}
+.ib{height:22px;min-width:22px;padding:0 4px;border-radius:5px;display:inline-flex;align-items:center;justify-content:center;gap:4px;color:var(--muted);font-size:11.5px}
+.ib:hover:not(:disabled){background:var(--hover);color:var(--text)}
+.ib:disabled{opacity:.45}
+.ansfoot{display:flex;align-items:center;gap:4px;flex-wrap:wrap;color:var(--muted);font-size:11.5px;margin-top:2px}
+.status{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted);padding:8px 14px 0 30px}
+.status b{font-weight:500;color:var(--text)}
+.tw.narrow .status{padding-left:12px}
+.queued{margin:8px 14px 0 30px;padding:4px 6px 7px 10px;border:1px dashed var(--border-strong);border-radius:7px;font-size:12px;color:var(--muted)}
+.queued .qh{display:flex;align-items:center;gap:6px;min-height:24px}
+.queued .qh .sp{flex:1}
+.queued .q{color:var(--text);font-size:12.5px;overflow-wrap:anywhere}
+.tw.narrow .queued{margin-left:12px;margin-right:10px}
+
+.file{display:flex;align-items:center;gap:7px;min-height:24px;font-size:12px}
+.file .p{font-family:var(--mono);flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.file .k{color:var(--muted);font-size:11.5px;flex:none}
+.file .meta{font:11.5px var(--mono);flex:none;white-space:nowrap}
+.file.cmd .p{font-family:var(--ui);color:var(--muted)}
+.undo-row{display:flex;justify-content:flex-end;margin-top:4px}
+.confirm{margin-top:6px;padding:9px 10px;border-radius:7px;border:1px solid var(--border-strong);background:var(--panel);font-size:12.5px}
+.confirm p{margin:0 0 4px}
+.confirm .lim{color:var(--muted);font-size:12px}
+.btns{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.dec{display:flex;gap:10px;font-size:12.5px;min-height:21px;align-items:baseline}
+.dec .t{font:11.5px var(--mono);color:var(--muted);flex:none}
+.foot{font-size:11.5px;color:var(--muted);padding:9px 14px 0 30px}
+.tw.narrow .foot{padding-left:12px}
+
+.prob{margin:6px 0 2px;border-radius:8px;background:var(--err-bg);padding:9px 10px 10px;border:1px solid transparent}
+.prob-h{display:flex;gap:7px;align-items:flex-start;font-weight:600;font-size:12.5px}
+.prob-h .g{margin-top:3px}
+.prob-b{font-size:12.5px;margin:5px 0 0 19px;overflow-wrap:anywhere}
+.prob-b code{font-size:11.5px;background:rgba(127,127,127,.16);padding:0 4px;border-radius:4px}
+.prob .btns{margin-left:19px}
+.raw{margin:6px 0 0 19px;background:var(--code);border:1px solid var(--border);border-radius:7px}
+.raw-h{display:flex;align-items:center;height:26px;padding:0 4px 0 9px;border-bottom:1px solid var(--border);font-size:11.5px;color:var(--muted)}
+.raw-h .sp{flex:1}
+.raw pre{margin:0;padding:8px 9px;font:11.5px/1.5 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;max-height:220px;overflow:auto}
+
+.btn{height:26px;padding:0 11px;border-radius:6px;border:1px solid var(--border-strong);background:transparent;font-size:12.5px;white-space:nowrap;display:inline-flex;align-items:center;gap:5px;position:relative;overflow:hidden;flex:none}
+.btn:hover:not(:disabled){background:var(--hover)}
+.btn.pri{background:var(--accent);border-color:var(--accent);color:#fff}
+.btn.pri:hover:not(:disabled){background:var(--accent-hover)}
+.btn.sm{height:22px;padding:0 8px;font-size:12px}
+.btn.ghost{border-color:transparent;color:var(--link);padding:0 6px}
+.btn.ghost:hover{background:var(--hover)}
+.btn:disabled{opacity:.45}
+.btn.warn{border-color:var(--warn);color:var(--warn)}
+.btn.arming{pointer-events:none;opacity:.6}
+.btn.arming::after{content:"";position:absolute;left:0;bottom:0;height:2px;width:0;background:currentColor;animation:arm .7s linear forwards}
+@keyframes arm{to{width:100%}}
+.kbdnote{display:flex;gap:6px;align-items:flex-start;margin-top:6px;padding:6px 8px;border-radius:6px;background:var(--sel);font-size:12px;line-height:1.35}
+.kbdnote .ic{margin-top:1px;flex:none}
+.tip{position:absolute;z-index:40;max-width:250px;background:var(--pop);color:var(--text);box-shadow:var(--shadow);border-radius:6px;padding:6px 9px;font-size:12px;line-height:1.35;pointer-events:none}
+
+/* ---------- decision tray ---------- */
+.tray{flex:none;max-height:45%;overflow-y:auto;background:var(--island);border-top:1px solid var(--border);position:relative;scrollbar-width:thin;scrollbar-color:var(--border-strong) transparent}
+.tray::before{content:"";position:sticky;display:block;top:0;height:2px;background:var(--warn);opacity:.85;z-index:2}
+.tray-h{display:flex;align-items:center;gap:6px;height:32px;padding:0 6px 0 12px;font-size:12.5px;position:sticky;top:2px;background:var(--island);z-index:1}
+.tray-h .cnt{min-width:18px;height:18px;border-radius:9px;background:var(--warn);color:#1E1F22;font-weight:700;font-size:11px;display:grid;place-items:center;padding:0 5px}
+[data-theme=light] .tray-h .cnt{color:#fff}
+.tray-h .sp{flex:1}
+.pager{display:flex;align-items:center;gap:2px;color:var(--muted);font-size:12px}
+.ti{padding:2px 12px 12px;border-radius:6px;margin:0 2px}
+.ti-id{display:flex;align-items:center;gap:7px;min-height:24px;font-size:13px}
+.ti-id b{font-weight:600;white-space:nowrap;flex:none}
+.ti-id{align-items:flex-start;padding-top:3px}
+.ti-id .g{margin-top:3px;flex:none}
+.ti-id .k{flex:none}
+.ti-id span:last-child{min-width:0}
+.ti-id .k{color:var(--muted)}
+.ti-line{font-size:12.5px;margin-top:5px;overflow-wrap:anywhere}
+.ti-line.mut{color:var(--muted)}
+.ti-line.warnl{color:var(--warn);display:flex;gap:6px;align-items:flex-start;font-weight:500}
+.ti-line.warnl .g{margin-top:3px;color:var(--warn)}
+.ti-line code{font-size:11.5px}
+.cmdb{margin-top:6px;background:var(--code);border:1px solid var(--border);border-radius:7px;padding:7px 10px;font:12px/1.5 var(--mono);overflow-x:auto;white-space:pre}
+.cmdb .cwd{color:var(--muted)}
+.fileline{display:flex;align-items:center;gap:7px;margin-top:4px;font-size:12px}
+.fileline .p{font-family:var(--mono);flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.diff{margin-top:5px;background:var(--code);border:1px solid var(--border);border-radius:7px;max-height:134px;overflow:auto;font:11.5px/19px var(--mono)}
+.dl{display:flex;white-space:pre;min-width:max-content}
+.dl .ln{width:30px;text-align:right;padding-right:6px;color:var(--faint);flex:none;position:sticky;left:0;background:inherit}
+.dl .sg{width:14px;flex:none;text-align:center;color:var(--muted)}
+.dl.a{background:var(--add-bg)} .dl.a .sg{color:var(--add)}
+.dl.d{background:var(--del-bg)} .dl.d .sg{color:var(--del)}
+.dl:not(.a):not(.d){background:var(--code)}
+.dl code{padding-right:10px}
+.fn{font-size:11.5px;color:var(--muted);margin-top:8px}
+.meth{display:flex;flex-direction:column;gap:6px;margin-top:8px}
+.meth .btn{justify-content:flex-start}
+.mrow{display:flex;align-items:center;gap:8px}
+.mrow .d{font-size:11.5px;color:var(--muted);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tw.narrow .mrow .d{display:none}
+.reason{margin-top:8px;display:flex;gap:6px}
+.reason input{flex:1;min-width:0;height:26px;border:1px solid var(--border-strong);border-radius:6px;background:var(--editor);color:var(--text);padding:0 8px;font:12.5px var(--ui)}
+.reason input:focus{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+.tray.folded .ti{display:none}
+.clamp2{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.ti .btns.act{position:sticky;bottom:0;background:var(--island);margin:0 -12px;padding:8px 12px 8px;z-index:1;margin-bottom:-8px}
+
+/* ---------- composer ---------- */
+.comp{flex:none;padding:6px 10px 10px;border-top:1px solid var(--border);background:var(--panel)}
+.comp.nq{box-shadow:inset 0 2px 0 var(--warn)}
+.crow{display:flex;align-items:center;gap:0;flex-wrap:wrap;font-size:12px;row-gap:2px}
+.chip{height:24px;padding:0 6px;border-radius:5px;display:inline-flex;align-items:center;gap:4px;color:var(--muted);white-space:nowrap;max-width:100%}
+.chip b{font-weight:500;color:var(--text)}
+.chip:hover:not(:disabled){background:var(--hover)}
+.chip.nqc{color:var(--warn)} .chip.nqc b{color:var(--warn)}
+.dot{color:var(--faint);padding:0 1px}
+.answering{display:flex;align-items:center;gap:6px;height:24px;color:var(--focus);font-size:12.5px;font-weight:500}
+.answering .sp{flex:1}
+.ctxrow{display:flex;align-items:center;gap:4px;flex-wrap:wrap;margin:4px 0 6px}
+.field{border:1px solid var(--border-strong);border-radius:8px;background:var(--editor);padding:7px 10px 6px}
+.field:focus-within{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+.field.dis{opacity:.6}
+.field textarea{display:block;width:100%;resize:none;border:0;outline:0;background:transparent;color:var(--text);font:13px/1.45 var(--ui);height:38px;padding:0}
+.field textarea:focus-visible,.reason input:focus-visible{outline:none!important}
+.field:focus-within{box-shadow:0 0 0 2px var(--focus)}
+.field textarea::placeholder{color:var(--muted)}
+.cfoot{display:flex;align-items:center;gap:6px;margin-top:6px}
+.cfoot .hint{flex:1;min-width:0;color:var(--muted);font-size:11.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cfoot .hint.w{color:var(--text)}
+
+/* ---------- popovers & sheets ---------- */
+.pop{position:absolute;z-index:30;background:var(--pop);border-radius:9px;box-shadow:var(--shadow);padding:5px;font-size:12.5px;max-height:calc(100% - 60px);overflow:auto}
+.pop-h{display:flex;align-items:center;gap:8px;height:28px;padding:0 6px 0 8px;font-weight:600}
+.pop-h .sp{flex:1}
+.filter{height:24px;border:1px solid var(--border-strong);border-radius:5px;padding:0 7px;color:var(--muted);font-weight:400;font-size:12px;display:flex;align-items:center;gap:5px;width:110px}
+.grp{font-size:10.5px;font-weight:600;letter-spacing:.07em;text-transform:uppercase;color:var(--muted);padding:8px 8px 3px}
+.mi{display:flex;align-items:center;gap:8px;height:28px;padding:0 8px;border-radius:6px;width:100%}
+.mi:hover,.mi.cur{background:var(--sel)}
+.mi .l{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mi .r{color:var(--muted);font-size:11.5px;white-space:nowrap}
+.mi .ic{color:var(--muted)}
+.sep{height:1px;background:var(--border);margin:5px 2px}
+.popfoot{display:flex;flex-wrap:wrap;gap:2px}
+.popfoot .mi{width:auto;color:var(--link)}
+.mode{display:grid;grid-template-columns:16px 1fr auto;column-gap:8px;align-items:center;padding:6px 8px;border-radius:6px;width:100%}
+.mode:hover{background:var(--hover)}
+.mode .nm{font-weight:500;display:flex;align-items:center;gap:5px}
+.mode .nat{color:var(--muted);font-size:11.5px}
+.mode .ds{grid-column:2/4;color:var(--muted);font-size:11.5px}
+.radio{width:12px;height:12px;border-radius:50%;border:1.4px solid var(--muted)}
+.radio.on{border:4px solid var(--accent)}
+.nqbox{margin:2px 4px 6px 28px;padding:8px 10px;border-radius:7px;background:var(--warn-bg);font-size:12.5px}
+.nqbox p{margin:0 0 2px}
+.pnote{color:var(--muted);font-size:11.5px;padding:4px 8px 4px}
+.mexp{padding:6px 8px;font-size:12.5px}
+.mexp p{margin:0 0 6px}
+.mexp code{font-size:11.5px;background:var(--hover);padding:0 4px;border-radius:4px}
+
+.sheet{flex:1 1 auto;min-height:120px;display:flex;flex-direction:column}
+.sheet-h{display:flex;align-items:center;gap:8px;height:34px;padding:0 6px 0 12px;border-bottom:1px solid var(--border);font-weight:600;font-size:12.5px;flex:none}
+.sheet-h .sp{flex:1}
+.sheet-t{display:flex;align-items:center;gap:6px;padding:6px 10px;flex:none}
+.seg{display:inline-flex;border:1px solid var(--border-strong);border-radius:6px;overflow:hidden}
+.seg button{height:22px;padding:0 8px;font-size:12px;color:var(--muted)}
+.seg button.on{background:var(--sel);color:var(--text)}
+.sheet-b{flex:1;overflow:auto;padding:4px 10px 12px;font:11.5px/1.6 var(--mono)}
+.lg{display:grid;grid-template-columns:auto auto 1fr;column-gap:8px}
+.lg .tm{color:var(--muted)}
+.lg .lv{font-weight:600}
+.lv.E{color:var(--err)} .lv.W{color:var(--warn)} .lv.I{color:var(--muted)}
+.lg .ms{overflow-wrap:anywhere}
+
+.empty{padding:34px 22px;text-align:center;color:var(--muted);font-size:12.5px}
+.empty .big{display:grid;place-items:center;margin:0 auto 10px;width:36px;height:36px;border-radius:10px;background:var(--island);color:var(--muted)}
+.empty b{color:var(--text);font-weight:600;display:block;margin-bottom:4px;font-size:13px}
+
+.setup{margin:8px 0;padding:12px 14px 14px;background:var(--island);border-radius:8px;box-shadow:inset 0 0 0 1px var(--border)}
+.setup h3{margin:0 0 2px;font-size:13.5px}
+.setup .lead{color:var(--muted);font-size:12.5px;margin:0 0 10px}
+.setup h4{margin:12px 0 4px;font-size:12.5px;font-weight:600}
+.setup p{margin:0 0 6px;font-size:12.5px}
+.ag{display:flex;align-items:center;gap:8px;padding:6px 0;border-top:1px solid var(--border)}
+.ag .who{flex:1;min-width:0}
+.ag .who b{font-weight:500;font-size:12.5px;display:block}
+.ag .who span{font:11.5px var(--mono);color:var(--muted);display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ag .who span.ui{font-family:var(--ui)}
+.addedtag{color:var(--ok);font-size:12px;display:flex;align-items:center;gap:4px}
+
+/* slim */
+.tw.slim{align-items:center;padding:8px 0}
+.slim-b{width:32px;height:32px;border-radius:8px;display:grid;place-items:center;position:relative}
+.slim-b:hover{background:var(--hover)}
+.slim-cnt{width:24px;height:24px;border-radius:12px;background:var(--warn);color:#1E1F22;font-weight:700;font-size:12px;display:grid;place-items:center}
+[data-theme=light] .slim-cnt{color:#fff}
+.slim-sep{width:22px;height:1px;background:var(--border);margin:6px 0}
+.slim .g{width:14px;height:14px}
+
+/* wide */
+.wide-body{flex:1;min-height:0;display:flex}
+.tcol{width:240px;flex:none;border-right:1px solid var(--border);overflow:auto;padding:4px 6px}
+.tcol .mi{height:auto;min-height:28px;align-items:flex-start;padding:5px 8px}
+.tcol .mi .g{margin-top:3px}
+.tcol .mi .l{white-space:normal}
+.tcol .mi .r{margin-top:1px}
+.mcol{flex:1;min-width:0;display:flex;flex-direction:column}
+.trcol{width:300px;flex:none;border-left:1px solid var(--border);overflow:auto;background:var(--island)}
+.trcol .ti{border-bottom:1px solid var(--border);padding-top:8px}
+
+.toast{position:absolute;left:50%;bottom:40px;transform:translateX(-50%);background:var(--pop);box-shadow:var(--shadow);border-radius:8px;padding:8px 12px;font-size:12.5px;z-index:60;max-width:520px}
+.toast i{color:var(--muted);font-style:normal}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+</style>
+</head>
+<body>
+<div id="proto" aria-label="Prototype state switcher (not part of the design)"></div>
+<div id="ide">
+  <div class="tb">
+    <div class="proj"><div class="avatar">LX</div>lexer <svg class="ic" viewBox="0 0 16 16" style="color:var(--muted)"><path d="M4.5 6.5l3.5 3.5 3.5-3.5"/></svg></div>
+    <div class="mut"><svg class="ic" viewBox="0 0 16 16"><circle cx="5" cy="4" r="1.6"/><circle cx="5" cy="12" r="1.6"/><circle cx="11" cy="6" r="1.6"/><path d="M5 5.6v4.8M11 7.6c0 2-6 1.4-6 2.8"/></svg>main</div>
+    <div class="sp"></div>
+    <div class="mut"><svg class="ic" viewBox="0 0 16 16"><path d="M5 3.5v9l7-4.5z"/></svg>cargo test</div>
+    <div class="mut"><svg class="ic" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4"/><path d="M10 10l3 3"/></svg></div>
+  </div>
+  <div class="main" id="main">
+    <div class="stripe" id="lstripe"></div>
+    <div class="editor" id="editor"></div>
+    <div class="tw" id="tw" role="region" aria-label="AI Chat" data-testid="ai-window"></div>
+    <div class="stripe" id="rstripe"></div>
+  </div>
+  <div class="sbar"><span>lexer › src › lexer.rs</span><span class="sp"></span><span>42:9</span><span>LF</span><span>UTF-8</span><span>4 spaces</span></div>
+</div>
+<div id="live" class="sr" aria-live="polite"></div>
+
+<script>
+"use strict";
+/* ================= helpers ================= */
+const $ = s => document.querySelector(s);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const P = {
+  chevD:'<path d="M4.5 6.5l3.5 3.5 3.5-3.5"/>', chevR:'<path d="M6.5 4.5L10 8l-3.5 3.5"/>', chevL:'<path d="M9.5 4.5L6 8l3.5 3.5"/>',
+  plus:'<path d="M8 3.5v9M3.5 8h9"/>', more:'<circle cx="3.5" cy="8" r=".6"/><circle cx="8" cy="8" r=".6"/><circle cx="12.5" cy="8" r=".6"/>',
+  slim:'<rect x="2.5" y="3" width="11" height="10" rx="1.5"/><path d="M10.5 3v10M5.5 6.5L7 8l-1.5 1.5"/>',
+  unslim:'<rect x="2.5" y="3" width="11" height="10" rx="1.5"/><path d="M5.5 3v10M10 6.5L8.5 8l1.5 1.5"/>',
+  close:'<path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/>', send:'<path d="M8 12.5v-9M4.5 7L8 3.5 11.5 7"/>', stop:'<rect x="4.5" y="4.5" width="7" height="7" rx="1.2"/>',
+  copy:'<rect x="5.5" y="5.5" width="7.5" height="7.5" rx="1.5"/><path d="M3 10.5V4a1 1 0 0 1 1-1h6.5"/>',
+  caret:'<path d="M8 3v10M6 3h4M6 13h4"/>', replace:'<path d="M3 5.5h8.5L9.5 3.5M13 10.5H4.5l2 2"/>',
+  open:'<path d="M9 3h4v4M13 3L7.5 8.5M11 9.5V13H3V5h3.5"/>', undo:'<path d="M4.5 6.5h5.5a3 3 0 0 1 0 6H7"/><path d="M6.5 4L4 6.5 6.5 9"/>',
+  gear:'<circle cx="8" cy="8" r="2.2"/><path d="M8 1.8v2M8 12.2v2M1.8 8h2M12.2 8h2M3.6 3.6l1.4 1.4M11 11l1.4 1.4M3.6 12.4L5 11M11 5l1.4-1.4"/>',
+  read:'<circle cx="7" cy="7" r="4"/><path d="M10 10l3 3"/>', search:'<circle cx="7" cy="7" r="4"/><path d="M10 10l3 3M5.3 7h3.4"/>',
+  edit:'<path d="M3 13l.6-2.7 7-7 2.1 2.1-7 7z"/><path d="M9.3 4.6l2.1 2.1"/>', run:'<path d="M5 3.5v9l7-4.5z"/>',
+  think:'<path d="M5 12.5h6.3a2.6 2.6 0 0 0 .4-5.2A3.6 3.6 0 0 0 4.8 6.7 2.9 2.9 0 0 0 5 12.5z"/>',
+  fetch:'<path d="M8 2.5v8M4.5 7L8 10.5 11.5 7M3 13.5h10"/>', file:'<path d="M4 2.5h5l3 3v8H4z"/><path d="M9 2.5v3h3"/>',
+  term:'<rect x="2" y="3" width="12" height="10" rx="1.5"/><path d="M4.5 6.5L6.5 8l-2 1.5M8 10h3"/>',
+  chat:'<path d="M2.5 3.5h11v7.5H7.5L4.5 13.5V11h-2z"/><path d="M5.5 7.3h.01M8 7.3h.01M10.5 7.3h.01"/>',
+  shield:'<path d="M8 2l4.8 1.9v3.9c0 3-2.1 5-4.8 6.2C5.3 12.8 3.2 10.8 3.2 7.8V3.9z"/>',
+  eye:'<path d="M1.5 8S4 3.8 8 3.8 14.5 8 14.5 8 12 12.2 8 12.2 1.5 8 1.5 8z"/><circle cx="8" cy="8" r="1.9"/>',
+  warn:'<path d="M8 2.2l6 10.8H2z"/><path d="M8 6.5v2.8M8 11.2v.1"/>', log:'<path d="M3 4h10M3 8h10M3 12h6"/>',
+  folder:'<path d="M2.5 4.5h4l1.5 1.5h5.5v6.5h-11z"/>', commit:'<circle cx="8" cy="8" r="2.4"/><path d="M2 8h3.6M10.4 8H14"/>',
+  struct:'<path d="M3 3.5h4M5 3.5v9M5 8h5M5 12.5h5"/>', bell:'<path d="M4 11V7.5a4 4 0 0 1 8 0V11l1 1.5H3zM6.8 14h2.4"/>',
+  git:'<circle cx="5" cy="4" r="1.6"/><circle cx="5" cy="12" r="1.6"/><circle cx="11" cy="6" r="1.6"/><path d="M5 5.6v4.8M11 7.6c0 2-6 1.4-6 2.8"/>',
+  problems:'<circle cx="8" cy="8" r="5.5"/><path d="M8 5v3.5M8 10.8v.1"/>', history:'<path d="M3 8a5 5 0 1 0 1.5-3.6M3 3v2.5h2.5"/><path d="M8 5.5V8l2 1.3"/>',
+  key:'<circle cx="5" cy="8" r="2.6"/><path d="M7.6 8h6M11.5 8v2.4M13.6 8v1.8"/>', mouse:'<rect x="4.5" y="2.5" width="7" height="11" rx="3.5"/><path d="M8 5v2"/>',
+  check:'<path d="M3.5 8.3l3 3 6-6.6"/>', ai:'<path d="M2.5 3.5h11v7.5H7.5L4.5 13.5V11h-2z"/><path d="M8 5.2l.7 1.4 1.4.7-1.4.7L8 9.4l-.7-1.4-1.4-.7 1.4-.7z"/>'
+};
+const ico = (n, sz=14, cls='') => `<svg class="ic ${cls}" width="${sz}" height="${sz}" viewBox="0 0 16 16" aria-hidden="true">${P[n]}</svg>`;
+/* state glyphs: own shapes, 12 px, stroke 1.5 */
+const GL = {
+  working:'<path class="spin" d="M6 1.5a4.5 4.5 0 1 1-4.5 4.5"/>',
+  approval:'<path d="M6 1.2L10.8 6 6 10.8 1.2 6z"/><circle cx="6" cy="6" r=".9" fill="currentColor"/>',
+  answer:'<rect x="1.4" y="1.4" width="9.2" height="9.2" rx="2.2"/><path d="M4.7 4.8a1.35 1.35 0 1 1 1.9 1.25c-.45.22-.6.5-.6.95"/><circle cx="6" cy="8.7" r=".25" fill="currentColor"/>',
+  signin:'<circle cx="3.9" cy="6" r="2.3"/><path d="M6.2 6h4.5M9.2 6v2M10.7 6v1.5"/>',
+  terminal:'<rect x="1.4" y="1.4" width="9.2" height="9.2" rx="1.8"/><path d="M3.8 4.6L5.4 6 3.8 7.4M6.6 8h1.8"/>',
+  ready:'<circle cx="6" cy="6" r="4.2"/>',
+  done:'<path d="M2.2 6.3l2.5 2.4 5.1-5.4"/>',
+  failed:'<path d="M6 1.4l4.9 8.9H1.1z"/><path d="M6 4.6v2.4"/><circle cx="6" cy="8.6" r=".25" fill="currentColor"/>',
+  unknown:'<circle cx="6" cy="6" r="4.2" stroke-dasharray="1.9 1.7"/>'
+};
+const WORD = {working:'Working',approval:'Needs approval',answer:'Needs answer',signin:'Needs sign-in',terminal:'In terminal',ready:'Ready',done:'Done',failed:'Failed',unknown:'Unknown'};
+const glyph = (st, sz=12) => `<svg class="g c-${st}" width="${sz}" height="${sz}" viewBox="0 0 12 12" role="img" aria-label="${WORD[st]}">${GL[st]}</svg>`;
+const DECISION = s => ['approval','answer','signin','terminal'].includes(s);
+
+/* tiny Rust highlighter (raw text in, safe HTML out) */
+const KW = new Set('fn pub let impl use struct enum match self Self mut return crate if else for in while loop as mod const where'.split(' '));
+const TY = new Set('Option Some None Result Ok Err u8 u32 u64 usize char str String bool Token TokenKind Lexer Vec'.split(' '));
+function hl(src){
+  const re = /(\/\/[^\n]*)|("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)'(?![\w]))|\b([A-Za-z_][A-Za-z0-9_]*)\b(\s*\()?|\b(\d[\d_]*|0x[0-9A-Fa-f_]+)\b/g;
+  let out='', last=0, m;
+  while((m = re.exec(src))){
+    out += esc(src.slice(last, m.index));
+    if(m[1]) out += `<span class="tk-c">${esc(m[1])}</span>`;
+    else if(m[2]) out += `<span class="tk-s">${esc(m[2])}</span>`;
+    else if(m[3]){
+      const w=m[3];
+      if(KW.has(w)) out += `<span class="tk-k">${w}</span>`;
+      else if(TY.has(w)) out += `<span class="tk-t">${w}</span>`;
+      else if(m[4]) out += `<span class="tk-f">${w}</span>`;
+      else out += w;
+      if(m[4]) out += esc(m[4]);
+    } else if(m[5]) out += `<span class="tk-n">${esc(m[5])}</span>`;
+    last = re.lastIndex;
+  }
+  return out + esc(src.slice(last));
+}
+
+/* ================= fixed data ================= */
+const EDITOR_SRC = [
+"use crate::token::{Token, TokenKind};","","/// Turns source text into tokens, one at a time.","pub struct Lexer<'a> {","    src: &'a str,","    pos: usize,","}","",
+"impl<'a> Lexer<'a> {","    pub fn new(src: &'a str) -> Self { Self { src, pos: 0 } }","",
+"    fn peek(&self) -> Option<char> {","        self.src.get(self.pos..)?.chars().next()","    }","",
+"    fn at_end(&self) -> bool {","        self.pos >= self.src.len()","    }","",
+"    fn bump(&mut self) -> Option<char> {","        let c = self.peek()?;","        self.pos += c.len_utf8();","        Some(c)","    }","",
+"    pub fn next_token(&mut self) -> Option<Token> {","        self.skip_whitespace();","        let start = self.pos;","        let c = self.bump()?;","        let kind = match c {",
+"            '0'..='9' => self.number(start),","            'a'..='z' | 'A'..='Z' | '_' => self.ident(start),","            '\"' => self.string(start)?,","            _ => TokenKind::Punct(c),","        };","        Some(Token::new(kind, start..self.pos))","    }","}"];
+const FIRST_LINE = 30;
+const CODEX_MODES = [
+  {id:'ask',label:'Asks first',nat:'Default',ds:'asks before every edit and command'},
+  {id:'ro',label:'Read only',nat:'Read Only',ds:'looks, never changes'},
+  {id:'nq',label:'No questions',nat:'Full Access',ds:'edits and runs commands without asking',nq:true}];
+const GEMINI_MODES = [
+  {id:'ask',label:'Asks first',nat:'default',ds:'asks before every edit and command'},
+  {id:'edits',label:'Accepts edits',nat:'auto_edit',ds:'edits files, asks before commands'},
+  {id:'nq',label:'No questions',nat:'yolo',ds:'edits and runs commands without asking',nq:true}];
+const CC_MODES = [
+  {id:'ask',label:'Asks first',nat:'default',ds:'asks in its terminal before edits and commands'},
+  {id:'edits',label:'Accepts edits',nat:'acceptEdits',ds:'edits files, asks before commands'},
+  {id:'plan',label:'Plans only',nat:'plan',ds:'reads and plans, changes nothing'}];
+
+const HEX_CODE = `/// Parses a hex literal such as \`0x1F\` into a u64.
+fn parse_hex(text: &str) -> Option<u64> {
+    let digits = text
+        .strip_prefix("0x")
+        .or_else(|| text.strip_prefix("0X"))?;
+    if digits.is_empty() {
+        return None;
+    }
+    let mut value: u64 = 0;
+    for ch in digits.chars() {
+        if ch == '_' {
+            continue;
+        }
+        let d = ch.to_digit(16)? as u64;
+        value = value.checked_mul(16)?.checked_add(d)?;`;
+
+/* ================= scenario builders ================= */
+function rec1(){ return {n:1,title:'Explain the tokenizer',time:'10:02',st:'done',out:'answer',open:false,
+  asked:{text:'Explain the tokenizer in src/lexer.rs.',chips:['lexer.rs'],time:'10:02'},
+  did:[{t:'msg',who:'codex-1',text:'The lexer walks the source once. peek() looks at the next char without moving; bump() moves past it. next_token() skips whitespace, then dispatches on the first char.'}],decided:[]}; }
+function rec2(){ return {n:2,title:'Fix the off-by-one in peek()',time:'10:09',st:'done',out:'2 files',open:false,
+  asked:{text:'Fix the off-by-one in peek(); it skips a char.',chips:['lexer.rs:41-43'],time:'10:06'},
+  did:[{t:'act',k:'read',v:'Read',x:'src/lexer.rs',s:'ok'},{t:'act',k:'edit',v:'Edit',x:'src/lexer.rs',a:6,d:2,s:'ok'},{t:'act',k:'run',v:'Run',x:'cargo test -p lexer',s:'ok'}],
+  changed:{files:[['src/lexer.rs','modified',6,2],['src/token.rs','modified',1,1]]},decided:[['10:07','You allowed: edit src/lexer.rs'],['10:08','You allowed: run cargo test -p lexer']],
+  foot:'Done in 3 min 2 s · 5 actions · 2 files · 2 decisions by you'}; }
+function codexRec3(phase){
+  const r = {n:3,title:'Add tests for numbers',time:'10:14',open:true,
+    asked:{text:'Add tests for numbers, incl. hex and exponents.',chips:['lexer.rs:1-80'],time:'10:14'},
+    did:[{t:'act',k:'read',v:'Read',x:'src/lexer.rs',s:'ok'},{t:'act',k:'edit',v:'Edit',x:'tests/lexer_numbers.rs',a:42,d:0,s:'ok'},
+         {t:'thought',secs:6,text:'Hex literals need their own branch in number(); the tests should cover 0x, 0X, underscores and overflow.'}],
+    decided:[['10:14','Started in Asks first'],['10:15','You allowed: edit tests/lexer_numbers.rs']]};
+  return r;
+}
+function T_chat(recs){ return {id:'chat',name:'Chat',title:'llama3.1 (local)',kind:'chat',state:'ready',age:'10:02',
+  model:{label:'llama3.1 · local',choice:true,list:['llama3.1 · local','qwen2.5-coder:7b · local','deepseek-r1:8b · local']},records:recs||[]}; }
+function T_codex1(st, recs){ return {id:'codex-1',name:'codex-1',title:'Add lexer tests',kind:'codex',agent:'Codex',state:st,age:'1 m',
+  modes:CODEX_MODES,mode:'ask',model:{label:'gpt-5',choice:true,list:['gpt-5','gpt-5-mini','o4-mini']},records:recs}; }
+function T_gemini(st, recs, title){ return {id:'gemini-2',name:'gemini-2',title:title||'Docs for lexer',kind:'gemini',agent:'Gemini CLI',state:st,age:'3 m',
+  modes:GEMINI_MODES,mode:'ask',model:{label:'gemini-2.5-pro',choice:true,list:['gemini-2.5-pro','gemini-2.5-flash']},records:recs}; }
+function T_codex0(){ return {id:'codex-0',name:'codex-0',title:'Bump deps',kind:'codex',agent:'Codex',state:'done',age:'ended 09:40',
+  modes:CODEX_MODES,mode:'ask',model:{label:'gpt-5',choice:true,list:['gpt-5']},
+  records:[{n:1,title:'Bump the dev dependencies',time:'09:31',st:'done',out:'1 file',open:false,asked:{text:'Bump the dev dependencies.',chips:[],time:'09:31'},did:[{t:'act',k:'edit',v:'Edit',x:'Cargo.toml',a:3,d:3,s:'ok'}],changed:{files:[['Cargo.toml','modified',3,3]]},decided:[]}]}; }
+function T_cc(){ return {id:'cc',name:'Claude Code',title:'Refactor peek',kind:'terminal',agent:'Claude Code',state:'terminal',age:'4 m',
+  modes:CC_MODES,mode:'ask',model:{label:'chosen at start',choice:false},
+  records:[{n:1,title:'Refactor peek() to return a &str slice',time:'10:31',st:'terminal',out:'in terminal',open:true,
+    asked:{text:'Refactor peek() to return a &str slice instead of a char.',chips:[],time:'10:31'},
+    did:[{t:'act',k:'read',v:'Read',x:'src/lexer.rs',s:'ok'},{t:'act',k:'edit',v:'Edit',x:'src/lexer.rs',a:9,d:4,s:'ok'},{t:'act',k:'run',v:'Run',x:'cargo build',s:'wait',stTxt:'waits in its terminal'}],
+    decided:[['10:31','Started in Asks first (default) · confirmed']]}]}; }
+const EARLIER = [{title:'Fix CI flake',age:'yesterday'}];
+
+const TRAY = {
+  cmd:  {k:'cmd',th:'codex-1',title:'Approve a command',cmd:'cargo test -p lexer',cwd:'~/proj/lexer'},
+  cmdRm:{k:'cmd',th:'codex-1',title:'Approve a command',cmd:'rm -r target && cargo test -p lexer',cwd:'~/proj/lexer',warn:'Deletes files: <code>rm -r target</code>'},
+  edit: (th)=>({k:'edit',th:th||'codex-1',title:'Approve an edit',file:'src/lexer.rs',a:6,d:2,lines:[
+    [41,' ','    fn peek(&self) -> Option<char> {'],[42,'-','        self.src[self.pos..].chars().nth(1)'],[42,'+','        self.src.get(self.pos..)?.chars().next()'],[43,' ','    }'],[44,' ',''],
+    [45,'+','    fn at_end(&self) -> bool {'],[46,'+','        self.pos >= self.src.len()'],[47,'+','    }'],[48,'+',''],
+    [49,' ','    fn bump(&mut self) -> Option<char> {'],[50,'-','        let c = self.peek().unwrap();'],[50,'+','        let c = self.peek()?;'],[51,' ','        self.pos += c.len_utf8();']]}),
+  answer:{k:'answer',th:'gemini-2',title:'Answer a question',q:'Should the docs cover the deprecated hex syntax (0h1F), or only the current one (0x1F)? The old form still parses but warns.'},
+  signin:{k:'signin',th:'gemini-2',title:'Sign in to start',phase:'pick',methods:[
+    ['Log in with Google','Opens your browser to sign in with a Google account'],['Use a Gemini API key','Reads the key from GEMINI_API_KEY in its environment'],
+    ['Vertex AI','Uses your Google Cloud project and its credentials'],['AI API Gateway','Uses the gateway your organisation set up']],
+    reason:'No cached credentials were found for this user. Choose an authentication method to continue; you can change it later with /auth.'},
+  term: {k:'term',th:'cc',title:'Waits in its terminal',words:'Claude needs your permission to use Bash'},
+  fix:  {k:'fix',th:'codex-1',title:"Can't continue: model not available with your plan"}
+};
+
+function base(o){ return Object.assign({theme:'dark',w:400,threads:[],sel:null,tray:[],ti:0,trayFolded:false,pop:null,slim:false,sheet:null,
+  setup:false,follow:true,scrollUp:false,answering:null,queued:null,streaming:false,nq:{},modeConfirm:false,review:false,editorTab:false,
+  focus:null,tip:null,detailsOpen:false,thoughtOpen:{},logAll:false,armed:-1,reasonOpen:false,added:{},signinPhase:'pick',undoConfirm:false,
+  composerText:''},o); }
+
+function S_parallel(extra){
+  const c1 = T_codex1('working',[rec1(),rec2(),Object.assign(codexRec3(),{open:false,st:'done',out:'2 files',time:'10:18'}),
+    {n:4,title:'Rename Token variants to match the spec',time:'10:36',open:true,
+     asked:{text:'Rename the Token variants to match docs/spec.md.',chips:['spec.md'],time:'10:36'},
+     did:[{t:'act',k:'read',v:'Read',x:'docs/spec.md',s:'ok'},{t:'act',k:'search',v:'Find',x:'TokenKind:: in src/',s:'ok',meta:'31 hits'},
+          {t:'thought',secs:4,text:'Number and Ident keep their names; Punct becomes Symbol.'},{t:'act',k:'edit',v:'Edit',x:'src/token.rs',s:'run'}],
+     status:{st:'working',text:'<b>Working</b> · 2 min · 4 actions'},decided:[['10:36','Started in Asks first']]}]);
+  c1.age='for 2 m';
+  const g = T_gemini('approval',[{n:1,title:'Write module docs for the lexer',time:'10:29',st:'approval',out:'',open:true,asked:{text:'Write module docs',chips:[],time:'10:29'},
+    did:[{t:'act',k:'edit',v:'Edit',x:'src/lexer.rs',a:6,d:2,s:'wait',stTxt:'waits for you'}],decided:[]}]);
+  g.age='approve 1 m';
+  const cc = T_cc(); cc.age='terminal 4 m';
+  return base(Object.assign({threads:[g,cc,c1,T_chat([rec1()]),T_codex0()],sel:'codex-1',tray:[TRAY.edit('gemini-2'),TRAY.term]},extra||{}));
+}
+
+const SC = {
+  s1: ()=>base({setup:true}),
+  s2: ()=>base({threads:[T_chat([])],sel:'chat'}),
+  s3: ()=>{
+    const r1={n:1,title:'Explain the tokenizer',time:'10:02',st:'done',out:'answer',open:false,asked:{text:'Explain the tokenizer.',chips:[],time:'10:02'},did:[{t:'answer',html:'<p>The lexer reads the source once …</p>'}],decided:[]};
+    const r2={n:2,title:'Why does peek() return None at the end?',time:'10:11',st:'done',out:'answer',open:false,
+      asked:{text:'Why does peek() return None at the end?',chips:['lexer.rs:41-43'],time:'10:11'},
+      did:[{t:'answer',html:'<p><code class="i">get(self.pos..)</code> returns <code class="i">None</code> once <code class="i">pos</code> is past the end, and <code class="i">?</code> passes it on.</p>',foot:true}],decided:[]};
+    const r3={n:3,title:'Write a function that parses hex literals',time:'10:21',st:'working',out:'',open:true,
+      asked:{text:'Write a function that parses hex literals like 0x1F into u64. Underscores are allowed.',chips:['lexer.rs:1-80'],time:'10:21'},
+      did:[{t:'answer',stream:true,html:'<p>Here is a small parser. It accepts an <code class="i">0x</code> or <code class="i">0X</code> prefix, skips <code class="i">_</code> separators and returns <code class="i">None</code> on overflow instead of panicking:</p>'}],
+      status:{st:'working',text:'<b>Writing…</b> 12 s · Esc stops'},decided:[]};
+    return base({threads:[T_chat([r1,r2,r3])],sel:'chat',streaming:true,follow:false,scrollUp:true});
+  },
+  s4: ()=>{
+    const g = T_gemini('working',[
+      {n:1,title:'Summarise what the lexer supports',time:'10:22',st:'done',out:'answer',open:false,asked:{text:'Summarise what the lexer supports.',chips:[],time:'10:22'},did:[{t:'msg',who:'gemini-2',text:'Numbers, identifiers, strings and single-char punctuation.'}],decided:[]},
+      {n:2,title:'Write module docs and a short guide',time:'10:28',open:true,
+       asked:{text:'Write module docs for src/lexer.rs and a short guide in docs/lexer.md.',chips:['lexer.rs'],time:'10:28'},
+       did:[{t:'act',k:'read',v:'Read',x:'src/lexer.rs',s:'ok'},{t:'act',k:'search',v:'Find',x:'pub fn in src/',s:'ok',meta:'14 hits'},
+            {t:'thought',secs:8,text:'The public surface is small: Lexer::new and next_token. The guide should show one loop over next_token and the error cases.'},
+            {t:'plan',items:[['Read the lexer',1],['List the public functions',1],['Write module docs',0],['Write docs/lexer.md',0],['Check the doc tests',0]]},
+            {t:'act',k:'edit',v:'Edit',x:'src/lexer.rs',a:24,d:0,s:'ok'},{t:'act',k:'fetch',v:'Fetch',x:'docs.rs/logos (crate page)',s:'ok'},
+            {t:'act',k:'edit',v:'Edit',x:'docs/lexer.md',s:'run'}],
+       changed:{sofar:true,files:[['src/lexer.rs','modified',24,0]]},
+       status:{st:'working',text:'<b>Working</b> · 3 min · 7 actions'},decided:[['10:28','Started in Asks first'],['10:29','You allowed: edit src/lexer.rs']]}]);
+    return base({threads:[g,T_chat([rec1()])],sel:'gemini-2',queued:'Also mention which errors next_token can return.'});
+  },
+  s5: ()=>{
+    const g = T_gemini('answer',[{n:1,title:'Write module docs and a short guide',time:'10:28',open:true,
+      asked:{text:'Write module docs for src/lexer.rs and a short guide in docs/lexer.md.',chips:['lexer.rs'],time:'10:28'},
+      did:[{t:'act',k:'read',v:'Read',x:'src/lexer.rs',s:'ok'},{t:'act',k:'edit',v:'Edit',x:'src/lexer.rs',a:24,d:0,s:'ok'},{t:'thought',secs:5,text:'Two hex syntaxes exist.'},
+           {t:'msg',who:'gemini-2',text:'Should the docs cover the deprecated hex syntax (0h1F), or only the current one (0x1F)? The old form still parses but warns.'}],
+      changed:{files:[['src/lexer.rs','modified',24,0]]},status:{st:'answer',text:'<b>Needs answer</b> · since 10:40'},decided:[['10:28','Started in Asks first']]}]);
+    g.age='answer 1 m';
+    return base({threads:[g,T_chat([rec1()])],sel:'gemini-2',tray:[TRAY.answer],answering:'gemini-2',focus:'field',composerText:'Only the current one; add a note that 0h'});
+  },
+  s6a: ()=>{
+    const r3=codexRec3(); r3.st='approval'; r3.did.push({t:'act',k:'edit',v:'Edit',x:'src/lexer.rs',a:6,d:2,s:'wait',stTxt:'waits for you ↓'});
+    r3.changed={sofar:true,files:[['tests/lexer_numbers.rs','added',42,0]]};
+    return base({threads:[T_codex1('approval',[rec1(),rec2(),r3]),T_gemini('answer',[]),T_chat([rec1()])],sel:'codex-1',tray:[TRAY.edit(),TRAY.answer]});
+  },
+  s6b: ()=>{
+    const r3=codexRec3(); r3.st='approval'; r3.did.push({t:'act',k:'run',v:'Run',x:'rm -r target && cargo test -p lexer',s:'wait',stTxt:'waits for you ↓'});
+    r3.changed={sofar:true,files:[['tests/lexer_numbers.rs','added',42,0]]};
+    return base({threads:[T_codex1('approval',[rec1(),rec2(),r3]),T_gemini('answer',[]),T_chat([rec1()])],sel:'codex-1',tray:[TRAY.cmdRm,TRAY.answer]});
+  },
+  s7: ()=>{
+    const g = T_gemini('signin',[],'New session'); g.age='sign-in 1 m';
+    return base({threads:[g,T_chat([rec1()])],sel:'gemini-2',tray:[TRAY.signin],emptyNote:'gemini-2 is open but has no session yet. It needs a sign-in first; the request is in the tray below.'});
+  },
+  s8: (det)=>{
+    const r3={n:3,title:'Add tests for numbers',time:'10:17',st:'failed',out:'failed',open:true,
+      asked:{text:'Add tests for numbers, incl. hex and exponents.',chips:['lexer.rs:1-80'],time:'10:17'},
+      did:[{t:'act',k:'read',v:'Read',x:'src/lexer.rs',s:'ok'},{t:'problem'}],status:{st:'failed',text:'<b>Turn failed</b> · 10:17'},
+      decided:[['10:17','Started in Asks first']]};
+    const c=T_codex1('answer',[rec1(),rec2(),r3]); c.model={label:'gpt-6.2-sol',choice:true,list:['gpt-5','gpt-5-mini','gpt-6.2-sol']};
+    c.state='failed'; c.age='failed 10:17';
+    return base({threads:[c,T_chat([rec1()])],sel:'codex-1',tray:[TRAY.fix],detailsOpen:!!det,scrollToDetails:!!det});
+  },
+  s9: (log)=>{
+    const r3=codexRec3(); r3.st='failed'; r3.out='failed'; r3.did.push({t:'act',k:'run',v:'Run',x:'cargo test -p lexer',s:'ok'},{t:'crash'});
+    r3.changed={files:[['tests/lexer_numbers.rs','added',42,0]]}; r3.status={st:'failed',text:'<b>Failed</b> · 11:02'};
+    const c=T_codex1('failed',[rec1(),rec2(),r3]); c.age='failed 11:02';
+    return base({threads:[c,T_chat([rec1()])],sel:'codex-1',sheet:log?'log':null});
+  },
+  s10: (rev)=>{
+    const r3=codexRec3(); r3.st='done'; r3.out='2 files'; r3.time='10:18';
+    r3.did.push({t:'act',k:'edit',v:'Edit',x:'src/lexer.rs',a:6,d:2,s:'ok'},{t:'act',k:'run',v:'Run',x:'cargo test -p lexer',s:'ok',meta:'31 passed'});
+    r3.changed={files:[['tests/lexer_numbers.rs','added',42,0],['src/lexer.rs','modified',6,2]],cmd:'target/ (changed by a command; not undone by Undo)',undo:true};
+    r3.decided.push(['10:16','You allowed: edit src/lexer.rs'],['10:17','You allowed: run cargo test -p lexer']);
+    r3.foot='Done in 4 min 12 s · 9 actions · 2 files · 3 decisions by you';
+    const c=T_codex1('ready',[rec1(),rec2(),r3]); c.age='turn ended 10:18';
+    return base({threads:[c,T_chat([rec1()])],sel:'codex-1',undoConfirm:!rev,review:!!rev});
+  },
+  s11: ()=>S_parallel({pop:'threads'}),
+  s11b: ()=>S_parallel({slim:true}),
+  s12a: ()=>{ const s=SC.s10(true); s.review=false; s.pop='mode'; s.modeConfirm=true; return s; },
+  s12b: ()=>{ const s=SC.s10(true); s.review=false; const t=s.threads[0]; t.model={label:'set by Codex',choice:false}; s.pop='model'; return s; },
+  s13: ()=>{ const s=SC.s6b(); s.w=320; return s; },
+  s14: ()=>{ const s=SC.s6b(); s.focus='rec3'; s.follow=false; s.scrollUp=true; return s; },
+  s14b:()=>{ const s=SC.s6b(); s.focus='allow'; return s; },
+  s15: ()=>S_parallel({}),
+  s16: ()=>S_parallel({editorTab:true,w:1100})
+};
+const STATES = [
+  ['s1','S1','First run — assistant off, nothing configured'],['s2','S2','Chat only — model configured, no agents'],
+  ['s3','S3','Chat streaming an answer with a code block'],['s4','S4','Agent working — tool calls, thought, plan, queued message'],
+  ['s5','S5','Agent waits for an answer'],['s6a','S6 edit','Approval of an edit with its diff'],['s6b','S6 cmd','Approval of a shell command with a warning'],
+  ['s7','S7','Sign-in needed — the agent offers methods'],['s8','S8','Error: model not in plan (Details closed)'],['s8b','S8 raw','Error: model not in plan (Details open in place)'],
+  ['s9','S9','Agent crashed'],['s9b','S9 log','Agent crashed — Agent log sheet'],['s10','S10','Turn done — Changed with Undo confirmation'],
+  ['s10b','S10 review','Turn done — review in the editor with turn marks'],['s11','S11','Several agents in parallel, Threads popover open'],
+  ['s11b','S11 slim','Several agents — slim timeline'],['s12a','S12 mode','Mode picker with the No-questions confirmation'],
+  ['s12b','S12 model','Model popover — the agent offers no model choice'],['s13','S13','Narrow 320 px (S6 command)'],
+  ['s14','S14 record','Keyboard focus on a record header'],['s14b','S14 allow','Keyboard focus on Allow (pointer-only, explained)'],
+  ['s15','S15','Several agents — compare light and dark'],['s16','Wide','Wide layout in an editor tab']];
+const BUILD = {s8b:()=>SC.s8(true), s9b:()=>SC.s9(true), s10b:()=>SC.s10(true)};
+
+let M, CUR='s6b';
+function load(id, theme, w){
+  CUR = id;
+  M = (BUILD[id]||SC[id]||SC.s6b)();
+  if(theme) M.theme = theme;
+  if(w) M.w = w;
+  render();
+}
+
+/* ================= model queries ================= */
+const TH = id => M.threads.find(t=>t.id===id);
+const SEL = () => TH(M.sel);
+const curRec = t => t && t.records.length ? t.records[t.records.length-1] : null;
+const decCount = () => M.tray.length;
+const isNarrow = () => M.w < 360;
+const isWide = () => M.w >= 640;
+function stateOf(t){ return t.state; }
+
+/* ================= render: tool window ================= */
+function headerHTML(){
+  const t = SEL();
+  let lbl;
+  if(!t) lbl = '<span class="lbl">No thread</span>';
+  else if(t.kind==='chat') lbl = `<span class="lbl"><b>Chat</b> · ${esc(t.title)}</span>`;
+  else lbl = `<span class="lbl"><b>${esc(t.name)}</b> · ${esc(t.title)}</span>`;
+  const g = t ? glyph(t.state) : glyph('unknown');
+  const nm = t ? `Thread: ${t.name}, ${t.title}, ${WORD[t.state].toLowerCase()}` : 'Thread: none';
+  return `<div class="tw-h">
+    ${isNarrow()?'':'<span class="tw-title">AI Chat</span>'}
+    ${isWide()&&M.editorTab?'':`<button class="switch" data-act="pop" data-pop="threads" data-anchor="threads" aria-haspopup="menu" aria-label="${esc(nm)}" title="Threads (⌃⌥T)" data-testid="ai-thread-switcher">${g}${lbl}${ico('chevD',12)}</button>`}
+    <span class="sp"></span>
+    <button class="hb" data-act="pop" data-pop="new" data-anchor="new" title="New chat or agent" aria-label="New">${ico('plus',16)}</button>
+    <button class="hb" data-act="slim" ${M.setup||!M.threads.length?'disabled title="Nothing to fold yet"':'title="Fold to the slim timeline"'} aria-label="Slim">${ico('slim',16)}</button>
+    <button class="hb" data-act="pop" data-pop="more" data-anchor="more" title="More" aria-label="More">${ico('more',16)}</button>
+  </div>`;
+}
+
+function didRowHTML(r, d, i, t){
+  const key = r.n+':'+i;
+  if(d.t==='act'){
+    let st='';
+    if(d.s==='ok') st = `<span class="st">${d.meta?esc(d.meta):'ok'}</span>`;
+    else if(d.s==='run') st = `<span class="st">${glyph('working')}</span>`;
+    else if(d.s==='wait') st = `<span class="st wait">${esc(d.stTxt||'waits for you')}</span>`;
+    else if(d.s==='fail') st = `<span class="st fail">failed</span>`;
+    const meta = d.a!=null ? `<span class="meta opt"><span class="add">+${d.a}</span> <span class="del">−${d.d}</span></span>` : '';
+    return `<div class="row" role="listitem" title="${esc(d.v+' '+d.x)}">${ico(d.k)}<span class="verb">${d.v}</span><span class="tgt">${esc(d.x)}</span>${meta}${st}</div>`;
+  }
+  if(d.t==='thought'){
+    const open = M.thoughtOpen[key];
+    return `<button class="row" data-act="thought" data-k="${key}" aria-expanded="${!!open}">${ico(open?'chevD':'chevR',12)}${ico('think')}<span style="color:var(--muted)">Thought for ${d.secs} s</span></button>`+
+      (open?`<div class="quote dim">${esc(d.text)}</div>`:'');
+  }
+  if(d.t==='msg') return `<div class="quote"><span class="who">${esc(d.who)} wrote (plain text)</span>${esc(d.text)}</div>`;
+  if(d.t==='plan'){
+    const done = d.items.filter(x=>x[1]).length;
+    return `<div class="plan"><div class="plan-h">Plan · ${done} of ${d.items.length} done</div>${d.items.map(x=>`<div class="plan-i ${x[1]?'done':''}"><span class="box ${x[1]?'on':''}">${x[1]?'<svg width="8" height="8" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2"><path d="M2.2 6.3l2.5 2.4 5.1-5.4"/></svg>':''}</span><span>${esc(x[0])}</span></div>`).join('')}</div>`;
+  }
+  if(d.t==='answer'){
+    let h = `<div class="prose">${d.html}`;
+    if(d.stream){
+      h += `<div class="cb"><div class="cb-h">rust<span class="sp"></span>
+        <button class="ib" disabled title="Copy (once the block is complete)" aria-label="Copy">${ico('copy')}</button>
+        <button class="ib" disabled title="Insert at caret" aria-label="Insert at caret">${ico('caret')}</button>
+        <button class="ib" disabled title="Replace selection" aria-label="Replace selection">${ico('replace')}</button>
+        <button class="ib" disabled title="Apply… (shows a diff first)">Apply…</button></div><pre>${hl(HEX_CODE)}<span class="caret"></span></pre></div>`;
+    }
+    if(d.foot) h += `<div class="ansfoot">Answer from llama3.1 (local) · 10:12 <button class="ib" title="Copy answer">${ico('copy')}</button><button class="ib" title="Regenerate">${ico('undo')} Regenerate</button><button class="ib" aria-label="Previous answer">${ico('chevL',12)}</button>1 / 2<button class="ib" aria-label="Next answer">${ico('chevR',12)}</button></div>`;
+    return h+'</div>';
+  }
+  if(d.t==='problem'){
+    if(M.detailsOpen) return `<div class="prob" data-testid="agents-details-7"><div class="prob-h">${glyph('failed')}<span>Raw message from codex-1 (masked)</span></div>
+      <div class="raw" data-testid="agents-raw-7"><div class="raw-h">codex-1 · 10:17:42<span class="sp"></span><button class="ib" title="Copies the masked text only">${ico('copy')} Copy</button></div><pre>${esc(`ERROR codex_core::codex: turn error
+  status: 400 Bad Request
+  authorization: Bearer ••••••••
+{
+  "error": {
+    "code": "model_not_in_accessible_catalog",
+    "message": "The 'gpt-6.2-sol' model is not supported when using Codex with a ChatGPT account.",
+    "request_id": "req_••••••3f2a"
+  }
+}`)}</pre></div>
+      <div class="btns"><button class="btn sm" data-act="pop" data-pop="model" data-anchor="model2">Choose a model…</button><button class="btn sm" data-act="toast" data-msg="Opens agent-host.toml at the [[agent]] table of codex-1.">Open agent-host.toml</button><button class="btn sm" data-act="retry">Retry turn</button><button class="btn sm" data-act="details" aria-expanded="true">Hide details</button></div></div>`;
+    return `<div class="prob"><div class="prob-h">${glyph('failed')}<span>Codex can't use the model gpt-6.2-sol with a ChatGPT account.</span></div>
+      <div class="prob-b">The model comes from Codex's own settings, not from Ferris IDEA: <code>~/.codex/config.toml</code> (<code>model = …</code>) or <code>-c model=…</code> in <code>agent-host.toml</code>.</div>
+      <div class="btns"><button class="btn sm pri" data-act="pop" data-pop="model" data-anchor="model2">Choose a model…</button><button class="btn sm" data-act="toast" data-msg="Opens agent-host.toml at the [[agent]] table of codex-1.">Open agent-host.toml</button><button class="btn sm" data-act="retry">Retry turn</button><button class="btn sm" data-act="details" aria-expanded="false">Details</button></div></div>`;
+  }
+  if(d.t==='crash') return `<div class="prob"><div class="prob-h">${glyph('failed')}<span>codex-1 stopped unexpectedly (exit code 101) at 11:02.</span></div>
+      <div class="prob-b">Last error in its log: <code>panicked at src/session.rs:212: index out of bounds</code></div>
+      <div class="btns"><button class="btn sm pri" data-act="restart">Restart</button><button class="btn sm" data-act="log">Open agent log (214 lines, 3 errors)</button><button class="btn sm" data-act="toast" data-msg="Copied the masked details.">Copy details</button></div></div>`;
+  return '';
+}
+
+function recHTML(t, r){
+  const st = r.st || (r.status ? r.status.st : t.state);
+  const isChat = t.kind==='chat';
+  let right;
+  if(r.open && DECISION(st)) right = `${glyph(st)}<span class="w" style="color:var(--warn)">${WORD[st]}</span>`;
+  else if(r.open && st==='working') right = `${glyph(st)}<span>${isChat?'writing':'working'}</span>`;
+  else right = `${glyph(st)}${isNarrow()?'':`<span>${r.time}</span><span>·</span>`}<span>${esc(r.out||WORD[st].toLowerCase())}</span>`;
+  const fin = M.focus==='rec'+r.n;
+  let h = `<div class="rec ${r.open?'open':''} ${fin?'fin':''}" role="article" aria-label="Turn ${r.n}, ${esc(r.title)}" data-testid="ai-record-${r.n}">
+    <button class="rh ${fin?'kf':''}" data-act="rec" data-n="${r.n}" aria-expanded="${r.open}" title="${esc(r.title)}">
+      <span class="chev">${ico(r.open?'chevD':'chevR',12)}</span><span class="num">${r.n}</span><span class="ttl">${esc(r.title)}</span><span class="rs">${right}</span></button>`;
+  if(r.open){
+    h += `<div class="sec"><div class="sec-h" role="heading" aria-level="4">Asked<span class="r">${r.asked.time}</span></div>
+      <div class="ask">${esc(r.asked.text)}${r.asked.chips.length?`<div class="chips">${r.asked.chips.map(c=>`<span class="ctx on">${ico('file',12)}${esc(c)}</span>`).join('')}</div>`:''}</div></div>`;
+    h += `<div class="sec"><div class="sec-h" role="heading" aria-level="4">${isChat?'Answer':'Did'}</div><div role="list">${r.did.map((d,i)=>didRowHTML(r,d,i,t)).join('')}</div></div>`;
+    if(r.status) h += `<div class="status" role="status" data-testid="ai-record-${r.n}-status">${glyph(r.status.st)}<span>${r.status.text}</span></div>`;
+    if(r.changed){
+      const c=r.changed, A=c.files.reduce((s,f)=>s+f[2],0), D=c.files.reduce((s,f)=>s+f[3],0);
+      h += `<div class="sec"><div class="sec-h" role="heading" aria-level="4">Changed<span class="cnt">${c.sofar?'so far: ':''}${c.files.length} file${c.files.length>1?'s':''} <span class="add mono">+${A}</span> <span class="del mono">−${D}</span></span>
+        <span class="r"><button class="btn sm" data-act="review">${isNarrow()?'Review':'Review in editor'}</button></span></div>
+        ${c.files.map(f=>`<div class="file">${ico('edit')}<span class="p" title="${esc(f[0])}">${esc(f[0])}</span>${isNarrow()?'':`<span class="k">${f[1]}</span>`}<span class="meta"><span class="add">+${f[2]}</span>${f[3]?` <span class="del">−${f[3]}</span>`:''}</span></div>`).join('')}
+        ${c.cmd?`<div class="file cmd">${ico('run')}<span class="p">${esc(c.cmd)}</span></div>`:''}
+        ${c.undone?`<div class="file cmd">${ico('undo')}<span class="p">Undone at 11:05</span></div>`:''}
+        ${c.undo&&!c.undone?(M.undoConfirm?`<div class="confirm" role="group" aria-label="Undo turn ${r.n}"><p><b>Undo turn ${r.n}?</b> Restores 2 files to how they were before the turn: tests/lexer_numbers.rs (deleted again), src/lexer.rs.</p><p class="lim">Commands the agent ran are not undone (target/).</p><div class="btns"><button class="btn sm pri" data-act="undo-yes">Undo turn</button><button class="btn sm" data-act="undo-no">Cancel</button></div></div>`
+          :`<div class="undo-row"><button class="btn sm" data-act="undo">${ico('undo')} Undo turn ${r.n}…</button></div>`):''}
+      </div>`;
+    }
+    if(r.decided && r.decided.length) h += `<div class="sec"><div class="sec-h" role="heading" aria-level="4">Decided</div>${r.decided.map(x=>`<div class="dec"><span class="t">${x[0]}</span><span>${esc(x[1])}</span></div>`).join('')}</div>`;
+    if(r.foot) h += `<div class="foot">${esc(r.foot)}</div>`;
+  }
+  return h + '</div>';
+}
+
+function setupHTML(){
+  const a = M.added;
+  const ag = (id,name,path,btn) => `<div class="ag"><div class="who"><b>${name}</b><span ${path.ui?'class="ui"':''}>${esc(path.t)}</span></div>${btn}</div>`;
+  return `<div class="setup" role="article" aria-label="Get started">
+    <h3>Get started</h3>
+    <p class="lead">AI in Ferris IDEA is off. Nothing is sent anywhere until you set it up.</p>
+    <h4>Chat with a model</h4>
+    <p>Ask about your code with a model you choose: a local one (Ollama, LM Studio) or a hosted endpoint.</p>
+    <div class="btns" style="margin-top:4px"><button class="btn sm pri" data-act="setchat">Set up chat…</button></div>
+    <h4>Work with an agent</h4>
+    <p style="color:var(--muted)">Found on this computer:</p>
+    ${ag('gemini','Gemini CLI',{t:'/opt/homebrew/bin/gemini'}, a.gemini?`<span class="addedtag">${glyph('done')}added</span><button class="btn sm">Start</button>`:`<button class="btn sm trust" data-act="add" data-id="gemini" title="Adds Gemini CLI to agent-host.toml. Only you can add an agent.">Add</button>`)}
+    ${ag('codex','Codex (codex-acp)',{t:'~/.local/bin/codex-acp'}, a.codex?`<span class="addedtag">${glyph('done')}added</span><button class="btn sm">Start</button>`:`<button class="btn sm trust" data-act="add" data-id="codex" title="Adds Codex to agent-host.toml. Only you can add an agent.">Add</button>`)}
+    ${ag('cc','Claude Code',{t:'runs in a terminal; signs in on its own',ui:1},`<button class="btn sm" data-act="ccsheet">Start in terminal…</button>`)}
+    ${ag('none','None found?',{t:'See which agents work with Ferris IDEA.',ui:1},`<button class="btn sm ghost" data-act="toast" data-msg="Opens the bundled list of supported agents in an editor tab (no web request).">Agent list</button>`)}
+  </div>`;
+}
+
+function ccSheetHTML(){
+  return `<div class="sheet"><div class="sheet-h">${ico('term')}Claude Code in a terminal<span class="sp"></span><button class="hb" data-act="close-sheet" aria-label="Close">${ico('close')}</button></div>
+  <div class="sheet-b" style="font-family:var(--ui);font-size:12.5px;line-height:1.45;padding-top:10px">
+    <p style="margin:0 0 10px;color:var(--muted)">Claude Code runs in a terminal tab and asks for approvals there. Its changes are recorded in the ledger.</p>
+    <div class="grp" style="padding-left:0">Mode</div>
+    ${CC_MODES.map((m,i)=>`<button class="mode" style="padding-left:0"><span class="radio ${i===0?'on':''}"></span><span><span class="nm">${m.label}</span> <span class="nat">${m.nat}</span></span><span></span><span class="ds">${m.ds}</span></button>`).join('')}
+    <p class="pnote" style="padding-left:0">Modes without questions are not offered here.</p>
+    <div class="grp" style="padding-left:0">Model</div>
+    <div class="field" style="padding:4px 8px;color:var(--muted)">Claude Code's default</div>
+    <div class="btns"><button class="btn pri" data-act="toast" data-msg="Starts Claude Code in a new terminal tab in Asks first.">Start</button><button class="btn" data-act="close-sheet">Cancel</button></div>
+  </div></div>`;
+}
+
+const LOG = [
+ ['10:58:01','I','session started · model=gpt-5 · mode=default'],['10:58:03','I','tool call · kind=read path=src/lexer.rs'],
+ ['10:58:40','I','tool call · kind=edit path=tests/lexer_numbers.rs'],['10:59:12','W','slow response from model · 8.2 s'],
+ ['11:00:05','I','tool call · kind=execute cmd="cargo test -p lexer"'],['11:01:40','E','mcp client: connection reset · server=fs'],
+ ['11:01:41','W','retrying mcp request · attempt=2'],['11:01:58','W','token usage high · 81 % of context'],
+ ['11:02:07','E',"thread 'main' panicked at src/session.rs:212: index out of bounds: the len is 3 but the index is 3"],
+ ['11:02:07','E','process exited · code=101']];
+function logSheetHTML(){
+  const rows = LOG.filter(l=>M.logAll||l[1]!=='I');
+  return `<div class="sheet"><div class="sheet-h">${ico('log')}Agent log · 214 lines · 3 errors<span class="sp"></span><button class="hb" data-act="close-sheet" aria-label="Close" title="Close (Esc)">${ico('close')}</button></div>
+    <div class="sheet-t"><div class="seg" role="radiogroup"><button class="${M.logAll?'':'on'}" data-act="logf" data-all="0">Errors and warnings</button><button class="${M.logAll?'on':''}" data-act="logf" data-all="1">All</button></div><span style="flex:1"></span><button class="ib" data-act="toast" data-msg="Copied the masked log.">${ico('copy')} Copy all</button></div>
+    <div class="sheet-b"><div class="lg">${rows.map(l=>`<span class="tm">${l[0]}</span><span class="lv ${l[1]}">${{E:'ERROR',W:'WARN',I:'INFO'}[l[1]]}</span><span class="ms">${esc(l[2])}</span>`).join('')}</div>
+    <p style="font-family:var(--ui);color:var(--muted);font-size:11.5px;margin-top:10px">Cleaned: colour codes removed, tracing fields folded, secrets masked. ${M.logAll?'':`Showing ${rows.length} of 214 lines.`}</p></div></div>`;
+}
+
+function ledgerHTML(){
+  if(M.sheet==='log') return logSheetHTML();
+  if(M.sheet==='cc') return ccSheetHTML();
+  const t = SEL();
+  let inner;
+  if(M.setup) inner = setupHTML();
+  else if(!t) inner = '';
+  else if(!t.records.length){
+    if(t.kind==='chat') inner = `<div class="empty"><div class="big">${ico('chat',18)}</div><b>Ask about your code</b>The open file is offered below; it is only sent if you switch it on.</div>`;
+    else inner = `<div class="empty"><div class="big">${glyph(t.state,16)}</div><b>${esc(t.name)} · ${esc(WORD[t.state])}</b>${esc(M.emptyNote||'No turns yet.')}</div>`;
+  } else {
+    inner = t.records.map(r=>recHTML(t,r)).join('');
+    if(M.queued && t.state==='working') inner += `<div class="queued"><div class="qh">${ico('history')}<span>Queued for after this turn</span><span class="sp"></span><button class="ib" data-act="toast" data-msg="Moves the queued text back into the field.">Edit</button><button class="ib" data-act="unqueue">Remove</button></div><div class="q">${esc(M.queued)}</div></div>`;
+  }
+  return `<div class="ledger-wrap"><div class="ledger" id="ledger" role="feed" aria-label="Turns" data-testid="ai-ledger">${inner}</div>
+    <button class="latest" id="latest" data-act="latest" style="display:none">${ico('chevD',12)}Latest</button></div>`;
+}
+
+function trayItemHTML(it, idx, all){
+  const t = TH(it.th) || {name:it.th};
+  const kindGlyph = {cmd:'approval',edit:'approval',answer:'answer',signin:'signin',term:'terminal',fix:'failed'}[it.k];
+  const arming = M.armed===idx ? 'arming' : '';
+  const allowF = M.focus==='allow' ? 'kf' : '';
+  let h = `<div class="ti" role="group" aria-label="Decision ${idx+1} of ${all}: ${esc(t.name)} — ${esc(it.title)}" data-testid="ai-decision-${idx}">
+    <div class="ti-id">${glyph(kindGlyph)}<b>${esc(t.name)}</b><span class="k">·</span><span>${esc(it.title)}</span></div>`;
+  if(it.k==='cmd'){
+    h += `<div class="cmdb" tabindex="0" role="code" aria-label="Command">$ ${esc(it.cmd)}\n<span class="cwd">in ${esc(it.cwd)}</span></div>
+      <div class="ti-line mut">Runs a program on your computer with your rights.</div>
+      ${it.warn?`<div class="ti-line warnl">${glyph('failed')}<span>${it.warn}</span></div>`:''}
+      <div class="ti-line">Runs once. Nothing else is allowed by this.</div>`;
+  } else if(it.k==='edit'){
+    h += `<div class="fileline">${ico('file')}<span class="p">${esc(it.file)}</span><span class="mono" style="font-size:11.5px"><span class="add">+${it.a}</span> <span class="del">−${it.d}</span></span><button class="ib" data-act="toast" data-msg="Opens the proposed edit in the diff viewer, read-only: “Proposed by ${esc(t.name)} — not applied”." title="Open as diff">${ico('open')}${isNarrow()?'':' Open as diff'}</button></div>
+      <div class="diff" tabindex="0" role="code" aria-label="Proposed change">${it.lines.map(l=>`<div class="dl ${l[1]==='+'?'a':l[1]==='-'?'d':''}"><span class="ln">${l[0]}</span><span class="sg">${l[1]==='+'?'+':l[1]==='-'?'−':''}</span><code>${hl(l[2])}</code></div>`).join('')}</div>
+      <div class="ti-line">Writes this file once. Nothing else is allowed by this.</div>`;
+  } else if(it.k==='answer'){
+    return h + `<div class="quote" style="margin-top:6px"><span class="who">${esc(t.name)} asks (plain text)</span>${esc(it.q)}</div>
+      <div class="btns"><button class="btn pri" data-act="answer" data-th="${it.th}">Answer…</button><button class="btn" data-act="open-thread" data-th="${it.th}">Open thread</button></div></div>`;
+  } else if(it.k==='signin'){
+    if(M.signinPhase==='pending') return h + `<div class="ti-line" style="display:flex;gap:7px;align-items:center">${glyph('working')}<span>Finishing sign-in with Google… complete it in the browser window Gemini CLI opened.</span></div><div class="btns"><button class="btn" data-act="signin-cancel">Cancel</button></div></div>`;
+    h += `<div class="ti-line">Gemini CLI needs you to sign in before it can open a session. Pick how; the sign-in happens in Gemini CLI or your browser. Ferris IDEA never sees your password or key.</div>
+      <div class="meth" role="group" aria-label="Sign-in methods offered by Gemini CLI">${it.methods.map((m,i)=>`<div class="mrow"><button class="btn ${i===0?'pri':''} trust ${arming}" data-act="signin" data-i="${i}" aria-label="Sign in gemini-2: ${esc(m[0])}" title="${esc(m[1])}">${i===0?ico('key'):''}${esc(m[0])}</button><span class="d">${esc(m[1])}</span></div>`).join('')}</div>
+      <div class="ti-line mut clamp2" style="font-size:12px" id="why"><b style="font-weight:500">Why, in Gemini CLI's words:</b> ${esc(it.reason)}</div><button class="btn ghost sm" style="margin-left:-6px" data-act="whyall">Show all</button></div>`;
+    return h;
+  } else if(it.k==='term'){
+    return h + `<div class="quote" style="margin-top:6px"><span class="who">Claude Code's own words</span>${esc(it.words)}</div>
+      <div class="ti-line mut">Claude Code asks for approvals in its terminal; answer it there.</div>
+      <div class="btns"><button class="btn pri" data-act="show-term">${ico('term')} Show terminal</button></div></div>`;
+  } else if(it.k==='fix'){
+    return h + `<div class="ti-line mut">Nothing moves until you act. The problem and its actions are in turn 3.</div>
+      <div class="btns"><button class="btn pri" data-act="open-thread" data-th="${it.th}">Show in thread</button></div></div>`;
+  }
+  // approvals: buttons
+  h += `<div class="btns act"><button class="btn pri trust ${arming} ${allowF}" data-act="allow" aria-label="Allow once — only you can approve; click with the pointer" data-testid="agents-allow">Allow once</button>
+    <button class="btn" data-act="reject">Reject</button>
+    ${isNarrow()?`<button class="btn" data-act="reason" aria-label="More: Reject with a reason…" title="Reject with a reason…">${ico('more')}</button>`:`<button class="btn" data-act="reason">Reject with a reason…</button>`}</div>`;
+  if(M.reasonOpen) h += `<div class="reason"><input id="reasonIn" placeholder="Tell ${esc(t.name)} why (sent as your next message)"><button class="btn" data-act="reject-r">Reject</button></div>`;
+  if(it.th.startsWith('codex')) h += `<div class="fn">${esc(t.name)} also offers standing approvals; Ferris IDEA asks every time.</div>`;
+  return h + '</div>';
+}
+
+function trayHTML(){
+  const n = M.tray.length; if(!n) return '';
+  if(M.ti>=n) M.ti=n-1;
+  const names = [...new Set(M.tray.map(x=>(TH(x.th)||{name:x.th}).name))].join(', ');
+  const label = isNarrow() ? `${n} wait` : `${n} decision${n>1?'s':''} ${n>1?'wait':'waits'}`;
+  return `<div class="tray ${M.trayFolded?'folded':''}" role="region" aria-label="Decisions waiting, ${n}" data-testid="ai-tray" id="tray">
+    <div class="tray-h"><span class="cnt">${n}</span><span>${M.trayFolded?`${label}: ${esc(names)}`:label}</span><span class="sp"></span>
+      ${n>1&&!M.trayFolded?`<span class="pager"><button class="ib" data-act="prev" aria-label="Previous decision">${ico('chevL',12)}</button>${isNarrow()?`${M.ti+1}/${n}`:`${M.ti+1} of ${n}`}<button class="ib" data-act="next" aria-label="Next decision">${ico('chevR',12)}</button></span>`:''}
+      <button class="ib" data-act="fold" aria-label="${M.trayFolded?'Show':'Fold'} the tray" title="${M.trayFolded?'Show':'Fold'}">${M.trayFolded?'Show':ico('chevD',14)}</button></div>
+    ${trayItemHTML(M.tray[M.ti], M.ti, n)}</div>`;
+}
+
+function modeOf(t){ return t.modes ? t.modes.find(m=>m.id===t.mode) : null; }
+function composerHTML(){
+  const t = SEL();
+  if(M.setup || !t) return `<div class="comp"><div class="field dis"><textarea disabled placeholder="Set up chat or add an agent to start" aria-label="Message"></textarea></div>
+    <div class="cfoot"><span class="hint">Nothing is sent until you set up chat or an agent.</span><button class="btn sm" disabled>${ico('send',12)} Send</button></div></div>`;
+  if(t.state==='failed' && !M.tray.some(x=>x.th===t.id)) return `<div class="comp"><div class="crow"><span class="chip">To: <b>${esc(t.name)}</b></span></div><div class="field dis" style="margin-top:4px"><textarea disabled placeholder="${esc(t.name)} has stopped. Restart it to send a message." aria-label="Message"></textarea></div>
+    <div class="cfoot"><span class="hint">The failed thread stays readable.</span><button class="btn sm pri" data-act="restart">Restart</button></div></div>`;
+  const m = modeOf(t), nq = m && m.nq;
+  const modeIcon = m ? (m.nq?'warn':m.id==='ro'||m.id==='plan'?'eye':'shield') : '';
+  let row = `<button class="chip" data-act="pop" data-pop="threads" data-anchor="to" aria-label="Send to: ${esc(t.name)}" data-testid="ai-to">To: <b>${esc(t.name)}</b>${ico('chevD',11)}</button>`;
+  const modelLbl = t.model.choice ? t.model.label : (t.kind==='terminal'?'chosen at start':'set by '+t.agent);
+  if(isNarrow() && m){
+    row += `<span class="dot">·</span><button class="chip ${nq?'nqc':''}" data-act="pop" data-pop="mode" data-anchor="mode" aria-label="Mode and model">${ico(modeIcon,12)}<b>${m.label}</b> · ${esc(modelLbl)}${ico('chevD',11)}</button>`;
+  } else {
+    if(m) row += `<span class="dot">·</span><button class="chip ${nq?'nqc':''}" data-act="pop" data-pop="mode" data-anchor="mode" aria-label="Mode: ${m.label} (${m.nat})" title="Mode: ${m.label} (${m.nat})" data-testid="agents-mode">${ico(modeIcon,12)}<b>${m.label}</b>${nq?` (${m.nat})`:''}${ico('chevD',11)}</button>`;
+    row += `<span class="dot">·</span><button class="chip" data-act="pop" data-pop="model" data-anchor="model" title="${t.kind==='chat'?'Endpoint: http://localhost:11434/v1':''}" data-testid="agents-model">${t.kind==='chat'?'':'Model: '}<b>${esc(modelLbl)}</b>${ico('chevD',11)}</button>`;
+  }
+  const ans = M.answering ? TH(M.answering) : null;
+  const working = t.state==='working';
+  const chatStream = t.kind==='chat' && M.streaming;
+  const ph = ans ? `Answer ${ans.name}…` : t.kind==='chat' ? 'Ask a question…' : `Message ${t.name}…`;
+  let hint = '↩ sends · ⇧↩ new line';
+  if(working) hint = isNarrow()?'Sends when the turn ends':'↩ sends when this turn ends';
+  if(chatStream) hint = 'Writing… you can type the next question';
+  if(t.kind==='terminal') hint = 'Prompts go to Claude Code\'s terminal';
+  if(ans) hint = '↩ sends the answer · grants nothing';
+  const ctxFile = t.kind==='chat' ? 'lexer.rs:1-80' : 'lexer.rs:1-80';
+  return `<div class="comp ${nq?'nq':''}">
+    ${ans?`<div class="answering">${glyph('answer')}<span>Answering ${esc(ans.name)}'s question</span><span class="sp"></span><button class="ib" data-act="cancel-answer" aria-label="Cancel answering" title="Back to a normal message">${ico('close',12)}</button></div>`:`<div class="crow">${row}</div>`}
+    <div class="ctxrow"><button class="ctx offer" title="Offered, not sent. Click to include it." data-act="toggle-ctx">${ico('file',12)}${ctxFile}</button><button class="ib" aria-label="Add context" title="Add context (+)">${ico('plus',13)}</button></div>
+    <div class="field"><textarea id="field" placeholder="${esc(ph)}" aria-label="Message to ${esc(t.name)}" data-testid="ai-question">${esc(M.composerText)}</textarea></div>
+    <div class="cfoot"><span class="hint ${working||ans?'w':''}">${esc(hint)}</span>
+      ${working?`<button class="btn sm" data-act="stop" title="Stop turn (⌘F2)">${ico('stop',12)} Stop turn</button>`:''}
+      ${chatStream?`<button class="btn sm pri" data-act="stop" title="Stop (Esc)">${ico('stop',12)} Stop</button>`:`<button class="btn sm pri" data-act="send" ${M.composerText||working?'':'style="opacity:.55"'}>${ico('send',12)} Send</button>`}
+    </div></div>`;
+}
+
+/* ----- popovers ----- */
+function threadsListHTML(inPop){
+  const g = {need:[],work:[],rest:[]};
+  M.threads.forEach(t=>{ (DECISION(t.state)||t.state==='failed'&&M.tray.some(x=>x.th===t.id)?g.need:t.state==='working'?g.work:g.rest).push(t); });
+  const row = t => `<button class="mi ${t.id===M.sel?'cur':''}" data-act="sel" data-th="${t.id}" role="menuitem" data-testid="ai-thread-${t.id}">${glyph(t.state)}<span class="l">${t.kind==='chat'?'Chat · '+esc(t.title):esc(t.name)+' · '+esc(t.title)}</span><span class="r">${esc(t.age)}</span></button>`;
+  let h='';
+  if(g.need.length) h += `<div class="grp">Needs you (${g.need.length})</div>`+g.need.map(row).join('');
+  if(g.work.length) h += `<div class="grp">Working (${g.work.length})</div>`+g.work.map(row).join('');
+  if(g.rest.length) h += `<div class="grp">Ready and done</div>`+g.rest.map(row).join('');
+  if(M.threads.some(t=>t.kind==='terminal')) h += `<div class="grp">Earlier Claude Code sessions</div>`+EARLIER.map(e=>`<div class="mi">${ico('history',12)}<span class="l">${esc(e.title)}</span><button class="btn sm" data-act="toast" data-msg="Continues the earlier Claude Code session in a terminal tab.">Continue</button></div>`).join('');
+  h += `<div class="sep"></div><div class="popfoot"><button class="mi" data-act="newchat">${ico('plus',12)}New chat</button><button class="mi" data-act="pop" data-pop="new" data-anchor="new">${ico('run',12)}Start an agent</button><button class="mi" data-act="toast" data-msg="Opens the Set up agents sheet: found programs and agent-host.toml.">${ico('gear',12)}Set up agents</button></div>`;
+  return h;
+}
+function popHTML(){
+  if(!M.pop) return '';
+  const t = SEL();
+  let h='', w=320;
+  if(M.pop==='threads'){ h = `<div class="pop-h">Threads<span class="sp"></span><span class="filter">${ico('read',12)}Filter…</span></div>`+threadsListHTML(true); w=340; }
+  else if(M.pop==='new'){
+    w=250; h = `<button class="mi" data-act="newchat">${ico('chat',13)}<span class="l">New chat</span></button><div class="sep"></div><div class="grp">Start an agent</div>
+      <button class="mi" data-act="toast" data-msg="Starts Codex in Asks first.">${ico('run',12)}<span class="l">Codex (codex-acp)</span></button>
+      <button class="mi" data-act="toast" data-msg="Starts Gemini CLI in Asks first.">${ico('run',12)}<span class="l">Gemini CLI</span></button>
+      <button class="mi" data-act="ccsheet">${ico('term',13)}<span class="l">Claude Code in a terminal…</span></button><div class="sep"></div>
+      <button class="mi" data-act="toast" data-msg="Opens the Set up agents sheet.">${ico('gear',13)}<span class="l">Set up agents…</span></button>`;
+  } else if(M.pop==='more'){
+    w=230; h = `<button class="mi" data-act="log">${ico('log',13)}<span class="l">Agent log</span></button><button class="mi" data-act="wide">${ico('open',13)}<span class="l">Open in editor tab</span></button>
+      <button class="mi" data-act="collapse">${ico('chevR',13)}<span class="l">Collapse all records</span></button><div class="sep"></div><button class="mi" data-act="toast" data-msg="Settings › Tools › AI Assistant › Notifications">${ico('bell',13)}<span class="l">Notifications…</span></button>`;
+  } else if(M.pop==='mode' && t && t.modes){
+    w=360;
+    h = `<div class="pop-h">Mode for ${esc(t.name)}</div>` + t.modes.map(m=>{
+      const on = m.id===t.mode;
+      let r = `<button class="mode" data-act="mode" data-m="${m.id}" role="menuitemradio" aria-checked="${on}"><span class="radio ${on?'on':''}"></span><span class="nm" ${m.nq?'style="color:var(--warn)"':''}>${m.nq?ico('warn',12,'inl'):''}${m.label}</span><span class="nat">${m.nat}</span><span class="ds">${m.ds}</span></button>`;
+      if(m.nq && M.modeConfirm && !on) r += `<div class="nqbox" role="group"><p>${esc(t.name)} will edit files and run commands without asking you. Every action still appears in the ledger.</p>
+        <div class="btns"><button class="btn sm warn trust" data-act="nq-yes" title="Only a pointer click can switch this on">Switch to No questions</button><button class="btn sm" data-act="nq-no">Keep ${esc(modeOf(t).label)}</button></div></div>`;
+      return r;
+    }).join('') + `<div class="sep"></div><div class="pnote">Ferris IDEA started ${esc(t.name)} in “Asks first”.${t.kind==='terminal'?' Claude Code changes modes in its terminal (Shift+Tab).':''}</div>`;
+    if(isNarrow()) h += `<div class="sep"></div><div class="pop-h">Model</div><div class="pnote">${t.model.choice?'Model: '+esc(t.model.label):esc(t.name)+' does not let Ferris IDEA choose its model.'}</div>`;
+  } else if(M.pop==='model' && t){
+    w=330;
+    if(t.model.choice) h = `<div class="pop-h">Model for ${esc(t.name)}<span class="sp"></span><span class="filter" style="width:90px">${ico('read',12)}Filter…</span></div>`+t.model.list.map(x=>`<button class="mi ${x===t.model.label?'cur':''}" data-act="model" data-v="${esc(x)}">${x===t.model.label?ico('check',13):'<span style="width:14px"></span>'}<span class="l">${esc(x)}</span>${x==='gpt-6.2-sol'?'<span class="r">not in your plan</span>':''}</button>`).join('')+(t.kind==='chat'?`<div class="sep"></div><div class="pnote">From http://localhost:11434/v1</div>`:'');
+    else h = `<div class="pop-h">Model for ${esc(t.name)}</div><div class="mexp"><p>${esc(t.name)} does not let Ferris IDEA choose its model.</p><p>Codex reads it from its own settings: <code>~/.codex/config.toml</code> (<code>model = "…"</code>), or from <code>-c model=…</code> in <code>agent-host.toml</code>.</p><p style="color:var(--muted)">Model in use: unknown until Codex says.</p><div class="btns"><button class="btn sm" data-act="toast" data-msg="Opens agent-host.toml at codex-1's table.">Open agent-host.toml</button></div></div>`;
+  }
+  return `<div class="pop" id="pop" role="menu" style="width:${Math.min(w, M.w-16)}px">${h}</div>`;
+}
+
+function slimHTML(){
+  const order = [...M.threads].sort((a,b)=>{const r=t=>DECISION(t.state)?0:t.state==='working'?1:2; return r(a)-r(b);});
+  return `<button class="slim-b" data-act="unslim-tray" title="${decCount()} decisions wait — show the tray" aria-label="${decCount()} decisions wait"><span class="slim-cnt">${decCount()}</span></button><div class="slim-sep"></div>
+    ${order.map(t=>`<button class="slim-b" data-act="unslim" data-th="${t.id}" title="${esc(t.name)} · ${esc(t.title)} · ${WORD[t.state]} · ${esc(t.age)}" aria-label="${esc(t.name)} — ${WORD[t.state]}, ${esc(t.age)}" data-testid="ai-slim-${t.id}">${glyph(t.state,14)}</button>`).join('')}
+    <span style="flex:1"></span><button class="slim-b" data-act="unslim" title="Unfold" aria-label="Unfold">${ico('unslim',16)}</button>`;
+}
+
+function renderTW(){
+  const tw = $('#tw');
+  const wide = isWide();
+  tw.className = 'tw' + (isNarrow()?' narrow':'') + (M.slim?' slim':'') + (wide?' wide':'');
+  tw.style.width = M.slim ? '44px' : (M.editorTab ? 'auto' : M.w+'px');
+  tw.style.flex = M.editorTab ? '1' : 'none';
+  if(M.slim){ tw.innerHTML = slimHTML(); return; }
+  if(wide){
+    tw.innerHTML = headerHTML() + `<div class="wide-body"><div class="tcol" role="menu" aria-label="Threads"><div class="pop-h" style="padding-left:6px">Threads</div>${threadsListHTML(false)}</div>
+      <div class="mcol">${ledgerHTML()}${composerHTML()}</div>
+      ${M.tray.length?`<div class="trcol" role="region" aria-label="Decisions waiting, ${M.tray.length}"><div class="tray-h" style="position:static"><span class="cnt">${M.tray.length}</span>decisions wait</div>${M.tray.slice(0,3).map((it,i)=>trayItemHTML(it,i,M.tray.length)).join('')}</div>`:''}</div>` + popHTML();
+    return;
+  }
+  tw.innerHTML = headerHTML() + ledgerHTML() + (M.sheet?'':trayHTML()) + composerHTML() + popHTML();
+}
+
+/* ----- editor & stripes ----- */
+function renderEditor(){
+  const ed = $('#editor');
+  if(M.editorTab){
+    ed.style.display='none';
+    $('#tw').style.borderRadius='10px';
+    return;
+  }
+  ed.style.display='';
+  const rev = M.review;
+  const marks = {41:'mod',42:'mod',45:'add',46:'add',47:'add',50:'mod'};
+  const turn = rev ? {42:1,45:1,46:1,47:1,48:1,50:1} : {};
+  const lines = EDITOR_SRC.map((s,i)=>{
+    const n = FIRST_LINE+i;
+    return `<div class="ln-row ${n===42?'cur':''}"><span class="gut">${n}</span><span class="mk">${marks[n]&&rev?`<span class="v ${marks[n]}"></span>`:''}${turn[n]?`<span class="h" title="codex-1 · turn 3"></span>`:''}</span><span>${hl(s)}</span></div>`;
+  }).join('');
+  ed.innerHTML = `<div class="etabs"><div class="etab on">${ico('file',13)}lexer.rs</div><div class="etab">${ico('file',13)}lexer_numbers.rs</div><div class="etab">${ico('file',13)}token.rs</div></div>
+    ${rev?`<div class="revbar">${glyph('done')}<span><b>codex-1 · turn 3</b> · 2 of 2 changes in this file</span><span class="sp"></span>
+      <button class="ib" aria-label="Previous change">${ico('chevL',12)}</button><button class="ib" aria-label="Next change">${ico('chevR',12)}</button>
+      <button class="btn sm">Next file</button><button class="btn sm" data-act="review-done">Done</button></div>`:''}
+    <div class="code" tabindex="-1" id="code">${lines}</div>`;
+}
+function renderStripes(){
+  $('#lstripe').innerHTML = `<button class="sb on" title="Project">${ico('folder',16)}</button><button class="sb" title="Commit">${ico('commit',16)}</button><button class="sb" title="Structure">${ico('struct',16)}</button><span class="sp"></span><button class="sb" title="Terminal">${ico('term',16)}</button><button class="sb" title="Problems">${ico('problems',16)}</button><button class="sb" title="Git">${ico('git',16)}</button><span style="height:6px"></span>`;
+  const n = decCount();
+  $('#rstripe').innerHTML = `<button class="sb ${M.editorTab?'':'on'}" title="AI Chat${n?` — ${n} decisions wait`:''}" aria-label="AI Chat${n?`, ${n} decisions wait`:''}" data-act="${M.slim?'unslim':'noop'}">${ico('ai',16)}${n?`<span class="badge">${n}</span>`:''}</button><button class="sb" title="Notifications">${ico('bell',16)}</button>`;
+}
+function renderProto(){
+  const st = STATES.find(s=>s[0]===CUR);
+  $('#proto').innerHTML = `<div class="r1">${STATES.map(s=>`<button class="pb ${s[0]===CUR?'on':''}" data-proto="${s[0]}" title="${esc(s[2])}">${s[1]}</button>`).join('')}</div>
+    <div class="r2"><span class="cap"><span class="tag">Ledger prototype ·</span> ${st?esc(st[1]+' — '+st[2]):''}</span>
+      <button class="pb" data-theme-t="${M.theme==='dark'?'light':'dark'}">${M.theme==='dark'?'Light theme':'Dark theme'}</button>
+      ${[320,400,560].map(w=>`<button class="pb ${M.w===w&&!M.editorTab?'on':''}" data-w="${w}">${w} px</button>`).join('')}</div>`;
+}
+
+function render(){
+  document.documentElement.dataset.theme = M.theme;
+  renderProto(); renderEditor(); renderTW(); renderStripes();
+  if(M.editorTab){
+    const tw=$('#tw');
+    // wide editor tab: replace the editor island by the AI view, with a tab strip
+    if(!tw.querySelector('.etabs')) tw.insertAdjacentHTML('afterbegin', `<div class="etabs" style="background:var(--editor)"><div class="etab">${ico('file',13)}lexer.rs</div><div class="etab on">${ico('ai',13)}AI Chat</div></div>`);
+  }
+  location.replace('#s='+CUR+'&t='+M.theme+'&w='+M.w);
+  after();
+}
+function after(){
+  const led = $('#ledger');
+  if(led){
+    if(M.scrollUp){ const rs=led.querySelectorAll('.rec'); const last=rs[rs.length-1]; led.scrollTop = last ? last.offsetTop - 4 : 0; }
+    else if(M.follow){ led.scrollTop = led.scrollHeight; }
+    const upd = ()=>{ const far = led.scrollHeight - led.clientHeight - led.scrollTop > 8; $('#latest').style.display = far?'flex':'none'; };
+    led.addEventListener('scroll', ()=>{ upd(); M.follow = !(led.scrollHeight - led.clientHeight - led.scrollTop > 8); M.scrollUp=false; });
+    upd();
+    if(M.scrollToDetails){ const p=led.querySelector('.prob'); if(p) led.scrollTop += p.getBoundingClientRect().top - led.getBoundingClientRect().top - 8; M.scrollToDetails=false; }
+  }
+  // place popover at its anchor
+  const pop = $('#pop');
+  if(pop){
+    const tw = $('#tw').getBoundingClientRect();
+    const a = document.querySelector(`[data-anchor="${M.popAnchor||M.pop}"]`) || document.querySelector(`[data-anchor="${M.pop}"]`) || document.querySelector('[data-anchor="threads"]');
+    const r = a ? a.getBoundingClientRect() : tw;
+    const pw = pop.offsetWidth;
+    let left = Math.min(Math.max(r.left - tw.left, 8), tw.width - pw - 8);
+    pop.style.left = left+'px';
+    if(r.top - tw.top < tw.height/2){ pop.style.top = (r.bottom - tw.top + 4)+'px'; }
+    else { pop.style.bottom = (tw.bottom - r.top + 4)+'px'; }
+  }
+  if(M.focus==='field'){ const f=$('#field'); if(f){ f.focus(); f.setSelectionRange(f.value.length,f.value.length);} }
+  if(M.focus==='allow'){ const b=document.querySelector('[data-act=allow]'); if(b){ b.focus(); showTip(b,'Approving needs a click. This keeps agents and scripts from approving for you.'); } }
+  if(M.focus && M.focus.startsWith('rec')){ const b=document.querySelector(`.rh[data-n="${M.focus.slice(3)}"]`); if(b){ b.focus({preventScroll:true}); } }
+  if(M.armed>=0){ setTimeout(()=>{ M.armed=-1; document.querySelectorAll('.arming').forEach(b=>b.classList.remove('arming')); }, 700); }
+}
+
+/* ================= interaction ================= */
+function toast(msg){
+  let t = $('.toast'); if(t) t.remove();
+  document.body.insertAdjacentHTML('beforeend', `<div class="toast"><i>Prototype:</i> ${esc(msg)}</div>`);
+  setTimeout(()=>{ const x=$('.toast'); if(x) x.remove(); }, 2600);
+}
+function announce(s){ $('#live').textContent = s; }
+function showTip(el, text){
+  // shown inline under the control's row, so it never covers the request it belongs to
+  hideTip();
+  const host = el.closest('.btns,.mrow,.ag,.nqbox .btns') || el.parentElement;
+  host.insertAdjacentHTML('afterend', `<div class="kbdnote" id="tip" role="status">${ico('mouse',13)}<span>${esc(text)}</span></div>`);
+}
+function hideTip(){ const t=$('#tip'); if(t) t.remove(); }
+const now = () => { const d=new Date(); return String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0'); };
+function decide(thId, text){
+  const t = TH(thId); if(!t) return;
+  const r = curRec(t); if(r){ r.decided = r.decided||[]; r.decided.push([now(), text]); }
+  announce(text);
+}
+function resolveTray(next){
+  const it = M.tray[M.ti];
+  M.tray.splice(M.ti,1);
+  if(M.ti >= M.tray.length) M.ti = Math.max(0, M.tray.length-1);
+  M.reasonOpen=false; M.focus=null; hideTip();
+  const t = TH(it.th);
+  if(t && !M.tray.some(x=>x.th===it.th)){
+    t.state = next || 'working';
+    const r = curRec(t);
+    if(r){ r.st = t.state; r.did.forEach(d=>{ if(d.s==='wait'){ d.s='run'; } }); if(t.state==='working') r.status={st:'working',text:'<b>Working</b> · resumed'}; }
+  }
+  M.armed = M.tray.length ? M.ti : -1;
+  render();
+}
+
+document.addEventListener('click', ev=>{
+  const pb = ev.target.closest('[data-proto]'); if(pb){ load(pb.dataset.proto, M.theme); return; }
+  const th = ev.target.closest('[data-theme-t]'); if(th){ M.theme = th.dataset.themeT; render(); return; }
+  const wb = ev.target.closest('[data-w]'); if(wb){ M.w = +wb.dataset.w; M.editorTab=false; render(); return; }
+  const el = ev.target.closest('[data-act]');
+  if(!el){ if(M.pop && !ev.target.closest('#pop')){ M.pop=null; M.modeConfirm=false; render(); } return; }
+  const a = el.dataset.act, t = SEL();
+  // Trust controls: pointer only. Keyboard-generated clicks (detail 0) are refused and explained.
+  if(el.classList.contains('trust') && ev.detail===0){ showTip(el,'Approving needs a click. This keeps agents and scripts from approving for you.'); return; }
+  hideTip();
+  switch(a){
+    case 'pop': M.pop = (M.pop===el.dataset.pop && M.popAnchor===el.dataset.anchor) ? null : el.dataset.pop; M.popAnchor = el.dataset.anchor; M.modeConfirm=false; render(); break;
+    case 'rec': { const r = t.records.find(x=>x.n==+el.dataset.n); r.open=!r.open; M.follow=false; M.focus='rec'+r.n; render(); break; }
+    case 'thought': M.thoughtOpen[el.dataset.k] = !M.thoughtOpen[el.dataset.k]; M.follow=false; render(); break;
+    case 'details': M.detailsOpen = !M.detailsOpen; M.follow=false; M.scrollToDetails=true; CUR = M.detailsOpen?'s8b':'s8'; render(); break;
+    case 'sel': M.sel = el.dataset.th; M.pop=null; M.answering=null; M.follow=true; render(); break;
+    case 'newchat': M.threads.unshift(T_chat([])); M.threads[0].id='chat-'+M.threads.length; M.sel=M.threads[0].id; M.pop=null; M.setup=false; render(); break;
+    case 'slim': M.slim=true; M.pop=null; render(); break;
+    case 'unslim': M.slim=false; if(el.dataset.th) M.sel=el.dataset.th; render(); break;
+    case 'unslim-tray': M.slim=false; M.trayFolded=false; render(); break;
+    case 'prev': M.ti = (M.ti-1+M.tray.length)%M.tray.length; M.armed=M.ti; M.reasonOpen=false; render(); break;
+    case 'next': M.ti = (M.ti+1)%M.tray.length; M.armed=M.ti; M.reasonOpen=false; render(); break;
+    case 'fold': M.trayFolded=!M.trayFolded; render(); break;
+    case 'allow': { const it=M.tray[M.ti]; decide(it.th, it.k==='cmd'?`You allowed: run ${it.cmd}`:`You allowed: edit ${it.file}`); resolveTray('working'); break; }
+    case 'reject': { const it=M.tray[M.ti]; decide(it.th, it.k==='cmd'?`You rejected: run ${it.cmd}`:`You rejected: edit ${it.file}`); resolveTray('working'); break; }
+    case 'reason': M.reasonOpen=!M.reasonOpen; render(); setTimeout(()=>{const i=$('#reasonIn'); if(i) i.focus();},0); break;
+    case 'reject-r': { const it=M.tray[M.ti]; const v=($('#reasonIn')||{}).value||''; decide(it.th, `You rejected${v?` with a reason (queued: “${v}”)`:''}: ${it.k==='cmd'?'run '+it.cmd:'edit '+it.file}`); resolveTray('working'); break; }
+    case 'answer': M.answering = el.dataset.th; M.sel = el.dataset.th; M.focus='field'; render(); break;
+    case 'cancel-answer': M.answering=null; M.focus='field'; render(); break;
+    case 'open-thread': M.sel = el.dataset.th; { const r=curRec(SEL()); if(r) r.open=true; } M.follow=true; render(); break;
+    case 'signin': M.signinPhase='pending'; render(); setTimeout(()=>{ if(M.signinPhase!=='pending') return; M.signinPhase='pick'; decide('gemini-2','You signed in gemini-2 (Log in with Google)'); const g=TH('gemini-2'); if(g&&!g.records.length) g.records.push({n:1,title:'Session opened',time:now(),st:'ready',out:'signed in',open:true,asked:{text:'(session start)',chips:[],time:now()},did:[{t:'act',k:'read',v:'Open',x:'session with Gemini CLI',s:'ok'}],decided:[[now(),'You signed in gemini-2 (Log in with Google)']]}); resolveTray('ready'); }, 1800); break;
+    case 'signin-cancel': M.signinPhase='pick'; toast('Cancel stops the agent; no other way to abort a provider sign-in exists.'); render(); break;
+    case 'show-term': toast("Brings Claude Code's terminal tab forward and focuses it. The item leaves with the next hook event."); setTimeout(()=>{ if(M.tray[M.ti]&&M.tray[M.ti].k==='term') resolveTray('working'); }, 1600); break;
+    case 'send': {
+      const f=$('#field'); const v=f?f.value.trim():''; if(!v) break;
+      if(M.answering){ const id=M.answering; M.ti=M.tray.findIndex(x=>x.th===id&&x.k==='answer'); decide(id, `You answered ${TH(id).name}`); M.answering=null; M.composerText=''; if(M.ti<0)M.ti=0; resolveTray('working'); break; }
+      if(t.state==='working'){ M.queued=v; M.composerText=''; render(); break; }
+      const n=t.records.length+1; t.records.forEach(r=>r.open=false);
+      t.records.push({n,title:v.slice(0,60),time:now(),st:'working',out:'',open:true,asked:{text:v,chips:[],time:now()},did:t.kind==='chat'?[{t:'answer',html:'<p>…</p>'}]:[{t:'act',k:'read',v:'Read',x:'src/lexer.rs',s:'run'}],status:{st:'working',text:t.kind==='chat'?'<b>Writing…</b> 0 s · Esc stops':'<b>Working</b> · 0 s'},decided:[]});
+      if(t.kind!=='chat') t.state='working'; else M.streaming=true;
+      M.composerText=''; M.follow=true; M.undoConfirm=false; render(); break; }
+    case 'stop': { const r=curRec(t); if(r){ r.status={st:'done',text:t.kind==='chat'?'<b>Stopped</b> after 12 s':'<b>Stopped by you</b> at '+now()}; r.st='done'; r.out='stopped'; r.did.forEach(d=>{if(d.s==='run')d.s='ok';}); if(r.decided) r.decided.push([now(),'You stopped the turn']); }
+      M.streaming=false; if(t.kind!=='chat') t.state='ready'; render(); announce('Stopped'); break; }
+    case 'unqueue': M.queued=null; render(); break;
+    case 'review': M.review=true; render(); toast('Opens the first changed file with turn marks and the review bar.'); break;
+    case 'review-done': M.review=false; render(); break;
+    case 'undo': M.undoConfirm=true; render(); break;
+    case 'undo-no': M.undoConfirm=false; render(); break;
+    case 'undo-yes': { const r=curRec(t); r.changed.undone=true; r.out='undone'; r.decided.push([now(),'You undid turn 3 (2 files)']); M.undoConfirm=false; render(); announce('You undid turn 3'); break; }
+    case 'mode': { const m=t.modes.find(x=>x.id===el.dataset.m); if(m.nq && m.id!==t.mode){ M.modeConfirm=true; render(); } else { t.mode=m.id; M.pop=null; decide(t.id,`You switched ${t.name} to ${m.label}`); render(); } break; }
+    case 'nq-yes': { t.mode='nq'; M.pop=null; M.modeConfirm=false; decide(t.id,`You switched ${t.name} to No questions`); render(); break; }
+    case 'nq-no': M.modeConfirm=false; M.pop=null; render(); break;
+    case 'model': { t.model.label=el.dataset.v; M.pop=null; decide(t.id,`You chose the model ${el.dataset.v}`); render(); break; }
+    case 'log': M.sheet='log'; M.pop=null; render(); break;
+    case 'logf': M.logAll = el.dataset.all==='1'; render(); break;
+    case 'close-sheet': M.sheet=null; render(); break;
+    case 'ccsheet': M.sheet='cc'; M.pop=null; render(); break;
+    case 'restart': toast('Starts codex-1 again in a new thread “codex-1 (2)” in Asks first; this thread stays readable.'); break;
+    case 'retry': toast('Sends the same prompt again as a new record “Retry of turn 3”.'); break;
+    case 'collapse': t && t.records.forEach(r=>r.open=false); M.pop=null; render(); break;
+    case 'wide': M.editorTab=true; M.w=1100; M.pop=null; render(); break;
+    case 'latest': M.follow=true; M.scrollUp=false; render(); break;
+    case 'setchat': toast('Opens Settings › Tools › AI Assistant. On return with a ready endpoint, a Chat thread is created.'); setTimeout(()=>load('s2',M.theme),1400); break;
+    case 'add': M.added[el.dataset.id]=true; render(); break;
+    case 'toggle-ctx': el.classList.toggle('offer'); el.classList.toggle('on'); el.title = el.classList.contains('on')?'Will be sent with the message. Click to leave it out.':'Offered, not sent. Click to include it.'; break;
+    case 'toast': toast(el.dataset.msg); break;
+    case 'whyall': { const w=$('#why'); if(w){ w.classList.toggle('clamp2'); el.textContent = w.classList.contains('clamp2')?'Show all':'Show less'; } break; }
+  }
+});
+document.addEventListener('input', ev=>{ if(ev.target.id==='field') M.composerText = ev.target.value; });
+document.addEventListener('keydown', ev=>{
+  const el = document.activeElement;
+  if(el && el.classList.contains('trust') && (ev.key==='Enter'||ev.key===' ')){ ev.preventDefault(); showTip(el,'Approving needs a click. This keeps agents and scripts from approving for you.'); return; }
+  if(ev.key==='Escape'){
+    hideTip();
+    if(M.pop){ M.pop=null; M.modeConfirm=false; render(); return; }
+    if(M.reasonOpen){ M.reasonOpen=false; render(); return; }
+    if(M.undoConfirm){ M.undoConfirm=false; render(); return; }
+    if(M.detailsOpen){ M.detailsOpen=false; render(); return; }
+    if(M.sheet){ M.sheet=null; render(); return; }
+    const t=SEL(); if(t && t.kind==='chat' && M.streaming && el && el.id==='field'){ document.querySelector('[data-act=stop]').click(); return; }
+    const c=$('#code'); if(c) c.focus(); return;
+  }
+  if(el && el.id==='field' && ev.key==='Enter' && !ev.shiftKey){ ev.preventDefault(); const s=document.querySelector('[data-act=send]'); if(s) s.click(); return; }
+  if(el && el.classList.contains('rh')){
+    const all=[...document.querySelectorAll('.rh')]; const i=all.indexOf(el);
+    const go = j => { if(all[j]){ all[j].focus(); document.querySelectorAll('.rec.fin').forEach(x=>x.classList.remove('fin')); all[j].parentElement.classList.add('fin'); ev.preventDefault(); } };
+    if(ev.key==='ArrowDown') go(i+1); else if(ev.key==='ArrowUp') go(i-1); else if(ev.key==='Home') go(0); else if(ev.key==='End') go(all.length-1);
+    else if(ev.key==='ArrowRight'||ev.key==='ArrowLeft'){ const t=SEL(); const r=t.records.find(x=>x.n==+el.dataset.n); const want = ev.key==='ArrowRight'; if(r.open!==want){ r.open=want; M.focus='rec'+r.n; M.follow=false; render(); } ev.preventDefault(); }
+  }
+  if(el && el.closest && el.closest('.tray') && !el.closest('input,textarea') && (ev.key==='['||ev.key===']')){ document.querySelector(`[data-act=${ev.key==='['?'prev':'next'}]`)?.click(); }
+  if(ev.ctrlKey && ev.altKey && (ev.key==='d'||ev.key==='∂')){ ev.preventDefault(); M.slim=false; M.trayFolded=false; render(); const ti=document.querySelector('.ti button'); if(ti) ti.focus(); }
+});
+document.addEventListener('focusin', ev=>{ if(ev.target.classList && ev.target.classList.contains('rh')){ document.querySelectorAll('.rec.fin').forEach(x=>x.classList.remove('fin')); ev.target.parentElement.classList.add('fin'); } });
+document.addEventListener('focusout', ev=>{ if(ev.target.classList && ev.target.classList.contains('rh') && !(ev.relatedTarget && ev.target.parentElement.contains(ev.relatedTarget))) ev.target.parentElement.classList.remove('fin'); });
+
+/* ================= boot from hash ================= */
+function boot(){
+  const p = new URLSearchParams(location.hash.slice(1));
+  const s = p.get('s'); const t = p.get('t'); const w = parseInt(p.get('w'),10);
+  load(STATES.some(x=>x[0]===s)?s:'s6b', t==='light'||t==='dark'?t:null, w>=280&&w<=1400?w:null);
+}
+window.addEventListener('hashchange', ()=>{ const p=new URLSearchParams(location.hash.slice(1)); if(p.get('s')!==CUR || p.get('t')!==M.theme || +p.get('w')!==M.w) boot(); });
+boot();
+</script>
+</body>
+</html>

@@ -1,6 +1,9 @@
 # SPEC-0138: AI Assistant with an endpoint of the user's choice
 
-- **Version:** 7 · **Date:** 2026-11-30 (v1 2026-11-02; v2: the keychain is read and written off the
+- **Version:** 8 · **Date:** 2026-12-01 (v8: the window's layout, its Escape rule and Enter while an
+  answer arrives are specified by [SPEC-0363](SPEC-0363-ai-chat-window.md), the AI Chat window with
+  sessions, a request dock, a prompt queue and an agent inbox; behaviours 4, 10 and 11 are replaced
+  there as its section "Changes to other specifications" lists) · 2026-11-30 (v1 2026-11-02; v2: the keychain is read and written off the
   UI thread, OBS-0026 L26; v3: an endpoint's error never shows the key, the conversation follows
   the newest message — found by the re-check of hand test 64 without a screen; v4: the chat drawn
   anew after the project owner's look at it with a real model, OBS-0063 A1–A6: Markdown, code blocks with
@@ -59,6 +62,8 @@ goes decided by the user alone. Ferris IDEA ships no provider, no account and no
 4. **AI Chat window** (`FerrisIDEA.AiChat`, Tools › AI Assistant, View › Tool Windows): status line
    with model and endpoint, the conversation (You / AI), "Waiting for the answer…", errors, the
    question field (Enter sends, Shift+Enter is a line break), New Chat; Escape and ⇧Esc hide it.
+   **v8:** replaced by SPEC-0363 behaviours 1, 2, 22 and 55: Escape stops a streaming answer and
+   otherwise returns the focus to the editor; ⇧Esc hides the window.
    **v3:** the conversation scrolls to the newest message when a question is sent, while the answer
    arrives and when it ends, so the answer and its actions (SPEC-0313 behaviour 8) are in view.
 5. **Explain Code** (`FerrisIDEA.AiExplainCode`): the selection, else the whole file, is attached and
@@ -111,11 +116,15 @@ goes decided by the user alone. Ferris IDEA ships no provider, no account and no
     The person's messages are bubbles on the right with the chips they went with; the assistant's
     answers use the full width under a small "Assistant" line with Copy (the answer's Markdown).
     16 px between messages. Before the first question the chat says what it offers.
+    **v8:** the header is SPEC-0363 behaviour 2 (session switcher, +, ⋯); the model is chosen in the
+    composer per chat session (SPEC-0363 behaviour 38).
 11. **(v4) Field** (OBS-0063 A5): several lines — ↩ sends, ⇧↩ makes a line, the field grows to
     8 lines and then scrolls — with "Ask a question…" while empty and the hint "↩ sends · ⇧↩ new
     line". **Send** next to it (dimmed while the field is empty). While an answer arrives the
     button is **Stop** and the line says "● Answering… N s — Esc stops"; Stop keeps what came so
     far (SPEC-0157 behaviour 2).
+    **v8:** while an answer arrives, Enter queues the field's text (SPEC-0363 behaviours 49–52);
+    Stop moves to the status line with ⌘F2, and Escape stops by SPEC-0363 behaviour 55.
 12. **(v6) Regenerate** (OBS-0130 A22): the newest answer, once finished or stopped, has
     **Regenerate** beside Copy; when the newest question got no answer (an error, a stop before
     the first piece) the button stands under the error. It asks again with one request: the

@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 
 use crate::cprofile::{DUMP_SCRIPT, parse_cprofile};
-use crate::jfr::{PRINT, RECORDING, is_java, jfr_tool, parse_jfr};
+use crate::jfr::{METADATA, PRINT, RECORDING, is_java, jfr_tool, parse_jfr};
 use crate::memory::{TRACEMALLOC_RUNNER, parse_malloc_history, parse_massif, parse_tracemalloc};
 use crate::model::Profile;
 use crate::perf::{
@@ -544,7 +544,16 @@ pub fn profile_kind(
             if !printed.status.success() {
                 return Err(String::from_utf8_lossy(&printed.stderr).into_owned());
             }
-            let profile = parse_jfr(&String::from_utf8_lossy(&printed.stdout));
+            let mut profile = parse_jfr(&String::from_utf8_lossy(&printed.stdout));
+            // Labels and categories of the event types (SPEC-0120 v8 behaviour 18); without
+            // them the types keep their names under "Other".
+            if let (Some(t), Ok(meta)) = (
+                profile.timeline.as_mut(),
+                Command::new(&tool).args(METADATA).arg(&raw).output(),
+            ) && meta.status.success()
+            {
+                t.set_metadata(&String::from_utf8_lossy(&meta.stdout));
+            }
             (code, timed_out, profile)
         }
         Engine::Sample => {

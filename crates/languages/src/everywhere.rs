@@ -344,6 +344,7 @@ pub const UNBOUND_ACTIONS: &[&str] = &[
     "Spring.ToolWindow",
     "Spring.GotoBean",
     "FerrisIDEA.AiChat",
+    "FerrisIDEA.AgentInbox",
     "FerrisIDEA.AiExplainCode",
     "FerrisIDEA.SendToClaudeCode",
     "FerrisIDEA.AiExplainTerminal",

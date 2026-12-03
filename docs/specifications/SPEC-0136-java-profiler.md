@@ -1,6 +1,9 @@
 # SPEC-0136: Profiling Java with JDK Flight Recorder
 
-- **Version:** 4 · **Date:** 2026-11-24 (v4: the recording's waiting, GC and thread events are read
+- **Version:** 7 · **Date:** 2026-12-03 (v7: allocation samples for the allocations of SPEC-0120
+  v9, behaviour 8); 2026-12-03 (v6: `jfr print` prints every event type and `jfr
+  metadata` names their categories, for SPEC-0120 v8 behaviour 18, behaviour 8); 2026-12-03 (v5: the JDK's CPU load every 100 ms for the timeline's
+  CPU lane of SPEC-0120 v7, behaviour 8); 2026-11-24 (v4: the recording's waiting, GC and thread events are read
   too, for total time, the timeline and the event list of SPEC-0120 v6, behaviour 8, AK-8, OBS-0113
   P2); 2026-11-19 (v3: costs per line and frames outside the project, behaviour 7,
   AK-7, OBS-0113 P1 and P3); 2026-11-15 (v2: AK-6, hand test 62 with real keys)
@@ -53,7 +56,17 @@ already has: nothing to install, no agent to attach.
    `h`, also combined), thread (`eventThread`, for thread start and end `thread`) and stack (64
    frames as for samples) become total time, timeline and events of SPEC-0120 v6 behaviours
    13–15; the execution samples' start times place them on the timeline. A recording without such
-   events (an older stored profile) has neither total time nor timeline. [STD]
+   events (an older stored profile) has neither total time nor timeline. **(v5)** The recording
+   also takes `jdk.CPULoad` every 100 ms (`jdk.CPULoad#period=100ms`; the `profile` settings take
+   it every second), and `jfr print` prints it: its `jvmUser`, `jvmSystem` and `machineTotal`
+   (`12.50%` or `12,50%`) become the CPU lane of SPEC-0120 v7 behaviour 14. **(v6)** `jfr print`
+   prints every event of the recording (`jfr print --stack-depth 64`, no `--events` filter), and
+   `jfr metadata` of the same recording gives each event type's `@Name`, `@Label` and `@Category`;
+   both become the event types and properties of SPEC-0120 v8 behaviour 18. Without the metadata
+   (the command fails) the types keep their names. **(v7)** The `profile` settings record
+   `jdk.ObjectAllocationSample` (throttled by the JDK); its `weight` (`12,0 kB`, `1.5 MB`, `512
+   bytes`, units of 1024) at the event's stack and thread become the allocations of SPEC-0120 v9
+   behaviour 13. [STD]
 
 ## Acceptance criteria
 - **AK-1** Text of `jfr print`: tree per thread, recorder samples left out, nested class file,
@@ -83,7 +96,7 @@ already has: nothing to install, no agent to attach.
   (`java_total_time_timeline_and_events`, SPEC-0120 v6 AK-13).
 
 ## Out of scope
-Allocation events, a wall-clock sampler (waiting time comes from the events of behaviour 8), Gradle `run` and other launchers
+Allocation events other than the samples (`jdk.ObjectAllocationInNewTLAB` and the like), a wall-clock sampler (waiting time comes from the events of behaviour 8), Gradle `run` and other launchers
 (Gradle forks its own JVM), Kotlin's `kotlin` launcher, attaching to a running JVM (`jcmd JFR.start`),
 async-profiler. The `mvn exec:java` path is unit-tested only: the exec plugin is not in the local
 Maven repository and was not downloaded.

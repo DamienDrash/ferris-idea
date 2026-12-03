@@ -10,6 +10,9 @@ pub mod agent_detect;
 pub mod agent_host;
 pub mod agent_turns;
 pub mod agent_watch;
+pub mod ai_inbox;
+pub mod ai_notify;
+pub mod ai_sessions;
 mod appearance;
 pub mod bookmarks;
 mod branch_favorites;
@@ -94,14 +97,15 @@ pub use history::{
     MAX_REVISIONS_PER_FILE, Revision, RevisionKind,
 };
 pub use ide_settings::{
-    ActivateOnClose, AiSettings, AppearanceSettings, CODE_STYLE_LANGUAGES, ClaudePlanMode,
-    CloseButtonPlace, CodeStyleSettings, CompletionApi, DEFAULT_FONT, DatabaseSettings,
-    EDITOR_SCHEMES, EditorSettings, EditorTabSettings, FONT_SIZES, FoldingArrows, GitSettings,
-    GitSshSettings, GrammarScope, GrammarSettings, IdeSettings, IndentStyle, IntentionSettings,
-    LINE_SPACINGS, McpSettings, NotificationSettings, ProjectViewSettings, SshSettings,
-    SystemSettings, TAB_LIMITS, TabLimitRule, TabPlacement, TabRows, TerminalSettings,
-    UiDriverSettings, UiSettings, UpdateMethod, VcsSettings, font_size_step, ide_settings_file,
-    load_ide_settings, on_save, save_edits, save_ide_settings,
+    ActivateOnClose, AiSessionSettings, AiSettings, AppearanceSettings, CODE_STYLE_LANGUAGES,
+    ClaudePlanMode, CloseButtonPlace, CodeStyleSettings, CompletionApi, DEFAULT_FONT,
+    DatabaseSettings, EDITOR_SCHEMES, EditorSettings, EditorTabSettings, FONT_SIZES, FoldingArrows,
+    GitSettings, GitSshSettings, GrammarScope, GrammarSettings, IdeSettings, IndentStyle,
+    IntentionSettings, KeyboardApproval, LINE_SPACINGS, McpSettings, NO_SIGN_OF_LIFE_SECS,
+    NotificationSettings, ProjectViewSettings, SshSettings, SystemSettings, TAB_LIMITS,
+    TabLimitRule, TabPlacement, TabRows, TerminalSettings, UiDriverSettings, UiSettings,
+    UpdateMethod, VcsSettings, font_size_step, ide_settings_file, load_ide_settings, on_save,
+    save_edits, save_ide_settings,
 };
 pub use ideadatasources::{IdeaDataSource, read_idea_data_sources};
 pub use ideaproject::{

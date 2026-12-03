@@ -12,6 +12,12 @@ pub fn local_offset() -> i64 {
         .unwrap_or(0)
 }
 
+/// [`local_offset`], asked once per process (the AI Chat window's ages, `SPEC-0363` behaviour 10).
+pub fn local_offset_cached() -> i64 {
+    static OFFSET: std::sync::OnceLock<i64> = std::sync::OnceLock::new();
+    *OFFSET.get_or_init(local_offset)
+}
+
 /// The local time zone of dates in the Git log and the annotations (`SPEC-0086` v6 behaviour 11):
 /// the offset follows the zone's daylight-saving rules for each point in time, so a commit made
 /// in summer shows its summer time also in winter (OBS-0022 L1).

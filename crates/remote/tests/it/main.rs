@@ -4,6 +4,8 @@
 //! `jump.rs` stays a program of its own: it sets `ssh.allowOwnProxyCommand` for the whole process.
 
 mod host_debug;
+#[cfg(unix)]
+mod host_debug_left;
 mod host_debug_real;
 mod host_functions;
 mod live;

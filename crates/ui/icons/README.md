@@ -33,7 +33,9 @@ analyzer, diagram and unlink in the build tools window, SPEC-0100 v3). So are `f
 (the kinds of a Java or Kotlin file's primary declaration that have no bundled node icon, on tabs and in the project
 tree, SPEC-0131 v3): a circle badge with a stroked letter, in colours the bundled node icons already use. The override mark `ferris-idea/overrideMark*.svg` (a file whose type is overridden, project tree and tabs,
 SPEC-0004 v6) is an own drawing as well, and so is the ignore-file icon `ferris-idea/ignore*.svg` (`.gitignore`,
-`.dockerignore` and the other ignore files, SPEC-0004 v12): lines of patterns and a crossed-out circle.
+`.dockerignore` and the other ignore files, SPEC-0004 v12): lines of patterns and a crossed-out circle. The status icons of the AI Chat sessions
+`ferris-idea/ai-{working,no-sign-of-life,needs-approval,needs-input,sign-in,error,ready,done,stopped}*.svg` (SPEC-0363
+behaviour 7) are own drawings too, one shape per status.
 
 `fileTypes/ideaModule*.svg` (the icon of `.iml` module files, SPEC-0004 v13) are unchanged copies from
 `platform/icons/src/expui/fileTypes/` at commit `d4018fb57c367e7b5d895bd8a0c84c382efd0e17`. A package row in a source folder

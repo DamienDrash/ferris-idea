@@ -1,6 +1,8 @@
 # SPEC-0016: TLS for PostgreSQL and MySQL sessions
 
-- **Version:** 5 · **Date:** 2026-11-17 (v5: a certificate the check refused gets a hint about the certificate
+- **Version:** 6 · **Date:** 2026-12-01 (v6: a profile in `connections.toml` without an `ssl` key means
+  `verify-full`, not `prefer`, so a hand-written profile never gets unchecked TLS silently — behaviour 8,
+  AK-17, CodeQL findings #19/#22/#23 of the public repository); 2026-11-17 (v5: a certificate the check refused gets a hint about the certificate
   and the CA file, never the hint for a server without TLS and never a weaker mode, behaviour 15,
   AK-16, IMP-0497 — OBS-0076 C1); 2026-11-16 (v4: a CA file is the only trust anchor for SQL Server too —
   the chain the server shows must lead to a certificate of the file before any login data leaves;
@@ -54,7 +56,8 @@ to less than requested.
 7. A session reports whether it is encrypted, so tools can show it. [GEN]
 8. **v2 – Secure default (IMP-0370):** a new server connection — in the dialog and through MCP — starts
    at `verify-full`. Profiles already saved keep their mode; a URL without an SSL parameter still means
-   `prefer`, as the standards say (SPEC-0008). When a connection to a server on this machine fails
+   `prefer`, as the standards say (SPEC-0008). **v6:** a profile in the profile file without an `ssl`
+   key (written by hand; Ferris IDEA always writes the key) means `verify-full`. When a connection to a server on this machine fails
    because it has no TLS, the error adds that `disable` is the user's choice for such a server; the mode
    is never lowered on its own. [GEN, STD]
 9. **v2 – Protocol:** never below TLS 1.2, in every mode that uses TLS. [GEN]
@@ -164,6 +167,8 @@ certificate):
   MySQL's refusal of its own ten-year certificate under `verify-full` gets the CA-file hint on the
   loopback and on another host, without `disable`, `prefer` or `require`; under `require` the error
   stays as it is. Live headless against the reference MySQL 8.4 (OBS-0076 C1): the same text.
+- **AK-17** (v6, behaviour 8) `profile::tests::a_profile_without_ssl_checks_certificate_and_host`: a
+  profile without `ssl` loads as `verify-full`.
 
 ## Out of scope
 Certificate revocation lists, passphrase-protected keys, OS keychain identities, PEM client

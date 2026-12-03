@@ -136,6 +136,9 @@ pub struct FileChange {
     pub binary: bool,
     /// Undo can put it back: its content before (and after) the turn was recorded.
     pub restorable: bool,
+    /// It changed without an edit, delete or move call of the agent naming it, for example by a
+    /// command the agent ran (`SPEC-0363` behaviour 46).
+    pub by_command: bool,
     #[serde(skip)]
     before: Option<Vec<u8>>,
     #[serde(skip)]
@@ -350,6 +353,7 @@ pub fn compare(root: &Path, before: &Snapshot, turn: u64, prompt: &str) -> TurnC
             removed,
             binary,
             restorable,
+            by_command: false,
             before: before_bytes,
             after_hash: a.and_then(|s| s.hash),
             after: after_bytes,
@@ -387,6 +391,14 @@ impl TurnChanges {
             out.push_str(&part);
         }
         out
+    }
+
+    /// Marks every file no edit call of the agent named (`edited`, paths relative to the
+    /// workspace) as changed by a command (`SPEC-0363` behaviour 46).
+    pub fn mark_commands(&mut self, edited: &[String]) {
+        for f in &mut self.files {
+            f.by_command = !edited.iter().any(|e| e == &f.path);
+        }
     }
 
     /// The text of `path` before and after the turn, when both are recorded text (the window's

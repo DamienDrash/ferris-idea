@@ -21,14 +21,9 @@ use std::time::Duration;
 use ferris_idea_core::agent_detect::{self, Found};
 use ferris_idea_core::agent_host::{
     self as host, AgentHost, AgentSnapshot, AgentState, Choice, LoadedHostConfig, OutputEntry,
-    PendingPermission,
 };
-use ferris_idea_core::agent_turns::{ChangeKind, TurnChanges};
 use ferris_idea_core::terminal_agents::{self as terms, Mode, Registry};
-use gpui::{
-    Context, Div, Entity, EventEmitter, FocusHandle, FontWeight, KeyDownEvent, Stateful, Window,
-    div, prelude::*, px,
-};
+use gpui::{Context, Div, Entity, EventEmitter, Stateful, Window, div, prelude::*, px};
 
 use crate::editor_view::EditorView;
 use crate::palette::Palette;
@@ -36,9 +31,11 @@ use crate::semantics::{Annotated, AxAction, Effect, Role, Semantics};
 use crate::workbench_view::c;
 
 pub mod agents_text;
+mod pickers;
+pub use pickers::agent_settings_file;
 mod sections;
 
-pub use agents_text::{Readable, readable, safe_start_mode, without_questions};
+pub use agents_text::{Readable, clean, full_text, plan_model_error, readable, safe_start_mode};
 
 /// Most diff lines a card shows (behaviour 8).
 pub const CARD_LINES: usize = 400;
@@ -65,6 +62,8 @@ pub enum AgentsEvent {
     StopTerminal(String),
     /// Bring the terminal of this Claude Code session to the front (v2 behaviour 18).
     ShowTerminal(String),
+    /// A session was started here: the window shows it (`SPEC-0363` behaviour 3).
+    Started(String),
 }
 
 /// What runs and would end with the window, for the questions on closing and quitting
@@ -165,8 +164,6 @@ pub struct AgentsView {
     terminals: Arc<Registry>,
     /// Claude Code is installed (v2 behaviour 13).
     claude_found: bool,
-    /// Sessions of earlier runs offered to continue, as last read (v3 behaviour 25).
-    resumable: Vec<(String, String)>,
     /// The mode for the next Claude Code session.
     mode: Mode,
     /// The model field for the next Claude Code session.
@@ -183,28 +180,18 @@ pub struct AgentsView {
     selected: Option<String>,
     /// A note for the person: why something was refused, or what was done.
     note: Option<String>,
-    input: Entity<EditorView>,
-    scroll: gpui::ScrollHandle,
-    focus: FocusHandle,
     /// What was drawn last, to redraw only when the agents changed.
     seen: Vec<(String, u64, u64, AgentState)>,
-    /// What the end of the output held when last drawn; a change scrolls to it.
-    shown_end: (usize, usize),
     /// Attachments for the next prompt: label and text (behaviour 37).
     context: Vec<(String, String)>,
-    /// The person opened (`true`) or closed the Add or start an agent area; `None`: open while
-    /// the list is empty (v4 behaviour 26).
-    add_open: Option<bool>,
     /// Hosted agents whose start mode was checked (v4 behaviour 30).
     mode_checked: HashSet<String>,
-    /// The agent whose needs-you block the person was taken to (v4 behaviour 28).
-    jumped: Option<String>,
-    /// Output entries whose Details are shown (v4 behaviour 29).
-    details: HashSet<u64>,
-    /// Focus of the agent list (v4 behaviour 28).
-    list_focus: FocusHandle,
-    /// Focus of the needs-you block (v4 behaviour 28).
-    needed_focus: FocusHandle,
+    /// The explanation why the agent chooses its model is open (v4.1 behaviour 32).
+    model_help: bool,
+    /// The open Mode or Model list, and the mode without questions waiting for Switch
+    /// (`SPEC-0363` behaviours 36–38).
+    picker: Option<pickers::Picker>,
+    confirm_mode: Option<String>,
     _poll: gpui::Task<()>,
 }
 
@@ -222,8 +209,21 @@ fn state_words(s: AgentState) -> &'static str {
     }
 }
 
+/// Agent text as it may be shown: terminal control codes taken out, then secrets masked
+/// (behaviour 6, v4.1 behaviour 29).
 fn masked(text: &str) -> String {
-    ferris_idea_ai::context::mask_secrets(text).0
+    ferris_idea_ai::context::mask_secrets(&clean(text)).0
+}
+
+/// A block of text that wraps within the width it is given and never draws outside its own box
+/// (v4.1 behaviour 34).
+fn text_block(text: impl Into<gpui::SharedString>) -> Div {
+    div()
+        .flex_none()
+        .w_full()
+        .min_w_0()
+        .overflow_hidden()
+        .child(text.into())
 }
 
 fn button(id: impl Into<gpui::ElementId>, label: impl Into<gpui::SharedString>) -> Stateful<Div> {
@@ -231,7 +231,10 @@ fn button(id: impl Into<gpui::ElementId>, label: impl Into<gpui::SharedString>) 
     div()
         .id(id)
         .flex_none()
-        .h(px(20.))
+        // A long label wraps inside the button instead of running over its neighbours
+        // (v4.1 behaviour 34).
+        .min_h(px(20.))
+        .max_w_full()
         .px(px(6.))
         .flex()
         .items_center()
@@ -288,7 +291,6 @@ impl AgentsView {
             host,
             terminals,
             claude_found: false,
-            resumable: Vec::new(),
             mode: Mode::Manual,
             model: cx.new(EditorView::field),
             config: LoadedHostConfig::default(),
@@ -297,22 +299,15 @@ impl AgentsView {
             folders: None,
             selected: None,
             note: None,
-            input: cx.new(EditorView::field),
-            scroll: gpui::ScrollHandle::new(),
-            focus: cx.focus_handle(),
             seen: Vec::new(),
-            shown_end: (0, 0),
             context: Vec::new(),
-            add_open: None,
             mode_checked: HashSet::new(),
-            jumped: None,
-            details: HashSet::new(),
-            list_focus: cx.focus_handle(),
-            needed_focus: cx.focus_handle(),
+            model_help: false,
+            picker: None,
+            confirm_mode: None,
             _poll: poll,
         };
         v.reload();
-        v.resumable = v.resumable_rows();
         v
     }
 
@@ -339,15 +334,9 @@ impl AgentsView {
         self.claude_found = ferris_idea_ai::subscription::claude_code_command().is_some();
     }
 
-    /// Focus handle of the prompt field.
-    pub fn focus(&self, cx: &gpui::App) -> FocusHandle {
-        self.input.read(cx).focus()
-    }
-
     fn poll(&mut self, cx: &mut Context<Self>) {
         self.check_start_modes(cx);
-        let pending = ferris_idea_claude_link::state(&self.root).map_or(0, |s| s.pending_diffs);
-        self.terminals.poll(pending);
+        // The Claude Code events are read by the session registry's poll (`SPEC-0363`).
         let mut now: Vec<(String, u64, u64, AgentState)> = self
             .host
             .list()
@@ -365,7 +354,6 @@ impl AgentsView {
             if self.selected.is_none() {
                 self.selected = self.seen.last().map(|s| s.0.clone());
             }
-            self.scroll.scroll_to_bottom();
             cx.notify();
         }
     }
@@ -453,12 +441,11 @@ impl AgentsView {
     pub fn started_claude_code(&mut self, result: Result<String, String>, cx: &mut Context<Self>) {
         match result {
             Ok(id) => {
-                self.add_open = None;
                 self.select(&id, cx);
+                cx.emit(AgentsEvent::Started(id));
             }
             Err(e) => self.note = Some(format!("Starting Claude Code failed: {e}")),
         }
-        self.resumable = self.resumable_rows();
         cx.notify();
     }
 
@@ -514,8 +501,8 @@ impl AgentsView {
         match started {
             Ok(id) => {
                 self.note = None;
-                self.add_open = None;
                 self.select(&id, cx);
+                cx.emit(AgentsEvent::Started(id.clone()));
             }
             Err(e) => self.note = Some(format!("Starting {} failed: {e}", def.id)),
         }
@@ -535,35 +522,32 @@ impl AgentsView {
         cx.notify();
     }
 
-    /// Sends the prompt field's text to the selected agent (behaviour 7).
-    pub fn send(&mut self, cx: &mut Context<Self>) {
-        let Some(id) = self.selected.clone() else {
-            self.note = Some("Start an agent first".into());
-            cx.notify();
-            return;
+    /// Sends `text` from the window's composer to the selected agent with the attachments
+    /// (behaviour 7); whether it went.
+    pub fn send_text(&mut self, text: &str, cx: &mut Context<Self>) -> bool {
+        let Some(id) = self.selected.clone().filter(|id| !self.is_terminal(id)) else {
+            return false;
         };
-        if self.is_terminal(&id) {
-            self.note = Some("Type in Claude Code's terminal".into());
-            cx.notify();
-            return;
-        }
-        let text = self.input.read(cx).state.buffer.text();
         if text.trim().is_empty() {
-            return;
+            return false;
         }
         let mut prompt = text.trim_end().to_owned();
         for (label, body) in &self.context {
             prompt.push_str(&format!("\n\nContext — {label}:\n```\n{body}\n```"));
         }
-        match self.host.prompt(&id, &prompt) {
+        let sent = match self.host.prompt(&id, &prompt) {
             Ok(()) => {
                 self.note = None;
                 self.context.clear();
-                self.input.update(cx, |e, cx| e.set_text("", cx));
+                true
             }
-            Err(e) => self.note = Some(e),
-        }
+            Err(e) => {
+                self.note = Some(e);
+                false
+            }
+        };
         cx.notify();
+        sent
     }
 
     /// Answers request `request` of the selected agent with `option` (behaviours 8, 9).
@@ -580,7 +564,8 @@ impl AgentsView {
         cx.notify();
     }
 
-    /// Stops hosted agent `id` (behaviour 5); the host waits for it in the background.
+    /// Ends session `id` (Close session, `SPEC-0363` behaviour 4): the hosted agent's program
+    /// ends, the host waits for it in the background; Claude Code gets Escape.
     pub fn stop(&mut self, id: &str, cx: &mut Context<Self>) {
         if self.is_terminal(id) {
             cx.emit(AgentsEvent::StopTerminal(id.to_owned()));
@@ -613,6 +598,19 @@ impl AgentsView {
         cx.notify();
     }
 
+    /// The configured command of agent definition `agent` (`SPEC-0363` behaviour 33).
+    pub fn command_of(&self, agent: &str) -> Option<String> {
+        self.config
+            .config
+            .get(agent)
+            .map(|d| d.command.display().to_string())
+    }
+
+    /// The agent configuration file (`agent-host.toml`), if there is one.
+    pub fn config_file(&self) -> Option<PathBuf> {
+        self.file.clone()
+    }
+
     /// Shows `note` to the person.
     pub fn set_note(&mut self, note: String, cx: &mut Context<Self>) {
         self.note = Some(note);
@@ -638,38 +636,15 @@ impl AgentsView {
         cx.notify();
     }
 
+    /// Takes the attachments for a queued message (`SPEC-0363` behaviour 49).
+    pub fn take_context(&mut self, cx: &mut Context<Self>) -> Vec<(String, String)> {
+        cx.notify();
+        std::mem::take(&mut self.context)
+    }
+
     /// The attachments' labels (tests).
     pub fn context_labels(&self) -> Vec<String> {
         self.context.iter().map(|(l, _)| l.clone()).collect()
-    }
-
-    /// Switches the selected agent to the next mode or model it offers (behaviours 32, 33).
-    pub fn next_option(&mut self, mode: bool, cx: &mut Context<Self>) {
-        let Some(s) = self.selected_snapshot() else {
-            return;
-        };
-        let (offered, current) = if mode {
-            (&s.modes, &s.current_mode)
-        } else {
-            (&s.models, &s.current_model)
-        };
-        if offered.is_empty() {
-            return;
-        }
-        let at = offered
-            .iter()
-            .position(|o| Some(&o.id) == current.as_ref())
-            .map_or(0, |i| (i + 1) % offered.len());
-        let next = offered[at].id.clone();
-        let done = if mode {
-            self.host.set_mode(&s.id, &next)
-        } else {
-            self.host.set_model(&s.id, &next)
-        };
-        if let Err(e) = done {
-            self.note = Some(e);
-        }
-        cx.notify();
     }
 
     /// Signs the selected agent in through its method `method` (behaviour 34).
@@ -682,87 +657,34 @@ impl AgentsView {
         cx.notify();
     }
 
-    /// The options row of the selected agent: mode, model, sign-in, IDE tools (behaviours
-    /// 31–34).
-    fn options_row(&self, s: &AgentSnapshot, cx: &mut Context<Self>) -> Div {
-        let pal = Palette::current();
-        let name = |list: &[host::Offer], id: &Option<String>| {
-            id.as_ref().map_or_else(
-                || "—".to_owned(),
-                |i| {
-                    list.iter()
-                        .find(|o| o.id == *i)
-                        .map_or_else(|| masked(i), |o| masked(&o.name))
-                },
-            )
-        };
-        let mut row = div().flex().flex_wrap().items_center().gap_2().text_xs();
-        if !s.modes.is_empty() {
-            // A mode without questions is named so (v4 behaviour 31).
-            let open = s
-                .current_mode
-                .as_ref()
-                .and_then(|m| s.modes.iter().find(|o| o.id == *m))
-                .is_some_and(without_questions);
-            let label = format!(
-                "Mode: {}{}",
-                name(&s.modes, &s.current_mode),
-                if open { " (no questions)" } else { "" }
-            );
-            row = row.child(
-                button("agents-mode", label.clone())
-                    .when(open, |b| {
-                        b.text_color(c(pal.status_text(crate::palette::Status::Warning)))
-                    })
-                    .relative()
-                    .semantics(
-                        Semantics::new(Role::Button)
-                            .name("Mode of the agent")
-                            .value(label)
-                            .test_id("agents-mode")
-                            .action(AxAction::Click)
-                            .effects(&[Effect::None]),
-                    )
-                    .on_click(
-                        cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.next_option(true, cx)),
-                    ),
-            );
-        }
-        if !s.models.is_empty() {
-            let label = format!("Model: {}", name(&s.models, &s.current_model));
-            row =
-                row.child(
-                    button("agents-model", label.clone())
-                        .relative()
-                        .semantics(
-                            Semantics::new(Role::Button)
-                                .name("Model of the agent")
-                                .value(label)
-                                .test_id("agents-model")
-                                .action(AxAction::Click)
-                                .effects(&[Effect::None]),
-                        )
-                        .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
-                            this.next_option(false, cx)
-                        })),
-                );
-        }
-        if s.ide_tools {
-            row = row.child(
-                div()
-                    .text_color(c(pal.ui_dim))
-                    .child("Ferris IDEA tools: on (your agent rights)"),
-            );
-        }
-        row
+    /// The name of the agent `s` was started from, as configured (v4.1 behaviour 32).
+    fn agent_name(&self, s: &AgentSnapshot) -> String {
+        self.config
+            .config
+            .agent
+            .iter()
+            .find(|a| a.id == s.agent)
+            .and_then(|a| a.name.clone())
+            .map_or_else(|| s.agent.clone(), |n| masked(&n))
+    }
+
+    /// The model the agent said the person's plan does not include, from its state or its
+    /// newest output (v4.1 behaviour 33).
+    fn plan_model_problem(&self, s: &AgentSnapshot) -> Option<String> {
+        let since = s.output_seq.saturating_sub(SHOWN_ENTRIES as u64);
+        let entries = self
+            .host
+            .read(&s.id, since, SHOWN_ENTRIES)
+            .map(|(_, e, _)| e)
+            .unwrap_or_default();
+        std::iter::once(s.detail.as_str())
+            .chain(entries.iter().rev().map(|e| e.text.as_str()))
+            .find_map(plan_model_error)
+            .map(|m| masked(&m))
     }
 
     /// Selects hosted agent `id`.
     pub fn select(&mut self, id: &str, cx: &mut Context<Self>) {
-        if self.selected.as_deref() != Some(id) {
-            self.details.clear();
-            self.jumped = None;
-        }
         self.selected = Some(id.to_owned());
         cx.notify();
     }
@@ -795,77 +717,6 @@ impl AgentsView {
         self.selected.as_deref().and_then(|id| self.needed_of(id))
     }
 
-    /// Selects agent `id` and moves the focus to the place of the input (v4 behaviour 28).
-    pub fn go_to_needed(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.select(id, cx);
-        match self.needed_of(id) {
-            Some(Needed::Answer) => {
-                self.jumped = Some(id.to_owned());
-                let f = self.input.read(cx).focus();
-                window.focus(&f);
-            }
-            Some(_) => {
-                self.jumped = Some(id.to_owned());
-                window.focus(&self.needed_focus);
-            }
-            None => window.focus(&self.list_focus),
-        }
-        cx.notify();
-    }
-
-    /// Whether the keyboard focus is in the needs-you block (tests).
-    pub fn focus_in_needed(&self, window: &Window) -> bool {
-        self.needed_focus.is_focused(window)
-    }
-
-    /// Whether the keyboard focus is in the task field (tests).
-    pub fn focus_in_prompt(&self, window: &Window, cx: &gpui::App) -> bool {
-        self.input.read(cx).focus().is_focused(window)
-    }
-
-    /// Whether the Add or start an agent area is open (v4 behaviour 26).
-    pub fn add_area_open(&self) -> bool {
-        self.add_open.unwrap_or_else(|| self.list_ids().is_empty())
-    }
-
-    /// Opens or closes the Add or start an agent area (v4 behaviour 26).
-    pub fn toggle_add_area(&mut self, cx: &mut Context<Self>) {
-        self.add_open = Some(!self.add_area_open());
-        cx.notify();
-    }
-
-    /// The ids of the agent list in order: hosted agents, then Claude Code sessions.
-    fn list_ids(&self) -> Vec<String> {
-        let mut ids: Vec<String> = self.host.list().into_iter().map(|s| s.id).collect();
-        ids.extend(self.terminals.list().into_iter().map(|s| s.id));
-        if self.claude_found {
-            ids.extend(self.resumable.iter().map(|r| format!("earlier:{}", r.0)));
-        }
-        ids
-    }
-
-    /// Selects the previous (`-1`) or next (`1`) agent of the list (v4 behaviour 28).
-    pub fn move_selection(&mut self, by: isize, cx: &mut Context<Self>) {
-        let ids: Vec<String> = self
-            .list_ids()
-            .into_iter()
-            .filter(|i| !i.starts_with("earlier:"))
-            .collect();
-        if ids.is_empty() {
-            return;
-        }
-        let at = self
-            .selected
-            .as_ref()
-            .and_then(|s| ids.iter().position(|i| i == s));
-        let next = match at {
-            None => 0,
-            Some(i) => (i as isize + by).clamp(0, ids.len() as isize - 1) as usize,
-        };
-        let id = ids[next].clone();
-        self.select(&id, cx);
-    }
-
     /// The selected agent's id.
     pub fn selected(&self) -> Option<String> {
         self.selected.clone()
@@ -896,15 +747,63 @@ impl AgentsView {
             .collect()
     }
 
+    /// The configured agents for the + menu: id and name (`SPEC-0363` behaviour 3).
+    pub fn configured(&self, plan: ferris_idea_core::ClaudePlanMode) -> Vec<(String, String)> {
+        self.config
+            .config
+            .agent
+            .iter()
+            .map(|a| {
+                let name = a.name.clone().unwrap_or_else(|| a.id.clone());
+                // The Claude ACP adapter and the Claude plan (v2 behaviour 23).
+                let name = if is_claude_acp(&a.command) {
+                    format!("{name} — {}", claude_acp_label(plan))
+                } else {
+                    name
+                };
+                (a.id.clone(), name)
+            })
+            .collect()
+    }
+
+    /// The names of the configured agents by id, for the session registry.
+    pub fn names(&self) -> std::collections::HashMap<String, String> {
+        self.config
+            .config
+            .agent
+            .iter()
+            .map(|a| (a.id.clone(), a.name.clone().unwrap_or_else(|| a.id.clone())))
+            .collect()
+    }
+
+    /// Why nothing can be started, if so.
+    pub fn config_problem(&self) -> Option<String> {
+        self.config.problem.clone()
+    }
+
+    /// Whether Claude Code is installed (v2 behaviour 13).
+    pub fn claude_found(&self) -> bool {
+        self.claude_found
+    }
+
+    /// The programs found and not configured yet.
+    pub fn found_new(&self) -> usize {
+        self.found.iter().filter(|f| !f.configured).count()
+    }
+
     /// The note shown to the person.
     pub fn note(&self) -> Option<String> {
         self.note.clone()
     }
 
     fn entries(&self) -> Vec<OutputEntry> {
-        let Some(id) = &self.selected else {
-            return Vec::new();
-        };
+        self.selected
+            .as_deref()
+            .map_or_else(Vec::new, |id| self.entries_of(id))
+    }
+
+    /// The newest output entries of session `id`, oldest first (`SPEC-0363` behaviour 40).
+    pub fn entries_of(&self, id: &str) -> Vec<OutputEntry> {
         if self.is_terminal(id) {
             return self
                 .terminals
@@ -916,6 +815,7 @@ impl AgentsView {
                     time: 0,
                     kind: e.kind,
                     text: e.text,
+                    tool: None,
                 })
                 .collect();
         }
@@ -929,169 +829,34 @@ impl AgentsView {
             .unwrap_or_default()
     }
 
-    fn newest_changes(&self) -> Option<TurnChanges> {
-        let id = self.selected.as_ref()?;
-        let changes = if self.is_terminal(id) {
-            self.terminals.changes(id)
-        } else {
-            self.host.changes(id).ok()?
-        };
-        changes.into_iter().rev().find(|t| !t.files.is_empty())
-    }
-
-    fn on_key(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
-        let k = &event.keystroke;
-        if k.key == "enter" && !k.modifiers.shift && !k.modifiers.alt {
-            self.send(cx);
-            cx.stop_propagation();
-        }
-    }
-
-    fn card(&self, p: &PendingPermission, cx: &mut Context<Self>) -> Stateful<Div> {
-        let pal = Palette::current();
-        let request = p.request;
-        let mut lines = Vec::new();
-        for d in &p.diffs {
-            lines.push((
-                format!(
-                    "{}{}",
-                    masked(&d.path),
-                    if d.old_text.is_none() {
-                        " (new file)"
-                    } else {
-                        ""
-                    }
-                ),
-                pal.ui_text,
-            ));
-            for l in diff_lines(d.old_text.as_deref(), &d.new_text) {
-                let colour = if l.starts_with('+') {
-                    pal.status_text(crate::palette::Status::Success)
-                } else if l.starts_with('-') {
-                    pal.status_text(crate::palette::Status::Error)
-                } else {
-                    pal.ui_dim
-                };
-                lines.push((masked(&l), colour));
-            }
-            if d.cut {
-                lines.push((
-                    "… the agent's text was cut at its size limit".into(),
-                    pal.ui_dim,
-                ));
-            }
-        }
-        let more = lines.len().saturating_sub(CARD_LINES);
-        lines.truncate(CARD_LINES);
-        let buttons = p
-            .options
-            .iter()
-            .filter(|o| o.kind == "allow_once" || o.kind.starts_with("reject"))
-            .map(|o| {
-                let allow = o.kind == "allow_once";
-                let test_id = format!(
-                    "agents-{}-{request}-{}",
-                    if allow { "allow" } else { "reject" },
-                    o.option_id
-                );
-                let option = o.option_id.clone();
-                let label = if o.name.trim().is_empty() {
-                    if allow {
-                        "Allow once".to_owned()
-                    } else {
-                        "Reject".to_owned()
-                    }
-                } else {
-                    masked(&o.name)
-                };
-                button(gpui::SharedString::from(test_id.clone()), label.clone())
-                    .relative()
-                    .semantics(button_node(
-                        &label,
-                        test_id,
-                        // Approving is reserved for the person (behaviour 9).
-                        if allow { Effect::Trust } else { Effect::None },
-                    ))
-                    .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
-                        this.answer(request, &option, cx)
-                    }))
-            })
-            .collect::<Vec<_>>();
-        div()
-            .id(("agents-card", request as usize))
-            .relative()
-            .semantics(
-                Semantics::new(Role::Group)
-                    .name(format!(
-                        "Permission request {request}: {}",
-                        masked(&p.title)
-                    ))
-                    .test_id(format!("agents-card-{request}")),
-            )
-            .flex()
-            .flex_col()
-            .gap_1()
-            .p_2()
-            .rounded(px(6.))
-            .border_1()
-            .border_color(c(pal.focus))
-            .bg(c(pal.island))
-            .child(div().text_xs().text_color(c(pal.ui_dim)).child(format!(
-                "Agent asks ({})",
-                if p.kind.is_empty() {
-                    "other"
-                } else {
-                    p.kind.as_str()
-                }
-            )))
-            .child(
-                div()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(masked(&p.title)),
-            )
-            .when_some(p.similar_refused, |d, r| {
-                d.child(
-                    div()
-                        .text_xs()
-                        .text_color(c(pal.status_text(crate::palette::Status::Warning)))
-                        .child(format!(
-                            "You refused a similar request in this turn (request {r})"
-                        )),
-                )
-            })
-            .when(!lines.is_empty(), |d| {
-                d.child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .font_family(crate::fonts::editor_family())
-                        .text_xs()
-                        .children(lines.into_iter().map(|(l, colour)| {
-                            div().whitespace_nowrap().text_color(c(colour)).child(l)
-                        }))
-                        .when(more > 0, |d| {
-                            d.child(
-                                div()
-                                    .text_color(c(pal.ui_dim))
-                                    .child(format!("… {more} more line(s)")),
-                            )
-                        }),
-                )
-            })
-            .child(div().flex().gap_2().children(buttons))
-    }
-
-    /// The row that starts Claude Code as a terminal agent (v2 behaviour 13).
-    fn claude_code_row(&self, cx: &mut Context<Self>) -> Div {
+    /// Mode, Model and Start in terminal of the Claude Code start card (`SPEC-0363` behaviour
+    /// 57, `SPEC-0357` v2 behaviours 13, 14).
+    pub fn claude_code_row(&self, cx: &mut Context<Self>) -> Div {
         let pal = Palette::current();
         let mode = self.mode;
+        let words = match mode {
+            Mode::Manual => "Asks before changes",
+            Mode::AcceptEdits => "Edits without asking",
+            Mode::Plan => "Plans only",
+        };
+        let warn = mode == Mode::AcceptEdits;
         div()
             .flex()
-            .items_center()
+            .flex_col()
             .gap_2()
-            .child(div().flex_1().min_w_0().child("Claude Code (Terminal)"))
             .child(
-                button("agents-claude-mode", format!("Mode: {}", mode.words()))
+                div().flex().child(
+                    button(
+                        "agents-claude-mode",
+                        format!(
+                            "Mode: {words} ({}){}",
+                            mode.words(),
+                            if warn { " ⚠" } else { "" }
+                        ),
+                    )
+                    .when(warn, |b| {
+                        b.text_color(c(pal.status_text(crate::palette::Status::Warning)))
+                    })
                     .relative()
                     .semantics(
                         Semantics::new(Role::Button)
@@ -1102,221 +867,114 @@ impl AgentsView {
                             .effects(&[Effect::None]),
                     )
                     .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.next_mode(cx))),
-            )
-            .child(
-                div()
-                    .id("agents-claude-model")
-                    .relative()
-                    .semantics(
-                        Semantics::new(Role::TextInput)
-                            .name("Model for Claude Code (empty: its default)")
-                            .test_id("agents-claude-model"),
-                    )
-                    .w(px(90.))
-                    .h(px(20.))
-                    .px_1()
-                    .rounded(px(4.))
-                    .border_1()
-                    .border_color(c(pal.separator))
-                    .text_xs()
-                    .child(self.model.clone()),
-            )
-            .child(
-                button("agents-start-claude-code", "Start")
-                    .relative()
-                    .semantics(button_node(
-                        "Start Claude Code (Terminal)",
-                        "agents-start-claude-code".into(),
-                        Effect::Run,
-                    ))
-                    .on_click(
-                        cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.start_claude_code(cx)),
-                    ),
-            )
-    }
-
-    /// A session of an earlier run with Continue (v3 behaviour 25).
-    fn resumable_row(&self, i: usize, session: &str, title: &str, cx: &mut Context<Self>) -> Div {
-        let pal = Palette::current();
-        let session = session.to_owned();
-        let test_id = format!("agents-continue-{i}");
-        div()
-            .relative()
-            .semantics(
-                Semantics::new(Role::ListItem)
-                    .name(format!("{} {title} finished earlier", terms::PROGRAM))
-                    .test_id(format!("agents-earlier-{i}")),
-            )
-            .flex()
-            .items_center()
-            .gap_2()
-            .px_1()
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .child(if title == terms::PROGRAM {
-                        title.to_owned()
-                    } else {
-                        format!("{} — {title}", terms::PROGRAM)
-                    }),
-            )
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(c(pal.ui_dim))
-                    .child("finished earlier"),
-            )
-            .child(
-                button(gpui::SharedString::from(test_id.clone()), "Continue")
-                    .relative()
-                    // It starts Claude Code in a terminal, as Start does (behaviour 14).
-                    .semantics(button_node("Continue", test_id, Effect::Run))
-                    .on_click(cx.listener(move |_, _: &gpui::ClickEvent, _, cx| {
-                        cx.emit(AgentsEvent::ResumeClaudeCode(session.clone()))
-                    })),
-            )
-    }
-
-    fn changes_block(&self, t: &TurnChanges, cx: &mut Context<Self>) -> Div {
-        let pal = Palette::current();
-        let turn = t.turn;
-        div()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .p_2()
-            .rounded(px(6.))
-            .border_1()
-            .border_color(c(pal.separator))
-            .relative()
-            .semantics(
-                Semantics::new(Role::Group)
-                    .name(format!("Turn {turn} changed {} file(s)", t.files.len()))
-                    .test_id("agents-changes"),
+                ),
             )
             .child(
                 div()
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(div().flex_1().text_xs().child(format!(
-                        "Turn {turn} changed {} file(s){}",
-                        t.files.len(),
-                        if t.undone { " — undone" } else { "" }
-                    )))
-                    .when(!t.undone, |d| {
-                        d.child(
-                            button("agents-undo", format!("Undo turn {turn}"))
-                                .relative()
-                                .semantics(button_node(
-                                    &format!("Undo turn {turn}"),
-                                    "agents-undo".into(),
-                                    Effect::Write,
-                                ))
-                                .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
-                                    this.undo(turn, cx)
-                                })),
-                        )
-                    }),
-            )
-            .children(t.files.iter().enumerate().map(|(i, f)| {
-                let kind = match f.kind {
-                    ChangeKind::Created => "created",
-                    ChangeKind::Modified => "modified",
-                    ChangeKind::Deleted => "deleted",
-                };
-                let counts = if f.binary {
-                    "binary".to_owned()
-                } else {
-                    format!("+{} −{}", f.added, f.removed)
-                };
-                let path = self.root.join(&f.path);
-                let open = f.kind != ChangeKind::Deleted;
-                div()
-                    .id(("agents-change-file", i))
-                    .relative()
-                    .semantics(
-                        Semantics::new(Role::ListItem)
-                            .name(format!("{} {kind} {counts}", f.path))
-                            .test_id(format!("agents-change-file-{i}"))
-                            .action(AxAction::Click)
-                            .effects(&[Effect::None]),
-                    )
-                    .flex()
-                    .gap_2()
                     .text_xs()
-                    .cursor_pointer()
-                    .hover(|s| s.bg(c(pal.tree_hover)))
+                    .child("Model")
                     .child(
                         div()
-                            .flex_1()
-                            .min_w_0()
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .child(f.path.clone()),
+                            .id("agents-claude-model")
+                            .relative()
+                            .semantics(
+                                Semantics::new(Role::TextInput)
+                                    .name("Model for Claude Code (empty: its default)")
+                                    .test_id("agents-claude-model"),
+                            )
+                            .w(px(140.))
+                            .h(px(20.))
+                            .px_1()
+                            .rounded(px(4.))
+                            .border_1()
+                            .border_color(c(pal.separator))
+                            .child(self.model.clone()),
                     )
                     .child(
                         div()
                             .text_color(c(pal.ui_dim))
-                            .child(format!("{kind} {counts}")),
-                    )
-                    .on_click(cx.listener(move |_, _: &gpui::ClickEvent, _, cx| {
-                        if open {
-                            cx.emit(AgentsEvent::OpenFile(path.clone()));
-                        }
-                    }))
-            }))
+                            .child("empty: Claude Code's default"),
+                    ),
+            )
+            .child(
+                div().flex().child(
+                    crate::metrics::button("agents-start-claude-code", "Start in terminal", true)
+                        .relative()
+                        .semantics(button_node(
+                            "Start Claude Code in a terminal",
+                            "agents-start-claude-code".into(),
+                            Effect::Run,
+                        ))
+                        .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
+                            this.start_claude_code(cx)
+                        })),
+                ),
+            )
+            .when_some(self.note.clone(), |d, n| {
+                d.child(text_block(masked(&n)).text_xs().text_color(c(pal.ui_muted)))
+            })
     }
 }
 
 impl Render for AgentsView {
+    /// What the shown agent session asks of the person, between the transcript and the status
+    /// line of the conversation (`SPEC-0363` behaviour 1; the request dock of r2 replaces it):
+    /// the note, the needs-you block with the approval cards, the options and the newest turn's
+    /// changes.
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let pal = Palette::current();
-        let changes = self.newest_changes();
-        // A new entry or change list comes into view (behaviours 6, 11); cards stand in the
-        // needs-you block.
-        let end = (
-            self.entries().last().map_or(0, |e| e.seq as usize + 1),
-            changes
-                .as_ref()
-                .map_or(0, |t| t.files.len() + usize::from(t.undone)),
-        );
-        if end != self.shown_end {
-            self.shown_end = end;
-            self.scroll.scroll_to_bottom();
-        }
+        let snapshot = self.selected_snapshot();
+        // The options keep their height above the status line; what the session asks of the
+        // person and the newest changes scroll above them, the needs-you block inside itself.
+        let asks = div()
+            .id("agents-asks")
+            .w_full()
+            .min_w_0()
+            .min_h_0()
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .when_some(self.note.clone(), |d, n| {
+                // Agent words in a note are summarised like all agent text (v4.1 behaviour 34).
+                let n = readable(&masked(&n)).summary;
+                d.child(
+                    div().flex_none().w_full().min_w_0().px_3().child(
+                        text_block(n.clone())
+                            .relative()
+                            .semantics(Semantics::new(Role::Status).name(n).test_id("agents-note"))
+                            .text_xs()
+                            .text_color(c(pal.ui_muted)),
+                    ),
+                )
+            });
         div()
             .id("agents")
             .key_context("Agents")
-            .track_focus(&self.focus)
-            .size_full()
+            .flex_none()
+            .w_full()
             .min_w_0()
+            .max_h(px(420.))
             .flex()
             .flex_col()
-            .child(self.list_section(cx))
-            .child(self.add_section(cx))
-            .when_some(self.note.clone(), |d, n| {
+            .gap_1()
+            .child(asks)
+            .when_some(snapshot, |d, s| {
                 d.child(
                     div()
-                        .relative()
-                        .semantics(
-                            Semantics::new(Role::Status)
-                                .name(n.clone())
-                                .test_id("agents-note"),
-                        )
+                        .id("agents-options")
                         .flex_none()
+                        .w_full()
+                        .min_w_0()
                         .px_3()
-                        .pb_1()
-                        .text_xs()
-                        .text_color(c(pal.ui_muted))
-                        .child(n),
+                        .relative()
+                        .semantics(Semantics::new(Role::Group).test_id("agents-options"))
+                        .child(self.options_row(&s, cx)),
                 )
             })
-            .child(div().h(px(1.)).flex_none().bg(c(pal.separator)))
-            .child(self.card_section(changes, cx))
     }
 }
 

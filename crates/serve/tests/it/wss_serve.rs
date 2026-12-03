@@ -72,6 +72,8 @@ impl Drop for Serve {
 fn start(project: &Path, state: &Path, c: &Certs, extra: &[&str]) -> Serve {
     let port = free_port();
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
+    // Standard error is a pipe here, not a terminal: the secret comes in an owner-only file.
+    let secret_file = state.join("web-secret");
     let mut child = Command::new(env!("CARGO_BIN_EXE_ferris-idea-serve"))
         .args(["serve", "--wss", "--state-dir"])
         .arg(state)
@@ -81,6 +83,8 @@ fn start(project: &Path, state: &Path, c: &Certs, extra: &[&str]) -> Serve {
         .arg(&c.cert)
         .arg("--wss-key")
         .arg(&c.key)
+        .arg("--wss-secret-file")
+        .arg(&secret_file)
         .args(extra)
         .arg(project)
         .stdin(Stdio::null())
@@ -98,8 +102,22 @@ fn start(project: &Path, state: &Path, c: &Certs, extra: &[&str]) -> Serve {
         if err.read_line(&mut line).unwrap() == 0 {
             panic!("the process ended");
         }
-        if let Some(rest) = line.trim().strip_prefix("Web access secret (shown once): ") {
-            secret = Some(rest.to_owned());
+        assert!(
+            !line.contains("Web access secret (shown once)"),
+            "the secret went to standard error: {line}"
+        );
+        if line.starts_with("Web access secret written to ") {
+            let text = std::fs::read_to_string(&secret_file).unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let mode = std::fs::metadata(&secret_file)
+                    .unwrap()
+                    .permissions()
+                    .mode();
+                assert_eq!(mode & 0o777, 0o600, "the secret file is owner-only");
+            }
+            secret = Some(text.trim().to_owned());
         }
     }
     // Keep reading standard error so the process never blocks on a full pipe.
@@ -114,6 +132,35 @@ fn start(project: &Path, state: &Path, c: &Certs, extra: &[&str]) -> Serve {
         addr,
         secret: secret.unwrap(),
     }
+}
+
+#[test]
+fn without_a_terminal_or_secret_file_it_refuses_to_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let project = dir.path().join("project");
+    let state = dir.path().join("state");
+    std::fs::create_dir_all(&project).unwrap();
+    std::fs::create_dir_all(&state).unwrap();
+    let c = certs(dir.path());
+    let out = Command::new(env!("CARGO_BIN_EXE_ferris-idea-serve"))
+        .args(["serve", "--wss", "--state-dir"])
+        .arg(&state)
+        .arg("--listen")
+        .arg(SocketAddr::from(([127, 0, 0, 1], free_port())).to_string())
+        .arg("--wss-cert")
+        .arg(&c.cert)
+        .arg("--wss-key")
+        .arg(&c.key)
+        .arg(&project)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("--wss-secret-file"), "{err}");
+    assert!(!err.contains("Web access secret"), "{err}");
 }
 
 #[test]

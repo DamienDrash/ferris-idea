@@ -6,11 +6,15 @@
 use std::path::{Path, PathBuf};
 
 /// The files of `crates/app` with `unsafe` blocks (process start-up and macOS AppKit calls).
-/// A new file here needs the Project Owner's decision, as D3 was for this crate.
-const APP_FILES: [&str; 6] = [
+/// A new file here needs the Project Owner's decision, as D3 was for this crate
+/// (`src/presence_macos.rs`: LocalAuthentication, decision of 2026-12-01; `src/notify_macos.rs`:
+/// UserNotifications, decision of 2026-12-02).
+const APP_FILES: [&str; 8] = [
     "src/app_icon.rs",
     "src/main.rs",
     "src/native_click.rs",
+    "src/notify_macos.rs",
+    "src/presence_macos.rs",
     "src/splash_chrome.rs",
     "src/title_bar.rs",
     "src/traffic_lights.rs",

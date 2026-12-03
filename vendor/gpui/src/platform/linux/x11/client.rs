@@ -1,3 +1,4 @@
+// Modified by Ferris IDEA: the origin of a key press (change 12 in FERRIS_IDEA.md).
 use crate::{Capslock, xcb_flush};
 use anyhow::{Context as _, anyhow};
 use ashpd::WindowIdentifier;
@@ -1044,6 +1045,13 @@ impl X11Client {
                     keystroke
                 };
                 drop(state);
+                // Ferris IDEA change: the send-event flag marks a key a program sent
+                // (SPEC-0363 behaviour 30).
+                crate::set_key_origin(if event.response_type & 0x80 != 0 {
+                    crate::KeyOrigin::Program
+                } else {
+                    crate::KeyOrigin::Keyboard
+                });
                 window.handle_input(PlatformInput::KeyDown(crate::KeyDownEvent {
                     keystroke,
                     is_held: false,

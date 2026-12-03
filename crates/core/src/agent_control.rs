@@ -617,6 +617,9 @@ mod tests {
             needs_sign_in: false,
             sign_in_retry: false,
             ide_tools: false,
+            signing: None,
+            sign_in_failure: None,
+            pending_reason: None,
         }
     }
 

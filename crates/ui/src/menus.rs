@@ -523,6 +523,8 @@ pub const MENUS: &[(&str, &[Entry])] = &[
                 "AI Assistant",
                 &[
                     A("AI Chat", "FerrisIDEA.AiChat"),
+                    // SPEC-0363 behaviour 59.
+                    A("Agent Inbox", "FerrisIDEA.AgentInbox"),
                     A("Explain Code", "FerrisIDEA.AiExplainCode"),
                     A("Send to Claude Code", "FerrisIDEA.SendToClaudeCode"),
                     A(

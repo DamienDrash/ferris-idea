@@ -43,3 +43,100 @@ pub use security::{Actor, Grants, StopSource};
 pub use tree::{
     Effect, ElementId, ElementInfo, Rect, Reserved, Semantics, TextClass, Tree, TreeBuilder, View,
 };
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use crate::engine::{Command, Engine, NoKeys, Op, Request, Target};
+    use crate::{Action, Actor, Effect, ErrorCode, Grants, Locator, Rect, Role, Semantics};
+
+    /// A window with Allow once focused (effect `trust`) and a text field beside it.
+    fn window(frame: u64) -> crate::Tree {
+        let mut b = crate::TreeBuilder::new();
+        let area = Rect::new(0., 0., 800., 600.);
+        b.push(
+            Semantics::new(Role::Window).name("Ferris IDEA"),
+            area,
+            Some(area),
+        );
+        let at = Rect::new(100., 100., 120., 24.);
+        b.push(
+            Semantics::new(Role::Button)
+                .name("Allow once — only you can approve; click")
+                .test_id("ai-allow-1")
+                .action(crate::AxAction::Click)
+                .effects(&[Effect::Trust])
+                .focused(true),
+            at,
+            Some(at),
+        );
+        b.finish(frame)
+    }
+
+    /// `SPEC-0319` v13 behaviour 56e, AK-28: a press of Space or Enter by an external client with
+    /// the focus on a control with the effect `trust` answers `reserved` with every right and
+    /// delivers nothing, with and without a locator.
+    #[test]
+    fn synthetic_keys_are_refused_on_trust() {
+        let all = [
+            "ui",
+            "write",
+            "vcs-write",
+            "run",
+            "remote",
+            "trust",
+            "agents",
+        ];
+        for (target, keys) in [
+            (Target::Window, "space"),
+            (Target::Window, "space space"),
+            (Target::Window, "enter"),
+            (
+                Target::Locator(Locator::parse("id=ai-allow-1").unwrap()),
+                "space",
+            ),
+        ] {
+            let mut engine = Engine::new();
+            let start = Instant::now();
+            let request = Request {
+                op: Op::Act {
+                    target,
+                    action: Action::Press { keys: keys.into() },
+                    level: None,
+                    force: false,
+                },
+                actor: Actor::External {
+                    client: "test-agent".into(),
+                    session: "s".into(),
+                },
+                grants: Grants::of(&all),
+                timeout: Duration::from_secs(5),
+                cancel: None,
+            };
+            let op = engine.submit(1, request, start).unwrap();
+            let mut answer = None;
+            let mut delivered = 0;
+            for f in 1..200u64 {
+                let out = engine.frame(
+                    1,
+                    &window(f),
+                    start + Duration::from_millis(16 * f),
+                    &NoKeys,
+                );
+                delivered += out
+                    .commands
+                    .iter()
+                    .filter(|c| matches!(c, Command::Deliver { .. }))
+                    .count();
+                if let Some(d) = out.done.into_iter().find(|d| d.op == op) {
+                    answer = Some(d.reply.result);
+                    break;
+                }
+            }
+            let err = answer.expect("answered").expect_err("refused");
+            assert_eq!(err.code, ErrorCode::Reserved, "{keys}: {}", err.message);
+            assert_eq!(delivered, 0, "{keys}: nothing delivered");
+        }
+    }
+}

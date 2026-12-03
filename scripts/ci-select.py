@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Which crates a change has to test (ADR-0030): shared by scripts/check-pr.sh and the build server's CI.
 
-    ci-select.py METADATA FILES PLAN [--full] [--changed-only] [--base REF --merge-base SHA] [--quiet]
+    ci-select.py METADATA FILES PLAN [--full] [--changed-only] [--base REF --merge-base SHA]
+                 [--locks OLD NEW] [--quiet]
 
 METADATA is the output of `cargo metadata --format-version 1 --no-deps` of the tree under test,
 FILES the changed paths (one per line), PLAN the file this writes:
@@ -20,6 +21,14 @@ toolchain, .cargo/, .config/ (the test runner's settings), vendor/, a build scri
 tests/ folder, or a file this script cannot place. Documents only (docs/, changelog.d/, roadmap.d/, Markdown in
 the root): mode docs. Files no crate builds from or reads (scripts/, .github/, …): mode lint (format
 and lints, no tests).
+
+With --locks OLD NEW (Cargo.lock of the base and of the tree under test), a change of Cargo.lock no
+longer tests the whole workspace: the packages whose entry differs (added, removed, another version,
+checksum or resolved dependency) are found, and every workspace crate that reaches one of them in
+either lock file, through any dependency (normal, build or dev; Cargo.lock lists them all), counts as
+changed. A lock file this script cannot read, or a dependency it cannot resolve, tests the whole
+workspace. Like a change of a crate's own Cargo.toml, a different feature set that only feature
+unification carries to a crate outside the closure is left to the full runs of main.
 """
 import json
 import os
@@ -35,6 +44,9 @@ changed_only = '--changed-only' in opts
 quiet = '--quiet' in opts
 base = opts[opts.index('--base') + 1] if '--base' in opts else 'origin/main'
 merge_base = opts[opts.index('--merge-base') + 1] if '--merge-base' in opts else ''
+locks = opts[opts.index('--locks') + 1:opts.index('--locks') + 3] if '--locks' in opts else []
+if '--locks' in opts and len(locks) != 2:
+    sys.exit('--locks needs two files: the Cargo.lock of the base and of the tree under test')
 
 meta = json.load(open(meta_path, encoding='utf-8'))
 files = [line.rstrip('\n') for line in open(files_path, encoding='utf-8') if line.strip()]
@@ -90,9 +102,118 @@ WHOLE_DIRS = ('.cargo/', '.config/', 'tests/', 'vendor/')
 NO_CRATE_DIRS = ('scripts/', '.github/', '.claude/', 'fuzz/', 'mobile/')
 NO_CRATE = ('.gitattributes', '.gitignore', 'deny.toml', 'NOTICE')
 
+class LockError(Exception):
+    pass
+
+
+def read_lock(path):
+    """The [[package]] entries of a Cargo.lock: {(name, version, source): (checksum, dependencies)},
+    each dependency resolved to its key. Raises LockError for anything it cannot place."""
+    entries, cur, in_deps, section = [], None, False, None
+    for raw in open(path, encoding='utf-8'):
+        line = raw.strip()
+        if in_deps:
+            if line == ']':
+                in_deps = False
+            elif line.startswith('"') and line.endswith('",'):
+                cur['dependencies'].append(line[1:-2])
+            elif line.startswith('"') and line.endswith('"'):
+                cur['dependencies'].append(line[1:-1])
+            else:
+                raise LockError(f'{path}: unexpected line in dependencies: {line!r}')
+            continue
+        if line == '[[package]]':
+            cur = {'dependencies': []}
+            entries.append(cur)
+            section = 'package'
+        elif line in ('[[patch.unused]]', '[metadata]'):
+            cur, section = None, 'other'  # not packages built
+        elif line.startswith('['):
+            raise LockError(f'{path}: unknown section {line!r}')
+        elif not line or line.startswith('#') or section == 'other':
+            continue
+        elif section is None:
+            if not (line.startswith('version = ') and line[len('version = '):].isdigit()):
+                raise LockError(f'{path}: unexpected line before the packages: {line!r}')
+        elif line.startswith('dependencies = ['):
+            rest = line[len('dependencies = ['):].strip()
+            if rest == ']':
+                continue
+            if rest:
+                raise LockError(f'{path}: dependencies on one line: {line!r}')
+            in_deps = True
+        elif ' = "' in line and line.endswith('"'):
+            k, v = line.split(' = "', 1)
+            cur[k] = v[:-1]
+        else:
+            raise LockError(f'{path}: unexpected line: {line!r}')
+    if in_deps:
+        raise LockError(f'{path}: dependencies not closed')
+    if not entries:
+        raise LockError(f'{path}: no packages')
+    by_name = {}
+    for e in entries:
+        if 'name' not in e or 'version' not in e:
+            raise LockError(f'{path}: a package without name or version')
+        e['key'] = (e['name'], e['version'], e.get('source'))
+        by_name.setdefault(e['name'], []).append(e['key'])
+    packages = {}
+    for e in entries:
+        deps = []
+        for d in e['dependencies']:
+            parts = d.split(' ', 2)
+            cands = by_name.get(parts[0], [])
+            if len(parts) > 1:
+                cands = [k for k in cands if k[1] == parts[1]]
+            if len(parts) > 2:
+                cands = [k for k in cands if f'({k[2]})' == parts[2]]
+            if len(cands) != 1:
+                raise LockError(f'{path}: dependency {d!r} of {e["name"]} resolves to {len(cands)} packages')
+            deps.append(cands[0])
+        if e['key'] in packages:
+            raise LockError(f'{path}: {e["name"]} {e["version"]} twice')
+        packages[e['key']] = (e.get('checksum'), tuple(sorted(deps, key=str)))
+    return packages
+
+
+def lock_reach(old_path, new_path):
+    """(packages whose entry differs, workspace crates that reach one of them in either lock)."""
+    old, new = read_lock(old_path), read_lock(new_path)
+    differ = {k for k in set(old) | set(new) if old.get(k) != new.get(k)}
+    hit = set()
+    for packages in (old, new):
+        # Reverse search from the differing packages: everything that depends on one, transitively.
+        users_of = {}
+        for k, (_, deps) in packages.items():
+            for d in deps:
+                users_of.setdefault(d, set()).add(k)
+        seen, todo = set(), [k for k in differ if k in packages]
+        while todo:
+            k = todo.pop()
+            if k in seen:
+                continue
+            seen.add(k)
+            todo.extend(users_of.get(k, ()))
+        hit |= {k[0] for k in seen if k[2] is None and k[0] in folder}
+    return differ, hit
+
+
 changed, direct_only, whole, docs, no_crate = set(), set(), [], [], []
+lock_note = ''
 for f in files:
     name = os.path.basename(f)
+    if f == 'Cargo.lock' and locks:
+        try:
+            differ, hit = lock_reach(*locks)
+        except (OSError, UnicodeDecodeError, LockError) as e:
+            whole.append(f'Cargo.lock (not read: {e})')
+            continue
+        changed |= hit
+        if not hit:
+            no_crate.append(f)  # format and lints at least, never the documents check alone
+        lock_note = (f'Cargo.lock: {len(differ)} package(s) differ, reaching {len(hit)} workspace '
+                     f'crate(s): {" ".join(sorted(hit)) or "(none)"}')
+        continue
     if f in WHOLE or f.startswith(WHOLE_DIRS):
         whole.append(f)
         continue
@@ -167,6 +288,8 @@ def some(paths):
 
 if not quiet:
     print(f'base: {base} (merge base {merge_base[:9]}), {len(files)} changed file(s)')
+    if lock_note:
+        print(lock_note)
     print(f'changed crates: {names(changed)}')
     if direct_only - changed:
         print(f'crates that read a changed file outside crates/: {names(direct_only - changed)}')

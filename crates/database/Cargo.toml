@@ -30,7 +30,7 @@ oracle = "0.6.3"
 tiberius.workspace = true
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 futures-util = { version = "0.3", default-features = false }
-roxmltree = "0.20"
+roxmltree = "0.21"
 # Same version and features as GPUI's, so no new crates (SVG → PNG for the ER diagram export).
 resvg = { version = "0.50", default-features = false, features = ["text", "system-fonts", "memmap-fonts"] }
 tokio-util.workspace = true

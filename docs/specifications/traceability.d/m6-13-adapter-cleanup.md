@@ -1,0 +1,1 @@
+| SPEC-0322/AK-22 | `crates/host/src/dap.rs` `end_when_left`, `HostOptions::debug_hold`; `crates/remote/src/host_debug.rs` `Worker::stop_on_host` | `crates/remote/tests/it/host_debug_left.rs`: `an_adapter_ends_after_the_hold_when_nobody_comes_back`, `an_adapter_on_a_backend_the_window_left_ends`, `a_debugger_stopped_during_a_break_stops_its_adapter_on_return` |

@@ -29,7 +29,8 @@ usage: ferris-idea serve [<folder>] --stdio [--state-dir <dir>] [--run-dir <dir>
        ferris-idea serve [<folder>] --pair [--listen <addr>:<port>] [--allow-network] [--new-device]
                       [--grant <rights>] [--key-file] [--qr]
        ferris-idea serve [<folder>] --wss --wss-cert <file> --wss-key <file> --wss-origin <origin>…
-                      [--wss-rights <rights>] [--listen <addr>:<port>] [--allow-network]
+                      [--wss-rights <rights>] [--wss-secret-file <file>] [--listen <addr>:<port>]
+                      [--allow-network]
        ferris-idea serve --attach <session> [--run-dir <dir>]
        ferris-idea serve --devices | --revoke <fingerprint> | --rights <fingerprint> <rights>
                       | --device-log | --device-log-of <fingerprint> | --access-off  [--key-file]
@@ -56,6 +57,8 @@ options:
   --wss-key <file>            private key (PEM), readable by its owner only
   --wss-origin <origin>       an https origin browsers may connect from (repeatable)
   --wss-rights <rights>       rights of browser sessions
+  --wss-secret-file <file>    write the web access secret to this owner-only file instead of
+                              the terminal (needed when standard error is not a terminal)
 devices:
   --devices                   list the paired devices
   --revoke <fingerprint>      forget a paired device
@@ -91,6 +94,7 @@ struct Options {
     wss_key: Option<PathBuf>,
     wss_origins: Vec<String>,
     wss_rights: Option<Vec<ferris_idea_session::Right>>,
+    wss_secret_file: Option<PathBuf>,
 }
 
 fn parse(args: &[String]) -> Result<Options, String> {
@@ -119,6 +123,7 @@ fn parse(args: &[String]) -> Result<Options, String> {
         wss_key: None,
         wss_origins: Vec::new(),
         wss_rights: None,
+        wss_secret_file: None,
     };
     let mut it = args.iter();
     while let Some(a) = it.next() {
@@ -139,6 +144,9 @@ fn parse(args: &[String]) -> Result<Options, String> {
             "--wss-key" => o.wss_key = Some(PathBuf::from(value("--wss-key")?)),
             "--wss-origin" => o.wss_origins.push(value("--wss-origin")?),
             "--wss-rights" => o.wss_rights = Some(pair::parse_rights(&value("--wss-rights")?)?),
+            "--wss-secret-file" => {
+                o.wss_secret_file = Some(PathBuf::from(value("--wss-secret-file")?));
+            }
             "--pair" => o.pair = true,
             "--allow-network" => o.allow_network = true,
             "--new-device" => o.new_device = true,
@@ -327,6 +335,7 @@ pub fn serve_cli(args: &[String]) -> ExitCode {
                 key: o.wss_key.clone(),
                 origins: o.wss_origins.clone(),
                 rights: o.wss_rights.clone(),
+                secret_file: o.wss_secret_file.clone(),
                 has_folder: o.folder.is_some(),
             },
         );

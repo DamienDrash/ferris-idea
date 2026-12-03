@@ -2,6 +2,10 @@
 # runs the tests with the `ci` profile when cargo-nextest is installed; elsewhere `cargo test` stays
 # the way to run them.
 
+# Setup scripts (below: the CI profile's time scale for language-server requests). Experimental in
+# nextest up to at least 0.9.150, the version on the build server.
+experimental = ["setup-scripts"]
+
 [profile.default]
 # Name a test as slow after a minute; never stop it (local runs keep cargo test's behaviour).
 slow-timeout = { period = "60s" }
@@ -24,38 +28,151 @@ status-level = "fail"
 final-status-level = "slow"
 
 # A test that measures a time budget runs alone: it takes every test thread, so the other tests of
-# the run do not slow it down. Budget tests are named `…within_budget…` (ADR-0030; a run on the
-# shared server failed with "blame took 28 s" while 2,700 other tests ran beside it).
+# the run do not slow it down. Budget tests are named `…within_budget…` or `…within_the_budget…`
+# (ADR-0030; a run on the shared server failed with "blame took 28 s" while 2,700 other tests ran
+# beside it). Until 2026-12-02 the filter knew only the first form. The room latency test
+# (`…arrives_within_the_budget`) still misses its p95 on the build server when alone (p95 298 ms,
+# 2026-12-02) and stays in scripts/ci-quarantine.txt until its budget is calibrated.
 [[profile.ci.overrides]]
-filter = 'test(~within_budget)'
+filter = 'test(/within_(the_)?budget/)'
 threads-required = 'num-cpus'
 
 [[profile.default.overrides]]
-filter = 'test(~within_budget)'
+filter = 'test(/within_(the_)?budget/)'
 threads-required = 'num-cpus'
 
 # Tests that start a heavy language server or build tool — jdtls, kotlin-language-server,
-# rust-analyzer, Gradle, Maven, intelephense — run at most two at a time. Each such server takes
+# rust-analyzer, Gradle, Maven, intelephense — run at most three at a time. Each such server takes
 # one or two cores and up to 1.5 GB for a minute after it starts; a server CI run with the tools
 # started six JVM tests at once, and with the rest of the run beside them jdtls answered
 # `textDocument/implementation` after more than 60 s and an inline refactoring missed its 15 s,
-# two tests failing by load alone (OBS: queue/day-10, 2026-11-13). In the group they run beside the
-# light tests but not beside each other, and get eight minutes instead of five.
+# two tests failing by load alone (OBS: queue/day-10, 2026-11-13).
+# Three at a time since 2026-12-02: the group was the whole test step's critical path (238 tests,
+# 2,756 s of 6,542 s; with two at a time the step could not be shorter than 1,378 s, and took
+# 1,472 s). In the CI profile they also start first (priority), so the light tests fill the other
+# threads around them instead of the group's last tests starting when the light ones are done.
+# Two JVM tests at a time with two threads each (#1351, first push) made the step 3,795 s instead of
+# 2,192-2,586 s, so the group stays at three; the time scale below covers jdtls' slow `initialize`.
+# Tests whose names say nothing of Java but start jdtls are named here one by one: with three
+# MCP Java tests, `format_file_follows_the_projects_code_scheme` ran beside the group as a fourth
+# JVM, and all four missed `initialize` within 60 s (PR #1330's merge result, 2026-12-02).
 [test-groups]
-heavy-servers = { max-threads = 2 }
+heavy-servers = { max-threads = 3 }
 
 [[profile.ci.overrides]]
-filter = 'kind(test) & (binary(/^(java_|pool_java$)/) | test(/(^|[_:])(java|jvm|jdk|jdtls|kotlin|gradle|maven|intelephense)([_:]|$)|rust_analyzer/))'
+filter = 'kind(test) & (binary(/^(java_|pool_java$)/) | test(/(^|[_:])(java|jvm|jdk|jdtls|kotlin|gradle|maven|intelephense)([_:]|$)|rust_analyzer/) | test(=protocol::format_file_follows_the_projects_code_scheme))'
 test-group = 'heavy-servers'
+priority = 50
 slow-timeout = { period = "120s", terminate-after = 4 }
 
 [[profile.default.overrides]]
-filter = 'kind(test) & (binary(/^(java_|pool_java$)/) | test(/(^|[_:])(java|jvm|jdk|jdtls|kotlin|gradle|maven|intelephense)([_:]|$)|rust_analyzer/))'
+filter = 'kind(test) & (binary(/^(java_|pool_java$)/) | test(/(^|[_:])(java|jvm|jdk|jdtls|kotlin|gradle|maven|intelephense)([_:]|$)|rust_analyzer/) | test(=protocol::format_file_follows_the_projects_code_scheme))'
 test-group = 'heavy-servers'
+
+# Language-server requests in the CI profile wait three times as long (the product's limits are
+# 30 to 60 s; `FERRIS_IDEA_LSP_TIME_SCALE`, crates/languages/src/lsp.rs). The build server runs 4,000
+# tests on 8 cores, and a cold jdtls there answered `initialize` after more than 60 s while answering
+# in 10 to 20 s on a quiet machine. A server that does not answer at all still fails the test, after
+# 3 minutes instead of 1. Local runs (default profile, cargo test) keep the product's limits.
+[scripts.setup.lsp-time-scale]
+command = ['sh', '-c', 'echo FERRIS_IDEA_LSP_TIME_SCALE=3 >> "$NEXTEST_ENV"']
+
+[[profile.ci.scripts]]
+filter = 'all()'
+setup = 'lsp-time-scale'
 
 # A JUnit report with the output of every test, also of the passed ones: a script of the build
 # server reads from it the live tests that ended early with `skipped: <reason>` because a tool is
 # missing, so the server CI names them (they pass, and would otherwise hide a gap).
 [profile.ci.junit]
+path = "junit.xml"
+store-success-output = true
+
+# ---------------------------------------------------------------------------------------------------
+# Lanes of the server CI (rebuild of 2026-12-02, docs/ops/CI_SERVER.md, scripts/ci-lanes.sh): land
+# serially on a short gate, test everything after the merge, revert what breaks. The `ci` profile
+# above serves the server CI until the switch-over and goes afterwards.
+#
+#   gate       before the merge, on the merge result of one pull request with main's tip: only the
+#              tests of the changed crates and the crates depending on them (`rdeps()`, chosen by
+#              scripts/ci-affected.py), without the tests below that start a JVM or a language
+#              server or measure a time budget, and without the quarantine (.config/quarantine.toml).
+#              One retry; a test that passes only on it is recorded as flaky and does not block.
+#   postmerge  after the merge, on main's newest tip: the whole workspace with the JVM and
+#              language-server tests (three at a time, group `heavy-servers`); a red test there
+#              starts the automatic revert. The runner sets FERRIS_IDEA_LSP_TIME_SCALE=3 for it.
+#   nightly    as postmerge, but a test that passes only on its retry fails the run, so flakes show.
+#
+# What the gate leaves out (the same expression in `default-filter`; nextest has no variables):
+#   - JVM and heavy servers: the filter of the `heavy-servers` group above, also outside kind(test);
+#   - language servers: the integration tests of ferris-idea-languages (pools and live servers),
+#     host's `lsp` binary, and the MCP protocol tests that drive a language server;
+#   - time budgets and latency: `…within_budget…`, `…within_the_budget…`, `…latency…`.
+# The runner intersects it with `rdeps(…)` of the affected crates and `not (quarantine)`.
+[profile.gate]
+fail-fast = false
+retries = 1
+slow-timeout = { period = "60s", terminate-after = 5 }
+failure-output = "final"
+status-level = "fail"
+final-status-level = "slow"
+default-filter = '''
+not (
+  binary(/^(java_|pool_java$)/)
+  | test(/(^|[_:])(java|jvm|jdk|jdtls|kotlin|gradle|maven|intelephense)([_:]|$)|rust_analyzer/)
+  | test(=protocol::format_file_follows_the_projects_code_scheme)
+  | (package(ferris-idea-languages) & kind(test))
+  | binary_id(=ferris-idea-host::lsp)
+  | (binary_id(=ferris-idea-mcp::it) & test(/^protocol::.*(java|kotlin|python|py_|pyright|typescript|ts_|php|gopls|clangd|rust_analyzer|lsp|language_server)/))
+  | test(/within_(the_)?budget|latency/)
+)
+'''
+
+[profile.gate.junit]
+path = "junit.xml"
+store-success-output = true
+
+[profile.postmerge]
+fail-fast = false
+retries = 1
+slow-timeout = { period = "60s", terminate-after = 5 }
+failure-output = "final"
+status-level = "fail"
+final-status-level = "slow"
+
+[[profile.postmerge.overrides]]
+filter = 'test(/within_(the_)?budget/)'
+threads-required = 'num-cpus'
+
+[[profile.postmerge.overrides]]
+filter = 'kind(test) & (binary(/^(java_|pool_java$)/) | test(/(^|[_:])(java|jvm|jdk|jdtls|kotlin|gradle|maven|intelephense)([_:]|$)|rust_analyzer/) | test(=protocol::format_file_follows_the_projects_code_scheme))'
+test-group = 'heavy-servers'
+priority = 50
+slow-timeout = { period = "120s", terminate-after = 4 }
+
+[profile.postmerge.junit]
+path = "junit.xml"
+store-success-output = true
+
+[profile.nightly]
+fail-fast = false
+retries = 1
+flaky-result = "fail"
+slow-timeout = { period = "60s", terminate-after = 5 }
+failure-output = "final"
+status-level = "fail"
+final-status-level = "slow"
+
+[[profile.nightly.overrides]]
+filter = 'test(/within_(the_)?budget/)'
+threads-required = 'num-cpus'
+
+[[profile.nightly.overrides]]
+filter = 'kind(test) & (binary(/^(java_|pool_java$)/) | test(/(^|[_:])(java|jvm|jdk|jdtls|kotlin|gradle|maven|intelephense)([_:]|$)|rust_analyzer/) | test(=protocol::format_file_follows_the_projects_code_scheme))'
+test-group = 'heavy-servers'
+priority = 50
+slow-timeout = { period = "120s", terminate-after = 4 }
+
+[profile.nightly.junit]
 path = "junit.xml"
 store-success-output = true

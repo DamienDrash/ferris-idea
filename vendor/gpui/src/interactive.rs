@@ -1,3 +1,4 @@
+// Modified by Ferris IDEA: `KeyOrigin` and `key_origin` (change 12 in FERRIS_IDEA.md).
 use crate::{
     Bounds, Capslock, Context, Empty, IntoElement, Keystroke, Modifiers, Pixels, Point, Render,
     Window, point, seal::Sealed,
@@ -16,6 +17,35 @@ pub trait KeyEvent: InputEvent {}
 
 /// A mouse event from the platform.
 pub trait MouseEvent: InputEvent {}
+
+// Ferris IDEA change (SPEC-0363 behaviour 30, SPEC-0319 v13 behaviour 56e): where the platform
+// says the key event being dispatched came from.
+/// Where the platform says a key event came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeyOrigin {
+    /// The keyboard (macOS: the hardware event source state; X11: no send-event flag).
+    Keyboard,
+    /// Posted by a program (macOS: another event source state; X11: the send-event flag).
+    Program,
+    /// The platform does not tell (Windows window messages, Wayland, the test platform).
+    Unknown,
+}
+
+thread_local! {
+    static KEY_ORIGIN: std::cell::Cell<KeyOrigin> = const { std::cell::Cell::new(KeyOrigin::Unknown) };
+}
+
+/// Where the key down event being dispatched on this thread came from, as the platform says;
+/// read it while handling the key. Keys dispatched without a platform event keep the origin of
+/// the last platform key event, so callers also check how they dispatch their own keys.
+pub fn key_origin() -> KeyOrigin {
+    KEY_ORIGIN.with(std::cell::Cell::get)
+}
+
+/// Records where the key down event about to be dispatched came from (platform layers).
+pub(crate) fn set_key_origin(origin: KeyOrigin) {
+    KEY_ORIGIN.with(|o| o.set(origin));
+}
 
 /// The key down event equivalent for the platform.
 #[derive(Clone, Debug, Eq, PartialEq)]

@@ -1,6 +1,8 @@
 # SPEC-0322: Remote debugging — debug adapters on the host, attach, containers and pods
 
-- **Version:** 8 · **Date:** 2026-11-26 (v8: a program a debug adapter started is a debuggee, so its
+- **Version:** 9 · **Date:** 2026-12-03 (v9: an adapter does not outlive a session without a
+  connection by more than the window's wait, and a link that gives up stops its adapter,
+  behaviour 8, AK-22); 2026-11-26 (v8: a program a debug adapter started is a debuggee, so its
   ports are debug ports whatever its command line says, behaviour 3a, AK-21; window check of
   2026-11-26); 2026-11-19 (v7: a headless Delve server is attached to directly and
   only on the host's loopback, behaviour 10; java-debug's exit code is not shown, behaviour 8; real
@@ -96,6 +98,14 @@ port is opened on the window's machine, ever.
    JVM ends, whatever the process returned (`System.exit(3)` included), so a Java session ends
    without a code ("Debugging stopped") instead of a wrong one; the same applies locally. [SPEC-0318,
    OSS `microsoft/java-debug` `ConfigurationDoneRequestHandler`]
+   **(v9)** A session without a connection keeps its adapters for 5 minutes, the time the window's
+   link waits for the session to come back (behaviour 18); then they end with what they started,
+   although the session itself waits for its whole reattach period. Nobody could reach them any
+   more: the window's link has given up, or the window came back on a new backend. A link that
+   gives up, or whose debugger was stopped during the break (`debug_stop`), sends `dap.stop` as
+   soon as it reaches the same backend again. Before v9 an agent's adapters and the paused program
+   kept running on the first backend after the window had moved to a second one (window check of
+   2026-11-26, finding 7). [ADR-0025 §8]
 9. **Host processes.** `dap.processes {}` lists the attachable processes of the host account
    (name, command's program only, runtime, debug port) as the local dialog does. [SPEC-0147, SEC-10]
 
@@ -206,6 +216,10 @@ port is opened on the window's machine, ever.
 - **AK-21** (v8) A listener below a debug adapter on the host is a `debug` port (not offered, refused
   by `port.forward`); a listener below the backend alone keeps its kind.
 
+- **AK-22** (v9) With the session's connection gone, an adapter ends after the hold although the
+  session waits longer; an adapter on a backend the window left for a new one ends; a debugger
+  stopped during a break stops its adapter as soon as the session is back.
+
 ## Out of scope
 Containers and pods as attach targets of a local project (the same resolution would run locally;
 it was ordered for remote work), Deployments and other workload kinds instead of a pod, debugging
@@ -257,7 +271,8 @@ window's Debug tool window not involved):**
    the next stop with the loop variable advanced, Stop detaches and the program keeps running.
 
 **Findings, not fixed (causes not clear enough for a small change):**
-7. **A break ends agent sessions on a window's project:** the SSH link was cut while the Delve
+7. **A break ends agent sessions on a window's project** (the adapters left behind: fixed in v9,
+   behaviour 8): the SSH link was cut while the Delve
    session (MCP) was paused; the window's project came back by itself, but the agent's DAP stream
    answered "debug adapter I/O: broken pipe" from then on, and the debug console said the adapter had
    ended. The adapters (`dlv dap`, the paused program, `lldb-dap`) kept running on the host after

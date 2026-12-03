@@ -1,6 +1,9 @@
 # SPEC-0352: Tickets for people and agents — data model, storage, agent rights, search
 
-- **Version:** 4 · **Date:** 2026-11-25 (v4: planning fields `estimate`, `iteration`, `start`,
+- **Version:** 5 · **Date:** 2026-12-01 (v5: agents work on items from the Tickets window —
+  "Work on this with an agent ▸" in the detail, the linked sessions on the detail and the board
+  card, Open inbox in the toolbar, as SPEC-0363 behaviour 63 asks; behaviours 76–79, AK-26);
+  2026-11-25 (v4: planning fields `estimate`, `iteration`, `start`,
   `due`, `duration` and `urgent`, iterations as files of the store, the choice of board per
   workspace, and three more boards over the same items: Scrum (backlog, iteration, burndown and
   burnup, velocity, carry-over), Gantt (schedule by the critical path method over the
@@ -477,6 +480,24 @@ Eisenhower boards (M20.3). The cockpit follows in M20.4 (SPEC-0351).
     a schedule, burndown or matrix of 2,000 items is computed in under 100 ms on the reference
     machine, so switching boards does not wait. [GEN]
 
+### Agents on items (v5)
+76. **Work on this with an agent ▸** in the detail of an item lists the agents configured in
+    `agent-host.toml` (SPEC-0348); choosing one starts it as the AI Chat window's + does and links
+    the new session to the item by its key (SPEC-0363 behaviour 63). The same link is made by the
+    MCP tool `agent_host_start` with `ticket` (a key of the workspace's store; an unknown key is
+    refused and nothing is started). Starting needs what starting an agent needs; the item is
+    not changed. [SPEC-0363 behaviours 63, 79]
+77. **Linked sessions** are shown in the item's detail and on its card on the board: each with
+    the session's status icon and word of SPEC-0363 behaviour 7 and **Show session**, which shows
+    it in the AI Chat window. The session's ticket chip offers the item's key, title, description
+    and criteria as untrusted text, sent only when the person includes it. [SPEC-0363 behaviour
+    63, behaviour 23]
+78. **Nothing in a session changes the item:** its state, assignee and fields move only through
+    the changes of this specification with their rights, guards and confirmations (behaviours 3,
+    19, 38). [ADR-0023 rule 12]
+79. **Open inbox** in the window's toolbar opens the agent inbox of SPEC-0363 behaviour 59 with
+    its number of open items. [SPEC-0363 behaviour 59]
+
 ## Acceptance criteria
 - **AK-1** Given a new store, when an item is created, updated and commented, then `item.toml`
   has the envelope, fixed key order, sorted one-per-line lists and no changing timestamp field,
@@ -576,6 +597,12 @@ Eisenhower boards (M20.3). The cockpit follows in M20.4 (SPEC-0351).
   Eisenhower, then each board shows the store's items as computed by its model, the choice is
   kept for the workspace, and planning an item into an iteration and moving a card between
   quadrants write the change as the person (behaviours 59, 62, 69, 71, 73).
+- **AK-26** Given an item and a configured agent, when the person chooses "Work on this with an
+  agent ▸" and the agent, then the session starts linked to the item's key, the detail and the card
+  show its status with Show session, the item is unchanged, Open inbox opens the inbox; over MCP
+  `agent_host_start` with `ticket` links the session and refuses an unknown key (behaviours
+  76–79; window test `ai_window::a_session_works_on_a_ticket` of SPEC-0363, MCP
+  `agent_host_start_links_a_ticket`).
 
 ## Out of scope
 - The other boards (Scrumban, Lean, to-do list with Gantt, roadmap), stages inside a state,

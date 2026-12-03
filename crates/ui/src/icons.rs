@@ -49,6 +49,16 @@ pub const ICONS: &[Icon] = &[
     icon!("ferris-idea/structure"),
     icon!("ferris-idea/spring"),
     icon!("ferris-idea/chat"),
+    // Own status icons of the AI Chat sessions, one shape each (SPEC-0363 behaviour 7).
+    icon!("ferris-idea/ai-working"),
+    icon!("ferris-idea/ai-no-sign-of-life"),
+    icon!("ferris-idea/ai-needs-approval"),
+    icon!("ferris-idea/ai-needs-input"),
+    icon!("ferris-idea/ai-sign-in"),
+    icon!("ferris-idea/ai-error"),
+    icon!("ferris-idea/ai-ready"),
+    icon!("ferris-idea/ai-done"),
+    icon!("ferris-idea/ai-stopped"),
     icon!("ferris-idea/profiler"),
     icon!("ferris-idea/remote"),
     // Own Git icons: the branch popup's actions and tags (SPEC-0068 v5 behaviour 15) and the
@@ -341,7 +351,7 @@ mod tests {
 
     #[test]
     fn every_icon_has_both_variants_and_files_map_to_bundled_icons() {
-        assert_eq!(ICONS.len(), 178);
+        assert_eq!(ICONS.len(), 187);
         // SPEC-0068 v8 AK-15: the favourite stars, light and dark.
         assert!(
             svg("ferris-idea/star", true).is_some()

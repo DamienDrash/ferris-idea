@@ -1,3 +1,6 @@
+# Former quarantine list, read only by the old server CI until the switch-over to the lanes
+# (docs/ops/CI_SERVER.md); .config/quarantine.toml is the list now: change both until then.
+#
 # Tests in quarantine (ADR-0030, decision 11): left out of the run that decides a merge, run
 # separately after it and reported in the result line (`quarantine=…`), never blocking.
 #

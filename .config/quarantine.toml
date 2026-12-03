@@ -1,0 +1,30 @@
+# Tests in quarantine (ADR-0030 decision 11; CI rebuild of 2026-12-02, docs/ops/CI_SERVER.md).
+#
+# A test here is left out of the gate and of the post-merge run, so it blocks no merge and starts no
+# revert; the nightly run runs it on its own and reports it. An entry stays at most 14 days: from
+# `expires` on, the nightly run fails until the entry is removed (the test is fixed) or renewed with a
+# new reason. A test that fails every time is not flaky: fix it or revert the change that broke it.
+#
+# One table per entry, every field required:
+#   filter   a nextest filter (single quotes, no quote, backquote or $ inside)
+#   reason   why it is here, with the evidence (a few words at least)
+#   issue    the issue or pull request that owns the fix, #N
+#   entered  the date it entered, YYYY-MM-DD
+#   expires  at most 14 days after `entered`, YYYY-MM-DD
+#
+# scripts/ci-quarantine.py checks the file (part of scripts/check-docs.sh) and turns it into the
+# filter the server CI leaves out.
+
+[[quarantine]]
+filter = 'test(=method_references_and_record_constructors)'
+reason = 'fails on the build server in 8 runs since 2026-11-28 (123-156 s, jdtls answers late), passes on the Mac'
+issue = '#1280'
+entered = '2026-11-30'
+expires = '2026-12-14'
+
+[[quarantine]]
+filter = 'test(=room_latency::another_persons_keystroke_arrives_within_the_budget)'
+reason = 'p95 over the 100 ms budget on the loaded build server in 5 runs (median 5 ms), passes otherwise'
+issue = '#1282'
+entered = '2026-11-30'
+expires = '2026-12-14'

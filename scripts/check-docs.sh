@@ -98,6 +98,8 @@ scripts/traceability.sh selftest >/dev/null || { scripts/traceability.sh selftes
 scripts/roadmap.sh check
 scripts/roadmap.sh selftest >/dev/null || { scripts/roadmap.sh selftest; exit 1; }
 scripts/spec-number.sh selftest >/dev/null || { scripts/spec-number.sh selftest; exit 1; }
+# The server CI gate's selection of affected crates (scripts/ci-affected.py) on its own examples.
+python3 -I scripts/ci-affected.py selftest >/dev/null || { python3 -I scripts/ci-affected.py selftest; exit 1; }
 # The crate diagram in ARCHITECTURE.md matches the workspace.
 scripts/crate-graph.sh --check >/dev/null
 # Every feature-matrix row must be rated in docs/research/PARITY.md.
@@ -133,5 +135,10 @@ if git grep -n -I -E '^(<<<<<<< |>>>>>>> )' -- . ':!scripts/check-docs.sh' >/dev
   git grep -n -I -E '^(<<<<<<< |>>>>>>> )' -- . ':!scripts/check-docs.sh' >&2
   exit 1
 fi
-# Every test in quarantine has its reason, date and owner issue (ADR-0030, decision 11).
-python3 -I scripts/ci-quarantine.py check || { echo "error: scripts/ci-quarantine.txt has entries without reason, date or owner issue" >&2; exit 1; }
+# Every test in quarantine has its reason, owner issue, date and expiry (ADR-0030, decision 11).
+python3 -I scripts/ci-quarantine.py selftest >/dev/null || { python3 -I scripts/ci-quarantine.py selftest; exit 1; }
+python3 -I scripts/ci-quarantine.py check || { echo "error: .config/quarantine.toml has entries without filter, reason, issue, date or expiry (at most 14 days)" >&2; exit 1; }
+# The former list serves the old server CI until the switch-over.
+if [ -e scripts/ci-quarantine.txt ]; then
+  python3 -I scripts/ci-quarantine.py check scripts/ci-quarantine.txt || { echo "error: scripts/ci-quarantine.txt has entries without reason, date or owner issue" >&2; exit 1; }
+fi

@@ -19,14 +19,14 @@ similar = "3"
 thiserror.workspace = true
 
 [target."cfg(unix)".dependencies]
-nix = { version = "0.28", default-features = false, features = ["signal"] }
+nix = { version = "0.31", default-features = false, features = ["signal"] }
 
 [dev-dependencies]
 # The SSH test host runs inside the test process (`ferris_idea_remote::testing`, feature `test-host`).
 ferris-idea-remote = { workspace = true, features = ["test-host"] }
 
 [target."cfg(unix)".dev-dependencies]
-nix = { version = "0.28", default-features = false, features = ["signal", "time"] }
+nix = { version = "0.31", default-features = false, features = ["signal", "time"] }
 
 [lints]
 workspace = true

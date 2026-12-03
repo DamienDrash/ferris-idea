@@ -13,6 +13,7 @@ use gpui::{
     KeyDownEvent, Pixels, UTF16Selection, Window, canvas, div, prelude::*, px, uniform_list,
 };
 
+mod ai_sessions_section;
 mod edit_actions;
 mod general_pages;
 mod options;
@@ -108,6 +109,8 @@ pub struct SettingsView {
     /// Endpoint, model and API key fields of the AI Assistant page (`SPEC-0138`), then the
     /// completion's own model and endpoint (`SPEC-0157` v3 behaviour 6).
     ai_fields: [gpui::Entity<crate::editor_view::EditorView>; 5],
+    /// The draft of the section "Sessions and agents" until Apply (`SPEC-0363` behaviour 72).
+    ai_sessions_draft: Option<ferris_idea_core::AiSessionSettings>,
     /// Whether the keychain holds a key for the completion endpoint's host, read with the chat's.
     ai_completion_key_stored: Option<bool>,
     /// Whether the keychain holds a key for the endpoint; read in the background when the page is
@@ -207,6 +210,7 @@ impl SettingsView {
                 cx.new(crate::editor_view::EditorView::field),
                 cx.new(crate::editor_view::EditorView::field),
             ],
+            ai_sessions_draft: None,
             ai_completion_key_stored: None,
             ai_key_stored: None,
             ai_key_endpoint: None,
@@ -4121,6 +4125,7 @@ impl Render for SettingsView {
                         .when_some(self.note.clone(), |d, note| {
                             d.child(div().text_color(c(p.ui_muted)).child(note))
                         })
+                        .child(self.ai_sessions_section(cx))
                         .into_any_element()
             }
             Page::Terminal => div()

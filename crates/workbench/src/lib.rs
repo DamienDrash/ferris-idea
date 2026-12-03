@@ -173,6 +173,7 @@ mod history_view;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod icon_images;
 mod import_preview;
+pub mod inbox_view;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod intentions_view;
 pub mod menu_bar;
@@ -229,7 +230,7 @@ pub mod welcome_view;
 mod workbench_view;
 
 pub use agents_view::AgentsView;
-pub use ai_chat_view::{AiChatEvent, AiChatView, AiTab};
+pub use ai_chat_view::{AiChatEvent, AiChatView};
 pub use attach_view::{AttachEvent, AttachRow, AttachView, attach_rows};
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 pub use bookmarks_view::{BookmarkEvent, BookmarksPopup, BookmarksToolView};

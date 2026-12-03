@@ -68,8 +68,10 @@ tool is installed, for example on a developer machine or in the macOS window che
 ## Under load
 
 The tests that start heavy servers (jdtls, kotlin-language-server, Gradle, Maven, intelephense,
-rust-analyzer) form the test group `heavy-servers` in `.config/nextest.toml`. At most two of them
-run at the same time, with a longer time limit. Before tools are switched on in the CI, these
+rust-analyzer) form the test group `heavy-servers` in `.config/nextest.toml`. At most three of them
+run at the same time, with a longer time limit. In the CI profile a setup script sets
+`FERRIS_IDEA_LSP_TIME_SCALE=3`, which stretches every language-server request's limit threefold (a
+cold jdtls on the loaded build server answered `initialize` after more than 60 s). Before tools are switched on in the CI, these
 tests run three times in a row under CPU load on every core. The remote-project test
 `remote_project::a_folder_on_an_ssh_host_opens_survives_breaks_and_stays_private` is part of those
 runs.

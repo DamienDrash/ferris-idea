@@ -1,0 +1,322 @@
+# The container image ghcr.io/damiendrash/ferris-idea of a release (docs/PACKAGING.md, "Container
+# image"). Rules as for ci.yml: GitHub-hosted runners only, no secrets but the run's own token,
+# every `uses:` pinned to a full commit id with its release tag in a comment, write permissions
+# only on the jobs that need them.
+#
+# Nothing is compiled here. For each architecture the job takes the Linux archive of the published
+# release, checks it against SHA256SUMS and the Release workflow's provenance attestation, and
+# builds packaging/container/Dockerfile around its `ferris-idea` binary (distroless Debian 13,
+# non-root). The image is tested before it is pushed: `--version` and an MCP handshake
+# (packaging/container/smoke.py). The publish job joins both architectures into one multi-platform
+# image with the tags `<version>`, `<major>.<minor>` and, for the newest release, `latest`, tests the
+# pushed image again, and attests its build provenance and its SBOM:
+# `gh attestation verify oci://ghcr.io/damiendrash/ferris-idea:<version> -R DamienDrash/ferris-idea`.
+#
+# Started by the Release workflow's finalize step after it published a release (a release published
+# with a run's token starts no `release: published` workflow), on `release: published` when the
+# maintainer publishes by hand, or by hand for a tag. A pull request that changes the image builds
+# and tests it for the newest release and pushes nothing.
+name: Container image
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Published release tag, e.g. v1.6.0"
+        required: true
+  pull_request:
+    paths:
+      - "packaging/container/**"
+      - ".github/workflows/container.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: container-${{ github.event.release.tag_name || inputs.tag || github.ref }}
+  cancel-in-progress: false
+
+env:
+  IMAGE: ghcr.io/damiendrash/ferris-idea
+  PUBLISH: ${{ github.event_name != 'pull_request' }}
+
+jobs:
+  release:
+    name: The release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      tag: ${{ steps.r.outputs.tag }}
+      version: ${{ steps.r.outputs.version }}
+      minor: ${{ steps.r.outputs.minor }}
+      latest: ${{ steps.r.outputs.latest }}
+      revision: ${{ steps.r.outputs.revision }}
+      created: ${{ steps.r.outputs.created }}
+      epoch: ${{ steps.r.outputs.epoch }}
+    steps:
+      - id: r
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WANT: ${{ github.event.release.tag_name || inputs.tag }}
+        run: |
+          set -euo pipefail
+          newest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          tag=${WANT:-$newest} # a pull request tests the newest release
+          [[ "$tag" =~ ^v([0-9]+)\.([0-9]+)\.[0-9]+$ ]] || { echo "::error::unexpected tag '$tag'"; exit 1; }
+          minor="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}"
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" --jq '.draft, .published_at' > rel
+          [ "$(sed -n 1p rel)" = false ] || { echo "::error::release $tag is a draft"; exit 1; }
+          created=$(sed -n 2p rel)
+          revision=$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)
+          [[ "$revision" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::no commit for $tag"; exit 1; }
+          {
+            echo "tag=$tag"
+            echo "version=${tag#v}"
+            echo "minor=$minor"
+            if [ "$tag" = "$newest" ]; then echo "latest=true"; else echo "latest=false"; fi
+            echo "revision=$revision"
+            echo "created=$created"
+            echo "epoch=$(date -d "$created" +%s)"
+          } | tee -a "$GITHUB_OUTPUT"
+
+  image:
+    name: Image ${{ matrix.platform }}
+    needs: release
+    strategy:
+      matrix:
+        include:
+          - { platform: linux/amd64, arch: x86_64, runner: ubuntu-24.04 }
+          - { platform: linux/arm64, arch: aarch64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write # push the image of this architecture by digest (not on pull requests)
+    env:
+      TAG: ${{ needs.release.outputs.tag }}
+      VERSION: ${{ needs.release.outputs.version }}
+      SOURCE_DATE_EPOCH: ${{ needs.release.outputs.epoch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The release's archive, checked
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          name="ferris-idea-$VERSION-linux-$ARCH-unsigned"
+          mkdir released
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" --dir released \
+            --pattern "$name.tar.gz" --pattern SHA256SUMS --pattern SHA256SUMS.intoto.jsonl \
+            --pattern "ferris-idea-$VERSION.intoto.jsonl"
+          cd released
+          workflow="$GITHUB_REPOSITORY/.github/workflows/release.yml"
+          gh attestation verify SHA256SUMS -R "$GITHUB_REPOSITORY" --bundle SHA256SUMS.intoto.jsonl --signer-workflow "$workflow" >/dev/null
+          gh attestation verify "$name.tar.gz" -R "$GITHUB_REPOSITORY" --bundle "ferris-idea-$VERSION.intoto.jsonl" --signer-workflow "$workflow" >/dev/null
+          grep -q "  $name.tar.gz\$" SHA256SUMS
+          sha256sum -c --ignore-missing SHA256SUMS
+          mkdir -p ../context/doc
+          tar -xzf "$name.tar.gz"
+          cp "ferris-idea-$VERSION-linux-$ARCH/bin/ferris-idea" ../context/ferris-idea
+          cp -R "ferris-idea-$VERSION-linux-$ARCH/share/doc/ferris-idea/." ../context/doc/
+          cp ../packaging/container/Dockerfile ../context/
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: context
+          platforms: ${{ matrix.platform }}
+          load: true
+          tags: ferris-idea:test
+          provenance: false
+          sbom: false
+      - name: Test the image
+        run: |
+          set -euo pipefail
+          docker run --rm ferris-idea:test --version | tee version.txt
+          grep -q "^ferris-idea $VERSION " version.txt
+          test "$(docker image inspect ferris-idea:test --format '{{.Config.User}}')" = "65532:65532"
+          python3 -I packaging/container/smoke.py "$VERSION" docker run -i --rm ferris-idea:test
+      - if: env.PUBLISH == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Push by digest
+        id: build
+        if: env.PUBLISH == 'true'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: context
+          platforms: ${{ matrix.platform }}
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
+          provenance: false
+          sbom: false
+          labels: |
+            org.opencontainers.image.title=Ferris IDEA
+            org.opencontainers.image.description=Rust-native IDE for code and databases: the ferris-idea program for its MCP server and headless commands
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.url=https://github.com/${{ github.repository }}
+            org.opencontainers.image.documentation=https://github.com/${{ github.repository }}/blob/main/docs/PACKAGING.md#container-image
+            org.opencontainers.image.licenses=Apache-2.0
+            org.opencontainers.image.version=${{ needs.release.outputs.version }}
+            org.opencontainers.image.revision=${{ needs.release.outputs.revision }}
+            org.opencontainers.image.created=${{ needs.release.outputs.created }}
+      - name: Digest for the publish job
+        if: env.PUBLISH == 'true'
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          set -euo pipefail
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::no digest"; exit 1; }
+          mkdir digest
+          echo "$DIGEST" | tee "digest/${PLATFORM#linux/}"
+      - if: env.PUBLISH == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: digest-${{ matrix.arch }}
+          path: digest/*
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    name: Tags, test, provenance and SBOM
+    needs: [release, image]
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write # tag the multi-platform image, attach the attestations
+      id-token: write # Sigstore signing of the attestations
+      attestations: write
+    env:
+      VERSION: ${{ needs.release.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: digest-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/digest
+      - name: Digests of both architectures
+        run: |
+          set -euo pipefail
+          for a in amd64 arm64; do
+            d=$(cat "$RUNNER_TEMP/digest/$a")
+            [[ "$d" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::no digest of $a"; exit 1; }
+            echo "${a^^}=$d" >> "$GITHUB_ENV"
+          done
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Multi-platform image and its tags
+        id: index
+        env:
+          MINOR: ${{ needs.release.outputs.minor }}
+          LATEST: ${{ needs.release.outputs.latest }}
+          SOURCE: https://github.com/${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tags=(-t "$IMAGE:$VERSION" -t "$IMAGE:$MINOR")
+          [ "$LATEST" = true ] && tags+=(-t "$IMAGE:latest")
+          docker buildx imagetools create "${tags[@]}" \
+            --annotation "index:org.opencontainers.image.source=$SOURCE" \
+            --annotation "index:org.opencontainers.image.description=Rust-native IDE for code and databases: the ferris-idea program for its MCP server and headless commands" \
+            --annotation "index:org.opencontainers.image.licenses=Apache-2.0" \
+            --annotation "index:org.opencontainers.image.version=$VERSION" \
+            "$IMAGE@$AMD64" "$IMAGE@$ARM64"
+          docker buildx imagetools inspect "$IMAGE:$VERSION"
+          digest="sha256:$(docker buildx imagetools inspect --raw "$IMAGE:$VERSION" | sha256sum | cut -d' ' -f1)"
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::no digest of the multi-platform image"; exit 1; }
+          echo "digest=$digest" | tee -a "$GITHUB_OUTPUT"
+      - name: Test the pushed image
+        env:
+          DIGEST: ${{ steps.index.outputs.digest }}
+        run: |
+          set -euo pipefail
+          platforms=$(docker buildx imagetools inspect --raw "$IMAGE@$DIGEST" |
+            jq -r '[.manifests[].platform | "\(.os)/\(.architecture)"] | sort | join(" ")')
+          [ "$platforms" = "linux/amd64 linux/arm64" ] || { echo "::error::platforms: $platforms"; exit 1; }
+          docker run --rm "$IMAGE@$DIGEST" --version | grep "^ferris-idea $VERSION "
+          python3 -I packaging/container/smoke.py "$VERSION" docker run -i --rm "$IMAGE@$DIGEST"
+      - name: Build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.index.outputs.digest }}
+          push-to-registry: true
+      - name: SBOM of each architecture
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          image: ${{ env.IMAGE }}@${{ env.AMD64 }}
+          format: spdx-json
+          output-file: sbom-amd64.spdx.json
+          upload-artifact: false
+          upload-release-assets: false
+      - uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          image: ${{ env.IMAGE }}@${{ env.ARM64 }}
+          format: spdx-json
+          output-file: sbom-arm64.spdx.json
+          upload-artifact: false
+          upload-release-assets: false
+      - name: The SBOMs name the program's libraries
+        run: |
+          set -euo pipefail
+          for f in sbom-amd64.spdx.json sbom-arm64.spdx.json; do
+            jq -e '[.packages[].name] | index("libxcb1") and index("libc6")' "$f" >/dev/null ||
+              { echo "::error::$f lacks the Debian packages"; exit 1; }
+          done
+      - name: SBOM attestation amd64
+        uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ env.AMD64 }}
+          sbom-path: sbom-amd64.spdx.json
+          push-to-registry: true
+      - name: SBOM attestation arm64
+        uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ env.ARM64 }}
+          sbom-path: sbom-arm64.spdx.json
+          push-to-registry: true
+      - name: Verify the attestations
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DIGEST: ${{ steps.index.outputs.digest }}
+        run: |
+          set -euo pipefail
+          gh attestation verify "oci://$IMAGE:$VERSION" -R "$GITHUB_REPOSITORY" \
+            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/container.yml"
+          for a in amd64 arm64; do
+            d=$([ "$a" = amd64 ] && echo "$AMD64" || echo "$ARM64")
+            spdx=$(jq -r .spdxVersion "sbom-$a.spdx.json") # SPDX-2.3
+            gh attestation verify "oci://$IMAGE@$d" -R "$GITHUB_REPOSITORY" \
+              --predicate-type "https://spdx.dev/Document/v${spdx#SPDX-}" >/dev/null
+            echo "SBOM attestation verified: $a"
+          done
+          {
+            echo "### $IMAGE:$VERSION"
+            echo
+            echo "- multi-platform image: \`$DIGEST\` (linux/amd64 \`$AMD64\`, linux/arm64 \`$ARM64\`)"
+            echo "- \`docker run -i --rm -v \"\$PWD:/workspace\" $IMAGE:$VERSION\`"
+            echo "- \`gh attestation verify oci://$IMAGE:$VERSION -R $GITHUB_REPOSITORY\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom-${{ env.VERSION }}
+          path: sbom-*.spdx.json
+          if-no-files-found: error

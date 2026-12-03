@@ -1226,6 +1226,7 @@ is missing.
 | Build from source, macOS on Apple Silicon (other systems: [Platforms](#platforms-and-requirements)) | [Build from Source](#build-from-source) | Works |
 | Direct download, Linux x86_64 and aarch64 | AppImage, `.deb` or portable archive on the [latest release](https://github.com/DamienDrash/ferris-idea/releases/latest); unsigned, check with `SHA256SUMS` and `gh attestation verify` | Works (the window is verified on macOS only) |
 | Homebrew (tap `damiendrash/tap`), macOS on Apple Silicon | `brew install --cask damiendrash/tap/ferris-idea` (the notarized app, and the `ferris-idea` command) | Works |
+| Container (`ghcr.io/damiendrash/ferris-idea`), Linux x86_64 and aarch64 | `docker run -i --rm -v "$PWD:/workspace" ghcr.io/damiendrash/ferris-idea` starts the MCP server for the mounted folder; headless only ([Container image](docs/PACKAGING.md#container-image)) | Works (from v1.6.0) |
 | winget, Scoop, Chocolatey, Windows | — | Not planned for now: there is no Windows build to package |
 | AUR (`ferris-idea-bin`), Arch Linux | — | Planned: the package is ready; the AUR does not accept new accounts at the moment |
 | Flathub, Linux | — | Not possible for now: Flathub's rules exclude submissions opened by AI tools and manifests written by them, and this project's manifests are written by agents |

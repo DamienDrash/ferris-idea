@@ -93,12 +93,13 @@ the release can change.
    release stays a draft, which is the dry run; with `publish` it publishes the release, and only
    the draft of a pushed tag `vX.Y.Z`. Publishing is the step that needs the project owner's
    approval.
-5. Publishing starts two workflows of the public repository ("After a release" below; the finalize
+5. Publishing starts three workflows of the public repository ("After a release" below; the finalize
    step starts them itself, because a release published with a workflow's own token starts no
    other workflow): **Manifests after a release** writes the manifests from the published release
    and offers them as the branch `packaging/vX.Y.Z` (with a Packages run and, where allowed, a pull
    request); **MCP bundle and registry** checks the bundle on the release and publishes the version
-   to the MCP Registry. By hand the first is `python3 -I scripts/packaging/generate.py vX.Y.Z`.
+   to the MCP Registry; **Container image** publishes `ghcr.io/damiendrash/ferris-idea:X.Y.Z`
+   ("Container image" below). By hand the first is `python3 -I scripts/packaging/generate.py vX.Y.Z`.
 6. With the Packages workflow green, the manifests go to their places (table below). The next
    version's cut in the development repository runs `generate.py` for the newest public release
    too, so an export never carries manifests older than that release: the cask's `brew audit`
@@ -158,7 +159,7 @@ and Scoop, Chocolatey and `winget validate` on Windows. A manager without a mani
 
 ## After a release
 
-Two workflows of the public repository start when a release is published: the finalize step that publishes it starts them, and so does publishing by hand (`release: published`). Both can be run by hand
+Three workflows of the public repository start when a release is published: the finalize step that publishes it starts them, and so does publishing by hand (`release: published`). Each can be run by hand
 for a tag (Actions tab, "Run workflow").
 
 **Manifests after a release** (`.github/workflows/manifests.yml`) runs `generate.py` for the tag
@@ -191,6 +192,56 @@ notarized only inside its app, so a copy outside it would not pass Gatekeeper. T
 reproducible: the same version gives the same SHA-256, which is why the committed `server.json`
 can carry the bundle's checksum before the release exists.
 
+## Container image
+
+Every release from v1.6.0 on is also a container image in GitHub Packages, listed under
+"Packages" on the repository page:
+
+```sh
+docker run -i --rm -v "$PWD:/workspace" ghcr.io/damiendrash/ferris-idea:1.6.0
+```
+
+starts the MCP server over stdio for the folder mounted at `/workspace` (the image's default
+command is `mcp /workspace`). Other headless commands work the same way, for example
+`docker run --rm ghcr.io/damiendrash/ferris-idea:1.6.0 --version` or `… capabilities`. An MCP
+client starts it with `"command": "docker"` and
+`"args": ["run", "-i", "--rm", "-v", "/absolute/path/to/project:/workspace", "ghcr.io/damiendrash/ferris-idea:1.6.0"]`.
+
+| | |
+|---|---|
+| Tags | `X.Y.Z`, `X.Y` and, for the newest release, `latest` |
+| Platforms | `linux/amd64`, `linux/arm64` (one multi-platform image) |
+| Content | the `ferris-idea` binary of the release's Linux archive, unchanged, with its licence files in `/usr/share/doc/ferris-idea`; the X11 and keyboard libraries it links against, from Debian 13 |
+| Base | `gcr.io/distroless/cc-debian13:nonroot`, pinned by digest: no shell, no package manager |
+| User | `65532:65532` (non-root); working folder `/workspace` |
+| Not in it | the window (no display), and the programs tools start: Git command, compilers, language servers, debuggers, a shell for the terminal. Those tools report that the program is missing; build an image on top of this one to add them. |
+
+Files in a mounted folder are written as user 65532; add `--user "$(id -u):$(id -g)"` to write them
+as yourself. Settings and caches live in the container and go with `--rm`.
+
+**How it is made.** The **Container image** workflow (`.github/workflows/container.yml`) compiles
+nothing. For each architecture it downloads the Linux archive and `SHA256SUMS` of the published
+release, verifies both against the Release workflow's provenance attestations and the archive
+against `SHA256SUMS`, and builds [`packaging/container/Dockerfile`](../packaging/container/Dockerfile)
+around the archive's binary on a runner of that architecture. Before pushing it runs
+`--version` and an MCP handshake ([`packaging/container/smoke.py`](../packaging/container/smoke.py):
+`initialize`, `tools/list`); after joining both architectures under the tags it tests the pushed
+image again. It attests the image's build provenance and an SPDX SBOM of each architecture, so
+
+```sh
+gh attestation verify oci://ghcr.io/damiendrash/ferris-idea:1.6.0 --repo DamienDrash/ferris-idea
+```
+
+shows that the image was built by that workflow. Only its publish jobs may write packages; the run's
+own token is the only credential. It starts after each published release (from the finalize step or
+on `release: published`), by hand for a tag (`gh workflow run container.yml --repo
+DamienDrash/ferris-idea -f tag=vX.Y.Z`), and for a pull request that changes the image, which builds
+and tests it for the newest release and pushes nothing.
+
+**Visibility.** A package that a workflow pushes for the first time is private. The maintainer makes
+it public once, in the package's settings (Package settings › Danger Zone › Change visibility ›
+Public); GitHub has no API for that. Later versions keep the setting.
+
 ## Listings after a release
 
 Directories and package sources do not update by themselves. Each one follows a release this way,
@@ -199,6 +250,7 @@ and none of them needs a secret of this repository:
 | Listing | Shows | How it follows a release |
 |---|---|---|
 | [MCP Registry](https://registry.modelcontextprotocol.io/v0/servers?search=io.github.DamienDrash/ferris-idea) `io.github.DamienDrash/ferris-idea` | version, bundle | **MCP bundle and registry**, started by the finalize step that publishes the release (GitHub OIDC login) |
+| [GitHub Packages](https://github.com/DamienDrash/ferris-idea/pkgs/container/ferris-idea) `ghcr.io/damiendrash/ferris-idea` | container image, tags | **Container image**, started by the finalize step that publishes the release (the run's own token) |
 | Homebrew tap `DamienDrash/homebrew-tap`, cask `ferris-idea` | version, checksum | the tap's workflow `bump-ferris-idea.yml` checks the newest release every three hours with the tap's own token, compares the DMG's `.sha256` file with GitHub's digest of the DMG, commits the new version and starts the tap's install test |
 | [Glama](https://glama.ai/mcp/servers/DamienDrash/ferris-idea) | release, README, tools | its build reads version and checksum from `packaging/aur/PKGBUILD` on `main`, so it follows once the manifests of the release are merged; the maintainer then starts "Build & Release" in Glama's admin page (Glama has no trigger for it) |
 | [LobeHub](https://lobehub.com/mcp/damiendrash-ferris-idea) `damiendrash-ferris-idea` | version, description, install options | the maintainer's `lhm plugin update` (LobeHub's CLI under the maintainer's own login, which does not belong in a workflow) |

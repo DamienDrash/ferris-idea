@@ -20,7 +20,8 @@
 #    (the DMG included) and attests it (SHA256SUMS.intoto.jsonl), and with `publish` publishes the
 #    release, which is where it becomes immutable. Without `publish` it does all of that and leaves
 #    the draft a draft. Then it starts the workflows that follow a release (MCP Registry,
-#    manifests): a release published with this run's token starts no `release: published` workflow.
+#    manifests, container image): a release published with this run's token starts no
+#    `release: published` workflow.
 #
 # Started by hand, `action` chooses:
 #   dry-run    builds every file as for a tag and only attaches them to the workflow run
@@ -375,3 +376,4 @@ jobs:
           set -euo pipefail
           gh workflow run mcp-bundle.yml --repo "$GITHUB_REPOSITORY" --ref "$TAG" -f tag="$TAG" -f publish=true
           gh workflow run manifests.yml --repo "$GITHUB_REPOSITORY" -f tag="$TAG"
+          gh workflow run container.yml --repo "$GITHUB_REPOSITORY" -f tag="$TAG"

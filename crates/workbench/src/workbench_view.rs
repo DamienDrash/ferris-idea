@@ -1162,6 +1162,11 @@ pub struct WorkbenchView {
     /// The ER diagram over the editor area (SPEC-0111).
     er: Option<Entity<crate::ErView>>,
     _er_events: Option<gpui::Subscription>,
+    /// The agent inbox over the editor area (SPEC-0363 behaviour 59), and the AI Chat window
+    /// told whether the project window has the focus (behaviour 20).
+    inbox: Option<Entity<crate::inbox_view::InboxView>>,
+    _inbox_events: Option<gpui::Subscription>,
+    _ai_chat_activation: Option<gpui::Subscription>,
     /// The target connection popup of Compare Schemas (SPEC-0110).
     compare_targets: Option<Entity<crate::ChoiceView>>,
     _compare_events: Option<gpui::Subscription>,
@@ -1914,6 +1919,9 @@ impl WorkbenchView {
             _stash_events: None,
             er: None,
             _er_events: None,
+            inbox: None,
+            _inbox_events: None,
+            _ai_chat_activation: None,
             compare_targets: None,
             _compare_events: None,
             reformat_choice: (false, false),
@@ -9567,6 +9575,26 @@ impl WorkbenchView {
         }
         // `Console.Open` shares its key with `RunClass`; it wins only in the Database window
         // (SPEC-0192 behaviour 2).
+        // `FerrisIDEA.AiStop` shares ⌘F2 with `Stop`; it runs first while the AI Chat window has
+        // the focus and not at all elsewhere (SPEC-0363 behaviour 56).
+        // F2 and ⇧F2 share their keys with Next and Previous Highlighted Error in the same way
+        // (SPEC-0363 behaviour 18).
+        for own in [
+            crate::ai_chat_view::AI_STOP,
+            crate::ai_chat_view::AI_NEXT_NEEDS_YOU,
+            crate::ai_chat_view::AI_PREVIOUS_NEEDS_YOU,
+        ] {
+            if actions.iter().any(|a| a == own) {
+                let in_chat = self
+                    .ai_chat
+                    .as_ref()
+                    .is_some_and(|v| v.read(cx).scope().contains_focused(window, cx));
+                actions.retain(|a| a != own);
+                if in_chat {
+                    actions.insert(0, own.into());
+                }
+            }
+        }
         if actions.iter().any(|a| a == "Console.Open") {
             let in_database = self
                 .database
@@ -9610,6 +9638,24 @@ impl WorkbenchView {
         // While the Switcher is open, ⌃ with a row's character chooses that row, also when the
         // menu bar took the key for the action it belongs to (SPEC-0059 v9.4 behaviour 27b).
         if self.switcher_takes(id, cx) {
+            return;
+        }
+        // ⌘F2 taken by the menu bar as Run › Stop stops the shown AI Chat session while that
+        // window has the focus (SPEC-0363 behaviour 56).
+        let in_chat = self
+            .ai_chat
+            .as_ref()
+            .is_some_and(|v| v.read(cx).scope().contains_focused(window, cx));
+        let own = match id {
+            "Stop" => Some(crate::ai_chat_view::AI_STOP),
+            // F2 and ⇧F2 taken as Next and Previous Highlighted Error (SPEC-0363 behaviour 18).
+            "GotoNextError" => Some(crate::ai_chat_view::AI_NEXT_NEEDS_YOU),
+            "GotoPreviousError" => Some(crate::ai_chat_view::AI_PREVIOUS_NEEDS_YOU),
+            _ => None,
+        };
+        if let Some(own) = own.filter(|_| in_chat)
+            && self.run_action(own, window, cx)
+        {
             return;
         }
         // While File Structure has the focus, ⌘I and ⌘L switch its filters, also when the menu
@@ -9896,6 +9942,22 @@ impl WorkbenchView {
             // at once, and a shown window without the focus takes it (SPEC-0115 v6 behaviour 18).
             "Spring.ToolWindow" => self.toggle_tool_window(ToolWindow::Spring, window, cx),
             "FerrisIDEA.AiChat" => self.show_ai_chat(true, window, cx),
+            // Stop of the shown AI Chat session (SPEC-0363 behaviour 56); nothing runs: the key
+            // goes on to the next action.
+            crate::ai_chat_view::AI_STOP => {
+                return self
+                    .ai_chat
+                    .clone()
+                    .is_some_and(|v| v.update(cx, |v, cx| v.stop_shown(cx)));
+            }
+            // The next or previous session that needs the person (SPEC-0363 behaviour 18).
+            crate::ai_chat_view::AI_NEXT_NEEDS_YOU | crate::ai_chat_view::AI_PREVIOUS_NEEDS_YOU => {
+                let forward = id == crate::ai_chat_view::AI_NEXT_NEEDS_YOU;
+                return self.ai_chat.clone().is_some_and(|v| {
+                    v.update(cx, |v, cx| v.go_to_needs_you(forward, Some(window), cx))
+                });
+            }
+            "FerrisIDEA.AgentInbox" => self.open_inbox(window, cx),
             "FerrisIDEA.AiExplainCode" => self.ai_explain(window, cx),
             "FerrisIDEA.SendToClaudeCode" => self.send_to_claude_code(cx),
             // SPEC-0313: attach and explain from the terminal, Run, Problems and the diff.
@@ -11895,6 +11957,11 @@ impl WorkbenchView {
         if let Some(widget) = self.remote_widget(cx) {
             bar = bar.child(widget);
         }
+        // Sessions that need the person while the AI Chat window is hidden (SPEC-0363
+        // behaviour 19).
+        if let Some(widget) = self.ai_needs_you_widget(cx) {
+            bar = bar.child(widget);
+        }
         // Claude Code linked to this project (SPEC-0358 behaviour 23).
         if let Some(widget) = self.claude_link_widget(cx) {
             bar = bar.child(widget);
@@ -12403,7 +12470,8 @@ impl Render for WorkbenchView {
         let covered = self.diff.is_some()
             || self.history.is_some()
             || self.merge.is_some()
-            || self.er.is_some();
+            || self.er.is_some()
+            || self.inbox.is_some();
         let editor_body = match self.main_editor() {
             // A secondary click on the text opens its menu (SPEC-0275 behaviour 14).
             Some(e) => crate::mouse::on_secondary_click(
@@ -12645,7 +12713,8 @@ impl Render for WorkbenchView {
                                                     self.diff.is_none()
                                                         && self.history.is_none()
                                                         && self.merge.is_none()
-                                                        && self.er.is_none(),
+                                                        && self.er.is_none()
+                                                        && self.inbox.is_none(),
                                                     |d| {
                                                         // No tab row without tabs (SPEC-0061 v6
                                                         // behaviour 29, OBS-0020).
@@ -12671,6 +12740,12 @@ impl Render for WorkbenchView {
                                                         .clone()
                                                         .filter(|_| self.merge.is_none()),
                                                     |d, er| d.child(er),
+                                                )
+                                                .when_some(
+                                                    self.inbox.clone().filter(|_| {
+                                                        self.merge.is_none() && self.er.is_none()
+                                                    }),
+                                                    |d, inbox| d.child(inbox),
                                                 )
                                                 // The diff viewer keeps the tab row and
                                                 // has a tab of its own (SPEC-0084 v2

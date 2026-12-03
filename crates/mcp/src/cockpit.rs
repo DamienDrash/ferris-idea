@@ -140,6 +140,8 @@ pub struct Inputs<'a> {
     pub sessions: Option<&'a Path>,
     /// Questions open in the window now; `None` without a window (v2 behaviour 14).
     pub waiting_approvals: Option<usize>,
+    /// Open items of the agent inbox (v3 behaviour 14, `SPEC-0363` behaviour 64).
+    pub inbox_open: Option<usize>,
     /// The connected GitHub repository (v2 behaviour 15).
     pub github: Option<&'a ferris_idea_core::cockpit_settings::GitHub>,
     /// The pull request snapshot file (v2 behaviour 15).
@@ -1140,11 +1142,34 @@ fn compute_saved(
             .map(|(s, l)| (s.root(), l.tickets.as_slice())),
         sessions: sessions.as_deref(),
         waiting_approvals: call.waiting_approvals,
+        inbox_open: Some(inbox_open(grant_file, root)),
         github: call.saved.github.as_ref(),
         pull_snapshot: snapshot.as_deref(),
     };
     let names: Vec<&str> = call.tiles.iter().map(String::as_str).collect();
     cockpit_with(&i, &names, call.series, &call.saved.thresholds)
+}
+
+/// The number of open items of the agent inbox of `root` with the ticket store beside
+/// `grant_file` (v3 behaviour 14): its sessions of this process, the store's messages and items,
+/// the person's marks.
+pub fn inbox_open(grant_file: Option<&Path>, root: &Path) -> usize {
+    use ferris_idea_core::{ai_inbox, ai_sessions};
+    let registry = ai_sessions::shared(root);
+    let say = ai_sessions::Say {
+        now: ai_sessions::unix_now(),
+        offset: 0,
+        mask: &|t: &str| t.to_owned(),
+    };
+    ai_inbox::collect(
+        root,
+        grant_file,
+        &registry.sessions(),
+        &[],
+        &ai_inbox::person(),
+        &say,
+    )
+    .open_count()
 }
 
 /// The cockpit as the Cockpit tool window shows it (v2 behaviour 21): the saved choice of `root`
@@ -1219,7 +1244,7 @@ pub struct ProjectCockpitArgs {
 #[tool_router(router = cockpit_router, vis = "pub(crate)")]
 impl IdeServer {
     #[tool(
-        description = "Read-only project cockpit, computed locally (nothing sent). Tiles: `tests`, `build`, `coverage`, `inspections`, `dependencies` (lock files against a local OSV copy, never downloaded), `git`, `delivery` (DORA metrics from tags matching `deploy_tags`), `flow` (throughput, lead and cycle time, WIP, blocked, flow efficiency, incidents from the tickets' event logs), `agents` (sessions, tool calls, errors, refusals, failed gates from the session history) and `pull_requests` (from the snapshot of a connected GitHub repository; off until connected with cockpit_settings). Each tile has its definition and sources, or `not_enough_data` with a reason instead of a guess; `series` adds weekly points; `hints` name values beyond the thresholds of cockpit_settings; `not_available` names KPIs awaiting other data. Tiles, period and tags default to the saved choice. `as_of` and `period_days` (1 to 365) make it deterministic. Ticket keys only, no ticket text. Needs no right."
+        description = "Read-only project cockpit, computed locally (nothing sent). Tiles: `tests`, `build`, `coverage`, `inspections`, `dependencies` (lock files against a local OSV copy, never downloaded), `git`, `delivery` (DORA metrics from tags matching `deploy_tags`), `flow` (throughput, lead and cycle time, WIP, blocked, flow efficiency, incidents from the tickets' event logs), `agents` (sessions, tool calls, errors, refusals, failed gates from the session history; `inbox_open`) and `pull_requests` (from the snapshot of a connected GitHub repository; off until connected with cockpit_settings). Each tile has its definition and sources, or `not_enough_data` with a reason instead of a guess; `series` adds weekly points; `hints` name values beyond the thresholds of cockpit_settings; `not_available` names KPIs awaiting other data. Tiles, period and tags default to the saved choice. `as_of` and `period_days` (1 to 365) make it deterministic. Ticket keys only, no ticket text. Needs no right."
     )]
     async fn project_cockpit(
         &self,

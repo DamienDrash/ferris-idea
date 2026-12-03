@@ -8,28 +8,26 @@ use std::path::{Path, PathBuf};
 
 use crate::model::{LineCosts, Profile, ProfileNode, Unit};
 use crate::timeline::{
-    EVENT_FRAMES, EventFrame, EventKind, Lane, MAX_EVENTS, ProfileEvent, Timeline, duration_ms,
-    midnight_offset, slices, time_of_day_ms,
+    CpuLoad, EVENT_FRAMES, EventFrame, EventKind, EventType, FINE_SLICES, Lane, MAX_EVENTS,
+    MAX_PER_TYPE, ProfileEvent, SLICES, Timeline, bytes, duration_ms, midnight_offset, share,
+    shown_value, slices, time_of_day_ms,
 };
 
-/// JVM option that records execution samples every millisecond into `{out}` (JDK 17 or newer);
-/// the recorder's start-up messages are kept out of the program's output.
+/// JVM option that records execution samples every millisecond and the CPU load every 100 ms
+/// into `{out}` (JDK 17 or newer); the recorder's start-up messages are kept out of the program's
+/// output.
 pub const RECORDING: [&str; 2] = [
     "-Xlog:jfr+startup=error",
-    "-XX:StartFlightRecording=filename={out},settings=profile,jdk.ExecutionSample#period=1ms",
+    "-XX:StartFlightRecording=filename={out},settings=profile,jdk.ExecutionSample#period=1ms,\
+jdk.CPULoad#period=100ms",
 ];
 
-/// Arguments of `jfr` that print the samples and the events of `SPEC-0136` v4 behaviour 8 with
-/// their whole stacks.
-pub const PRINT: [&str; 5] = [
-    "print",
-    "--events",
-    "jdk.ExecutionSample,jdk.ThreadSleep,jdk.ThreadPark,jdk.JavaMonitorWait,jdk.JavaMonitorEnter,\
-jdk.FileRead,jdk.FileWrite,jdk.SocketRead,jdk.SocketWrite,jdk.GarbageCollection,jdk.ThreadStart,\
-jdk.ThreadEnd",
-    "--stack-depth",
-    "64",
-];
+/// Arguments of `jfr` that print every event of the recording with its whole stack
+/// (`SPEC-0136` v6 behaviour 8).
+pub const PRINT: [&str; 3] = ["print", "--stack-depth", "64"];
+
+/// Arguments of `jfr` that print the event types with their labels and categories.
+pub const METADATA: [&str; 1] = ["metadata"];
 
 /// One frame as `jfr print` writes it: `demo.Busy.inner(long) line: 6`.
 #[derive(Debug, Clone)]
@@ -256,7 +254,35 @@ fn detail(kind: EventKind, fields: &BTreeMap<String, String>) -> String {
             .and_then(|p| thread_name(&format!("\"{p}")))
             .map(|p| format!("from {p}"))
             .unwrap_or_default(),
-        EventKind::ThreadEnd => String::new(),
+        EventKind::ThreadEnd | EventKind::Other => String::new(),
+    }
+}
+
+/// One event of the list: its kind, thread, start, duration, detail, innermost frames, JFR type
+/// and the other fields as properties, secrets hidden (v6 behaviour 15, v8 behaviour 18).
+fn event(r: &Record, kind: EventKind, thread: Option<String>, start: f64) -> ProfileEvent {
+    ProfileEvent {
+        kind,
+        thread,
+        start_ms: start,
+        duration_ms: r.duration.unwrap_or(0.0).max(0.0),
+        detail: detail(kind, &r.fields),
+        frames: r
+            .stack
+            .iter()
+            .take(EVENT_FRAMES)
+            .map(|f| EventFrame {
+                name: f.name.clone(),
+                location: f.location.clone(),
+                in_project: false,
+            })
+            .collect(),
+        name: r.event.clone(),
+        properties: r
+            .fields
+            .iter()
+            .map(|(k, v)| (k.clone(), shown_value(&r.event, k, v)))
+            .collect(),
     }
 }
 
@@ -279,11 +305,18 @@ pub fn parse_jfr(text: &str) -> Profile {
     let mut started: BTreeMap<String, f64> = BTreeMap::new();
     let mut ended: BTreeMap<String, f64> = BTreeMap::new();
     let mut events: Vec<ProfileEvent> = Vec::new();
+    let mut cpu: Vec<CpuLoad> = Vec::new();
+    // Every type's count and the events of the other types (v8 behaviour 18).
+    let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+    let mut other: Vec<ProfileEvent> = Vec::new();
+    // Allocated bytes per thread at the allocating stacks (v9 behaviour 13).
+    let mut allocs: BTreeMap<String, Tree> = BTreeMap::new();
     let all = records(text);
     let offset = midnight_offset(all.iter().filter_map(|r| r.start));
     let at = |t: f64| if t < 43_200_000.0 { t + offset } else { t };
     for r in all {
         let start = r.start.map(at);
+        *counts.entry(r.event.clone()).or_default() += 1;
         if r.event == "jdk.ExecutionSample" {
             if r.stack.is_empty() || r.own {
                 continue;
@@ -310,16 +343,46 @@ pub fn parse_jfr(text: &str) -> Profile {
             }
             continue;
         }
+        if r.event == "jdk.CPULoad" {
+            let get = |k: &str| r.fields.get(k).and_then(|v| share(v));
+            if let (Some(at), Some(machine)) = (start, get("machineTotal")) {
+                let jvm = get("jvmUser").unwrap_or(0.0) + get("jvmSystem").unwrap_or(0.0);
+                cpu.push(CpuLoad {
+                    at_ms: at,
+                    jvm: jvm.min(1.0),
+                    machine,
+                });
+            }
+        }
+        if r.event == "jdk.ObjectAllocationSample"
+            && !r.own
+            && let Some(weight) = r.fields.get("weight").and_then(|w| bytes(w))
+        {
+            allocs
+                .entry(r.event_thread.clone().unwrap_or_default())
+                .or_default()
+                .add(&r.stack, weight);
+        }
         let Some(kind) = EventKind::of_jfr(&r.event) else {
+            if let Some(start) = start {
+                other.push(event(
+                    &r,
+                    EventKind::Other,
+                    r.event_thread.clone().or(r.thread.clone()),
+                    start,
+                ));
+            }
             continue;
         };
         let Some(start) = start else {
             continue;
         };
         let thread = match kind {
-            EventKind::ThreadStart | EventKind::ThreadEnd => r.thread.or(r.event_thread),
+            EventKind::ThreadStart | EventKind::ThreadEnd => {
+                r.thread.clone().or(r.event_thread.clone())
+            }
             EventKind::Gc => None,
-            _ => r.event_thread,
+            _ => r.event_thread.clone(),
         };
         let duration = r.duration.unwrap_or(0.0).max(0.0);
         if let Some(name) = &thread {
@@ -347,23 +410,7 @@ pub fn parse_jfr(text: &str) -> Profile {
                 _ => {}
             }
         }
-        events.push(ProfileEvent {
-            kind,
-            thread,
-            start_ms: start,
-            duration_ms: duration,
-            detail: detail(kind, &r.fields),
-            frames: r
-                .stack
-                .iter()
-                .take(EVENT_FRAMES)
-                .map(|f| EventFrame {
-                    name: f.name.clone(),
-                    location: f.location.clone(),
-                    in_project: false,
-                })
-                .collect(),
-        });
+        events.push(event(&r, kind, thread, start));
     }
     let first = sample_times
         .values()
@@ -372,6 +419,9 @@ pub fn parse_jfr(text: &str) -> Profile {
         .chain(events.iter().map(|e| e.start_ms))
         .fold(f64::INFINITY, f64::min);
     let timeline_and_total = first.is_finite().then(|| {
+        for c in &mut cpu {
+            c.at_ms -= first;
+        }
         let last = sample_times
             .values()
             .flatten()
@@ -384,7 +434,7 @@ pub fn parse_jfr(text: &str) -> Profile {
             (waits, &waited),
             &sample_times,
             (&started, &ended),
-            events,
+            (events, cpu),
             (first, last),
         )
     });
@@ -398,7 +448,30 @@ pub fn parse_jfr(text: &str) -> Profile {
         .collect();
     sort_roots(&mut roots);
     let (total_time, timeline) = match timeline_and_total {
-        Some((p, t)) => (Some(Box::new(p)), Some(t)),
+        Some((p, mut t)) => {
+            for e in &mut other {
+                e.start_ms -= first;
+            }
+            other.sort_by(|a, b| a.start_ms.total_cmp(&b.start_ms));
+            let mut kept: BTreeMap<String, usize> = BTreeMap::new();
+            other.retain(|e| {
+                let n = kept.entry(e.name.clone()).or_default();
+                *n += 1;
+                *n <= MAX_PER_TYPE
+            });
+            t.other = other;
+            t.allocations = allocations(allocs).map(Box::new);
+            t.types = counts
+                .into_iter()
+                .map(|(name, count)| EventType {
+                    label: name.clone(),
+                    category: vec!["Other".into()],
+                    name,
+                    count,
+                })
+                .collect();
+            (Some(Box::new(p)), Some(t))
+        }
         None => (None, None),
     };
     Profile {
@@ -411,6 +484,32 @@ pub fn parse_jfr(text: &str) -> Profile {
         total_time,
         timeline,
     }
+}
+
+/// The allocations profile: bytes per thread at the allocating stacks, `None` without any.
+fn allocations(threads: BTreeMap<String, Tree>) -> Option<Profile> {
+    let mut roots: Vec<ProfileNode> = threads
+        .into_iter()
+        .map(|(name, t)| {
+            let mut n = t.node((format!("Thread {name}"), None, None));
+            n.finish();
+            n
+        })
+        .collect();
+    sort_roots(&mut roots);
+    let total: f64 = roots.iter().map(|r| r.total).sum();
+    (total > 0.0).then(|| Profile {
+        engine: "JFR".into(),
+        unit: Unit::Bytes,
+        total,
+        roots,
+        notes: vec![
+            "Allocations are sampled by the JDK: each sample stands for the bytes allocated since the one before.".into(),
+        ],
+        lines: Vec::new(),
+        total_time: None,
+        timeline: None,
+    })
 }
 
 fn sort_roots(roots: &mut [ProfileNode]) {
@@ -432,7 +531,7 @@ fn total_and_timeline(
     (mut waits, waited): (BTreeMap<String, Tree>, &BTreeMap<String, f64>),
     sample_times: &BTreeMap<String, Vec<f64>>,
     (started, ended): (&BTreeMap<String, f64>, &BTreeMap<String, f64>),
-    mut events: Vec<ProfileEvent>,
+    (mut events, mut loads): (Vec<ProfileEvent>, Vec<CpuLoad>),
     (first, last): (f64, f64),
 ) -> (Profile, Timeline) {
     let span = (last - first).max(0.0);
@@ -479,8 +578,9 @@ fn total_and_timeline(
             start_ms: start - first,
             end_ms: end - first,
             samples: samples as u64,
-            slices: slices(&times, span),
+            slices: slices(&times, span, SLICES),
             waited_ms: wait,
+            fine: slices(&times, span, FINE_SLICES),
         });
     }
     sort_roots(&mut roots);
@@ -517,6 +617,14 @@ fn total_and_timeline(
             lanes,
             events,
             dropped,
+            types: Vec::new(),
+            other: Vec::new(),
+            allocations: None,
+            cpu: {
+                loads.retain(|c| c.at_ms >= 0.0 && c.at_ms <= span);
+                loads.sort_by(|a, b| a.at_ms.total_cmp(&b.at_ms));
+                loads
+            },
         },
     )
 }
@@ -678,6 +786,13 @@ jdk.ThreadSleep {
   ]
 }
 
+jdk.CPULoad {
+  startTime = 10:00:00.250
+  jvmUser = 40,00%
+  jvmSystem = 5,00%
+  machineTotal = 60,50%
+}
+
 jdk.GarbageCollection {
   startTime = 10:00:00.200
   duration = 3,70 ms
@@ -804,6 +919,28 @@ jdk.ThreadEnd {
             ]
         );
         assert_eq!(t.lanes[0].slices.iter().sum::<u32>(), 2);
+        // v7: the finer slices and the CPU load from the same recording.
+        assert_eq!(t.lanes[0].fine.len(), crate::timeline::FINE_SLICES);
+        assert_eq!(t.lanes[0].fine.iter().sum::<u32>(), 2);
+        assert_eq!(t.cpu.len(), 1);
+        assert!(close(t.cpu[0].at_ms, 250.0) && close(t.cpu[0].jvm, 0.45));
+        assert!(close(t.cpu[0].machine, 0.605));
+        // v8: every type counted, the other types' events kept with their properties.
+        let count = |n: &str| t.types.iter().find(|x| x.name == n).map(|x| x.count);
+        assert_eq!(count("jdk.ExecutionSample"), Some(3));
+        assert_eq!(count("jdk.CPULoad"), Some(1));
+        let load = t.events_of("jdk.CPULoad");
+        assert_eq!(load.len(), 1);
+        assert_eq!(load[0].kind, EventKind::Other);
+        assert!(
+            load[0]
+                .properties
+                .contains(&("machineTotal".into(), "60,50%".into())),
+            "{:?}",
+            load[0].properties
+        );
+        assert_eq!(t.events_of("jdk.GarbageCollection").len(), 1);
+        assert!(t.allocations.is_none(), "no allocation samples");
         assert_eq!(t.lanes[0].slices[10], 1, "the sample at 50 ms");
         assert!((t.sample_share(&t.lanes[0]) - 2.0 / 3.0).abs() < 1e-9);
         let rows: Vec<_> = t
@@ -899,6 +1036,33 @@ jdk.ThreadEnd {
             "java.util.concurrent.locks.ReentrantLock$NonfairSync"
         );
         assert!((t.span_ms - 1099.01).abs() < 1e-6);
+    }
+
+    /// SPEC-0120 v9 AK-16 (model part): allocation samples become bytes per thread and stack.
+    #[test]
+    fn allocation_samples_become_an_allocations_profile() {
+        let sample = |t: &str, thread: &str, weight: &str, frame: &str| {
+            format!(
+                "jdk.ObjectAllocationSample {{\n  startTime = 10:00:00.{t}\n  objectClass = int[] (classLoader = bootstrap)\n  weight = {weight}\n  eventThread = \"{thread}\" (javaThreadId = 1)\n  stackTrace = [\n    {frame}\n    demo.Waits.main(String[]) line: 16\n  ]\n}}\n\n"
+            )
+        };
+        let text = [
+            "jdk.ThreadStart {\n  startTime = 10:00:00.000\n  thread = \"main\" (javaThreadId = 1)\n}\n\n".to_owned(),
+            sample("100", "main", "3,0 MB", "demo.Waits.fill() line: 18"),
+            sample("200", "main", "1,0 MB", "demo.Waits.fill() line: 18"),
+            sample("300", "main", "512 kB", "demo.Waits.small() line: 22"),
+        ]
+        .concat();
+        let p = parse_jfr(&text);
+        let a = p.allocations().expect("allocations");
+        assert_eq!(a.unit, Unit::Bytes);
+        assert_eq!(a.total, 4.5 * 1024.0 * 1024.0);
+        let hot = crate::model::hot_spots(a);
+        assert_eq!(hot[0].name, "Waits.fill");
+        assert_eq!(hot[0].self_cost, 4.0 * 1024.0 * 1024.0);
+        assert_eq!(a.roots[0].name, "Thread main");
+        let events = &p.timeline.as_ref().unwrap();
+        assert_eq!(events.events_of("jdk.ObjectAllocationSample").len(), 3);
     }
 
     #[test]

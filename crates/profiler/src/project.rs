@@ -153,6 +153,9 @@ pub struct ViewSettings {
     /// "Total time" instead of "CPU time" (`SPEC-0120` v6 behaviour 13).
     #[serde(default)]
     pub total_time: bool,
+    /// "Allocations" instead of either (`SPEC-0120` v9 behaviour 13).
+    #[serde(default)]
+    pub allocations: bool,
 }
 
 /// The file of [`ViewSettings`] in a profile directory.
@@ -248,6 +251,7 @@ pub(crate) mod tests {
         ViewSettings {
             only_project_code: true,
             total_time: true,
+            allocations: false,
         }
         .save(&dir)
         .unwrap();

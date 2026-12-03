@@ -948,6 +948,10 @@ impl WorkbenchView {
         });
         // The highlight inside the button, towards the editor (SPEC-0061 v4 behaviour 12).
         let [hx, hy, hw, hh] = s.highlight(stripe != Side::Right);
+        // A number of sessions that need the person, also in the tooltip (SPEC-0363
+        // behaviour 16).
+        let badge = self.stripe_badge(w, cx);
+        let says = badge.as_ref().map(|b| b.says.clone());
         div()
             .relative()
             .flex_none()
@@ -961,11 +965,15 @@ impl WorkbenchView {
                     .top(px(hy))
                     // Title and activation shortcut (`SPEC-0294` behaviour 3).
                     .tip_with(format!("stripe-{}", w.id()), move || {
-                        ferris_idea_ui::tooltip::stripe(
+                        let mut tip = ferris_idea_ui::tooltip::stripe(
                             w,
                             &crate::keymaps::current(),
                             crate::tips::macos(),
-                        )
+                        );
+                        if let Some(says) = &says {
+                            tip.title = says.clone();
+                        }
+                        tip
                     })
                     .w(px(hw))
                     .h(px(hh))
@@ -1009,6 +1017,7 @@ impl WorkbenchView {
                         )
                     }),
             )
+            .children(badge.map(|b| Self::stripe_badge_element(&b, w)))
             .children(menu)
             .into_any_element()
     }

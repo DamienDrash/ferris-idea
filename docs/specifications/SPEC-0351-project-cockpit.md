@@ -1,6 +1,8 @@
 # SPEC-0351: Project cockpit
 
-- **Version:** 2 · **Date:** 2026-11-25 (v2: the `flow` tile from the work items' event logs, the
+- **Version:** 3 · **Date:** 2026-12-01 (v3: the `agents` tile answers `inbox_open`, the number
+  of open items of the agent inbox of SPEC-0363, and offers Open inbox; behaviour 14, AK-11);
+  2026-11-25 (v2: the `flow` tile from the work items' event logs, the
   `agents` tile from the session history, the `pull_requests` tile from a connected GitHub
   repository with an offline snapshot, weekly time series, the tile choice and thresholds per
   project with hints, the MCP tool `cockpit_settings`, and the Cockpit tool window; behaviours
@@ -155,7 +157,12 @@ series, the person's choice of tiles with thresholds, and the Cockpit tool windo
     in an error and calls refused (a missing right or a person's Deny), and the check gates that
     failed. `waiting_approvals` is the number of questions open in the Ferris IDEA window now, as
     the window counts them; a server without a window answers `null` and says why. Without a
-    session in the period: `not_enough_data`. [ADR-0034 decision 8, SPEC-0344]
+    session in the period: `not_enough_data`. **v3:** the tile also answers `inbox_open`, the
+    number of open items of the agent inbox (SPEC-0363 behaviours 59–65: what agents need from or
+    hand to the person, without the dismissed and the seen ones), counted from the session
+    registry of the workspace and the ticket store on every server, with or without a window, and
+    also when the tile has not enough data otherwise; in the Cockpit window selecting the tile
+    offers **Open inbox**. [ADR-0034 decision 8, SPEC-0344, SPEC-0363 behaviour 64]
 15. `pull_requests` comes only from a connected hosting service (ADR-0034 open question 5:
     off by default). v2 connects GitHub: the person sets, per project, the repository
     (`owner/name`, proposed from the `origin` remote) and the name of a keychain entry that
@@ -257,6 +264,10 @@ series, the person's choice of tiles with thresholds, and the Cockpit tool windo
   the chosen tiles with values, a hint and a "Not enough data" tile, and is known to
   `tool_windows` as `cockpit` (behaviours 21, 22).
 - **AK-10** the existing AK-1 to AK-4 hold with the new tiles chosen off (behaviour 3).
+- **AK-11** `cockpit.rs`: `cockpit_agents_tile_counts_the_inbox`: a store with a question to the
+  person and an item assigned to the person by an agent gives `inbox_open` 2, also without a
+  session in the period; after one of them is dismissed in the inbox it gives 1 (behaviour 14 v3,
+  SPEC-0363 AK-33).
 
 ## Out of scope
 - **Connected services:** hosted CI runs and deployments; pull requests of hosts other than

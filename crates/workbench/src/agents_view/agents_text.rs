@@ -1,7 +1,9 @@
 //! Agent text in words and the safe start mode of the Agents tab (`SPEC-0357` v4 behaviours 29
-//! and 30, IMP-0589, IMP-0590): JSON an agent hands over is summarised (an error by its message, a
-//! model list by its count and names), long text is shortened, and the rest stays behind
-//! Details; a new session starts in the agent's mode that asks before changes.
+//! and 30, v4.1 behaviours 29, 32 and 33, IMP-0589, IMP-0590): terminal control codes are taken
+//! out of all agent text, a log line is shown by its level and message, JSON an agent hands over
+//! is summarised (an error by its message, a model list by its count and names), long text is
+//! shortened, and the full text replaces the summary on request; a model the person's plan does
+//! not include is recognised; a new session starts in the agent's mode that asks before changes.
 
 use ferris_idea_core::agent_host::Offer;
 
@@ -12,20 +14,144 @@ pub const SUMMARY_LINES: usize = 12;
 /// Model names a summary names (behaviour 29).
 const MODEL_NAMES: usize = 5;
 
-/// Agent text as shown: the summary, and whether Details has more.
+/// Agent text as shown: the summary, and the full text Show full text puts in its place.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Readable {
     /// What is shown.
     pub summary: String,
-    /// The summary left something out; Details shows the whole text.
+    /// The summary left something out; Show full text shows the whole text.
     pub shortened: bool,
+    /// The whole text: control codes taken out, JSON laid out on lines (v4.1 behaviour 29).
+    pub full: String,
+    /// How many more lines the full text has than the summary.
+    pub more_lines: usize,
+}
+
+/// `text` without terminal control codes (v4.1 behaviour 29), shared with the session sentences
+/// of `SPEC-0363`.
+pub use ferris_idea_core::ai_sessions::clean;
+
+/// The words of a log level, if `w` is one.
+fn level_word(w: &str) -> Option<&'static str> {
+    Some(match w {
+        "ERROR" => "Error",
+        "WARN" | "WARNING" => "Warning",
+        "INFO" => "Info",
+        "DEBUG" => "Debug",
+        "TRACE" => "Trace",
+        _ => return None,
+    })
+}
+
+/// Whether `w` is a time stamp of a log line (`2026-12-01T20:15:03.123Z`, `20:15:03`).
+fn is_timestamp(w: &str) -> bool {
+    w.len() >= 8
+        && w.starts_with(|c: char| c.is_ascii_digit())
+        && w.contains(':')
+        && w.chars()
+            .all(|c| c.is_ascii_digit() || matches!(c, '-' | ':' | '.' | 'T' | 'Z' | '+'))
+}
+
+/// `rest` without the targets and spans a log line names before its message
+/// (`session_loop{id=1}: codex_core::codex: `): the first may be a plain name, later ones are
+/// paths (`a::b`) or spans (`name{…}`), so a message such as "error: x" is kept.
+fn strip_targets(mut rest: &str) -> &str {
+    let mut first = true;
+    loop {
+        let b = rest.as_bytes();
+        let mut end = 0;
+        let mut path = false;
+        loop {
+            while end < b.len() && (b[end].is_ascii_alphanumeric() || b[end] == b'_') {
+                end += 1;
+            }
+            if end > 0 && rest[end..].starts_with("::") {
+                end += 2;
+                path = true;
+                continue;
+            }
+            break;
+        }
+        if end == 0 || !b[0].is_ascii_alphabetic() {
+            return rest;
+        }
+        let mut span = false;
+        if rest[end..].starts_with('{') {
+            let mut depth = 0usize;
+            let mut close = None;
+            for (i, c) in rest[end..].char_indices() {
+                match c {
+                    '{' => depth += 1,
+                    '}' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            close = Some(end + i + 1);
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            match close {
+                Some(c) => end = c,
+                None => return rest,
+            }
+            span = true;
+        }
+        match rest[end..].strip_prefix(": ") {
+            Some(after) if first || path || span => rest = after,
+            _ => return rest,
+        }
+        first = false;
+    }
+}
+
+/// A log line of a Rust program (`tracing` or `env_logger`) by its level and message
+/// (v4.1 behaviour 29): `Error: the message`.
+fn log_line(line: &str) -> Option<String> {
+    let t = line.trim_start();
+    if let Some(inner) = t.strip_prefix('[') {
+        let (head, msg) = inner.split_once(']')?;
+        let mut words = head.split_whitespace();
+        let level = level_word(words.next().filter(|w| is_timestamp(w)).and(words.next())?)?;
+        return Some(format!("{level}: {}", msg.trim()));
+    }
+    let (first, rest) = t.split_once(char::is_whitespace)?;
+    let (level, rest) = if is_timestamp(first) {
+        let rest = rest.trim_start();
+        let (lvl, rest) = rest.split_once(char::is_whitespace)?;
+        (level_word(lvl)?, rest.trim_start())
+    } else {
+        let level = level_word(first)?;
+        let rest = rest.trim_start();
+        // Without a time stamp a target must follow, or it is no log line.
+        let msg = strip_targets(rest);
+        if msg.len() == rest.len() {
+            return None;
+        }
+        (level, rest)
+    };
+    Some(format!("{level}: {}", strip_targets(rest).trim()))
 }
 
 /// `text` in words (behaviour 29).
 pub fn readable(text: &str) -> Readable {
+    let cleaned = clean(text);
+    let mut collapsed = false;
+    let lines: Vec<String> = cleaned
+        .lines()
+        .map(|l| match log_line(l) {
+            Some(w) => {
+                collapsed = true;
+                w
+            }
+            None => l.to_owned(),
+        })
+        .collect();
+    let joined = lines.join("\n");
     let mut summary = String::new();
     let mut replaced = false;
-    let mut rest = text;
+    let mut rest = joined.as_str();
     while let Some((before, value, after)) = next_json(rest) {
         summary.push_str(before);
         summary.push_str(&describe(&value));
@@ -35,11 +161,42 @@ pub fn readable(text: &str) -> Readable {
     summary.push_str(rest);
     let summary = summary.trim().to_owned();
     let (summary, cut) = shorten(&summary);
+    let full = full_text(&cleaned);
+    let more_lines = full.lines().count().saturating_sub(summary.lines().count());
     Readable {
         summary,
-        shortened: replaced || cut,
+        shortened: replaced || cut || collapsed,
+        full,
+        more_lines,
     }
 }
+
+/// The full text of agent text (v4.1 behaviour 29): control codes taken out, each JSON object or
+/// array laid out on lines of its own.
+pub fn full_text(text: &str) -> String {
+    let text = clean(text);
+    let mut out = String::new();
+    let mut rest = text.as_str();
+    while let Some((before, value, after)) = next_json(rest) {
+        let before = before.trim_end_matches([' ', '\t']);
+        out.push_str(before);
+        if !out.is_empty() && !out.ends_with('\n') {
+            out.push('\n');
+        }
+        out.push_str(&serde_json::to_string_pretty(&value).unwrap_or_default());
+        let after = after.trim_start_matches([' ', '\t']);
+        if !after.is_empty() && !after.starts_with('\n') {
+            out.push('\n');
+        }
+        rest = after;
+    }
+    out.push_str(rest);
+    out.trim().to_owned()
+}
+
+/// The model named by an agent's error that the person's plan does not include (v4.1
+/// behaviour 33), shared with the error sentences of `SPEC-0363` behaviour 33.
+pub use ferris_idea_core::ai_sessions::errors::plan_model_error;
 
 /// The first JSON object or array in `text` with at least one field or item, and the text
 /// around it.
@@ -178,34 +335,7 @@ fn shorten(text: &str) -> (String, bool) {
     (out, cut)
 }
 
-/// The words of a mode: lowercase, `-` and `_` as spaces, camel case split.
-fn words(s: &str) -> String {
-    let mut out = String::new();
-    let mut prev_lower = false;
-    for ch in s.chars() {
-        if ch.is_uppercase() && prev_lower {
-            out.push(' ');
-        }
-        prev_lower = ch.is_lowercase();
-        out.extend(ch.to_lowercase());
-    }
-    out.replace(['-', '_'], " ").replace('\'', "")
-}
-
-/// Whether mode `o` lets the agent edit or run commands without asking (behaviour 30).
-pub fn without_questions(o: &Offer) -> bool {
-    let w = format!("{} {}", words(&o.id), words(&o.name));
-    [
-        "full access",
-        "bypass",
-        "yolo",
-        "dont ask",
-        "auto edit",
-        "accept edits",
-    ]
-    .iter()
-    .any(|k| w.contains(k))
-}
+pub use ferris_idea_core::ai_sessions::modes::{without_questions, words};
 
 /// How safe mode `o` is to start in: 0 the agent's "default", 1 a mode that asks, 2 read-only;
 /// `None` for a mode without questions or an unknown one.
@@ -361,5 +491,133 @@ mod tests {
         assert!(without_questions(&codex[2]) && !without_questions(&codex[1]));
         assert!(without_questions(&claude[3]) && without_questions(&gemini[2]));
         assert!(without_questions(&offers(&[("dontAsk", "Don't ask")])[0]));
+    }
+
+    /// `SPEC-0357` v4.1 AK-16: terminal control codes are taken out of agent text; line feeds and
+    /// tabs stay.
+    #[test]
+    fn terminal_control_codes_are_taken_out() {
+        assert_eq!(
+            clean("\u{1b}[31mred\u{1b}[0m and \u{1b}[1;38;5;208mbold\u{1b}[m"),
+            "red and bold"
+        );
+        assert_eq!(clean("\u{1b}]0;title\u{7}after"), "after");
+        assert_eq!(
+            clean("\u{1b}]8;;https://example.org\u{1b}\\link\u{1b}]8;;\u{1b}\\"),
+            "link"
+        );
+        assert_eq!(clean("\u{1b}(Bplain\u{1b}=x"), "plainx");
+        assert_eq!(clean("\u{9b}2Kgone"), "gone");
+        assert_eq!(clean("a\u{7}b\u{0}c\u{8}d\u{7f}e"), "abcde");
+        assert_eq!(
+            clean("one\r\ntwo\rthree\n\tfour"),
+            "one\ntwo\nthree\n\tfour"
+        );
+        assert_eq!(
+            clean("safe\u{202e}txt.exe\u{2066}x\u{2069}"),
+            "safetxt.exex"
+        );
+        assert_eq!(clean("trailing escape \u{1b}"), "trailing escape ");
+        // Masking and summarising see the cleaned text.
+        let r = readable("\u{1b}[33mwarning\u{1b}[0m: {\"message\":\"x\",\"code\":1}");
+        assert_eq!(r.summary, "warning: x");
+        assert!(!r.full.contains('\u{1b}'));
+    }
+
+    /// `SPEC-0357` v4.1 AK-16: a log line of a Rust program is shown by its level and message.
+    #[test]
+    fn a_log_line_is_shown_by_level_and_message() {
+        let codex = "\u{1b}[2m2026-12-01T20:15:03.123456Z\u{1b}[0m \u{1b}[31mERROR\u{1b}[0m \u{1b}[2mcodex_acp::thread\u{1b}[0m\u{1b}[2m:\u{1b}[0m turn failed: {\"error\":{\"message\":\"The 'gpt-6.2-sol' model is not supported when using Codex with a ChatGPT account.\"}}";
+        let r = readable(codex);
+        assert_eq!(
+            r.summary,
+            "Error: turn failed: The 'gpt-6.2-sol' model is not supported when using Codex with a ChatGPT account."
+        );
+        assert!(r.shortened);
+        assert!(
+            r.full.starts_with(
+                "2026-12-01T20:15:03.123456Z ERROR codex_acp::thread: turn failed:\n{"
+            ),
+            "{}",
+            r.full
+        );
+        assert!(r.full.contains("\n  \"error\": {\n"), "{}", r.full);
+        assert!(r.more_lines > 0);
+        assert_eq!(
+            readable(
+                "2026-12-01T20:15:03Z  WARN session_loop{thread_id=7}: codex_core::codex: slow"
+            )
+            .summary,
+            "Warning: slow"
+        );
+        assert_eq!(
+            readable("[2026-12-01T20:15:03Z INFO  codex_acp] listening").summary,
+            "Info: listening"
+        );
+        assert_eq!(
+            readable("DEBUG codex_acp::agent: hello").summary,
+            "Debug: hello"
+        );
+        // Not log lines: kept as they are.
+        for plain in [
+            "ERROR: disk full",
+            "INFO is not a target",
+            "12:00 meeting",
+            "[x] done",
+        ] {
+            let r = readable(plain);
+            assert_eq!(r.summary, plain);
+            assert!(!r.shortened, "{plain}");
+        }
+    }
+
+    /// `SPEC-0357` v4.1 AK-17: the full text has every line, JSON laid out, and says how many
+    /// lines more than the summary it has.
+    #[test]
+    fn the_full_text_has_every_line_and_json_laid_out() {
+        let long = (0..30)
+            .map(|i| format!("line {i}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let r = readable(&long);
+        assert_eq!(r.full, long);
+        assert_eq!(r.more_lines, 30 - SUMMARY_LINES);
+        let j = readable(r#"error: {"code":1,"message":"boom"} Some(Other)"#);
+        assert_eq!(j.summary, "error: boom");
+        assert_eq!(
+            j.full,
+            "error:\n{\n  \"code\": 1,\n  \"message\": \"boom\"\n}\nSome(Other)"
+        );
+        assert_eq!(j.more_lines, 5);
+        let plain = readable("just words");
+        assert_eq!((plain.full.as_str(), plain.more_lines), ("just words", 0));
+    }
+
+    /// `SPEC-0357` v4.1 AK-18: an error about a model the plan does not include names the model.
+    #[test]
+    fn a_model_outside_the_plan_is_recognised() {
+        assert_eq!(
+            plan_model_error(
+                "The 'gpt-6.2-sol' model is not supported when using Codex with a ChatGPT account."
+            )
+            .as_deref(),
+            Some("gpt-6.2-sol")
+        );
+        assert_eq!(
+            plan_model_error(r#"{"error":{"message":"model_not_in_accessible_catalog: gpt-x"}}"#)
+                .as_deref(),
+            Some("gpt-x")
+        );
+        assert_eq!(
+            plan_model_error(r#"{"error":{"code":"model_not_in_accessible_catalog","message":"Model \"o9\" is not available"}}"#)
+                .as_deref(),
+            Some("o9")
+        );
+        assert_eq!(
+            plan_model_error("model_not_in_accessible_catalog").as_deref(),
+            Some("")
+        );
+        assert_eq!(plan_model_error("the model answered: done"), None);
+        assert_eq!(plan_model_error("Authentication required"), None);
     }
 }

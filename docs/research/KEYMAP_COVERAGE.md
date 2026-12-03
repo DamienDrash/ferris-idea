@@ -39,7 +39,7 @@ The reference's macOS keymap binds **419** actions.
 | action missing | 35 | 8.4 % | — |
 | **action present** | **384** | **91.6 %** | 100.0 % |
 
-Chords on which Ferris IDEA's keymap binds an action the reference keymap does not bind there: 5
+Chords on which Ferris IDEA's keymap binds an action the reference keymap does not bind there: 8
 (table below). Shortcuts of Ferris IDEA on chords the reference keymap leaves free: 15.
 
 | Area | Bound in the reference | same | different shortcut | exists without shortcut | missing | present |
@@ -78,6 +78,9 @@ Every shortcut by which the bundled keymap differs from the upstream files
 | `CheckinProject` | add | `meta K` | SPEC-0063 | Commit has its key in the reference from the version control plugin's own declaration, which the keymap files do not hold. |
 | `CodeCompletion` | add | `alt ESCAPE` | IMP-0032 | macOS takes Control+Space to switch the input source on Macs with several keyboard layouts, so completion gets a second key; Control+Space stays. |
 | `ExternalSystem.ProjectRefreshAction` | add | `shift meta I` | SPEC-0100 | Sync of the changed build files has its key in the reference from the Maven and Gradle plugins, not from the keymap files. |
+| `FerrisIDEA.AiNextNeedsYou` | add | `F2` | SPEC-0363 | The next session that needs you shares the key of Next Highlighted Error; it runs while the AI Chat window has the focus. |
+| `FerrisIDEA.AiPreviousNeedsYou` | add | `shift F2` | SPEC-0363 | The previous session that needs you shares the key of Previous Highlighted Error; it runs while the AI Chat window has the focus. |
+| `FerrisIDEA.AiStop` | add | `meta F2` | SPEC-0363 | Stop of the AI Chat window shares the key of Stop; it runs while that window has the focus. |
 | `FerrisIDEA.Database.ShowDdl` | add | `alt shift meta D` | SPEC-0089 | An action of Ferris IDEA's own: the key of Edit Source already opens the properties in the Database tool window. |
 | `Hotswap` | add | `control alt shift F9` | SPEC-0091 | Reload Changed Classes has no key in the keymap files; Ferris IDEA gives it a free one. |
 | `MaximizeEditorInSplit` | add | `shift meta QUOTE` | SPEC-0059 | Shares the key of Maximize Tool Window; the focused part decides which of the two runs. |
@@ -103,7 +106,10 @@ while the reference keymap binds other actions to it.
 |---|---|---|---|
 | `BACK_SPACE` | `UsageView.Exclude` | `$Delete` (present), `EditorBackSpace` (present) | shared: the keymap offers both, the focused part decides |
 | `DELETE` | `UsageView.Exclude` | `$Delete` (present), `EditorDelete` (present) | shared: the keymap offers both, the focused part decides |
+| `F2` | `FerrisIDEA.AiNextNeedsYou` | `ChangesView.Rename` (present), `Git.Rename.Local.Branch` (present), `Git.Reword.Commit` (present), `GotoNextError` (present), `ShelvedChanges.Rename` (missing), `XDebugger.SetValue` (present) | shared: the keymap offers both, the focused part decides |
 | `control alt E` | `ToggleInSelection` | `ToggleFindInSelection` (present) | the same command under Ferris IDEA's id |
+| `meta F2` | `FerrisIDEA.AiStop` | `Stop` (present) | shared: the keymap offers both, the focused part decides |
+| `shift F2` | `FerrisIDEA.AiPreviousNeedsYou` | `GotoPreviousError` (present) | shared: the keymap offers both, the focused part decides |
 | `shift meta QUOTE` | `MaximizeEditorInSplit` | `MaximizeToolWindow` (present) | shared: the keymap offers both, the focused part decides |
 | `shift meta T` | `ReopenClosedTab` | `GotoTest` (present), `ServiceView.ShowServices` (missing) | Ferris IDEA's action runs; `GotoTest` yields the chord and is reached through its menu and Find Action |
 

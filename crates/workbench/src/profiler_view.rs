@@ -3,14 +3,15 @@
 //! bytes; the process list attaches to a running program (`SPEC-0251`). Frames outside the
 //! project are dimmed and "Only project code" filters them (`SPEC-0120` v5 behaviours 11, 12); a
 //! click on a line's cost in the editor selects its function here (v5 behaviour 10). Java
-//! profiles also read in total time and add a timeline and an event list (v6 behaviours 13–15).
+//! profiles also read in total time and add a timeline and an event list (v6 behaviours 13–15);
+//! the timeline zooms and draws the CPU load above the threads (v7 behaviour 14).
 
 use std::collections::HashSet;
 use std::path::PathBuf;
 
 use ferris_idea_profiler::{
-    HotSpot, Kind, ProcessInfo, Profile, ProfileEvent, ProfileNode, ProfileRun, Timeline, Unit,
-    ViewSettings, hot_spots,
+    HotSpot, Kind, ProcessInfo, Profile, ProfileEvent, ProfileNode, ProfileRun, SLICES, TimeWindow,
+    Timeline, Unit, ViewSettings, hot_spots,
 };
 use gpui::{
     Context, EventEmitter, FocusHandle, KeyDownEvent, Window, div, prelude::*, px, relative, rgb,
@@ -52,15 +53,18 @@ pub enum ProfilerTab {
     Timeline,
     /// The recording's events (v6 behaviour 15).
     Events,
+    /// Every event type of the recording by category (v8 behaviour 18).
+    Types,
 }
 
 impl ProfilerTab {
-    const ALL: [ProfilerTab; 5] = [
+    const ALL: [ProfilerTab; 6] = [
         Self::CallTree,
         Self::HotSpots,
         Self::FlameGraph,
         Self::Timeline,
         Self::Events,
+        Self::Types,
     ];
 
     fn label(self) -> &'static str {
@@ -70,6 +74,7 @@ impl ProfilerTab {
             Self::FlameGraph => "Flame Graph",
             Self::Timeline => "Timeline",
             Self::Events => "Events",
+            Self::Types => "Event Types",
         }
     }
 }
@@ -107,6 +112,12 @@ pub struct ProfilerView {
     folded: Option<Profile>,
     /// "Total time" instead of "CPU time" (`SPEC-0120` v6 behaviour 13).
     total_time: bool,
+    /// "Allocations" instead of either (`SPEC-0120` v9 behaviour 13).
+    allocations: bool,
+    /// The zoomed part of the Timeline; `None` is the whole recording (v7 behaviour 14).
+    window: Option<TimeWindow>,
+    /// The event type the Events view lists; `None` lists the events of v6 behaviour 15.
+    event_type: Option<String>,
     focus: FocusHandle,
 }
 
@@ -230,7 +241,11 @@ fn event_text(e: &ProfileEvent) -> String {
         } else {
             "–".into()
         },
-        e.kind.label(),
+        if e.kind == ferris_idea_profiler::EventKind::Other {
+            e.name.as_str()
+        } else {
+            e.kind.label()
+        },
         e.thread.as_deref().unwrap_or("–"),
     );
     if !e.detail.is_empty() {
@@ -261,6 +276,9 @@ impl ProfilerView {
             only_project: false,
             folded: None,
             total_time: false,
+            allocations: false,
+            window: None,
+            event_type: None,
             focus: cx.focus_handle(),
         }
     }
@@ -271,6 +289,7 @@ impl ProfilerView {
         let kept = ViewSettings::load(&root.join(ferris_idea_profiler::PROFILES_DIR));
         self.only_project = kept.only_project_code;
         self.total_time = kept.total_time;
+        self.allocations = kept.allocations;
         self.root = Some(root);
     }
 
@@ -278,6 +297,41 @@ impl ProfilerView {
     /// have it.
     pub fn total_time(&self) -> bool {
         self.total_time
+    }
+
+    /// Whether "Allocations" is chosen (v9 behaviour 13); it applies to profiles that have them.
+    pub fn allocations(&self) -> bool {
+        self.allocations
+    }
+
+    /// Whether the profile shown has allocations from its recording.
+    pub fn has_allocations(&self) -> bool {
+        self.run()
+            .is_some_and(|r| r.profile.allocations().is_some())
+    }
+
+    /// Chooses CPU time, total time or allocations and keeps the choice for the project.
+    fn set_time(&mut self, total: bool, allocations: bool, cx: &mut Context<Self>) {
+        self.allocations = allocations;
+        self.total_time = total && !allocations;
+        self.save_settings();
+        let tab = self.tab;
+        self.reshape();
+        self.tab = tab;
+        self.rebuild();
+        cx.emit(ProfilerEvent::Changed);
+        cx.notify();
+    }
+
+    /// `T`: CPU time, total time, allocations (where recorded), CPU time again.
+    fn next_time(&mut self, cx: &mut Context<Self>) {
+        let allocs = self.allocations && self.has_allocations();
+        match (self.total_time, allocs) {
+            (_, true) => self.set_time(false, false, cx),
+            (true, false) if self.has_allocations() => self.set_time(false, true, cx),
+            (true, false) => self.set_time(false, false, cx),
+            (false, false) => self.set_time(true, false, cx),
+        }
     }
 
     /// Whether the profile shown has total time, so the choice is offered.
@@ -290,23 +344,88 @@ impl ProfilerView {
         self.run()?.profile.timeline.as_ref()
     }
 
+    /// The events the Events view lists: those of one type after Enter in Event Types, else the
+    /// events of v6 behaviour 15 (v8 behaviour 18).
+    fn shown_events(&self) -> Vec<&ProfileEvent> {
+        let Some(t) = self.timeline() else {
+            return Vec::new();
+        };
+        match &self.event_type {
+            Some(name) => t.events_of(name),
+            None => t.events.iter().collect(),
+        }
+    }
+
+    /// The properties pane of the selected event: its type, properties and stack (v8 behaviour
+    /// 18); `None` outside the Events view.
+    pub fn properties_text(&self) -> Option<Vec<String>> {
+        if self.tab != ProfilerTab::Events {
+            return None;
+        }
+        let e = *self.shown_events().get(self.selected)?;
+        let mut out = vec![format!("Type  {}", e.name)];
+        out.extend(e.properties.iter().map(|(k, v)| format!("{k} = {v}")));
+        if !e.frames.is_empty() {
+            out.push("Stack".into());
+            out.extend(
+                e.frames
+                    .iter()
+                    .map(|f| format!("  {}{}", f.name, location_label(&f.location))),
+            );
+        }
+        Some(out)
+    }
+
+    /// The part of the recording the Timeline shows (v7 behaviour 14).
+    pub fn time_window(&self) -> Option<TimeWindow> {
+        let t = self.timeline()?;
+        Some(self.window.unwrap_or(TimeWindow::whole(t.span_ms)))
+    }
+
+    /// The CPU row of the Timeline: the shown part, the zoom and the highest loads in it.
+    pub fn cpu_text(&self) -> Option<String> {
+        let (t, w) = (self.timeline()?, self.time_window()?);
+        let zoom = w.zoom(t.span_ms);
+        let mut text = format!("CPU  {}–{}", ms_label(w.from_ms), ms_label(w.to_ms));
+        if zoom > 1.01 {
+            text.push_str(&format!(" ×{zoom:.0}"));
+        }
+        let peak = t.cpu_curve(w, SLICES).into_iter().flatten().fold(
+            None,
+            |m: Option<(f64, f64)>, (j, a)| {
+                Some(m.map_or((j, a), |(mj, ma)| (mj.max(j), ma.max(a))))
+            },
+        );
+        match peak {
+            Some((jvm, all)) => text.push_str(&format!(
+                "  JVM up to {} · machine {}",
+                percent(jvm, 1.0),
+                percent(all, 1.0)
+            )),
+            None => text.push_str("  no CPU load recorded"),
+        }
+        Some(text)
+    }
+
+    /// Zooms (`factor` 2 in, 0.5 out), moves (`pan` shares of the width) or resets the Timeline.
+    fn move_window(&mut self, factor: f64, pan: f64) {
+        let Some((span, w)) = self.timeline().map(|t| t.span_ms).zip(self.time_window()) else {
+            return;
+        };
+        let w = w.zoomed(factor, span).panned(pan, span);
+        self.window = (w != TimeWindow::whole(span)).then_some(w);
+    }
+
     /// The views the profile shown has: Timeline and Events only with a timeline.
     pub fn tabs(&self) -> Vec<ProfilerTab> {
-        let n = if self.timeline().is_some() { 5 } else { 3 };
+        let n = if self.timeline().is_some() { 6 } else { 3 };
         ProfilerTab::ALL[..n].to_vec()
     }
 
     /// Switches between CPU and total time (`T`, the header's choice) and keeps the choice for the
     /// project (`SPEC-0120` v6 behaviour 13).
     pub fn toggle_total_time(&mut self, cx: &mut Context<Self>) {
-        self.total_time = !self.total_time;
-        self.save_settings();
-        let tab = self.tab;
-        self.reshape();
-        self.tab = tab;
-        self.rebuild();
-        cx.emit(ProfilerEvent::Changed);
-        cx.notify();
+        self.set_time(!self.total_time, false, cx);
     }
 
     fn save_settings(&self) {
@@ -315,6 +434,7 @@ impl ProfilerView {
             let _ = ViewSettings {
                 only_project_code: self.only_project,
                 total_time: self.total_time,
+                allocations: self.allocations,
             }
             .save(&dir);
         }
@@ -322,7 +442,11 @@ impl ProfilerView {
 
     /// The profile the tree views read: total time when chosen and recorded.
     fn timed(&self) -> Option<&Profile> {
-        Some(self.run()?.profile.of_time(self.total_time))
+        let p = &self.run()?.profile;
+        match p.allocations() {
+            Some(a) if self.allocations => Some(a),
+            _ => Some(p.of_time(self.total_time)),
+        }
     }
 
     /// Whether "Only project code" is on.
@@ -350,6 +474,8 @@ impl ProfilerView {
 
     /// Hot spots, the folded tree and the opened path after the profile or the filter changed.
     fn reshape(&mut self) {
+        self.window = None;
+        self.event_type = None;
         self.expanded.clear();
         self.selected = 0;
         self.flame_selected = None;
@@ -481,9 +607,11 @@ impl ProfilerView {
                 .map(|t| vec![false; t.lanes.len()])
                 .unwrap_or_default(),
             ProfilerTab::Events => self
-                .timeline()
-                .map(|t| t.events.iter().map(|e| !e.in_project()).collect())
-                .unwrap_or_default(),
+                .shown_events()
+                .iter()
+                .map(|e| !e.in_project())
+                .collect(),
+            ProfilerTab::Types => vec![false; self.row_count()],
         }
     }
 
@@ -494,7 +622,8 @@ impl ProfilerView {
             ProfilerTab::HotSpots => self.spots.len(),
             ProfilerTab::FlameGraph => 0,
             ProfilerTab::Timeline => self.timeline().map_or(0, |t| t.lanes.len()),
-            ProfilerTab::Events => self.timeline().map_or(0, |t| t.events.len()),
+            ProfilerTab::Events => self.shown_events().len(),
+            ProfilerTab::Types => self.timeline().map_or(0, |t| t.types.len()),
         }
     }
 
@@ -699,7 +828,9 @@ impl ProfilerView {
                     Unit::Bytes => format!("{} held", time_label(p.unit, p.total)),
                 };
                 let end = end_label(run.timed_out, run.exit_code, run.exit_unknown);
-                let time = if self.total_time && p.total_time.is_some() {
+                let time = if self.allocations && p.allocations().is_some() {
+                    " · allocations"
+                } else if self.total_time && p.total_time.is_some() {
                     " · total time"
                 } else {
                     ""
@@ -786,9 +917,17 @@ impl ProfilerView {
                 .timeline()
                 .map(|t| t.lanes.iter().map(|l| lane_text(t, l)).collect())
                 .unwrap_or_default(),
-            ProfilerTab::Events => self
+            ProfilerTab::Events => self.shown_events().into_iter().map(event_text).collect(),
+            ProfilerTab::Types => self
                 .timeline()
-                .map(|t| t.events.iter().map(event_text).collect())
+                .map(|t| {
+                    t.types
+                        .iter()
+                        .map(|ty| {
+                            format!("{}  ›  {}  {}", ty.category.join(" › "), ty.label, ty.count)
+                        })
+                        .collect()
+                })
                 .unwrap_or_default(),
         }
     }
@@ -808,10 +947,9 @@ impl ProfilerView {
             ProfilerTab::FlameGraph => node_at(&p.roots, self.flame_selected.as_ref()?)?
                 .location
                 .clone(),
-            ProfilerTab::Timeline => None,
+            ProfilerTab::Timeline | ProfilerTab::Types => None,
             ProfilerTab::Events => self
-                .timeline()?
-                .events
+                .shown_events()
                 .get(self.selected)?
                 .frame()?
                 .location
@@ -837,10 +975,31 @@ impl ProfilerView {
             "1" => self.set_tab(ProfilerTab::CallTree),
             "2" => self.set_tab(ProfilerTab::HotSpots),
             "3" => self.set_tab(ProfilerTab::FlameGraph),
-            "4" | "5" if tabs.len() < 5 => return true,
+            "4" | "5" | "6" if tabs.len() < 5 => return true,
             "4" => self.set_tab(ProfilerTab::Timeline),
-            "5" => self.set_tab(ProfilerTab::Events),
-            "t" if self.has_total_time() => self.toggle_total_time(cx),
+            "5" => {
+                self.event_type = None;
+                self.set_tab(ProfilerTab::Events);
+            }
+            "6" => self.set_tab(ProfilerTab::Types),
+            // Enter on an event type lists its events with their properties (v8 behaviour 18).
+            "enter" if self.tab == ProfilerTab::Types => {
+                let name = self
+                    .timeline()
+                    .and_then(|t| t.types.get(self.selected))
+                    .map(|t| t.name.clone());
+                if name.is_some() {
+                    self.event_type = name;
+                    self.set_tab(ProfilerTab::Events);
+                }
+            }
+            "t" if self.has_total_time() => self.next_time(cx),
+            // Zoom and move the Timeline (v7 behaviour 14).
+            "=" | "+" if self.tab == ProfilerTab::Timeline => self.move_window(2.0, 0.0),
+            "-" if self.tab == ProfilerTab::Timeline => self.move_window(0.5, 0.0),
+            "left" if self.tab == ProfilerTab::Timeline => self.move_window(1.0, -0.25),
+            "right" if self.tab == ProfilerTab::Timeline => self.move_window(1.0, 0.25),
+            "0" if self.tab == ProfilerTab::Timeline => self.window = None,
             "enter" if self.tab == ProfilerTab::Timeline => {
                 let lane = self
                     .timeline()
@@ -1037,8 +1196,14 @@ impl ProfilerView {
         let Some(t) = self.timeline() else {
             return div().into_any_element();
         };
-        let span = t.span_ms.max(1.0);
-        let at = |ms: f64| (ms / span).clamp(0.0, 1.0) as f32;
+        let w = self.window.unwrap_or(TimeWindow::whole(t.span_ms));
+        let width = (w.to_ms - w.from_ms).max(1.0);
+        // Left edge and width of `start..start + duration` in the window, clipped to it.
+        let seg = |start: f64, duration: f64| {
+            let (a, b) = (start.max(w.from_ms), (start + duration).min(w.to_ms));
+            (b >= a && start <= w.to_ms)
+                .then(|| (((a - w.from_ms) / width) as f32, ((b - a) / width) as f32))
+        };
         let run_tone = p.console_ansi[2];
         let wait_tone = p.console_ansi[3];
         let gc_tone = p.console_ansi[1];
@@ -1064,8 +1229,29 @@ impl ProfilerView {
             .events
             .iter()
             .filter(|e| e.kind == ferris_idea_profiler::EventKind::Gc)
-            .map(|e| mark(at(e.start_ms), at(e.duration_ms), (gc_tone << 8) | 0xcc))
+            .filter_map(|e| seg(e.start_ms, e.duration_ms))
+            .map(|(left, w)| mark(left, w, (gc_tone << 8) | 0xcc))
             .collect();
+        // The CPU curve: the machine's load pale behind the JVM's.
+        let column = 1.0 / SLICES as f32;
+        let cpu_bars = t
+            .cpu_curve(w, SLICES)
+            .into_iter()
+            .enumerate()
+            .flat_map(|(k, v)| {
+                v.into_iter().flat_map(move |(jvm, all)| {
+                    [(all, 0x40), (jvm, 0xcc)].map(|(share, alpha)| {
+                        div()
+                            .absolute()
+                            .bottom_0()
+                            .left(relative(k as f32 * column))
+                            .w(relative(column))
+                            .h(relative(share as f32))
+                            .bg(rgba((run_tone << 8) | alpha))
+                    })
+                })
+            });
+        let cpu_text = self.cpu_text().unwrap_or_default();
         let gc_count = gcs.len();
         let mut list = div()
             .id("profiler-timeline")
@@ -1073,6 +1259,27 @@ impl ProfilerView {
             .min_h_0()
             .overflow_y_scroll()
             .px_1()
+            .child(
+                div()
+                    .h(px(30.))
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .px_2()
+                    .text_sm()
+                    .text_color(c(p.ui_muted))
+                    .id("profiler-cpu-row")
+                    .semantics(Semantics::new(Role::Label).name(cpu_text.clone()))
+                    .child(
+                        div()
+                            .w(px(460.))
+                            .flex_none()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .child(cpu_text),
+                    )
+                    .child(bar(("profiler-cpu-lane", 0)).h(px(26.)).children(cpu_bars)),
+            )
             .child(
                 div()
                     .h(px(22.))
@@ -1097,29 +1304,32 @@ impl ProfilerView {
             );
         for (i, lane) in t.lanes.iter().enumerate() {
             let on = i == self.selected;
-            let most = lane.slices.iter().copied().max().unwrap_or(0).max(1);
-            let slice = 1.0 / lane.slices.len().max(1) as f32;
-            let running = lane
-                .slices
-                .iter()
+            let counts = lane.counts(t.span_ms, (w.from_ms, w.to_ms), SLICES);
+            let most = counts.iter().copied().max().unwrap_or(0).max(1);
+            let slice = 1.0 / SLICES as f32;
+            let running = counts
+                .into_iter()
                 .enumerate()
-                .filter(|(_, n)| **n > 0)
+                .filter(|(_, n)| *n > 0)
                 .map(|(k, n)| {
-                    let alpha = 0x40 + (0xbf * *n / most).min(0xbf);
+                    let alpha = 0x40 + (0xbf * n / most).min(0xbf);
                     mark(k as f32 * slice, slice, (run_tone << 8) | alpha)
                 });
             let waits = t
                 .events
                 .iter()
                 .filter(|e| e.kind.waits() && e.thread.as_deref() == Some(lane.thread.as_str()))
-                .map(|e| mark(at(e.start_ms), at(e.duration_ms), (wait_tone << 8) | 0x99));
-            let life = div()
-                .absolute()
-                .top(px(6.))
-                .h(px(2.))
-                .left(relative(at(lane.start_ms)))
-                .w(relative(at(lane.end_ms - lane.start_ms)))
-                .bg(c(p.ui_dim));
+                .filter_map(|e| seg(e.start_ms, e.duration_ms))
+                .map(|(left, w)| mark(left, w, (wait_tone << 8) | 0x99));
+            let life = seg(lane.start_ms, lane.end_ms - lane.start_ms).map(|(left, w)| {
+                div()
+                    .absolute()
+                    .top(px(6.))
+                    .h(px(2.))
+                    .left(relative(left))
+                    .w(relative(w))
+                    .bg(c(p.ui_dim))
+            });
             let text = lane_text(t, lane);
             list = list.child(
                 div()
@@ -1152,7 +1362,7 @@ impl ProfilerView {
                     )
                     .child(
                         bar(("profiler-lane-bar", i))
-                            .child(life)
+                            .children(life)
                             .children(running)
                             .children(waits),
                     )
@@ -1240,6 +1450,19 @@ impl Render for ProfilerView {
         let tabs = self.tabs();
         let has_total = self.has_total_time();
         let total_time = self.total_time;
+        let allocations = self.allocations && self.has_allocations();
+        let choices: Vec<(&'static str, bool, bool, &'static str)> = [
+            ("CPU time", false, false, "profiler-cpu-time"),
+            ("Total time", true, false, "profiler-total-time"),
+        ]
+        .into_iter()
+        .chain(self.has_allocations().then_some((
+            "Allocations",
+            false,
+            true,
+            "profiler-allocations",
+        )))
+        .collect();
         let tab = self.tab;
         let failed = self.state.is_err();
         let memory = self.shown_kind() == Kind::Memory;
@@ -1263,10 +1486,13 @@ impl Render for ProfilerView {
                 "Width = share of the run, top calls below · click selects, double-click opens the source"
             }
             ProfilerTab::Timeline => {
-                "Threads over the run: life, running, waits; GC above · ↑↓ select · Enter shows its calls · T CPU/total time · Tab next view"
+                "Threads over the run: life, running, waits; CPU and GC above · ↑↓ select · Enter shows its calls · = − zoom · ←→ move · 0 all · T CPU/total time"
+            }
+            ProfilerTab::Types => {
+                "Every event type of the recording by category, with its count · Enter lists its events with their properties"
             }
             ProfilerTab::Events => {
-                "Events by start · ↑↓ select · Enter source · T CPU/total time · Tab next view"
+                "Events by start, properties below · ↑↓ select · Enter source · 5 these events · 6 all event types"
             }
         };
         let body = match (tab, self.run()) {
@@ -1346,6 +1572,36 @@ impl Render for ProfilerView {
                 }))
                 .into_any_element(),
         };
+        // The selected event's properties and stack below the Events list (v8 behaviour 18).
+        let body = match self.properties_text() {
+            Some(lines) => div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .child(body)
+                .child(
+                    div()
+                        .id("profiler-properties")
+                        .semantics(Semantics::new(Role::Group).name("Event properties"))
+                        .flex_none()
+                        .max_h(px(160.))
+                        .overflow_y_scroll()
+                        .border_t_1()
+                        .border_color(c(p.ui_dim))
+                        .px_3()
+                        .py_1()
+                        .font_family(crate::fonts::editor_family())
+                        .text_sm()
+                        .children(
+                            lines
+                                .into_iter()
+                                .map(|l| div().whitespace_nowrap().child(l)),
+                        ),
+                )
+                .into_any_element(),
+            None => body,
+        };
         div()
             .id("profiler-panel")
             // Keys of the window for the UI driver (SPEC-0319 v7 behaviour 56): F5 profiles again.
@@ -1373,6 +1629,10 @@ impl Render for ProfilerView {
                         "3",
                         "4",
                         "5",
+                        "6",
+                        "0",
+                        "=",
+                        "-",
                         "p",
                         "t",
                     ]),
@@ -1420,39 +1680,33 @@ impl Render for ProfilerView {
                             }))
                     }))
                     .when(has_total, |d| {
-                        d.children([("CPU time", false), ("Total time", true)].map(
-                            |(label, total)| {
-                                let on = total == total_time;
-                                div()
-                                    .id(label)
-                                    .relative()
-                                    .semantics(
-                                        Semantics::new(Role::RadioButton)
-                                            .name(label)
-                                            .selected(on)
-                                            .test_id(if total {
-                                                "profiler-total-time"
-                                            } else {
-                                                "profiler-cpu-time"
-                                            })
-                                            .action(AxAction::Click)
-                                            .effects(&[Effect::None]),
-                                    )
-                                    .px_2()
-                                    .py(px(2.))
-                                    .rounded(px(4.))
-                                    .when(on, |d| d.bg(c(p.tab_selected)))
-                                    .when(!on, |d| {
-                                        d.text_color(c(p.ui_muted)).hover(|s| s.bg(c(p.tab_hover)))
-                                    })
-                                    .child(label)
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        if this.total_time != total {
-                                            this.toggle_total_time(cx);
-                                        }
-                                    }))
-                            },
-                        ))
+                        d.children(choices.into_iter().map(|(label, total, allocs, test_id)| {
+                            let on = allocs == allocations && (allocs || total == total_time);
+                            div()
+                                .id(label)
+                                .relative()
+                                .semantics(
+                                    Semantics::new(Role::RadioButton)
+                                        .name(label)
+                                        .selected(on)
+                                        .test_id(test_id)
+                                        .action(AxAction::Click)
+                                        .effects(&[Effect::None]),
+                                )
+                                .px_2()
+                                .py(px(2.))
+                                .rounded(px(4.))
+                                .when(on, |d| d.bg(c(p.tab_selected)))
+                                .when(!on, |d| {
+                                    d.text_color(c(p.ui_muted)).hover(|s| s.bg(c(p.tab_hover)))
+                                })
+                                .child(label)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    if !on {
+                                        this.set_time(total, allocs, cx);
+                                    }
+                                }))
+                        }))
                     })
                     .child(
                         div()
@@ -1781,7 +2035,8 @@ jdk.ThreadSleep {\n  startTime = 10:00:00.100\n  duration = 600 ms\n  eventThrea
 jdk.GarbageCollection {\n  startTime = 10:00:00.200\n  duration = 4 ms\n  name = \"G1New\"\n  cause = \"G1 Evacuation Pause\"\n}\n\n\
 jdk.JavaMonitorWait {\n  startTime = 10:00:00.300\n  duration = 0,6 s\n  monitorClass = java.lang.Thread (classLoader = bootstrap)\n  eventThread = \"main\" (javaThreadId = 1)\n  stackTrace = [\n    java.lang.Object.wait(long)\n    java.lang.Thread.join() line: 1381\n  ]\n}\n\n\
 jdk.ExecutionSample {\n  startTime = 10:00:00.900\n  sampledThread = \"worker\" (javaThreadId = 17)\n  stackTrace = [\n    demo.Busy.inner(long) line: 6\n    demo.Busy.nap() line: 11\n  ]\n}\n\n\
-jdk.ThreadEnd {\n  startTime = 10:00:01.000\n  thread = \"main\" (javaThreadId = 1)\n}\n";
+jdk.ThreadEnd {\n  startTime = 10:00:01.000\n  thread = \"main\" (javaThreadId = 1)\n}\n\n\
+jdk.JVMInformation {\n  startTime = 10:00:00.010\n  jvmName = \"OpenJDK 64-Bit Server VM\"\n  javaArguments = \"demo.Busy --password secret\"\n}\n";
         let mut run = ProfileRun {
             plan: ferris_idea_profiler::ProfilePlan {
                 engine: ferris_idea_profiler::Engine::Jfr,
@@ -1846,6 +2101,18 @@ jdk.ThreadEnd {\n  startTime = 10:00:01.000\n  thread = \"main\" (javaThreadId =
             assert_eq!(lanes.len(), 2, "{lanes:?}");
             assert!(lanes[0].starts_with("main  0 ms–1.00 s  CPU 50.0 %  waited 600 ms"), "{lanes:?}");
             assert!(lanes[1].starts_with("worker  0 ms–1.00 s"), "{lanes:?}");
+            // v7: = zooms around the middle, → moves, 0 shows the whole recording again.
+            assert_eq!(v.cpu_text().unwrap(), "CPU  0 ms–1.00 s  no CPU load recorded");
+            v.press("=", cx);
+            assert_eq!(v.cpu_text().unwrap(), "CPU  250 ms–750 ms ×2  no CPU load recorded");
+            v.press("right", cx);
+            v.press("right", cx);
+            v.press("right", cx);
+            assert_eq!(v.time_window().unwrap().to_ms, 1000.0, "never past the end");
+            v.press("-", cx);
+            v.press("=", cx);
+            v.press("0", cx);
+            assert_eq!(v.time_window(), Some(TimeWindow::whole(1000.0)));
             v.press("down", cx);
             v.press("enter", cx);
             assert_eq!(v.tab(), ProfilerTab::CallTree);
@@ -1866,6 +2133,21 @@ jdk.ThreadEnd {\n  startTime = 10:00:01.000\n  thread = \"main\" (javaThreadId =
             );
             assert_eq!(rows[4], "+1.00 s  –  Thread end  main");
             assert_eq!(v.outside_rows(), vec![true, false, true, true, true]);
+            // v8: 6 lists every type; Enter lists its events, the properties below, secrets hidden.
+            v.press("6", cx);
+            let types = v.texts();
+            assert!(types.contains(&"Other  ›  jdk.JVMInformation  1".to_owned()), "{types:?}");
+            let at = types.iter().position(|t| t.contains("jdk.JVMInformation")).unwrap();
+            v.selected = at;
+            v.press("enter", cx);
+            assert_eq!(v.tab(), ProfilerTab::Events);
+            assert_eq!(v.texts(), vec!["+10 ms  –  jdk.JVMInformation  –"]);
+            let props = v.properties_text().unwrap();
+            assert!(props.contains(&"javaArguments = (hidden)".to_owned()), "{props:?}");
+            assert!(props.contains(&"jvmName = \"OpenJDK 64-Bit Server VM\"".to_owned()), "{props:?}");
+            // 5 lists the events of behaviour 15 again.
+            v.press("5", cx);
+            assert_eq!(v.texts().len(), 5);
             v.press("down", cx);
             v.press("enter", cx);
         });
@@ -1882,6 +2164,23 @@ jdk.ThreadEnd {\n  startTime = 10:00:01.000\n  thread = \"main\" (javaThreadId =
         view.update(cx, |v, cx| {
             v.press("t", cx);
             assert!(!v.total_time());
+            // v9: allocations of the same recording are the third time choice.
+            let mut run = timed_run(&root);
+            let text = "jdk.ThreadStart {\n  startTime = 10:00:00.000\n  thread = \"main\" (javaThreadId = 1)\n}\n\n\
+jdk.ObjectAllocationSample {\n  startTime = 10:00:00.100\n  objectClass = int[] (classLoader = bootstrap)\n  weight = 2,0 MB\n  eventThread = \"main\" (javaThreadId = 1)\n  stackTrace = [\n    demo.Busy.fill() line: 18\n  ]\n}\n";
+            run.profile.timeline.as_mut().unwrap().allocations =
+                ferris_idea_profiler::parse_jfr(text).timeline.unwrap().allocations;
+            v.show_run("allocs".into(), Ok(run), cx);
+            assert!(v.has_allocations());
+            v.press("t", cx);
+            v.press("t", cx);
+            assert!(v.allocations() && !v.total_time());
+            assert!(v.summary().ends_with("· allocations"), "{}", v.summary());
+            v.press("2", cx);
+            assert!(v.texts()[0].contains("Busy.fill"), "{:?}", v.texts());
+            v.press("t", cx);
+            assert!(!v.allocations() && !v.total_time());
+            v.press("1", cx);
             // A profile without timeline: three views, no time choice, 4 does nothing.
             let mut plain = timed_run(&root);
             plain.profile.total_time = None;

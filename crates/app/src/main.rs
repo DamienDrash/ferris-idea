@@ -21,6 +21,10 @@ mod mcp_http;
 mod native_click;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod no_window;
+#[cfg(target_os = "macos")]
+mod notify_macos;
+#[cfg(target_os = "macos")]
+mod presence_macos;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod selftest_groups;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -220,6 +224,14 @@ fn main() -> ExitCode {
     // The Cockpit tool window computes its tiles with the MCP crate's cockpit (SPEC-0351 v2
     // behaviour 21): the workbench does not depend on it.
     ferris_idea_workbench::set_cockpit_source(cockpit_source);
+    // The system presence check of keyboard approval (SPEC-0363 behaviour 30): Touch ID or the
+    // account password on macOS; elsewhere it is not offered yet.
+    #[cfg(target_os = "macos")]
+    presence_macos::install();
+    // The system notifications of the AI Chat window (SPEC-0363 behaviour 20): UserNotifications
+    // on macOS. Asks the person nothing until the first notification is due.
+    #[cfg(target_os = "macos")]
+    notify_macos::install();
     // `--trust` after `ui <folder>` or `mcp <folder>` trusts that folder for this run only
     // (SPEC-0278 behaviour 10).
     let trust_flag = matches!(args.first().map(String::as_str), Some("ui" | "mcp"))

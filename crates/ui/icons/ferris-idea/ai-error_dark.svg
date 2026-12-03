@@ -1,0 +1,6 @@
+<!-- Ferris IDEA own icon, Apache License 2.0 (LICENSE.md). -->
+<svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+<path d="M8 2.5L14 13H2L8 2.5Z" stroke="#CED0D6" stroke-linejoin="round"/>
+<path d="M8 6.5V9.5" stroke="#CED0D6" stroke-linecap="round"/>
+<circle cx="8" cy="11.25" r="0.75" fill="#CED0D6"/>
+</svg>

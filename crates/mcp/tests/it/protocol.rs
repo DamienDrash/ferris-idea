@@ -466,9 +466,10 @@ async fn lists_connection_profiles_without_secrets() {
         serde_json::from_str(&text(&client.call("list_connections", json!({})).await)).unwrap();
     assert_eq!(list[0]["name"], "ref-pg");
     assert_eq!(list[0]["dialect"], "postgresql");
+    // SPEC-0016 v6 behaviour 8: a hand-written profile without `ssl` checks certificate and host.
     assert_eq!(
         list[0]["url"],
-        "postgresql://ferris-idea@127.0.0.1:54329/inventory"
+        "postgresql://ferris-idea@127.0.0.1:54329/inventory?sslmode=verify-full"
     );
     assert_eq!(list[0]["has_secret"], true);
 }
@@ -21069,10 +21070,12 @@ async fn plugin_network_warning_and_agent_grant() {
     )
     .unwrap();
     std::fs::create_dir_all(root.join(".ferris-idea")).unwrap();
+    // The mock server speaks no TLS: the profile says `disable`, the user's choice for such a
+    // server (`SPEC-0016` v6 behaviour 8; without `ssl` the profile would demand verified TLS).
     std::fs::write(
         root.join(".ferris-idea/connections.toml"),
         format!(
-            "[[connection]]\nid = \"acme\"\nname = \"Acme\"\ndialect = \"postgresql\"\nsystem = \"acmedb\"\nhost = \"127.0.0.1\"\nport = {port}\n"
+            "[[connection]]\nid = \"acme\"\nname = \"Acme\"\ndialect = \"postgresql\"\nsystem = \"acmedb\"\nhost = \"127.0.0.1\"\nport = {port}\nssl = \"disable\"\n"
         ),
     )
     .unwrap();

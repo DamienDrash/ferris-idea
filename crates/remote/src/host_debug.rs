@@ -284,6 +284,16 @@ struct Worker {
     owner: bool,
 }
 
+/// Why a reattachment did not happen.
+enum Gave {
+    /// The debugger was closed during the break.
+    ClientGone,
+    /// The host no longer knows the adapter.
+    Ended,
+    /// No way back, for this reason.
+    Up(String),
+}
+
 /// Why the relay loop stopped.
 enum Stop {
     /// The adapter's connection ended.
@@ -338,20 +348,29 @@ impl Worker {
     }
 
     /// `dap.attach` once the session is back; resends what the adapter has not got.
-    fn reattach(&mut self) -> Result<(), String> {
+    fn reattach(&mut self) -> Result<(), Gave> {
         let since = Instant::now();
         let _ = self.to_reader.send(console_frame(
             "Reconnecting… the debug session waits on the host.",
         ));
         loop {
+            // What the debugger writes meanwhile counts as sent and goes out with the resend;
+            // a debugger that is gone (Stop during the break) waits for nothing.
+            loop {
+                match self.out.try_recv() {
+                    Ok(data) => self.remember(&data),
+                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Disconnected) => return Err(Gave::ClientGone),
+                }
+            }
             if since.elapsed() > REATTACH {
-                return Err("the connection did not come back".into());
+                return Err(Gave::Up("the connection did not come back".into()));
             }
             // A window reconnects by itself; a headless link is over with its connection.
             if let HostLink::Connection(c) = &self.link
                 && !c.alive()
             {
-                return Err("the session ended".into());
+                return Err(Gave::Up("the session ended".into()));
             }
             let Some(conn) = self.link.connection() else {
                 std::thread::sleep(Duration::from_millis(200));
@@ -365,10 +384,10 @@ impl Worker {
                 Ok(a) => {
                     let start = a["start"].as_u64().unwrap_or_default();
                     if start > self.seen {
-                        return Err(
+                        return Err(Gave::Up(
                             "more debugger output arrived during the break than the host keeps"
                                 .into(),
-                        );
+                        ));
                     }
                     self.stream = a["stream"].as_u64().unwrap_or_default() as u32;
                     self.conn = Some(conn.clone());
@@ -376,7 +395,7 @@ impl Worker {
                     let received = a["received"].as_u64().unwrap_or_default();
                     let missing = self.sent.saturating_sub(received) as usize;
                     if missing > self.kept.len() {
-                        return Err("the debugger's input could not be resent".into());
+                        return Err(Gave::Up("the debugger's input could not be resent".into()));
                     }
                     let tail: Vec<u8> = self
                         .kept
@@ -386,13 +405,13 @@ impl Worker {
                         .collect();
                     if !tail.is_empty() {
                         conn.send_data(self.stream, &tail, CALL)
-                            .map_err(|e| e.message)?;
+                            .map_err(|e| Gave::Up(e.message))?;
                     }
                     let _ = self.to_reader.send(console_frame("Reconnected."));
                     return Ok(());
                 }
                 Err(e) if e.code == ErrorCode::NotFound => {
-                    return Err("the debug adapter ended on the host".into());
+                    return Err(Gave::Ended);
                 }
                 Err(_) => std::thread::sleep(Duration::from_millis(250)),
             }
@@ -404,25 +423,61 @@ impl Worker {
             match self.pump() {
                 Stop::Done => break,
                 Stop::ClientGone => {
-                    if self.owner {
-                        let _ =
-                            self.link
-                                .call("dap.stop", json!({ "session": self.session }), CALL);
-                    }
+                    self.stop_on_host();
                     return;
                 }
-                Stop::Broken => {
-                    if let Err(why) = self.reattach() {
+                Stop::Broken => match self.reattach() {
+                    Ok(()) => {}
+                    Err(Gave::ClientGone) => {
+                        self.stop_on_host();
+                        return;
+                    }
+                    Err(gave) => {
+                        let why = match &gave {
+                            Gave::Up(why) => why.as_str(),
+                            _ => "the debug adapter ended on the host",
+                        };
                         let _ = self
                             .to_reader
                             .send(console_frame(&format!("The debug session ended: {why}")));
+                        if matches!(gave, Gave::Up(_)) {
+                            self.stop_on_host();
+                        }
                         break;
                     }
-                }
+                },
             }
         }
         if let Some(c) = &self.conn {
             c.drop_stream(self.stream);
+        }
+    }
+
+    /// Ends the adapter on the host when this link owns it (`SPEC-0322` v9 behaviour 8): at once,
+    /// or as soon as the session is back on the same backend. A new backend does not know the
+    /// adapter (`not_found`); the old one ends it by itself once nobody is connected.
+    fn stop_on_host(&self) {
+        if !self.owner {
+            return;
+        }
+        let since = Instant::now();
+        while since.elapsed() < REATTACH {
+            if let HostLink::Connection(c) = &self.link
+                && !c.alive()
+            {
+                return;
+            }
+            if self.link.connection().is_some() {
+                match self
+                    .link
+                    .call("dap.stop", json!({ "session": self.session }), CALL)
+                {
+                    Ok(_) => return,
+                    Err(e) if e.code == ErrorCode::NotFound => return,
+                    Err(_) => {}
+                }
+            }
+            std::thread::sleep(Duration::from_millis(250));
         }
     }
 }

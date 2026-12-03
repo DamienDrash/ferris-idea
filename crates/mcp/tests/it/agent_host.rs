@@ -210,6 +210,18 @@ async fn a_hosted_agent_is_prompted_asks_for_approval_and_is_stopped() {
             .any(|n| n["state"] == "waiting_for_approval"),
         "{list}"
     );
+    // A reason goes only with a rejection (SPEC-0363 behaviour 79); nobody was asked.
+    let with_reason = client
+        .call(
+            "agent_host_respond",
+            json!({"id": id, "request": request["request"], "option_id": "allow", "reason": "because"}),
+        )
+        .await;
+    assert!(
+        error_message(&with_reason).contains("goes only with an option of kind `reject"),
+        "{with_reason}"
+    );
+    assert!(window.asked.lock().unwrap().is_empty());
     let refused = client
         .call(
             "agent_host_respond",
@@ -570,4 +582,60 @@ async fn agent_host_list_answers_the_claude_code_sessions_of_the_window() {
     drop(started);
     drop(registry);
     let _ = std::fs::remove_dir_all(&settings);
+}
+
+const FULL_ACCESS: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../workbench/tests/fixtures/fake-acp-full-access.sh"
+);
+
+/// SPEC-0363 AK-22 (MCP part), behaviour 37: `agent_host_configure` refuses a mode without
+/// questions and switches to a mode that asks.
+#[tokio::test]
+async fn agent_host_configure_refuses_no_questions_modes() {
+    let (mut client, root) = connect_exact(&[Grant::Agents], |s, _| s).await;
+    std::fs::write(
+        host_file(&root.with_extension("agent-permissions.toml")),
+        format!("[[agent]]\nid = \"codex\"\ncommand = \"/bin/sh\"\nargs = [\"{FULL_ACCESS}\"]\n"),
+    )
+    .unwrap();
+    let started = json_text(
+        &client
+            .call(
+                "agent_host_start",
+                json!({"agent": "codex", "dry_run": false}),
+            )
+            .await,
+    );
+    let id = started["hosted"]["id"].as_str().unwrap().to_owned();
+    let host = ferris_idea_core::agent_host::shared(&root);
+    host.wait(&id, std::time::Duration::from_secs(10), |s| {
+        !s.auth_methods.is_empty()
+    })
+    .unwrap();
+    host.sign_in(&id, "browser").unwrap();
+    host.wait(&id, std::time::Duration::from_secs(10), |s| s.session_ready)
+        .unwrap();
+    let asks = json_text(
+        &client
+            .call("agent_host_configure", json!({"id": id, "mode": "auto"}))
+            .await,
+    );
+    assert_eq!(asks["current_mode"], "auto", "{asks}");
+    let refused = client
+        .call(
+            "agent_host_configure",
+            json!({"id": id, "mode": "full-access"}),
+        )
+        .await;
+    let why = error_message(&refused);
+    assert!(
+        why.contains("refused") && why.contains("person"),
+        "{refused}"
+    );
+    assert_eq!(
+        host.snapshot(&id).unwrap().current_mode.as_deref(),
+        Some("auto")
+    );
+    client.call("agent_host_stop", json!({"id": id})).await;
 }

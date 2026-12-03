@@ -176,6 +176,17 @@ fn java_total_time_timeline_and_events() {
         slept.frame().and_then(|f| f.location.clone()),
         Some(("demo/Waits.java".into(), 10))
     );
+    // SPEC-0120 v8 AK-15: every type with the category `jfr metadata` names, secrets hidden.
+    let gc = timeline
+        .types
+        .iter()
+        .find(|t| t.name == "jdk.GarbageCollection" || t.name == "jdk.ExecutionSample")
+        .expect("a JDK event type");
+    assert_eq!(gc.category[0], "Java Virtual Machine", "{gc:?}");
+    for e in timeline.events_of("jdk.InitialEnvironmentVariable") {
+        let value = e.properties.iter().find(|(k, _)| k == "value");
+        assert_eq!(value.map(|(_, v)| v.as_str()), Some("(hidden)"));
+    }
     assert_eq!(last_profile(&out).unwrap(), run);
 }
 

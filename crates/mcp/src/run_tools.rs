@@ -3,6 +3,9 @@
 
 use crate::*;
 
+/// `profile_recording`, its own module (`SPEC-0120` v7 behaviour 17).
+pub(crate) mod profile_recording;
+
 #[tool_router(router = run_router, vis = "pub(crate)")]
 impl IdeServer {
     #[tool(

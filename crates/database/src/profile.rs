@@ -47,6 +47,10 @@ impl SslMode {
     pub const SECURE_DEFAULT: Self = Self::VerifyFull;
 }
 
+fn secure_ssl() -> SslMode {
+    SslMode::SECURE_DEFAULT
+}
+
 /// Where the password of a profile is kept.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -327,8 +331,9 @@ pub struct ConnectionProfile {
     /// Database file (SQLite only).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<PathBuf>,
-    /// Transport security.
-    #[serde(default)]
+    /// Transport security. A hand-written profile without it checks certificate and host name
+    /// (`SPEC-0016` v6 behaviour 8): an unchecked TLS connection is never chosen silently.
+    #[serde(default = "secure_ssl")]
     pub ssl: SslMode,
     /// Refuse statements that change data or schema.
     #[serde(default)]
@@ -1131,6 +1136,20 @@ mod tests {
             .map(|e| e.unwrap().file_name())
             .collect();
         assert_eq!(leftovers, ["connections.toml"]);
+    }
+
+    #[test]
+    fn a_profile_without_ssl_checks_certificate_and_host() {
+        let dir = TempDir::new("no-ssl-key");
+        let path = dir.0.join(PROFILE_FILE);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(
+            &path,
+            "[[connection]]\nid = \"a\"\nname = \"a\"\ndialect = \"postgresql\"\nhost = \"db.example\"\n",
+        )
+        .unwrap();
+        let loaded = load_profiles(&dir.0).unwrap();
+        assert_eq!(loaded[0].ssl, SslMode::VerifyFull);
     }
 
     #[test]

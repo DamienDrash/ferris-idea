@@ -920,6 +920,14 @@ impl Keymap {
         // Show DDL of the Database tool window's table or view; the reference's Edit Source key
         // already opens Properties there (SPEC-0089 v5 behaviour 11).
         keymap.add_if_free("FerrisIDEA.Database.ShowDdl", "control alt shift D");
+        // Stop of the AI Chat window shares Stop's key; the focused part decides (SPEC-0363
+        // behaviour 56).
+        keymap.add_shared("FerrisIDEA.AiStop", "control F2");
+        // The next and previous session that needs the person share the keys of Next and
+        // Previous Highlighted Error; they run only while the AI Chat window has the focus
+        // (SPEC-0363 behaviour 18).
+        keymap.add_shared("FerrisIDEA.AiNextNeedsYou", "F2");
+        keymap.add_shared("FerrisIDEA.AiPreviousNeedsYou", "shift F2");
         keymap.add_inline_suggestion_keys("alt PERIOD", "alt COMMA", None);
         // Editor tabs (SPEC-0059 v9 behaviour 19, v9.9 behaviour 22b): Reopen Closed Tab has no
         // shortcut here (Ctrl+Shift+T is Go to Test, Ctrl+Alt+Shift+T Refactor This); Maximize
@@ -967,6 +975,11 @@ impl Keymap {
         keymap.add_if_free("Hotswap", "control alt shift F9");
         // Show DDL (see `bundled_default`).
         keymap.add_if_free("FerrisIDEA.Database.ShowDdl", "alt shift meta D");
+        // Stop of the AI Chat window (see `bundled_default`).
+        keymap.add_shared("FerrisIDEA.AiStop", "meta F2");
+        // The next and previous session that needs the person (see `bundled_default`).
+        keymap.add_shared("FerrisIDEA.AiNextNeedsYou", "F2");
+        keymap.add_shared("FerrisIDEA.AiPreviousNeedsYou", "shift F2");
         keymap.add_inline_suggestion_keys(
             "control alt PERIOD",
             "control alt COMMA",

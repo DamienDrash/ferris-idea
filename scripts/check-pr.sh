@@ -16,10 +16,11 @@
 # A file belongs to the crate whose folder is its longest prefix; every workspace crate that depends
 # on a changed crate, directly or through others, is tested too (normal and build dependencies are
 # followed all the way; a crate that only has a dev-dependency on an affected crate is added itself).
-# The whole workspace is tested when the change touches the root Cargo.toml or Cargo.lock, the
-# toolchain, .cargo/, .config/, vendor/, a build script, the shared tests/ folder, or a file this
-# script cannot place. Documents only (docs/, changelog.d/, roadmap.d/, Markdown in the root):
-# scripts/check-docs.sh alone; files no crate reads (scripts/, .github/, …): format and lints.
+# The whole workspace is tested when the change touches the root Cargo.toml, the toolchain,
+# .cargo/, .config/, vendor/, a build script, the shared tests/ folder, or a file this script cannot
+# place; a change of Cargo.lock tests the crates that reach a changed package. Documents only
+# (docs/, changelog.d/, roadmap.d/, Markdown in the root): scripts/check-docs.sh alone; files no
+# crate reads (scripts/, .github/, …): format and lints.
 # The selection is scripts/ci-select.py, which the server CI uses too. Every run ends with
 # scripts/spec-number.sh check: new specifications and ADRs take free numbers.
 #
@@ -57,6 +58,8 @@ cargo metadata --format-version 1 --no-deps >"$tmp/metadata.json"
 set --
 [ "$full" = 1 ] && set -- "$@" --full
 [ "$changed_only" = 1 ] && set -- "$@" --changed-only
+# A change of Cargo.lock selects the crates that reach a changed package (both lock files given).
+git show "$merge_base:Cargo.lock" >"$tmp/lock.old" 2>/dev/null && set -- "$@" --locks "$tmp/lock.old" Cargo.lock
 python3 -I scripts/ci-select.py "$tmp/metadata.json" "$tmp/files" "$tmp/plan" "$@" \
   --base "$base" --merge-base "$merge_base"
 

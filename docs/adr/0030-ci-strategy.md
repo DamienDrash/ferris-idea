@@ -106,8 +106,11 @@ Sources: the "not rocket science rule" and merge queues (test the merge result b
     touches and the crates that depend on them, the same selection as the author's check
     (`scripts/ci-select.py`, shared with `scripts/check-pr.sh`). A branch or batch is compared with
     main's tip, main with the last main checked. The whole workspace is tested when the change
-    touches `Cargo.toml`, `Cargo.lock`, `.cargo/`, `.config/`, `vendor/`, the shared `tests/`
-    folder, a build script or a file the selector cannot place; a change no crate reads (`scripts/`,
+    touches the root `Cargo.toml`, `.cargo/`, `.config/`, `vendor/`, the shared `tests/`
+    folder, a build script or a file the selector cannot place. A change of `Cargo.lock` (since
+    2026-12-02) selects the crates that reach a changed package in the old or the new lock file,
+    through any dependency (`scripts/ci_select_test.py` checks that no such crate is missed); a lock
+    file the selector cannot read still tests the whole workspace. A change no crate reads (`scripts/`,
     `.github/`, …) gets format, lints and the documents check (scope `lint`). The result line names
     the scope `selective` and `selected=<n>/<all>`, so a selected pass is never mistaken for a full
     one; a tree that passed its selection counts as passed (decision 2). The selector that runs is

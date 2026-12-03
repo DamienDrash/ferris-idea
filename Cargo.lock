@@ -2994,9 +2994,10 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea"
-version = "1.5.1"
+version = "1.6.0"
 dependencies = [
  "base64 0.22.1",
+ "block2",
  "ferris-idea-ai",
  "ferris-idea-claude-link",
  "ferris-idea-containers",
@@ -3018,10 +3019,12 @@ dependencies = [
  "ferris-idea-workbench",
  "gpui",
  "image",
- "nix 0.28.0",
+ "nix 0.31.3",
  "objc2",
  "objc2-app-kit",
  "objc2-foundation",
+ "objc2-local-authentication",
+ "objc2-user-notifications",
  "raw-window-handle",
  "serde",
  "serde_json",
@@ -3032,7 +3035,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-ai"
-version = "1.5.1"
+version = "1.6.0"
 dependencies = [
  "ferris-idea-core",
  "ferris-idea-database",
@@ -3048,7 +3051,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-bench"
-version = "1.5.1"
+version = "1.6.0"
 dependencies = [
  "ferris-idea-core",
  "ferris-idea-editor",
@@ -3061,7 +3064,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-claude-link"
-version = "1.5.1"
+version = "1.6.0"
 dependencies = [
  "getrandom 0.4.3",
  "serde",
@@ -3072,7 +3075,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-containers"
-version = "1.5.1"
+version = "1.6.0"
 dependencies = [
  "ferris-idea-core",
  "ferris-idea-remote",
@@ -3085,7 +3088,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-core"
-version = "1.5.1"
+version = "1.6.0"
 dependencies = [
  "ferris-idea-http",
  "ferris-idea-win-acl",
@@ -3093,7 +3096,7 @@ dependencies = [
  "getrandom 0.4.3",
  "gix-index 0.58.0",
  "ignore",
- "nix 0.28.0",
+ "nix 0.31.3",
  "quick-xml 0.42.0",
  "regex",
  "serde",
@@ -3106,7 +3109,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-database"
-version = "1.5.1"
+version = "1.6.0"
 dependencies = [
  "chrono",
  "duckdb",
@@ -3122,7 +3125,7 @@ dependencies = [
  "postgres-native-tls",
  "rcgen",
  "resvg 0.50.0",
- "roxmltree 0.20.0",
+ "roxmltree 0.21.2",
  "rusqlite",
  "rustls",
  "rustls-pki-types",
@@ -3141,10 +3144,10 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-debugger"
-version = "1.5.1"
+version = "1.6.0"
 dependencies = [
  "ferris-idea-core",
- "nix 0.28.0",
+ "nix 0.31.3",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -3154,7 +3157,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-editor"
-version = "1.5.1"
+version = "1.6.0"
 dependencies = [
  "ropey",
  "thiserror 2.0.21",
@@ -3162,7 +3165,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-formats"
-version = "1.5.1"
+version = "1.6.0"
 dependencies = [
  "ferris-idea-core",
  "ferris-idea-database",
@@ -3173,7 +3176,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-hardening"
-version = "1.5.1"
+version = "1.6.0"
 dependencies = [
  "ferris-idea-ai",
  "ferris-idea-core",
@@ -3197,7 +3200,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-host"
-version = "1.5.1"
+version = "1.6.0"
 dependencies = [
  "ferris-idea-core",
  "ferris-idea-debugger",
@@ -3206,7 +3209,7 @@ dependencies = [
  "ferris-idea-session",
  "ferris-idea-ui",
  "ferris-idea-vcs",
- "nix 0.28.0",
+ "nix 0.31.3",
  "portable-pty",
  "serde",
  "serde_json",
@@ -3215,7 +3218,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-http"
-version = "1.5.1"
+version = "1.6.0"
 dependencies = [
  "flate2",
  "native-tls",
@@ -3227,11 +3230,11 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-http-script"
-version = "1.5.1"
+version = "1.6.0"
 dependencies = [
  "boa_engine",
  "ferris-idea-sandbox",
- "nix 0.28.0",
+ "nix 0.31.3",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -3241,7 +3244,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-languages"
-version = "1.5.1"
+version = "1.6.0"
 dependencies = [
  "ferris-idea-core",
  "ferris-idea-debugger",
@@ -3287,7 +3290,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-mcp"
-version = "1.5.1"
+version = "1.6.0"
 dependencies = [
  "bytes",
  "duckdb",
@@ -3334,7 +3337,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-mobile"
-version = "1.5.1"
+version = "1.6.0"
 dependencies = [
  "ferris-idea-host",
  "ferris-idea-pairing",
@@ -3349,7 +3352,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-nosql"
-version = "1.5.1"
+version = "1.6.0"
 dependencies = [
  "base64 0.22.1",
  "ferris-idea-core",
@@ -3366,7 +3369,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-pairing"
-version = "1.5.1"
+version = "1.6.0"
 dependencies = [
  "curve25519-dalek",
  "ferris-idea-core",
@@ -3378,7 +3381,7 @@ dependencies = [
  "libc",
  "libcrux-ml-kem",
  "ml-kem",
- "nix 0.28.0",
+ "nix 0.31.3",
  "oo7",
  "serde",
  "serde_json",
@@ -3392,7 +3395,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-plugins"
-version = "1.5.1"
+version = "1.6.0"
 dependencies = [
  "ferris-idea-core",
  "native-tls",
@@ -3408,7 +3411,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-profiler"
-version = "1.5.1"
+version = "1.6.0"
 dependencies = [
  "ferris-idea-core",
  "serde",
@@ -3417,11 +3420,11 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-refactoring"
-version = "1.5.1"
+version = "1.6.0"
 
 [[package]]
 name = "ferris-idea-remote"
-version = "1.5.1"
+version = "1.6.0"
 dependencies = [
  "base64 0.22.1",
  "ferris-idea-core",
@@ -3432,7 +3435,7 @@ dependencies = [
  "ferris-idea-remote",
  "ferris-idea-session",
  "hmac 0.13.0",
- "nix 0.28.0",
+ "nix 0.31.3",
  "portable-pty",
  "russh",
  "serde",
@@ -3446,10 +3449,10 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-sandbox"
-version = "1.5.1"
+version = "1.6.0"
 dependencies = [
  "landlock",
- "nix 0.28.0",
+ "nix 0.31.3",
  "serde",
  "serde_json",
  "tempfile",
@@ -3457,7 +3460,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-serve"
-version = "1.5.1"
+version = "1.6.0"
 dependencies = [
  "ferris-idea-core",
  "ferris-idea-editor",
@@ -3478,12 +3481,12 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-session"
-version = "1.5.1"
+version = "1.6.0"
 dependencies = [
  "ferris-idea-core",
  "ferris-idea-editor",
  "getrandom 0.4.3",
- "nix 0.28.0",
+ "nix 0.31.3",
  "ropey",
  "serde",
  "serde_json",
@@ -3493,9 +3496,9 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-terminal"
-version = "1.5.1"
+version = "1.6.0"
 dependencies = [
- "nix 0.28.0",
+ "nix 0.31.3",
  "portable-pty",
  "serde",
  "serde_json",
@@ -3507,7 +3510,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-ui"
-version = "1.5.1"
+version = "1.6.0"
 dependencies = [
  "ferris-idea-core",
  "gpui",
@@ -3520,7 +3523,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-uidriver"
-version = "1.5.1"
+version = "1.6.0"
 dependencies = [
  "accesskit",
  "futures",
@@ -3531,7 +3534,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-vault"
-version = "1.5.1"
+version = "1.6.0"
 dependencies = [
  "chacha20poly1305",
  "data-encoding",
@@ -3548,12 +3551,12 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-vcs"
-version = "1.5.1"
+version = "1.6.0"
 dependencies = [
  "ferris-idea-core",
  "ferris-idea-remote",
  "gix",
- "nix 0.28.0",
+ "nix 0.31.3",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -3563,7 +3566,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-web"
-version = "1.5.1"
+version = "1.6.0"
 dependencies = [
  "ferris-idea-session",
  "ferris-idea-win-acl",
@@ -3585,7 +3588,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-win-acl"
-version = "1.5.1"
+version = "1.6.0"
 dependencies = [
  "tempfile",
  "windows-sys 0.61.2",
@@ -3593,7 +3596,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-workbench"
-version = "1.5.1"
+version = "1.6.0"
 dependencies = [
  "async-channel 2.5.0",
  "base64 0.22.1",
@@ -7465,7 +7468,6 @@ dependencies = [
  "cfg-if",
  "cfg_aliases 0.1.1",
  "libc",
- "memoffset",
 ]
 
 [[package]]
@@ -7490,6 +7492,7 @@ dependencies = [
  "cfg-if",
  "cfg_aliases 0.2.2",
  "libc",
+ "memoffset",
 ]
 
 [[package]]
@@ -7775,6 +7778,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "objc2-local-authentication"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e48e0b8b339e0d9d2ed4416b7f93f9d4daadff7d4dd797f89867cde11aeac607"
+dependencies = [
+ "block2",
+ "objc2",
+ "objc2-foundation",
+]
+
+[[package]]
 name = "objc2-metal"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7819,6 +7833,18 @@ dependencies = [
  "objc2-core-foundation",
  "objc2-foundation",
  "objc2-quartz-core",
+]
+
+[[package]]
+name = "objc2-user-notifications"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9df9128cbbfef73cda168416ccf7f837b62737d748333bfe9ab71c245d76613e"
+dependencies = [
+ "bitflags 2.13.2",
+ "block2",
+ "objc2",
+ "objc2-foundation",
 ]
 
 [[package]]

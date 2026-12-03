@@ -154,6 +154,15 @@ fn sessions_in(
 
 /// The `agents` tile (behaviour 14).
 pub fn agents_tile(i: &Inputs<'_>) -> Tile {
+    let mut tile = agents_history(i);
+    // The open inbox items count with or without a session in the period (SPEC-0351 v3).
+    if let Some(values) = tile.values.as_object_mut() {
+        values.insert("inbox_open".into(), json!(i.inbox_open));
+    }
+    tile
+}
+
+fn agents_history(i: &Inputs<'_>) -> Tile {
     let mut tile = Tile::new(
         "agents",
         "Agents",
@@ -176,6 +185,10 @@ pub fn agents_tile(i: &Inputs<'_>) -> Tile {
             (
                 "waiting_approvals",
                 "questions open in the Ferris IDEA window now; null without a window",
+            ),
+            (
+                "inbox_open",
+                "open items of the agent inbox (SPEC-0363): what agents need from or hand to the person, without the dismissed and the seen ones",
             ),
         ],
     );

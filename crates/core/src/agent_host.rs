@@ -68,6 +68,8 @@ pub const OUTPUT_ENTRIES: usize = 500;
 pub const ENTRY_CHARS: usize = 8_000;
 /// The longest line the host reads from the agent; a longer one is dropped (behaviour 10).
 pub const LINE_BYTES: usize = 4 * 1024 * 1024;
+/// Lines of standard error an agent's log keeps (`SPEC-0363` behaviour 45).
+pub const LOG_LINES: usize = 5_000;
 /// Finished agents kept in the list.
 pub const FINISHED_KEPT: usize = 8;
 /// Notices kept per agent.
@@ -554,6 +556,10 @@ pub struct PendingPermission {
     /// The number of a request of the same kind the person refused earlier in this turn whose
     /// command or files this one repeats (behaviour 25, IMP-0547).
     pub similar_refused: Option<u64>,
+    /// For a request to run a command: the whole command (agent words, `SPEC-0363` behaviour 26).
+    pub command: Option<String>,
+    /// The folder the command is to run in, when the agent says.
+    pub cwd: Option<String>,
     #[serde(skip)]
     rpc_id: Value,
 }
@@ -632,6 +638,45 @@ fn last_command(title: &str) -> String {
         .join(" ")
 }
 
+/// The command and working folder of a tool call that runs one (`SPEC-0363` behaviour 26): the
+/// `command` or `cmd` of its input, a list joined by spaces.
+fn requested_command(tool_call: &Value) -> (Option<String>, Option<String>) {
+    let input = &tool_call["rawInput"];
+    let text = |v: &Value| match v {
+        Value::String(s) => Some(s.clone()),
+        Value::Array(a) => Some(
+            a.iter()
+                .filter_map(Value::as_str)
+                .collect::<Vec<_>>()
+                .join(" "),
+        ),
+        _ => None,
+    };
+    if tool_call["kind"].as_str() != Some("execute") {
+        return (None, None);
+    }
+    let command = ["command", "cmd"].iter().find_map(|k| text(&input[*k]));
+    let cwd = ["cwd", "workdir"].iter().find_map(|k| text(&input[*k]));
+    (command, cwd)
+}
+
+/// What a request asks for, in words for the decision line (`SPEC-0363` behaviour 34).
+fn asked_for(p: &PendingPermission) -> String {
+    if let Some(c) = &p.command {
+        return c.clone();
+    }
+    if !p.diffs.is_empty() && matches!(p.kind.as_str(), "edit" | "delete" | "move" | "") {
+        let verb = if p.kind.is_empty() {
+            "edit"
+        } else {
+            p.kind.as_str()
+        };
+        let paths: Vec<&str> = p.diffs.iter().map(|d| d.path.as_str()).collect();
+        return format!("{verb} {}", paths.join(", "));
+    }
+    p.title.clone()
+}
+
 fn similar_to(refused: &[Refused], kind: &str, title: &str, diffs: &[ProposedDiff]) -> Option<u64> {
     let command = last_command(title);
     let paths: Vec<String> = diffs.iter().map(|d| d.path.clone()).collect();
@@ -658,6 +703,92 @@ pub struct OutputEntry {
     pub kind: String,
     /// The text.
     pub text: String,
+    /// For a `tool_call` entry: the call it reports (`SPEC-0363` behaviour 41).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tool: Option<ToolCall>,
+}
+
+/// What a `tool_call` entry reports beside its text (`SPEC-0363` behaviour 41). An update that
+/// leaves out the kind or the target takes them from the call's earlier entry. Agent words.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct ToolCall {
+    /// The agent's id of the call; its updates carry the same id.
+    pub id: String,
+    /// The ACP kind (`read`, `edit`, `delete`, `move`, `search`, `execute`, `think`, `fetch`,
+    /// `other`), empty when the agent did not say.
+    pub kind: String,
+    /// `pending`, `in_progress`, `completed` or `failed`.
+    pub status: String,
+    /// What it works on: a path relative to the workspace, a command, a query, an address, else
+    /// the agent's title.
+    pub target: String,
+    /// Lines added and removed by the edit it proposes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lines: Option<(usize, usize)>,
+}
+
+/// What a tool call of `update` works on (`SPEC-0363` behaviour 41): by its kind the command,
+/// address or query of its input, else its first location (relative to `root` inside it), else
+/// a path of its input, else its title.
+fn tool_target(update: &Value, root: &Path) -> String {
+    let input = &update["rawInput"];
+    let text = |v: &Value| match v {
+        Value::String(s) => Some(s.clone()),
+        Value::Array(a) => Some(
+            a.iter()
+                .filter_map(Value::as_str)
+                .collect::<Vec<_>>()
+                .join(" "),
+        ),
+        _ => None,
+    };
+    let first = |keys: &[&str]| keys.iter().find_map(|k| text(&input[*k]));
+    let by_kind = match update["kind"].as_str().unwrap_or("") {
+        "execute" => first(&["command", "cmd"]),
+        "fetch" => first(&["url", "uri"]),
+        "search" => first(&["pattern", "query", "regex"]),
+        _ => None,
+    };
+    let path = update["locations"][0]["path"]
+        .as_str()
+        .map(str::to_owned)
+        .or_else(|| first(&["file_path", "path", "abs_path"]))
+        .map(|p| {
+            Path::new(&p)
+                .strip_prefix(root)
+                .map_or(p.clone(), |r| r.display().to_string())
+        });
+    by_kind
+        .or(path)
+        .or_else(|| update["title"].as_str().map(str::to_owned))
+        .unwrap_or_default()
+        .chars()
+        .take(500)
+        .collect()
+}
+
+/// Lines added and removed by the edits a tool call proposes.
+fn proposed_lines(tool_call: &Value) -> Option<(usize, usize)> {
+    let diffs = proposed_diffs(tool_call);
+    (!diffs.is_empty()).then(|| {
+        diffs.iter().fold((0, 0), |(a, r), d| {
+            let unified = crate::agent_turns::unified_diff(
+                "",
+                d.old_text.as_deref().unwrap_or(""),
+                &d.new_text,
+            );
+            let lines = unified.lines().skip(2);
+            let (mut add, mut rem) = (0, 0);
+            for l in lines {
+                if l.starts_with('+') {
+                    add += 1;
+                } else if l.starts_with('-') {
+                    rem += 1;
+                }
+            }
+            (a + add, r + rem)
+        })
+    })
 }
 
 /// A notice for the person (behaviour 8).
@@ -728,10 +859,29 @@ pub struct AgentSnapshot {
     pub sign_in_retry: bool,
     /// The agent got Ferris IDEA's own MCP server (behaviour 35).
     pub ide_tools: bool,
+    /// The method of the sign-in that runs (`SPEC-0363` behaviour 31).
+    pub signing: Option<String>,
+    /// The method of the last sign-in that did not work, and why (agent words).
+    pub sign_in_failure: Option<(String, String)>,
+    /// A reason for Don't allow that waits to go to the agent as its next prompt (`SPEC-0363`
+    /// behaviour 27).
+    pub pending_reason: Option<String>,
+}
+
+/// One line of an agent's log (`SPEC-0363` behaviour 45): its standard error, control codes
+/// taken out at intake. Agent words, not masked.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LogLine {
+    /// Unix seconds.
+    pub time: u64,
+    /// The line.
+    pub text: String,
 }
 
 #[derive(Debug, Default)]
 struct Facts {
+    /// The newest [`LOG_LINES`] lines of standard error.
+    log: VecDeque<LogLine>,
     next_id: u64,
     init_id: Option<u64>,
     new_id: Option<u64>,
@@ -744,6 +894,9 @@ struct Facts {
     confused: Option<String>,
     fatal: Option<String>,
     stopping: bool,
+    /// The person stopped the running turn; the agent has not confirmed yet (`SPEC-0363`
+    /// behaviour 56).
+    cancelling: bool,
     exited: bool,
     exit_code: Option<i32>,
     stdout_closed: bool,
@@ -775,6 +928,10 @@ struct Facts {
     sign_in_failed: Option<String>,
     /// The method the agent signed in through (v3.1).
     signed_in: Option<String>,
+    /// The method of the last sign-in that did not work, and why (`SPEC-0363` behaviour 31).
+    sign_in_failure: Option<(String, String)>,
+    /// A reason for Don't allow waiting to be sent (`SPEC-0363` behaviour 27).
+    reason: Option<String>,
     /// Requests of the host other than the session's own, by id.
     asked: std::collections::HashMap<u64, Asked>,
 }
@@ -804,10 +961,61 @@ impl Facts {
             time: unix_now(),
             kind: kind.into(),
             text,
+            tool: None,
         });
         while self.output.len() > OUTPUT_ENTRIES {
             self.output.pop_front();
         }
+    }
+
+    /// A `tool_call` entry for `tool`; what an update leaves out comes from the call's earlier
+    /// entry (`SPEC-0363` behaviour 41).
+    fn push_tool(&mut self, text: String, mut tool: ToolCall) {
+        if let Some(earlier) = self
+            .output
+            .iter()
+            .rev()
+            .find_map(|e| e.tool.as_ref().filter(|t| t.id == tool.id))
+        {
+            if tool.kind.is_empty() {
+                tool.kind = earlier.kind.clone();
+            }
+            if tool.target.is_empty() {
+                tool.target = earlier.target.clone();
+            }
+            tool.lines = tool.lines.or(earlier.lines);
+        }
+        self.push("tool_call", text);
+        if let Some(last) = self.output.back_mut() {
+            last.tool = Some(tool);
+        }
+    }
+
+    /// The running turn's newest message ends with a question mark.
+    fn ends_with_question(&self) -> bool {
+        self.output
+            .iter()
+            .rev()
+            .take_while(|e| e.kind != "prompt")
+            .find(|e| e.kind == "message")
+            .is_some_and(|e| e.text.trim_end().ends_with('?'))
+    }
+
+    /// The paths the running turn's edit, delete and move calls name, relative to `root`.
+    fn edited(&self, root: &Path) -> Vec<String> {
+        self.output
+            .iter()
+            .rev()
+            .take_while(|e| e.kind != "prompt")
+            .filter_map(|e| e.tool.as_ref())
+            .filter(|t| matches!(t.kind.as_str(), "edit" | "delete" | "move"))
+            .map(|t| {
+                Path::new(&t.target)
+                    .strip_prefix(root)
+                    .map_or(t.target.clone(), |r| r.display().to_string())
+                    .replace('\\', "/")
+            })
+            .collect()
     }
 
     /// Streamed chunks of one kind join the newest entry while it is of that kind.
@@ -899,6 +1107,12 @@ impl Facts {
                 "starting: initialize and open the session".into(),
             );
         }
+        if self.prompt_id.is_some() && self.cancelling {
+            return (
+                AgentState::Working,
+                "stopping the turn on your request".into(),
+            );
+        }
         if self.prompt_id.is_some() {
             return (AgentState::Working, "a prompt is running".into());
         }
@@ -959,7 +1173,9 @@ fn record_turn(h: &Hosted) {
     let Some((turn, prompt, before)) = pending else {
         return;
     };
-    let changes = crate::agent_turns::compare(&h.root, &before, turn, &prompt);
+    let mut changes = crate::agent_turns::compare(&h.root, &before, turn, &prompt);
+    let edited = lock(&h.facts).edited(&h.root);
+    changes.mark_commands(&edited);
     let summary = if changes.files.is_empty() {
         format!("turn {turn} changed no file in the workspace")
     } else {
@@ -1055,6 +1271,9 @@ impl Hosted {
             needs_sign_in: f.needs_sign_in(),
             sign_in_retry: f.needs_sign_in() && f.sign_in_failed.is_some(),
             ide_tools: !self.mcp_servers.is_empty(),
+            signing: f.signing.clone(),
+            sign_in_failure: f.sign_in_failure.clone(),
+            pending_reason: f.reason.clone(),
         }
     }
 
@@ -1172,6 +1391,7 @@ impl Hosted {
                 .to_owned();
             let kind = params["toolCall"]["kind"].as_str().unwrap_or("").to_owned();
             let diffs = proposed_diffs(&params["toolCall"]);
+            let (command, cwd) = requested_command(&params["toolCall"]);
             let similar_refused = similar_to(&f.refused, &kind, &title, &diffs);
             f.push(
                 "permission",
@@ -1210,6 +1430,8 @@ impl Hosted {
                 asked_at: unix_now(),
                 diffs,
                 similar_refused,
+                command,
+                cwd,
                 rpc_id,
             });
             return;
@@ -1236,22 +1458,32 @@ impl Hosted {
         match update["sessionUpdate"].as_str() {
             Some("agent_message_chunk") => f.append("message", &text_of(&update["content"])),
             Some("agent_thought_chunk") => f.append("thought", &text_of(&update["content"])),
-            Some("tool_call") => f.push(
-                "tool_call",
-                format!(
-                    "{} [{}]",
-                    update["title"].as_str().unwrap_or("(no title)"),
-                    update["status"].as_str().unwrap_or("pending")
-                ),
-            ),
-            Some("tool_call_update") => {
+            Some(u @ ("tool_call" | "tool_call_update")) => {
+                let first = u == "tool_call";
+                let status = match update["status"].as_str() {
+                    Some(s) => s,
+                    None if first => "pending",
+                    None => return,
+                };
                 let what = update["title"]
                     .as_str()
-                    .or(update["toolCallId"].as_str())
-                    .unwrap_or("(tool call)");
-                if let Some(s) = update["status"].as_str() {
-                    f.push("tool_call", format!("{what} [{s}]"));
-                }
+                    .or(update["toolCallId"].as_str().filter(|_| !first))
+                    .unwrap_or(if first { "(no title)" } else { "(tool call)" });
+                let tool = ToolCall {
+                    id: update["toolCallId"].as_str().unwrap_or("").to_owned(),
+                    kind: update["kind"].as_str().unwrap_or("").to_owned(),
+                    status: status.to_owned(),
+                    target: if first
+                        || update["locations"].is_array()
+                        || update["rawInput"].is_object()
+                    {
+                        tool_target(update, &self.root)
+                    } else {
+                        String::new()
+                    },
+                    lines: proposed_lines(update),
+                };
+                f.push_tool(format!("{what} [{status}]"), tool);
             }
             Some("current_mode_update") => {
                 if let Some(m) = update["currentModeId"].as_str() {
@@ -1353,6 +1585,7 @@ impl Hosted {
             }
         } else if id.is_some() && id == f.prompt_id {
             f.prompt_id = None;
+            f.cancelling = false;
             f.turns += 1;
             if let Some(e) = error {
                 f.last_stop_reason = None;
@@ -1361,6 +1594,8 @@ impl Hosted {
             }
             let reason = result["stopReason"].as_str().unwrap_or("").to_owned();
             f.needs_input = match reason.as_str() {
+                // A turn that ends with a question waits for the answer (`SPEC-0363` b. 32).
+                "end_turn" if f.ends_with_question() => Some("the agent asks you".into()),
                 "end_turn" | "cancelled" => None,
                 "max_tokens" => Some("the turn stopped at the token limit".into()),
                 "max_turn_requests" => {
@@ -1388,6 +1623,7 @@ impl Hosted {
                 (Asked::SignIn(m), None) => {
                     f.signing = None;
                     f.sign_in_failed = None;
+                    f.sign_in_failure = None;
                     f.signed_in = Some(m.clone());
                     f.push(
                         "host",
@@ -1409,6 +1645,7 @@ impl Hosted {
                     );
                     f.push("host", why.clone());
                     f.sign_in_failed = Some(why);
+                    f.sign_in_failure = Some((m, e.to_string()));
                 }
             }
         } else {
@@ -1506,6 +1743,13 @@ fn read_stderr(h: Arc<Hosted>, stderr: impl Read) {
             continue;
         }
         let mut f = lock(&h.facts);
+        f.log.push_back(LogLine {
+            time: unix_now(),
+            text: crate::ai_sessions::clean(&text),
+        });
+        while f.log.len() > LOG_LINES {
+            f.log.pop_front();
+        }
         f.push("stderr", text);
         h.changed.notify_all();
     }
@@ -1808,6 +2052,27 @@ impl AgentHost {
     /// Answers a permission request (behaviour 15). A standing approval (`allow_always`) is
     /// never given.
     pub fn respond(&self, id: &str, request: u64, choice: Choice) -> Result<String, String> {
+        self.respond_as(id, request, choice, None, None)
+    }
+
+    /// [`Self::respond`] with the reason of a refusal, which goes to the agent as its next prompt
+    /// once its turn ended (`SPEC-0363` behaviour 27), and who answered when it was not the person
+    /// in the window (the transcript's line names them, behaviour 34). A reason with an approving
+    /// option is refused.
+    pub fn respond_as(
+        &self,
+        id: &str,
+        request: u64,
+        choice: Choice,
+        reason: Option<&str>,
+        who: Option<&str>,
+    ) -> Result<String, String> {
+        let reason = reason.map(str::trim).filter(|r| !r.is_empty());
+        if let Some(r) = reason
+            && (r.chars().count() > 2000 || r.chars().any(|c| c.is_control() && c != '\n'))
+        {
+            return Err("a reason has at most 2000 characters and no control characters".into());
+        }
         let h = self.find(id)?;
         let (msg, said) = {
             let mut f = lock(&h.facts);
@@ -1848,6 +2113,10 @@ impl AgentHost {
                     .iter()
                     .any(|x| x.option_id == *o && x.kind.starts_with("reject")),
             };
+            if reason.is_some() && !refused {
+                f.permissions.insert(i, p);
+                return Err("a reason goes only with an option that does not allow".into());
+            }
             if refused {
                 f.refused.push(Refused {
                     request,
@@ -1856,7 +2125,20 @@ impl AgentHost {
                     paths: p.diffs.iter().map(|d| d.path.clone()).collect(),
                 });
             }
-            f.push("answer", format!("request {request}: {said}"));
+            let what = asked_for(&p);
+            let who = who.map_or_else(|| "You".to_owned(), str::to_owned);
+            let line = match (&choice, refused) {
+                (Choice::Cancel, _) => format!("Cancelled: {what}"),
+                (_, false) => format!("{who} allowed once: {what}"),
+                (_, true) => format!("{who} didn't allow: {what}"),
+            };
+            match reason {
+                Some(r) => {
+                    f.push("answer", format!("{line} — reason: {r}"));
+                    f.reason = Some(r.to_owned());
+                }
+                None => f.push("answer", line),
+            }
             h.settle(&mut f);
             (
                 json!({"jsonrpc": "2.0", "id": p.rpc_id, "result": {"outcome": outcome}}),
@@ -1880,6 +2162,33 @@ impl AgentHost {
         let more = newer.len() > limit;
         let entries = newer.into_iter().take(limit).cloned().collect();
         Ok((h.snapshot(&f), entries, more))
+    }
+
+    /// Stops the running turn of an agent and keeps its session (`SPEC-0363` behaviour 56):
+    /// `session/cancel`, every waiting permission request cancelled. The agent ends the turn
+    /// with the stop reason `cancelled`; nothing runs: refused.
+    pub fn cancel(&self, id: &str) -> Result<(), String> {
+        let h = self.find(id)?;
+        let msgs = {
+            let mut f = lock(&h.facts);
+            let (Some(s), Some(_)) = (f.session.clone(), f.prompt_id) else {
+                return Err(format!("{id} runs no turn"));
+            };
+            f.cancelling = true;
+            let mut msgs: Vec<Value> = f
+                .permissions
+                .drain(..)
+                .map(|p| json!({"jsonrpc": "2.0", "id": p.rpc_id, "result": {"outcome": {"outcome": "cancelled"}}}))
+                .collect();
+            msgs.push(
+                json!({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": s}}),
+            );
+            f.push("host", "Stopped by you");
+            h.settle(&mut f);
+            msgs
+        };
+        h.send(msgs);
+        Ok(())
     }
 
     /// Stops an agent (behaviour 5): cancels a running turn and every waiting permission request,
@@ -1913,6 +2222,12 @@ impl AgentHost {
         }
         h.kill();
         self.wait(id, STOP_GRACE, ended)
+    }
+
+    /// The agent's log, oldest first (`SPEC-0363` behaviour 45).
+    pub fn log(&self, id: &str) -> Result<Vec<LogLine>, String> {
+        let h = self.find(id)?;
+        Ok(lock(&h.facts).log.iter().cloned().collect())
     }
 
     /// The changes of the agent's kept turns, oldest first (behaviour 27).
@@ -2035,6 +2350,38 @@ impl AgentHost {
         Ok(())
     }
 
+    /// Cancels the sign-in of agent `id` that runs (`SPEC-0363` behaviour 31): its methods are
+    /// offered again. An answer the agent still sends is taken as it comes.
+    pub fn cancel_sign_in(&self, id: &str) -> Result<(), String> {
+        let h = self.find(id)?;
+        let mut f = lock(&h.facts);
+        let Some(m) = f.signing.take() else {
+            return Err(format!("agent `{id}` is not signing in"));
+        };
+        let why =
+            format!("signing in through `{m}` was cancelled; try again or choose another way");
+        f.push("host", why.clone());
+        f.sign_in_failed = Some(why);
+        f.sign_in_failure = Some((m, "you cancelled it".into()));
+        h.settle(&mut f);
+        Ok(())
+    }
+
+    /// Hands each waiting reason for Don't allow to `put` (the session's prompt queue, which sends
+    /// it as the agent's next prompt, `SPEC-0363` behaviours 27, 52); a reason `put` refuses (a
+    /// full queue) waits for the next call.
+    pub fn take_reasons(&self, mut put: impl FnMut(&str, &str) -> bool) {
+        let agents: Vec<Arc<Hosted>> = lock(&self.agents).clone();
+        for h in agents {
+            let Some(reason) = lock(&h.facts).reason.clone() else {
+                continue;
+            };
+            if put(&h.id, &reason) {
+                lock(&h.facts).reason = None;
+            }
+        }
+    }
+
     /// Notices of every agent, oldest first.
     pub fn notices(&self) -> Vec<Notice> {
         let mut all: Vec<Notice> = self.list().into_iter().flat_map(|s| s.notices).collect();
@@ -2078,6 +2425,48 @@ impl Drop for AgentHost {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `SPEC-0363` behaviour 41: a tool call keeps its kind, target and edit lines; an update
+    /// without them takes them from the call's first entry.
+    #[test]
+    fn tool_calls_carry_kind_target_and_lines() {
+        let root = Path::new("/ws");
+        let call = json!({"toolCallId": "t1", "title": "Run tests", "kind": "execute",
+            "status": "pending", "rawInput": {"command": ["cargo", "test"]}});
+        assert_eq!(tool_target(&call, root), "cargo test");
+        let read =
+            json!({"kind": "read", "title": "Read", "locations": [{"path": "/ws/src/a.rs"}]});
+        assert_eq!(tool_target(&read, root), "src/a.rs");
+        assert_eq!(tool_target(&json!({"title": "Look"}), root), "Look");
+        let edit = json!({"content": [{"type": "diff", "path": "a", "oldText": "a\nb\n",
+            "newText": "a\nc\nd\n"}]});
+        assert_eq!(proposed_lines(&edit), Some((2, 1)));
+        let mut f = Facts::default();
+        f.push_tool(
+            "Run tests [pending]".into(),
+            ToolCall {
+                id: "t1".into(),
+                kind: "execute".into(),
+                status: "pending".into(),
+                target: "cargo test".into(),
+                lines: None,
+            },
+        );
+        f.push_tool(
+            "t1 [completed]".into(),
+            ToolCall {
+                id: "t1".into(),
+                status: "completed".into(),
+                ..ToolCall::default()
+            },
+        );
+        let last = f.output.back().unwrap().tool.clone().unwrap();
+        assert_eq!(
+            (last.kind.as_str(), last.target.as_str()),
+            ("execute", "cargo test")
+        );
+        assert_eq!(f.output.back().unwrap().kind, "tool_call");
+    }
 
     /// The fake ACP agent: a POSIX shell script, no model, no network.
     fn fake_agent() -> AgentDef {

@@ -8,6 +8,7 @@
 mod agents_window;
 mod ai_assistant_handtests;
 mod ai_settings_apply;
+mod ai_window;
 mod bookmarks;
 mod breakpoint_dialog_keys;
 mod breakpoint_popup_keys;

@@ -1,3 +1,4 @@
+// Modified by Ferris IDEA: the origin of a key down event (change 12 in FERRIS_IDEA.md).
 use crate::{
     Capslock, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, ModifiersChangedEvent, MouseButton,
     MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, NavigationDirection, Pixels,
@@ -24,6 +25,28 @@ const NUMPAD_ENTER_KEY: u16 = 0x03;
 pub(crate) const ESCAPE_KEY: u16 = 0x1b;
 const TAB_KEY: u16 = 0x09;
 const SHIFT_TAB_KEY: u16 = 0x19;
+
+/// Ferris IDEA change: where key event `native_event` came from — the keyboard when its source
+/// state is the hardware's (`kCGEventSourceStateHIDSystemState`), else a program.
+unsafe fn key_origin_of(native_event: id) -> crate::KeyOrigin {
+    unsafe extern "C" {
+        fn CGEventGetIntegerValueField(event: *mut c_void, field: u32) -> i64;
+    }
+    /// `kCGEventSourceStateID` and `kCGEventSourceStateHIDSystemState`.
+    const SOURCE_STATE_ID: u32 = 45;
+    const HID_SYSTEM_STATE: i64 = 1;
+    unsafe {
+        let event: *mut c_void = msg_send![native_event, CGEvent];
+        if event.is_null() {
+            return crate::KeyOrigin::Unknown;
+        }
+        if CGEventGetIntegerValueField(event, SOURCE_STATE_ID) == HID_SYSTEM_STATE {
+            crate::KeyOrigin::Keyboard
+        } else {
+            crate::KeyOrigin::Program
+        }
+    }
+}
 
 pub fn key_to_native(key: &str) -> Cow<'_, str> {
     use cocoa::appkit::*;
@@ -129,7 +152,12 @@ impl PlatformInput {
                     }))
                 }
                 NSEventType::NSKeyDown => Some(Self::KeyDown(KeyDownEvent {
-                    keystroke: parse_keystroke(native_event),
+                    // Ferris IDEA change: the event's source state tells the keyboard's keys
+                    // from keys a program posted (SPEC-0363 behaviour 30).
+                    keystroke: {
+                        crate::set_key_origin(key_origin_of(native_event));
+                        parse_keystroke(native_event)
+                    },
                     is_held: native_event.isARepeat() == YES,
                 })),
                 NSEventType::NSKeyUp => Some(Self::KeyUp(KeyUpEvent {

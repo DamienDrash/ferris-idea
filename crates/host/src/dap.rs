@@ -11,9 +11,9 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ferris_idea_languages::java_debug::{DebugEndpoint, JavaDebugServer};
 use ferris_idea_session::{Backend, Call, ErrorCode, Right, RpcError, SessionHandle, StreamIn};
@@ -111,6 +111,7 @@ struct Group {
     port: Mutex<Option<u16>>,
     java: Mutex<Option<JavaDebugServer>>,
     connect: Mutex<Option<Connect>>,
+    ended: AtomicBool,
 }
 
 impl Group {
@@ -128,6 +129,7 @@ impl Group {
     }
 
     fn end(&self) {
+        self.ended.store(true, Ordering::SeqCst);
         drop(self.guard.lock().unwrap_or_else(|e| e.into_inner()).take());
         // The adapter with what it started (js-debug's debugged program).
         if let Some(mut c) = self.child.lock().unwrap_or_else(|e| e.into_inner()).take() {
@@ -821,6 +823,7 @@ fn start_inner(
         let group = Arc::clone(group);
         call.session.on_end(Box::new(move || group.end()));
     }
+    end_when_left(&call.session, group, options.debug_hold);
     let mut answer = json!({ "session": session, "stream": stream, "adapter": name });
     if let Some(port) = *group.port.lock().unwrap_or_else(|e| e.into_inner()) {
         answer["adapter_port"] = json!(port);
@@ -838,6 +841,37 @@ fn start_inner(
         answer["classpath"] = c;
     }
     Ok(answer)
+}
+
+/// Ends the adapter once its session has had no connection for `hold` (`SPEC-0322` v9
+/// behaviour 8). The window's link gives up waiting after that long, and a window that came back
+/// on a new backend never reaches this one again, so without this the adapter and a paused
+/// program would wait for the whole reattach period, or longer, for nobody (window check of
+/// 2026-11-26, finding 7).
+fn end_when_left(session: &SessionHandle, group: &Arc<Group>, hold: Duration) {
+    let (session, group) = (session.clone(), Arc::downgrade(group));
+    let tick = (hold / 10).clamp(Duration::from_millis(20), Duration::from_secs(1));
+    let watch = move || {
+        let mut left: Option<Instant> = None;
+        loop {
+            std::thread::sleep(tick);
+            let Some(group) = group.upgrade() else { return };
+            if group.ended.load(Ordering::SeqCst) {
+                return;
+            }
+            if session.connected() {
+                left = None;
+                continue;
+            }
+            if !session.alive() || left.get_or_insert_with(Instant::now).elapsed() >= hold {
+                group.end();
+                return;
+            }
+        }
+    };
+    let _ = std::thread::Builder::new()
+        .name("dap-hold".into())
+        .spawn(watch);
 }
 
 /// `dap.host`: what the program hosting an adapter does for it outside the protocol (behaviour 4).

@@ -35,6 +35,27 @@
     "reason": "Sync of the changed build files has its key in the reference from the Maven and Gradle plugins, not from the keymap files."
   },
   {
+    "action": "FerrisIDEA.AiNextNeedsYou",
+    "change": "add",
+    "shortcut": "F2",
+    "decided_by": "SPEC-0363",
+    "reason": "The next session that needs you shares the key of Next Highlighted Error; it runs while the AI Chat window has the focus."
+  },
+  {
+    "action": "FerrisIDEA.AiPreviousNeedsYou",
+    "change": "add",
+    "shortcut": "shift F2",
+    "decided_by": "SPEC-0363",
+    "reason": "The previous session that needs you shares the key of Previous Highlighted Error; it runs while the AI Chat window has the focus."
+  },
+  {
+    "action": "FerrisIDEA.AiStop",
+    "change": "add",
+    "shortcut": "meta F2",
+    "decided_by": "SPEC-0363",
+    "reason": "Stop of the AI Chat window shares the key of Stop; it runs while that window has the focus."
+  },
+  {
     "action": "FerrisIDEA.Database.ShowDdl",
     "change": "add",
     "shortcut": "alt shift meta D",

@@ -20,7 +20,7 @@ thiserror.workspace = true
 
 [target."cfg(unix)".dependencies]
 # Peer user id of the reattach socket (`getpeereid`, `SO_PEERCRED`) and the own user id.
-nix = { version = "0.28", default-features = false, features = ["user", "socket", "fs"] }
+nix = { version = "0.31", default-features = false, features = ["user", "socket", "fs"] }
 
 [lints]
 workspace = true

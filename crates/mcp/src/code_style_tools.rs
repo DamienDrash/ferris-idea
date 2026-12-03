@@ -1,0 +1,411 @@
+//! The code style and generation tools of the MCP server: ESLint and Prettier on a file, the run
+//! markers of a file, optimizing imports and generating code. Their own tool router and their own
+//! rows of the effects table, the open-files list, the groups and the sources of untrusted text:
+//! `build.rs` finds them (ADR-0035). Moved out of `lib.rs` without a change (ROADMAP M8.8).
+
+use crate::effects::{Change, Dry, Reach, TRUSTED, ToolEffect, WRITE, tool};
+use crate::groups::Group;
+use crate::untrusted::Source as S;
+use crate::*;
+
+/// The rows of these tools in the effects table (`SPEC-0053` v8 behaviour 13).
+#[rustfmt::skip]
+pub(crate) const TOOL_EFFECTS: &[ToolEffect] = &[
+    tool("eslint_file", &[Change::Files], Dry::DryRun(true), &[Reach::Process], &[WRITE, TRUSTED]),
+    tool("generate_choices", &[], Dry::None, &[], &[]),
+    tool("generate_code", &[Change::Files], Dry::DryRun(true), &[], &[WRITE]),
+    tool("optimize_imports", &[Change::Files], Dry::DryRun(true), &[Reach::Process], &[WRITE, TRUSTED]),
+    tool("prettier_file", &[Change::Files], Dry::DryRun(true), &[Reach::Process], &[WRITE, TRUSTED]),
+    tool("run_markers", &[], Dry::DryRun(true), &[], &[]),
+];
+
+/// These tools edit an open file through its buffer (`SPEC-0220` v4 behaviour 11).
+pub(crate) const THROUGH_BUFFER_TOOLS: &[&str] = &[
+    "eslint_file",
+    "generate_code",
+    "optimize_imports",
+    "prettier_file",
+];
+
+/// The groups of this module's tools (`SPEC-0006` v58 behaviour 17; joined by `build.rs`).
+#[rustfmt::skip]
+pub(crate) const TOOL_GROUPS: &[(&str, Group)] = &[
+    ("eslint_file", Group::Editing),
+    ("generate_choices", Group::Editing),
+    ("generate_code", Group::Editing),
+    ("optimize_imports", Group::Editing),
+    ("prettier_file", Group::Editing),
+    ("run_markers", Group::Run),
+];
+
+/// Where the untrusted text of this module's tools comes from (`SPEC-0006` v60 behaviour 25).
+pub(crate) const TOOL_CONTENT: &[(&str, &[S])] = &[
+    ("eslint_file", &[S::Files, S::Process]),
+    ("generate_choices", &[S::Files, S::LanguageServer]),
+    ("generate_code", &[S::Files, S::LanguageServer]),
+    ("optimize_imports", &[S::Files, S::LanguageServer]),
+    ("prettier_file", &[S::Files, S::Process]),
+    ("run_markers", &[S::Files]),
+];
+
+/// What `generate_code` makes.
+#[derive(Debug, Clone, Copy, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum GenerateKindArg {
+    /// A constructor taking the fields.
+    Constructor,
+    /// Getters.
+    Getters,
+    /// Setters for non-final fields.
+    Setters,
+    /// Getters and setters.
+    GettersAndSetters,
+    /// `equals` and `hashCode`.
+    EqualsHashCode,
+    /// `toString`.
+    ToString,
+}
+
+impl From<GenerateKindArg> for ferris_idea_languages::jvm::GenerateKind {
+    fn from(k: GenerateKindArg) -> Self {
+        match k {
+            GenerateKindArg::Constructor => Self::Constructor,
+            GenerateKindArg::Getters => Self::Getters,
+            GenerateKindArg::Setters => Self::Setters,
+            GenerateKindArg::GettersAndSetters => Self::GettersAndSetters,
+            GenerateKindArg::EqualsHashCode => Self::EqualsHashCode,
+            GenerateKindArg::ToString => Self::ToString,
+        }
+    }
+}
+
+/// Arguments of `eslint_file`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct EslintFileArgs {
+    /// Workspace-relative JavaScript or TypeScript file.
+    pub path: String,
+    /// Also compute what `--fix` changes (default false).
+    pub fix: Option<bool>,
+    /// With `fix`: only return the fixed text (default true); false writes it.
+    pub dry_run: Option<bool>,
+}
+
+/// Arguments of `generate_code`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct GenerateCodeArgs {
+    /// Workspace-relative `.java` file.
+    pub path: String,
+    /// 1-based line inside the class to generate in.
+    pub line: usize,
+    /// What to generate.
+    pub kind: GenerateKindArg,
+    /// Java only: the field names to use (default: every field; empty is allowed for a constructor).
+    pub fields: Option<Vec<String>>,
+    /// Java only: the template, as `generate_choices` lists it (default `default`).
+    pub template: Option<String>,
+    /// Java `to_string` only: add `@Override` (default true).
+    pub override_annotation: Option<bool>,
+    /// Only return the edits and the new text (default true).
+    pub dry_run: Option<bool>,
+}
+
+/// Arguments of `generate_choices`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct GenerateChoicesArgs {
+    /// Workspace-relative `.java` file.
+    pub path: String,
+    /// 1-based line inside the class.
+    pub line: usize,
+}
+
+#[tool_router(router = code_style_router, vis = "pub(crate)")]
+impl IdeServer {
+    #[tool(
+        description = "Check a JavaScript/TypeScript file with the project's own ESLint (`node_modules/.bin/eslint` with an `eslint.config.*`/`.eslintrc*`/`eslintConfig` in or above its package, inside the workspace; nothing is downloaded): findings with 1-based line, severity, rule, message and whether `--fix` can fix them. With `fix`, also the fixed text; `dry_run=false` writes it, refusing if the file changed meanwhile."
+    )]
+    async fn eslint_file(
+        &self,
+        Parameters(args): Parameters<EslintFileArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        use ferris_idea_languages::js_tools;
+        let (root, file) = self.source(&args.path)?;
+        let tool = js_tools::find_eslint(&root, &file).ok_or_else(|| {
+            McpError::invalid_params("no ESLint with a configuration in this project", None)
+        })?;
+        self.require_trusted()?;
+        let text = self.read_document(&file)?;
+        let fix = args.fix.unwrap_or(false);
+        let (t, f, x) = (tool.clone(), file.clone(), text.clone());
+        let (problems, fixed) = tokio::task::spawn_blocking(move || {
+            let problems = js_tools::eslint_check(&t, &f, &x)?;
+            let fixed = if fix {
+                js_tools::eslint_fix(&t, &f, &x)?
+            } else {
+                None
+            };
+            Ok::<_, String>((problems, fixed))
+        })
+        .await
+        .map_err(|e| McpError::internal_error(e.to_string(), None))?
+        .map_err(|e| McpError::invalid_params(e, None))?;
+        let applied = fix && fixed.is_some() && !args.dry_run.unwrap_or(true);
+        if applied && let Some(new) = &fixed {
+            self.require(ferris_idea_core::Grant::Write).await?;
+            self.write_document(&file, &text, new).await?;
+        }
+        json_result(serde_json::json!({
+            "problems": problems,
+            "fixed": fixed,
+            "applied": applied,
+        }))
+    }
+
+    #[tool(
+        description = "Format a file with the project's own Prettier (`node_modules/.bin/prettier` in or above its package, inside the workspace, with the project's configuration; nothing is downloaded). dry_run defaults to true and returns whether it changes and the formatted text; dry_run=false writes it, refusing if the file changed meanwhile."
+    )]
+    async fn prettier_file(
+        &self,
+        Parameters(args): Parameters<JvmFileArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        use ferris_idea_languages::js_tools;
+        let (root, file) = self.source(&args.path)?;
+        let tool = js_tools::find_prettier(&root, &file)
+            .ok_or_else(|| McpError::invalid_params("no Prettier in this project", None))?;
+        self.require_trusted()?;
+        let text = self.read_document(&file)?;
+        let (t, f, x) = (tool.clone(), file.clone(), text.clone());
+        let formatted = tokio::task::spawn_blocking(move || js_tools::prettier_format(&t, &f, &x))
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?
+            .map_err(|e| McpError::invalid_params(e, None))?;
+        let changed = formatted != text;
+        let applied = changed && !args.dry_run.unwrap_or(true);
+        if applied {
+            self.require(ferris_idea_core::Grant::Write).await?;
+            self.write_document(&file, &text, &formatted).await?;
+        }
+        json_result(serde_json::json!({
+            "changed": changed,
+            "applied": applied,
+            "text": formatted,
+        }))
+    }
+
+    #[tool(
+        description = "The run markers (gutter ▶) of a file with 1-based line and the run configuration each starts: Java/Kotlin `main` and JUnit tests (single method via Maven or Gradle), Vitest/Jest `describe`/`it`/`test`, pytest, Go and Rust tests, and the `main` of Go programs, Rust binaries and examples, and Python scripts (`kind` `main`). Run one with `run_command`; debug Go with `debug_start` on the file, Rust on the binary `cargo build` writes."
+    )]
+    async fn run_markers(
+        &self,
+        Parameters(args): Parameters<JvmFileArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        use ferris_idea_languages::jvm::{Jvm, MarkerKind};
+        let (root, file) = self.source(&args.path)?;
+        let lang = Jvm::of(&args.path);
+        // pytest, Go and Rust tests (SPEC-0045 v5 behaviour 13), the `main` of a Go program or a
+        // Rust binary (SPEC-0097 v3 behaviour 8).
+        let other = ferris_idea_languages::test_markers::test_file(&args.path).is_some()
+            || ferris_idea_languages::main_markers::applies(&args.path);
+        if lang.is_none() && !ferris_idea_core::is_js_test_file(&args.path) && !other {
+            return Err(McpError::invalid_params(
+                "no run markers here: run markers are in .java and .kt files, Vitest and Jest test files (*.test.*, *.spec.*), Python, Go and Rust sources; the scripts of a package.json are listed by package_scripts; run another file with run_command",
+                None,
+            ));
+        }
+        let text = std::fs::read_to_string(&file)
+            .map_err(|e| McpError::invalid_params(e.to_string(), None))?;
+        let rel = file
+            .strip_prefix(&root)
+            .unwrap_or(&file)
+            .to_string_lossy()
+            .replace('\\', "/");
+        let files = self
+            .workspace
+            .files()
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        let model = ferris_idea_core::read_project(self.workspace.root(), &files);
+        let found = match lang {
+            Some(lang) => ferris_idea_languages::jvm::run_markers(lang, &text),
+            None if other => ferris_idea_languages::main_markers::with_tests(&rel, &text),
+            None => ferris_idea_languages::js_tests::markers(&rel, &text),
+        };
+        let markers: Vec<serde_json::Value> = found
+            .into_iter()
+            .map(|m| {
+                let config = match (&m.kind, &m.method) {
+                    (MarkerKind::Main, _) if other => {
+                        ferris_idea_core::context_config_in(&root, &model, &rel, &text)
+                    }
+                    _ if other => ferris_idea_core::single_test_config(
+                        &model,
+                        &rel,
+                        &text,
+                        &m.class,
+                        m.method.as_deref(),
+                    ),
+                    (kind, None) if lang.is_none() => ferris_idea_core::js_test_config(
+                        &model,
+                        &rel,
+                        &text,
+                        &m.class,
+                        *kind == MarkerKind::TestClass,
+                    ),
+                    (MarkerKind::TestMethod, Some(method)) => {
+                        ferris_idea_core::test_method_config(&model, &rel, &text, method)
+                    }
+                    _ => ferris_idea_core::context_config_in(&root, &model, &rel, &text),
+                };
+                serde_json::json!({
+                    "line": m.line + 1,
+                    "kind": m.kind,
+                    "class": m.class,
+                    "method": m.method,
+                    "run": config,
+                })
+            })
+            .collect();
+        json_result(serde_json::json!({ "path": args.path, "markers": markers }))
+    }
+
+    #[tool(
+        description = "Optimize Imports. Python: installed `ruff` (never downloaded) removes unused imports and sorts; without it only standalone imports the language server marks unused are removed, nothing sorted, `__init__.py` refused. JavaScript/TypeScript/Vue/Svelte: the language server's organize-imports actions (error without it). Both return `changed`, `removed`, `left`, `by`, `sorted`, `summary` and `text`. Java or Kotlin: removes unused, duplicate, `java.lang` and same-package imports, keeps wildcards, sorts in the reference's default layout; refuses comments between imports. Dry run by default; dry_run=false writes, refusing if the file changed."
+    )]
+    pub(crate) async fn optimize_imports(
+        &self,
+        Parameters(args): Parameters<JvmFileArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        // Python: ruff, else the unused imports the language server reports (`SPEC-0329`).
+        if LanguageId::detect(std::path::Path::new(&args.path)) == Some(LanguageId::Python) {
+            return self
+                .python_optimize_imports(&args.path, args.dry_run.unwrap_or(true))
+                .await;
+        }
+        // JavaScript, TypeScript, Vue, Svelte: the language server (`SPEC-0123` v4 behaviour 6).
+        if ferris_idea_languages::js_imports::applies(std::path::Path::new(&args.path)) {
+            return self
+                .js_optimize_imports(&args.path, args.dry_run.unwrap_or(true))
+                .await;
+        }
+        let lang = ferris_idea_languages::jvm::Jvm::of(&args.path).ok_or_else(|| {
+            McpError::invalid_params(
+                "not a Java, Kotlin, Python, JavaScript, TypeScript, Vue or Svelte file",
+                None,
+            )
+        })?;
+        let (_, file) = self.source(&args.path)?;
+        let text = self.read_document(&file)?;
+        let Some(plan) = ferris_idea_languages::jvm::optimize_imports(lang, &text)
+            .map_err(|e| McpError::invalid_params(e, None))?
+        else {
+            return json_result(serde_json::json!({ "changed": false }));
+        };
+        let edit = ferris_idea_languages::jvm::TextEdit {
+            range: plan.range.clone(),
+            text: plan.replacement.clone(),
+        };
+        let applied = !args.dry_run.unwrap_or(true);
+        if applied {
+            self.require(ferris_idea_core::Grant::Write).await?;
+            self.write_document(
+                &file,
+                &text,
+                &ferris_idea_languages::jvm::apply(&text, &[edit]),
+            )
+            .await?;
+        }
+        json_result(serde_json::json!({
+            "changed": true,
+            "applied": applied,
+            "removed": plan.removed,
+            "imports": plan.replacement,
+        }))
+    }
+
+    #[tool(
+        description = "What Generate offers in the Java class around a 1-based line: for each kind that applies its fields with `checked` (the default selection) and its `templates`, usable as `fields` and `template` of generate_code. Reads only."
+    )]
+    async fn generate_choices(
+        &self,
+        Parameters(args): Parameters<GenerateChoicesArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        use ferris_idea_languages::jvm::{GenerateTemplate, applicable_kinds, chooser_fields};
+        if !args.path.ends_with(".java") {
+            return Err(McpError::invalid_params("not a .java file", None));
+        }
+        let (_, file) = self.source(&args.path)?;
+        let text = std::fs::read_to_string(&file)
+            .map_err(|e| McpError::invalid_params(e.to_string(), None))?;
+        let offset = text
+            .split_inclusive('\n')
+            .take(args.line.saturating_sub(1))
+            .map(str::len)
+            .sum::<usize>();
+        let kinds: Vec<_> = applicable_kinds(&text, offset)
+            .into_iter()
+            .map(|kind| {
+                let fields: Vec<_> = chooser_fields(&text, offset, kind)
+                    .into_iter()
+                    .map(|(f, checked)| {
+                        serde_json::json!({"name": f.name, "type": f.ty, "checked": checked})
+                    })
+                    .collect();
+                serde_json::json!({
+                    "kind": kind,
+                    "label": kind.label(),
+                    "fields": fields,
+                    "templates": GenerateTemplate::of(kind),
+                })
+            })
+            .collect();
+        json_result(serde_json::json!({ "kinds": kinds }))
+    }
+
+    #[tool(
+        description = "Generate code in the Java class around a line from its non-static fields, like the Generate menu: `constructor`, `getters`, `setters`, `getters_and_setters`, `equals_hash_code` or `to_string`; Java `template` picks one of generate_choices. Existing methods are not duplicated; imports are added. In Kotlin classes: secondary `constructor`, `equals_hash_code` and `to_string` over properties; data classes are refused. Dry run unless `dry_run` false, which writes the file and refuses if it changed meanwhile."
+    )]
+    async fn generate_code(
+        &self,
+        Parameters(args): Parameters<GenerateCodeArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        let kotlin = args.path.ends_with(".kt");
+        if !args.path.ends_with(".java") && !kotlin {
+            return Err(McpError::invalid_params("not a .java or .kt file", None));
+        }
+        let (_, file) = self.source(&args.path)?;
+        let text = self.read_document(&file)?;
+        let offset = text
+            .split_inclusive('\n')
+            .take(args.line.saturating_sub(1))
+            .map(str::len)
+            .sum::<usize>();
+        let edits = if kotlin {
+            if args.fields.is_some() || args.template.is_some() {
+                return Err(McpError::invalid_params(
+                    "fields and template work in Java only",
+                    None,
+                ));
+            }
+            ferris_idea_languages::jvm::generate_kotlin(&text, offset, args.kind.into())
+        } else {
+            let template = match args.template {
+                Some(t) => serde_json::from_value(serde_json::json!(t)).map_err(|_| {
+                    McpError::invalid_params(format!("unknown template `{t}`"), None)
+                })?,
+                None => ferris_idea_languages::jvm::GenerateTemplate::Default,
+            };
+            let options = ferris_idea_languages::jvm::GenerateOptions {
+                fields: args.fields,
+                template,
+                override_annotation: args.override_annotation.unwrap_or(true),
+            };
+            ferris_idea_languages::jvm::generate_with(&text, offset, args.kind.into(), &options)
+        }
+        .map_err(|e| McpError::invalid_params(e, None))?;
+        let new_text = ferris_idea_languages::jvm::apply(&text, &edits);
+        let applied = !args.dry_run.unwrap_or(true);
+        if applied {
+            self.require(ferris_idea_core::Grant::Write).await?;
+            self.write_document(&file, &text, &new_text).await?;
+        }
+        json_result(serde_json::json!({ "applied": applied, "edits": edits, "text": new_text }))
+    }
+}

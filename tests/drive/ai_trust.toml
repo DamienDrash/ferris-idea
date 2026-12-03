@@ -1,0 +1,26 @@
+# SPEC-0363 AK-18 through the UI driver (`ferris-idea drive run tests/drive/ai_trust.toml`): with
+# an agent's command request in the AI Chat dock, the driver may press Copy command but never
+# Allow once, neither by a key nor by a click. A run stops at its first refused step: this one is
+# expected to end at step 3 (Space on Allow once) with `reserved` (exit 1, "… is reserved for the
+# user (trust)"), nothing delivered; `ferris-idea drive click id=ai-allow-1` answers the same. The same refusal holds for a sign-in method (`id=ai-sign-in-0`) and for Switch to No
+# questions (`id=agents-mode-switch`), and for Space pressed on a focused Allow once (SPEC-0319
+# v13 behaviour 56e); the window tests `ai_window::approving_stays_the_persons` and
+# `ai_window::no_questions_lasts_for_the_session` check those without a running app.
+# Plan with the JSON name of SPEC-0363 r2: this file is TOML because UI scripts are (ADR-0021).
+[ferris-idea]
+kind = "ui-script"
+format = 1
+
+[[step]]
+locator = "id=ai-dock-heading"
+expect = "visible"
+timeout_ms = 10000
+
+[[step]]
+locator = "id=ai-copy-command-1"
+action = "click"
+
+[[step]]
+locator = "id=ai-allow-1"
+action = "press"
+keys = "space"

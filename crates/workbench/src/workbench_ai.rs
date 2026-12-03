@@ -45,6 +45,7 @@ impl WorkbenchView {
                     this.focus_active(window, cx);
                     cx.notify();
                 }
+                crate::AiChatEvent::FocusEditor => this.focus_active(window, cx),
                 crate::AiChatEvent::InsertCommand(command) => {
                     this.ai_insert_command(command, window, cx)
                 }
@@ -131,8 +132,33 @@ impl WorkbenchView {
                             });
                         }
                     }
-                    crate::agents_view::AgentsEvent::OpenFile(_) => {}
+                    crate::agents_view::AgentsEvent::OpenFile(_)
+                    | crate::agents_view::AgentsEvent::Started(_) => {}
                 },
+                crate::AiChatEvent::OpenAgentLog { id, name } => {
+                    this.open_agent_log(id, name, window, cx)
+                }
+                crate::AiChatEvent::ReviewTurn {
+                    id,
+                    name,
+                    turn,
+                    path,
+                } => this.review_agent_turn(id, name, *turn, path.as_deref(), window, cx),
+                crate::AiChatEvent::OpenSettingsFile(file) => {
+                    if file.is_file() {
+                        this.open(file, window, cx);
+                    } else {
+                        this.status = Some(format!("{} does not exist yet", file.display()));
+                        cx.notify();
+                    }
+                }
+                // The stripe badge and the status bar entry follow the count (`SPEC-0363`
+                // behaviours 16, 19).
+                crate::AiChatEvent::NeedsYou => cx.notify(),
+                crate::AiChatEvent::OpenInbox => this.open_inbox(window, cx),
+                crate::AiChatEvent::OpenTarget(target) => {
+                    this.open_inbox_target(target.clone(), window, cx)
+                }
                 crate::AiChatEvent::OpenLink(url) => {
                     // Only addresses the person confirmed, and only http and https (behaviour 7).
                     if crate::ai_markdown::openable(url) {
@@ -144,8 +170,188 @@ impl WorkbenchView {
                 }
             },
         ));
+        // Notifications only while the project window has no focus (`SPEC-0363` behaviour 20).
+        let active = window.is_window_active();
+        view.update(cx, |v, _| v.set_ide_focused(active));
+        let chat = view.downgrade();
+        self._ai_chat_activation =
+            Some(cx.observe_window_activation(window, move |_, window, cx| {
+                let active = window.is_window_active();
+                let _ = chat.update(cx, |v, _| v.set_ide_focused(active));
+            }));
         self.ai_chat = Some(view.clone());
         view
+    }
+
+    /// The number on the AI Chat stripe button (`SPEC-0363` behaviour 16).
+    pub(super) fn stripe_badge(
+        &self,
+        w: ferris_idea_ui::tool_windows::ToolWindow,
+        cx: &App,
+    ) -> Option<ferris_idea_ui::tool_windows::Badge> {
+        if w != ferris_idea_ui::tool_windows::ToolWindow::AiChat {
+            return None;
+        }
+        let n = self.ai_chat.as_ref()?.read(cx).needs_you_count();
+        ferris_idea_ui::tool_windows::Badge::of(w, n, &crate::ai_chat_view::needs_you_words(n))
+    }
+
+    /// The badge drawn on a stripe button: a small number at its top right corner.
+    pub(super) fn stripe_badge_element(
+        badge: &ferris_idea_ui::tool_windows::Badge,
+        w: ferris_idea_ui::tool_windows::ToolWindow,
+    ) -> gpui::AnyElement {
+        use crate::semantics::{Annotated, Role, Semantics};
+        use gpui::{FontWeight, div, prelude::*, px};
+        let p = crate::palette::Palette::current();
+        div()
+            .absolute()
+            .top(px(1.))
+            .right(px(1.))
+            .min_w(px(14.))
+            .h(px(14.))
+            .px(px(3.))
+            .rounded(px(7.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_size(px(9.))
+            .font_weight(FontWeight::BOLD)
+            .bg(super::c(p.status_text(crate::palette::Status::Warning)))
+            .text_color(super::c(p.island))
+            .relative()
+            .semantics(
+                Semantics::new(Role::Status)
+                    .name(badge.says.clone())
+                    .test_id(format!("stripe-badge-{}", w.id())),
+            )
+            .child(badge.text())
+            .into_any_element()
+    }
+
+    /// "⛉ 2 sessions need you" in the status bar while the AI Chat window is hidden; a click
+    /// opens it on the oldest of them (`SPEC-0363` behaviour 19).
+    pub(super) fn ai_needs_you_widget(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        use crate::semantics::{Annotated, AxAction, Effect, Role, Semantics};
+        use gpui::{div, prelude::*};
+        if self.show_ai_chat {
+            return None;
+        }
+        let n = self.ai_chat.as_ref()?.read(cx).needs_you();
+        if n == 0 {
+            return None;
+        }
+        let words = crate::ai_chat_view::needs_you_words(n);
+        let p = crate::palette::Palette::current();
+        Some(
+            div()
+                .id("ai-needs-you-widget")
+                .map(super::status_widget)
+                .text_color(super::c(p.status_text(crate::palette::Status::Warning)))
+                .child(format!("⛉ {words}"))
+                .semantics(
+                    Semantics::new(Role::Button)
+                        .name(words)
+                        .test_id("ai-needs-you-widget")
+                        .action(AxAction::Click)
+                        .effects(&[Effect::None]),
+                )
+                .on_click(cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
+                    this.show_ai_chat(false, window, cx);
+                    if let Some(chat) = this.ai_chat.clone() {
+                        chat.update(cx, |v, cx| {
+                            v.go_to_needs_you(true, Some(window), cx);
+                        });
+                    }
+                }))
+                .into_any_element(),
+        )
+    }
+
+    /// Opens the agent inbox over the editor area (`SPEC-0363` behaviour 59; Find Action
+    /// `FerrisIDEA.AgentInbox`, the switcher's "Open inbox (N)", ⋯ › Open inbox).
+    pub fn open_inbox(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let inbox = match self.inbox.clone() {
+            Some(v) => v,
+            None => {
+                let root = self.root.clone();
+                let v = cx.new(|cx| crate::inbox_view::InboxView::new(root, cx));
+                self._inbox_events = Some(cx.subscribe_in(
+                    &v,
+                    window,
+                    |this, _, event: &crate::inbox_view::InboxEvent, window, cx| {
+                        match event {
+                            crate::inbox_view::InboxEvent::Open(target) => {
+                                this.open_inbox_target(target.clone(), window, cx)
+                            }
+                            crate::inbox_view::InboxEvent::Close => {
+                                this.inbox = None;
+                                this._inbox_events = None;
+                                this.focus_active(window, cx);
+                            }
+                            crate::inbox_view::InboxEvent::Count(n) => {
+                                if let Some(chat) = this.ai_chat.clone() {
+                                    chat.update(cx, |v, cx| v.set_inbox_open(*n, cx));
+                                }
+                            }
+                        }
+                        cx.notify();
+                    },
+                ));
+                self.inbox = Some(v.clone());
+                v
+            }
+        };
+        window.focus(&inbox.read(cx).focus());
+        cx.notify();
+    }
+
+    /// The agent inbox, while it is open.
+    pub fn inbox_view(&self) -> Option<Entity<crate::inbox_view::InboxView>> {
+        self.inbox.clone()
+    }
+
+    /// Shows an inbox item's target (`SPEC-0363` behaviour 61): a session (or its turn) in the
+    /// AI Chat window with the focus on its dock, an item or a message in the Tickets window.
+    pub(super) fn open_inbox_target(
+        &mut self,
+        target: ferris_idea_core::ai_inbox::Target,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use ferris_idea_core::ai_inbox::Target;
+        match target {
+            Target::Session { id } | Target::Turn { session: id, .. } => {
+                self.show_ai_chat(false, window, cx);
+                if let Some(chat) = self.ai_chat.clone() {
+                    chat.update(cx, |v, cx| v.show_session(&id, Some(window), cx));
+                }
+            }
+            Target::Item { key }
+            | Target::Message {
+                item: Some(key), ..
+            } => self.show_ticket(Some(&key), window, cx),
+            Target::Message { item: None, .. } => self.show_ticket(None, window, cx),
+        }
+    }
+
+    /// Shows the Tickets window, with the item `key` selected when it is listed.
+    fn show_ticket(&mut self, key: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.tickets.shown {
+            self.toggle_tool_window(
+                ferris_idea_ui::tool_windows::ToolWindow::Tickets,
+                window,
+                cx,
+            );
+        }
+        if let (Some(key), Some(tool)) = (key, self.tickets_tool()) {
+            tool.update(cx, |t, cx| {
+                let at = t.model().rows().iter().position(|r| r.key == key);
+                if let Some(i) = at {
+                    t.select(i, cx);
+                }
+            });
+        }
     }
 
     /// The active file or its selection as an attachment for an agent's prompt: a label (path
@@ -878,5 +1084,147 @@ impl WorkbenchView {
             gpui::point(gpui::px(200.), gpui::px(200.)),
             cx,
         );
+    }
+
+    /// Opens the agent log of hosted agent `id` as the read-only tab "Agent log — <name>"
+    /// (`SPEC-0363` behaviour 45): its standard error, cleaned at intake, a Rust log line as
+    /// level and message, each line with its time, secrets masked.
+    fn open_agent_log(
+        &mut self,
+        id: &str,
+        name: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let log = ferris_idea_core::agent_host::shared(&self.root)
+            .log(id)
+            .unwrap_or_default();
+        let offset = crate::git_log_model::local_offset_cached();
+        let mut text: String = log
+            .iter()
+            .map(|l| {
+                let t = (l.time as i64 + offset).rem_euclid(86_400);
+                let words = crate::agents_view::readable(&l.text).summary;
+                format!(
+                    "{:02}:{:02}:{:02}  {}\n",
+                    t / 3600,
+                    (t % 3600) / 60,
+                    t % 60,
+                    ai_context::mask_secrets(&words).0
+                )
+            })
+            .collect();
+        if text.is_empty() {
+            text = "Nothing on standard error so far.\n".into();
+        }
+        let clean = |s: &str| s.replace(['/', '\\', ':', '\0'], "_");
+        let Some(file) = ferris_idea_core::user_cache_dir().map(|d| {
+            d.join("agent-logs")
+                .join(clean(id))
+                .join(format!("Agent log — {}", clean(name)))
+        }) else {
+            self.status = Some("No cache folder for the agent log".into());
+            cx.notify();
+            return;
+        };
+        let written = file
+            .parent()
+            .map_or(Ok(()), std::fs::create_dir_all)
+            .and_then(|()| std::fs::write(&file, text));
+        if let Err(e) = written {
+            self.status = Some(format!("The agent log cannot be written: {e}"));
+            cx.notify();
+            return;
+        }
+        self.open(&file, window, cx);
+        if let Some(editor) = self.editors.get(&file).cloned() {
+            editor.update(cx, |e, cx| {
+                e.reload_from_disk(cx);
+                e.set_read_only(true);
+            });
+        }
+        cx.notify();
+    }
+
+    /// Opens turn `turn` of hosted agent `id` read-only in the diff viewer (`SPEC-0363`
+    /// behaviours 46, 48): file `path`, or every recorded text file of the turn one after the
+    /// other under a line naming it, with the banner "Changed by <name> in turn N".
+    fn review_agent_turn(
+        &mut self,
+        id: &str,
+        name: &str,
+        turn: u64,
+        path: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let changes = ferris_idea_core::agent_host::shared(&self.root)
+            .changes(id)
+            .unwrap_or_default();
+        let Some(t) = changes.into_iter().find(|t| t.turn == turn) else {
+            self.status = Some(format!("Turn {turn} is no longer kept"));
+            cx.notify();
+            return;
+        };
+        let files: Vec<&str> = match path {
+            Some(p) => vec![p],
+            None => t.files.iter().map(|f| f.path.as_str()).collect(),
+        };
+        let (mut old, mut new) = (String::new(), String::new());
+        for f in &files {
+            let (b, a) = t
+                .texts(f)
+                .unwrap_or_else(|| (String::new(), "(binary or not recorded)\n".into()));
+            if path.is_none() {
+                let head = format!("──── {f} ────\n");
+                old.push_str(&head);
+                new.push_str(&head);
+            }
+            old.push_str(&b);
+            new.push_str(&a);
+            for s in [&mut old, &mut new] {
+                if !s.ends_with('\n') {
+                    s.push('\n');
+                }
+            }
+        }
+        let name = ai_context::mask_secrets(name).0;
+        let title = match path {
+            Some(p) => format!("{p} — turn {turn}"),
+            None => format!("Turn {turn} — {} file(s)", files.len()),
+        };
+        let rows = ferris_idea_vcs::side_by_side(&old, &new);
+        let file = path.map(|p| self.root.join(p));
+        let view = cx.new(|cx| {
+            let v = crate::DiffView::new(title, rows, cx)
+                .with_sides(
+                    &format!("Before turn {turn}"),
+                    &format!("After turn {turn}"),
+                )
+                .with_stepping()
+                .with_banner(format!("Changed by {name} in turn {turn}"));
+            match &file {
+                Some(f) => v.with_texts(f, &old, &new),
+                None => v,
+            }
+        });
+        let session = id.to_owned();
+        cx.subscribe_in(
+            &view,
+            window,
+            move |this, _, _: &crate::diff_view::DiffBack, window, cx| {
+                this.diff = None;
+                this.show_ai_chat(false, window, cx);
+                if let Some(chat) = this.ai_chat.clone() {
+                    chat.update(cx, |v, cx| {
+                        v.show_session(&session, None, cx);
+                        v.focus_dock(window);
+                    });
+                }
+                cx.notify();
+            },
+        )
+        .detach();
+        self.present_diff(view, window, cx);
     }
 }

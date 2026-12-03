@@ -91,7 +91,7 @@ fn shown(config: &WatchConfig) -> Value {
 #[tool_router(router = agent_watch_router, vis = "pub(crate)")]
 impl IdeServer {
     #[tool(
-        description = "The agent watchdog of this workspace, read only: `config` (thresholds in seconds, limits, budget, resume, whether a wake prompt is set, never its text), `config_file` and `state_file` (in the user's settings folder), `problems`, per-agent records (phase, last state and progress, attempts, actions, escalation reason), `bounds` and `host`. The watchdog wakes hung or sleeping agents with the user's prompt, resumes dead ones without wider rights, never nudges agents waiting for approval or in unknown state, and escalates at its limits. Needs no right."
+        description = "The agent watchdog of this workspace, read only: `config` (thresholds in seconds, limits, budget, resume, whether a wake prompt is set, never its text), `config_file`, `state_file`, `problems`, per-agent records (phase, last state and progress, attempts, actions, escalation reason), `bounds`, `host`. It wakes hung or sleeping agents with the user's prompt, resumes dead ones without wider rights, never nudges agents waiting for approval, and escalates at its limits. Needs no right."
     )]
     async fn agent_watch_status(&self) -> Result<CallToolResult, McpError> {
         let (file, state_file) = self.watch_files()?;
@@ -121,7 +121,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Change the agent watchdog of this workspace; `acknowledge` resets the attempts in a row of acknowledged escalations. Dry run by default, answering the configuration it would write; dry_run=false needs the user-granted `settings` right, writes `agent-watch.toml` in the user's settings folder and is logged. The wake prompt cannot be set here. Out-of-bounds values, a faulty file and unknown agent ids are refused."
+        description = "Change the agent watchdog of this workspace; `acknowledge` resets the attempts of acknowledged escalations. Dry run by default (answers the configuration it would write); dry_run=false needs the `settings` right, writes `agent-watch.toml` in the user's settings folder and is logged. The wake prompt cannot be set here. Out-of-bounds values, a faulty file and unknown agent ids are refused."
     )]
     async fn agent_watch_configure(
         &self,

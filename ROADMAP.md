@@ -1,6 +1,6 @@
 # Ferris IDEA roadmap
 
-**As of 2026-12-01 (main `b79db65f`) · version 1.5.1 · stage stable (1.0 for two workflows) ·
+**As of 2026-12-01 (main `b79db65f`) · version 1.6.0 · stage stable (1.0 for two workflows) ·
 AI-native phase open since 2026-11-24.** This is the roadmap for readers outside the project. It
 covers the next twelve months, December 2026 to December 2027, and what the project does not
 intend to do.

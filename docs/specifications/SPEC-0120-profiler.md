@@ -1,6 +1,13 @@
 # SPEC-0120: Profiler
 
-- **Version:** 6 · **Date:** 2026-11-24 (v6: CPU or total time, a timeline per thread and the
+- **Version:** 9 · **Date:** 2026-12-03 (v9: memory allocations from the same Java recording as
+  a third time choice, in the window and over MCP `profile_recording` (`view: allocations`),
+  behaviours 13 and 20, third named deviation of OBS-0113); 2026-12-03 (v8: every event type of a
+  Java recording by category with its properties, in the window and over MCP `profile_recording`
+  (`view: events`), behaviours 18 and 19, second
+  named deviation of OBS-0113); 2026-12-03 (v7: the Timeline zooms and draws the CPU load above
+  the threads, in the window and over MCP `profile_recording`, behaviours 14 and 17, first named
+  deviation of OBS-0113); 2026-11-24 (v6: CPU or total time, a timeline per thread and the
   recording's events for Java profiles, in the window and over MCP, behaviours 13–15, gap P2 of
   OBS-0113); 2026-11-19 (v5: costs per line in the editor's gutter, frames outside the
   project set apart and an "Only project code" filter, both also over MCP, behaviours 10–12, gaps P1 and P3 of
@@ -151,6 +158,16 @@ profiler: run it once, see the expensive call paths and functions, and jump to t
     in the reference (OBS-0113 addendum). Other engines have one kind of time and
     show no choice: `sample` counts every thread whether it runs or waits, cProfile measures wall
     time, memory profiles count bytes. [GEN]
+    **Allocations (v9, OBS-0113 T1):** a Java recording also has the JDK's allocation samples
+    (`jdk.ObjectAllocationSample`, SPEC-0136 v7 behaviour 8): each stands for the bytes its thread
+    allocated since the one before (`weight`, `12,0 kB`, units of 1024). They become a third
+    profile of the same run in bytes, one root per thread, each sample's weight at its stack.
+    Where it has any, the header offers a third choice "Allocations" after "CPU time" and "Total
+    time", and `T` goes CPU time → total time → allocations → CPU time; the choice is kept in
+    `view.json` next to the others. Under it Call Tree, Hot Spots and Flame Graph read bytes, the
+    summary ends with "· allocations", "Only project code" and the jump to the source work as
+    before; Timeline and Events stay as they are, and the gutter keeps CPU time (no line costs for
+    allocations). A profile without allocation samples offers no third choice. [GEN]
 14. **Timeline (v6, OBS-0113 P2):** for a Java profile a fourth view, Timeline (`4`), draws one
     lane per thread that has samples or waiting events, ordered by when it started, over the
     recording from its first to its last record: the thread's life as a thin line, its execution
@@ -159,6 +176,18 @@ profiler: run it once, see the expensive call paths and functions, and jump to t
     name, life (start and end from the recording's start), share of the CPU samples and time
     waited, which is also its accessible name. ↑↓ select a lane; Enter shows the Call Tree with
     that thread's root selected and opened. [GEN]
+    **Zoom and CPU load (v7, OBS-0113 T4):** `=` (also `+`) halves the part of the recording shown
+    around its middle, down to a sixteenth of it; `-` doubles it, never beyond the recording; ←→
+    move it by a quarter of its width, never past the recording's start or end; `0` shows the
+    whole recording again. A new profile shows the whole recording. Lanes count their execution
+    samples in 200 equal columns of the part shown, from 3200 equal slices of the recording kept
+    with the profile (profiles before v7 have only the 200 slices of v6 and get coarser when
+    zoomed); waits, GC pauses and life are clipped to the part. Above the GC lane a CPU lane draws
+    the JDK's CPU load (`jdk.CPULoad`, SPEC-0136 v5 behaviour 8) per column: the machine's load
+    pale behind the JVM's (user and system), each the highest measured in the column, else the
+    last measured before it, nothing before the first. Its text, also its accessible name, reads
+    the part shown, the zoom (`×4`) and the highest JVM and machine load in the part, or "no CPU
+    load recorded". [GEN]
 15. **Events (v6, OBS-0113 P2):** for a Java profile a fifth view, Events (`5`), lists the
     recording's events by start: garbage collections (collector, cause, pause), thread start and
     end, and the waiting events of behaviour 13; a row reads time from the recording's start,
@@ -175,6 +204,38 @@ profiler: run it once, see the expensive call paths and functions, and jump to t
     `waited_ms`) and `events_count`, and with `events: true` (default false) `events`, at most
     500 of them, each with kind, thread, `start_ms`, `duration_ms`, detail and its frame (function,
     file, line, `in_project`). [ADR-0008]
+17. **MCP `profile_recording` (v7):** the last profile's timeline over a part of the recording
+    (`from_ms`, `to_ms`, default all; `to_ms` not after `from_ms` is refused) in `columns` equal
+    columns (default 40, 1–200): per column `cpu` with the JVM's and the machine's load in percent
+    (null before the first measured), per thread `counts` of execution samples, `samples` and
+    `waited_ms` inside the part, and the GC pauses that overlap it. A profile without timeline is
+    refused and names its engine. It reads `.ferris-idea/profiles/last.json` and runs nothing.
+    [ADR-0008]
+18. **Event types and properties (v8, OBS-0113 T5):** a Java profile keeps every event type of
+    its recording (SPEC-0136 v6 behaviour 8) with its count, its label and its category as the
+    JDK's `jfr metadata` names them (`Java Virtual Machine › GC › Collector`; a type the metadata
+    does not name keeps its name under "Other"). Besides the events of behaviour 15 it keeps, of
+    every other type except the execution samples, the first 200 events by start. Every event
+    keeps its type and its other fields as properties, as `jfr print` writes them, except values
+    that may hold secrets (IMP-0607): environment variables' and system properties' values, the
+    JVM's and the program's arguments and flags (`jdk.JVMInformation`), and any field whose name
+    has `pass`, `secret`, `token`, `credential`, `auth` or `key` in it (the field `key` itself,
+    which names a variable or property, is shown) read "(hidden)"; another process's command line
+    (`jdk.SystemProcess`) is cut to its program with "(arguments hidden)". A sixth view, Event
+    Types (`6`), lists the types by category and label, each as `category  ›  label  count`;
+    Enter lists that type's kept events in Events. Under the Events list a pane shows the
+    selected event's type, properties (`name = value`) and stack. `5` lists the events of
+    behaviour 15 again. A profile stored before v8 lists no types. [GEN]
+19. **MCP `profile_recording` with `view: events` (v8):** without `type`, the last profile's event types with `type`,
+    `label`, `category`, `count` and `kept`; with `type`, that type's kept events by start
+    (`limit`, default 50, 1–200), each with thread, `start_ms`, `duration_ms`, `properties`
+    (hidden as in behaviour 18) and `frames`. An unknown type is refused; a profile stored
+    before v8 lists no types. `view: timeline` (the default) answers behaviour 17. It reads `.ferris-idea/profiles/last.json` and runs nothing. [ADR-0008]
+20. **MCP `profile_recording` with `view: allocations` (v9):** the last profile's allocations:
+    `unit` (`bytes`), `total`, `notes`, the 25 functions that allocated most themselves
+    (`hot_spots` with file, line and `in_project`) and the call tree pruned to nodes of at least
+    1 % and 16 levels. A profile without allocations is refused and names its engine. It reads
+    `.ferris-idea/profiles/last.json` and runs nothing. [ADR-0008]
 
 ## Acceptance criteria
 - **AK-1** `sample` report: threads, nesting by column, library, file and line, self samples, a
@@ -233,21 +294,39 @@ profiler: run it once, see the expensive call paths and functions, and jump to t
   behaviours 13–15 say (`crates/workbench/tests/it/f083_handtests.rs`:
   `profile_total_time_timeline_and_events_with_keys`).
 
+- **AK-14 (v7)** Model: the part shown zooms by halves around its middle down to a sixteenth,
+  moves by quarters within the recording and goes back to the whole; lanes count in the part from
+  the fine slices, profiles before v7 from the coarse ones; the CPU curve takes each column's
+  highest load, carries the last one on and is empty before the first; `jdk.CPULoad` read in both
+  decimal separators (`timeline::tests`, `jfr::tests`). Window model: `=`, ←→, `-`, `0` and the CPU
+  row's text (`profiler_view::tests`). MCP: columns, CPU load, the waits and GC pauses of a part
+  (`run_tools::profile_recording::tests`).
+
+- **AK-15 (v8)** Model: every type counted, other types' events kept with their properties,
+  categories and labels from `jfr metadata`, unnamed types under "Other", secrets hidden
+  (`timeline::tests`, `jfr::tests`). Window model: `6` lists the types, Enter lists one type's
+  events with the properties pane, hidden arguments, `5` back (`profiler_view::tests`). MCP: types,
+  one type's events with properties and frames, a hidden value, an unknown type refused
+  (`run_tools::profile_recording::tests`).
+
+- **AK-16 (v9)** Model: allocation samples become bytes per thread and stack, weights in kB, MB
+  and bytes in both decimal separators (`jfr::tests`, `timeline::tests`). Window model: `T` reaches
+  allocations and back to CPU time, the summary says so, Hot Spots lists the allocating function
+  (`profiler_view::tests`). MCP: bytes, hot spots, the tree
+  (`run_tools::profile_recording::tests`).
+
 ## Out of scope
 Java profiling (now SPEC-0136, JDK Flight Recorder), memory and
 allocation profiles (now SPEC-0250), attaching to an already running process (now SPEC-0251),
 Linux `perf` and Gradle `run` (now SPEC-0252), Windows ETW (refused, SPEC-0252 behaviour 4),
 comparing two profiles, costs per line for Linux `perf` and heap snapshots (behaviour 10),
 exporting to other formats, a timeline and events for engines other than JFR (`sample`, cProfile,
-`perf` and the memory engines record no thread states or events), zooming the timeline, and
+`perf` and the memory engines record no thread states or events), dragging or scrolling to zoom
+the timeline (keys only), and
 allocation, lock-contention and I/O views beyond the event list.
 
 ## Known deviations from the reference
-(v6, OBS-0113 addendum) The reference's timeline zooms and draws a CPU chart above the lanes; its event
-list holds every JFR event type grouped by category with a properties pane, and its time choice also
-offers memory allocations from the same recording. Ferris IDEA's timeline has fixed slices, its event
-list holds the events of SPEC-0136 v4 behaviour 8 (the waits, GC and threads that explain time), and
-allocations are a separate memory profile (SPEC-0250). Its total time leaves out threads the
+(v6, OBS-0113 addendum) Its total time leaves out threads the
 recorder has neither samples nor waiting events for (in practice the JVM's own reference handler,
 finalizer and recorder threads), whose idle waiting put `Object.wait` at the top of the reference's
 method list under total time; Ferris IDEA's list starts with the program's own threads (IMP-0558).
@@ -262,6 +341,17 @@ project are set apart rather than hidden; Ferris IDEA also filters them on reque
 agents too. The costs next to the lines are hidden as soon as the file's text differs from the one
 profiled, so a cost never stands next to a line it was not measured on (behaviour 10); whether the
 reference keeps them after an edit was not observed. The flame graph keeps callers above callees.
+(v9) Like the reference's, the time choice also offers the memory allocations of the same
+recording (behaviour 13); line costs in the gutter stay on CPU time under it, and agents read the
+allocations through `profile_recording` (behaviour 20). A separate memory profile (SPEC-0250)
+remains for heap snapshots.
+(v8) Like the reference's, the event types are listed by category with each event's properties
+and stack (behaviour 18); the time-ordered Events view stays on the events that explain time, other
+types keep their first 200 events each, and values that may hold secrets are hidden, where the
+reference shows environment variables, system properties and other processes' command lines in
+full (IMP-0607).
+(v7) Like the reference's, the timeline zooms and draws the CPU load above the threads (behaviour
+14); it zooms with keys rather than the pointer, and agents read any part of it (behaviour 17).
 (v6) The reference's timeline, events and choice of CPU or total time (OBS-0113 P2) are behaviours
 13–15 for Java profiles. Total time is built from the JDK's own waiting events and the samples
 rather than from a wall-clock sampler, so a wait shorter than the recorder's threshold counts as

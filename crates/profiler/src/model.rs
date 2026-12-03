@@ -294,6 +294,11 @@ impl Profile {
         }
     }
 
+    /// The allocations of the same recording (`SPEC-0120` v9 behaviour 13), if recorded.
+    pub fn allocations(&self) -> Option<&Profile> {
+        self.timeline.as_ref()?.allocations.as_deref()
+    }
+
     /// The profile of `time` (`SPEC-0120` v6 behaviour 13): total time when asked for and
     /// recorded, else this one.
     pub fn of_time(&self, total: bool) -> &Profile {

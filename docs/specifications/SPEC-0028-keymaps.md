@@ -334,6 +334,8 @@ The bindings are the upstream files. Action ids only take effect where Ferris ID
 | `StepOutOfBlock` | ⌃⌥⇧F10 | (b) no key upstream | SPEC-0091 |
 | `Hotswap` | ⌃⌥⇧F9 | (b) no key upstream | SPEC-0091 |
 | `FerrisIDEA.Database.ShowDdl` | ⌥⇧⌘D | (b) Ferris IDEA's own action | SPEC-0089 |
+| `FerrisIDEA.AiNextNeedsYou`, `FerrisIDEA.AiPreviousNeedsYou` | F2 and ⇧F2 | (d) share the keys of `GotoNextError` and `GotoPreviousError`; they run while the AI Chat window has the focus | SPEC-0363 |
+| `FerrisIDEA.AiStop` | ⌘F2 | (d) shares the key of `Stop`; it runs while the AI Chat window has the focus | SPEC-0363 |
 | `ReopenClosedTab` | ⇧⌘T | (b), (d): no key upstream; of the chord's upstream actions `ServiceView.ShowServices` is not carried out and `GotoTest` yields the chord: it runs from the Navigate menu and Find Action (SPEC-0071 v10 behaviour 16) | SPEC-0059 |
 | `MaximizeEditorInSplit` | ⇧⌘' | (d) shares the key of `MaximizeToolWindow`, the focused part decides | SPEC-0059 |
 | `ToggleInSelection` | ⌃⌥E | (d) the same command as `ToggleFindInSelection` under Ferris IDEA's id | behaviour 8 |

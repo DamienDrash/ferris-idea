@@ -34,6 +34,7 @@ fn inputs<'a>(root: &'a Path, history: &'a Path, osv: &'a Path, as_of: u64) -> I
         tickets: None,
         sessions: None,
         waiting_approvals: None,
+        inbox_open: None,
         github: None,
         pull_snapshot: None,
     }
@@ -931,4 +932,67 @@ async fn pull_requests_refresh_needs_a_connection_and_http() {
         is_error(&r) && super::protocol::error_message(&r).contains("http"),
         "{r}"
     );
+}
+
+/// SPEC-0351 AK-11 (v3 behaviour 14), SPEC-0363 AK-33: the `agents` tile counts the open items of
+/// the agent inbox, also without a session in the period, and a dismissed item no more.
+#[tokio::test]
+async fn cockpit_agents_tile_counts_the_inbox() {
+    use ferris_idea_core::ai_inbox;
+    use ferris_idea_core::tickets::messages::{MessageKind, NewMessage, Recipient};
+    use ferris_idea_core::tickets::{Actor, ItemChange, Kind, NewItem, workspace_store};
+
+    let (mut client, root) = connect_exact(&[], |s, _| s).await;
+    let grant = root.with_extension("agent-permissions.toml");
+    let (store, _) = workspace_store(&grant, &root);
+    let me = ai_inbox::person();
+    let codex = Actor::agent("codex");
+    let loaded = store.load();
+    let plan = store
+        .plan_create(&loaded, NewItem::new(Kind::Task, "Parser fix"), &me, T)
+        .unwrap();
+    store.apply(&plan, true).unwrap();
+    let loaded = store.load();
+    let change = ItemChange {
+        assignee: Some(Some(me.clone())),
+        ..ItemChange::default()
+    };
+    let plan = store
+        .plan_update(&loaded, &plan.item.id, change, &codex, T + 1)
+        .unwrap();
+    store.apply(&plan, true).unwrap();
+    let loaded = store.load();
+    let mut ask = NewMessage::new(MessageKind::Question, "Which parser?");
+    ask.to = Some(Recipient::Actor(me.clone()));
+    let messages = store.load_messages(&loaded);
+    let plan = store
+        .plan_message(&loaded, &messages, None, ask, &codex, T + 2)
+        .unwrap();
+    store.apply_message(&plan, true).unwrap();
+
+    assert_eq!(cockpit::inbox_open(Some(&grant), &root), 2);
+    let answer = json_text(
+        &client
+            .call("project_cockpit", json!({"tiles": ["agents"]}))
+            .await,
+    );
+    let tile = &answer["tiles"][0];
+    assert_eq!(tile["status"], "not_enough_data", "{tile}");
+    assert_eq!(tile["values"]["inbox_open"], 2, "{tile}");
+    assert!(tile["definition"]["inbox_open"].is_string());
+
+    let say = ferris_idea_core::ai_sessions::Say {
+        now: T + 3,
+        offset: 0,
+        mask: &|t: &str| t.to_owned(),
+    };
+    let inbox = ai_inbox::collect(&root, Some(&grant), &[], &[], &me, &say);
+    let question = format!("message:{}", plan.message.id);
+    ai_inbox::dismiss(&root, &inbox, &question, T + 3).unwrap();
+    let answer = json_text(
+        &client
+            .call("project_cockpit", json!({"tiles": ["agents"]}))
+            .await,
+    );
+    assert_eq!(answer["tiles"][0]["values"]["inbox_open"], 1, "{answer}");
 }

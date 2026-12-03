@@ -1,6 +1,8 @@
 # SPEC-0325: Secure WebSocket endpoint of `ferris-idea serve` (first slice of M18)
 
-- **Version:** 1 · **Date:** 2026-11-09
+- **Version:** 2 · **Date:** 2026-12-01 (v2: the owner secret goes only to a terminal or to an owner-only
+  file named by `--wss-secret-file`; without either the start is refused, so a service manager's log never
+  keeps it — behaviour 12, AK-14, CodeQL finding #57 of the public repository); 2026-11-09 (v1)
 - **Sources:** [`REMOTE_AND_MOBILE.md`](../architecture/REMOTE_AND_MOBILE.md) section M18 and the
   Project Owner's order of 2026-11-09 to implement M18 before QG-1 and decide open points (`GEN`);
   [`ADR-0025`](../adr/0025-network-security-for-remote-connections.md) §§1, 4, 5, 8, 10,
@@ -73,7 +75,12 @@ This slice has no web client; it ships a small connection check page (see behavi
     it tells a prober nothing. [ADR-0025, SPEC-0323 behaviour 17]
 12. **Owner credential.** At start the server creates a random 256-bit secret, keeps only its SHA-256
     hash in memory and prints the secret once to its console, like the pairing code (SPEC-0324
-    behaviour 3). It ends with the process. Its session's peer is `web:owner`, a user of the server in
+    behaviour 3). It ends with the process. **v2:** it is printed only when standard error is a
+    terminal. With `--wss-secret-file <file>` it is written to that file instead, owner-only (mode 0600,
+    on Windows an owner-only access list; a file left by an earlier run is replaced), and the console
+    names the file. When standard error is not a terminal and no file is named, the start is refused
+    with a message naming `--wss-secret-file`, since a service manager or a redirect would keep the
+    secret in a log. Its session's peer is `web:owner`, a user of the server in
     the sense of SPEC-0323 behaviour 18, with the rights of `--wss-rights` (deny by default: only
     `view` unless more are named; the names of ADR-0025 §4). [ADR-0025 §4]
 13. **Room link.** An `anonymous` link of the project's room (SPEC-0323 behaviour 19), given as the
@@ -138,6 +145,10 @@ This slice has no web client; it ships a small connection check page (see behavi
 - **AK-11** A text message after authentication closes the connection; a session frame split over two WebSocket messages arrives whole.
 - **AK-12** `web_endpoint_check` reports the real endpoint's facts without a credential; without the `ssh` right it is refused.
 - **AK-13** The method surface of the session protocol is unchanged.
+- **AK-14** (v2, behaviour 12) `wss_serve::without_a_terminal_or_secret_file_it_refuses_to_start`: exit 2,
+  the message names `--wss-secret-file`, no secret on standard error; the real-process tests read the
+  secret from the file (mode 0600) and never see it on standard error; `wss::tests` cover the owner-only
+  file and the replaced stale file.
 
 ## Out of scope (left for later slices)
 

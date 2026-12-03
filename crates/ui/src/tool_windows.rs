@@ -561,6 +561,36 @@ pub const DEFAULT_WEIGHT: f32 = 0.33;
 /// Narrowest default width of a side tool window.
 pub const SIDE_MIN_WIDTH: f32 = 240.0;
 
+/// A number on a stripe button (`SPEC-0363` behaviour 16): how many of the window's sessions
+/// need the person, with the words of the button's tooltip. Nothing is drawn at 0.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Badge {
+    /// The number.
+    pub number: usize,
+    /// The tooltip and accessible name, e.g. "AI Chat — 2 sessions need you".
+    pub says: String,
+}
+
+impl Badge {
+    /// The badge of `window` with `number` and what it counts (`what`, e.g. "2 sessions need
+    /// you"); `None` at 0.
+    pub fn of(window: ToolWindow, number: usize, what: &str) -> Option<Badge> {
+        (number > 0).then(|| Badge {
+            number,
+            says: format!("{} — {what}", window.title()),
+        })
+    }
+
+    /// The text drawn: the number, "99+" above 99.
+    pub fn text(&self) -> String {
+        if self.number > 99 {
+            "99+".to_owned()
+        } else {
+            self.number.to_string()
+        }
+    }
+}
+
 /// What the header of a tool window holds (`SPEC-0061` v5 behaviour 18).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct Header {
@@ -1611,6 +1641,22 @@ pub fn frame(input: &FrameInput) -> Frame {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `SPEC-0363` behaviour 16: the stripe's number with its words, nothing at 0.
+    #[test]
+    fn badge_counts_and_says_what() {
+        assert_eq!(
+            Badge::of(ToolWindow::AiChat, 0, "0 sessions need you"),
+            None
+        );
+        let b = Badge::of(ToolWindow::AiChat, 2, "2 sessions need you").unwrap();
+        assert_eq!(b.says, "AI Chat — 2 sessions need you");
+        assert_eq!(b.text(), "2");
+        assert_eq!(
+            Badge::of(ToolWindow::AiChat, 120, "x").unwrap().text(),
+            "99+"
+        );
+    }
     use ToolWindow::*;
 
     /// Hand test 7 of round 4: the activation shortcut moves the keyboard focus into the window;

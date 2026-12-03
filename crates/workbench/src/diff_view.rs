@@ -74,6 +74,9 @@ pub struct DiffView {
     /// The header has Accept and Reject buttons: the right side is a proposed change the user
     /// decides on (`SPEC-0358` behaviour 18).
     decision: bool,
+    /// A read-only banner above the sides with Back to the request: what an agent changed or
+    /// proposes, decided only in AI Chat (`SPEC-0363` behaviour 48).
+    banner: Option<String>,
     scroll: UniformListScrollHandle,
     focus: FocusHandle,
 }
@@ -86,6 +89,12 @@ impl EventEmitter<DiffEvent> for DiffView {}
 pub struct DiffDecided(pub bool);
 
 impl EventEmitter<DiffDecided> for DiffView {}
+
+/// Back to the request of the banner (`SPEC-0363` behaviour 48): show its session in AI Chat.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DiffBack;
+
+impl EventEmitter<DiffBack> for DiffView {}
 
 /// Changed words of every row (behaviour 8).
 fn words_of(rows: &[DiffRow]) -> Vec<WordRanges> {
@@ -126,6 +135,7 @@ impl DiffView {
             filler_marks: false,
             stepping: false,
             decision: false,
+            banner: None,
             scroll: UniformListScrollHandle::new(),
             focus: cx.focus_handle(),
         };
@@ -156,6 +166,18 @@ impl DiffView {
     pub fn with_decision(mut self) -> Self {
         self.decision = true;
         self
+    }
+
+    /// Puts the banner `text` with Back to the request above the sides (`SPEC-0363` behaviour 48);
+    /// the viewer stays read-only.
+    pub fn with_banner(mut self, text: String) -> Self {
+        self.banner = Some(text);
+        self
+    }
+
+    /// The banner's text, if any.
+    pub fn banner(&self) -> Option<&str> {
+        self.banner.as_deref()
     }
 
     /// Accepts (`true`) or rejects the proposed change, as a click on its button.
@@ -824,6 +846,44 @@ impl Render for DiffView {
                             .child("F7 / ⇧F7 next / previous · U view · Esc closes"),
                     ),
             )
+            .when_some(self.banner.clone(), |d, text| {
+                d.child(
+                    div()
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .gap_3()
+                        .px_3()
+                        .py_1()
+                        .bg(c(p.island))
+                        .child(
+                            div().flex_1().child(text.clone()).semantics(
+                                Semantics::new(Role::Status)
+                                    .name(text)
+                                    .test_id("diff-banner"),
+                            ),
+                        )
+                        .child(
+                            div()
+                                .id("diff-back")
+                                .px_2()
+                                .rounded(px(4.))
+                                .cursor_pointer()
+                                .border_1()
+                                .border_color(c(p.separator))
+                                .hover(|s| s.bg(c(p.toolbar_hover)))
+                                .child("Back to the request")
+                                .on_click(cx.listener(|_, _, _, cx| cx.emit(DiffBack)))
+                                .semantics(
+                                    Semantics::new(Role::Button)
+                                        .name("Back to the request")
+                                        .test_id("diff-back")
+                                        .action(AxAction::Click)
+                                        .effects(&[Effect::None]),
+                                ),
+                        ),
+                )
+            })
             .child(
                 div()
                     .flex_none()

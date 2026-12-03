@@ -1,0 +1,33 @@
+# Workspace crates with macOS-only code (`cfg(target_os = "macos")`, `cfg(not(target_os = "linux"))`,
+# macOS-only dependencies or window tests). The Linux CI never compiles these paths, so:
+#
+#   - a pull request whose affected crates (the changed crates and every crate depending on them, as
+#     scripts/ci-select.py selects them) include one of these needs the macOS compile gate
+#     (`cargo check --tests` of these crates on macOS, commit status `idecraft-ci/mac`) before it lands;
+#   - after a merge, main's tip runs the macOS tests of these crates, as the second column says:
+#       window  all tests, including the window tests (slow; run last)
+#       full    all tests of the crate
+#       lib     unit tests only (`--lib`): the crate's macOS code is small and its long integration
+#               tests are platform-independent, so the Linux CI covers them
+#
+# One crate per line: <package name> <window|full|lib>. Keep it current: a crate that gains
+# macOS-only code is added in the same pull request (found with
+# `grep -rlE 'target_os *= *"macos"|not\(target_os *= *"linux"\)' crates/<folder>`).
+ferris-idea                window
+ferris-idea-workbench      window
+ferris-idea-ui             full
+ferris-idea-uidriver       full
+ferris-idea-sandbox        full
+ferris-idea-terminal       full
+ferris-idea-pairing        full
+ferris-idea-remote         full
+ferris-idea-serve          full
+ferris-idea-profiler       full
+ferris-idea-core           lib
+ferris-idea-ai             lib
+ferris-idea-host           lib
+ferris-idea-mcp            lib
+ferris-idea-http-script    lib
+ferris-idea-languages      lib
+ferris-idea-debugger       lib
+ferris-idea-database       lib

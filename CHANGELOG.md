@@ -11,6 +11,68 @@ are pull requests; a short hash marks a commit made without one.
 
 ## Unreleased
 
+## Ferris IDEA v1.6.0 — 2026-12-03
+
+Stage: stable
+
+### Added
+- The README compares what Ferris IDEA costs with IntelliJ IDEA Ultimate, DataGrip, VS Code with Copilot, Grok Build (formerly Cursor) and Zed, for one developer and a team of ten over three years, names its own gaps, and has a Support Ferris IDEA section; docs/COMPARISON.md holds every price, license, account, telemetry and AI claim with its source, read on 2026-12-03 (#1372)
+- Java profiles offer "Allocations" next to CPU and total time: the memory the run allocated, from the same recording, in Call Tree, Hot Spots and Flame Graph (`T` cycles through the three); MCP `profile_recording` with `view: allocations` reads them (SPEC-0120) (#1366)
+- The profiler lists every event type of a Java recording by category in a new Event Types view (`6`); Enter lists a type's events, with each event's properties and stack below; values that may hold secrets stay hidden; MCP `profile_recording` with `view: events` reads the same (SPEC-0120) (#1364)
+- The profiler's Timeline zooms (`=` and `-`, ←→ to move, `0` for the whole run) and draws the CPU load of the JVM and the machine above the threads; MCP `profile_recording` reads any part of it (SPEC-0120) (#1357)
+- Agent log: ⋯ › Agent log and Show agent log of an error open the session's standard error as a read-only tab "Agent log — <name>", control codes taken out, Rust log lines as level and message, secrets masked (SPEC-0363) (#1355)
+- Prompts for an AI Chat session can wait in a queue while the agent works: they go one at a time when it is ready, wait while it needs you, stay paused after Stop until you resume, and MCP clients manage them with `ai_queue` (SPEC-0363) (#1355)
+- The AI Chat window shows the prompt queue above the composer: reorder it by dragging, with ⌥↑ / ⌥↓ or from an item's context menu, edit your own items in place, remove one and put it back with ⌘Z, pause and resume it; each change is announced (SPEC-0363) (#1355)
+- The AI Chat window counts the sessions that need you in its header and on its stripe button, names the oldest in a banner with Go to, and F2 / ⇧F2 in the window show the next and previous one (SPEC-0363) (#1355)
+- While the AI Chat window is hidden, the status bar says how many sessions need you; a click opens the window on the oldest (SPEC-0363) (#1355)
+- A session that needs you while Ferris IDEA is in the background posts a system notification, on by default; ⋯ in the AI Chat window says why when notifications cannot reach you (SPEC-0363) (#1355)
+- The agent inbox (Tools › AI Assistant › Agent Inbox, or Open inbox in the session switcher) lists what agents need from you or hand to you in five groups; a row opens its session or ticket, informational rows can be dismissed and restored (SPEC-0363) (#1355)
+- Settings › Tools › AI Assistant has a section "Sessions and agents" with Apply and Revert: "Notify when a session needs me" (on), "Notify when a turn ends", "Show No sign of life after" (30 s, 15–600) and "Approve with the keyboard" — Pointer only (the default), Space twice (Space on a focused Allow once after a second, a second Space within 2 seconds; never Enter, never key repeat) or System check (Space opens Touch ID or the account password, where the system offers it); keys sent by programs or by the UI driver never approve (SPEC-0363) (#1342)
+- MCP tool `ai_settings_sessions` reads these settings and writes the notification switches and the seconds; the keyboard setting can only be set back to Pointer only over MCP (SPEC-0363) (#1342)
+- MCP `agent_host_respond` takes an optional `reason` with a rejecting option; it goes to the agent as its next prompt once its turn ended (SPEC-0363) (#1334)
+- On macOS, a session of the AI Chat window that needs you while the project window is not focused posts one system notification without buttons, replaced by its next need and withdrawn once answered; macOS asks once for permission when the first one is due, and a refused or missing permission is reported as the reason (SPEC-0363) (#1332)
+- MCP tool `ai_inbox` lists what agents need from you or hand to you across sessions and tickets, opens an item's target and dismisses or restores informational items; `agent_host_start` takes `ticket` to link a session to a work item, and the cockpit's `agents` tile counts the open inbox items (SPEC-0363) (#1329)
+- MCP tools `ai_sessions` and `ai_session_focus` list the AI Chat sessions with their status and change which one the window shows; `agent_host_list` gains the status, its sentence and the error (SPEC-0363) (#1327)
+- Each release carries an MCP Bundle, `ferris-idea-mcp-<version>.mcpb`, that installs Ferris IDEA's MCP server in clients such as Claude Desktop; the server is listed in the official MCP Registry as `io.github.DamienDrash/ferris-idea` (#1299)
+- After a release is published, the package manifests are regenerated from it and offered as a branch with a test run, and the Homebrew tap is updated when its token is set up (#1299)
+- Linux packages for x86_64 and aarch64 (AppImage, Debian package, portable archive) are listed as downloads in the README and llms-install.md (#1298)
+
+### Changed
+- An agent session's error stands in the request dock as one plain sentence that names the session, such as "Codex can't use gpt-6.2-sol with your ChatGPT account.", with one line what to do and one fix — Open Codex settings, Choose another model, Try again, Sign in, Restart session, Show agent log or Edit agent configuration; Details puts the masked raw text in place of the explanation and Hide details brings it back; the failed prompt goes back into the message field, unsent, and the transcript keeps a muted line (SPEC-0363) (#1355)
+- A session whose agent ended unexpectedly shows its newest ERROR line and "This session has ended. Restart it to go on." with Restart session in place of the message field (SPEC-0363) (#1355)
+- Every kept turn that changed files ends with a card "Turn 3 done · 10:52 · 2 files changed" listing each file with its kind and line counts, files changed by a command of the agent marked as such; a file row and Review changes ⌘D open the turn read-only in the diff viewer with the banner "Changed by … in turn 3" and Back to the request; Undo turn stays on the newest card (SPEC-0363) (#1355)
+- The message field says "Answer Codex…" while the agent asks you a question, else "Message Codex…" (SPEC-0363) (#1355)
+- The Mode of an agent session is a list with plain labels first — "Asks before changes", "Read only", "Plans only", "Edits without asking", "Edits and commands without asking" — and the agent's name in parentheses; a mode without questions switches only after "Codex will change files and run commands in ~/demo without asking you, until you switch back or this session ends." and a click on Switch to No questions, lasts for that session only, and shows "⚠ No questions" and "· no questions" in the status line; `agent_host_configure` refuses such modes (SPEC-0363) (#1355)
+- The Model of an agent session is a list; an agent without a model list shows "Model: set by Codex ⓘ", which explains where its model is set (e.g. `~/.codex/config.toml`) with Open Codex settings and Copy path (SPEC-0363) (#1355)
+- Escape in the AI Chat window closes a popup, then cancels an open step, then stops the running answer or agent turn, then removes the newest chip, and otherwise returns to the editor with the window still open; ⇧Escape hides it. A session waiting for your decision is never stopped by Escape (SPEC-0363) (#1355)
+- The reason of "Don't allow, tell why…" goes to the head of the session's queue and is the agent's next prompt (SPEC-0363) (#1355)
+- What an agent session needs of you stands in a request dock directly above the status line and the message field, at most half the window high, with its buttons always in view; several requests are paged "1 of 3" with ‹ › (⌥← / ⌥→) and the one you look at never changes under the pointer (SPEC-0363) (#1335)
+- Approvals are named by what they do, never by the agent's own labels: Allow once, Don't allow and Don't allow, tell why…, whose reason goes to the agent as its next message; the agent's title of the request stands as "Codex calls it: …", a command is shown whole with Copy command, its folder and warning lines such as "Deletes files: rm -r target", and standing approvals are never offered (SPEC-0363) (#1335)
+- Allow once and the sign-in methods ignore clicks for 700 ms after the shown request changed, with a filling bar, so a double click cannot approve the next request; "Only you can approve: click to allow." stands under Allow once (SPEC-0363) (#1335)
+- Signing in to an agent goes in phases: the methods with their descriptions and More ways, "Signing in with … — finish it where the agent opened it" with Cancel, and "didn't work" with Try again (SPEC-0363) (#1335)
+- After a decision the transcript keeps one line, such as "You allowed once: rm -r target" or "You didn't allow: edit src/parser.rs — reason: …" (SPEC-0363) (#1335)
+- AI Chat draws a chat and an agent session in one conversation: an agent's steps read as rows such as "Read src/parser.rs" or "Ran cargo test" instead of protocol names, its thinking is folded under "Thought for N s" and its plan is a checklist; a status line above the message field says what the session is doing, and its Stop (⌘F2) stops the running turn and keeps the session (SPEC-0363) (#1331)
+- The transcript follows new output only while it is scrolled to the bottom: scrolled up or with a full text open it stays where it is read and offers Newest ↓ (SPEC-0363) (#1331)
+- A Claude Code session says "Type in Claude Code's terminal" with Show terminal in place of a message field; ending an agent program moved to ⋯ › Close session (SPEC-0363) (#1331)
+- An agent session's status sentence names its step in words, such as "Codex is running cargo test" or "Codex is editing src/parser.rs", instead of the tool's protocol title (SPEC-0363) (#1330)
+- The AI Chat window chooses its session in a switcher in the header instead of the Chat and Agents tabs: sessions grouped by Needs you, Running, Chats and idle, and Earlier Claude Code sessions, each named by a status sentence with its age; + starts a new chat, an agent or Claude Code, or finds installed agents (SPEC-0363) (#1328)
+- AI Chat Agents tab: "Show full text (N more lines)" replaces an entry's summary with the whole text in view, JSON laid out, and "Show less" brings the summary back (SPEC-0357) (#1323)
+- AI Chat Agents tab: when an agent offers no model list, the card says that the agent chooses its model, and "Why?" explains how to change it (SPEC-0357) (#1323)
+- The Homebrew cask follows each release within three hours without a maintainer token, and docs/PACKAGING.md lists how every directory listing (MCP Registry, Homebrew, Glama, LobeHub) follows a release (#1305)
+- The README explains what is new in 1.5 with four animations recorded from the real window of the v1.5.1 release build (Tickets boards, Move to on Kanban, inline completion word by word, Zoom IDE), shows the stage as "stage: stable" instead of "status: 1.0", and brings every section to v1.5.1: feature rows compared side by side are marked Works, new areas for tickets and agents, counts of tools, rights and rows, install channels and the missing Windows build (#1304)
+
+### Fixed
+- AI Chat Agents tab: agent output and stderr no longer show colour codes or other terminal control codes, and Rust log lines are shown as level and message (SPEC-0357) (#1323)
+- AI Chat Agents tab: an error about a model your plan does not include names the model and says how to choose another (SPEC-0357) (#1323)
+- AI Chat Agents tab: long agent errors wrap and no longer run over the Mode button (SPEC-0357) (#1323)
+- AI Chat Agents tab: a Claude Code session no longer stays Working when its turn's Stop is missing or late (SPEC-0357) (#1323)
+
+### Security
+- `ferris-idea serve --wss` shows the web access secret only on a terminal; under a service manager it goes to an owner-only file named by `--wss-secret-file`, and without one the start is refused, so the secret never lands in a log (SPEC-0325) (#1322)
+- A database profile written by hand without an `ssl` setting now checks certificate and host name (`verify-full`) instead of accepting any certificate (SPEC-0016) (#1322)
+- Release files cannot change after publishing: every file, the macOS download included, goes onto the release while it is a draft, `SHA256SUMS` covers all of them and is attested, and publishing makes the release immutable (SPEC-0282) (#1314)
+- Paired connections and SSH use curve25519-dalek 5.1.0, which fixes a wrong result of the AVX-512 backend on x86_64 (RUSTSEC-2026-0620), and snow 0.10.3 with stricter length checks in the Noise handshake (#1302)
+
 ## Ferris IDEA v1.5.1 — 2026-12-01
 
 Stage: stable

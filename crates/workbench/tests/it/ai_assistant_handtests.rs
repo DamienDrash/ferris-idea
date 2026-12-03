@@ -641,10 +641,11 @@ fn hand_tests_64_and_69_endpoint_key_explain_and_errors(cx: &mut TestAppContext)
         "{:?}",
         texts(&bench, cx)
     );
-    keys(cx, "escape");
+    keys(cx, "shift-escape");
     menu(&bench, cx, "FerrisIDEA.AiExplainCode");
     pause(cx, 300);
-    keys(cx, "escape");
+    // ⇧Escape hides the window (`SPEC-0363` behaviour 55).
+    keys(cx, "shift-escape");
     assert!(bench.read_with(cx, |b, _| b.ai_chat_view().is_none()));
     menu(&bench, cx, "FerrisIDEA.AiAttachGitDiff");
     assert!(status(&bench, cx).contains("The AI Assistant is off"));
@@ -953,10 +954,11 @@ fn hand_tests_83_and_88_streaming_escape_and_inline_completion(cx: &mut TestAppC
         bench.read_with(cx, |b, _| b.ai_chat_view().is_some()),
         "the chat stays open"
     );
-    keys(cx, "escape");
+    // ⇧Escape hides it (`SPEC-0363` behaviour 55; Escape alone returns to the editor).
+    keys(cx, "shift-escape");
     assert!(
         bench.read_with(cx, |b, _| b.ai_chat_view().is_none()),
-        "Escape hides it then"
+        "⇧Escape hides it then"
     );
 
     // Inline completion in Rust at the line's end: grey text, Tab inserts.
@@ -2162,12 +2164,14 @@ fn claude_code_runs_as_a_terminal_agent_of_the_agents_tab(cx: &mut TestAppContex
         b.menu_action("FerrisIDEA.AiChat", window, cx)
     });
     draw(cx);
-    click(cx, "ai-tab-agents");
+    // SPEC-0363 behaviour 3: + → Claude Code shows its start card.
+    click(cx, "ai-new");
+    click(cx, "ai-new-claude-code");
     let agents = bench
         .read_with(cx, |b, cx| {
             b.ai_chat_view().and_then(|v| v.read(cx).agents_view())
         })
-        .expect("the Agents tab is made");
+        .expect("the agents view is made");
 
     // AK-5: Claude Code is offered; the mode cycles, the model is typed, Start types the command.
     assert_eq!(node(cx, "agents-claude-mode").1, "Manual");
@@ -2235,6 +2239,13 @@ fn claude_code_runs_as_a_terminal_agent_of_the_agents_tab(cx: &mut TestAppContex
     let row =
         |cx: &mut VisualTestContext| agents.read_with(cx, |a, _| a.terminal_rows()[0].clone());
     assert_eq!(row(cx).3, "asked for: Accept edits, not yet confirmed");
+    // SPEC-0363 AK-30 (behaviour 58): the session is shown with the line in place of a composer.
+    assert_eq!(
+        node(cx, "ai-terminal-line").0,
+        "Type in Claude Code's terminal"
+    );
+    assert_eq!(node(cx, "ai-show-terminal").0, "Show terminal");
+    assert!(!drawn(cx, "ai-question"), "no second input for Claude Code");
 
     // AK-6: the row follows the events; the mode in force is the reported one.
     hook(
@@ -2253,10 +2264,13 @@ fn claude_code_runs_as_a_terminal_agent_of_the_agents_tab(cx: &mut TestAppContex
     until(cx, 5, "the session works", |cx| row(cx).2 == "Working");
     assert_eq!(row(cx).1, "Add a doubling function");
     assert_eq!(row(cx).3, "Mode: Accept edits");
+    // SPEC-0363 behaviour 9: its switcher row says the status sentence.
+    click(cx, "ai-session-switcher");
     assert_eq!(
-        node(cx, &format!("agents-row-{id}")).0,
-        format!("{id} Add a doubling function Working")
+        node(cx, &format!("ai-session-{id}")).0,
+        "Claude Code is working"
     );
+    cx.simulate_keystrokes("escape");
 
     // AK-8: the quit question names the working session.
     let (_, running) = cx.update(|_, cx| WorkbenchView::pending_work(cx));
@@ -2278,7 +2292,8 @@ fn claude_code_runs_as_a_terminal_agent_of_the_agents_tab(cx: &mut TestAppContex
 
     // Stop sends Escape to Claude Code's terminal.
     let typed_before = typed().len();
-    click(cx, &format!("agents-stop-{id}"));
+    // Stop of the status line (SPEC-0363 behaviour 56; was the card's agents-stop-<id>).
+    click(cx, "ai-stop");
     // The recorder's terminal reads lines, so the Escape shows as its echo.
     until(cx, 5, "Escape reaches the terminal", |cx| {
         typed()[typed_before..].contains('\u{1b}')
@@ -2317,13 +2332,16 @@ fn an_earlier_claude_code_session_is_continued_from_the_agents_tab(cx: &mut Test
         b.menu_action("FerrisIDEA.AiChat", window, cx)
     });
     draw(cx);
-    click(cx, "ai-tab-agents");
+    // SPEC-0363 behaviour 12: the earlier session is in the switcher's Earlier group; a click
+    // asks before it continues.
+    click(cx, "ai-session-switcher");
     assert_eq!(
-        node(cx, "agents-earlier-0").0,
-        "Claude Code Rename the parser finished earlier"
+        node(cx, "ai-session-earlier-0f1e2d3c-aaaa").0,
+        "Claude Code finished this session in an earlier run"
     );
+    click(cx, "ai-session-earlier-0f1e2d3c-aaaa");
     let typed_before = typed().len();
-    click(cx, "agents-continue-0");
+    click(cx, "ai-continue-confirm");
     until(
         cx,
         10,
@@ -2340,14 +2358,20 @@ fn an_earlier_claude_code_session_is_continued_from_the_agents_tab(cx: &mut Test
             .read_with(cx, |b, _| b.terminal_tabs())
             .contains(&"Claude Code".to_owned())
     );
-    draw(cx);
-    let agents = bench
-        .read_with(cx, |b, cx| {
-            b.ai_chat_view().and_then(|v| v.read(cx).agents_view())
+    // The continued session runs; it is no longer an earlier one.
+    let chat = bench.read_with(cx, |b, _| b.ai_chat_view()).unwrap();
+    let kinds = |cx: &mut VisualTestContext| {
+        chat.read_with(cx, |v, _| {
+            v.sessions()
+                .iter()
+                .map(|s| s.kind.name())
+                .filter(|k| k.starts_with("claude_code"))
+                .collect::<Vec<_>>()
         })
-        .expect("the Agents tab is made");
-    assert!(agents.read_with(cx, |a, _| a.resumable_rows().is_empty()));
-    assert_eq!(agents.read_with(cx, |a, _| a.terminal_rows().len()), 1);
+    };
+    until(cx, 10, "the continued session runs", |cx| {
+        kinds(cx) == ["claude_code"]
+    });
 }
 
 // ---------------------------------------------------------------------------------------------

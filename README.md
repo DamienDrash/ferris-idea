@@ -38,9 +38,11 @@
   <a href="#try-it-in-five-minutes">Try it</a> ·
   <a href="#features">Features</a> ·
   <a href="#development-status">Status</a> ·
+  <a href="docs/COMPARISON.md">Comparison</a> ·
   <a href="#the-story">Story</a> ·
   <a href="#build-from-source">Build</a> ·
-  <a href="docs/README.md">Docs</a>
+  <a href="docs/README.md">Docs</a> ·
+  <a href="#support-ferris-idea"><b>Sponsor</b></a>
 </p>
 
 <p align="center">
@@ -64,13 +66,19 @@ database tooling.
 <sub>Independent project: not affiliated with, endorsed by, or sponsored by JetBrains. Full notice: <a href="#independent-project-notice">Independent Project Notice</a>.</sub>
 
 > [!WARNING]
-> **Stage stable (the 1.0 stage, since v1.0.0), for two workflows; current release v1.5.1.** A
+> **Stage stable (the 1.0 stage, since v1.0.0), for two workflows; current release v1.6.0.** A
 > signed and notarized download for macOS on Apple Silicon is on the
 > [latest release](https://github.com/DamienDrash/ferris-idea/releases/latest); unsigned Linux
 > packages are there too; there is no Windows build. The window is verified on macOS on Apple
-> Silicon only. Of 57 feature rows, 44 are checked side by side against the reference; many newer
-> features, among them everything new in 1.5, have only automated tests. No external security
+> Silicon only. Of 57 feature rows, 53 are checked side by side against the reference; many newer
+> features, among them everything new in 1.5 and 1.6, have only automated tests. No external security
 > review. Every known gap: [Development Status](#development-status).
+
+> [!TIP]
+> **Ferris IDEA is open source and free of charge, and stays so: no subscription, no account, no
+> license check.** An IntelliJ IDEA Ultimate license for an organization lists at €719 per developer
+> and year, €21,570 over three years for a team of ten ([comparison](docs/COMPARISON.md)). If Ferris
+> IDEA is useful to you, consider [sponsoring the project](https://github.com/sponsors/DamienDrash).
 
 ## Highlights
 
@@ -108,6 +116,29 @@ Each line carries a status word; the words are defined under [Features](#feature
 - you are on Windows (there is no Windows build), or on Linux and need a verified window;
 - you need a screen reader;
 - you need an audited security boundary between an agent and your machine.
+
+## What It Costs Compared
+
+| | Ferris IDEA | IntelliJ IDEA Ultimate | DataGrip | VS Code with Copilot | Grok Build (formerly Cursor) | Zed |
+|---|---|---|---|---|---|---|
+| Price | **free of charge** | €199 a year for individuals (then €159, €119); €719 per user and year for organizations | €109 a year for individuals; €259 for organizations; free for non-commercial use | editor free of charge; Copilot Pro $10, Business $19 per seat a month | Plus $8 to Ultra $200 a month; Teams from $30 per seat | Personal $0; Pro $10; Business $30 per seat a month |
+| Three years, one developer | **€0** | €477 | €261 | $360 | $288 to $1,080 | $0 to $360 |
+| Three years, team of ten | **€0** | €21,570 | €7,770 | $6,840 | $10,800 | $0 to $10,800 |
+| Open source | **Apache-2.0** | no | no | source MIT, product under a Microsoft license; Copilot no | no | GPL-3.0-or-later |
+| Account | **none** | for the subscription | for the subscription | for Copilot | yes | for hosted AI |
+| Telemetry | **none found** in the code | off by default except error reports | collected under the non-commercial license | on until switched off | *unknown* | can be switched off |
+| AI | the agent or model you bring, over 433 MCP tools or your own endpoint | JetBrains AI (AI Pro €100 a year), own keys, agents | as IntelliJ IDEA | Copilot, hosted | hosted | hosted or own keys |
+| Database tools | built in; SQL on PostgreSQL and MySQL **Works** | built in | the product's purpose | *not checked* | *not checked* | *not checked* |
+
+Prices, plans and terms as the vendors published them on 3 December 2026: JetBrains in euros without
+VAT as its store showed them in Germany, the others in US dollars without taxes; three years at list
+price with yearly billing, JetBrains' announced prices from 1 February 2027 not included. The
+columns do not buy the same thing: Ferris IDEA's price leaves out the AI provider you pay yourself.
+Rebuilding IntelliJ IDEA Ultimate's functional scope is the project's target, not a finished
+fact ([Development Status](#development-status)). Ferris IDEA has no Windows build, a window
+verified on macOS only, no screen-reader support, no plugin ecosystem of the established IDEs, no
+private support, and code that no person has read in full. Every price with its source, the
+All Products Pack, JetBrains AI, Eclipse and Fleet: **[docs/COMPARISON.md](docs/COMPARISON.md)**.
 
 ## What's New in 1.5
 
@@ -931,7 +962,7 @@ which the repository records as reached on 2026-11-16, with named limits
 
 ### Timeline
 
-28 tagged versions from 2026-10-30 to 2026-12-01; v0.1.0 to v0.7.0 were cut retroactively on 2026-11-06.
+29 tagged versions from 2026-10-30 to 2026-12-03; v0.1.0 to v0.7.0 were cut retroactively on 2026-11-06.
 
 <details>
 <summary><b>Version by version</b></summary>
@@ -955,6 +986,7 @@ which the repository records as reached on 2026-11-16, with named limits
 | 2026-11-24 | v1.3.0 | HTTP response handler scripts and cookies, drag and drop to remote hosts, Claude Code as a terminal agent |
 | 2026-11-26 | v1.4.0 | Open source under Apache-2.0 ([ADR-0038](docs/adr/0038-open-source-licence-apache-2-0.md)); Tickets tool window, task graph, capability registry, runs shared in project rooms |
 | 2026-12-01 | v1.5.0, v1.5.1 | Kanban, Scrum, Gantt and Eisenhower boards, the cockpit, inline completion word by word, Run Anything, Zoom IDE; Linux packages and a Homebrew cask on every release |
+| 2026-12-03 | v1.6.0 | AI Chat sessions with a prompt queue, an agent inbox and notifications when a session needs you; Java profiles with allocations, event types and a zoomable timeline; an MCP Bundle on every release; immutable releases |
 
 Sources: [CHANGELOG.md](CHANGELOG.md), `scripts/parity.sh`. The score is the project's own
 weighted measure at each date.
@@ -1071,7 +1103,7 @@ comparison. Ferris IDEA is not a substitute for the reference.
 
 ## Development Status
 
-**Stage: stable, the 1.0 stage, since v1.0.0 (2026-11-17); current version v1.5.1 (2026-12-01). The
+**Stage: stable, the 1.0 stage, since v1.0.0 (2026-11-17); current version v1.6.0 (2026-12-03). The
 stage holds for both priority workflows:** a project in a priority
 language (open, edit, navigate, run or debug, commit with Git) and SQL against PostgreSQL or MySQL.
 Every hand test of both workflows passed in an agent run, the window self-test is green on the
@@ -1084,8 +1116,8 @@ named in the [gate report](docs/quality/QG-1-REPORT.md). The gate is not a stage
 
 | | |
 |---|---|
-| Version and stage | v1.5.1, `stable` (the 1.0 stage, since v1.0.0) |
-| Age | first commit 2026-10-30; 28 tagged versions up to 2026-12-01 |
+| Version and stage | v1.6.0, `stable` (the 1.0 stage, since v1.0.0) |
+| Age | first commit 2026-10-30; 29 tagged versions up to 2026-12-03 |
 | Size | 34 crates, about 790,000 lines of Rust in 1,327 files |
 | For agents | 433 MCP tools, 18 workspace rights, 4 permissions per database connection |
 | Tests | 3,703 passed and 32 skipped in the Linux run of the workspace on 2026-11-15, including tests that return early without their external tool |
@@ -1414,6 +1446,21 @@ Contact for anything that is not a public issue: Damien Frigewski,
 Development happens in a private working repository. This repository, `DamienDrash/ferris-idea`,
 receives exports of it with a fresh history, each as one squashed pull request (for every
 published version and sometimes in between), without the development history.
+
+## Support Ferris IDEA
+
+<p align="center">
+  <a href="https://github.com/sponsors/DamienDrash"><img alt="Sponsor Ferris IDEA on GitHub Sponsors" src="https://img.shields.io/badge/sponsor-GitHub%20Sponsors-4C566A?style=flat-square&logo=githubsponsors&logoColor=white"></a>
+</p>
+
+Ferris IDEA stays open source and free of charge for everyone, and **sponsoring unlocks nothing in
+the IDE**: no paid features, no early builds, no priority. Sponsoring pays for code signing (the
+Apple Developer Program for the notarized macOS download, a Windows certificate once there is a Windows build),
+test machines for macOS, Linux and Windows, and the AI quotas most of the code is written and
+reviewed with.
+
+Not able to sponsor? [Report a bug](https://github.com/DamienDrash/ferris-idea/issues), send a
+reproduction, or tell people about it; a star helps others find it.
 
 ## Contributing
 

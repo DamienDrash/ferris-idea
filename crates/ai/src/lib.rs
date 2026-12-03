@@ -7,6 +7,7 @@ pub mod agent_config;
 pub mod context;
 pub mod inline_parts;
 pub mod live;
+pub mod presence_check;
 pub mod providers;
 pub mod subscription;
 

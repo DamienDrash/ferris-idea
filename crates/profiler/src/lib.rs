@@ -40,5 +40,6 @@ pub use run::{
 };
 pub use sample::parse_sample;
 pub use timeline::{
-    EVENT_FRAMES, EventFrame, EventKind, Lane, MAX_EVENTS, ProfileEvent, SLICES, Timeline,
+    CpuLoad, EVENT_FRAMES, EventFrame, EventKind, EventType, FINE_SLICES, Lane, MAX_EVENTS,
+    MAX_PER_TYPE, ProfileEvent, SLICES, TimeWindow, Timeline,
 };

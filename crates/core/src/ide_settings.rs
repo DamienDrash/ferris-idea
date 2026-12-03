@@ -513,6 +513,79 @@ pub struct AiSettings {
     /// How inline completion asks (`SPEC-0157` v3 behaviour 7).
     #[serde(default)]
     pub completion_api: CompletionApi,
+    /// Sessions and agents of the AI Chat window (`SPEC-0363` behaviour 72).
+    #[serde(default)]
+    pub sessions: AiSessionSettings,
+}
+
+/// Settings › Tools › AI Assistant › Sessions and agents (`SPEC-0363` behaviour 72).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AiSessionSettings {
+    /// Notify when a session needs me (behaviour 20): on unless switched off.
+    pub notify_needs_me: bool,
+    /// Notify when a turn ends.
+    pub notify_turn_end: bool,
+    /// Approve with the keyboard (behaviour 30): Pointer only unless the person chooses another.
+    pub keyboard_approval: KeyboardApproval,
+    /// Show No sign of life after this many seconds (behaviour 11), 15 to 600.
+    pub no_sign_of_life_secs: u64,
+}
+
+/// The range of [`AiSessionSettings::no_sign_of_life_secs`].
+pub const NO_SIGN_OF_LIFE_SECS: (u64, u64) = (15, 600);
+
+impl Default for AiSessionSettings {
+    fn default() -> Self {
+        Self {
+            notify_needs_me: true,
+            notify_turn_end: false,
+            keyboard_approval: KeyboardApproval::Pointer,
+            no_sign_of_life_secs: 30,
+        }
+    }
+}
+
+/// How Allow once and the sign-in methods can be pressed besides the pointer (`SPEC-0363`
+/// behaviour 30).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum KeyboardApproval {
+    /// No key presses them (the default).
+    #[default]
+    Pointer,
+    /// Space arms, a second Space within 2 s presses.
+    SpaceTwice,
+    /// Space opens the operating system's presence check.
+    SystemCheck,
+}
+
+impl KeyboardApproval {
+    /// Every value, in the order the setting lists them.
+    pub const ALL: [Self; 3] = [Self::Pointer, Self::SpaceTwice, Self::SystemCheck];
+
+    /// The value kept in the settings file and named over MCP.
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Pointer => "pointer",
+            Self::SpaceTwice => "space_twice",
+            Self::SystemCheck => "system_check",
+        }
+    }
+
+    /// The value named `id`.
+    pub fn from_id(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|k| k.id() == id)
+    }
+
+    /// The name in Settings.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Pointer => "Pointer only",
+            Self::SpaceTwice => "Space twice",
+            Self::SystemCheck => "System check",
+        }
+    }
 }
 
 /// How inline completion asks its endpoint (`SPEC-0157` v3 behaviour 7).
@@ -910,6 +983,10 @@ impl IdeSettings {
             style.indent = style.indent.clamp(INDENTS.0, INDENTS.1);
             style.tab = style.tab.clamp(INDENTS.0, INDENTS.1);
         }
+        let ss = &mut self.ai.sessions;
+        ss.no_sign_of_life_secs = ss
+            .no_sign_of_life_secs
+            .clamp(NO_SIGN_OF_LIFE_SECS.0, NO_SIGN_OF_LIFE_SECS.1);
         if self
             .terminal
             .shell
@@ -1322,6 +1399,7 @@ mod tests {
             ("ai.completion_api", "fim"),
             ("ai.completion_endpoint", "http://localhost:8080/v1"),
             ("ai.completion_model", "coder"),
+            ("ai.sessions.keyboard_approval", "space_twice"),
             ("vcs.update_method", "rebase"),
             ("vcs.protected_branches", "release/*"),
             ("database.report_url", "off"),

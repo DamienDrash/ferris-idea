@@ -50,6 +50,9 @@ pub struct HostOptions {
     pub shell: Option<String>,
     /// The host's trust list that `run.trust` adds to (default: the settings folder's).
     pub trust_file: Option<PathBuf>,
+    /// How long a debug adapter outlives the connection of its session (`SPEC-0322` v9
+    /// behaviour 8): the window's link waits that long for the session to come back (5 min).
+    pub debug_hold: Duration,
 }
 
 impl Default for HostOptions {
@@ -64,6 +67,7 @@ impl Default for HostOptions {
             language_servers: true,
             shell: None,
             trust_file: None,
+            debug_hold: Duration::from_secs(300),
         }
     }
 }

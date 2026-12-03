@@ -247,6 +247,20 @@ These are also PO-STATUS question 49. C-numbers are consents, D-numbers decision
    `crates/win-acl/tests/no_unsafe_elsewhere.rs` fails on `unsafe` in any other crate and on a
    crate that leaves the workspace lints. API: `create_private_file`, `create_private_dir`,
    `create_private_dir_all`, `restrict_to_owner`, `is_owner_only`.
+   *Added 2026-12-01* (Entscheidung des Projektinhabers 2026-12-01: A): one more file of `app` may
+   use `unsafe`, `crates/app/src/presence_macos.rs`, the LocalAuthentication calls of the system
+   presence check (SPEC-0363 behaviour 30) through `objc2-local-authentication` pinned to 0.3.2
+   (Zlib OR Apache-2.0 OR MIT); the alternative B, the safe wrapper `robius-authentication`, was
+   declined (a second objc2 family, glib 0.17 with RUSTSEC-2024-0429 in the lock file, no
+   availability check). The file denies undocumented `unsafe` blocks; the approval covers only it.
+   *Added 2026-12-02* (decision of the project owner 2026-12-02: "Ja ist hiermit freigegeben"): one
+   more file of `app` may use `unsafe`, `crates/app/src/notify_macos.rs`, the UserNotifications
+   calls of the system notifications of the AI Chat window (SPEC-0363 behaviours 20 and 77; the
+   owner's decision Q2: on by default when a session needs the person and the IDE is not focused,
+   never with action buttons) through `objc2-user-notifications` pinned to 0.3.2 (Zlib OR
+   Apache-2.0 OR MIT), the same objc2 family as `objc2-local-authentication`. It follows
+   `presence_macos.rs`: the file denies undocumented `unsafe` blocks and unsafe operations in
+   unsafe functions; the approval covers only it.
 
 ## Revision
 
@@ -255,3 +269,6 @@ These are also PO-STATUS question 49. C-numbers are consents, D-numbers decision
   added.
 - v3 (2026-11-24): D3 answered ("ja"); `ferris-idea-win-acl` writes and checks the owner-only
   ACLs, `private_fs`, the vault and the TLS key check use it on Windows.
+- v4 (2026-12-01): D3 extended by the owner's decision "A" to `crates/app/src/presence_macos.rs`.
+- v5 (2026-12-02): D3 extended by the owner's decision of 2026-12-02 to
+  `crates/app/src/notify_macos.rs`.

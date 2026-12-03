@@ -1,6 +1,6 @@
 # README structure
 
-**Status:** v5 · 2026-12-01 (section 6a What's New with demo animations; stage badge) · v4 · 2026-12-01 (banner, badges per DESIGN_SYSTEM §8, Install section) · v3 · 2026-11-14 · the README is the product's front page. v1 (2026-10-31) derived the
+**Status:** v6 · 2026-12-03 (section 6b cost comparison, 18a Support; a `[!TIP]` on cost under the status callout) · v5 · 2026-12-01 (section 6a What's New with demo animations; stage badge) · v4 · 2026-12-01 (banner, badges per DESIGN_SYSTEM §8, Install section) · v3 · 2026-11-14 · the README is the product's front page. v1 (2026-10-31) derived the
 order from the ArtCraft family (analysis §4).
 v2 followed the project owner's brief of 2026-11-14: carry all the information a reader may want,
 say openly what the idea was, what the goal is now, how far the project is and what comes next,
@@ -31,6 +31,7 @@ what is inside.
 | 5 | Highlights | about eight bullets, each a capability and a status word | |
 | 6 | Use It, or Not Yet | who should try it, who should not yet | in the reader's terms |
 | 6a | What's New in X.Y | the features of the newest minor versions, a paragraph each with its status word, animations of the real window from `docs/media/demos/`, then a short list of the rest | animations only from the real application, driven by `ferris-idea drive` or recorded from the window, with a caption naming the build and the commands; replaced at the next minor version |
+| 6b | What It Costs Compared | one table of at most eight rows and seven columns: price, three years for one developer and for a team of ten, license, account, telemetry, AI, database tools; the date the prices were read; the gaps in one paragraph; link to `docs/COMPARISON.md` | every price and claim sourced in `docs/COMPARISON.md`, *unknown* or *not checked* where sources are silent; cost and terms only, functional scope stays a target |
 | 7 | What an Agent Can Do with It | definition in two paragraphs; permission-alert image; Mermaid diagram; Try It in Five Minutes (build, connect, client-neutral configuration, ways in, five steps with captures, more examples in details); How It Differs; What an Agent Can Use (details); What Keeps You in Control; What the Model Does Not Cover under `> [!CAUTION]`; What Leaves Your Machine | real output only, edits to it named in the caption; known gaps named as gaps; each limit with its planned fix; no tool counts of other products |
 | 8 | Features | status legend with what Works does not mean; summary table; database image; one `<details>` per area with *Feature · Status · Notes* | one status word per row, never "Works to Experimental" |
 | 9 | Remote Development | status table; `> [!NOTE]` on the unaudited composition; what the code is written to enforce, as short paragraphs in details | never "secure", "quantum-safe", "audited", "enforces" as an absolute |
@@ -44,6 +45,7 @@ what is inside.
 | 16 | Documentation | map (details); Getting Help; Versioning | links resolve |
 | 17 | FAQ | each question a `<details>` | no claim that is not made above |
 | 18 | Who Decides | owner, agents, the planned export without development history | |
+| 18a | Support Ferris IDEA | GitHub Sponsors button, what sponsoring pays for, that it unlocks nothing, other ways to help | no paid features, no promise in return |
 | 19 | Contributing | two sentences | |
 | 20 | License | summary in the licence's own terms ("licensor", competing product "even when free of charge"), no-warranty sentence, name and logo, third-party notices | says it is a summary; never "resale", never "author" for the licensor |
 | 21 | Independent Project Notice | text from BRAND_GUIDELINES.md §6 | mandatory |
@@ -82,8 +84,9 @@ made.
   hosts except the badge services of DESIGN_SYSTEM §8 (shields.io, github.com for the CI
   badge, and an earned badge's own host once it is granted).
 - Every image has alt text; every screenshot has a caption with what is shown and the version.
-- Feature tables have at most three columns; the numbers table has two.
-- Callouts: one `[!WARNING]` at the top, one `[!CAUTION]` above the limits, `[!NOTE]` where a
+- Feature tables have at most three columns; the numbers table has two; the cost comparison has
+  at most seven.
+- Callouts: one `[!WARNING]` at the top, one `[!TIP]` on cost and sponsoring below it, one `[!CAUTION]` above the limits, `[!NOTE]` where a
   reader must know that something is untested or unaudited. No second box that repeats the first.
 - The diagram is Mermaid in the Markdown source, top to bottom, with quoted labels and no colours
   of its own.

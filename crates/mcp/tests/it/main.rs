@@ -6,6 +6,8 @@ mod agent_config;
 mod agent_control;
 mod agent_host;
 mod agent_watch;
+mod ai_inbox;
+mod ai_sessions;
 mod change_sets;
 mod check_gates;
 mod claude_link;

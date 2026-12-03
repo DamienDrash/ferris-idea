@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Flaky tests of a server CI run (ADR-0030, decision 16): read from nextest's JUnit report.
 
-    ci-flaky.py JUNIT DB SHA REF [--now EPOCH] [--days 7] [--times 3]
+    ci-flaky.py JUNIT DB SHA REF [--now EPOCH] [--days 7] [--times 3] [--failed-out FILE]
 
 With `retries = 1` in the `ci` profile a test that fails and then passes on its retry does not fail
 the run; nextest writes it to the JUnit report as a test case with a `flakyFailure` and without a
@@ -13,7 +13,8 @@ and prints two lines for the result line:
     candidates=<tests flaky at least TIMES times in the last DAYS days, as test:count, or nothing>
     failed=<number of tests that failed on every try>
 
-followed by a readable report for the log. Names are reduced to the characters a result line may
+followed by a readable report for the log. With --failed-out, the tests that failed on every try are
+appended to FILE, one `binary<TAB>test` per line (the server CI's lanes rerun them for the revert). Names are reduced to the characters a result line may
 carry, and each list is cut to about 300 characters (`+N` for the rest). A missing or unreadable
 report prints two empty lists, `failed=` and the reason.
 """
@@ -55,8 +56,10 @@ def cut(names, limit=300):
     return ','.join(out)
 
 
+failed_out = opts[opts.index('--failed-out') + 1] if '--failed-out' in opts else None
 flaky = []
 failed = 0
+red = []
 try:
     root = ET.parse(junit).getroot()
     for case in root.iter('testcase'):
@@ -65,6 +68,7 @@ try:
             flaky.append((case.get('classname') or '?', case.get('name') or '?'))
         elif tags & {'failure', 'error'}:
             failed += 1
+            red.append((case.get('classname') or '?', case.get('name') or '?'))
 except (OSError, ET.ParseError) as e:
     print('flaky=')
     print('candidates=')
@@ -88,6 +92,10 @@ with open(tmp, 'w', encoding='utf-8') as f:
     for parts in kept:
         f.write('\t'.join(parts) + '\n')
 os.replace(tmp, db)
+if failed_out:
+    with open(failed_out, 'a', encoding='utf-8') as f:
+        for binary, name in red:
+            f.write(f"{binary.replace(chr(9), ' ')}\t{name.replace(chr(9), ' ')}\n")
 
 counts = {}
 for parts in kept:
@@ -107,4 +115,4 @@ else:
     print('no test passed only on its retry')
 for b, n in candidates:
     print(f'quarantine candidate: {b} {n}, flaky {counts[(b, n)]} times in {days} days: '
-          'file an issue and add it to scripts/ci-quarantine.txt with it, or fix it')
+          'file an issue and add it to .config/quarantine.toml with it, or fix it')

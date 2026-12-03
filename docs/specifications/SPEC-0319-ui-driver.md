@@ -1,6 +1,9 @@
 # SPEC-0319: UI driver and semantic interface tree
 
-- **Version:** 12 · **Date:** 2026-11-26 (v12: window check of the two open points of phases 1–2,
+- **Version:** 13 · **Date:** 2026-12-02 (v13: key events the UI driver makes are tagged synthetic;
+  a control with the effect `trust` takes no synthetic key, as it takes no click of the driver, and a
+  key the platform marks as posted by a program is refused there too — behaviour 56e, section
+  "Synthetic keys and decisions of the person (v13)", AK-28; SPEC-0363 behaviour 30) · 2026-11-26 (v12: window check of the two open points of phases 1–2,
   section "Window check of 2026-11-26 (v12)") · 2026-11-26 (v11: Enter in the debug console (`Console.Execute`)
   has the effect `debug` and goes only with that right, the project owner's decision of 2026-11-26; the
   console's field declares Enter itself, so Enter elsewhere keeps needing `write` alone —
@@ -802,6 +805,30 @@ two points that the window check of phase 1 left open: [GEN]
    closed were listed by `ui_driver_status` right after; 80 s later the list was empty, and
    `.ferris-idea/agent-log.jsonl` had one `ui_session_ended` line per session with "no call for
    60 s". Both points hold.
+
+## Synthetic keys and decisions of the person (v13)
+SPEC-0363 behaviour 30 lets the person approve an agent's request with the keyboard (Space twice,
+or Space and the system's presence check) when they switch it on in Settings. A key event then
+presses a control with the effect `trust`, so the driver's keys must be told apart from the
+person's in the window itself, not only in the driver's check before delivery. [SPEC-0363, rule 12]
+
+56e. **Synthetic keys:** every key event and text the driver delivers into a window, at the window
+    and at the native level, is delivered while the window's input is marked synthesised (the
+    marker of behaviour 20); a view reads it while it handles the key. A control with the effect
+    `trust` — and every view that lets a key press such a control — takes no synthetic key: it
+    does nothing and says that keys of the driver cannot approve. Before delivery the driver
+    already refuses a `press` whose keys reach a focused element with the effect `trust`
+    (`reserved`, behaviour 35), also without a locator. Key events the platform marks as posted by
+    a program are refused by such a control too: macOS, an event whose source state is not the
+    hardware's (`kCGEventSourceStateHIDSystemState`); X11, the send-event flag; where the platform
+    cannot tell (Windows window messages, Wayland), the setting that enables the keyboard path
+    says so. In-process callers (window tests) are not external and keep their keys; they mark
+    them synthesised when they stand for the driver.
+- **AK-28** v13 *Synthetic keys never decide:* a `press` of Space or Enter by an external client
+  with the focus on an element with the effect `trust` answers `reserved` with every right and
+  delivers nothing, with and without a locator (unit `uidriver::tests::synthetic_keys_are_refused_on_trust`);
+  in the AI Chat window, a Space delivered as synthesised on an armed Allow once does nothing
+  under every keyboard setting (window test `ai_window::keyboard_approval_settings`).
 
 ## Known deviations from the reference
 - **IMP-0382:** the reference platform's UI test tool (Remote Robot) serves an HTTP endpoint on a

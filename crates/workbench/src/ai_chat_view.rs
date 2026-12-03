@@ -8,12 +8,18 @@
 //! editors' colours with Copy, Insert at Caret, Replace Selection and Apply (a diff preview first,
 //! one undo step after); the current file is offered as a context chip that goes only when
 //! clicked; the question field takes several lines and has Send and Stop.
+//!
+//! `SPEC-0363` r1: the window shows one session at a time, chosen in the header's switcher; chats
+//! are sessions of their own, agents are started from + (`sessions`), and the Chat and Agents tabs
+//! are gone. r1b: chats and agent sessions are drawn by one conversation component
+//! (`conversation`, `transcript`): transcript, status line with Stop, composer.
 
 use crate::semantics::{Annotated, AxAction, Effect, Role, Semantics};
 use std::collections::HashMap;
 use std::ops::Range;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Instant;
 
 use ferris_idea_ai::context::SharedTab;
@@ -29,6 +35,20 @@ use crate::palette::Palette;
 use crate::terminal_view::TerminalView;
 use crate::tips::Tipped;
 use crate::workbench_view::c;
+
+mod conversation;
+mod dock;
+mod failure;
+mod keyboard_approval;
+mod needs_you;
+mod queue;
+mod sessions;
+mod transcript;
+mod turns;
+pub use conversation::AI_STOP;
+pub use keyboard_approval::platform_note as keyboard_platform_note;
+pub use needs_you::{AI_NEXT_NEEDS_YOU, AI_PREVIOUS_NEEDS_YOU, needs_you_words};
+use sessions::{Conversation, Held, Popup};
 
 /// What "+" attaches (`SPEC-0138` v4 behaviour 9).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -126,8 +146,10 @@ impl ApplyPreview {
 
 /// What the window asks the workbench to do.
 pub enum AiChatEvent {
-    /// Hide the window.
+    /// Hide the window (⇧Escape, `SPEC-0363` behaviour 55).
     Hide,
+    /// Give the keyboard focus back to the editor; the window stays (Escape, behaviour 55).
+    FocusEditor,
     /// Type this command into a terminal without pressing Enter (`SPEC-0313` behaviour 8).
     InsertCommand(String),
     /// Insert the code at the active editor's caret (`SPEC-0138` v4 behaviour 8).
@@ -156,6 +178,35 @@ pub enum AiChatEvent {
     OpenClaudeCode,
     /// What the Agents tab asks of the window (`SPEC-0357` v2): Claude Code sessions.
     Agents(crate::agents_view::AgentsEvent),
+    /// Open the agent log of hosted agent `id` named `name` as a read-only tab (`SPEC-0363`
+    /// behaviour 45).
+    OpenAgentLog {
+        /// The hosted agent's id.
+        id: String,
+        /// Its name, for the tab's title.
+        name: String,
+    },
+    /// Open turn `turn` of hosted agent `id` in the diff viewer, file `path` or all its files
+    /// (`SPEC-0363` behaviours 46, 48).
+    ReviewTurn {
+        /// The hosted agent's id.
+        id: String,
+        /// Its name, for the banner.
+        name: String,
+        /// The turn's number.
+        turn: u64,
+        /// One file of the turn, relative to the workspace; `None` for all.
+        path: Option<String>,
+    },
+    /// Open an agent's own settings file or the agent configuration in the editor (`SPEC-0363`
+    /// behaviour 33); Ferris IDEA never parses or changes the agent's own file.
+    OpenSettingsFile(PathBuf),
+    /// The number of sessions that need the person changed (`SPEC-0363` behaviours 16, 19).
+    NeedsYou,
+    /// Open the agent inbox (`SPEC-0363` behaviour 59).
+    OpenInbox,
+    /// Show this inbox target, as MCP `ai_inbox` `open` asked (`SPEC-0363` behaviour 61).
+    OpenTarget(ferris_idea_core::ai_inbox::Target),
 }
 
 /// A terminal tab shared with the chat (`SPEC-0313` behaviour 5).
@@ -242,20 +293,46 @@ pub struct AiChatView {
     code_scroll: HashMap<usize, (gpui::ScrollHandle, f32)>,
     /// The editors' colours of code blocks by language and text.
     colours: HashMap<(String, String), Rc<Colours>>,
-    /// The tab shown: the chat or the agents (`SPEC-0357` behaviour 1).
-    tab: AiTab,
-    /// The Agents tab, made on first use.
+    /// The agents' cards and their start and find parts, made on first use (`SPEC-0357`).
     agents: Option<Entity<crate::AgentsView>>,
     _agents_events: Option<gpui::Subscription>,
-}
-
-/// The tabs of the AI Chat tool window (`SPEC-0357` behaviour 1).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AiTab {
-    /// The conversation with the assistant (`SPEC-0138`).
-    Chat,
-    /// The hosted agents (`SPEC-0357`).
-    Agents,
+    /// The sessions of the workspace (`SPEC-0363` behaviour 6).
+    sessions_registry: Arc<ferris_idea_core::ai_sessions::Registry>,
+    /// The sessions as last looked at, and what of them was drawn.
+    latest: Vec<ferris_idea_core::ai_sessions::Session>,
+    drawn: Vec<(String, String, u64)>,
+    /// The chat whose conversation the fields above hold, and the other chats' conversations.
+    chat_id: String,
+    chats: HashMap<String, Conversation>,
+    /// The session shown (`SPEC-0363` behaviour 1).
+    shown: String,
+    /// The open popup of the header.
+    popup: Option<Popup>,
+    /// The switcher's rows held in place while it is open (`SPEC-0363` behaviour 13).
+    held: Option<Held>,
+    /// What was typed into the open switcher, and its keyboard row.
+    filter: String,
+    cursor: usize,
+    popup_focus: FocusHandle,
+    /// The transcript follows the newest entry (`SPEC-0363` behaviour 44); the person scrolled
+    /// since the last frame; the shown session and the size of its content when last drawn.
+    follow: bool,
+    wheel: bool,
+    content: (String, usize, usize),
+    /// The entry seq of each drawn transcript row, in order (keeps the reader's place).
+    keys: Vec<u64>,
+    /// Entries whose full text or thought is open, by session and seq.
+    opened: std::collections::HashSet<(String, u64)>,
+    /// The composer's text of each session not shown.
+    drafts: HashMap<String, String>,
+    _agents_seen: Option<gpui::Subscription>,
+    /// The request dock's state (`SPEC-0363` behaviours 23–35).
+    dock: dock::Dock,
+    /// The prompt queue's state (`SPEC-0363` behaviours 49–52).
+    queue: queue::QueueUi,
+    /// The count, the notifications and the inbox's number (`SPEC-0363` behaviours 16–20, 59).
+    telling: needs_you::Telling,
+    _look: gpui::Task<()>,
 }
 
 impl EventEmitter<AiChatEvent> for AiChatView {}
@@ -282,6 +359,20 @@ impl AiChatView {
             }
         })
         .detach();
+        let sessions_registry = ferris_idea_core::ai_sessions::shared(&root);
+        let chat_id = sessions_registry.new_chat(&chat_model(cx).0);
+        // One look four times a second, whether the window is shown or not (`SPEC-0363`).
+        let look = cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(250))
+                    .await;
+                if this.update(cx, |v, cx| v.look(cx)).is_err() {
+                    break;
+                }
+            }
+        });
+        let queue = queue::QueueUi::new(&sessions_registry, cx);
         Self {
             root,
             messages: Vec::new(),
@@ -310,28 +401,34 @@ impl AiChatView {
             copied: None,
             code_scroll: HashMap::new(),
             colours: HashMap::new(),
-            tab: AiTab::Chat,
             agents: None,
             _agents_events: None,
+            sessions_registry,
+            latest: Vec::new(),
+            drawn: Vec::new(),
+            shown: chat_id.clone(),
+            chat_id,
+            chats: HashMap::new(),
+            popup: None,
+            held: None,
+            filter: String::new(),
+            cursor: 0,
+            popup_focus: cx.focus_handle(),
+            follow: true,
+            wheel: false,
+            content: Default::default(),
+            keys: Vec::new(),
+            opened: Default::default(),
+            drafts: HashMap::new(),
+            _agents_seen: None,
+            dock: dock::Dock::new(cx),
+            queue,
+            telling: Default::default(),
+            _look: look,
         }
     }
 
-    /// The tab shown.
-    pub fn tab(&self) -> AiTab {
-        self.tab
-    }
-
-    /// Shows `tab`; the Agents tab is made on first use (`SPEC-0357` behaviour 1).
-    pub fn show_tab(&mut self, tab: AiTab, cx: &mut Context<Self>) {
-        self.tab = tab;
-        if tab == AiTab::Agents {
-            let view = self.ensure_agents(cx);
-            view.update(cx, |v, _| v.reload());
-        }
-        cx.notify();
-    }
-
-    /// The Agents tab, made when missing.
+    /// The agents' part of the window, made when missing.
     pub fn ensure_agents(&mut self, cx: &mut Context<Self>) -> Entity<crate::AgentsView> {
         if let Some(v) = &self.agents {
             return v.clone();
@@ -340,18 +437,25 @@ impl AiChatView {
         let view = cx.new(|cx| crate::AgentsView::new(root, cx));
         self._agents_events = Some(cx.subscribe(
             &view,
-            |_, _, event: &crate::agents_view::AgentsEvent, cx| match event {
+            |this, _, event: &crate::agents_view::AgentsEvent, cx| match event {
                 crate::agents_view::AgentsEvent::OpenFile(path) => {
                     cx.emit(AiChatEvent::OpenFile(path.clone()))
+                }
+                // A session started from + is shown (`SPEC-0363` behaviour 3).
+                crate::agents_view::AgentsEvent::Started(id) => {
+                    this.look(cx);
+                    this.show_session(id, None, cx);
                 }
                 other => cx.emit(AiChatEvent::Agents(other.clone())),
             },
         ));
+        // The agents' output is drawn in this view's transcript.
+        self._agents_seen = Some(cx.observe(&view, |_, _, cx| cx.notify()));
         self.agents = Some(view.clone());
         view
     }
 
-    /// The Agents tab, once made.
+    /// The agents' part, once made.
     pub fn agents_view(&self) -> Option<Entity<crate::AgentsView>> {
         self.agents.clone()
     }
@@ -816,7 +920,8 @@ impl AiChatView {
         self.started = Some(Instant::now());
         // The answer is streamed into the last message as it arrives (SPEC-0157 behaviour 1).
         self.messages.push(Message::new("assistant", ""));
-        self.scroll.scroll_to_bottom();
+        // The person asked: the transcript follows the answer (`SPEC-0363` behaviour 44).
+        self.follow = true;
         let shared = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
         let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         self.stop = stop.clone();
@@ -854,7 +959,6 @@ impl AiChatView {
                         && last.content != so_far
                     {
                         last.content = so_far;
-                        this.scroll.scroll_to_bottom();
                         cx.notify();
                     }
                     // The seconds of "Answering…" count on.
@@ -871,7 +975,6 @@ impl AiChatView {
             let _ = this.update(cx, |this, cx| {
                 this.busy = false;
                 this.started = None;
-                this.scroll.scroll_to_bottom();
                 match answer {
                     Ok(text) if !text.is_empty() => {
                         if let Some(last) = this.messages.last_mut() {
@@ -946,38 +1049,50 @@ impl AiChatView {
         cx.notify();
     }
 
-    /// Sends the question, or stops the answer arriving (the field's button).
-    fn send_or_stop(&mut self, cx: &mut Context<Self>) {
-        if self.busy {
-            self.stop(cx);
-        } else {
-            self.ask(None, cx);
+    fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // The open popup takes the keys first (`SPEC-0363` behaviour 13).
+        if self.popup_key(event, window, cx) {
+            cx.stop_propagation();
+            return;
         }
-    }
-
-    fn on_key(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.dock_key(event, window, cx) || self.queue_key(event, window, cx) {
+            cx.stop_propagation();
+            return;
+        }
         let k = &event.keystroke;
-        let empty = self.input.read(cx).state.buffer.text().is_empty();
-        match k.key.as_str() {
-            "enter" if !k.modifiers.shift && !k.modifiers.alt => self.ask(None, cx),
-            "escape" if self.pending_link.is_some() || self.adding || self.preview.is_some() => {
-                self.pending_link = None;
-                self.adding = false;
-                self.commits = None;
-                self.preview = None;
-                cx.notify();
-            }
-            // Escape in the empty field removes the last chip (`SPEC-0313` behaviour 1).
-            "escape" if empty && !self.attachments.is_empty() && !self.busy => {
-                self.attachments.pop();
-                self.publish(cx);
-                cx.notify();
-            }
-            "escape" if self.busy => self.stop(cx),
-            "escape" => cx.emit(AiChatEvent::Hide),
-            _ => return,
+        // The one Escape rule (`SPEC-0363` behaviour 55).
+        if k.key == "escape" {
+            self.escape(k.modifiers.shift, window, cx);
+            cx.stop_propagation();
+            return;
         }
-        cx.stop_propagation();
+        // New chat (`SPEC-0363` behaviour 3).
+        if k.key == "n" && k.modifiers.secondary() && !k.modifiers.shift && !k.modifiers.alt {
+            self.new_chat(cx);
+            cx.stop_propagation();
+            return;
+        }
+        // ⌘D: the newest turn's changes of the shown agent in the diff viewer (`SPEC-0363`
+        // behaviour 46).
+        if self.shown != self.chat_id
+            && k.key == "d"
+            && k.modifiers.secondary()
+            && !k.modifiers.shift
+            && !k.modifiers.alt
+            && self.review_newest_turn(cx)
+        {
+            cx.stop_propagation();
+            return;
+        }
+        // Enter in the composer sends, or queues while the session is busy (behaviour 49).
+        if k.key == "enter"
+            && !k.modifiers.shift
+            && !k.modifiers.alt
+            && (self.shown == self.chat_id || self.input.read(cx).focus().is_focused(window))
+        {
+            self.enter(cx);
+            cx.stop_propagation();
+        }
     }
 
     /// The editors' colours of `code` in `language`, kept while the answer stays.
@@ -1690,145 +1805,50 @@ impl AiChatView {
         out
     }
 
-    /// The header: the title, the model (the endpoint in its tooltip) and New Chat (`SPEC-0138`
-    /// v4 behaviour 10).
+    /// The header (`SPEC-0363` behaviour 2): the title, the session switcher, the needs-you count
+    /// and + (New session).
     fn header(&self, cx: &mut Context<Self>) -> Div {
-        let p = Palette::current();
-        let ai = crate::appearance::ide_settings(cx).ai;
-        let (model, details): (String, Vec<String>) = if !ai.enabled {
-            (
-                "Off".into(),
-                vec!["Switch it on in Settings › Tools › AI Assistant".into()],
-            )
-        } else if ferris_idea_ai::claude_in_terminal(&ai)
-            && ferris_idea_ai::provider_of(&ai.endpoint) != Some("Anthropic")
-        {
-            (
-                ferris_idea_ai::CLAUDE_TERMINAL_NAME.into(),
-                vec![ferris_idea_ai::subscription::CLAUDE_PLAN_MESSAGE.into()],
-            )
-        } else if let Some(cli) = ferris_idea_ai::subscription::Cli::from_id(&ai.subscription)
-            .filter(|_| !ferris_idea_ai::claude_in_terminal(&ai))
-        {
-            let m = ai.model.trim();
-            (
-                if m.is_empty() {
-                    cli.name().to_owned()
-                } else {
-                    m.to_owned()
-                },
-                vec![format!("Through {}", cli.name())],
-            )
-        } else if ai.endpoint.trim().is_empty() || ai.model.trim().is_empty() {
-            (
-                "Not set up".into(),
-                vec!["Name an endpoint and a model in Settings › Tools › AI Assistant".into()],
-            )
-        } else {
-            (
-                ai.model.trim().to_owned(),
-                vec![ai.endpoint.trim().to_owned()],
-            )
-        };
         div()
             // The shared tool window header (SPEC-0061 v6 behaviour 33).
             .map(crate::metrics::panel_header)
             .min_w_0()
             .child(crate::metrics::panel_title("AI Chat"))
-            .child(self.tabs(cx))
-            .when(self.tab == AiTab::Chat, |d| {
-                d.child(
-                    div()
-                        .id("ai-model")
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_color(c(p.ui_muted))
-                        .relative()
-                        .semantics(
-                            Semantics::new(Role::Label)
-                                .name(model.clone())
-                                .description(details.join("\n"))
-                                .test_id("ai-model"),
-                        )
-                        .child(model.clone())
-                        .tip_text(
-                            "ai-model-tip",
-                            ferris_idea_ui::tooltip::Tip {
-                                title: model,
-                                shortcut: String::new(),
-                                details,
-                            },
-                        ),
-                )
-            })
-            .when(self.tab == AiTab::Chat, |d| {
-                d.child(
-                    small_button("ai-new", "New Chat")
-                        .relative()
-                        .semantics(button_semantics("New Chat", "ai-new".into(), Effect::None))
-                        .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.clear(cx))),
-                )
-            })
-            .when(self.tab == AiTab::Agents, |d| d.child(div().flex_1()))
+            .child(self.switcher_button(cx))
+            .child(self.header_actions(cx))
     }
 
-    /// The tabs Chat and Agents; the Agents tab counts the agents that need the person
-    /// (`SPEC-0357` behaviours 1, 10).
-    fn tabs(&self, cx: &mut Context<Self>) -> Div {
+    /// The message field of the composer, growing to [`FIELD_LINES`] lines, with `placeholder`
+    /// while empty.
+    fn field(&self, name: &str, placeholder: impl Into<String>, cx: &mut Context<Self>) -> Div {
+        let placeholder: String = placeholder.into();
         let p = Palette::current();
-        let needing = self.agents.as_ref().map_or(0, |a| a.read(cx).needing());
-        let agents = if needing > 0 {
-            format!("Agents ({needing})")
-        } else {
-            "Agents".to_owned()
-        };
-        let tab = |id: &'static str, label: String, which: AiTab, on: bool| {
-            div()
-                .id(id)
-                .flex_none()
-                .px(px(6.))
-                .h(px(20.))
-                .flex()
-                .items_center()
-                .rounded(px(4.))
-                .text_xs()
-                .cursor_pointer()
-                .when(on, |d| {
-                    d.bg(c(p.tree_selection_inactive)).text_color(c(p.ui_text))
-                })
-                .when(!on, |d| {
-                    d.text_color(c(p.ui_muted)).hover(|s| s.bg(c(p.tree_hover)))
-                })
-                .relative()
-                .semantics(
-                    Semantics::new(Role::Button)
-                        .name(label.clone())
-                        .test_id(id)
-                        .selected(on)
-                        .action(AxAction::Click)
-                        .effects(&[Effect::None]),
-                )
-                .child(label)
-                .on_click(
-                    cx.listener(move |this, _: &gpui::ClickEvent, _, cx| this.show_tab(which, cx)),
-                )
-        };
+        let question = self.question(cx);
+        let lines = question.split('\n').count().clamp(1, FIELD_LINES);
         div()
-            .flex()
-            .gap_1()
-            .child(tab(
-                "ai-tab-chat",
-                "Chat".into(),
-                AiTab::Chat,
-                self.tab == AiTab::Chat,
-            ))
-            .child(tab(
-                "ai-tab-agents",
-                agents,
-                AiTab::Agents,
-                self.tab == AiTab::Agents,
-            ))
+            .w_full()
+            .h(px(lines as f32 * crate::fonts::editor_line_height() + 6.))
+            .min_w_0()
+            .overflow_hidden()
+            .relative()
+            .semantics(
+                Semantics::new(Role::MultilineTextInput)
+                    .name(name)
+                    .description(placeholder.clone())
+                    .test_id("ai-question")
+                    .action(AxAction::Click)
+                    .effects(&[Effect::None]),
+            )
+            .child(self.input.clone())
+            .when(question.trim().is_empty(), |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .top(px(3.))
+                        .left_0()
+                        .text_color(c(p.ui_dim))
+                        .child(placeholder),
+                )
+            })
     }
 
     /// The chips row of the field: "+", the offered file and the waiting chips (`SPEC-0138` v4
@@ -2029,20 +2049,74 @@ impl AiChatView {
     }
 }
 
+/// The chat's model in the header and the details of its tooltip (`SPEC-0138` v4 behaviour 10).
+fn chat_model(cx: &App) -> (String, Vec<String>) {
+    let ai = crate::appearance::ide_settings(cx).ai;
+    if !ai.enabled {
+        (
+            "Off".into(),
+            vec!["Switch it on in Settings › Tools › AI Assistant".into()],
+        )
+    } else if ferris_idea_ai::claude_in_terminal(&ai)
+        && ferris_idea_ai::provider_of(&ai.endpoint) != Some("Anthropic")
+    {
+        (
+            ferris_idea_ai::CLAUDE_TERMINAL_NAME.into(),
+            vec![ferris_idea_ai::subscription::CLAUDE_PLAN_MESSAGE.into()],
+        )
+    } else if let Some(cli) = ferris_idea_ai::subscription::Cli::from_id(&ai.subscription)
+        .filter(|_| !ferris_idea_ai::claude_in_terminal(&ai))
+    {
+        let m = ai.model.trim();
+        (
+            if m.is_empty() {
+                cli.name().to_owned()
+            } else {
+                m.to_owned()
+            },
+            vec![format!("Through {}", cli.name())],
+        )
+    } else if ai.endpoint.trim().is_empty() || ai.model.trim().is_empty() {
+        (
+            "Not set up".into(),
+            vec!["Name an endpoint and a model in Settings › Tools › AI Assistant".into()],
+        )
+    } else {
+        (
+            ai.model.trim().to_owned(),
+            vec![ai.endpoint.trim().to_owned()],
+        )
+    }
+}
+
 impl Render for AiChatView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // The Agents tab (`SPEC-0357` behaviour 1).
-        if self.tab == AiTab::Agents {
-            let agents = self.ensure_agents(cx);
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // An agent session or the Claude Code start card in the same frame as a chat
+        // (`SPEC-0363` behaviour 1): transcript, what it needs of the person, status line,
+        // composer.
+        if self.shown != self.chat_id {
+            let (items, agents, composer) = self.agent_parts(cx);
+            let dock = self.dock(window, cx);
+            let status = self.status_line(cx);
+            let queued = self.queue_list(cx);
             return div()
                 .id("ai-chat")
+                .key_context("AiChat")
+                .capture_key_down(cx.listener(Self::on_key))
                 .track_focus(&self.focus)
                 .size_full()
                 .min_w_0()
                 .flex()
                 .flex_col()
                 .child(self.header(cx))
-                .child(div().flex_1().min_h_0().child(agents))
+                .children(self.popup_layer(cx))
+                .children(self.needs_you_banner(cx))
+                .child(self.transcript(items, cx))
+                .children(agents)
+                .children(dock)
+                .children(status)
+                .children(queued)
+                .child(composer)
                 .into_any_element();
         }
         let p = Palette::current();
@@ -2064,10 +2138,15 @@ impl Render for AiChatView {
         let busy_now = self.busy;
         let sharing = self.shared_names(cx);
         let mut counts = Counts::default();
-        let lines = self.question(cx).split('\n').count().clamp(1, FIELD_LINES);
-        let field_height = lines as f32 * crate::fonts::editor_line_height() + 6.;
         let empty = self.question(cx).trim().is_empty();
         let last = messages.len().saturating_sub(1);
+        self.follow_content(
+            (
+                messages.len(),
+                messages.last().map_or(0, |m| m.content.len()),
+            ),
+            Vec::new(),
+        );
         let mut conversation: Vec<AnyElement> = Vec::new();
         for (i, m) in messages.iter().enumerate() {
             if m.role == "user" {
@@ -2224,7 +2303,8 @@ impl Render for AiChatView {
             }
         }
         let busy = self.busy;
-        let seconds = self.started.map(|s| s.elapsed().as_secs()).unwrap_or(0);
+        let queues = self.queues_now();
+        let send = if queues { "Queue" } else { "Send" };
         div()
             .id("ai-chat")
             .key_context("AiChat")
@@ -2235,15 +2315,10 @@ impl Render for AiChatView {
             .flex()
             .flex_col()
             .child(self.header(cx))
+            .children(self.popup_layer(cx))
+            .children(self.needs_you_banner(cx))
             .child(
                 div()
-                    .id("ai-messages")
-                    .track_scroll(&self.scroll)
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .px_3()
-                    .py_2()
                     .flex()
                     .flex_col()
                     .gap_4()
@@ -2323,7 +2398,8 @@ impl Render for AiChatView {
                                         })),
                                 ),
                         )
-                    }),
+                    })
+                    .map(|d| self.transcript(vec![d.into_any_element()], cx)),
             )
             .when_some(self.pending_link.clone(), |d, url| {
                 let ok = md::openable(&url);
@@ -2404,7 +2480,11 @@ impl Render for AiChatView {
                 )
             })
             .when(self.adding, |d| d.child(div().px_2().pb_1().child(self.add_list(cx))))
-            // The field: chips, the question over several lines, Send or Stop (`SPEC-0138` v4
+            // The status line while an answer streams, with Stop (`SPEC-0363` behaviour 22).
+            .children(self.status_line(cx))
+            // The prompt queue (`SPEC-0363` behaviour 50).
+            .children(self.queue_list(cx))
+            // The field: chips, the question over several lines, Send (`SPEC-0138` v4
             // behaviour 11).
             .child(
                 div().p_2().flex_none().child(
@@ -2419,32 +2499,7 @@ impl Render for AiChatView {
                         .border_color(c(p.separator))
                         .bg(gpui::rgb(p.background))
                         .child(self.chips_row(cx))
-                        .child(
-                            div()
-                                .w_full()
-                                .h(px(field_height))
-                                .min_w_0()
-                                .overflow_hidden()
-                                .relative()
-                                .semantics(
-                                    Semantics::new(Role::MultilineTextInput)
-                                        .name("Question")
-                                        .test_id("ai-question")
-                                        .action(AxAction::Click)
-                                        .effects(&[Effect::None]),
-                                )
-                                .child(self.input.clone())
-                                .when(empty, |d| {
-                                    d.child(
-                                        div()
-                                            .absolute()
-                                            .top(px(3.))
-                                            .left_0()
-                                            .text_color(c(p.ui_dim))
-                                            .child("Ask a question…"),
-                                    )
-                                }),
-                        )
+                        .child(self.field("Question", "Ask a question…", cx))
                         .child(
                             div()
                                 .w_full()
@@ -2458,43 +2513,27 @@ impl Render for AiChatView {
                                         .truncate()
                                         .text_xs()
                                         .text_color(c(p.ui_dim))
-                                        .when(busy, |d| {
-                                            d.relative()
-                                                .semantics(
-                                                    Semantics::new(Role::ProgressIndicator)
-                                                        .name(format!("Answering… {seconds} s"))
-                                                        .busy(true)
-                                                        .test_id("ai-progress"),
-                                                )
-                                                .text_color(c(p.ui_muted))
-                                                .child(format!("● Answering… {seconds} s — Esc stops"))
-                                        })
-                                        .when(!busy, |d| {
-                                            d.child(match &self.info {
-                                                Some(info) => info.clone(),
-                                                None => "↩ sends · ⇧↩ new line".to_owned(),
-                                            })
+                                        .child(match &self.info {
+                                            Some(info) => info.clone(),
+                                            None if queues => "↩ queues · ⇧↩ new line".to_owned(),
+                                            None => "↩ sends · ⇧↩ new line".to_owned(),
                                         }),
                                 )
                                 .child(
-                                    crate::metrics::button(
-                                        if busy { "ai-stop" } else { "ai-send" },
-                                        if busy { "Stop" } else { "Send" },
-                                        !busy,
-                                    )
-                                    .when(!busy && empty, |d| d.opacity(0.5))
-                                    .relative()
-                                    .semantics(
-                                        Semantics::new(Role::Button)
-                                            .name(if busy { "Stop" } else { "Send" })
-                                            .test_id(if busy { "ai-stop" } else { "ai-send" })
-                                            .enabled(busy || !empty)
-                                            .action(AxAction::Click)
-                                            .effects(&[if busy { Effect::None } else { Effect::Http }]),
-                                    )
-                                    .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
-                                        this.send_or_stop(cx)
-                                    })),
+                                    crate::metrics::button("ai-send", send, true)
+                                        .when((busy && !queues) || empty, |d| d.opacity(0.5))
+                                        .relative()
+                                        .semantics(
+                                            Semantics::new(Role::Button)
+                                                .name(send)
+                                                .test_id("ai-send")
+                                                .enabled((!busy || queues) && !empty)
+                                                .action(AxAction::Click)
+                                                .effects(&[Effect::Http]),
+                                        )
+                                        .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
+                                            this.enter(cx)
+                                        })),
                                 ),
                         ),
                 ),

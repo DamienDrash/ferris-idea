@@ -228,6 +228,9 @@ pub struct SessionSnapshot {
     pub ended: bool,
     /// Counter of output entries, for redrawing.
     pub output_seq: u64,
+    /// Seconds since Claude Code's newest event, or since the start before the first one
+    /// (`SPEC-0363` behaviour 11).
+    pub quiet: u64,
 }
 
 fn state_name<S: serde::Serializer>(s: &AgentState, ser: S) -> Result<S::Ok, S::Error> {
@@ -626,7 +629,15 @@ impl Registry {
                 s.state = AgentState::Idle;
                 s.detail = "the turn ended; a background agent of Claude Code still works".into();
             }
+            // A `PostToolUse` read after `Stop` reports a tool of the ended turn; it starts no
+            // work (v4.1).
+            "PostToolUse" if !s.turn_open && s.turns > 0 => {}
             "PreToolUse" | "PostToolUse" => {
+                // Work of the main agent outside a turn (Claude Code went on after Stop of
+                // behaviour 18) is a turn until its `Stop` (v4.1).
+                if !background {
+                    s.turn_open = true;
+                }
                 s.state = AgentState::Working;
                 s.detail = "works on your prompt".into();
             }
@@ -644,6 +655,15 @@ impl Registry {
                     s.state = AgentState::WaitingForApproval;
                     s.detail = "answer Claude Code in its terminal".into();
                 } else {
+                    // Claude Code waits for the person: a turn whose `Stop` is missing or late
+                    // has ended (v4.1).
+                    let idle = e["notification_type"].as_str() == Some("idle_prompt")
+                        || (e["notification_type"].is_null()
+                            && message.to_lowercase().contains("waiting for your input"));
+                    if idle && s.turn_open && !background {
+                        self.close_turn(s, "ended");
+                        s.turn_open = false;
+                    }
                     s.state = AgentState::WaitingForInput;
                     s.detail = if message.is_empty() {
                         "waits for you in its terminal".into()
@@ -726,6 +746,7 @@ impl Registry {
                     turns: s.turns,
                     ended: s.ended,
                     output_seq: s.output_seq,
+                    quiet: s.last_event.unwrap_or(s.started).elapsed().as_secs(),
                 };
                 if pending > 0 && !s.ended && snap.state == AgentState::Working {
                     snap.state = AgentState::WaitingForApproval;
@@ -1371,6 +1392,90 @@ mod tests {
         event(&s, &reg, json!({"hook_event_name": "SessionEnd"}));
         reg.interrupted(&s.id);
         assert_eq!(reg.snapshot(&s.id).unwrap().state, AgentState::Done);
+        reg.remove_files();
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// `SPEC-0357` v4.1 AK-19 (hand test 220, IMP-0588): `Stop` always ends Working, also
+    /// without any `agent_id` field; a `PostToolUse` read after `Stop` does not bring Working
+    /// back; a missing `Stop` is ended by Claude Code's `idle_prompt`, after which a background
+    /// agent's events no longer count as the turn's work.
+    #[test]
+    fn stop_and_idle_prompt_always_end_working() {
+        let d = dir("stop-always");
+        let reg = Registry::new(&d.join("project"));
+        let s = reg.start(&d.join("settings"), Mode::Manual, None).unwrap();
+        let state = |reg: &Registry| reg.snapshot(&s.id).unwrap().state;
+        event(&s, &reg, json!({"hook_event_name": "SessionStart"}));
+        event(
+            &s,
+            &reg,
+            json!({"hook_event_name": "UserPromptSubmit", "prompt": "write hello.txt"}),
+        );
+        event(
+            &s,
+            &reg,
+            json!({"hook_event_name": "PreToolUse", "tool_name": "Write"}),
+        );
+        assert_eq!(state(&reg), AgentState::Working);
+        // Stop without agent_id, last message or any other field.
+        event(&s, &reg, json!({"hook_event_name": "Stop"}));
+        assert_eq!(state(&reg), AgentState::Idle);
+        assert!(reg.running_names().is_empty());
+        // A late PostToolUse of the ended turn.
+        event(
+            &s,
+            &reg,
+            json!({"hook_event_name": "PostToolUse", "tool_name": "Write"}),
+        );
+        assert_eq!(state(&reg), AgentState::Idle);
+        assert!(reg.running_names().is_empty(), "quitting names no agent");
+        // The next turn, whose Stop never arrives: idle_prompt ends it.
+        event(
+            &s,
+            &reg,
+            json!({"hook_event_name": "UserPromptSubmit", "prompt": "and a test"}),
+        );
+        event(
+            &s,
+            &reg,
+            json!({"hook_event_name": "PostToolUse", "tool_name": "Write"}),
+        );
+        assert_eq!(state(&reg), AgentState::Working);
+        event(
+            &s,
+            &reg,
+            json!({"hook_event_name": "Notification", "notification_type": "idle_prompt",
+                   "message": "Claude is waiting for your input"}),
+        );
+        let snap = reg.snapshot(&s.id).unwrap();
+        assert_eq!(snap.state, AgentState::WaitingForInput);
+        assert!(!snap.running());
+        assert!(
+            reg.output(&s.id)
+                .iter()
+                .any(|e| e.kind == "turn" && e.text.starts_with("Turn 2 ended")),
+            "the turn is closed with what it changed"
+        );
+        // A background agent going on afterwards keeps it out of Working.
+        event(
+            &s,
+            &reg,
+            json!({"hook_event_name": "PostToolUse", "agent_id": "a1", "agent_type": "general-purpose"}),
+        );
+        assert_eq!(state(&reg), AgentState::Idle);
+        assert!(reg.running_names().is_empty());
+        // The late Stop changes nothing more than Idle.
+        event(&s, &reg, json!({"hook_event_name": "Stop"}));
+        assert_eq!(state(&reg), AgentState::Idle);
+        // An idle_prompt after the turn makes it Needs input, never Working.
+        event(
+            &s,
+            &reg,
+            json!({"hook_event_name": "Notification", "notification_type": "idle_prompt",
+                   "message": "Claude is waiting for your input"}),
+        );
+        assert_eq!(state(&reg), AgentState::WaitingForInput);
         reg.remove_files();
         std::fs::remove_dir_all(&d).unwrap();
     }

@@ -7,6 +7,10 @@ use serde::{Deserialize, Serialize};
 /// Slices a lane's execution samples are counted in.
 pub const SLICES: usize = 200;
 
+/// Finer slices kept per lane for the zoomed timeline (`SPEC-0120` v7 behaviour 14): 16 times
+/// [`SLICES`], so the deepest zoom still has one count per drawn column.
+pub const FINE_SLICES: usize = SLICES * 16;
+
 /// Events kept with a profile; the rest are counted (behaviour 15).
 pub const MAX_EVENTS: usize = 5000;
 
@@ -36,6 +40,8 @@ pub enum EventKind {
     ThreadStart,
     /// `jdk.ThreadEnd`.
     ThreadEnd,
+    /// Any other event type of the recording (`SPEC-0120` v8 behaviour 18).
+    Other,
 }
 
 impl EventKind {
@@ -59,7 +65,10 @@ impl EventKind {
 
     /// Whether the thread waits for this long (counted in total time, behaviour 13).
     pub fn waits(self) -> bool {
-        !matches!(self, Self::Gc | Self::ThreadStart | Self::ThreadEnd)
+        !matches!(
+            self,
+            Self::Gc | Self::ThreadStart | Self::ThreadEnd | Self::Other
+        )
     }
 
     /// The name shown.
@@ -76,6 +85,7 @@ impl EventKind {
             Self::SocketWrite => "Socket write",
             Self::ThreadStart => "Thread start",
             Self::ThreadEnd => "Thread end",
+            Self::Other => "Other",
         }
     }
 }
@@ -107,6 +117,58 @@ pub struct ProfileEvent {
     pub detail: String,
     /// The innermost frames, innermost first (at most [`EVENT_FRAMES`]).
     pub frames: Vec<EventFrame>,
+    /// The JFR event type, `jdk.ThreadSleep` (empty before v8).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
+    /// Its other fields as `jfr print` wrote them, values that may hold secrets hidden
+    /// (v8 behaviour 18).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub properties: Vec<(String, String)>,
+}
+
+/// Events of each other type kept with a profile, the first by start (v8 behaviour 18).
+pub const MAX_PER_TYPE: usize = 200;
+
+/// An event type of the recording with its category, as `jfr metadata` names it (v8
+/// behaviour 18).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EventType {
+    /// `jdk.GarbageCollection`.
+    pub name: String,
+    /// `Garbage Collection`; the name where the metadata has none.
+    pub label: String,
+    /// `["Java Virtual Machine", "GC", "Collector"]`; `["Other"]` where the metadata has none.
+    pub category: Vec<String>,
+    /// Events of the type in the recording.
+    pub count: usize,
+}
+
+/// A property's value as shown: values that may hold secrets are hidden — environment
+/// variables, secret-looking system properties and fields, JVM and program arguments — and
+/// another process's command line is cut to its program (v8 behaviour 18, IMP-0607).
+pub(crate) fn shown_value(event: &str, key: &str, value: &str) -> String {
+    const HIDDEN: &str = "(hidden)";
+    let secretish = |k: &str| {
+        let k = k.to_ascii_lowercase();
+        ["pass", "secret", "token", "credential", "auth", "key"]
+            .iter()
+            .any(|w| k.contains(w))
+    };
+    match (event, key) {
+        ("jdk.InitialEnvironmentVariable", "value") => HIDDEN.into(),
+        ("jdk.InitialSystemProperty", "value") => HIDDEN.into(),
+        ("jdk.JVMInformation", "jvmArguments" | "javaArguments" | "jvmFlags") => HIDDEN.into(),
+        ("jdk.SystemProcess", "commandLine") => {
+            let program = value
+                .trim_matches('"')
+                .split_whitespace()
+                .next()
+                .unwrap_or("");
+            format!("\"{program}\" (arguments hidden)")
+        }
+        _ if secretish(key) && key != "key" => HIDDEN.into(),
+        _ => value.to_owned(),
+    }
 }
 
 /// Frames kept per event.
@@ -158,6 +220,92 @@ pub struct Lane {
     pub slices: Vec<u32>,
     /// Time in its waiting events.
     pub waited_ms: f64,
+    /// Execution samples per [`FINE_SLICES`] slices (empty in profiles before v7).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fine: Vec<u32>,
+}
+
+impl Lane {
+    /// Execution samples in `columns` equal parts of `from..to` (ms of a recording of `span` ms),
+    /// counted from the finest slices the lane has (v7 behaviour 14).
+    pub fn counts(&self, span: f64, (from, to): (f64, f64), columns: usize) -> Vec<u32> {
+        let src = if self.fine.is_empty() {
+            &self.slices
+        } else {
+            &self.fine
+        };
+        let mut out = vec![0u32; columns];
+        if src.is_empty() || columns == 0 || span <= 0.0 || to <= from {
+            return out;
+        }
+        let width = span / src.len() as f64;
+        for (i, n) in src.iter().enumerate().filter(|(_, n)| **n > 0) {
+            let mid = (i as f64 + 0.5) * width;
+            if mid >= from && mid < to {
+                out[(((mid - from) / (to - from)) * columns as f64) as usize % columns] += n;
+            }
+        }
+        out
+    }
+}
+
+/// The CPU load at one moment (`jdk.CPULoad`, v7 behaviour 14): shares from 0 to 1.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct CpuLoad {
+    /// Milliseconds from the recording's first record.
+    pub at_ms: f64,
+    /// The JVM's user and system time.
+    pub jvm: f64,
+    /// The whole machine's.
+    pub machine: f64,
+}
+
+/// The part of a recording the timeline shows (v7 behaviour 14): the whole recording, or a
+/// part of it down to 1/16 after zooming.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TimeWindow {
+    /// Start, ms from the recording's first record.
+    pub from_ms: f64,
+    /// End.
+    pub to_ms: f64,
+}
+
+impl TimeWindow {
+    /// The whole recording.
+    pub fn whole(span: f64) -> Self {
+        Self {
+            from_ms: 0.0,
+            to_ms: span,
+        }
+    }
+
+    /// Zoomed by `factor` (2 in, 0.5 out) around its middle, at most 16 times and never beyond
+    /// the recording.
+    pub fn zoomed(self, factor: f64, span: f64) -> Self {
+        let width = ((self.to_ms - self.from_ms) / factor).clamp(span / 16.0, span);
+        let mid = (self.from_ms + self.to_ms) / 2.0;
+        Self::placed(mid - width / 2.0, width, span)
+    }
+
+    /// Moved by `share` of its width (negative to the left), never beyond the recording.
+    pub fn panned(self, share: f64, span: f64) -> Self {
+        let width = self.to_ms - self.from_ms;
+        Self::placed(self.from_ms + width * share, width, span)
+    }
+
+    fn placed(from: f64, width: f64, span: f64) -> Self {
+        let from = from.clamp(0.0, (span - width).max(0.0));
+        Self {
+            from_ms: from,
+            to_ms: from + width,
+        }
+    }
+
+    /// How many times the recording is wider than the window.
+    pub fn zoom(&self, span: f64) -> f64 {
+        let w = self.to_ms - self.from_ms;
+        if w > 0.0 { span / w } else { 1.0 }
+    }
 }
 
 /// Lanes and events of a recording (behaviours 14 and 15).
@@ -172,6 +320,19 @@ pub struct Timeline {
     /// Events left out beyond the cap.
     #[serde(default)]
     pub dropped: usize,
+    /// Every event type of the recording with its count, by category and label (empty before v8).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub types: Vec<EventType>,
+    /// Events of the types not in [`events`](Self::events), at most [`MAX_PER_TYPE`] each.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub other: Vec<ProfileEvent>,
+    /// The memory allocated during the run, in bytes, from the recording's allocation samples
+    /// (`SPEC-0120` v9 behaviour 13); `None` before v9 and when the JDK recorded none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allocations: Option<Box<crate::model::Profile>>,
+    /// The recording's CPU load by time (empty before v7 and when the JDK recorded none).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cpu: Vec<CpuLoad>,
 }
 
 impl Timeline {
@@ -185,9 +346,87 @@ impl Timeline {
         }
     }
 
+    /// The CPU curve over `columns` equal parts of `window` (v7 behaviour 14): per part the
+    /// highest JVM and machine load measured in it, else the last one before it; `None` where the
+    /// recording has no load yet.
+    pub fn cpu_curve(&self, window: TimeWindow, columns: usize) -> Vec<Option<(f64, f64)>> {
+        let width = (window.to_ms - window.from_ms) / columns.max(1) as f64;
+        (0..columns)
+            .map(|i| {
+                let (a, b) = (
+                    window.from_ms + width * i as f64,
+                    window.from_ms + width * (i + 1) as f64,
+                );
+                let inside = self.cpu.iter().filter(|c| c.at_ms >= a && c.at_ms < b);
+                let most = inside.fold(None, |m: Option<(f64, f64)>, c| {
+                    Some(m.map_or((c.jvm, c.machine), |(j, m)| {
+                        (j.max(c.jvm), m.max(c.machine))
+                    }))
+                });
+                most.or_else(|| {
+                    self.cpu
+                        .iter()
+                        .rev()
+                        .find(|c| c.at_ms < a)
+                        .map(|c| (c.jvm, c.machine))
+                })
+            })
+            .collect()
+    }
+
+    /// The kept events of one type, by start.
+    pub fn events_of(&self, name: &str) -> Vec<&ProfileEvent> {
+        self.events
+            .iter()
+            .chain(&self.other)
+            .filter(|e| e.name == name)
+            .collect()
+    }
+
+    /// Takes category and label of each type from the text of `jfr metadata` (v8 behaviour 18):
+    /// the annotations `@Name`, `@Label` and `@Category` in front of each event class.
+    pub fn set_metadata(&mut self, metadata: &str) {
+        let (mut name, mut label, mut category) = (None, None, None);
+        let quoted = |t: &str| {
+            t.split('"')
+                .skip(1)
+                .step_by(2)
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        };
+        let mut known = std::collections::HashMap::new();
+        for line in metadata.lines() {
+            if let Some(r) = line.strip_prefix("@Name(") {
+                name = quoted(r).into_iter().next();
+            } else if let Some(r) = line.strip_prefix("@Label(") {
+                label = quoted(r).into_iter().next();
+            } else if let Some(r) = line.strip_prefix("@Category(") {
+                category = Some(quoted(r));
+            } else if line.starts_with("class ") {
+                if let (Some(n), true) = (name.take(), line.contains("extends jdk.jfr.Event")) {
+                    known.insert(n, (label.take(), category.take()));
+                }
+                (label, category) = (None, None);
+            }
+        }
+        for t in &mut self.types {
+            if let Some((l, c)) = known.remove(&t.name) {
+                t.label = l.unwrap_or_else(|| t.name.clone());
+                t.category = c
+                    .filter(|c| !c.is_empty())
+                    .unwrap_or_else(|| vec!["Other".into()]);
+            }
+        }
+        self.types
+            .sort_by(|a, b| (&a.category, &a.label).cmp(&(&b.category, &b.label)));
+    }
+
     /// Marks the project's frames of every event.
     pub(crate) fn mark_project(&mut self, in_project: &mut dyn FnMut(&str) -> bool) {
-        for e in &mut self.events {
+        if let Some(a) = &mut self.allocations {
+            a.mark_project(in_project);
+        }
+        for e in self.events.iter_mut().chain(&mut self.other) {
             for f in &mut e.frames {
                 f.in_project = f
                     .location
@@ -256,18 +495,47 @@ pub(crate) fn midnight_offset(times: impl Iterator<Item = f64>) -> f64 {
     if early && late { DAY } else { 0.0 }
 }
 
-/// Counts sample times into [`SLICES`] slices of `span`.
-pub(crate) fn slices(times: &[f64], span: f64) -> Vec<u32> {
-    let mut out = vec![0u32; SLICES];
+/// Counts sample times into `n` slices of `span` ([`SLICES`] or [`FINE_SLICES`]).
+pub(crate) fn slices(times: &[f64], span: f64, n: usize) -> Vec<u32> {
+    let mut out = vec![0u32; n];
     for t in times {
         let i = if span > 0.0 {
-            ((t / span) * SLICES as f64) as usize
+            ((t / span) * n as f64) as usize
         } else {
             0
         };
-        out[i.min(SLICES - 1)] += 1;
+        out[i.min(n - 1)] += 1;
     }
     out
+}
+
+/// Bytes of a data amount as `jfr print` writes it: `12,0 kB`, `18.1 MB`, `512 bytes`
+/// (units of 1024).
+pub(crate) fn bytes(text: &str) -> Option<f64> {
+    let mut words = text.split_whitespace();
+    let n: f64 = words.next()?.replace(',', ".").parse().ok()?;
+    let k = 1024.0_f64;
+    let unit = match words.next()? {
+        "byte" | "bytes" => 1.0,
+        "kB" | "KB" => k,
+        "MB" => k * k,
+        "GB" => k * k * k,
+        "TB" => k * k * k * k,
+        _ => return None,
+    };
+    Some(n * unit)
+}
+
+/// A share as `jfr print` writes it: `12,50%` or `12.50%` → 0.125.
+pub(crate) fn share(text: &str) -> Option<f64> {
+    let n: f64 = text
+        .trim()
+        .strip_suffix('%')?
+        .trim()
+        .replace(',', ".")
+        .parse()
+        .ok()?;
+    Some((n / 100.0).clamp(0.0, 1.0))
 }
 
 #[cfg(test)]
@@ -305,9 +573,168 @@ mod tests {
         assert_eq!(midnight_offset([1000.0, 5000.0].into_iter()), 0.0);
     }
 
+    /// SPEC-0120 v7 AK-14: the window zooms and pans within the recording, lanes count their
+    /// samples in it, the CPU curve takes the loads measured in each part.
+    #[test]
+    fn the_timeline_zooms_pans_and_draws_the_cpu_curve() {
+        let span = 1600.0;
+        let w = TimeWindow::whole(span);
+        let z = w.zoomed(2.0, span);
+        assert_eq!((z.from_ms, z.to_ms), (400.0, 1200.0));
+        assert_eq!(z.zoom(span), 2.0);
+        let deepest = (0..10).fold(w, |w, _| w.zoomed(2.0, span));
+        assert_eq!(deepest.to_ms - deepest.from_ms, 100.0, "at most 16 times");
+        let left = z.panned(-1.0, span);
+        assert_eq!(
+            (left.from_ms, left.to_ms),
+            (0.0, 800.0),
+            "never before the start"
+        );
+        assert_eq!(z.panned(5.0, span).to_ms, span, "never after the end");
+        assert_eq!(z.zoomed(0.25, span), w, "never wider than the recording");
+        let times: Vec<f64> = vec![10.0, 20.0, 450.0, 1590.0];
+        let lane = Lane {
+            thread: "main".into(),
+            start_ms: 0.0,
+            end_ms: span,
+            samples: 4,
+            slices: slices(&times, span, SLICES),
+            waited_ms: 0.0,
+            fine: slices(&times, span, FINE_SLICES),
+        };
+        assert_eq!(lane.counts(span, (0.0, span), 4), vec![2, 1, 0, 1]);
+        assert_eq!(
+            lane.counts(span, (0.0, 100.0), 10),
+            vec![0, 1, 1, 0, 0, 0, 0, 0, 0, 0]
+        );
+        let old = Lane {
+            fine: Vec::new(),
+            ..lane.clone()
+        };
+        assert_eq!(
+            old.counts(span, (0.0, 100.0), 2),
+            vec![2, 0],
+            "coarse before v7"
+        );
+        let t = Timeline {
+            span_ms: span,
+            lanes: vec![lane],
+            events: Vec::new(),
+            dropped: 0,
+            types: Vec::new(),
+            other: Vec::new(),
+            allocations: None,
+            cpu: vec![
+                CpuLoad {
+                    at_ms: 100.0,
+                    jvm: 0.25,
+                    machine: 0.5,
+                },
+                CpuLoad {
+                    at_ms: 300.0,
+                    jvm: 0.75,
+                    machine: 0.8,
+                },
+            ],
+        };
+        let curve = t.cpu_curve(
+            TimeWindow {
+                from_ms: 0.0,
+                to_ms: 800.0,
+            },
+            4,
+        );
+        let (low, high) = (Some((0.25, 0.5)), Some((0.75, 0.8)));
+        assert_eq!(
+            curve,
+            vec![low, high, high, high],
+            "the last load carries on"
+        );
+        let fine = t.cpu_curve(
+            TimeWindow {
+                from_ms: 0.0,
+                to_ms: 800.0,
+            },
+            16,
+        );
+        assert_eq!(fine[0], None, "no load measured yet");
+        assert_eq!(share("12,50%"), Some(0.125));
+        assert_eq!(share("100.00 %"), Some(1.0));
+        assert_eq!(share("N/A"), None);
+        // v9: allocation weights.
+        assert_eq!(bytes("12,0 kB"), Some(12.0 * 1024.0));
+        assert_eq!(bytes("1.5 MB"), Some(1.5 * 1024.0 * 1024.0));
+        assert_eq!(bytes("512 bytes"), Some(512.0));
+        assert_eq!(bytes("N/A"), None);
+    }
+
+    /// SPEC-0120 v8 AK-15 (model part): categories and labels from `jfr metadata`, types without
+    /// metadata under "Other", secrets hidden.
+    #[test]
+    fn event_types_take_their_category_and_secrets_stay_hidden() {
+        let meta = "@Name(\"java.lang.Class\")\n@Label(\"Java Class\")\nclass Class {\n  @Label(\"Name\")\n  String name;\n}\n\n\
+@Name(\"jdk.CPULoad\")\n@Category({\"Operating System\", \"Processor\"})\n@Label(\"CPU Load\")\nclass CPULoad extends jdk.jfr.Event {\n}\n\n\
+@Name(\"jdk.ActiveSetting\")\n@Label(\"Recording Setting\")\n@Category(\"Flight Recorder\")\nclass ActiveSetting extends jdk.jfr.Event {\n}\n";
+        let ty = |name: &str| EventType {
+            name: name.into(),
+            label: name.into(),
+            category: vec!["Other".into()],
+            count: 1,
+        };
+        let mut t = Timeline {
+            span_ms: 1.0,
+            lanes: Vec::new(),
+            events: Vec::new(),
+            dropped: 0,
+            types: vec![ty("jdk.CPULoad"), ty("my.Event"), ty("jdk.ActiveSetting")],
+            other: Vec::new(),
+            allocations: None,
+            cpu: Vec::new(),
+        };
+        t.set_metadata(meta);
+        let shown: Vec<(&str, String)> = t
+            .types
+            .iter()
+            .map(|t| (t.label.as_str(), t.category.join(" › ")))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("Recording Setting", "Flight Recorder".to_owned()),
+                ("CPU Load", "Operating System › Processor".to_owned()),
+                ("my.Event", "Other".to_owned()),
+            ]
+        );
+        let v = |e: &str, k: &str, val: &str| shown_value(e, k, val);
+        assert_eq!(
+            v("jdk.InitialEnvironmentVariable", "value", "\"abc\""),
+            "(hidden)"
+        );
+        assert_eq!(
+            v("jdk.InitialEnvironmentVariable", "key", "\"HOME\""),
+            "\"HOME\""
+        );
+        assert_eq!(v("jdk.InitialSystemProperty", "value", "\"x\""), "(hidden)");
+        assert_eq!(
+            v("jdk.JVMInformation", "javaArguments", "\"Main --pw x\""),
+            "(hidden)"
+        );
+        assert_eq!(
+            v(
+                "jdk.SystemProcess",
+                "commandLine",
+                "\"/usr/bin/tool --token abc\""
+            ),
+            "\"/usr/bin/tool\" (arguments hidden)"
+        );
+        assert_eq!(v("my.Login", "password", "\"x\""), "(hidden)");
+        assert_eq!(v("jdk.CPULoad", "machineTotal", "50,00%"), "50,00%");
+        assert!(!EventKind::Other.waits());
+    }
+
     #[test]
     fn slices_count_samples_and_events_pick_their_frame() {
-        let s = slices(&[0.0, 1.0, 99.9, 100.0], 100.0);
+        let s = slices(&[0.0, 1.0, 99.9, 100.0], 100.0, SLICES);
         assert_eq!(s.len(), SLICES);
         assert_eq!((s[0], s[2]), (1, 1));
         assert_eq!(s[SLICES - 1], 2, "the last slice takes the end");
@@ -322,6 +749,8 @@ mod tests {
             start_ms: 0.0,
             duration_ms: 300.0,
             detail: String::new(),
+            name: String::new(),
+            properties: Vec::new(),
             frames: vec![
                 frame("Thread.sleep", None, false),
                 frame("Helper.pause", Some(4), false),
@@ -341,6 +770,8 @@ mod tests {
             start_ms: 0.0,
             duration_ms: 400.0,
             detail: String::new(),
+            name: String::new(),
+            properties: Vec::new(),
             frames: vec![
                 EventFrame {
                     name: "Thread.afterSleep".into(),

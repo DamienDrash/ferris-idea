@@ -377,6 +377,32 @@ pub(crate) const INDEXING_STARTED: &str = "indexingStarted";
 /// without beginning an indexing, before it counts as ready (`SPEC-0042` v19 behaviour 25).
 pub(crate) const INDEXING_SETTLE: Duration = Duration::from_secs(3);
 
+/// The environment variable that stretches every request's time limit by a whole factor (1 to 10,
+/// default 1). It is meant for a loaded test machine: the server CI sets it through its nextest
+/// profile, so a cold JVM server that answers `initialize` after 70 s on a busy build server is not
+/// read as a broken one, while a server that never answers still fails, only later (ADR-0030).
+pub const TIME_SCALE_VAR: &str = "FERRIS_IDEA_LSP_TIME_SCALE";
+
+/// The factor of [`TIME_SCALE_VAR`], read once; an unset, unreadable or out-of-range value is 1.
+pub fn time_scale() -> u32 {
+    static SCALE: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *SCALE.get_or_init(|| {
+        parse_time_scale(
+            ferris_idea_core::product_var(TIME_SCALE_VAR)
+                .ok()
+                .as_deref(),
+        )
+    })
+}
+
+/// The factor named by `value` (1 to 10); anything else is 1.
+fn parse_time_scale(value: Option<&str>) -> u32 {
+    value
+        .and_then(|v| v.trim().parse::<u32>().ok())
+        .filter(|n| (1..=10).contains(n))
+        .unwrap_or(1)
+}
+
 /// The work-done progresses with which a server reports that it indexes the project: ruby-lsp's
 /// token `indexing-progress`, and a progress intelephense titles "Intelephense (version)
 /// indexing" under a token it makes up (`SPEC-0042` v16 behaviour 25).
@@ -558,7 +584,7 @@ pub struct LspClient {
     child: Option<Child>,
     /// The server's program name, for messages.
     pub(crate) name: String,
-    /// Time allowed for each request.
+    /// Time allowed for each request, stretched by [`time_scale`].
     pub timeout: Duration,
     /// `initializationOptions` sent with `initialize` (null: none).
     pub init_options: Value,
@@ -818,7 +844,8 @@ impl LspClient {
                 .remove(&id);
             return Err(self.closed_error().unwrap_or(e));
         }
-        match tokio::time::timeout(self.timeout, rx).await {
+        let limit = self.timeout * time_scale();
+        match tokio::time::timeout(limit, rx).await {
             Ok(Ok(Ok(result))) => Ok(result),
             Ok(Ok(Err((CLOSED, text)))) => Err(LspError::Closed(text)),
             Ok(Ok(Err((code, message)))) => Err(response_error(&self.name, method, code, message)),
@@ -830,14 +857,14 @@ impl LspClient {
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
                     .remove(&id);
-                Err(LspError::Timeout(method.to_owned(), self.timeout.as_secs()))
+                Err(LspError::Timeout(method.to_owned(), limit.as_secs()))
             }
         }
     }
 
     /// Sends a request and waits at most `wait` for its result, or until `stop` is set; a request
     /// given up is withdrawn with `$/cancelRequest` so the server stops working on it (`SPEC-0293`
-    /// behaviour 2). The client's own [`Self::timeout`] does not apply.
+    /// behaviour 2). The client's own [`Self::timeout`] does not apply; [`time_scale`] does.
     pub async fn request_bounded(
         &self,
         method: &str,
@@ -871,7 +898,7 @@ impl LspClient {
             }
         };
         let given_up = tokio::select! {
-            answer = tokio::time::timeout(wait, rx) => match answer {
+            answer = tokio::time::timeout(wait * time_scale(), rx) => match answer {
                 Ok(Ok(Ok(result))) => return Ok(result),
                 Ok(Ok(Err((CLOSED, text)))) => return Err(LspError::Closed(text)),
                 Ok(Ok(Err((code, message)))) => {
@@ -882,7 +909,7 @@ impl LspClient {
                         .closed_error()
                         .unwrap_or(LspError::Closed(String::new())));
                 }
-                Err(_) => LspError::Timeout(method.to_owned(), wait.as_secs()),
+                Err(_) => LspError::Timeout(method.to_owned(), (wait * time_scale()).as_secs()),
             },
             () = stopped => LspError::Stopped(method.to_owned()),
         };
@@ -2117,6 +2144,16 @@ mod tests {
             found[2]
         );
         drop(server.await.unwrap());
+    }
+
+    #[test]
+    fn the_time_scale_is_a_small_whole_factor() {
+        assert_eq!(parse_time_scale(None), 1);
+        assert_eq!(parse_time_scale(Some("3")), 3);
+        assert_eq!(parse_time_scale(Some(" 10 ")), 10);
+        for wrong in ["0", "11", "1.5", "-2", "", "many"] {
+            assert_eq!(parse_time_scale(Some(wrong)), 1, "{wrong}");
+        }
     }
 
     /// SPEC-0293/AK-3: a request given up at its deadline or by a stop flag is withdrawn.

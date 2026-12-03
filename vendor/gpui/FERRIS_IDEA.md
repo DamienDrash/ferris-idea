@@ -138,11 +138,22 @@ What differs from the published crate, and nothing else:
    input method asks for by the zoom and `character_index_for_point` divides the platform's point
    by it. No input is dispatched by any of these; at a zoom of 1.0 nothing changes. Ferris IDEA
    sets the zoom of each window from its settings in `crates/workbench/src/workbench_ide_zoom.rs`.
+12. **Where a key came from** (each place marked "Ferris IDEA change"; SPEC-0363 behaviour 30,
+   SPEC-0319 v13 behaviour 56e, rule 12). `src/interactive.rs` adds `KeyOrigin` (`Keyboard`,
+   `Program`, `Unknown`) and `key_origin()`: where the platform says the key down event being
+   dispatched on this thread came from. On macOS (`src/platform/mac/events.rs`) a key down event
+   whose `CGEvent` source state is the hardware's (`kCGEventSourceStateHIDSystemState`) is
+   `Keyboard`, any other `Program`; on X11 (`src/platform/linux/x11/client.rs`) the send-event
+   flag of the key press marks `Program`. Windows window messages and Wayland do not tell, so the
+   origin stays `Unknown` there, as on the test platform. Nothing is dispatched differently;
+   Ferris IDEA reads it where a key may approve an agent's request
+   (`crates/workbench/src/ai_chat_view/keyboard_approval.rs`).
 10. **Notices of change (Apache-2.0 §4(b)):** every changed file (`Cargo.toml`, `src/window.rs`,
    `src/text_system.rs`, `src/window/prompts.rs`, `src/platform.rs`, `src/platform/mac/window.rs`,
    `src/platform/mac/metal_renderer.rs`,
    `src/platform/windows/window.rs`, `src/platform/test/platform.rs`,
-   `src/platform/test/window.rs`, `src/app/test_context.rs`)
+   `src/platform/test/window.rs`, `src/app/test_context.rs`, `src/interactive.rs`,
+   `src/platform/mac/events.rs`, `src/platform/linux/x11/client.rs`)
    starts with a comment "Modified by Ferris IDEA" that names the change and points here.
 
 The files are otherwise byte for byte as published; `cargo fmt` and the workspace lints do not run

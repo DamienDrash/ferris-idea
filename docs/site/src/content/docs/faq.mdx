@@ -1,0 +1,61 @@
+---
+title: Questions and answers
+description: Short answers about safety, agents and models, working offline, cost, the license and how far Ferris IDEA has come.
+---
+
+## Is it safe to let an agent use my IDE?
+
+It adds checks a shell does not have, and it is not risk-free. An agent can read your project
+without asking, except files whose names commonly hold secrets. It reaches a database only after
+you granted that connection. Every tool that changes something checks a right you grant per
+workspace, a part of them previews first, and an untrusted project is built to run no code and to
+refuse its database connections. What an agent runs is not sandboxed: with the `run` right an agent
+starts programs as you. [How an agent's call is checked](/explanation/agent-calls/) has the details
+and the limits.
+
+## Which agents and clients work?
+
+Any client that speaks MCP over standard input and output, or over HTTP with a bearer token. The
+project is tested with Claude Code. Other clients are expected to work and are not tested yet.
+
+## Does Ferris IDEA include an agent or a model?
+
+No model and no agent of its own. It provides tools, rights and checks; the agent loop belongs to
+the agent you connect. The Agents tab of AI Chat starts agents you installed yourself, such as
+Claude Code or an agent that speaks the Agent Client Protocol, and shows their state, approvals and
+changes (Experimental). The built-in AI Assistant is an optional chat with your own endpoint.
+
+## Does it work offline?
+
+The IDE, the MCP server and the local tools need no network and no account. The network is used by
+what you ask for (Git remotes, HTTP requests, package indexes, remote hosts, the AI Assistant if you
+switch it on) and by tools Ferris IDEA starts for you in a trusted project.
+
+## Does this website track me?
+
+No. It sets no cookies, runs no analytics and loads nothing from other servers: fonts, search and
+scripts come from the site itself, and a Content-Security-Policy on every page allows nothing else.
+Your choice of operating system for the commands is kept in your browser's local storage only.
+
+## What does it cost?
+
+Ferris IDEA has no price, no trial and no paid tier. The agent or model you bring has its own costs.
+[Costs and comparison](/explanation/comparison/) puts the license costs of other IDEs beside it.
+
+## Is it open source?
+
+Yes. Since 2026-11-25 Ferris IDEA is under the Apache License 2.0: you may use, change and pass it on
+for any purpose, a competing product included. The name and logo are not covered
+([TRADEMARKS.md](https://github.com/DamienDrash/ferris-idea/blob/main/TRADEMARKS.md)).
+
+## Is it a replacement for the reference IDE?
+
+No. The reference defines the functional target. Ferris IDEA is usable day to day for its two
+priority workflows, a project in a priority language and SQL work against PostgreSQL or MySQL;
+many other features are less complete than the reference.
+
+## Why should I trust an IDE written by AI agents?
+
+Do not trust it; check it. Each feature has a status word, the gaps are listed in the README, the
+specifications and tests are in the repository, and the rules the agents follow are in
+[AGENTS.md](https://github.com/DamienDrash/ferris-idea/blob/main/AGENTS.md).

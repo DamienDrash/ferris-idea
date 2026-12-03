@@ -1,0 +1,60 @@
+{
+  "title": "Five views of the same tickets",
+  "build": "v1.5.1 release build",
+  "recorded": "2026-12-01",
+  "how": "ferris-idea drive click id=tickets-view-…, then ferris-idea drive screenshot after each step",
+  "project": "throwaway demo project with 18 demo tickets; theme Ferris IDEA Dark, IDE zoom 80 %",
+  "source": "docs/media/demos/tickets-boards.webp",
+  "width": 1600,
+  "height": 726,
+  "steps": [
+    {
+      "frame": "1-list.webp",
+      "caption": "List shows every ticket with key, kind, title, state, priority and assignee. The selected ticket's fields stay on the right.",
+      "alt": "Tickets tool window in List view: 18 tickets in rows, Checkout page selected, its fields on the right with state in_progress, priority critical and the buttons of Move to",
+      "action": "Click List",
+      "focus": { "x": 12.8, "y": 12.7, "w": 2.1, "h": 2.9 },
+      "duration": 3200
+    },
+    {
+      "frame": "2-kanban.webp",
+      "caption": "Kanban groups the same tickets into columns by state. Each header counts its tickets; − and + set a work-in-progress limit, which warns when it is passed but never refuses a move.",
+      "alt": "Kanban view with the columns proposed 5, ready 2, assigned 0 and in progress 2, each with minus and plus buttons; Checkout page is highlighted in the in progress column",
+      "action": "Click Kanban",
+      "focus": { "x": 15.1, "y": 12.7, "w": 3.4, "h": 2.9 },
+      "duration": 3200
+    },
+    {
+      "frame": "3-scrum.webp",
+      "caption": "Scrum shows the backlog beside the chosen iteration, its board, the burndown and the velocity of the last three iterations.",
+      "alt": "Scrum view: the backlog on the left, iteration sprint-3 with the columns to do, in progress and done in points, a burndown chart and the velocity of 13 points",
+      "action": "Click Scrum",
+      "focus": { "x": 18.9, "y": 12.7, "w": 3.1, "h": 2.9 },
+      "duration": 3600
+    },
+    {
+      "frame": "4-gantt.webp",
+      "caption": "Gantt draws start and due dates on a timeline, names the critical path at the top and marks late tickets.",
+      "alt": "Gantt view: a timeline from mid November to mid December 2026 with one bar per ticket, the critical path named above it, and red bars labelled late by 2 days and late by 3 days",
+      "action": "Click Gantt",
+      "focus": { "x": 22.4, "y": 12.7, "w": 2.6, "h": 2.9 },
+      "duration": 3600
+    },
+    {
+      "frame": "5-eisenhower.webp",
+      "caption": "Eisenhower sorts open tickets into Do now, Plan, Hand off and Later: important means priority high or critical, urgent means marked urgent or due within three days.",
+      "alt": "Eisenhower view with four quadrants, Do now 2, Plan 1, Hand off 4 and Later 2, and the rule for important and urgent written above them",
+      "action": "Click Eisenhower",
+      "focus": { "x": 25.4, "y": 12.7, "w": 4.9, "h": 2.9 },
+      "duration": 3600
+    },
+    {
+      "frame": "6-eisenhower-card.webp",
+      "caption": "Selecting a card in any view shows that ticket's fields on the right; Move to offers only the states the ticket can go to next.",
+      "alt": "Eisenhower view with the card Stock not reserved during checkout selected; on the right its fields, state ready, priority critical, urgent yes, and Move to with proposed, assigned, in progress, blocked and cancelled",
+      "action": "Click a card",
+      "focus": { "x": 3.0, "y": 35.5, "w": 22.8, "h": 11.0 },
+      "duration": 4200
+    }
+  ]
+}

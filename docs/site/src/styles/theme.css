@@ -1,0 +1,200 @@
+/* Ferris IDEA brand tokens (src/generated/tokens.css, from docs/design/tokens.json) mapped onto
+   Starlight's variables. Contrast of every text pair: DESIGN_SYSTEM.md §2 (≥ 4.5 : 1). */
+
+:root {
+	--sl-font: var(--fi-font-sans);
+	--sl-font-mono: var(--fi-font-mono);
+	--fi-radius: 6px;
+	--fi-ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+	--fi-duration: 220ms;
+}
+
+/* Dark surfaces (default): the Nord palette as fixed by the brand package. */
+:root,
+::backdrop {
+	--sl-color-white: var(--fi-dark-foreground-primary);
+	--sl-color-gray-1: #e5e9f0;
+	--sl-color-gray-2: var(--fi-dark-foreground-secondary);
+	--sl-color-gray-3: #a7b1c2; /* 5.8 : 1 on background-primary; captions */
+	--sl-color-gray-4: #7b88a1;
+	--sl-color-gray-5: var(--fi-dark-border-default);
+	--sl-color-gray-6: var(--fi-dark-background-secondary);
+	--sl-color-black: var(--fi-dark-background-primary);
+
+	--sl-color-accent-low: #34505b;
+	--sl-color-accent: var(--fi-dark-accent-primary);
+	--sl-color-accent-high: #c3e0e8;
+	--sl-color-text-accent: var(--fi-dark-accent-primary);
+
+	--sl-color-green: var(--fi-dark-success);
+	--sl-color-green-high: #d3e3c6;
+	--sl-color-green-low: #3c4a37;
+	--sl-color-orange: var(--fi-dark-warning);
+	--sl-color-orange-high: #f5e4c2;
+	--sl-color-orange-low: #514735;
+	--sl-color-red: var(--fi-dark-error);
+	--sl-color-red-high: #f1c9cd;
+	--sl-color-red-low: #573a40;
+	--sl-color-blue: var(--fi-dark-accent-primary);
+	--sl-color-blue-high: #c3e0e8;
+	--sl-color-blue-low: #34505b;
+	--sl-color-purple: #b48ead;
+	--sl-color-purple-high: #e3d3e0;
+	--sl-color-purple-low: #4b3f4f;
+
+	--sl-color-bg-nav: var(--fi-dark-background-primary);
+	--sl-color-bg-sidebar: var(--fi-dark-background-primary);
+	--sl-color-bg-inline-code: var(--fi-dark-background-secondary);
+	--sl-color-hairline-light: var(--fi-dark-border-default);
+	--sl-color-hairline: #434c5e;
+
+	--fi-success: var(--fi-dark-success);
+	--fi-warning: var(--fi-dark-warning);
+	--fi-error: var(--fi-dark-error);
+	--fi-surface: var(--fi-dark-background-secondary);
+	--fi-surface-raised: #434c5e;
+	--fi-border: var(--fi-dark-border-default);
+	--fi-accent: var(--fi-dark-accent-primary);
+	--fi-text: var(--fi-dark-foreground-primary);
+	--fi-text-muted: #a7b1c2;
+}
+
+/* Light surfaces: links and focus in accent-primary-light, status in the darkened *-light tones. */
+:root[data-theme='light'],
+[data-theme='light'] ::backdrop {
+	--sl-color-white: var(--fi-light-foreground-primary-light);
+	--sl-color-gray-1: #3b4252;
+	--sl-color-gray-2: #3b4252;
+	--sl-color-gray-3: var(--fi-light-foreground-secondary-light);
+	--sl-color-gray-4: #6b7489;
+	--sl-color-gray-5: var(--fi-light-border-default-light);
+	--sl-color-gray-6: #e5e9f0;
+	--sl-color-gray-7: #f2f4f8;
+	--sl-color-black: var(--fi-light-background-light);
+
+	--sl-color-accent-low: #d3dfea;
+	--sl-color-accent: var(--fi-light-accent-mark-light);
+	--sl-color-accent-high: var(--fi-light-accent-primary-light);
+	--sl-color-text-accent: var(--fi-light-accent-primary-light);
+
+	--sl-color-green-high: var(--fi-light-success-light);
+	--sl-color-orange-high: var(--fi-light-warning-light);
+	--sl-color-red-high: var(--fi-light-error-light);
+	--sl-color-blue-high: var(--fi-light-accent-primary-light);
+
+	--sl-color-bg-nav: var(--fi-light-background-light);
+	--sl-color-bg-sidebar: var(--fi-light-background-light);
+	--sl-color-bg-inline-code: #e1e6ee;
+	--sl-color-hairline-light: var(--fi-light-border-default-light);
+	--sl-color-hairline: #dde2ea;
+
+	--fi-success: var(--fi-light-success-light);
+	--fi-warning: var(--fi-light-warning-light);
+	--fi-error: var(--fi-light-error-light);
+	--fi-surface: #f6f7f9;
+	--fi-surface-raised: #ffffff;
+	--fi-border: var(--fi-light-border-default-light);
+	--fi-accent: var(--fi-light-accent-primary-light);
+	--fi-text: var(--fi-light-foreground-primary-light);
+	--fi-text-muted: var(--fi-light-foreground-secondary-light);
+}
+
+/* Typography (DESIGN_SYSTEM.md §3): Inter 600 for headings with a slight negative tracking. */
+.sl-markdown-content :is(h1, h2, h3, h4),
+h1#_top {
+	font-weight: 600;
+	letter-spacing: -0.01em;
+}
+.hero h1 {
+	letter-spacing: -0.02em;
+}
+
+/* One focus style everywhere: a visible ring in the accent colour. */
+:focus-visible {
+	outline: 2px solid var(--fi-accent);
+	outline-offset: 2px;
+}
+
+kbd {
+	font-family: var(--sl-font-mono);
+	font-size: 0.85em;
+	padding: 0.05em 0.4em;
+	border: 1px solid var(--fi-border);
+	border-bottom-width: 2px;
+	border-radius: 4px;
+	background: var(--fi-surface);
+	color: var(--fi-text);
+	white-space: nowrap;
+}
+
+/* Screen-reader-only text. */
+.fi-sr-only {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	padding: 0;
+	margin: -1px;
+	overflow: hidden;
+	clip: rect(0, 0, 0, 0);
+	white-space: nowrap;
+	border: 0;
+}
+
+/* A shared look for the interactive building blocks. */
+.fi-panel {
+	border: 1px solid var(--fi-border);
+	border-radius: var(--fi-radius);
+	background: var(--fi-surface);
+}
+.fi-input {
+	font: inherit;
+	color: var(--fi-text);
+	background: var(--sl-color-black);
+	border: 1px solid var(--fi-border);
+	border-radius: var(--fi-radius);
+	padding: 0.45rem 0.7rem;
+	min-height: 2.5rem;
+}
+.fi-input::placeholder {
+	color: var(--fi-text-muted);
+}
+.fi-button {
+	font: inherit;
+	font-size: var(--sl-text-sm);
+	color: var(--fi-text);
+	background: var(--fi-surface-raised);
+	border: 1px solid var(--fi-border);
+	border-radius: var(--fi-radius);
+	padding: 0.35rem 0.75rem;
+	min-height: 2.25rem;
+	cursor: pointer;
+	display: inline-flex;
+	align-items: center;
+	gap: 0.4rem;
+}
+.fi-button:hover {
+	border-color: var(--fi-accent);
+}
+.fi-button[aria-pressed='true'],
+.fi-chip[aria-pressed='true'] {
+	background: var(--sl-color-accent-low);
+	border-color: var(--fi-accent);
+}
+.fi-chip {
+	font: inherit;
+	font-size: var(--sl-text-xs);
+	color: var(--fi-text);
+	background: transparent;
+	border: 1px solid var(--fi-border);
+	border-radius: 999px;
+	padding: 0.2rem 0.7rem;
+	min-height: 2rem;
+	cursor: pointer;
+}
+.fi-chip:hover {
+	border-color: var(--fi-accent);
+}
+/* Parts that only work with scripts stay hidden until a script shows them. */
+[data-fi-needs-js] {
+	display: none !important;
+}

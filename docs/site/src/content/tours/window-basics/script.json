@@ -1,0 +1,55 @@
+{
+  "title": "Find your way around the window",
+  "project": "throwaway demo project with two Python files; theme Ferris IDEA Dark",
+  "width": 1600,
+  "steps": [
+    {
+      "name": "project",
+      "settle_ms": 800,
+      "spot": "id=stripe-project",
+      "action": "Start",
+      "caption": "The Project tool window lists the project's files. The stripes on both sides open tool windows; the buttons at the top right run, debug, search and open the settings. The empty editor names the shortcuts to start from.",
+      "alt": "Ferris IDEA window with the Project tool window on the left showing the folder docs-tour-demo with shop and README.md, and the empty editor listing Search Everywhere, Go to File, Recent Files and Navigation Bar with their shortcuts",
+      "duration": 3600
+    },
+    {
+      "name": "open-file",
+      "drive": [
+        "open",
+        "shop/cart.py"
+      ],
+      "settle_ms": 1200,
+      "action": "Open shop/cart.py",
+      "caption": "A file opens in an editor tab, highlighted for its language; the status bar shows its path, position, line separator, encoding and indent.",
+      "alt": "The editor shows cart.py in a tab: a Python dataclass Item and a class Cart with the methods add and total_cents; the status bar shows docs-tour-demo › shop › cart.py, 1:1, LF, UTF-8 and 4 spaces",
+      "duration": 3600
+    },
+    {
+      "name": "problems",
+      "drive": [
+        "tool-window",
+        "problems",
+        "open"
+      ],
+      "settle_ms": 900,
+      "spot": "id=stripe-problems",
+      "action": "Open Problems",
+      "caption": "Tool windows open below or beside the editor. Problems lists what the inspections found, for the current file or the whole project.",
+      "alt": "The Problems tool window is open below the editor with the tabs File, Project Errors and Inspection: Project; for cart.py it says No problems in this file",
+      "duration": 3600
+    },
+    {
+      "name": "search-everywhere",
+      "drive": [
+        "click",
+        "id=search-everywhere-button"
+      ],
+      "settle_ms": 900,
+      "spot": "id=search-everywhere-button",
+      "action": "Click Search Everywhere",
+      "caption": "Search Everywhere finds classes, files, symbols, actions and text from one field; pressing Shift twice opens it too.",
+      "alt": "The Search Everywhere popup is open over the editor with the tabs All, Classes, Files, Symbols, Actions, Text and Endpoints and an empty search field",
+      "duration": 4200
+    }
+  ]
+}

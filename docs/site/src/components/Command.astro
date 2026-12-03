@@ -1,0 +1,75 @@
+---
+/**
+ * Command: a command per platform in tabs, each with a copy button. The chosen platform is the
+ * same in every Command on every page (Starlight's synced tabs); on the first visit it is preset
+ * from the browser's platform. Without JavaScript the first tab shows and the others are a click
+ * away (Starlight renders every panel).
+ *
+ *   <Command
+ *     macos="brew install --cask damiendrash/tap/ferris-idea"
+ *     linux="sudo apt install ./ferris-idea_1.6.0_amd64-unsigned.deb"
+ *     container={'docker run -i --rm -v "$PWD:/workspace" ghcr.io/damiendrash/ferris-idea'}
+ *     note="Tested with v1.6.0 on 2026-12-04."
+ *   />
+ *
+ * Give only the platforms that apply; say why one is missing in the text around it.
+ */
+import { Code, Tabs, TabItem } from '@astrojs/starlight/components';
+
+interface Props {
+	macos?: string;
+	linux?: string;
+	windows?: string;
+	container?: string;
+	/** A source line under the tabs: where the command was tested, with version and date. */
+	note?: string;
+	/** Language of the snippet, `sh` by default (`powershell` for Windows is set automatically). */
+	lang?: string;
+}
+const { macos, linux, windows, container, note, lang = 'sh' } = Astro.props;
+const tabs = [
+	['macOS', macos, lang],
+	['Linux', linux, lang],
+	['Windows', windows, 'powershell'],
+	['Container', container, lang],
+].filter(([, code]) => code) as [string, string, string][];
+if (tabs.length === 0) throw new Error('Command: give at least one platform');
+---
+
+<div class="fi-command">
+	{/* Preset the synced tab from the platform on a first visit, before Starlight restores it. */}
+	<script is:inline>
+		try {
+			var k = 'starlight-synced-tabs__os';
+			if (!localStorage.getItem(k)) {
+				var p = navigator.platform || navigator.userAgent;
+				localStorage.setItem(k, /Mac|iPhone|iPad/.test(p) ? 'macOS' : /Win/.test(p) ? 'Windows' : 'Linux');
+			}
+		} catch (e) {}
+	</script>
+	{
+		tabs.length === 1 ? (
+			<Code code={tabs[0][1]} lang={tabs[0][2]} title={tabs[0][0]} />
+		) : (
+			<Tabs syncKey="os">
+				{tabs.map(([label, code, l]) => (
+					<TabItem label={label}>
+						<Code code={code} lang={l} />
+					</TabItem>
+				))}
+			</Tabs>
+		)
+	}
+	{note && <p class="fi-command__note">{note}</p>}
+</div>
+
+<style>
+	.fi-command {
+		margin-block: 1rem;
+	}
+	.fi-command__note {
+		margin-top: 0.4rem;
+		font-size: var(--sl-text-xs);
+		color: var(--fi-text-muted);
+	}
+</style>

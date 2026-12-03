@@ -1,0 +1,478 @@
+---
+/**
+ * Tour: a step-by-step replay of a workflow from real frames of the application.
+ *
+ *   <Tour id="ticket-boards" />
+ *
+ * Data: src/content/tours/<id>/tour.json and its frames (docs/site/media/README.md says how to
+ * record them). Without JavaScript the tour is an ordered list of figures, every step visible.
+ * With JavaScript it becomes a player: one frame at a time with a cross-fade, a spotlight that
+ * glides to the part of the window the step acts on, a chapter list, previous/next, play/pause
+ * and keys (← → Home End, Space). It plays by itself only when it is in view and the reader has
+ * not asked for reduced motion, stops after one round, and pauses on hover and focus.
+ */
+interface Step {
+	frame: string;
+	caption: string;
+	alt: string;
+	action?: string;
+	focus?: { x: number; y: number; w: number; h: number };
+	duration?: number;
+}
+interface Tour {
+	title: string;
+	build: string;
+	recorded: string;
+	how: string;
+	project?: string;
+	width: number;
+	height: number;
+	steps: Step[];
+}
+interface Props {
+	id: string;
+	/** Override the tour's title as the heading shown above it. */
+	title?: string;
+}
+
+const { id, title } = Astro.props;
+const manifests = import.meta.glob<Tour>('../content/tours/*/tour.json', { eager: true, import: 'default' });
+const frames = import.meta.glob<string>('../content/tours/*/*.{webp,png,jpg,avif}', { eager: true, query: '?url', import: 'default' });
+const tour = manifests[`../content/tours/${id}/tour.json`];
+if (!tour) throw new Error(`Tour "${id}": src/content/tours/${id}/tour.json not found`);
+const src = (frame: string) => {
+	const url = frames[`../content/tours/${id}/${frame}`];
+	if (!url) throw new Error(`Tour "${id}": frame ${frame} not found`);
+	return url;
+};
+const heading = title ?? tour.title;
+const domId = `fi-tour-${id}`;
+---
+
+<fi-tour class="fi-tour" data-id={id} id={domId}>
+	<figure class="fi-panel">
+		<figcaption class="fi-tour__head">
+			<span class="fi-tour__title">{heading}</span>
+			<span class="fi-tour__count" aria-hidden="true" data-fi-needs-js>
+				<span data-current>1</span> / {tour.steps.length}
+			</span>
+		</figcaption>
+
+		<div class="fi-tour__stage" data-fi-needs-js>
+			{
+				tour.steps.map((s, i) => (
+					<img
+						src={src(s.frame)}
+						alt={s.alt}
+						width={tour.width}
+						height={tour.height}
+						loading={i === 0 ? 'eager' : 'lazy'}
+						decoding="async"
+						data-frame={i}
+						class:list={['fi-tour__frame', { 'is-current': i === 0 }]}
+						aria-hidden={i === 0 ? undefined : 'true'}
+					/>
+				))
+			}
+			<span class="fi-tour__spot" aria-hidden="true" />
+		</div>
+
+		<div class="fi-tour__controls" data-fi-needs-js>
+			<button type="button" class="fi-button" data-prev aria-label="Previous step">
+				<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M10 3 5 8l5 5" fill="none" stroke="currentColor" stroke-width="1.6" /></svg>
+			</button>
+			<button type="button" class="fi-button" data-play aria-pressed="false">
+				<svg class="fi-icon-play" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M5 3v10l8-5z" fill="currentColor" /></svg>
+				<svg class="fi-icon-pause" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M4 3h3v10H4zM9 3h3v10H9z" fill="currentColor" /></svg>
+				<span data-play-label>Play</span>
+			</button>
+			<button type="button" class="fi-button" data-next aria-label="Next step">
+				<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="m6 3 5 5-5 5" fill="none" stroke="currentColor" stroke-width="1.6" /></svg>
+			</button>
+			<div class="fi-tour__progress" aria-hidden="true"><span data-progress /></div>
+		</div>
+
+		<ol class="fi-tour__steps">
+			{
+				tour.steps.map((s, i) => (
+					<li class="fi-tour__step" data-step={i}>
+						<button type="button" class="fi-tour__chapter" data-goto={i} aria-current={i === 0 ? 'step' : undefined}>
+							<span class="fi-tour__n">{i + 1}</span>
+							<span>
+								{s.action && <strong class="fi-tour__action">{s.action}. </strong>}
+								{s.caption}
+							</span>
+						</button>
+						<img class="fi-tour__static" src={src(s.frame)} alt={s.alt} width={tour.width} height={tour.height} loading="lazy" decoding="async" />
+					</li>
+				))
+			}
+		</ol>
+		<p class="fi-tour__source">
+			Real frames of the application · {tour.how} · {tour.build}, {tour.recorded}
+			{tour.project && <> · {tour.project}</>}
+		</p>
+		<p class="fi-sr-only" aria-live="polite" data-live></p>
+	</figure>
+	<script type="application/json" data-steps set:html={JSON.stringify(tour.steps.map(({ focus, duration, caption }) => ({ focus, duration, caption })))} />
+</fi-tour>
+
+<style>
+	.fi-tour {
+		display: block;
+		margin-block: 1.5rem;
+	}
+	.fi-tour figure {
+		margin: 0;
+		overflow: hidden;
+	}
+	.fi-tour__head {
+		display: flex;
+		justify-content: space-between;
+		align-items: baseline;
+		gap: 1rem;
+		padding: 0.6rem 0.9rem;
+		border-bottom: 1px solid var(--fi-border);
+		font-size: var(--sl-text-sm);
+	}
+	.fi-tour__title {
+		font-weight: 600;
+		color: var(--fi-text);
+	}
+	.fi-tour__count {
+		font-family: var(--sl-font-mono);
+		font-size: var(--sl-text-xs);
+		color: var(--fi-text-muted);
+	}
+	/* Without scripts: every step as a figure in order. */
+	.fi-tour__steps {
+		list-style: none;
+		margin: 0;
+		padding: 0.6rem;
+		display: grid;
+		gap: 0.25rem;
+	}
+	.fi-tour__step {
+		margin: 0;
+	}
+	.fi-tour__chapter {
+		all: unset;
+		box-sizing: border-box;
+		display: flex;
+		gap: 0.6rem;
+		width: 100%;
+		padding: 0.45rem 0.55rem;
+		border-radius: var(--fi-radius);
+		font-size: var(--sl-text-sm);
+		line-height: 1.45;
+		color: var(--sl-color-gray-2);
+		cursor: default;
+	}
+	.fi-tour__n {
+		flex: none;
+		display: inline-grid;
+		place-items: center;
+		width: 1.5rem;
+		height: 1.5rem;
+		border-radius: 999px;
+		border: 1px solid var(--fi-border);
+		font-family: var(--sl-font-mono);
+		font-size: var(--sl-text-2xs);
+		color: var(--fi-text);
+		transition: background-color var(--fi-duration) var(--fi-ease), border-color var(--fi-duration) var(--fi-ease);
+	}
+	.fi-tour__action {
+		color: var(--fi-text);
+		font-weight: 600;
+	}
+	.fi-tour__static {
+		display: block;
+		width: 100%;
+		height: auto;
+		margin: 0.4rem 0 1rem;
+		border-radius: 4px;
+	}
+	.fi-tour__source {
+		margin: 0;
+		padding: 0.5rem 0.9rem 0.7rem;
+		font-size: var(--sl-text-2xs);
+		color: var(--fi-text-muted);
+		border-top: 1px solid var(--fi-border);
+	}
+
+	/* The player, once a script has taken over. */
+	.fi-tour.is-player [data-fi-needs-js] {
+		display: revert !important;
+	}
+	.fi-tour.is-player .fi-tour__count {
+		display: inline !important;
+	}
+	.fi-tour.is-player .fi-tour__controls {
+		display: flex !important;
+	}
+	.fi-tour.is-player .fi-tour__stage {
+		display: block !important;
+	}
+	.fi-tour.is-player .fi-tour__static {
+		display: none;
+	}
+	.fi-tour.is-player .fi-tour__chapter {
+		cursor: pointer;
+	}
+	.fi-tour.is-player .fi-tour__chapter:hover {
+		background: color-mix(in srgb, var(--fi-accent) 8%, transparent);
+	}
+	.fi-tour.is-player .fi-tour__chapter[aria-current='step'] {
+		background: var(--sl-color-accent-low);
+		color: var(--fi-text);
+	}
+	.fi-tour.is-player .fi-tour__chapter[aria-current='step'] .fi-tour__n {
+		background: var(--fi-accent);
+		border-color: var(--fi-accent);
+		color: var(--sl-color-black);
+	}
+	.fi-tour__stage {
+		position: relative;
+		background: var(--sl-color-black);
+		overflow: hidden;
+	}
+	/* The first frame stays in the flow and gives the stage its size; the others lie on it. */
+	.fi-tour__frame {
+		position: absolute;
+		inset: 0;
+		display: block;
+		width: 100%;
+		height: auto;
+		opacity: 0;
+		transition: opacity 420ms var(--fi-ease);
+	}
+	.fi-tour__frame:first-child {
+		position: relative;
+	}
+	.fi-tour__frame.is-current {
+		opacity: 1;
+	}
+	/* The spotlight: a ring around the control the step uses, gliding from step to step. */
+	.fi-tour__spot {
+		position: absolute;
+		left: var(--x, 50%);
+		top: var(--y, 50%);
+		width: var(--w, 0%);
+		height: var(--h, 0%);
+		border: 2px solid var(--fi-accent);
+		border-radius: 6px;
+		box-shadow: 0 0 0 4px color-mix(in srgb, var(--fi-accent) 28%, transparent);
+		opacity: 0;
+		pointer-events: none;
+		transition:
+			left 520ms var(--fi-ease),
+			top 520ms var(--fi-ease),
+			width 520ms var(--fi-ease),
+			height 520ms var(--fi-ease),
+			opacity 260ms var(--fi-ease);
+	}
+	.fi-tour__spot.is-on {
+		opacity: 1;
+		animation: fi-tour-pulse 1600ms var(--fi-ease) 520ms 2;
+	}
+	@keyframes fi-tour-pulse {
+		50% {
+			box-shadow: 0 0 0 9px color-mix(in srgb, var(--fi-accent) 0%, transparent);
+		}
+	}
+	.fi-tour__controls {
+		align-items: center;
+		gap: 0.5rem;
+		padding: 0.6rem 0.9rem 0;
+	}
+	.fi-tour__controls .fi-icon-pause,
+	.fi-tour__controls [aria-pressed='true'] .fi-icon-play {
+		display: none;
+	}
+	.fi-tour__controls [aria-pressed='true'] .fi-icon-pause {
+		display: inline;
+	}
+	.fi-tour__progress {
+		flex: 1;
+		height: 3px;
+		border-radius: 3px;
+		background: var(--fi-border);
+		overflow: hidden;
+	}
+	.fi-tour__progress span {
+		display: block;
+		height: 100%;
+		width: 100%;
+		background: var(--fi-accent);
+		transform-origin: left;
+		transform: scaleX(var(--p, 0));
+	}
+	@media (min-width: 72rem) {
+		.fi-tour.is-player .fi-tour__steps {
+			grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+		}
+	}
+</style>
+
+<script>
+	class FiTour extends HTMLElement {
+		private index = 0;
+		private playing = false;
+		private timer = 0;
+		private started = 0;
+		private remaining = 0;
+		private raf = 0;
+		private reduce = matchMedia('(prefers-reduced-motion: reduce)');
+		private steps: { focus?: { x: number; y: number; w: number; h: number }; duration?: number; caption: string }[] = [];
+		private frames: HTMLImageElement[] = [];
+		private chapters: HTMLButtonElement[] = [];
+		private autoplayed = false;
+
+		connectedCallback() {
+			this.steps = JSON.parse(this.querySelector('[data-steps]')?.textContent ?? '[]');
+			this.frames = [...this.querySelectorAll<HTMLImageElement>('.fi-tour__frame')];
+			this.chapters = [...this.querySelectorAll<HTMLButtonElement>('[data-goto]')];
+			if (this.steps.length < 2) return;
+			this.classList.add('is-player');
+			const stage = this.querySelector<HTMLElement>('.fi-tour__stage')!;
+			stage.setAttribute('role', 'group');
+			stage.setAttribute('aria-roledescription', 'tour');
+			stage.tabIndex = 0;
+			stage.setAttribute('aria-label', `${this.querySelector('.fi-tour__title')?.textContent}: use the arrow keys to step`);
+
+			this.querySelector('[data-prev]')!.addEventListener('click', () => this.go(this.index - 1, true));
+			this.querySelector('[data-next]')!.addEventListener('click', () => this.go(this.index + 1, true));
+			this.querySelector('[data-play]')!.addEventListener('click', () => (this.playing ? this.pause() : this.play()));
+			this.chapters.forEach((c, i) => c.addEventListener('click', () => this.go(i, true)));
+			this.addEventListener('keydown', (e) => this.key(e));
+			// Pause while the reader looks closely; resume when they leave.
+			stage.addEventListener('pointerenter', () => this.hold(true));
+			stage.addEventListener('pointerleave', () => this.hold(false));
+			this.go(0, false);
+
+			// Play once when the tour comes into view, unless the reader asked for less motion.
+			new IntersectionObserver(
+				(entries) => {
+					for (const e of entries) {
+						if (e.isIntersecting && !this.autoplayed && !this.reduce.matches) {
+							this.autoplayed = true;
+							this.play();
+						} else if (!e.isIntersecting && this.playing) this.pause();
+					}
+				},
+				{ threshold: 0.6 },
+			).observe(stage);
+		}
+
+		disconnectedCallback() {
+			this.stopTimer();
+		}
+
+		private key(e: KeyboardEvent) {
+			const target = e.target as HTMLElement;
+			if (target.closest('input, textarea, select')) return;
+			const map: Record<string, () => void> = {
+				ArrowRight: () => this.go(this.index + 1, true),
+				ArrowLeft: () => this.go(this.index - 1, true),
+				Home: () => this.go(0, true),
+				End: () => this.go(this.steps.length - 1, true),
+				' ': () => (this.playing ? this.pause() : this.play()),
+			};
+			if (e.key === ' ' && target.tagName === 'BUTTON') return; // the button's own click
+			const act = map[e.key];
+			if (act) {
+				e.preventDefault();
+				act();
+			}
+		}
+
+		private go(i: number, byReader: boolean) {
+			const n = this.steps.length;
+			this.index = ((i % n) + n) % n;
+			if (byReader && this.playing) this.pause();
+			this.frames.forEach((f, k) => {
+				f.classList.toggle('is-current', k === this.index);
+				if (k === this.index) f.removeAttribute('aria-hidden');
+				else f.setAttribute('aria-hidden', 'true');
+			});
+			this.chapters.forEach((c, k) => (k === this.index ? c.setAttribute('aria-current', 'step') : c.removeAttribute('aria-current')));
+			const current = this.querySelector('[data-current]');
+			if (current) current.textContent = String(this.index + 1);
+			const spot = this.querySelector<HTMLElement>('.fi-tour__spot')!;
+			const f = this.steps[this.index].focus;
+			spot.classList.remove('is-on');
+			if (f) {
+				spot.style.setProperty('--x', `${f.x}%`);
+				spot.style.setProperty('--y', `${f.y}%`);
+				spot.style.setProperty('--w', `${f.w}%`);
+				spot.style.setProperty('--h', `${f.h}%`);
+				void spot.offsetWidth; // restart the pulse
+				spot.classList.add('is-on');
+			}
+			const live = this.querySelector('[data-live]');
+			if (live && byReader) live.textContent = `Step ${this.index + 1} of ${n}: ${this.steps[this.index].caption}`;
+			this.setProgress(0);
+			if (this.playing) this.schedule(this.duration());
+		}
+
+		private duration() {
+			return this.steps[this.index].duration ?? 3500;
+		}
+
+		private play() {
+			this.playing = true;
+			this.updatePlay();
+			this.schedule(this.duration());
+		}
+
+		private pause() {
+			this.playing = false;
+			this.updatePlay();
+			this.stopTimer();
+		}
+
+		private hold(on: boolean) {
+			if (!this.playing) return;
+			if (on) {
+				this.remaining = Math.max(0, this.remaining - (performance.now() - this.started));
+				this.stopTimer();
+			} else this.schedule(this.remaining || this.duration());
+		}
+
+		private updatePlay() {
+			const b = this.querySelector('[data-play]')!;
+			b.setAttribute('aria-pressed', String(this.playing));
+			b.querySelector('[data-play-label]')!.textContent = this.playing ? 'Pause' : 'Play';
+		}
+
+		private schedule(ms: number) {
+			this.stopTimer();
+			this.started = performance.now();
+			this.remaining = ms;
+			const total = this.duration();
+			const tick = () => {
+				const done = total - this.remaining + (performance.now() - this.started);
+				this.setProgress(Math.min(1, done / total));
+				this.raf = requestAnimationFrame(tick);
+			};
+			this.raf = requestAnimationFrame(tick);
+			this.timer = window.setTimeout(() => {
+				// One round, then stop on the last step.
+				if (this.index === this.steps.length - 1) {
+					this.pause();
+					this.setProgress(1);
+				} else this.go(this.index + 1, false);
+			}, ms);
+		}
+
+		private stopTimer() {
+			clearTimeout(this.timer);
+			cancelAnimationFrame(this.raf);
+		}
+
+		private setProgress(p: number) {
+			this.querySelector<HTMLElement>('[data-progress]')?.style.setProperty('--p', String(p));
+		}
+	}
+	if (!customElements.get('fi-tour')) customElements.define('fi-tour', FiTour);
+</script>

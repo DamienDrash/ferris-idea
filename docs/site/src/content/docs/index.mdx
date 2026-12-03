@@ -1,0 +1,48 @@
+---
+title: Ferris IDEA documentation
+description: Ferris IDEA is a Rust-native IDE with a built-in SQL client, where you and the AI you choose build software together. Install it, learn it, and look up every tool and shortcut.
+template: splash
+editUrl: false
+hero:
+  title: Your IDE. Your database. Your model.
+  tagline: A Rust-native IDE with a built-in SQL client, where you and the AI you choose build software together.
+  actions:
+    - text: Install Ferris IDEA
+      link: start/install/
+      icon: right-arrow
+    - text: Browse the MCP tools
+      link: reference/mcp-tools/
+      variant: minimal
+    - text: Source on GitHub
+      link: https://github.com/DamienDrash/ferris-idea
+      icon: external
+      variant: minimal
+---
+import { CardGrid, LinkCard } from '@astrojs/starlight/components';
+import Screenshot from '../../components/Screenshot.astro';
+import hero from '../../../../images/shot-1-hero-dark.png';
+import tools from '../../generated/mcp-tools.json';
+
+<Screenshot
+  src={hero}
+  wide
+  alt="Ferris IDEA window on a small Java project: the Project tree on the left, the editor paused at a breakpoint in Warehouse.java with variable values shown beside the code, and below it the Debug tool window with two stack frames and the variables batch, ordered, item, fresh, this and items"
+  what="A Java program paused at a breakpoint, with inline values and the Debug tool window"
+  how="demo project, theme Ferris IDEA Dark"
+  build="debug build of commit 970f18e3"
+  date="2026-11-14"
+/>
+
+{/* Links in component props and in the hero are not rewritten for the base path: on this page
+    (the site root) they are written relative, elsewhere with withBase() (CONTRIBUTING-CONTENT.md). */}
+
+## Where to start
+
+<CardGrid>
+  <LinkCard title="Get started" href="start/install/" description="Install on macOS or Linux, or run the headless server in a container." />
+  <LinkCard title="Plan work on boards" href="guides/planning/boards/" description="The same tickets as a list, Kanban, Scrum, Gantt or Eisenhower matrix." />
+  <LinkCard title="MCP tools" href="reference/mcp-tools/" description={`All ${tools.count || 'the'} tools an agent can call, with their arguments and the rights they need.`} />
+  <LinkCard title="Keyboard shortcuts" href="reference/keyboard-shortcuts/" description="Find any shortcut by name, or press the keys to find the action." />
+  <LinkCard title="How an agent's call is checked" href="explanation/agent-calls/" description="Rights, dry runs, project trust and the log of changing calls." />
+  <LinkCard title="Costs and comparison" href="explanation/comparison/" description="What the license of each IDE costs for your team, side by side." />
+</CardGrid>

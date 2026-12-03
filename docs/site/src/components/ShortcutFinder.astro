@@ -1,0 +1,343 @@
+---
+/**
+ * ShortcutFinder: the shortcuts of the bundled keymaps, for macOS or for Linux and Windows,
+ * searchable by name and by pressing the keys. Generated at build time from the keymap sources
+ * (scripts/gen/shortcuts.mjs).
+ *
+ *   <ShortcutFinder />                  every action with a shortcut
+ *   <ShortcutFinder area="debugger" />  one area (as docs/research/KEYMAP_COVERAGE.md names them)
+ *   <ShortcutFinder ids={['ShowSettings', 'SearchEverywhere']} />   a hand-picked set for a guide
+ *
+ * The system switch works without JavaScript (radio buttons and CSS). With it, the system is
+ * preset from the browser, remembered, and you can search or press a shortcut to find its action.
+ */
+import data from '../generated/shortcuts.json';
+
+interface Props {
+	area?: string;
+	ids?: string[];
+}
+const { area, ids } = Astro.props;
+type Entry = { id: string; name: string; area: string; mac: string[]; linux: string[]; menu: boolean };
+const list = (data.shortcuts as Entry[]).filter((s) => (!area || s.area === area) && (!ids || ids.includes(s.id)));
+const compact = Boolean(ids);
+const uid = `fi-keys-${(area ?? (ids ? ids.join('-') : 'all')).replace(/[^a-zA-Z0-9]+/g, '-').slice(0, 40)}`;
+
+const MAC: Record<string, string> = { meta: '⌘', control: '⌃', alt: '⌥', shift: '⇧' };
+const PC: Record<string, string> = { meta: 'Meta', control: 'Ctrl', alt: 'Alt', shift: 'Shift' };
+const KEY: Record<string, string> = {
+	BACK_SPACE: 'Backspace', DELETE: 'Delete', ENTER: 'Enter', ESCAPE: 'Esc', TAB: 'Tab', SPACE: 'Space',
+	UP: '↑', DOWN: '↓', LEFT: '←', RIGHT: '→', PAGE_UP: 'Page Up', PAGE_DOWN: 'Page Down', HOME: 'Home', END: 'End',
+	INSERT: 'Insert', COMMA: ',', PERIOD: '.', SLASH: '/', BACK_SLASH: '\\', SEMICOLON: ';', QUOTE: "'", BACK_QUOTE: '`',
+	OPEN_BRACKET: '[', CLOSE_BRACKET: ']', MINUS: '-', EQUALS: '=', PLUS: '+', MULTIPLY: 'Numpad *', ADD: 'Numpad +',
+	SUBTRACT: 'Numpad −', DIVIDE: 'Numpad /', DECIMAL: 'Numpad .', CONTEXT_MENU: 'Menu', SHIFT: 'Shift', CONTROL: 'Ctrl', META: '⌘', ALT: 'Alt',
+};
+const MAC_KEY: Record<string, string> = { BACK_SPACE: '⌫', DELETE: '⌦', ENTER: '↩', ESCAPE: '⎋', TAB: '⇥', SHIFT: '⇧', CONTROL: '⌃', ALT: '⌥' };
+
+/** "control alt S, P" -> [["Ctrl","Alt","S"],["P"]] */
+function chords(shortcut: string, mac: boolean) {
+	return shortcut.split(',').map((stroke) =>
+		stroke.trim().split(/\s+/).map((part) => {
+			if (MAC[part]) return mac ? MAC[part] : PC[part];
+			const k = part.replace(/^NUMPAD(\d)$/, 'Numpad $1');
+			return (mac && MAC_KEY[k]) || KEY[k] || k;
+		}),
+	);
+}
+// The search form of a shortcut: "control+alt+s" per stroke, for matching pressed keys.
+const norm = (shortcut: string) =>
+	shortcut.split(',').map((s) => s.trim().toLowerCase().split(/\s+/).sort().join('+')).join(' ');
+---
+
+<fi-shortcut-finder class="fi-keys" id={uid} data-compact={compact ? '' : undefined}>
+	<div class="fi-keys__bar fi-panel">
+		<fieldset class="fi-keys__os">
+			<legend class="fi-sr-only">Keyboard of</legend>
+			<input type="radio" name={`${uid}-os`} id={`${uid}-mac`} value="mac" checked />
+			<label for={`${uid}-mac`}>macOS</label>
+			<input type="radio" name={`${uid}-os`} id={`${uid}-pc`} value="pc" />
+			<label for={`${uid}-pc`}>Linux and Windows</label>
+		</fieldset>
+		{
+			!compact && (
+				<div class="fi-keys__tools" data-fi-needs-js>
+					<label>
+						<span class="fi-sr-only">Search actions</span>
+						<input class="fi-input" type="search" placeholder={`Search ${list.length} actions`} autocomplete="off" spellcheck="false" data-q />
+					</label>
+					<button type="button" class="fi-button" data-record aria-pressed="false">
+						Press keys to find
+					</button>
+					<span class="fi-keys__count" aria-live="polite" data-count />
+				</div>
+			)
+		}
+	</div>
+	<div class="fi-keys__table" role="region" aria-label="Keyboard shortcuts" tabindex="0">
+		<table>
+			<thead>
+				<tr>
+					<th scope="col">Action</th>
+					<th scope="col">Shortcut</th>
+					{!compact && <th scope="col">Area</th>}
+				</tr>
+			</thead>
+			<tbody>
+				{
+					list.map((s) => (
+						<tr data-text={`${s.name} ${s.id} ${s.area}`.toLowerCase()} data-mac={s.mac.map(norm).join('|')} data-pc={s.linux.map(norm).join('|')}>
+							<th scope="row">
+								{s.name}
+								{!s.menu && <span class="fi-keys__id">{s.id}</span>}
+							</th>
+							<td>
+								{(['mac', 'pc'] as const).map((os) => {
+									const keys = os === 'mac' ? s.mac : s.linux;
+									return (
+										<span class={`fi-keys__set fi-keys__set--${os}`}>
+											{keys.length === 0 ? (
+												<span class="fi-keys__none">no shortcut</span>
+											) : (
+												keys.map((k, i) => (
+													<>
+														{i > 0 && <span class="fi-keys__or"> or </span>}
+														<span class="fi-keys__combo">
+															{chords(k, os === 'mac').map((stroke, j) => (
+																<>
+																	{j > 0 && <span class="fi-keys__then">then</span>}
+																	{stroke.map((key) => <kbd>{key}</kbd>)}
+																</>
+															))}
+														</span>
+													</>
+												))
+											)}
+										</span>
+									);
+								})}
+							</td>
+							{!compact && <td class="fi-keys__area">{s.area}</td>}
+						</tr>
+					))
+				}
+			</tbody>
+		</table>
+	</div>
+</fi-shortcut-finder>
+
+<style>
+	.fi-keys {
+		display: block;
+		margin-block: 1.5rem;
+	}
+	.fi-keys__bar {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.75rem;
+		align-items: center;
+		padding: 0.6rem 0.75rem;
+	}
+	.fi-keys:not([data-compact]) .fi-keys__bar {
+		position: sticky;
+		top: calc(var(--sl-nav-height, 3.5rem) + 0.5rem);
+		z-index: 2;
+	}
+	.fi-keys__os {
+		display: inline-flex;
+		border: 1px solid var(--fi-border);
+		border-radius: 999px;
+		padding: 2px;
+		margin: 0;
+	}
+	.fi-keys__os input {
+		position: absolute;
+		opacity: 0;
+		pointer-events: none;
+	}
+	.fi-keys__os label {
+		padding: 0.25rem 0.8rem;
+		border-radius: 999px;
+		font-size: var(--sl-text-sm);
+		cursor: pointer;
+		transition: background-color var(--fi-duration) var(--fi-ease);
+	}
+	.fi-keys__os input:checked + label {
+		background: var(--sl-color-accent-low);
+		color: var(--fi-text);
+	}
+	.fi-keys__os input:focus-visible + label {
+		outline: 2px solid var(--fi-accent);
+		outline-offset: 2px;
+	}
+	.fi-keys__tools {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.5rem;
+		align-items: center;
+		flex: 1;
+	}
+	.fi-keys__tools label {
+		flex: 1;
+		min-width: 12rem;
+	}
+	.fi-keys__tools input {
+		width: 100%;
+	}
+	.fi-keys__count {
+		font-size: var(--sl-text-xs);
+		color: var(--fi-text-muted);
+	}
+	[data-record][aria-pressed='true'] {
+		animation: fi-keys-listen 1.2s ease-in-out infinite;
+	}
+	@keyframes fi-keys-listen {
+		50% {
+			box-shadow: 0 0 0 4px color-mix(in srgb, var(--fi-accent) 30%, transparent);
+		}
+	}
+	.fi-keys__table {
+		overflow-x: auto;
+	}
+	.fi-keys__table table {
+		display: table;
+		width: 100%;
+		font-size: var(--sl-text-sm);
+	}
+	.fi-keys__table th[scope='row'] {
+		font-weight: 400;
+	}
+	.fi-keys__id {
+		display: block;
+		font-family: var(--sl-font-mono);
+		font-size: var(--sl-text-2xs);
+		color: var(--fi-text-muted);
+	}
+	.fi-keys__combo {
+		display: inline-flex;
+		flex-wrap: wrap;
+		gap: 0.2rem;
+		align-items: center;
+	}
+	.fi-keys__then,
+	.fi-keys__or,
+	.fi-keys__none,
+	.fi-keys__area {
+		font-size: var(--sl-text-xs);
+		color: var(--fi-text-muted);
+	}
+	.fi-keys__then {
+		margin-inline: 0.15rem;
+	}
+	/* The system switch, without a script. */
+	.fi-keys__set--pc {
+		display: none;
+	}
+	.fi-keys:has(input[value='pc']:checked) .fi-keys__set--pc {
+		display: inline;
+	}
+	.fi-keys:has(input[value='pc']:checked) .fi-keys__set--mac {
+		display: none;
+	}
+	tr[hidden] {
+		display: none;
+	}
+</style>
+
+<script>
+	const STORE = 'ferris-idea-docs-os';
+	// The keys a browser reports, in the keymap's words.
+	const NAMES: Record<string, string> = {
+		Backspace: 'back_space', Delete: 'delete', Enter: 'enter', Escape: 'escape', Tab: 'tab', ' ': 'space',
+		ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right', PageUp: 'page_up', PageDown: 'page_down',
+		Home: 'home', End: 'end', Insert: 'insert', ',': 'comma', '.': 'period', '/': 'slash', '\\': 'back_slash', ';': 'semicolon',
+		"'": 'quote', '`': 'back_quote', '[': 'open_bracket', ']': 'close_bracket', '-': 'minus', '=': 'equals',
+	};
+	function stroke(e: KeyboardEvent): string | null {
+		if (['Shift', 'Control', 'Alt', 'Meta'].includes(e.key)) return null;
+		const parts: string[] = [];
+		if (e.metaKey) parts.push('meta');
+		if (e.ctrlKey) parts.push('control');
+		if (e.altKey) parts.push('alt');
+		if (e.shiftKey) parts.push('shift');
+		// The physical key, so Option and Shift on a Mac keyboard do not change the letter.
+		let key = e.code.startsWith('Key') ? e.code.slice(3) : e.code.startsWith('Digit') ? e.code.slice(5) : (NAMES[e.key] ?? e.key);
+		if (/^F\d+$/.test(e.code)) key = e.code;
+		parts.push(key.toLowerCase());
+		return parts.sort().join('+');
+	}
+
+	class FiShortcutFinder extends HTMLElement {
+		private rows: HTMLTableRowElement[] = [];
+		private recording = false;
+		private onKey = (e: KeyboardEvent) => this.record(e);
+
+		connectedCallback() {
+			this.rows = [...this.querySelectorAll<HTMLTableRowElement>('tbody tr')];
+			this.querySelector('[data-fi-needs-js]')?.removeAttribute('data-fi-needs-js');
+			let os: string | null = null;
+			try {
+				os = localStorage.getItem(STORE);
+			} catch {}
+			if (!os) os = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent) ? 'mac' : 'pc';
+			const radio = this.querySelector<HTMLInputElement>(`input[value="${os}"]`);
+			if (radio) radio.checked = true;
+			for (const r of this.querySelectorAll<HTMLInputElement>('.fi-keys__os input')) {
+				r.addEventListener('change', () => {
+					try {
+						localStorage.setItem(STORE, r.value);
+					} catch {}
+					this.filter();
+				});
+			}
+			this.querySelector<HTMLInputElement>('[data-q]')?.addEventListener('input', () => this.filter());
+			this.querySelector('[data-record]')?.addEventListener('click', () => this.toggleRecord());
+			this.filter();
+		}
+
+		private os() {
+			return this.querySelector<HTMLInputElement>('.fi-keys__os input:checked')?.value ?? 'mac';
+		}
+
+		private toggleRecord(on = !this.recording) {
+			this.recording = on;
+			const b = this.querySelector('[data-record]')!;
+			b.setAttribute('aria-pressed', String(on));
+			b.textContent = on ? 'Listening… press a shortcut (Esc to stop)' : 'Press keys to find';
+			if (on) window.addEventListener('keydown', this.onKey, true);
+			else window.removeEventListener('keydown', this.onKey, true);
+		}
+
+		private record(e: KeyboardEvent) {
+			if (e.key === 'Escape' && !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey) {
+				this.toggleRecord(false);
+				return;
+			}
+			const s = stroke(e);
+			if (!s) return;
+			e.preventDefault();
+			e.stopPropagation();
+			const q = this.querySelector<HTMLInputElement>('[data-q]')!;
+			q.value = `keys: ${s}`;
+			this.toggleRecord(false);
+			this.filter();
+		}
+
+		private filter() {
+			const q = (this.querySelector<HTMLInputElement>('[data-q]')?.value ?? '').trim().toLowerCase();
+			const key = this.os() === 'mac' ? 'mac' : 'pc';
+			let shown = 0;
+			for (const row of this.rows) {
+				let ok = true;
+				if (q.startsWith('keys: ')) {
+					const want = q.slice(6);
+					ok = (row.dataset[key] ?? '').split('|').some((combo) => combo.split(' ')[0] === want);
+				} else if (q) ok = q.split(/\s+/).every((w) => (row.dataset.text ?? '').includes(w));
+				row.hidden = !ok;
+				if (ok) shown++;
+			}
+			const count = this.querySelector('[data-count]');
+			if (count) count.textContent = shown === this.rows.length ? `${shown} actions` : `${shown} of ${this.rows.length} actions`;
+		}
+	}
+	if (!customElements.get('fi-shortcut-finder')) customElements.define('fi-shortcut-finder', FiShortcutFinder);
+</script>

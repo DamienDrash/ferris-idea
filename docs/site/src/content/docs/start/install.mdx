@@ -1,0 +1,73 @@
+---
+title: Install Ferris IDEA
+description: Install the signed macOS app, the Linux packages, or the headless MCP server as a container, and check what you downloaded.
+sidebar:
+  order: 1
+---
+import Command from '../../../components/Command.astro';
+import Status from '../../../components/Status.astro';
+
+Ferris IDEA needs no account, no license key and no sign-in. Pick your platform below; the choice
+carries over to every command on this site.
+
+| Platform | What you get | Status |
+|---|---|---|
+| macOS on Apple Silicon | the window and the `ferris-idea` command, signed and notarized | <Status is="works" /> |
+| Linux x86_64 and aarch64 | AppImage, Debian package or portable archive; the window is verified on macOS only | <Status is="works" /> |
+| Container (Linux x86_64 and aarch64) | the headless MCP server for a mounted folder, no window | <Status is="works" /> |
+| Windows | there is no Windows build to package yet | <Status is="planned" /> |
+
+## Install
+
+<Command
+  macos="brew install --cask damiendrash/tap/ferris-idea"
+  linux={'# Debian 13, Ubuntu 24.04 or later; download the .deb for your architecture first\nsudo apt install ./ferris-idea_*_amd64-unsigned.deb\n\n# or the AppImage, on any distribution with glibc 2.39 or later\nchmod +x ferris-idea-*-x86_64-unsigned.AppImage\n./ferris-idea-*-x86_64-unsigned.AppImage'}
+  container={'docker run -i --rm -v "$PWD:/workspace" ghcr.io/damiendrash/ferris-idea'}
+/>
+
+- **macOS without Homebrew:** download `FerrisIDEA-<version>-macos-arm64.dmg` from the
+  [latest release](https://github.com/DamienDrash/ferris-idea/releases/latest), open it and drag
+  Ferris IDEA to Applications. The command line program is inside the app:
+  `/Applications/FerrisIDEA.app/Contents/MacOS/ferris-idea`.
+- **Linux files** are on the [latest release](https://github.com/DamienDrash/ferris-idea/releases/latest):
+  `ferris-idea_<version>_amd64-unsigned.deb` and `…_arm64-unsigned.deb`,
+  `ferris-idea-<version>-x86_64-unsigned.AppImage` and `…-aarch64-unsigned.AppImage`, and the portable
+  archives `ferris-idea-<version>-linux-x86_64-unsigned.tar.gz` and `…-aarch64-unsigned.tar.gz`.
+- **The container** starts the MCP server over standard input and output for the folder mounted at
+  `/workspace`. It has no window and none of the programs tools start (Git, compilers, language
+  servers, debuggers); those tools report that the program is missing. Files it writes into the
+  mounted folder belong to user 65532 unless you add `--user "$(id -u):$(id -g)"`.
+
+## Check what you downloaded
+
+The macOS app is signed with a Developer ID, notarized and stapled; macOS checks it when you open it.
+The Linux files carry `-unsigned` in their names: what vouches for them is the build provenance
+GitHub records for the release workflow, and the checksums of the release.
+
+<Command
+  linux={'sha256sum -c --ignore-missing SHA256SUMS\ngh attestation verify ferris-idea_*_amd64-unsigned.deb --repo DamienDrash/ferris-idea'}
+  container="gh attestation verify oci://ghcr.io/damiendrash/ferris-idea:latest --repo DamienDrash/ferris-idea"
+/>
+
+## Check that it runs
+
+<Command
+  macos="/Applications/FerrisIDEA.app/Contents/MacOS/ferris-idea --version"
+  linux="ferris-idea --version"
+  container="docker run --rm ghcr.io/damiendrash/ferris-idea --version"
+/>
+
+The answer names the version and the stage, for example `ferris-idea 1.6.0 (stable)`.
+
+## Build from source
+
+Building needs Git, the stable Rust toolchain with `rustfmt` and `clippy` (Rust 1.89 or newer,
+through [rustup](https://rustup.rs)), on macOS the Xcode command line tools, and on Linux a C and C++
+compiler, `pkg-config`, the OpenSSL headers and the libraries of the window toolkit. The full list and
+the steps are in the README section
+[Build from Source](https://github.com/DamienDrash/ferris-idea#build-from-source).
+
+## Next
+
+- Every command of the program: [Command line](/reference/cli/).
+- What an agent may do in your projects, and how you grant it: [How an agent's call is checked](/explanation/agent-calls/).

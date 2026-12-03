@@ -1,0 +1,338 @@
+---
+/**
+ * ToolExplorer: every MCP tool of the program, searchable and filterable, each linked to its page
+ * with the input schema. The list is generated at build time from `tools/list` and
+ * `capabilities --json` of the released program (scripts/gen/program.mjs); nothing is typed by
+ * hand.
+ *
+ *   <ToolExplorer />                       every tool
+ *   <ToolExplorer domain="database" />     one area, without the area filter (for a guide page)
+ *   <ToolExplorer names={['ticket_list', 'ticket_update']} />   a hand-picked set for a guide
+ *
+ * Without JavaScript the whole list is shown. With it: search (name, capability id, summary),
+ * filters for area, read or change, dry run and right, the count, and the state in the address
+ * (?q=…&domain=…) so a filtered view can be linked.
+ */
+import data from '../generated/mcp-tools.json';
+import { DOMAINS, firstSentence, splitDescription, inlineCode } from '../lib/text.mjs';
+import { withBase } from '../lib/base-links.mjs';
+
+interface Props {
+	domain?: string;
+	names?: string[];
+}
+const { domain, names } = Astro.props;
+const tools = (data.tools as any[]).filter((t) => (!domain || t.domain === domain) && (!names || names.includes(t.name)));
+if (names && data.tools.length) {
+	const missing = names.filter((n) => !tools.some((t) => t.name === n));
+	if (missing.length) throw new Error(`ToolExplorer: no tool named ${missing.join(', ')} in ${data.version}`);
+}
+const domains = Object.keys(DOMAINS).filter((d) => tools.some((t) => t.domain === d));
+const rights = [...new Set(tools.flatMap((t) => t.rights as string[]))].sort();
+const id = `fi-tools-${domain ?? (names ? 'set' : 'all')}`;
+---
+
+{
+	tools.length === 0 ? (
+		<p>The tool list was not generated for this build (offline build). Run <code>npm run gen</code>.</p>
+	) : (
+		<fi-tool-explorer class="fi-tools" id={id}>
+			<div class="fi-tools__bar fi-panel" data-fi-needs-js>
+				<label class="fi-tools__search">
+					<span class="fi-sr-only">Search the tools</span>
+					<input class="fi-input" type="search" name="q" placeholder={`Search ${tools.length} tools: name, purpose, capability id`} autocomplete="off" spellcheck="false" />
+				</label>
+				{!domain && !names && (
+					<fieldset class="fi-tools__group">
+						<legend>Area</legend>
+						<button type="button" class="fi-chip" data-domain="" aria-pressed="true">All</button>
+						{domains.map((d) => (
+							<button type="button" class="fi-chip" data-domain={d} aria-pressed="false">
+								{DOMAINS[d as keyof typeof DOMAINS]}
+							</button>
+						))}
+					</fieldset>
+				)}
+				<div class="fi-tools__filters">
+					<label>
+						<span>Access</span>
+						<select class="fi-input" name="access">
+							<option value="">read and change</option>
+							<option value="read">reads only</option>
+							<option value="change">changes something</option>
+						</select>
+					</label>
+					<label>
+						<span>Right</span>
+						<select class="fi-input" name="right">
+							<option value="">any or none</option>
+							<option value="-">needs no right</option>
+							{rights.map((r) => <option value={r}>{r}</option>)}
+						</select>
+					</label>
+					<label class="fi-tools__check">
+						<input type="checkbox" name="dry" />
+						<span>has a dry run</span>
+					</label>
+				</div>
+				<p class="fi-tools__count" aria-live="polite" data-count />
+			</div>
+
+			<ul class="fi-tools__list">
+				{tools.map((t) => {
+					const { text } = splitDescription(t.description);
+					return (
+						<li data-name={t.name} data-id={t.id ?? ''} data-domain={t.domain} data-access={t.access} data-rights={t.rights.join(' ')} data-dry={t.dryRun ? '1' : ''}>
+							<a href={withBase(`/reference/mcp-tools/${t.name}/`)} class="fi-tools__name">
+								<code>{t.name}</code>
+							</a>
+							<span class="fi-tools__meta">
+								<span class:list={['fi-tag', t.access === 'read' ? 'fi-tag--read' : 'fi-tag--change']}>{t.access === 'read' ? 'reads' : 'changes'}</span>
+								{t.dryRun && <span class="fi-tag">dry run{t.dryRun.by_default ? ' by default' : ''}</span>}
+								{t.rights.map((r: string) => <span class="fi-tag fi-tag--right">{r}</span>)}
+							</span>
+							<span class="fi-tools__summary" set:html={inlineCode(firstSentence(text))} />
+						</li>
+					);
+				})}
+			</ul>
+			<p class="fi-tools__none" hidden>
+				No tool matches. Try fewer words, or <button type="button" class="fi-button" data-reset>clear the filters</button>.
+			</p>
+		</fi-tool-explorer>
+	)
+}
+
+<style>
+	.fi-tools {
+		display: block;
+		margin-block: 1.5rem;
+	}
+	.fi-tools__bar {
+		padding: 0.75rem;
+		display: grid;
+		gap: 0.6rem;
+		box-shadow: var(--sl-shadow-sm);
+	}
+	.fi-tools__search input {
+		width: 100%;
+	}
+	.fi-tools__group {
+		border: 0;
+		margin: 0;
+		padding: 0;
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.35rem;
+	}
+	.fi-tools__group legend,
+	.fi-tools__filters span {
+		font-size: var(--sl-text-xs);
+		color: var(--fi-text-muted);
+	}
+	.fi-tools__group legend {
+		float: left;
+		margin-inline-end: 0.5rem;
+		line-height: 2rem;
+	}
+	.fi-tools__filters {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.75rem;
+		align-items: end;
+	}
+	.fi-tools__filters label {
+		display: grid;
+		gap: 0.15rem;
+	}
+	.fi-tools__filters .fi-tools__check {
+		display: flex;
+		align-items: center;
+		gap: 0.4rem;
+		min-height: 2.5rem;
+	}
+	.fi-tools__check span {
+		color: var(--fi-text);
+		font-size: var(--sl-text-sm);
+	}
+	.fi-tools__count {
+		margin: 0;
+		font-size: var(--sl-text-xs);
+		color: var(--fi-text-muted);
+	}
+	.fi-tools__list {
+		list-style: none;
+		padding: 0;
+		margin: 1rem 0 0;
+		display: grid;
+		gap: 0;
+	}
+	.fi-tools__list li {
+		display: grid;
+		grid-template-columns: minmax(11rem, 16rem) 1fr;
+		grid-template-areas: 'name meta' 'name summary';
+		column-gap: 1rem;
+		padding: 0.6rem 0.25rem;
+		border-bottom: 1px solid var(--sl-color-hairline);
+		margin: 0;
+		animation: fi-tools-in 200ms var(--fi-ease) both;
+	}
+	.fi-tools__list li > * {
+		min-width: 0;
+		overflow-wrap: anywhere;
+	}
+	.fi-tools__list li[hidden] {
+		display: none;
+	}
+	.fi-tools__name {
+		grid-area: name;
+		text-decoration: none;
+		overflow-wrap: anywhere;
+	}
+	.fi-tools__name code {
+		background: none;
+		padding: 0;
+		color: var(--sl-color-text-accent);
+		font-size: var(--sl-text-sm);
+	}
+	.fi-tools__name:hover code {
+		text-decoration: underline;
+	}
+	.fi-tools__meta {
+		grid-area: meta;
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.3rem;
+	}
+	.fi-tools__summary {
+		grid-area: summary;
+		font-size: var(--sl-text-sm);
+		color: var(--sl-color-gray-2);
+		margin-top: 0.2rem;
+	}
+	.fi-tag {
+		font-size: var(--sl-text-2xs);
+		line-height: 1.4;
+		padding: 0.05rem 0.45rem;
+		border-radius: 999px;
+		border: 1px solid var(--fi-border);
+		color: var(--fi-text-muted);
+	}
+	.fi-tag--read {
+		color: var(--fi-success);
+		border-color: currentColor;
+	}
+	.fi-tag--change {
+		color: var(--fi-warning);
+		border-color: currentColor;
+	}
+	.fi-tag--right {
+		font-family: var(--sl-font-mono);
+	}
+	@media (max-width: 40rem) {
+		.fi-tools__list li {
+			grid-template-columns: minmax(0, 1fr);
+			grid-template-areas: 'name' 'meta' 'summary';
+		}
+	}
+	@keyframes fi-tools-in {
+		from {
+			opacity: 0;
+		}
+	}
+</style>
+
+<script>
+	class FiToolExplorer extends HTMLElement {
+		private items: HTMLLIElement[] = [];
+		private text: string[] = [];
+
+		connectedCallback() {
+			this.items = [...this.querySelectorAll<HTMLLIElement>('.fi-tools__list li')];
+			this.text = this.items.map((li) => `${li.dataset.name} ${li.dataset.id} ${li.textContent}`.toLowerCase());
+			this.querySelector('[data-fi-needs-js]')?.removeAttribute('data-fi-needs-js');
+			const q = this.input('q');
+			q.addEventListener('input', () => this.apply(true));
+			for (const name of ['access', 'right', 'dry']) this.input(name)?.addEventListener('change', () => this.apply(true));
+			for (const chip of this.querySelectorAll<HTMLButtonElement>('[data-domain]')) {
+				chip.addEventListener('click', () => {
+					this.setDomain(chip.dataset.domain ?? '');
+					this.apply(true);
+				});
+			}
+			this.querySelector('[data-reset]')?.addEventListener('click', () => {
+				q.value = '';
+				this.input('access').value = '';
+				this.input('right').value = '';
+				(this.input('dry') as HTMLInputElement).checked = false;
+				this.setDomain('');
+				this.apply(true);
+				q.focus();
+			});
+			// "/" focuses the search, as in many tools.
+			document.addEventListener('keydown', (e) => {
+				if (e.key === '/' && !(e.target as HTMLElement).closest('input, textarea, select, [contenteditable]')) {
+					e.preventDefault();
+					q.focus();
+				}
+			});
+			this.restore();
+			this.apply(false);
+		}
+
+		private input(name: string) {
+			return this.querySelector(`[name="${name}"]`) as HTMLInputElement;
+		}
+
+		private setDomain(d: string) {
+			for (const c of this.querySelectorAll<HTMLButtonElement>('[data-domain]')) c.setAttribute('aria-pressed', String((c.dataset.domain ?? '') === d));
+		}
+
+		private domain() {
+			return this.querySelector<HTMLButtonElement>('[data-domain][aria-pressed="true"]')?.dataset.domain ?? '';
+		}
+
+		private restore() {
+			const p = new URLSearchParams(location.search);
+			this.input('q').value = p.get('q') ?? '';
+			this.input('access').value = p.get('access') ?? '';
+			if (this.input('right')) this.input('right').value = p.get('right') ?? '';
+			(this.input('dry') as HTMLInputElement).checked = p.get('dry') === '1';
+			if (p.get('domain')) this.setDomain(p.get('domain')!);
+		}
+
+		private apply(save: boolean) {
+			const words = this.input('q').value.toLowerCase().split(/\s+/).filter(Boolean);
+			const access = this.input('access').value;
+			const right = this.input('right')?.value ?? '';
+			const dry = (this.input('dry') as HTMLInputElement).checked;
+			const domain = this.domain();
+			let shown = 0;
+			this.items.forEach((li, i) => {
+				const d = li.dataset;
+				const ok =
+					(!domain || d.domain === domain) &&
+					(!access || d.access === access) &&
+					(!dry || d.dry === '1') &&
+					(!right || (right === '-' ? !d.rights : (d.rights ?? '').split(' ').includes(right))) &&
+					words.every((w) => this.text[i].includes(w));
+				li.hidden = !ok;
+				if (ok) shown++;
+			});
+			const count = this.querySelector('[data-count]')!;
+			count.textContent = shown === this.items.length ? `${shown} tools` : `${shown} of ${this.items.length} tools`;
+			(this.querySelector('.fi-tools__none') as HTMLElement).hidden = shown > 0;
+			if (save) {
+				const p = new URLSearchParams();
+				if (this.input('q').value) p.set('q', this.input('q').value);
+				if (domain) p.set('domain', domain);
+				if (access) p.set('access', access);
+				if (right) p.set('right', right);
+				if (dry) p.set('dry', '1');
+				const qs = p.toString();
+				history.replaceState(null, '', qs ? `?${qs}` : location.pathname);
+			}
+		}
+	}
+	if (!customElements.get('fi-tool-explorer')) customElements.define('fi-tool-explorer', FiToolExplorer);
+</script>

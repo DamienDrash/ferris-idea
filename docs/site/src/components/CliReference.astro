@@ -1,0 +1,45 @@
+---
+/**
+ * CliReference: every command of `ferris-idea`, generated from the program's own `--help` and
+ * `<command> --help` (scripts/gen/program.mjs). Explanations per command come from
+ * src/data/cli-notes.json, written by people; a command without a note shows its usage alone.
+ *
+ *   <CliReference />
+ */
+import { Code } from '@astrojs/starlight/components';
+import cli from '../generated/cli.json';
+import notes from '../data/cli-notes.json';
+import { inlineCode } from '../lib/text.mjs';
+
+const forms = cli.forms as string[];
+const commands = (cli.commands as string[]).map((c) => ({
+	name: c,
+	forms: forms.filter((f) => f.split(/\s+/)[1] === c),
+	help: (cli.details as Record<string, string>)[c] ?? '',
+	note: (notes as Record<string, string>)[c],
+}));
+const developer = (c: string) => c.startsWith('spike-');
+---
+
+{
+	commands.length === 0 ? (
+		<p>The command reference was not generated for this build (offline build). Run <code>npm run gen</code>.</p>
+	) : (
+		<>
+			{commands
+				.filter((c) => !developer(c.name))
+				.map((c) => (
+					<section class="fi-cli">
+						<h2 id={`cmd-${c.name}`}>
+							<code>{c.name}</code>
+						</h2>
+						{c.note && <p set:html={inlineCode(c.note)} />}
+						<Code code={c.help.replace(/^usage:\s*/, '') || c.forms.join('\n')} lang="text" />
+					</section>
+				))}
+			<h2 id="developer-commands">Developer commands</h2>
+			<p>These start experiments of the window toolkit. They are for working on Ferris IDEA itself.</p>
+			<Code code={commands.filter((c) => developer(c.name)).flatMap((c) => c.forms).join('\n')} lang="text" />
+		</>
+	)
+}

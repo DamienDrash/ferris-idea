@@ -6,3 +6,4 @@ mod room_comments;
 mod room_latency;
 mod session;
 mod ui_family;
+mod workspaces;

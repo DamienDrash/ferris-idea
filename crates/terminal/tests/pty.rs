@@ -369,3 +369,46 @@ fn shell_command_output_and_group_kill() {
     s.kill_group().unwrap();
     assert!(s.wait_exit(WAIT).unwrap().is_some());
 }
+
+#[test]
+fn the_output_ends_with_the_last_process_holding_the_terminal() {
+    // The last output of a program that exits at once is on the screen once the output has ended
+    // (on Linux it can still be on its way to the reader when the exit status is known).
+    for _ in 0..20 {
+        let mut s = sh("printf 'last words'", 5, 40);
+        assert_eq!(s.wait_exit(WAIT).unwrap(), Some(0));
+        assert!(
+            s.wait_output_end(WAIT),
+            "the terminal ends with the program"
+        );
+        assert_eq!(s.history_text(), "last words");
+    }
+    // A process left behind keeps the terminal open after the program ended (on Linux; macOS
+    // revokes the terminal when the program that leads its session exits).
+    #[cfg(target_os = "linux")]
+    {
+        let mut s = sh("trap '' HUP; sleep 5 & printf started", 5, 40);
+        assert_eq!(s.wait_exit(WAIT).unwrap(), Some(0));
+        assert!(!s.wait_output_end(Duration::from_millis(300)));
+        let _ = s.kill_group();
+        assert!(
+            s.wait_output_end(WAIT),
+            "ending the group ends the terminal"
+        );
+    }
+}
+
+#[test]
+fn a_quiet_pause_waits_for_output_that_keeps_coming() {
+    // The end of the output on Windows (SPEC-0207 v2 behaviour 3c): output 300 ms apart is not a
+    // pause of 600 ms, so the second line is there once the pause is reached.
+    let mut s = sh("echo one; sleep 0.3; echo two; sleep 30", 5, 40);
+    assert!(s.wait_for(WAIT, |t| t.contains("one")));
+    assert!(s.wait_quiet(Duration::from_millis(600), WAIT));
+    assert!(s.history_text().contains("two"), "{}", s.history_text());
+    s.kill_group().unwrap();
+    // A program that keeps writing never gives the pause; the wait ends at its limit.
+    let mut s = sh("while :; do echo x; sleep 0.05; done", 5, 40);
+    assert!(!s.wait_quiet(Duration::from_millis(500), Duration::from_secs(1)));
+    s.kill_group().unwrap();
+}

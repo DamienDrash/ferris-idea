@@ -8,13 +8,13 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use ferris_idea_session::{Backend, Peer, Right};
+use ferris_idea_session::{Grants, Peer, Right, WorkspaceSet};
 use zeroize::Zeroizing;
 
 use crate::channel::{Channel, Limits};
 use crate::client::{NOT_STORED, STORED};
 use crate::code;
-use crate::keys::{KeyError, Store};
+use crate::keys::{Device, KeyError, Store, WorkspaceGrant};
 use crate::noise::{
     Accept, Finished, HandshakeError, Identity, Kind, fingerprint, pairing_key, prologue, respond,
     sas,
@@ -58,6 +58,11 @@ pub trait Console: Send + Sync {
     fn confirm(&self, device: &str, fingerprint: &str, digits: &str) -> bool;
     /// The rights for the new device (`view` is always among them).
     fn rights(&self, device: &str, offered: &[Right]) -> Vec<Right>;
+    /// The workspaces the new device may open, from the ids of a set of several (`SPEC-0364`
+    /// behaviour 13); none unless the user names them.
+    fn workspaces(&self, _device: &str, _offered: &[String]) -> Vec<String> {
+        Vec::new()
+    }
     /// Shows a QR pairing link (`SPEC-0324` behaviour 3).
     fn pairing_link(&self, link: &str) {
         self.show(&format!("Pairing link: {link}"));
@@ -115,7 +120,7 @@ struct PairingWindow {
 }
 
 struct Inner {
-    backend: Backend,
+    backend: WorkspaceSet,
     store: Store,
     identity: Identity,
     console: Arc<dyn Console>,
@@ -162,9 +167,10 @@ fn is_loopback(a: &SocketAddr) -> bool {
 pub fn listen(
     options: ListenOptions,
     store: Store,
-    backend: Backend,
+    backend: impl Into<WorkspaceSet>,
     console: Arc<dyn Console>,
 ) -> Result<Running, ListenError> {
+    let backend = backend.into();
     if !is_loopback(&options.addr) && !options.allow_network {
         return Err(ListenError::NotLoopback(options.addr));
     }
@@ -295,6 +301,25 @@ fn revocation_loop(inner: Arc<Inner>) {
     }
 }
 
+/// The workspaces a device may open, from its record (`SPEC-0364` behaviours 11, 12).
+fn grants_of(device: &Device) -> Grants {
+    match &device.workspaces {
+        None => Grants::Legacy,
+        Some(list) => Grants::Only(
+            list.iter()
+                .map(|g| {
+                    let rights = Right::ALL
+                        .iter()
+                        .copied()
+                        .filter(|r| g.rights.iter().any(|n| n == r.name()))
+                        .collect();
+                    (std::path::PathBuf::from(&g.folder), rights)
+                })
+                .collect(),
+        ),
+    }
+}
+
 fn peer_name_prefix(fp: &str) -> String {
     format!("device:{fp}")
 }
@@ -337,9 +362,12 @@ impl Inner {
                 .copied()
                 .filter(|r| d.rights.iter().any(|n| n == r.name()))
                 .collect();
+            // An ended session closes its own connection; with several workspaces the device's
+            // other connections stay, they belong to sessions of other workspaces (`SPEC-0364`).
             if self
                 .backend
-                .set_rights_of(&peer_name_prefix(&d.fingerprint), &rights)
+                .apply_device(&peer_name_prefix(&d.fingerprint), &rights, &grants_of(&d))
+                && self.backend.workspaces().len() == 1
             {
                 let closers: Vec<Closer> = self
                     .live
@@ -351,6 +379,42 @@ impl Inner {
                 closers.iter().for_each(|close| close());
             }
         }
+    }
+
+    /// The grants a device paired now gets (`SPEC-0364` behaviour 13): the one workspace of a set
+    /// of one, the named ones of a set of several.
+    fn pairing_grants(&self, device: &str) -> Option<Vec<WorkspaceGrant>> {
+        let all = self.backend.workspaces();
+        // The grant does not narrow the device's rights; `--grant-workspace` can narrow it later.
+        let every: Vec<String> = Right::ALL.iter().map(|r| r.name().to_owned()).collect();
+        let grant = |root: &std::path::Path| WorkspaceGrant {
+            folder: root.display().to_string(),
+            rights: every.clone(),
+        };
+        if let [only] = all {
+            return only.root.as_deref().map(|r| vec![grant(r)]);
+        }
+        let offered: Vec<String> = all.iter().map(|w| w.id.clone()).collect();
+        let chosen = self.console.workspaces(device, &offered);
+        let grants: Vec<WorkspaceGrant> = all
+            .iter()
+            .filter(|w| chosen.contains(&w.id))
+            .filter_map(|w| w.root.as_deref().map(grant))
+            .collect();
+        let names: Vec<&str> = all
+            .iter()
+            .filter(|w| chosen.contains(&w.id))
+            .map(|w| w.id.as_str())
+            .collect();
+        self.console.show(&if names.is_empty() {
+            format!(
+                "{device} may open no workspace yet; grant one with \
+                 ferris-idea serve --grant-workspace <fingerprint> <folder> <rights>"
+            )
+        } else {
+            format!("{device} may open the workspaces {}", names.join(", "))
+        });
+        Some(grants)
     }
 
     fn admit(&self, ip: IpAddr) -> bool {
@@ -549,7 +613,11 @@ impl Inner {
         // The window pins this host only on `stored`, sent once the device and its rights are
         // durably stored, so a connection made right after pairing is accepted (`SPEC-0321`
         // behaviour 17).
-        match self.store.add_device(&done.peer, &done.device, &rights) {
+        let workspaces = self.pairing_grants(&done.device);
+        match self
+            .store
+            .add_device_with(&done.peer, &done.device, &rights, workspaces)
+        {
             Ok(()) => {
                 let told = channel.write_line(STORED).is_ok();
                 channel.close();
@@ -605,7 +673,8 @@ impl Inner {
             name: format!("{}:{}", peer_name_prefix(&fp), device.name),
             rights,
         };
-        self.backend.serve_as(transport, peer);
+        self.backend
+            .serve_device(transport, peer, grants_of(&device));
         let mut map = self.live.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(conns) = map.get_mut(&fp) {
             conns.retain(|(i, _)| *i != id);

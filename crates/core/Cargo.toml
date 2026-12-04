@@ -13,6 +13,8 @@ flate2 = "1"
 # Random bits of ticket ids (SPEC-0352 behaviour 9); already in the tree, same version.
 getrandom = "0.4"
 ferris-idea-http.workspace = true
+# Every hosted agent runs inside the sandbox (SPEC-0348 v4 behaviour 38, SPEC-0347).
+ferris-idea-sandbox.workspace = true
 # Gitignore rules for the project's own sources (SPEC-0148 v3 behaviour 7): read from the files,
 # no git process.
 ignore = "0.4"

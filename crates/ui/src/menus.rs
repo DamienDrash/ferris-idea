@@ -435,9 +435,9 @@ pub const MENUS: &[(&str, &[Entry])] = &[
             Sub(
                 "Extract/Introduce",
                 &[
-                    A("Introduce Variable…", "IntroduceVariable"),
-                    A("Introduce Constant…", "IntroduceConstant"),
-                    A("Introduce Field…", "IntroduceField"),
+                    A("Extract Variable…", "IntroduceVariable"),
+                    A("Extract Constant…", "IntroduceConstant"),
+                    A("Extract Field…", "IntroduceField"),
                     // SPEC-0124 v15 behaviour 17, SPEC-0095 v11 behaviour 14.
                     A("Introduce Parameter…", "IntroduceParameter"),
                     S,
@@ -1357,7 +1357,7 @@ mod tests {
             ("FileStructurePopup", "File Structure", "Navigate"),
             (
                 "IntroduceVariable",
-                "Introduce Variable…",
+                "Extract Variable…",
                 "Extract/Introduce",
             ),
             ("ExtractMethod", "Extract Method…", "Extract/Introduce"),
@@ -1386,9 +1386,9 @@ mod tests {
         assert_eq!(
             labels(submenu("Refactor", "Extract/Introduce")),
             [
-                "Introduce Variable…",
-                "Introduce Constant…",
-                "Introduce Field…",
+                "Extract Variable…",
+                "Extract Constant…",
+                "Extract Field…",
                 "Introduce Parameter…",
                 "-",
                 "Extract Method…",

@@ -1,6 +1,6 @@
 # SPEC-0318: Remote project — language servers, inspections, search, Git, terminal and running on the host
 
-- **Version:** 8 · **Date:** 2026-11-12 (v8: `search.text` searches the project's own sources, `include_non_project`, `files`, `not_searched`; behaviour 13, decision of the Project Owner of 2026-11-12; v7: `search.files` and `search.everywhere` list the project's own files, `include_non_project`, `recent`, `not_listed`; behaviour 14); 2026-11-09 (v6: merge, rebase, rename and delete of the Branches popup and the log's path filter on the host; section "Branches and the log's path filter (v6)"; v5: the remaining host actions — network Git, rollback, stash, the log's commit actions, the comments/strings filter, the preview of file and symbol hits, the Ports node; section "Remaining host actions (v5)". v4: `run.stop` asks the program to end first, as SPEC-0087 v4; v1 written before the observation of the reference's
+- **Version:** 10 · **Date:** 2026-12-04 (v10: `remote_backend_call` on a disconnected remote project points to `remote_project_reconnect`, behaviour 29, AK-25); 2026-12-03 (v9: the shell of a terminal on a Windows host, behaviour 17a, AK-24); 2026-11-12 (v8: `search.text` searches the project's own sources, `include_non_project`, `files`, `not_searched`; behaviour 13, decision of the Project Owner of 2026-11-12; v7: `search.files` and `search.everywhere` list the project's own files, `include_non_project`, `recent`, `not_listed`; behaviour 14); 2026-11-09 (v6: merge, rebase, rename and delete of the Branches popup and the log's path filter on the host; section "Branches and the log's path filter (v6)"; v5: the remaining host actions — network Git, rollback, stash, the log's commit actions, the comments/strings filter, the preview of file and symbol hits, the Ports node; section "Remaining host actions (v5)". v4: `run.stop` asks the program to end first, as SPEC-0087 v4; v1 written before the observation of the reference's
   remote development, like SPEC-0317 v1; the open points at the end are compared after it. v2: the
   window side of step 4 — the tool windows of a remote project and four protocol precisions; see
   "Window details fixed in v2" and "Protocol details" 5–8. v3: the window check of details 2–12,
@@ -157,6 +157,16 @@ machine, and nothing unauthenticated is exposed on either machine.
     directions with credit, ADR-0026 §9: a terminal the window does not read stops its program as a
     slow terminal would). `env` takes names of the form `[A-Z_][A-Z0-9_]*` only; `TERM` is
     `xterm-256color`. No second `ssh` process is started for a terminal. [STD, ADR-0026 §6]
+17a. **(v9) The shell on a Windows host.** Windows has neither `$SHELL` nor `/bin/sh`, so there the
+    backend starts the host's setting, else PowerShell 7 (`pwsh.exe` from an absolute `PATH` entry),
+    else Windows PowerShell (`%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe`), else
+    `%ComSpec%`, else `%SystemRoot%\System32\cmd.exe`, always by an absolute path (a `pwsh.exe` in
+    the project folder or a relative `PATH` entry is never started). `$SHELL` is not read there: on
+    Windows only POSIX layers such as MSYS2 set it, with a path Windows cannot start. PowerShell gets
+    `-NoLogo`; a POSIX shell chosen by the setting (`bash`, `sh`, `zsh`, `fish`) still gets `-l`;
+    `cmd.exe` and other programs get no argument. On Unix nothing changes. Ending the shell's children
+    on `term.close` needs a Job Object on Windows and follows separately (docs/architecture/WINDOWS_PORT.md
+    areas 2 and 5). [GEN, ADR-0036]
 18. `term.resize {term, cols, rows}` changes the size (the program gets `SIGWINCH`); `term.close
     {term}` ends the shell and its process group; `term.exited {term, code}` reports the end;
     `term.list {}` lists the session's terminals with size, folder, whether running, exit code.
@@ -232,7 +242,10 @@ machine, and nothing unauthenticated is exposed on either machine.
     `problems`, `search_text`, `git_status`, `git_commit`, `run_configuration`, `terminal_*` and the
     other tools act on the remote project as they do on a local one (ADR-0008). The stdio MCP server
     reaches a headless remote project the same way with `remote_backend_call {host, folder, tool,
-    arguments}` naming an open remote project (no second backend is started). [ADR-0008, SPEC-0053]
+    arguments}` naming an open remote project (no second backend is started). (v10) While that
+    project is disconnected the call is refused with a message that names `remote_project_reconnect`;
+    `remote_backend_start` is named only when no remote project is open for the host and folder.
+    [ADR-0008, SPEC-0053]
 30. **MCP tools for the new functions:** `remote_ports` (detected ports and forwards of an open
     remote project), `remote_port_forward` (`dry_run` default true; a real forward needs the `ports`
     right of SPEC-0053; debug ports refused, database ports refused for agents) and
@@ -412,6 +425,13 @@ moves to the host. [GEN]
   `git.commits_touching` still answers.
 - **AK-23 (v6)** `git.commits_touching` for a project in a sub-folder of its repository: a file, a folder and
   a deleted file; the path outside refused; `ids` missing is `invalid`.
+- **AK-24 (v9)** `term::tests` in `crates/host` check the choice of behaviour 17a for both systems
+  without a Windows machine: the order PowerShell 7, Windows PowerShell, `%ComSpec%`, `cmd.exe`; a
+  relative `PATH` entry and `$SHELL` are ignored on Windows; the arguments by program; Unix keeps
+  the setting, `$SHELL`, `/bin/sh` with `-l`.
+- **AK-25 (v10)** Unit test `remote_tools::tests::a_disconnected_project_is_reconnected_not_started`:
+  the refusal for an open but disconnected remote project names `remote_project_reconnect`, the one
+  without any names `remote_backend_start` (`protocol.rs::remote_backend_tools_plan_and_refuse`).
 
 ## Security (ADR-0025 section 9)
 - **SEC-1, SEC-3, SEC-6, SEC-12, SEC-13, SEC-15, SEC-16:** not applicable — this spec adds no

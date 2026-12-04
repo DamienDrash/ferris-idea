@@ -18,8 +18,9 @@ fn sqlite(db: &std::path::Path, sql: &str) -> bool {
 
 /// A workspace with the SQLite connections `shop` (two tables) and `notes`. `None` without the
 /// `sqlite3` program.
-fn workspace() -> Option<std::path::PathBuf> {
-    let root = std::env::temp_dir().join(format!("ferris-idea-db-keep-{}", std::process::id()));
+fn workspace(tag: &str) -> Option<std::path::PathBuf> {
+    let root =
+        std::env::temp_dir().join(format!("ferris-idea-db-keep-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(root.join(".ferris-idea")).unwrap();
     let (shop, notes) = (root.join("shop.db"), root.join("notes.db"));
@@ -63,7 +64,7 @@ fn wait(
 
 #[gpui::test]
 fn a_row_chosen_after_a_reload_stays_chosen(cx: &mut TestAppContext) {
-    let Some(root) = workspace() else {
+    let Some(root) = workspace("chosen") else {
         eprintln!("skipped: no sqlite3 program");
         return;
     };
@@ -126,5 +127,41 @@ fn a_row_chosen_after_a_reload_stays_chosen(cx: &mut TestAppContext) {
         view.read_with(cx, |v, _| v.selected_table()),
         Some("customers".into())
     );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// `SPEC-0089` v18 behaviour 30: a connection another writer saved (an agent's
+/// `save_connection`) shows without a restart; an unchanged file is not read again.
+#[gpui::test]
+fn a_connection_saved_outside_shows_without_a_restart(cx: &mut TestAppContext) {
+    let Some(root) = workspace("outside") else {
+        eprintln!("skipped: no sqlite3 program");
+        return;
+    };
+    cx.executor().allow_parking();
+    let dir = root.clone();
+    let window = cx.add_window(move |_, cx| ferris_idea_workbench::DatabaseView::new(&dir, cx));
+    let view = window.root(cx).unwrap();
+    let cx = VisualTestContext::from_window(window.into(), cx).into_mut();
+    let names = |v: &ferris_idea_workbench::DatabaseView| {
+        v.visible()
+            .iter()
+            .map(|(_, n, _)| n.clone())
+            .collect::<Vec<_>>()
+    };
+    assert!(!view.update(cx, |v, cx| v.reload_if_changed(cx)));
+    assert!(!view.read_with(cx, |v, _| names(v).contains(&"fresh".to_owned())));
+    let file = root.join(".ferris-idea/connections.toml");
+    let mut text = std::fs::read_to_string(&file).unwrap();
+    text.push_str(&format!(
+        "\n[[connection]]\nid = \"fresh\"\nname = \"fresh\"\ndialect = \"sqlite\"\npath = \"{}\"\n",
+        root.join("notes.db").display()
+    ));
+    std::fs::write(&file, text).unwrap();
+    assert!(view.update(cx, |v, cx| v.reload_if_changed(cx)));
+    cx.run_until_parked();
+    let shown = view.read_with(cx, |v, _| names(v));
+    assert!(shown.contains(&"fresh".to_owned()), "{shown:?}");
+    assert!(!view.update(cx, |v, cx| v.reload_if_changed(cx)));
     let _ = std::fs::remove_dir_all(&root);
 }

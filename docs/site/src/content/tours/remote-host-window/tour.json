@@ -1,0 +1,70 @@
+{
+  "title": "Edit a file on an SSH host",
+  "build": "v1.6.0 debug build of main",
+  "recorded": "2026-12-04",
+  "how": "ferris-idea drive, then ferris-idea drive screenshot after each step (docs/site/scripts/record-tour.py)",
+  "project": "throwaway local project; Remote Host connected to a throwaway SSH server on 127.0.0.1 with the made-up project demo-shop; theme Ferris IDEA Dark",
+  "width": 1600,
+  "height": 1109,
+  "steps": [
+    {
+      "caption": "The Remote Host tool window is connected to build-host. The header names the host and folder; the field holds the path, and the list shows the folder's entries, folders first.",
+      "alt": "Ferris IDEA window with the Remote Host tool window at the bottom: header build-host and the buttons SSH Terminal, Hosts, New File, New Folder, Rename, Delete and Start Backend; the Path field shows the demo-shop folder on the host, with .ferris-idea, .git, shop, tests and README.md below",
+      "action": "Start",
+      "duration": 3800,
+      "frame": "1-folder.webp",
+      "focus": {
+        "x": 7.5,
+        "y": 68.6,
+        "w": 88.4,
+        "h": 2.4
+      }
+    },
+    {
+      "caption": "Arrow keys move through the list while the field keeps the focus.",
+      "alt": "The row shop/ is selected in the Remote Host list",
+      "action": "Select shop/",
+      "duration": 3000,
+      "frame": "2-select-shop.webp",
+      "focus": {
+        "x": 3.4,
+        "y": 79.1,
+        "w": 93.2,
+        "h": 2.4
+      }
+    },
+    {
+      "caption": "Enter on a folder lists it; the path in the field follows.",
+      "alt": "The Path field shows demo-shop/shop and the list holds .., __init__.py, cart.py and server.py",
+      "action": "Press Enter",
+      "duration": 3400,
+      "frame": "3-into-shop.webp",
+      "focus": {
+        "x": 7.5,
+        "y": 68.6,
+        "w": 88.4,
+        "h": 2.4
+      }
+    },
+    {
+      "caption": "Select the file to edit.",
+      "alt": "The row cart.py is selected in the Remote Host list",
+      "action": "Select cart.py",
+      "duration": 2800,
+      "frame": "4-select-cart.webp",
+      "focus": {
+        "x": 3.4,
+        "y": 76.6,
+        "w": 93.2,
+        "h": 2.4
+      }
+    },
+    {
+      "caption": "Enter on a file copies it into your cache folder and opens it in an editor, highlighted as locally. Saving uploads it, and a file changed on the host since you read it is never overwritten by a save alone.",
+      "alt": "The editor shows cart.py with the dataclasses Item and Cart in a tab, while the Remote Host list below still shows the shop folder with cart.py selected",
+      "action": "Press Enter",
+      "duration": 4400,
+      "frame": "5-open-cart.webp"
+    }
+  ]
+}

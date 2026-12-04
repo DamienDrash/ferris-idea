@@ -328,15 +328,21 @@ impl IdeServer {
         if args.dry_run.unwrap_or(true) {
             return json_result(serde_json::json!({
                 "dry_run": true,
-                "would_trust": { "path": location, "kind": kind },
+                "would_trust": {
+                    "path": ferris_idea_core::verbatim::shown(&location),
+                    "kind": kind,
+                },
                 "already_trusted": before.trusted,
                 "would_run": findings,
             }));
         }
         self.require(ferris_idea_core::Grant::Trust).await?;
         let file = self.trust_file()?;
-        let entry = ferris_idea_core::trust::add_location(&file, &location, kind)
+        let mut entry = ferris_idea_core::trust::add_location(&file, &location, kind)
             .map_err(|e| McpError::internal_error(e, None))?;
+        // Shown without Windows' `\\?\` prefix; the trust file keeps the full path (SPEC-0207 v2
+        // behaviour 3b).
+        entry.path = ferris_idea_core::verbatim::simplified(&entry.path);
         self.log(
             self.workspace.root(),
             serde_json::json!({
@@ -350,7 +356,7 @@ impl IdeServer {
         let restarted = ferris_idea_languages::pool::restart_root(&target);
         json_result(serde_json::json!({
             "trusted": entry,
-            "file": file,
+            "file": ferris_idea_core::verbatim::shown(&file),
             "language_servers_restarted": restarted,
         }))
     }

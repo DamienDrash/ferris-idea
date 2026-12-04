@@ -1,6 +1,6 @@
 # SPEC-0108: Connection dialog
 
-- **Version:** 13 · **Date:** 2026-11-17 (v13: Create File makes the empty SQLite or DuckDB database only when asked, in the dialog and as `create_file` of `save_connection`, agents only inside the workspace, behaviour 23, AK-24 to AK-26 — OBS-0083 L8, rule 12); 2026-11-17 (v12: a MariaDB server's version is its number, without the product's name
+- **Version:** 14 · **Date:** 2026-12-04 (v14: a SQLite or DuckDB connection is saved without an SSL mode, behaviour 24, AK-27; found while writing the documentation site); 2026-11-17 (v13: Create File makes the empty SQLite or DuckDB database only when asked, in the dialog and as `create_file` of `save_connection`, agents only inside the workspace, behaviour 23, AK-24 to AK-26 — OBS-0083 L8, rule 12); 2026-11-17 (v12: a MariaDB server's version is its number, without the product's name
   and build suffix the server appends, behaviour 22, AK-23 — OBS-0076 C2); 2026-11-16 (v11: `test_connection` and `remove_connection` take the connection as `connection` too, behaviour 21, AK-22, OBS-0071 G6); 2026-11-14 (v10: the result of a test has its area from the start, so the buttons stay where they are, behaviour 20, AK-21; second window check of 2026-11-14; v9: the SSL button goes to the stricter modes first, a changed form marks the test result outdated, the labels keep to one line, behaviours 17 to 19); 2026-11-13 (v8: testing a SQLite file reads it and names what is wrong with it in
   words — not a database, locked, not readable, a folder; a relative file is found from the workspace; v7 2026-11-12: the SSH tunnel counts as open once ssh reports its listening socket, not when it names the forward, found by the server CI; v6: a long value stays inside its field; v5: the tunnel comes from the one start point of `ssh`, every
   jump host with the post-quantum key exchange, ADR-0025 v5; v4: pages General, SSH/SSL and Options; SSH tunnel through the
@@ -183,6 +183,10 @@ The user adds, changes, tests and removes database connections in the window ins
     - **The file:** created empty and readable and writable by its owner only (Unix mode 600); SQLite
       takes an empty file as an empty database, a DuckDB file is initialised by DuckDB (no extension
       loaded). [GEN, STD: SQLite and DuckDB file formats; rule 12]
+24. **v14 – No SSL mode for a database file:** a SQLite or DuckDB connection, saved in the dialog or
+    with `save_connection`, is written to `connections.toml` without `ssl` (before: `ssl = "prefer"`):
+    a file has no transport to secure, and the key suggested otherwise. A hand-written `ssl` of such a
+    connection is ignored when it is read. Server connections keep their mode. [GEN]
 
 ## Acceptance criteria
 - **AK-1** Form to profile and back; port, host and name checks; SQLite drops server fields and
@@ -276,6 +280,9 @@ The user adds, changes, tests and removes database connections in the window ins
   a dry run creates nothing; with `create_file` SQLite and DuckDB files are made and named; an existing
   file is refused and stays, the connection is not saved; outside the workspace and `../` are refused,
   nothing appears outside; a server dialect is refused; without the `write` right nothing is created.
+- **AK-27 (v14, behaviour 24)** Unit test `profile::tests::save_and_load_keep_fields_atomically`: a
+  PostgreSQL and a SQLite connection saved together come back equal; the file names an SSL mode once,
+  for the server connection.
 
 ## Out of scope
 Driver properties, other database systems (F-060), importing data sources of the reference, a choice of

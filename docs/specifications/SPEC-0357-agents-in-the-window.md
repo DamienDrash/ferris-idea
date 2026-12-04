@@ -1,6 +1,7 @@
 # SPEC-0357: Agents in the window
 
-- **Version:** 5 · **Date:** 2026-12-01 (v5: the Agents tab is replaced by the session window of
+- **Version:** 5.1 · **Date:** 2026-12-04 (v5.1: behaviour 23's labels of the Claude ACP
+  adapter are replaced by SPEC-0368 behaviour 37) · 2026-12-01 (v5: the Agents tab is replaced by the session window of
   SPEC-0363; behaviours 2 and 3 move into its + menu with unchanged content, behaviours 1, 5–8,
   10, 11, 16 (state word), 20 (prompt field), 21, 26–28 and 31–33 are replaced as marked, behaviour
   34 holds for the dock and the transcript; behaviours 4, 9, 12–15, 17–19, 22–25, 29 and 30 stay;
@@ -342,7 +343,9 @@ window could show, so a hosted agent could never change anything (OBS-0121 F4).
     window; nothing is cut off without that question. [SPEC-0261 v6, SPEC-0094 v3, OBS-0121 R22]
 
 ### The Claude ACP adapter and the Claude plan (v2)
-23. Under Found on this computer, and in the configured list, the Claude Code ACP adapter is
+23. *(v5.1: replaced by SPEC-0368 behaviour 37 — the adapter runs the person's installed Claude
+    Code through `CLAUDE_CODE_EXECUTABLE` and is labelled "uses your Claude Code sign-in — your
+    plan when you signed in with it".)* Until v5.1: under Found on this computer, and in the configured list, the Claude Code ACP adapter is
     labelled by the Claude plan mode (SPEC-0160 v2 behaviour 6): in Chat mode "may use your Claude
     plan, as the chat does"; in Terminal mode "needs your own Anthropic API key — with the plan,
     use Claude Code (Terminal)". [SPEC-0160 v2]

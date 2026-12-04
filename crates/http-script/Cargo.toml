@@ -34,8 +34,9 @@ sysinfo = { version = "0.31", default-features = false, features = ["system"] }
 ferris-idea-sandbox.workspace = true
 
 [target.'cfg(unix)'.dependencies]
-# CPU and data limits of the script process; the same version as ferris-idea-sandbox.
-nix = { version = "0.31", default-features = false, features = ["resource"] }
+# CPU, core and data limits of the script process, and on Linux `prctl` to make it not dumpable;
+# the same version as ferris-idea-sandbox.
+nix = { version = "0.31", default-features = false, features = ["resource", "process"] }
 
 [dev-dependencies]
 tempfile = "3"

@@ -1,11 +1,139 @@
 ---
-title: "Java and Kotlin"
-description: "Maven and Gradle projects, jdtls and kotlin-language-server, run, test and debug on the JVM."
-draft: true
+title: Java and Kotlin
+description: Maven and Gradle projects, jdtls and kotlin-language-server, JUnit tests, Generate and Optimize Imports, debugging and hot swap on the JVM.
 sidebar:
   order: 3
 ---
+import Command from '../../../../components/Command.astro';
+import ToolExplorer from '../../../../components/ToolExplorer.astro';
+import ShortcutFinder from '../../../../components/ShortcutFinder.astro';
+import Status from '../../../../components/Status.astro';
 
-{/* Draft: not published until `draft: true` is removed. Brief: docs/site/CONTRIBUTING-CONTENT.md, section "languages". */}
+Open a Maven or Gradle project and Ferris IDEA reads its modules and dependencies, starts jdtls
+for Java and kotlin-language-server for Kotlin, offers build, test and framework run
+configurations, and debugs on the JVM with hot swap for Java. Java and Kotlin support is
+<Status is="works" />.
 
-This page is being written.
+## Before you start
+
+- **A JDK.** Ferris IDEA finds JDKs in `JAVA_HOME`, `/Library/Java/JavaVirtualMachines` and
+  `~/Library/Java/JavaVirtualMachines` (macOS), `/usr/lib/jvm` (Linux), `~/.jdks`, SDKMAN, the JDKs
+  Gradle provisioned, and the `PATH`. It reads the version the project asks for from `pom.xml`,
+  the Gradle build, `.java-version`, `.sdkmanrc` or `.idea/misc.xml`.
+- **Maven or Gradle**, or the project's wrapper (`./mvnw`, `./gradlew`), which is used when present.
+- **jdtls** for Java. It needs the JDK it was built for. On Linux, use the distribution's
+  package or the Eclipse JDT Language Server download.
+
+  <Command
+    macos="brew install jdtls"
+    note="The install hint Ferris IDEA names in language_servers, version 1.6.0."
+  />
+
+- **kotlin-language-server** for Kotlin:
+
+  <Command macos="brew install kotlin-language-server" />
+
+- **java-debug** for debugging Java: the plugin jar `com.microsoft.java.debug.plugin-0.53.x.jar`
+  of the java-debug project in `~/.local/opt/java-debug`, or its path in the environment variable
+  `FERRIS_IDEA_JAVA_DEBUG`. Only the 0.53 series is accepted.
+- **kotlin-debug-adapter** for debugging Kotlin: unpack its release so that
+  `~/.local/opt/kotlin-debug-adapter-<version>/adapter/bin/kotlin-debug-adapter` exists, or put it
+  on the `PATH`, or name it in `FERRIS_IDEA_KOTLIN_DEBUG`.
+
+**Settings › Build, Execution, Deployment › Build Tools** shows which JDKs were found, which one
+fits the project and why, and whether Maven and Gradle come from the project's wrapper, the
+`PATH` or are not installed. The page only reads.
+
+## The project model
+
+Ferris IDEA reads `pom.xml`, `build.gradle` and `build.gradle.kts`, with their modules and
+dependencies. **View › Tool Windows › Maven** and **Gradle** show the modules, their tasks and the
+dependency tree. A project saved by IntelliJ IDEA (`.idea` or `.ipr`) also brings its modules,
+source roots, libraries and run configurations when you open it.{/* link: /start/first-project/ */}
+
+When the build file names Lombok, its jar from the local Maven or Gradle cache is passed to jdtls,
+so the generated getters and builders are known. In a project you have not trusted, Lombok is not
+loaded and kotlin-language-server is not started, because it runs the build.
+
+## What you get in the editor
+
+- Completion, smart completion, auto-import, parameter info, navigation, type and call hierarchy,
+  find usages and inspections from the servers, plus Ferris IDEA's own Java and Kotlin
+  inspections (string or array compared with `==`, ignored results, integer division, unused
+  imports, locals, parameters and private members, empty `catch`, and others).
+- **Code › Generate…** (<kbd>⌘</kbd><kbd>N</kbd>): for Java Constructor, Getter, Setter, Getter
+  and Setter, `equals()` and `hashCode()`, `toString()`, Override, Implement and Delegate Methods,
+  Test… and Copyright; for Kotlin Secondary Constructor, `equals()` and `hashCode()`, `toString()`,
+  Override and Implement Members.
+- **Code › Override Methods…** (<kbd>⌃</kbd><kbd>O</kbd>), **Implement Methods…**
+  (<kbd>⌃</kbd><kbd>I</kbd>), **Delegate Methods…** and **Surround With…**
+  (<kbd>⌥</kbd><kbd>⌘</kbd><kbd>T</kbd>; Java only).
+- **Code › Optimize Imports** (<kbd>⌃</kbd><kbd>⌥</kbd><kbd>O</kbd>) for Java is Ferris IDEA's own:
+  it removes unused imports and sorts the rest, and never collapses imports into `*`.
+- **Reformat Code** (<kbd>⌥</kbd><kbd>⌘</kbd><kbd>L</kbd>) formats through the server. For Kotlin a
+  selection is formatted as part of the whole file.
+- **Refactor**: rename, Extract Variable, Constant, Field, Parameter and Method, and Inline,
+  including three variants of Inline Method, for Java. Kotlin has rename and the server's code
+  actions, but not Ferris IDEA's own Extract and Surround With.
+- Spring, Jakarta EE, Quarkus and Micronaut: beans, configuration keys and HTTP endpoints are
+  found in the code and listed in Search Everywhere's Endpoints tab.
+
+## Run and test
+
+The run list shows under "Detected from build files":
+
+| Build | Configurations |
+|---|---|
+| Maven | **mvn compile**, **mvn test**; **Spring Boot**, **Quarkus dev** or **Micronaut run** when the project uses that framework |
+| Gradle | **gradle build**, **gradle test**; `bootRun`, `quarkusDev` or `run` for the frameworks |
+
+Test configurations read the JUnit reports (`target/surefire-reports`, `build/test-results/test`)
+into the result tree; see [Run tests](/guides/run-debug/tests/).
+
+**Run › Run Current File** (<kbd>⌃</kbd><kbd>⇧</kbd><kbd>R</kbd>):
+
+| Caret in | Command |
+|---|---|
+| a Java class with `main`, Maven | `mvn -q compile exec:java -Dexec.mainClass=…` |
+| a Java class with `main`, no build tool | `javac`, then `java -cp …`, or `java File.java` for a single file |
+| a test class or method, Maven | `mvn test -Dtest=Class#method` |
+| a test class or method, Gradle | `gradle test --tests pkg.Class.method` |
+| a Kotlin `main`, Gradle | `gradle -q classes`, then `kotlin -cp build/classes/kotlin/main MainKt` |
+| a Kotlin `main`, Maven | `mvn -q compile`, then `kotlin -cp target/classes …` |
+| a Kotlin `main`, no build tool | `kotlinc … -include-runtime -d .ferris-idea/run/<name>.jar`, then `java -jar` |
+
+## Debug
+
+1. Set a breakpoint (<kbd>⌘</kbd><kbd>F8</kbd>). On a Java method header it becomes a method
+   breakpoint, drawn as a diamond.
+2. **Run › Debug Current File** (<kbd>⌃</kbd><kbd>⇧</kbd><kbd>D</kbd>) on a class with `main`.
+   Java runs under java-debug inside jdtls; Kotlin under kotlin-debug-adapter.
+3. Java gets the full set: exception breakpoints by class, field watchpoints, thread selection
+   with states and groups, and hot swap. kotlin-debug-adapter does not evaluate conditions, hit
+   counts and log messages itself, so Ferris IDEA evaluates them at each stop, which is slower;
+   the debug console says so.
+
+**Hot swap (Java):** save a changed Java file while the session runs. A bar shows
+"Code changed" with **Reload Changed Classes** (<kbd>⌃</kbd><kbd>⌥</kbd><kbd>⇧</kbd><kbd>F9</kbd>).
+Details and limits: [Attach and hot swap](/guides/run-debug/attach-and-hot-swap/#reload-changed-java-classes).
+
+To debug a JVM that is already running with a JDWP port, use Attach to Process with `host:port`.
+
+## When it does not work
+
+- **jdtls starts but finds nothing**: it needs the JDK it was built for; check
+  **Settings › Build, Execution, Deployment › Build Tools** and `JAVA_HOME`.
+- **"Cannot debug Java: the java-debug plugin is not installed …"**: put the 0.53 jar into
+  `~/.local/opt/java-debug`.
+- **"Cannot debug Kotlin: kotlin-debug-adapter is missing …"**: unpack its release into
+  `~/.local/opt` or set `FERRIS_IDEA_KOTLIN_DEBUG`.
+- **Kotlin has no code insight in a new project**: kotlin-language-server is not started in safe
+  mode; trust the project.
+
+## Shortcuts
+
+<ShortcutFinder ids={['Generate', 'OverrideMethods', 'ImplementMethods', 'SurroundWith', 'OptimizeImports', 'TypeHierarchy', 'Hotswap']} />
+
+## For agents
+
+<ToolExplorer names={['java_environment', 'project_model', 'build_project', 'dependency_tree', 'generate_choices', 'generate_code', 'override_methods', 'optimize_imports', 'debug_hot_swap']} />

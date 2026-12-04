@@ -1,6 +1,8 @@
 # SPEC-0127: Breakpoint properties in the window
 
-- **Version:** 15 · **Date:** 2026-11-16 (v15: Toggle Breakpoint Enabled and ⌥-click on a line
+- **Version:** 16 · **Date:** 2026-12-04 (v16: behaviour 3 names where the properties are kept since
+  SPEC-0303 behaviour 14, with the breakpoints in `.ferris-idea/breakpoints.toml`; no change of
+  behaviour); 2026-11-16 (v15: Toggle Breakpoint Enabled and ⌥-click on a line
   number, behaviour 31; Remove All Breakpoints and Remove All Breakpoints in File, also through
   `set_breakpoint`'s `remove_all`, behaviour 32; AK-20 to AK-22; F-071 checked without a screen;
   behaviour 30 and AK-19 belong to v14 on another branch); 2026-11-16 (v14: the popup's and the dialog's keys in the system's
@@ -48,7 +50,10 @@ without leaving the window.
    click applies and shows the line, Escape closes without applying the open form. [GEN, DOC]
 3. **Applying:** changed properties are saved with the workspace
    (`.ferris-idea/breakpoint-properties.json` beside `.ferris-idea/breakpoints`; plain breakpoints need
-   no entry) and sent to a running debug session at once; a new session starts with them. A
+   no entry; **v16:** since SPEC-0303 behaviour 14 both are one file, `.ferris-idea/breakpoints.toml`,
+   whose `[[breakpoint]]` tables carry `condition`, `hit_condition`, `log_message`, `enabled` and
+   `rules`, written in one write so a moved breakpoint keeps its properties; the two older files are
+   read while it does not exist) and sent to a running debug session at once; a new session starts with them. A
    switched-off breakpoint is not sent. The adapter's capabilities are checked as in SPEC-0039 v2.
    [STD]
 4. **Remove** in the dialog removes the selected breakpoint, also of files that are not open.

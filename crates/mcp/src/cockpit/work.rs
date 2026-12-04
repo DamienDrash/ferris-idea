@@ -155,9 +155,11 @@ fn sessions_in(
 /// The `agents` tile (behaviour 14).
 pub fn agents_tile(i: &Inputs<'_>) -> Tile {
     let mut tile = agents_history(i);
-    // The open inbox items count with or without a session in the period (SPEC-0351 v3).
+    // The open inbox items and the waiting approvals count with or without a session in the
+    // period (SPEC-0351 v3, v4 behaviour 26).
     if let Some(values) = tile.values.as_object_mut() {
         values.insert("inbox_open".into(), json!(i.inbox_open));
+        values.insert("waiting_approvals".into(), json!(i.waiting_approvals));
     }
     tile
 }
@@ -184,7 +186,7 @@ fn agents_history(i: &Inputs<'_>) -> Tile {
             ),
             (
                 "waiting_approvals",
-                "questions open in the Ferris IDEA window now; null without a window",
+                "approval requests the agent sessions of this project wait for now in this process (SPEC-0363)",
             ),
             (
                 "inbox_open",
@@ -230,8 +232,6 @@ fn agents_history(i: &Inputs<'_>) -> Tile {
         "refused": all.refused,
         "gates_failed": all.gates_failed,
         "by_client": by,
-        "waiting_approvals": i.waiting_approvals,
-        "waiting_approvals_note": if i.waiting_approvals.is_none() { "only the Ferris IDEA window counts its open questions; this server has none" } else { "" },
     });
     tile
 }

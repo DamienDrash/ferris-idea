@@ -1,0 +1,53 @@
+{
+  "title": "The pages of Settings",
+  "build": "v1.6.0 release build",
+  "recorded": "2026-12-04",
+  "how": "ferris-idea drive, then ferris-idea drive screenshot after each step (docs/site/scripts/record-tour.py)",
+  "project": "throwaway demo project and settings folder, with the sample plugin Line Count installed; theme Ferris IDEA Dark",
+  "width": 1600,
+  "height": 1232,
+  "steps": [
+    {
+      "caption": "Appearance: the six themes, the editor color scheme, Sync with OS, compact mode and the startup animation. The line above the page says where its settings are stored.",
+      "alt": "Settings dialog on the page Appearance: the themes Ferris IDEA Dark (chosen), Ferris IDEA Light, Islands Dark, Islands Light, Dark and Light, Editor color scheme Same as theme, and the options Sync with OS, Compact mode and Startup animation",
+      "action": "Open Appearance",
+      "duration": 3800,
+      "frame": "1-appearance.webp"
+    },
+    {
+      "caption": "Keymap lists every action with its shortcuts. Enter adds a shortcut, Delete removes one, Shift+Delete restores the shipped ones; changes go to keymaps/FerrisIDEA.toml.",
+      "alt": "Settings dialog on the page Keymap with the hint Enter adds a shortcut, Delete removes, Shift+Delete restores, and actions such as Copy, Cut, Delete, Paste, Redo and Undo with their macOS shortcuts",
+      "action": "Open Keymap",
+      "duration": 3800,
+      "frame": "2-keymap.webp"
+    },
+    {
+      "caption": "Font: the editor font, its size and line spacing, ligatures, and a preview you can type into.",
+      "alt": "Settings dialog on the page Font: the font list with JetBrains Mono selected, then Menlo, Monaco and Courier New, Size 13, Line spacing 1.2, Enable ligatures off, and a Rust preview",
+      "action": "Open Font",
+      "duration": 3800,
+      "frame": "3-font.webp"
+    },
+    {
+      "caption": "Code Style: the right margin and the indentation of each language. A project's .editorconfig comes first.",
+      "alt": "Settings dialog on the page Code Style: Hard wrap at 120 columns, Show the right margin in the editor, and the indentation per language, such as Go with tabs and JSON with 2 spaces",
+      "action": "Open Code Style",
+      "duration": 3800,
+      "frame": "4-code-style.webp"
+    },
+    {
+      "caption": "Plugins lists the installed plugins with what they add. Install Plugin from Disk… reviews a .wasm file before installing it.",
+      "alt": "Settings dialog on the page Plugins: the button Install Plugin from Disk…, the key hints, and the installed plugin Line Count 1.0, a status bar sample, enabled",
+      "action": "Open Plugins",
+      "duration": 3800,
+      "frame": "5-plugins.webp"
+    },
+    {
+      "caption": "Advanced Settings: rarely changed settings, each with its key, default and an explanation.",
+      "alt": "Settings dialog on the page Advanced Settings with Show modified only and the rows Compact middle packages in the project tree, Largest chat attachment 24000 and Address for database problem reports",
+      "action": "Open Advanced Settings",
+      "duration": 3800,
+      "frame": "6-advanced.webp"
+    }
+  ]
+}

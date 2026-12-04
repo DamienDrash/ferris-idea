@@ -1,0 +1,104 @@
+---
+title: Keymaps and shortcuts
+description: Find the shortcut of any action, record your own, see conflicts and the chords macOS keeps for itself, and know where the macOS keymap differs.
+sidebar:
+  order: 2
+---
+import ShortcutFinder from '../../../../components/ShortcutFinder.astro';
+import ToolExplorer from '../../../../components/ToolExplorer.astro';
+import Status from '../../../../components/Status.astro';
+
+Ferris IDEA ships the keymaps of IntelliJ-based IDEs: the default keymap on Linux and the macOS
+keymap on a Mac. Your own changes are kept in a small file on top of them. Keymaps and recording
+shortcuts: <Status is="works" />.
+
+## Find a shortcut
+
+- **On this site:** [Keyboard shortcuts](/reference/keyboard-shortcuts/) lists every shortcut for
+  both systems; you can search by name or press keys to find the action.
+- **In the window:** **Help › Find Action…** (<kbd>⇧</kbd><kbd>⌘</kbd><kbd>A</kbd>,
+  <kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>A</kbd>) shows each action with its shortcut. Choosing an
+  action runs it.
+- **In Settings › Keymap:** type in the search field. It matches the action's name, its id and its
+  shortcut; case, spaces, dots and underscores do not matter.
+
+## Which keymap you get
+
+| System | Keymap | Name in files |
+|---|---|---|
+| macOS | the macOS keymap of IntelliJ-based IDEs, with a few changes | `Mac OS X 10.5+` |
+| Linux | the default keymap of IntelliJ-based IDEs | `$default` |
+
+There is no keymap chooser: the keymap follows the system. Keymaps of other editors (VS Code,
+Emacs, Eclipse) are not offered. If you come from IntelliJ IDEA, PyCharm or another IDE of that
+family with its default keymap, your shortcuts work as you know them.
+
+The macOS keymap adds 23 shortcuts to the original, each with a reason: keys that the original IDE
+declares in its plugins rather than in the keymap (Commit <kbd>⌘</kbd><kbd>K</kbd>, Push
+<kbd>⇧</kbd><kbd>⌘</kbd><kbd>K</kbd>), a second key where macOS or a German keyboard layout takes the
+first (<kbd>⌥</kbd><kbd>Esc</kbd> for completion), and free keys for actions that had none. The list
+with the reasons is `crates/ui/keymaps/macos-deviations.json` in the
+[source](https://github.com/DamienDrash/ferris-idea/blob/main/crates/ui/keymaps/macos-deviations.json).
+
+## Change a shortcut
+
+1. Open **Settings › Keymap** (or the gear button in the toolbar, then **Keymap…**).
+2. Find the action: type part of its name. Then click its row, or press <kbd>Tab</kbd> to move into
+   the list.
+3. Press <kbd>↩</kbd>. The row says **Press a key…**; press the new shortcut. It is added to the
+   action's shortcuts. <kbd>Esc</kbd> cancels.
+4. To remove the selected shortcut, press <kbd>Delete</kbd> (<kbd>⌫</kbd>). To go back to the
+   shipped shortcuts of the action, press <kbd>⇧</kbd><kbd>Delete</kbd>.
+
+The change applies at once in every window and is saved to `keymaps/FerrisIDEA.toml` in your
+settings folder, which holds only the actions you changed. Recording takes one keystroke; mouse
+shortcuts and two-stroke chords such as <kbd>⌘</kbd><kbd>K</kbd>, <kbd>⌘</kbd><kbd>C</kbd> are written
+into the file by hand:
+
+```toml
+[ferris-idea]
+kind = "keymap"
+format = 1
+
+[keymap]
+name = "Ferris IDEA"
+parent = "Mac OS X 10.5+"
+
+[keymap.actions]
+ReformatCode = ["meta alt L", "meta K, meta F"]
+SaveAll = []
+```
+
+An empty list removes every shortcut of the action. The notation: modifiers `shift`, `control`,
+`alt` and `meta` (⌘) before the key, a comma between two strokes. All keys of the file:
+[File formats](/reference/file-formats/#keymap).
+
+## Conflicts
+
+When the keystroke you record is used by other actions, the row says which ones. Nothing is removed
+for you: decide which action keeps the keystroke and remove it from the others.
+
+On macOS, some chords never reach an application because the system keeps them: <kbd>⌃</kbd><kbd>Space</kbd>
+and <kbd>⌃</kbd><kbd>⌥</kbd><kbd>Space</kbd> (input sources), <kbd>⌘</kbd><kbd>Space</kbd> and
+<kbd>⌥</kbd><kbd>⌘</kbd><kbd>Space</kbd> (Spotlight), <kbd>⌘</kbd><kbd>Tab</kbd>, <kbd>⇧</kbd><kbd>⌘</kbd><kbd>3</kbd>
+to <kbd>5</kbd> (screenshots), and <kbd>⌃</kbd> with an arrow key (Mission Control). The keymap marks
+such shortcuts with a dimmed note, for example
+`⌃Space is taken by macOS (the previous input source)`. Code completion, which the original keymap
+puts on <kbd>⌃</kbd><kbd>Space</kbd>, therefore also has <kbd>⌥</kbd><kbd>Esc</kbd>.
+
+## Share or reuse a keymap
+
+Your keymap travels in the settings exchange file
+([Move your settings](/guides/settings/settings/#move-your-settings-to-another-machine)), or alone
+as a `.idckeymap` file. Open such a file to see what it changes and import it.
+
+## Shortcuts
+
+<ShortcutFinder ids={['ShowSettings', 'GotoAction', 'SearchEverywhere']} />
+
+## For agents
+
+`keymap_lookup` answers which keys an action has, or which action a keystroke runs, in the shipped
+keymaps and in yours. Changing a shortcut needs the `settings` right.
+
+<ToolExplorer names={['keymap_lookup', 'set_shortcut']} />

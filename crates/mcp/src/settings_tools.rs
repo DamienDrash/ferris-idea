@@ -195,7 +195,7 @@ impl IdeServer {
             .ok_or_else(|| McpError::internal_error("no settings folder", None))?;
         if args.ui_driver_external.is_some() {
             return Err(McpError::invalid_params(
-                "invalid: `ui.driver.external` cannot be set by an agent; only the user switches UI automation on in Settings › AI Assistant (SPEC-0319 behaviour 32). Nothing was changed.",
+                "invalid: `ui.driver.external` cannot be set by an agent; only the user switches UI automation on in Settings › Tools › AI Assistant (SPEC-0319 behaviour 32). Nothing was changed.",
                 Some(serde_json::json!({"code": "invalid", "key": "ui.driver.external"})),
             ));
         }
@@ -213,7 +213,7 @@ impl IdeServer {
             Some(false) => s.mcp.http = false,
             Some(true) if !s.mcp.http => {
                 return Err(McpError::invalid_params(
-                    "mcp_http can only be switched off through MCP; serving MCP over HTTP is the user's choice in Settings › AI Assistant › \"Serve MCP to local agents over HTTP\" (SPEC-0221). Nothing was changed.",
+                    "mcp_http can only be switched off through MCP; serving MCP over HTTP is the user's choice in Settings › Tools › AI Assistant › \"Serve MCP to local agents over HTTP\" (SPEC-0221). Nothing was changed.",
                     None,
                 ));
             }

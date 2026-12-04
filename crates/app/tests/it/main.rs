@@ -3,6 +3,7 @@
 
 mod call_cli;
 mod capabilities_cli;
+mod cli_verbs;
 mod f083_handtests;
 mod f084_handtests;
 mod help_cli;

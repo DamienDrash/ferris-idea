@@ -1,6 +1,8 @@
 # SPEC-0353: Internal vault for agents, phase 1
 
-- **Version:** 1 · **Date:** 2026-11-18
+- **Version:** 2 · **Date:** 2026-12-04 (v2 2026-12-04, v1 2026-11-18)
+- **Changes in v2:** the agent host hands vault values to a hosted agent's environment (behaviour
+  12a, SPEC-0348 v5 behaviour 43); the question names the sandbox the value goes into.
 - **Sources:** `GEN` (secret stores with handles: write-only storage, encryption at rest under a
   key held by the platform's key store, envelope encryption with a data key per entry,
   authenticated file formats with a monotonic counter, hash-chained audit trails, redaction of
@@ -119,6 +121,14 @@ listed under "Out of scope".
     D2 form 1]
 15. A secret reference whose service is the vault's key store item (`ferris-idea-vault-key`) is
     never resolved as a database password, by agents and by the window alike. [GEN, rule 12]
+
+12a. **Hosted agent's environment (v2).** The agent host's `env_from_vault` (SPEC-0348 v5
+    behaviour 43) is a `process-env` use per handle and start, with the destination "agent `<id>`
+    in its sandbox". Behaviour 10 still applies: it asks every time, also now that the agent runs
+    in the sandbox of M19.9, because the sandbox limits where the agent writes and connects, not
+    what it does with the value inside its allowed hosts. The question says that the value goes to
+    a hosted agent's environment, in its sandbox, with its allowed hosts. [ADR-0033 D2 form 4,
+    SPEC-0347]
 
 ### Agents store and generate
 16. `vault_store` stores a value the agent holds (name, value, kind, uses, hosts, optional

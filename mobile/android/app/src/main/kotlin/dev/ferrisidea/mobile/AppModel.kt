@@ -27,7 +27,7 @@ sealed interface Screen {
     data class Digits(val pairing: PairingInProgress) : Screen
 
     /**
-     * A project; `tab` is Files, Search, Run or Git; `folders` is the path from the project's root
+     * A project; `tab` is Files, Search, Run, Git, Shell (the terminal) or Debug; `folders` is the path from the project's root
      * to the folder shown, `file` an open file. `name` is read once: the project's calls lock its
      * session while a request runs.
      */
@@ -46,6 +46,8 @@ enum class Tab(val label: String) {
     SEARCH("Search"),
     RUN("Run"),
     GIT("Git"),
+    TERMINAL("Shell"),
+    DEBUG("Debug"),
 }
 
 /** The app's state. Calls into the core block, so they run on the IO dispatcher. */

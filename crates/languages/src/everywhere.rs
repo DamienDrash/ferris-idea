@@ -1909,7 +1909,7 @@ mod tests {
             ("FileStructurePopup", "File Structure", "Navigate"),
             (
                 "IntroduceVariable",
-                "Introduce Variable…",
+                "Extract Variable…",
                 "Extract/Introduce",
             ),
             (

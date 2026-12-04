@@ -9,8 +9,11 @@
 //! [`is_owner_only`] is the check for files the user brings (a TLS key): it refuses a missing or
 //! unprotected list, an entry of any other kind or for any other SID, another owner, and links.
 //!
-//! This is the only crate of the workspace that may contain `unsafe` code, and only in the module
-//! with the Win32 calls (`sys`); every block there states why it is sound. On other systems the
+//! [`Job`] groups a started process with every process it starts, so they stop together (the
+//! counterpart of a Unix process group, ADR-0036 phase W2, decision E1 of 2026-12-03).
+//!
+//! This is the only crate of the workspace that may contain `unsafe` code, and only in the modules
+//! with the Win32 calls (`sys`, `job`); every block there states why it is sound. On other systems the
 //! crate is empty: callers use the Unix modes there (`ferris_idea_core::private_fs`).
 
 #![deny(unsafe_op_in_unsafe_fn)]
@@ -21,6 +24,13 @@ mod sys;
 
 #[cfg(windows)]
 pub use sys::{create_private_dir, create_private_file, is_owner_only, restrict_to_owner};
+
+#[cfg(windows)]
+#[allow(unsafe_code)]
+mod job;
+
+#[cfg(windows)]
+pub use job::Job;
 
 /// Creates `path` and every missing folder above it with [`create_private_dir`]; an existing
 /// `path` is made owner-only with [`restrict_to_owner`] (as `chmod 700` after `mkdir -p` on Unix).

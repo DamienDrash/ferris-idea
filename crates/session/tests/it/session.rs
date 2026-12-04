@@ -108,7 +108,8 @@ fn hello_chooses_the_version_and_refuses_bad_folders() {
     assert!(s.info.rights.contains(&"edit".to_owned()));
     assert!(s.info.capabilities.contains(&"doc.ops".to_owned()));
     assert!(!s.info.capabilities.contains(&"lsp".to_owned()));
-    // A second workspace in the same backend is refused (one per process, M10.4 adds more).
+    // A second workspace in the same backend is refused: a backend is one workspace, a workspace
+    // set holds several (SPEC-0364, `workspaces.rs`).
     std::fs::create_dir_all(dir.join("other")).unwrap();
     let (c, _rx) = Connection::start(connect(&b));
     let e = raw_hello(&c, &dir.join("other").display().to_string(), json!([1])).unwrap_err();
@@ -308,12 +309,12 @@ fn stalled_hellos_and_wrong_tokens_end_connections_and_sessions() {
         Duration::from_secs(10)
     );
     assert_eq!(BackendConfig::default().reattach, Duration::from_secs(600));
-    let b = Backend::new(BackendConfig {
+    let quiet = Backend::new(BackendConfig {
         hello_timeout: Duration::from_millis(300),
         ..BackendConfig::default()
     });
     // Nothing sent: closed after the hello time.
-    let mut t = connect(&b);
+    let mut t = connect(&quiet);
     let t0 = Instant::now();
     let mut buf = [0u8; 16];
     assert_eq!(t.reader.read(&mut buf).unwrap(), 0);
@@ -323,6 +324,9 @@ fn stalled_hellos_and_wrong_tokens_end_connections_and_sessions() {
         t0.elapsed()
     );
 
+    // The wrong tokens on a backend with the usual hello time: with 300 ms, a connection whose
+    // first message came late on a loaded machine was closed before it was refused.
+    let b = Backend::new(BackendConfig::default());
     let mut s = open(&b, &dir, None);
     let sid = s.info.session.clone();
     s.drop_connection();

@@ -132,7 +132,7 @@ fn limit_of(limit: Option<usize>) -> usize {
 #[tool_router(router = messages_router, vis = "pub(crate)")]
 impl IdeServer {
     #[tool(
-        description = "Post a message on a ticket of this workspace (`key`) or to the whole project (no key) (SPEC-0360, ROADMAP M12.3): `kind` question, answer (`reply_to` a question of the same ticket or project), handoff (`to` the person or agent who takes over; the text summarises what was done and what is left; it does not reassign), decision (`why` required, `supersedes` ids of earlier decisions) or escalation (to `owners` by default). Messages are append-only: correct with a new one. dry_run defaults to true; dry_run=false needs the user-granted `ticket-write` right and a role that may post; an agent's decision that supersedes a person's decision also needs a person's confirmation in the Ferris IDEA window. Secret-looking text is refused. At most 100 messages per agent and hour. Logged."
+        description = "Post a message on a ticket of this workspace (`key`) or to the project (no key) (SPEC-0360): `kind` question, answer (`reply_to` a question of the same ticket or project), handoff (`to` who takes over; summarises what is done and left; does not reassign), decision (`why` required, `supersedes` earlier decision ids) or escalation (to `owners` by default). Append-only: correct with a new message. dry_run defaults to true; dry_run=false needs the `ticket-write` right and a role that may post; an agent's decision superseding a person's also needs a person's confirmation in the window. Secret-looking text is refused. At most 100 messages per agent and hour. Logged."
     )]
     async fn message_post(
         &self,

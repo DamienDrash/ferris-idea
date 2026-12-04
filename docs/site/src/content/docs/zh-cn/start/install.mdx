@@ -1,0 +1,69 @@
+---
+# translation-of: docs/site/src/content/docs/start/install.mdx blob: b2327226d12ddbd7bdb622658c6d1ae160cfa585
+title: 安装 Ferris IDEA
+description: 安装签名的 macOS 应用、Linux 安装包，或者以容器方式运行无界面的 MCP 服务器，并校验下载的文件。
+sidebar:
+  order: 1
+---
+import Command from '../../../../components/Command.astro';
+import Status from '../../../../components/Status.astro';
+
+Ferris IDEA 不需要账号、许可证密钥或登录。在下面选择你的平台；这个选择会应用到本站的每一条命令。
+状态词（Works、Experimental、In progress、Planned、Not planned）保留英文原文。
+
+| 平台 | 内容 | 状态 |
+|---|---|---|
+| Apple Silicon 版 macOS | 窗口界面和 `ferris-idea` 命令，已签名并经过公证 | <Status is="works" /> |
+| Linux x86_64 和 aarch64 | AppImage、Debian 包或便携压缩包；窗口界面只在 macOS 上验证过 | <Status is="works" /> |
+| 容器（Linux x86_64 和 aarch64） | 为挂载目录提供的无界面 MCP 服务器，没有窗口 | <Status is="works" /> |
+| Windows | 还没有可打包的 Windows 版本 | <Status is="planned" /> |
+
+## 安装
+
+<Command
+  macos="brew install --cask damiendrash/tap/ferris-idea"
+  linux={'# Debian 13, Ubuntu 24.04 or later; download the .deb for your architecture first\nsudo apt install ./ferris-idea_*_amd64-unsigned.deb\n\n# or the AppImage, on any distribution with glibc 2.39 or later\nchmod +x ferris-idea-*-x86_64-unsigned.AppImage\n./ferris-idea-*-x86_64-unsigned.AppImage'}
+  container={'docker run -i --rm -v "$PWD:/workspace" ghcr.io/damiendrash/ferris-idea'}
+/>
+
+- **不使用 Homebrew 的 macOS：** 从[最新发布](https://github.com/DamienDrash/ferris-idea/releases/latest)下载
+  `FerrisIDEA-<version>-macos-arm64.dmg`，打开后把 Ferris IDEA 拖到“应用程序”。命令行程序在应用包内：
+  `/Applications/FerrisIDEA.app/Contents/MacOS/ferris-idea`。
+- **Linux 文件**在[最新发布](https://github.com/DamienDrash/ferris-idea/releases/latest)中：
+  `ferris-idea_<version>_amd64-unsigned.deb` 和 `…_arm64-unsigned.deb`，`ferris-idea-<version>-x86_64-unsigned.AppImage` 和
+  `…-aarch64-unsigned.AppImage`，以及便携压缩包 `ferris-idea-<version>-linux-x86_64-unsigned.tar.gz` 和 `…-aarch64-unsigned.tar.gz`。
+  Debian 包需要 Debian 13 或 Ubuntu 24.04 及以上；AppImage 需要 glibc 2.39 或以上。
+- **容器**为挂载在 `/workspace` 的目录启动通过标准输入输出通信的 MCP 服务器。它没有窗口，也不包含工具会启动的程序（Git、编译器、
+  语言服务器、调试器）；这些工具会报告找不到程序。它写入挂载目录的文件属于用户 65532，除非你加上 `--user "$(id -u):$(id -g)"`。
+
+## 校验下载的文件
+
+macOS 应用使用 Developer ID 签名、经过公证并附有公证票据；macOS 会在你打开它时检查。Linux 文件的名称中带有 `-unsigned`：为它们担保的是
+GitHub 为发布工作流记录的构建来源证明（build provenance）以及发布中的校验和。
+
+<Command
+  linux={'sha256sum -c --ignore-missing SHA256SUMS\ngh attestation verify ferris-idea_*_amd64-unsigned.deb --repo DamienDrash/ferris-idea'}
+  container="gh attestation verify oci://ghcr.io/damiendrash/ferris-idea:latest --repo DamienDrash/ferris-idea"
+/>
+
+## 检查是否可以运行
+
+<Command
+  macos="/Applications/FerrisIDEA.app/Contents/MacOS/ferris-idea --version"
+  linux="ferris-idea --version"
+  container="docker run --rm ghcr.io/damiendrash/ferris-idea --version"
+/>
+
+输出包含版本和阶段，例如 `ferris-idea 1.6.0 (stable)`。
+
+## 从源码构建
+
+构建需要 Git、带 `rustfmt` 和 `clippy` 的 stable Rust 工具链（Rust 1.89 或更新，通过 [rustup](https://rustup.rs) 安装），macOS 上需要
+Xcode 命令行工具，Linux 上需要 C 和 C++ 编译器、`pkg-config`、OpenSSL 头文件以及窗口工具包需要的库。完整列表和步骤见 README 的
+[Build from Source](https://github.com/DamienDrash/ferris-idea#build-from-source) 一节（英文）。
+
+## 下一步
+
+- 打开第一个项目：[你的第一个项目](/zh-cn/start/first-project/)（英文）。
+- 接入 AI 智能体：[接入 AI 智能体](/zh-cn/start/connect-an-agent/)。
+- 程序的全部命令：[命令行](/zh-cn/reference/cli/)（英文）。

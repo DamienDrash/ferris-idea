@@ -1,7 +1,8 @@
 //! Window checks of the Cockpit tool window (`SPEC-0351` v2 AK-9): the action shows it with the
 //! chosen tiles in the saved order, a value with its sparkline, a hint and a "Not enough data"
-//! tile; the selected tile's detail; Customize saves the choice beside the grant file. The tiles
-//! come from a fake source; nothing is drawn on a screen.
+//! tile; the selected tile's detail; Customize saves the choice beside the grant file; v4 AK-12:
+//! Customize moves tiles and sets thresholds. The tiles come from a fake source; nothing is drawn
+//! on a screen.
 
 #![cfg(target_os = "macos")]
 
@@ -23,8 +24,8 @@ fn temp(tag: &str) -> PathBuf {
     dir.canonicalize().unwrap()
 }
 
-/// Answers the saved tiles in their order, as `project_cockpit` would: flow with a value, a
-/// series and a crossed WIP threshold; build without enough data; git with a value.
+/// Answers the saved tiles in their order, as `project_cockpit` would: flow with a value and a
+/// series; build without enough data; git with a value; the hints of the saved thresholds.
 fn fake(request: &CockpitRequest) -> Value {
     let file = cockpit_settings::cockpit_file(&request.settings.join(ferris_idea_core::GRANT_FILE));
     let (saved, _) = cockpit_settings::load(&file, &request.root);
@@ -46,10 +47,9 @@ fn fake(request: &CockpitRequest) -> Value {
     } else {
         saved.tiles.clone()
     };
-    json!({
-        "tiles": ids.iter().map(|id| all(id)).collect::<Vec<_>>(),
-        "hints": [{"tile": "flow", "value": "wip", "text": "Flow: wip 3 is above 2"}],
-    })
+    let tiles: Vec<Value> = ids.iter().map(|id| all(id)).collect();
+    let hints = cockpit_settings::hints(&tiles, &saved.thresholds);
+    json!({"tiles": tiles, "hints": hints})
 }
 
 fn settle(tool: &Entity<CockpitToolView>, cx: &mut VisualTestContext) {
@@ -76,10 +76,17 @@ fn the_cockpit_window_shows_values_a_hint_and_not_enough_data(cx: &mut TestAppCo
     let root = temp("root");
     let settings = temp("settings");
     let file = cockpit_settings::cockpit_file(&settings.join(ferris_idea_core::GRANT_FILE));
-    let choice = CockpitSettings {
+    let mut choice = CockpitSettings {
         tiles: vec!["build".into(), "flow".into()],
         ..Default::default()
     };
+    choice.thresholds.insert(
+        "flow.wip".into(),
+        cockpit_settings::Threshold {
+            min: None,
+            max: Some(2.0),
+        },
+    );
     cockpit_settings::save(&file, &root, &choice).unwrap();
     let at = root.clone();
     let window = cx.add_window(move |_, cx| WorkbenchView::new(&at, cx));
@@ -157,6 +164,112 @@ fn the_cockpit_window_shows_values_a_hint_and_not_enough_data(cx: &mut TestAppCo
     });
     cx.run_until_parked();
     assert!(!bench.read_with(cx, |b, _| b.tool_window_shown(ToolWindow::Cockpit)));
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&settings);
+}
+
+/// SPEC-0351 v4 AK-12: Customize moves a tile down and up and the order is saved and shown; a
+/// threshold set in its row is saved and gives its hint after the computation; a wrong number is
+/// named and nothing is saved.
+#[gpui::test]
+fn customize_orders_the_tiles_and_sets_thresholds(cx: &mut TestAppContext) {
+    use ferris_idea_workbench::cockpit_model::Bound;
+    set_cockpit_source(fake);
+    let root = temp("order-root");
+    let settings = temp("order-settings");
+    let file = cockpit_settings::cockpit_file(&settings.join(ferris_idea_core::GRANT_FILE));
+    let choice = CockpitSettings {
+        tiles: vec!["flow".into(), "build".into(), "git".into()],
+        ..Default::default()
+    };
+    cockpit_settings::save(&file, &root, &choice).unwrap();
+    let at = root.clone();
+    let window = cx.add_window(move |_, cx| WorkbenchView::new(&at, cx));
+    let bench = window.root(cx).unwrap();
+    let cx = VisualTestContext::from_window(window.into(), cx).into_mut();
+    cx.simulate_resize(gpui::size(px(1372.), px(860.)));
+    bench.update(cx, |b, _| b.use_cockpit_settings(settings.clone()));
+    bench.update_in(cx, |b, window, cx| {
+        b.menu_action("FerrisIDEA.Cockpit", window, cx)
+    });
+    let tool = bench
+        .read_with(cx, |b, _| b.cockpit_tool())
+        .expect("the Cockpit window");
+    settle(&tool, cx);
+    assert_eq!(ids(&tool, cx), ["flow", "build", "git"]);
+
+    let shown = |tool: &Entity<CockpitToolView>, cx: &mut VisualTestContext, want: &[&str]| {
+        for _ in 0..30 {
+            if ids(tool, cx) == want {
+                return;
+            }
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(100));
+            cx.run_until_parked();
+        }
+        assert_eq!(ids(tool, cx), want);
+    };
+    tool.update(cx, |t, cx| {
+        t.set_customizing(true, cx);
+        t.move_tile("flow", false, cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        cockpit_settings::load(&file, &root).0.tiles,
+        ["build", "flow", "git"]
+    );
+    shown(&tool, cx, &["build", "flow", "git"]);
+    tool.update(cx, |t, cx| t.move_tile("git", true, cx));
+    cx.run_until_parked();
+    assert_eq!(
+        cockpit_settings::load(&file, &root).0.tiles,
+        ["build", "git", "flow"]
+    );
+    shown(&tool, cx, &["build", "git", "flow"]);
+
+    // A wrong number is named and nothing is saved.
+    tool.update(cx, |t, cx| {
+        t.set_threshold_bound("flow.wip", Bound::Max, cx);
+        t.set_threshold_text("flow.wip", "-3", cx);
+        t.apply_thresholds(cx);
+    });
+    cx.run_until_parked();
+    let problem = tool.read_with(cx, |t, _| t.threshold_problem().map(str::to_owned));
+    assert!(
+        problem
+            .as_deref()
+            .is_some_and(|p| p.contains("flow.wip") && p.contains("below 0")),
+        "{problem:?}"
+    );
+    assert!(cockpit_settings::load(&file, &root).0.thresholds.is_empty());
+
+    // A right one is saved and gives its hint on the tile.
+    tool.update(cx, |t, cx| {
+        t.set_threshold_text("flow.wip", "1", cx);
+        t.apply_thresholds(cx);
+    });
+    cx.run_until_parked();
+    assert!(tool.read_with(cx, |t, _| t.threshold_problem().is_none()));
+    let saved = cockpit_settings::load(&file, &root).0;
+    assert_eq!(saved.thresholds["flow.wip"].max, Some(1.0));
+    let mut hints = Vec::new();
+    for _ in 0..30 {
+        hints = tool.read_with(cx, |t, _| {
+            t.model()
+                .tiles()
+                .iter()
+                .find(|t| t.id == "flow")
+                .map(|t| t.hints.clone())
+                .unwrap_or_default()
+        });
+        if !hints.is_empty() {
+            break;
+        }
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(100));
+        cx.run_until_parked();
+    }
+    assert_eq!(hints, ["Flow: wip 3 is above 1"]);
     let _ = std::fs::remove_dir_all(&root);
     let _ = std::fs::remove_dir_all(&settings);
 }

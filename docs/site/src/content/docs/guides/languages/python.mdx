@@ -1,11 +1,155 @@
 ---
-title: "Python"
-description: "Interpreters and virtual environments, pyright, run, test and debug with debugpy."
-draft: true
+title: Python
+description: Interpreters and virtual environments, uv and Poetry, pyright, pytest, ruff or black, and debugging with debugpy.
 sidebar:
   order: 2
 ---
+import Command from '../../../../components/Command.astro';
+import Tour from '../../../../components/Tour.astro';
+import ToolExplorer from '../../../../components/ToolExplorer.astro';
+import ShortcutFinder from '../../../../components/ShortcutFinder.astro';
+import Status from '../../../../components/Status.astro';
 
-{/* Draft: not published until `draft: true` is removed. Brief: docs/site/CONTRIBUTING-CONTENT.md, section "languages". */}
+Open a folder with Python files and Ferris IDEA picks an interpreter, starts a type-checking
+language server against it, runs your files and pytest tests with it, and debugs them with
+debugpy. Python support is <Status is="works" />; its limits are listed under
+[Limits](#limits).
 
-This page is being written.
+<Tour id="python-tests" />
+
+## Before you start
+
+- **A language server.** Ferris IDEA tries these in order and uses the first it finds:
+
+  | Server | Install |
+  |---|---|
+  | basedpyright | `pip install basedpyright` |
+  | pyright | `npm install -g pyright` |
+  | pylsp | `pip install python-lsp-server` |
+
+  <Command
+    macos="npm install -g pyright"
+    linux="npm install -g pyright"
+    note="One of the three; the install commands Ferris IDEA names in language_servers, version 1.6.0."
+  />
+
+- **debugpy** for debugging, in the `python3` that is first on your `PATH` (the debug adapter
+  is started with it):
+
+  <Command
+    macos="python3 -m pip install debugpy"
+    linux="python3 -m pip install debugpy"
+  />
+
+- Optionally **ruff** or **black** for formatting, and **pytest** for the test tree, in the
+  project's environment.
+
+## Choose the interpreter
+
+Ferris IDEA finds interpreters without starting them: a choice you stored, the active
+`VIRTUAL_ENV`, environments inside the project (`.venv` first, then `venv`, any folder with a
+`pyvenv.cfg`), `CONDA_PREFIX`, pyenv versions, and `python3` or `python` on the `PATH`. Without a
+stored choice it takes the first that applies in this order: `VIRTUAL_ENV`, the project's
+environment, `.python-version`, conda, the `PATH`, the newest pyenv version.
+
+1. Open the project. The status bar shows the interpreter, for example "Python 3.9 (.venv)".
+2. Click it. The list shows every interpreter found, then **Automatic choice** and
+   **New virtual environment in .venv**.
+3. Pick one. The choice is stored in `.ferris-idea/python.toml` in the project, and the running
+   language server is told the new interpreter without a restart.
+
+The same commands are in **Tools › Python › Select Interpreter…** and
+**Tools › Python › New Virtual Environment**. A new environment is made with
+`<interpreter> -m venv .venv`.
+
+Environments that Poetry or Pipenv keep outside the project are not found. Create the
+environment in the project (`poetry config virtualenvs.in-project true`) or activate it before
+you start Ferris IDEA, so that `VIRTUAL_ENV` names it.
+
+If `pyrightconfig.json` or `[tool.pyright]` in `pyproject.toml` names a `venv`, that setting
+decides what pyright analyzes.
+
+## Install packages
+
+**View › Tool Windows › Python Packages** lists the packages of the selected environment, searches
+PyPI and installs. The installer follows the project:
+
+| The project has | Ferris IDEA runs |
+|---|---|
+| `uv.lock` or `[tool.uv]` | `uv pip install --python <interpreter> …` |
+| `poetry.lock` or `[tool.poetry]` | `poetry add name==version` when you add from the index |
+| an environment made by `uv venv`, or one without pip | uv |
+| anything else | `<interpreter> -m pip install …` |
+
+## Run a file
+
+1. Open a file with `if __name__ == "__main__":`. The gutter shows ▶ on that line.
+2. **Run › Run Current File** (<kbd>⌃</kbd><kbd>⇧</kbd><kbd>R</kbd>) runs it with the selected
+   interpreter; the output appears in the Run tool window.
+
+For arguments, environment variables or another working folder, add a **Python file**
+configuration in **Run › Edit Configurations…**
+([Run configurations](/guides/run-debug/run-configurations/)).
+
+## Run tests with pytest
+
+1. Declare pytest in `pyproject.toml` (or install it). The run list then shows **pytest** under
+   "Detected from build files".
+2. In `test_*.py` and `*_test.py` files the gutter shows ▶ on every `test…` function and `Test…`
+   class; Run Current File with the caret in one runs just that test as `file::Class::name`.
+3. The result tree shows each test with its time; see [Run tests](/guides/run-debug/tests/).
+
+Plain `unittest` runs are not read into the tree.
+
+## Debug
+
+1. Set a breakpoint (<kbd>⌘</kbd><kbd>F8</kbd>).
+2. **Run › Debug Current File** (<kbd>⌃</kbd><kbd>⇧</kbd><kbd>D</kbd>). The program runs with the
+   selected interpreter under debugpy and stops at the breakpoint.
+3. Step, look at variables and evaluate as described in [Debug a program](/guides/run-debug/debug/).
+   **Show Referring Objects…** in the Variables menu works for Python only.
+
+To debug a process that is already running, or one started with `debugpy --listen`, use
+[Attach to Process](/guides/run-debug/attach-and-hot-swap/).
+
+## Format and organize imports
+
+- **Reformat Code** (<kbd>⌥</kbd><kbd>⌘</kbd><kbd>L</kbd>) uses the first of: ruff in the selected
+  environment, ruff on the `PATH`, black in the environment, black on the `PATH`. Ferris IDEA
+  installs neither. In a project you have not trusted, the environment's tools do not run.
+- **Code › Optimize Imports** (<kbd>⌃</kbd><kbd>⌥</kbd><kbd>O</kbd>) runs
+  `ruff check --select F401,I --fix-only` when ruff is there. Without ruff it removes the imports
+  the server marks unused and sorts nothing.
+
+## Refactor
+
+pyright offers no extract or inline, so Ferris IDEA does these itself: **Extract Variable**
+(<kbd>⌥</kbd><kbd>⌘</kbd><kbd>V</kbd>), **Extract Constant**, **Extract Method**
+(<kbd>⌥</kbd><kbd>⌘</kbd><kbd>M</kbd>) and **Inline Variable** (<kbd>⌥</kbd><kbd>⌘</kbd><kbd>N</kbd>).
+Rename comes from the server.
+
+## Limits
+
+- No inline of functions, methods or parameters, and no Extract Field or Extract Parameter.
+- Optimize Imports without ruff does not sort.
+- Interpreters outside the project made by Poetry or Pipenv are not found.
+- The ruff linter is not run; Ferris IDEA's own Python inspections (unused import and variable,
+  bare `except`, shadowed names, unresolved names, method could be static) and the server's
+  diagnostics are.
+- The debug adapter runs with `python3` from the `PATH`, not with the selected interpreter.
+
+## When it does not work
+
+- **"No Python language server: … not found"**: install one of the three servers.
+- **"Cannot debug Python: debugpy is not installed (pip install debugpy)"**: install debugpy into
+  the `python3` on your `PATH`, not only into the project's environment.
+- **Imports are marked unresolved**: the selected interpreter is not the one with the packages;
+  click the interpreter in the status bar and choose the project's environment.
+
+## Shortcuts
+
+<ShortcutFinder ids={['RunClass', 'DebugClass', 'ReformatCode', 'OptimizeImports', 'IntroduceVariable', 'ExtractMethod', 'Inline']} />
+
+## For agents
+
+<ToolExplorer names={['python_environments', 'python_select_interpreter', 'python_create_venv', 'python_search_packages', 'python_install_packages', 'python_package_info', 'python_language_server', 'format_file', 'optimize_imports']} />

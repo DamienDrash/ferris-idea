@@ -7,13 +7,164 @@
 #   2. the app in /Applications or ~/Applications (DMG or `brew install --cask`)
 #   3. Homebrew's and the system's bin folders, the Debian package's /usr/bin
 #   4. `ferris-idea` on PATH
+#
+# When no Ferris IDEA is installed, or the project folder does not exist, the launcher does not
+# exit before the handshake: an MCP client would only report a server that crashed on start. It
+# answers over stdio itself (`not_ready` below): `initialize` with the reason in its
+# instructions, `ping`, `tools/list` with no tools, and every `tools/call` with the JSON-RPC error
+# -32602 that names the reason and the fix. It offers no tool: without the IDE there is none. It
+# ends with exit code 0 when the client closes standard input or sends SIGTERM. The reason also
+# goes to standard error, which clients keep as the server's log; standard output carries only
+# JSON-RPC.
 set -eu
 
-if [ $# -ne 1 ] || [ -z "$1" ]; then
+if [ $# -ne 1 ]; then
   echo "ferris-idea-mcp: give exactly one project folder" >&2
   exit 64
 fi
 
+here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+
+# The bundle's version, from its manifest.json (`"version": "1.6.0",`).
+bundle_version() {
+  v=$(sed -n 's/^  "version": "\([0-9A-Za-z.+-]*\)",$/\1/p' "$here/../manifest.json" 2>/dev/null | head -n 1)
+  echo "${v:-unknown}"
+}
+
+# Escapes a text for a JSON string, character by character (the awks of macOS, Debian and BusyBox
+# differ in how gsub treats a backslash): backslash and quote get one, line breaks become \n and
+# other control characters a space.
+json_text() {
+  printf '%s\n' "$1" | awk '
+    BEGIN { ORS = ""; for (i = 1; i < 32; i++) control = control sprintf("%c", i) }
+    {
+      if (NR > 1) print "\\n"
+      for (i = 1; i <= length($0); i++) {
+        c = substr($0, i, 1)
+        if (c == "\\" || c == "\"") print "\\" c
+        else if (index(control, c) > 0) print " "
+        else print c
+      }
+    }'
+}
+
+# Reads one JSON-RPC message (one line) and prints `<id>\t<method>`: the raw id token of the top
+# level ("-" when there is none) and the method ("-" when there is none). Prints `!` for a line
+# that is not a JSON object. Only the top level counts, so an "id" or "method" inside params does
+# not; strings are read with their escapes.
+read_message() {
+  printf '%s\n' "$1" | awk '
+    function skip_ws() { while (pos <= n && index(" \t\r\n", substr(s, pos, 1)) > 0) pos++ }
+    function read_string(   start, c) {
+      start = pos; pos++
+      while (pos <= n) {
+        c = substr(s, pos, 1)
+        if (c == "\\") { pos += 2; continue }
+        pos++
+        if (c == "\"") return substr(s, start, pos - start)
+      }
+      bad = 1; return ""
+    }
+    function skip_value(   c, depth, start) {
+      skip_ws(); start = pos; c = substr(s, pos, 1)
+      if (c == "\"") return read_string()
+      if (c == "{" || c == "[") {
+        depth = 0
+        while (pos <= n) {
+          c = substr(s, pos, 1)
+          if (c == "\"") { read_string(); continue }
+          if (c == "{" || c == "[") depth++
+          else if (c == "}" || c == "]") { depth--; if (depth == 0) { pos++; return substr(s, start, pos - start) } }
+          pos++
+        }
+        bad = 1; return ""
+      }
+      while (pos <= n && index(",} \t\r\n", substr(s, pos, 1)) == 0) pos++
+      if (pos == start) bad = 1
+      return substr(s, start, pos - start)
+    }
+    {
+      s = $0; n = length(s); pos = 1; bad = 0; id = "-"; method = "-"
+      skip_ws()
+      if (substr(s, pos, 1) != "{") { print "!"; exit }
+      pos++; skip_ws()
+      if (substr(s, pos, 1) == "}") { print "-\t-"; exit }
+      while (pos <= n && !bad) {
+        skip_ws()
+        if (substr(s, pos, 1) != "\"") { bad = 1; break }
+        key = read_string(); skip_ws()
+        if (substr(s, pos, 1) != ":") { bad = 1; break }
+        pos++
+        value = skip_value()
+        if (key == "\"id\"") id = value
+        else if (key == "\"method\"") method = value
+        skip_ws(); c = substr(s, pos, 1)
+        if (c == ",") { pos++; continue }
+        if (c == "}") break
+        bad = 1
+      }
+      if (bad) { print "!"; exit }
+      if (method != "-") { method = substr(method, 2, length(method) - 2) }
+      print id "\t" method
+    }'
+}
+
+# The protocol version a client asks for in `initialize`, if it is one this answer follows.
+protocol_of() {
+  p=$(printf '%s\n' "$1" | sed -n 's/.*"protocolVersion"[[:space:]]*:[[:space:]]*"\([0-9-]*\)".*/\1/p')
+  case "$p" in
+    2025-11-25 | 2025-06-18 | 2025-03-26 | 2024-11-05) echo "$p" ;;
+    *) echo 2025-11-25 ;;
+  esac
+}
+
+# Serves MCP over stdio without the IDE. $1 is the reason code, $2 the reason in words.
+not_ready() {
+  code=$1
+  echo "ferris-idea-mcp: $2" >&2
+  echo "ferris-idea-mcp: answering MCP without tools until this is fixed" >&2
+  reason=$(json_text "$2")
+  version=$(json_text "$(bundle_version)")
+  trap 'exit 0' TERM INT HUP
+  while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in *[![:space:]]*) ;; *) continue ;; esac
+    parsed=$(read_message "$line")
+    if [ "$parsed" = "!" ]; then
+      printf '%s\n' '{"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"Parse error: not a JSON object"}}'
+      continue
+    fi
+    tab=$(printf '\t')
+    id=${parsed%%"$tab"*}
+    method=${parsed#*"$tab"}
+    # A notification (no id) gets no answer, and a response (no method) is not a request.
+    [ "$id" = "-" ] && continue
+    [ "$method" = "-" ] && continue
+    case "$method" in
+      initialize)
+        printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"%s","capabilities":{"tools":{"listChanged":false}},"serverInfo":{"name":"ferris-idea","title":"Ferris IDEA","version":"%s"},"instructions":"Ferris IDEA is not ready, so this server offers no tools: %s"}}\n' \
+          "$id" "$(protocol_of "$line")" "$version" "$reason"
+        ;;
+      ping)
+        printf '{"jsonrpc":"2.0","id":%s,"result":{}}\n' "$id"
+        ;;
+      tools/list)
+        printf '{"jsonrpc":"2.0","id":%s,"result":{"tools":[]}}\n' "$id"
+        ;;
+      tools/call)
+        printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32602,"message":"No tool is available: %s","data":{"reason":"%s"}}}\n' \
+          "$id" "$reason" "$code"
+        ;;
+      *)
+        printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32601,"message":"Method not found"}}\n' "$id"
+        ;;
+    esac
+  done
+  exit 0
+}
+
+install_hint="Install it: on macOS \`brew install --cask damiendrash/tap/ferris-idea\` or the DMG, on Linux the .deb, AppImage or archive of https://github.com/DamienDrash/ferris-idea/releases/latest. Then restart the MCP client, or set \"Ferris IDEA program\" in the extension's settings."
+
+program=""
 for candidate in \
   "${FERRIS_IDEA_PROGRAM:-}" \
   /Applications/FerrisIDEA.app/Contents/MacOS/ferris-idea \
@@ -23,12 +174,15 @@ for candidate in \
   /usr/bin/ferris-idea \
   "$(command -v ferris-idea 2>/dev/null || true)"; do
   if [ -n "$candidate" ] && [ -f "$candidate" ] && [ -x "$candidate" ]; then
-    exec "$candidate" mcp "$1"
+    program=$candidate
+    break
   fi
 done
 
-echo "ferris-idea-mcp: Ferris IDEA is not installed. Install it first:" >&2
-echo "  macOS:  brew install --cask damiendrash/tap/ferris-idea" >&2
-echo "  Linux:  the .deb, AppImage or archive of https://github.com/DamienDrash/ferris-idea/releases/latest" >&2
-echo "Then restart the MCP client, or set \"Ferris IDEA program\" in the extension's settings." >&2
-exit 69
+if [ -z "$program" ]; then
+  not_ready not_installed "Ferris IDEA is not installed. $install_hint"
+fi
+if [ -z "$1" ] || [ ! -d "$1" ]; then
+  not_ready no_project_folder "the project folder \"$1\" does not exist or is not a folder. Choose an existing folder as \"Project folder\" in the extension's settings."
+fi
+exec "$program" mcp "$1"

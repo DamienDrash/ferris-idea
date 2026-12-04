@@ -1,0 +1,94 @@
+---
+title: Read history and blame
+description: Browse the commit graph in the Git log, filter it by branch, author, date and path, act on a commit, and see who last changed each line with Annotate with Git Blame.
+sidebar:
+  order: 4
+---
+import ShortcutFinder from '../../../../components/ShortcutFinder.astro';
+import ToolExplorer from '../../../../components/ToolExplorer.astro';
+import Status from '../../../../components/Status.astro';
+import Screenshot from '../../../../components/Screenshot.astro';
+import logShot from '../../../../assets/shots/git-log.webp';
+
+The Git tool window's **Log** shows the history of every branch as a graph, and the gutter of an
+editor can show, line by line, the commit that last changed it. Log and blame:
+<Status is="works" />.
+
+## Open the log
+
+Press <kbd>⌘</kbd><kbd>9</kbd> (<kbd>Alt</kbd><kbd>9</kbd>) or click **Git** on the stripe. The
+**Log** tab lists up to 1,000 commits of all branches and tags, newest first:
+
+- the graph, with branch and tag labels on their commits;
+- the author (with `*` when someone else committed it) and the date, written the way your system
+  writes dates ("Today 14:05");
+- commits of the checked-out branch slightly tinted.
+
+The pane on the left lists **HEAD (Current Branch)**, **Local** and **Remote** branches with
+incoming and outgoing counters, and buttons for New Branch…, Checkout Selected Branch, Fetch and
+favourites. The pane on the right shows the selected commit: hash, author, date, parents, the whole
+message and the changed files. <kbd>↩</kbd> or <kbd>⌘</kbd><kbd>D</kbd> on a file shows its diff.
+
+The log follows commits made outside Ferris IDEA within two seconds.
+
+<Screenshot src={logShot} alt="The Git tool window's Log tab: the filter field Text or hash and the filters Branch, User, Date and Paths; on the left HEAD (Current Branch) and the local branches main and price-update; the graph with six commits by Robin Park and Sam Okafor, the labels main and price-update, and dates such as Yesterday 16:30" what="Git log of a throwaway demo repository with two branches" how="ferris-idea drive screenshot" build="v1.6.0 release build" date="2026-12-04" />
+
+## Filter the log
+
+- **Text or hash**: the field above the list. <kbd>⌥</kbd><kbd>R</kbd> makes it a regular
+  expression, <kbd>⌥</kbd><kbd>C</kbd> case-sensitive.
+- **Branch**, **User**, **Date** (all, last 24 hours, 7, 30 or 365 days) and **Paths** in the filter
+  bar; the clear button resets them all.
+- **History of one file:** **Show History**, entry 4 of the VCS Operations popup
+  (<kbd>⌃</kbd><kbd>V</kbd>, <kbd>Alt</kbd><kbd>`</kbd>), opens the log filtered to the current file.
+
+## Act on a commit
+
+Right-click a commit, or press <kbd>⇧</kbd><kbd>F10</kbd>. Entries that cannot be used right now
+are disabled, and the menu's last line says why.
+
+| Group | Entries |
+|---|---|
+| Copy and apply | **Copy Revision Number** (<kbd>⌥</kbd><kbd>⇧</kbd><kbd>⌘</kbd><kbd>C</kbd>), **Copy as Patch**, **Cherry-Pick** (<kbd>⌥</kbd><kbd>↩</kbd>) |
+| Look | **Checkout Revision**, **Show Repository at Revision**, **Compare with Local**, **Show Diff** (<kbd>⌘</kbd><kbd>D</kbd>) |
+| Undo | **Reset Current Branch to Here…** (Soft, Mixed, Hard or Keep), **Revert Commit**, **Undo Commit** |
+| Rewrite | **Edit Commit Message…** (<kbd>F2</kbd>), **Fixup…**, **Squash Into…**, **Drop Commit**, **Interactively Rebase from Here…** (<kbd>⌥</kbd><kbd>I</kbd>), **Push All up to Here…** |
+| Name | **Branch '…'** submenus, **New Branch…** (<kbd>⌥</kbd><kbd>⌘</kbd><kbd>N</kbd>), **New Tag…** |
+| Move | **Go to Child Commit** (<kbd>←</kbd>), **Go to Parent Commit** (<kbd>→</kbd>) |
+
+- **Reset Hard** first stashes your local changes as "Ferris IDEA: before hard reset to …", so they
+  can be brought back with Unstash.
+- **Revert Commit** creates a commit that undoes the selected one; if that conflicts, it is aborted
+  and nothing changes.
+- **Undo Commit** takes back the last commit and keeps its changes in your working tree.
+- **New Tag…** creates lightweight tags; annotated tags are not available.
+
+## See who changed each line
+
+1. In an editor, choose **Git › Current File › Annotate with Git Blame**, right-click the gutter and
+   choose it there, or type "Annotate" in Find Action. There is no
+   default shortcut.
+2. A column appears next to the line numbers with the date and author of each line's last commit
+   (lines you changed and did not commit say "not committed"). Older and newer commits have
+   different shades.
+3. Hover a line for the commit's card; click it to open the Git log at that commit.
+4. Right-click the column for **Close Annotations**, **Show in Git Log** and **Copy Revision
+   Number**.
+
+Annotations belong to one editor view, so a split view can show them on one side only. They follow
+your edits.
+
+Annotating an older revision, ignoring whitespace and blame text at the end of the line are not
+available.
+
+## Keys
+
+<ShortcutFinder ids={['ActivateVersionControlToolWindow', 'VcsHistory.ShowAllAffected', 'Git.New.Branch.In.Log', 'Git.Reword.Commit', 'GotoAction']} />
+
+## For agents
+
+Reading history needs no right. Commit actions that change something (reset, revert, cherry-pick,
+reword, tag) need the right `vcs-write`; `git_commit_action` without an action lists the entries for
+a commit with the reason any is disabled.
+
+<ToolExplorer names={['git_log', 'git_show', 'git_blame', 'git_commit_action']} />

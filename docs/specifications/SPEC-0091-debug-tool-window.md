@@ -1,6 +1,7 @@
 # SPEC-0091: Debugging in the window
 
-- **Version:** 22 · **Date:** 2026-11-16 (v22 (v20 and v21 are taken by #891 and #902): a value with line breaks after a line of code is put on one line too, behaviour 13, AK-27; hand test 20 of the beta of workflow (a); v20: Jump to Type Source from the Variables list, behaviour 45, AK-28 (AK-25 is taken by v13, AK-26 by #902, AK-27 by v22); eleventh package of docs/research/KEYMAP_COVERAGE.md); 2026-11-16 (v21: the expression field's history with ↑ and ↓,
+- **Version:** 24 · **Date:** 2026-12-04 (v24: behaviour 9 names where breakpoints are kept since
+  SPEC-0303 behaviour 14, `.ferris-idea/breakpoints.toml`; no change of behaviour); 2026-12-04 (v23: Step Over on a Python line that leaves its function stops in the caller, behaviour 47, AK-29; found while writing the documentation site); 2026-11-16 (v22 (v20 and v21 are taken by #891 and #902): a value with line breaks after a line of code is put on one line too, behaviour 13, AK-27; hand test 20 of the beta of workflow (a); v20: Jump to Type Source from the Variables list, behaviour 45, AK-28 (AK-25 is taken by v13, AK-26 by #902, AK-27 by v22); eleventh package of docs/research/KEYMAP_COVERAGE.md); 2026-11-16 (v21: the expression field's history with ↑ and ↓,
   behaviour 46, AK-26, and a condition that cannot be evaluated told in the window with a real
   debugpy; F-071 checked without a screen; behaviour 45 belongs to v20 on another branch); 2026-11-14 (v19: Quick Evaluate Expression, behaviour 44, AK-24; eighth package of docs/research/KEYMAP_COVERAGE.md; v18: Go files and Go tests through Delve, SPEC-0039 v7; v17: a breakpoint the session cannot bind is hollow, SPEC-0127 v5, OBS-0035 L14; v16: JVM values in one form with the size of collections, no `this` row in a frame without a receiver, OBS-0035 L11 and L12; v15: values at the end of a line are placed one after the other; v14: a value with line breaks stays on one row; v2: Python scripts through debugpy; v3: evaluate expression,
   breakpoints kept across restarts; v4: Node.js scripts through js-debug; v5: watches, threads, values
@@ -110,7 +111,11 @@ the editor.
    text, so it never overlaps what is typed. [GEN]
 9. **Breakpoints kept (v3):** the breakpoints of the workspace are saved in `.ferris-idea/breakpoints`, one
    file per line as `path:line,line` (path relative to the workspace, 1-based lines). The file is
-   written on every change and removed when there are none. Like the other machine-local state it is
+   written on every change and removed when there are none. **v24:** since SPEC-0303 behaviour 14 the
+   file is `.ferris-idea/breakpoints.toml`, one `[[breakpoint]]` table per line breakpoint (`file`
+   relative to the workspace, 1-based `line`) together with its properties (SPEC-0127); the
+   `.ferris-idea/breakpoints` of older versions is read while it does not exist and renamed to
+   `breakpoints.bak` on the first save. Like the other machine-local state it is
    listed in the generated `.ferris-idea/.gitignore`, and an outdated generated ignore file is refreshed.
    An opened file gets its saved breakpoints (lines past its end are dropped). `Debug` sends all
    breakpoints of the workspace, also those of files without an open editor, so closing a tab no
@@ -438,6 +443,14 @@ the editor.
     (behaviour 22); in a code fragment ↑ and ↓ move between its lines. Agents send their own
     expressions to `debug_evaluate` and need no history. [GEN: an expression field remembers its
     entries as a shell or a console does]
+47. **Step Over that leaves a Python function (v23):** Step Over (the window, `debug_resume`
+    `next`) on a Python line that leaves its function — a `return` statement, or the function's
+    last line — stops in the caller right after the call, on the calling line. debugpy's own step
+    stops only at the caller's next line, so a call on the caller's last line (the `__main__`
+    block's `print(main())`) ran the program to its end. Such a step is sent as Step Out. A line
+    inside a loop, a `try` or its handlers, a class body and module level keep debugpy's step
+    (more of the function may run). [GEN: Step Over at the end of a function returns to the
+    caller]
 
 ## Acceptance criteria
 - **AK-1** Breakpoint lines follow inserted, removed and joined lines; the variables tree fetches
@@ -567,6 +580,12 @@ the editor.
   shows its values after the lines (`workflow_a_beta_handtests.rs::hand_test_20_debug_node`, with
   js-debug). In the window on the screen: hand test 20.
 - **AK-28 (v20, behaviour 45)** Unit test `workbench_keymap_eleventh::tests::the_type_to_look_for`.
+- **AK-29 (v23, behaviour 47)** Unit test `session::tests::python_lines_that_leave_their_function`
+  (return, last line, loop, `try`, class body, module level); with a real debugpy
+  `crates/debugger/tests/it/python_step_return.rs`: Step Over on the `return` of a function
+  called from module level and from another function stops on the calling line, also when the
+  call is the `__main__` block's last line, waiting in the window's slices after an evaluation.
+  Skipped without debugpy.
 
 ## Out of scope
 Conditional breakpoints and logpoints in the UI (the session supports them, SPEC-0039), a breakpoints

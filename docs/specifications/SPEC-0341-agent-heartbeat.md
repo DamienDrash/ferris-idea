@@ -1,6 +1,8 @@
 # SPEC-0341: Heartbeat for agents (watchdog)
 
-- **Version:** 1 · **Date:** 2026-11-17
+- **Version:** 2 · **Date:** 2026-12-04 (v2 2026-12-04, v1 2026-11-17)
+- **Changes in v2:** the agent host of SPEC-0348 is the watchdog's host, and a beat runs the rounds
+  (behaviours 19–22, AK-8); "Hosting agents" and "The timer" leave Out of scope.
 - **Sources:** `GEN` (watchdogs and supervisors of long-running processes: progress timeouts,
   restart limits with back-off, escalation to a person instead of restarting forever); ADR-0023
   rule 9 (visible state per agent, "unknown" never idle), rule 7 (safety rules for MCP tools),
@@ -119,6 +121,33 @@ state and its MCP tools exist now.
     file. Values outside the bounds of behaviour 15 are refused with the bound. Unknown agent ids
     in `acknowledge` are refused. [ADR-0008, ADR-0023 rule 7]
 
+### Host and beat (v2)
+19. **The agent host is the host.** The watchdog watches the agents hosted by the process that runs
+    the beat (behaviour 20), by their hosted ids (SPEC-0348 behaviour 1). An observation is the
+    agent's state (the same seven names), its process (`gone` once it ended, else `alive`), its
+    progress counter (SPEC-0348 behaviour 9) and its spending: 0 cents for an agent whose sandbox
+    lists no hosts — it can reach no paid service (SPEC-0348 v4 behaviour 38) — and not reported
+    otherwise, since the host does not count money. The host keeps no resumable session
+    (`session/load` is not supported yet), so a dead agent is escalated (behaviour 7). [SPEC-0348]
+20. **Waking.** An idle agent gets the wake prompt as its next prompt (SPEC-0348 behaviour 6). A
+    hung one is `working` with its turn still open, where a prompt would be refused: the host first
+    cancels the turn (`session/cancel`), waits up to 10 seconds for it to end, and then sends the
+    wake prompt; a turn that does not end makes the wake fail, and the watchdog escalates with that
+    reason (behaviour 10). [GEN, SPEC-0348]
+21. **The beat.** One round of the watchdog and one of the scheduler (SPEC-0342 v2) run every 15
+    seconds in the process that holds the workspace's beat lock: the file
+    `agent-beat-<16 hex digits>.lock` beside the grant file, named by the start of the SHA-256 of
+    the resolved workspace path, locked exclusively and held for the life of the process. Another
+    process of the same workspace runs no round, so no two watchdogs write the same state and no
+    run starts twice. Each round reads the configuration, the state and the grants afresh and saves
+    the state when it changed. The beat starts with the agent host of an MCP server (the window's
+    and `ferris-idea mcp`) and ends with it. Without a known settings folder there is no beat.
+    [GEN, ADR-0023 rule 16]
+22. **Notices.** A notice of the watchdog (behaviours 6, 10) is recorded in the workspace's
+    notifications (SPEC-0061 behaviour 64), an escalation as an error. `agent_watch_status` and
+    `schedule_list` answer `host`: whether this process runs the beat, another process holds it,
+    or no settings folder is known. [SPEC-0061, ADR-0008]
+
 ## Acceptance criteria
 - **AK-1** Given a fake host and a fake clock, when a working agent makes no progress for
   `stall_after` and an idle one for `idle_after`, then each is woken once with the configured
@@ -147,12 +176,16 @@ state and its MCP tools exist now.
   out of bounds and unknown agents, and with the right writes the file, keeps the prompt and
   acknowledges an escalation (behaviours 17, 18).
 
+- **AK-8** v2: given a fake ACP agent hosted in its sandbox that hangs in a turn and a watchdog
+  with a fake clock, then after `stall_after` the turn is cancelled and the agent gets the wake
+  prompt as its next turn, which it answers; an agent with a listed host reports no spending; a
+  second beat lock on the same workspace is refused; the round's state is saved
+  (`agent_host::beat::tests`) (behaviours 19–21).
+
 ## Out of scope
-- Hosting agents (ACP client, terminal agents with state detection): ROADMAP M11.2, M11.3, M19.5.
-  Until then no agent is watched in a running Ferris IDEA; the model, its configuration, its state
-  and its tools are ready for the host to plug in.
-- The timer that runs the rounds in the window or a headless server, and notices in the window;
-  they come with the host.
+- Terminal agents with state detection (ROADMAP M11.3) and resuming a dead agent's session
+  (`session/load`; behaviour 19).
+- Agents hosted by another process than the one that holds the beat (behaviour 21).
 - Changing the wake prompt from the window's settings; until then the user edits the file.
 - Per-agent configuration (one configuration per workspace in this version).
 

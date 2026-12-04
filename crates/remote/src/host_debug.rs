@@ -2,13 +2,14 @@
 //! bytes travel over a session stream instead of a local process or port. The link rewrites
 //! source paths between the stand-in folder and the host folder (behaviour 14) and survives a
 //! break of the session: output comes back from the offset the window has and input is resent
-//! from the offset the adapter has (behaviour 7).
+//! from the offset the adapter has (behaviour 7). A link that cannot come back ends with a reason
+//! the debugger gets instead of a broken pipe (v13 behaviour 19).
 
 use std::collections::VecDeque;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use ferris_idea_debugger::{DapClient, DapConnect, DapError, FnHost, PathMap};
@@ -24,20 +25,45 @@ const KEPT_INPUT: usize = 1 << 20;
 /// How long a stopped link waits for the session to come back.
 const REATTACH: Duration = Duration::from_secs(300);
 
-/// How the host is reached: a window's live project or a connection of a headless one.
+/// Where a project held without a window stands at the moment.
+pub enum Reach {
+    /// Connected through this connection.
+    Connected(Connection),
+    /// Without a connection, or busy reconnecting; it may come back.
+    Away,
+    /// Closed: it does not come back.
+    Closed,
+}
+
+/// The current state of a project held without a window, asked again whenever the link needs it.
+pub type Held = Arc<dyn Fn() -> Reach + Send + Sync>;
+
+/// How the host is reached: a window's live project or a project held without a window.
 #[derive(Clone)]
 pub enum HostLink {
     /// A project window, which reconnects by itself.
     Live(LiveProject),
-    /// A connection that ends the session when it breaks.
-    Connection(Connection),
+    /// A project held without a window (an agent's, `SPEC-0322` v13 behaviour 19): its connection
+    /// of the moment, which a reconnection of the project replaces.
+    Held(Held),
 }
 
 impl HostLink {
     fn connection(&self) -> Option<Connection> {
         match self {
             HostLink::Live(l) => l.host_connection(),
-            HostLink::Connection(c) => Some(c.clone()),
+            HostLink::Held(h) => match h() {
+                Reach::Connected(c) if c.alive() => Some(c),
+                _ => None,
+            },
+        }
+    }
+
+    /// Whether the project is closed, so the link cannot come back.
+    fn closed(&self) -> bool {
+        match self {
+            HostLink::Live(_) => false,
+            HostLink::Held(h) => matches!(h(), Reach::Closed),
         }
     }
 
@@ -45,7 +71,13 @@ impl HostLink {
     pub fn call(&self, method: &str, params: Value, limit: Duration) -> Result<Value, RpcError> {
         match self {
             HostLink::Live(l) => l.host_call(method, params, limit),
-            HostLink::Connection(c) => c.call(method, params, limit),
+            HostLink::Held(_) => match self.connection() {
+                Some(c) => c.call(method, params, limit),
+                None => Err(RpcError::new(
+                    ErrorCode::Unavailable,
+                    "the remote project is not connected",
+                )),
+            },
         }
     }
 }
@@ -198,6 +230,7 @@ fn client_on(
 ) -> DapClient {
     let (out_tx, out_rx) = channel::<Vec<u8>>();
     let (in_tx, in_rx) = channel::<Vec<u8>>();
+    let end = Arc::new(OnceLock::new());
     let worker = Worker {
         link: link.clone(),
         session: session.to_owned(),
@@ -209,6 +242,7 @@ fn client_on(
         sent: 0,
         kept: VecDeque::new(),
         owner,
+        end: end.clone(),
     };
     std::thread::Builder::new()
         .name("host-debug".into())
@@ -223,6 +257,7 @@ fn client_on(
         None,
         paths,
     )
+    .with_end(end)
 }
 
 struct ChanWriter(Sender<Vec<u8>>);
@@ -282,6 +317,8 @@ struct Worker {
     sent: u64,
     kept: VecDeque<u8>,
     owner: bool,
+    /// Why the link ended for good, for the debugger's next request.
+    end: Arc<OnceLock<String>>,
 }
 
 /// Why a reattachment did not happen.
@@ -364,13 +401,12 @@ impl Worker {
                 }
             }
             if since.elapsed() > REATTACH {
-                return Err(Gave::Up("the connection did not come back".into()));
+                return Err(Gave::Up("it did not come back within 5 minutes".into()));
             }
-            // A window reconnects by itself; a headless link is over with its connection.
-            if let HostLink::Connection(c) = &self.link
-                && !c.alive()
-            {
-                return Err(Gave::Up("the session ended".into()));
+            // A window reconnects by itself, a held project when its owner reconnects it; a closed
+            // one does not come back.
+            if self.link.closed() {
+                return Err(Gave::Up("the remote project was closed".into()));
             }
             let Some(conn) = self.link.connection() else {
                 std::thread::sleep(Duration::from_millis(200));
@@ -434,9 +470,12 @@ impl Worker {
                     }
                     Err(gave) => {
                         let why = match &gave {
-                            Gave::Up(why) => why.as_str(),
-                            _ => "the debug adapter ended on the host",
+                            Gave::Up(why) => format!("connection to the host lost ({why})"),
+                            _ => "the debug adapter ended on the host".to_owned(),
                         };
+                        // Set before the channels close, so the debugger's next request fails
+                        // with this reason.
+                        let _ = self.end.set(why.clone());
                         let _ = self
                             .to_reader
                             .send(console_frame(&format!("The debug session ended: {why}")));
@@ -462,9 +501,7 @@ impl Worker {
         }
         let since = Instant::now();
         while since.elapsed() < REATTACH {
-            if let HostLink::Connection(c) = &self.link
-                && !c.alive()
-            {
+            if self.link.closed() {
                 return;
             }
             if self.link.connection().is_some() {

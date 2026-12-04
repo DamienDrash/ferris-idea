@@ -1,6 +1,8 @@
 # SPEC-0278: Project trust and safe mode
 
-- **Version:** 4 · **Date:** 2026-11-19 (v4: after *Don't Open* in the only project window the Welcome window comes, as after the last Close Project, behaviour 2, AK-9; OBS-0102 W1); 2026-11-14 (v3: Trusted Locations under Appearance & Behavior, SPEC-0337 behaviour 1, OBS-0048 S2; v1 2026-11-04; v2: in safe mode agents use no database connection of the project, and revoking trust through MCP needs the right `trust` — security review 2026-11-14, SPEC-0012 v3, SPEC-0053 v8)
+- **Version:** 5 · **Date:** 2026-12-04 (v5: behaviour 1 names the one exception SPEC-0094 v10
+  behaviour 14 made on 2026-11-18: a folder New Project has just made is trusted without the question;
+  no change of behaviour); 2026-11-19 (v4: after *Don't Open* in the only project window the Welcome window comes, as after the last Close Project, behaviour 2, AK-9; OBS-0102 W1); 2026-11-14 (v3: Trusted Locations under Appearance & Behavior, SPEC-0337 behaviour 1, OBS-0048 S2; v1 2026-11-04; v2: in safe mode agents use no database connection of the project, and revoking trust through MCP needs the right `trust` — security review 2026-11-14, SPEC-0012 v3, SPEC-0053 v8)
 - **Sources:** PO decision 2026-11-04 (PO-STATUS question 20: always ask, as the reference does);
   OBS-0003 (the reference asks on opening, also for a folder without build scripts; a safe-mode
   choice exists; the decision was lost after `SIGTERM`; the question was not reachable through the
@@ -25,7 +27,10 @@ until then opens it in safe mode: files open and can be edited, nothing of the p
 ### The question
 1. **Asked on opening.** When a project window opens on a folder that is not trusted (behaviour
    6), Ferris IDEA asks whether to trust it, as the reference does — also for a folder without build
-   files. [PO 2026-11-04, OBS-0003]
+   files. [PO 2026-11-04, OBS-0003] **v5:** the one exception is a folder New Project has just made,
+   holding nothing but what `git init` wrote: it is trusted as a project at once and opens without
+   the question (SPEC-0094 v10 behaviour 14, `project_popup_model::trust_new_project`); a clone still
+   asks.
 2. **Answers.** *Preview in Safe Mode* (the default answer, Return), *Trust Project*, *Trust
    Projects in "<parent>"* (trusts the parent folder, so every project below it, behaviour 6) and
    *Don't Open* (Escape: closes the window; the project was not opened, so it does not move to

@@ -4,4 +4,5 @@
 mod every_host;
 mod help_cli;
 mod room_stdio;
+mod workspaces_cli;
 mod wss_serve;

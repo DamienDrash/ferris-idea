@@ -1,17 +1,19 @@
 //! Remote hosts for Ferris IDEA (`SPEC-0121`): browse, edit and run on a machine reached by SSH.
 //!
 //! Everything goes through the system `ssh`, so the user's config, keys, agent and known hosts
-//! apply; on the host only POSIX tools are used. Opened files are copied into the local cache and
-//! written back on save with a check that nobody changed them on the host meanwhile. A folder can
-//! also be opened as a remote project (`SPEC-0317`): `ferris-idea serve` runs on the host and owns
-//! the documents; the session protocol (`ferris-idea-session`) runs over the SSH channel. A project
-//! window holds it as a [`live::LiveProject`], which reconnects by itself and never lets typing
-//! wait (`SPEC-0317` v3).
+//! apply; on the host only POSIX tools are used (Windows PowerShell on a Windows host). Opened
+//! files are copied into the local cache and written back on save with a check that nobody
+//! changed them on the host meanwhile. A folder can also be opened as a remote project
+//! (`SPEC-0317`): `ferris-idea serve` runs on the host and owns the documents; the session
+//! protocol (`ferris-idea-session`) runs over the SSH channel. A project window holds it as a
+//! [`live::LiveProject`], which reconnects by itself and never lets typing wait (`SPEC-0317` v3).
 
 mod backend;
 pub mod bootstrap;
 mod config;
+pub mod console;
 mod files;
+mod files_windows;
 pub mod host_debug;
 pub mod host_run;
 pub mod host_term;
@@ -37,6 +39,7 @@ pub mod testing;
 pub mod transfer;
 
 pub use bootstrap::{HostFamily, HostPlatform};
+pub use console::console_text;
 pub use host_run::{HostRun, RunTarget, start_host_run, watch_host_run};
 pub use host_term::{HostTerminal, TermOutput, TermPhase};
 pub use known_hosts::{HostKeyCheck, KnownHostsLookup, KnownKey};
@@ -59,8 +62,8 @@ pub use config::{
     HostInfo, HostSource, config_hosts, config_hosts_in, describe, host_list, ssh_config_file,
 };
 pub use files::{
-    EntryKind, MAX_FILE, NewEntry, RemoteEntry, RemoteFile, check_path, cksum, entry_order,
-    protects_home, sort_entries,
+    EntryKind, MAX_FILE, NewEntry, RemoteEntry, RemoteFile, check_host_path, check_path, cksum,
+    entry_order, protects_home, sort_entries,
 };
 pub use jump::{
     HOP_MARKER, MAX_HOPS, OWN_PROXY_COMMAND_LOG, OWN_PROXY_COMMAND_SETTING, Route, hop_script,

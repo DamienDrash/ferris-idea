@@ -6,12 +6,17 @@
 //! text. What the tiles are is [`crate::cockpit_model`]; the workbench computes them in the
 //! background (`workbench_cockpit.rs`).
 
-use ferris_idea_core::cockpit_settings::CockpitSettings;
+use std::collections::BTreeMap;
+
+use ferris_idea_core::cockpit_settings::{CockpitSettings, THRESHOLD_VALUES};
 use ferris_idea_ui::tooltip::Control;
-use gpui::{Context, EventEmitter, FocusHandle, Window, div, prelude::*, px};
+use gpui::{Context, Entity, EventEmitter, FocusHandle, Window, div, prelude::*, px};
 use serde_json::Value;
 
-use crate::cockpit_model::{COMPUTING, CockpitModel, PERIODS, TILES, TileView, detail, sparkline};
+use crate::cockpit_model::{
+    Bound, COMPUTING, CockpitModel, PERIODS, TILES, TileView, detail, sparkline,
+};
+use crate::editor_view::EditorView;
 use crate::palette::{Palette, Status};
 use crate::semantics::{Annotated, AxAction, Effect, Role, Semantics};
 use crate::tips::Tipped;
@@ -19,8 +24,8 @@ use crate::workbench_view::c;
 
 static REFRESH: Control = Control::new("cockpit-refresh", "Refresh")
     .detail("Computes the cockpit again; fetches connected pull requests");
-static CUSTOMIZE: Control =
-    Control::new("cockpit-customize", "Customize").detail("Chooses the tiles and the period");
+static CUSTOMIZE: Control = Control::new("cockpit-customize", "Customize")
+    .detail("Chooses the tiles, their order, the period and the thresholds");
 
 /// What the window asks the workbench to do.
 #[derive(Debug, Clone, PartialEq)]
@@ -35,6 +40,10 @@ pub enum CockpitEvent {
 pub struct CockpitToolView {
     model: CockpitModel,
     focus: FocusHandle,
+    /// The number fields of Customize's threshold rows, by value name (v4 behaviour 25).
+    fields: BTreeMap<String, Entity<EditorView>>,
+    /// Why Apply Thresholds saved nothing.
+    problem: Option<String>,
 }
 
 impl EventEmitter<CockpitEvent> for CockpitToolView {}
@@ -47,6 +56,8 @@ impl CockpitToolView {
         Self {
             model,
             focus: cx.focus_handle(),
+            fields: BTreeMap::new(),
+            problem: None,
         }
     }
 
@@ -72,9 +83,77 @@ impl CockpitToolView {
         cx.notify();
     }
 
-    /// Opens or closes Customize.
+    /// Opens or closes Customize; opening fills the threshold rows from the saved choice.
     pub fn set_customizing(&mut self, on: bool, cx: &mut Context<Self>) {
         self.model.set_customizing(on);
+        self.problem = None;
+        self.fields.clear();
+        if on {
+            let rows: Vec<(String, String)> = THRESHOLD_VALUES
+                .iter()
+                .map(|n| {
+                    let text = self
+                        .model
+                        .drafts()
+                        .get(*n)
+                        .map(|d| d.text.clone())
+                        .unwrap_or_default();
+                    ((*n).to_owned(), text)
+                })
+                .collect();
+            for (name, text) in rows {
+                let f = cx.new(EditorView::field);
+                f.update(cx, |f, cx| f.set_text(&text, cx));
+                self.fields.insert(name, f);
+            }
+        }
+        cx.notify();
+    }
+
+    /// Moves a chosen tile one place up or down and saves the order (v4 behaviour 25).
+    pub fn move_tile(&mut self, id: &str, up: bool, cx: &mut Context<Self>) {
+        self.model.move_tile(id, up);
+        cx.emit(CockpitEvent::Save(self.model.settings().clone()));
+        cx.notify();
+    }
+
+    /// Chooses None, Min or Max for the threshold row `name`.
+    pub fn set_threshold_bound(&mut self, name: &str, bound: Bound, cx: &mut Context<Self>) {
+        self.model.set_threshold_bound(name, bound);
+        cx.notify();
+    }
+
+    /// Types `text` into the number of the threshold row `name` (checks; a person types).
+    pub fn set_threshold_text(&mut self, name: &str, text: &str, cx: &mut Context<Self>) {
+        if let Some(f) = self.fields.get(name).cloned() {
+            f.update(cx, |f, cx| f.set_text(text, cx));
+        }
+        cx.notify();
+    }
+
+    /// Why Apply Thresholds saved nothing.
+    pub fn threshold_problem(&self) -> Option<&str> {
+        self.problem.as_deref()
+    }
+
+    /// Apply Thresholds: checks every row and saves them together, or names the wrong number and
+    /// saves nothing (v4 behaviour 25).
+    pub fn apply_thresholds(&mut self, cx: &mut Context<Self>) {
+        let texts: Vec<(String, String)> = self
+            .fields
+            .iter()
+            .map(|(n, f)| (n.clone(), f.read(cx).state.buffer.text()))
+            .collect();
+        for (name, text) in texts {
+            self.model.set_threshold_text(&name, &text);
+        }
+        match self.model.apply_thresholds() {
+            Ok(()) => {
+                self.problem = None;
+                cx.emit(CockpitEvent::Save(self.model.settings().clone()));
+            }
+            Err(e) => self.problem = Some(e),
+        }
         cx.notify();
     }
 
@@ -238,7 +317,150 @@ impl CockpitToolView {
             )
     }
 
-    /// Customize: the tiles to show and the period (behaviour 21); thresholds over MCP.
+    /// The order of the chosen tiles with ↑ and ↓ (v4 behaviour 25).
+    fn order(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let p = Palette::current();
+        let chosen = self.model.chosen();
+        let last = chosen.len().saturating_sub(1);
+        let items: Vec<_> = chosen
+            .iter()
+            .enumerate()
+            .map(|(at, id)| {
+                let title = TILES
+                    .iter()
+                    .find(|t| t.0 == id)
+                    .map_or(id.as_str(), |t| t.1)
+                    .to_owned();
+                let (up, down) = (id.clone(), id.clone());
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_0p5()
+                    .px_1()
+                    .rounded(px(4.))
+                    .border_1()
+                    .border_color(c(p.separator))
+                    .child(title.clone())
+                    .when(at > 0, |d| {
+                        d.child(self.button(
+                            format!("cockpit-up-{id}"),
+                            "↑".into(),
+                            false,
+                            cx,
+                            move |this, cx| this.move_tile(&up, true, cx),
+                        ))
+                    })
+                    .when(at < last, |d| {
+                        d.child(self.button(
+                            format!("cockpit-down-{id}"),
+                            "↓".into(),
+                            false,
+                            cx,
+                            move |this, cx| this.move_tile(&down, false, cx),
+                        ))
+                    })
+                    .semantics(
+                        Semantics::new(Role::ListItem)
+                            .name(format!("{title}, place {} of {}", at + 1, last + 1))
+                            .test_id(format!("cockpit-order-{id}")),
+                    )
+            })
+            .collect();
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_1()
+            .child(div().text_color(c(p.ui_dim)).child("Order"))
+            .children(items)
+            .semantics(
+                Semantics::new(Role::List)
+                    .name("Order")
+                    .test_id("cockpit-order"),
+            )
+    }
+
+    /// The threshold rows of the chosen tiles and Apply Thresholds (v4 behaviour 25).
+    fn thresholds(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let p = Palette::current();
+        let rows: Vec<_> = self
+            .model
+            .threshold_rows()
+            .into_iter()
+            .map(|(name, d)| (name.to_owned(), d.bound))
+            .collect();
+        let lines: Vec<_> = rows
+            .into_iter()
+            .map(|(name, bound)| {
+                let bounds: Vec<_> = Bound::ALL
+                    .iter()
+                    .map(|&b| {
+                        let n = name.clone();
+                        self.button(
+                            format!("cockpit-bound-{name}-{}", b.label().to_lowercase()),
+                            b.label().into(),
+                            b == bound,
+                            cx,
+                            move |this, cx| this.set_threshold_bound(&n, b, cx),
+                        )
+                    })
+                    .collect();
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .child(div().w(px(230.)).flex_none().child(name.clone()))
+                    .children(bounds)
+                    .when_some(self.fields.get(&name).cloned(), |d, f| {
+                        d.child(
+                            div()
+                                .w(px(90.))
+                                .h(px(22.))
+                                .px_1()
+                                .border_1()
+                                .border_color(c(p.separator))
+                                .rounded(px(4.))
+                                .opacity(if bound == Bound::None { 0.5 } else { 1. })
+                                .child(f),
+                        )
+                    })
+                    .semantics(
+                        Semantics::new(Role::Group)
+                            .name(format!("Threshold on {name}: {}", bound.label()))
+                            .test_id(format!("cockpit-threshold-{name}")),
+                    )
+            })
+            .collect();
+        div()
+            .flex()
+            .flex_col()
+            .gap_0p5()
+            .child(div().text_color(c(p.ui_dim)).child("Thresholds"))
+            .children(lines)
+            .child(div().flex().items_center().gap_1().child(self.button(
+                "cockpit-apply-thresholds".into(),
+                "Apply Thresholds".into(),
+                false,
+                cx,
+                |this, cx| this.apply_thresholds(cx),
+            )))
+            .when_some(self.problem.clone(), |d, e| {
+                d.child(
+                    div()
+                        .id("cockpit-threshold-problem")
+                        .text_color(c(p.error_text))
+                        .child(e.clone())
+                        .semantics(
+                            Semantics::new(Role::Status)
+                                .name(e)
+                                .test_id("cockpit-threshold-problem"),
+                        ),
+                )
+            })
+    }
+
+    /// Customize: the tiles to show, their order, the period and the thresholds (behaviour 21,
+    /// v4 behaviour 25).
     fn customize(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let p = Palette::current();
         let chosen = self.model.chosen();
@@ -272,6 +494,8 @@ impl CockpitToolView {
         div()
             .id("cockpit-customize-panel")
             .flex_none()
+            .max_h(px(340.))
+            .overflow_y_scroll()
             .px_2()
             .py_1()
             .flex()
@@ -288,11 +512,8 @@ impl CockpitToolView {
                     .child(div().text_color(c(p.ui_dim)).child("Period"))
                     .children(periods),
             )
-            .child(
-                div()
-                    .text_color(c(p.ui_dim))
-                    .child("Thresholds are set with the MCP tool cockpit_settings"),
-            )
+            .child(self.order(cx))
+            .child(self.thresholds(cx))
             .semantics(
                 Semantics::new(Role::Group)
                     .name("Customize")

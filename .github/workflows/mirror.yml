@@ -1,0 +1,130 @@
+# Optional one-way mirror of the public repository to code hosts in China (Gitee, AtomGit/GitCode)
+# (docs/PACKAGING.md, "Read-only mirrors"). GitHub stays the source of truth: this workflow only
+# pushes the branches named in MIRROR_BRANCHES and the release tags v* of THIS repository to the
+# mirrors, and never reads anything back.
+#
+# Off until the repository variable MIRROR_ENABLED is "true", and it runs only in
+# DamienDrash/ferris-idea (never in a fork). Rules as for ci.yml: GitHub-hosted runner, read-only
+# token, no third-party action (plain git and ssh of the runner). The push key comes only from a
+# secret of the environment `mirror`; the mirror host's SSH key is pinned by a variable, so the
+# first connection is not trusted blindly. No force push and no deletion at the mirror unless
+# MIRROR_ALLOW_FORCE or MIRROR_PRUNE is "true".
+#
+# Per target (GITEE, ATOMGIT), all optional; a target without its URL is skipped:
+#   variable MIRROR_<T>_URL          git@<host>:<owner>/ferris-idea.git; host gitee.com for GITEE,
+#                                    gitcode.com or atomgit.com for ATOMGIT
+#   variable MIRROR_<T>_KNOWN_HOSTS  the host's public SSH key line(s), checked against its fingerprint
+#   secret   MIRROR_<T>_SSH_KEY      private key without passphrase of the mirror account
+# Shared: MIRROR_ENABLED, MIRROR_BRANCHES (space-separated, default "main"), MIRROR_ALLOW_FORCE,
+# MIRROR_PRUNE.
+name: Mirror
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mirror
+  cancel-in-progress: false
+
+jobs:
+  mirror:
+    name: Mirror to ${{ matrix.target }}
+    if: github.repository == 'DamienDrash/ferris-idea' && vars.MIRROR_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: mirror
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: Gitee
+            key: GITEE
+            hosts: gitee.com
+          - target: AtomGit
+            key: ATOMGIT
+            hosts: atomgit.com gitcode.com
+    env:
+      SOURCE: https://github.com/DamienDrash/ferris-idea.git
+      KEY: ${{ matrix.key }}
+      HOSTS: ${{ matrix.hosts }}
+      URL: ${{ vars[format('MIRROR_{0}_URL', matrix.key)] }}
+      KNOWN_HOSTS: ${{ vars[format('MIRROR_{0}_KNOWN_HOSTS', matrix.key)] }}
+      BRANCHES: ${{ vars.MIRROR_BRANCHES || 'main' }}
+      ALLOW_FORCE: ${{ vars.MIRROR_ALLOW_FORCE }}
+      PRUNE: ${{ vars.MIRROR_PRUNE }}
+    steps:
+      - name: Check the configuration
+        id: config
+        env:
+          SSH_KEY: ${{ secrets[format('MIRROR_{0}_SSH_KEY', matrix.key)] }}
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$*"; exit 1; }
+          if [ -z "$URL" ]; then
+            echo "::notice::MIRROR_${KEY}_URL is not set: no mirror for this target"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          [ -n "$SSH_KEY" ] || fail "secret MIRROR_${KEY}_SSH_KEY is missing in the environment 'mirror'"
+          [ -n "$KNOWN_HOSTS" ] || fail "variable MIRROR_${KEY}_KNOWN_HOSTS is missing: pin the host's SSH key (docs/PACKAGING.md)"
+          [[ "$URL" =~ ^git@([a-z0-9.-]+):[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\.git$ ]] ||
+            fail "MIRROR_${KEY}_URL must have the form git@<host>:<owner>/<repository>.git"
+          host="${BASH_REMATCH[1]}"
+          case " $HOSTS " in
+            *" $host "*) ;;
+            *) fail "host $host is not a host of this target (allowed: $HOSTS)" ;;
+          esac
+          for b in $BRANCHES; do
+            git check-ref-format --branch "$b" > /dev/null 2>&1 || fail "MIRROR_BRANCHES: '$b' is not a branch name"
+          done
+          printf '%s\n' "$KNOWN_HOSTS" > "$RUNNER_TEMP/known_hosts"
+          ssh-keygen -F "$host" -f "$RUNNER_TEMP/known_hosts" > /dev/null ||
+            fail "MIRROR_${KEY}_KNOWN_HOSTS has no key for $host"
+          echo "skip=false" >> "$GITHUB_OUTPUT"
+
+      - name: Fetch branches and tags of the public repository
+        if: steps.config.outputs.skip == 'false'
+        run: |
+          set -euo pipefail
+          git init -q "$RUNNER_TEMP/src"
+          cd "$RUNNER_TEMP/src"
+          # Only this public repository, without credentials: nothing private can reach the mirror.
+          git fetch -q --no-tags "$SOURCE" '+refs/heads/*:refs/remotes/source/*' '+refs/tags/v*:refs/tags/v*'
+          for b in $BRANCHES; do
+            git rev-parse -q --verify "refs/remotes/source/$b" > /dev/null ||
+              { echo "::error::branch $b does not exist in $SOURCE"; exit 1; }
+          done
+
+      - name: Push to the mirror
+        if: steps.config.outputs.skip == 'false'
+        env:
+          SSH_KEY: ${{ secrets[format('MIRROR_{0}_SSH_KEY', matrix.key)] }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/src"
+          eval "$(ssh-agent -s)" > /dev/null
+          trap 'ssh-agent -k > /dev/null' EXIT
+          printf '%s\n' "$SSH_KEY" | ssh-add -q - ||
+            { echo "::error::MIRROR_${KEY}_SSH_KEY is not a private key without passphrase"; exit 1; }
+          export GIT_SSH_COMMAND="ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$RUNNER_TEMP/known_hosts"
+          plus=""; [ "$ALLOW_FORCE" = true ] && plus="+"
+          specs=()
+          for b in $BRANCHES; do specs+=("${plus}refs/remotes/source/$b:refs/heads/$b"); done
+          specs+=("${plus}refs/tags/v*:refs/tags/v*")
+          args=(--porcelain)
+          [ "$PRUNE" = true ] && args+=(--prune)
+          if ! git push "${args[@]}" "$URL" "${specs[@]}"; then
+            echo "::error::push to the $KEY mirror refused. 'rejected' or 'non-fast-forward': the mirror has commits or tags the source does not have; check them, then set MIRROR_ALLOW_FORCE=true for one run. 'Permission denied': the key is not on the mirror account. 'Host key verification failed': MIRROR_${KEY}_KNOWN_HOSTS does not match the host."
+            exit 1
+          fi
+          echo "Mirrored $BRANCHES and the tags v* to the $KEY mirror at $(git rev-parse --short "refs/remotes/source/${BRANCHES%% *}")."
+
+      - name: Remove the work folder
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/src" "$RUNNER_TEMP/known_hosts"

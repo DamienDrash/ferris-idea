@@ -1,6 +1,9 @@
 # SPEC-0326: Mobile core, iOS and Android clients (M17.2)
 
-- **Version:** 4 · **Date:** 2026-11-24 (v4: the second slice of M17.2, behaviours 14–28 and
+- **Version:** 5 · **Date:** 2026-12-04 (v5: the third slice of M17.2, behaviours 29–40 and
+  AK-30 to AK-40: a terminal on the host, test runs with their results, branches, fetch, pull and
+  push, and debugging a run configuration with breakpoints, stepping and variables;
+  v4 2026-11-24: the second slice of M17.2, behaviours 14–28 and
   AK-16 to AK-29: the host's folder instead of typing it, resuming after the app was suspended,
   editing with undo and conflict detection, search, runs, Git status and commit, a size limit
   while a stream arrives, QR pairing with the camera; v1 2026-11-09; v2: no retry after pairing, behaviour 6,
@@ -11,7 +14,8 @@
   [`ADR-0026`](../adr/0026-session-protocol-window-and-serve.md), SPEC-0317, SPEC-0318, SPEC-0321,
   SPEC-0324 and the Project Owner's order of 2026-11-09 and decision of the same evening (Android
   only as an APK for now, remote mode only), and his order of 2026-11-24 to make the apps usable
-  for real remote work (v4) (`GEN`). AVFoundation and CameraX documentation (`DOC`, facts only);
+  for real remote work (v4), and his plan of 2026-12-04 for M17.2 (terminal, tests, Git write,
+  debugging; v5) (`GEN`). The Debug Adapter Protocol specification (`DOC`, facts only). AVFoundation and CameraX documentation (`DOC`, facts only);
   ZXing core 3.5.3 (Apache-2.0, `OSS`) decodes QR codes on Android. Apple Keychain and Android Keystore documentation (`DOC`, facts only). No
   observation of the reference is needed: mobile apps are Ferris IDEA's own scope.
 - **Feature matrix rows:** M17 (no reference counterpart)
@@ -22,6 +26,9 @@ From a phone, pair with a machine running `ferris-idea serve --pair <folder>`, l
 and read one, over the same encrypted channel and session protocol as the desktop window.
 **v4:** and work on it: edit and save files, search, run a configuration and follow its output,
 see the Git status and commit, and carry on where the app left off after the phone suspended it.
+**v5:** and do the rest of a remote working day: type in a terminal on the host, run tests and read
+their results, switch, create and delete branches, fetch, pull and push, and debug a run
+configuration: breakpoints, continue, step, pause, stop, the stack and its variables.
 
 ## Behaviour
 
@@ -187,11 +194,116 @@ the app greys out what the session's rights lack, but only the host's check coun
     made on the host meanwhile is reported as a conflict, and resume after the connection was
     dropped. `scripts/mobile-selftest.py` checks the saved file on the host.
 
+### Third slice (v5)
+
+As in the second slice, every operation is an existing session method of the host on the paired
+channel, the host checks the device's right on every request, and no method is added to the session
+protocol and no MCP tool to the host (behaviour 23). The app greys out what the rights lack.
+
+| Operation | Methods | Right |
+|---|---|---|
+| Open, type in, resize and close a terminal; read it again after a resume | `term.open`, `term.attach`, `term.resize`, `term.close` | `run` |
+| Run tests, also the test at a line | `run.start` (`name` or `context`), `run.attach`, `run.list`, `run.stop` | `run` |
+| Branches | `git.branches` | `view` |
+| Switch, create, delete a branch; fetch; pull | `git.checkout`, `git.delete_branch`, `git.fetch`, `git.pull` | `vcs-write` |
+| Push | `git.push` | `push` |
+| Debug a run configuration | `dap.plan`, `dap.start`, `dap.attach`, `dap.stop` | `debug` |
+
+29. **Terminal.** `open_terminal(cols, rows)` opens a shell on the host in the project folder with
+    `term.open` and `TERM=dumb`, so the shell sends few control sequences. `RemoteTerminal.read(wait_ms)`
+    returns what arrived since the last call as text: CSI, OSC and other escape sequences are removed,
+    `\r\n` is a line break, a carriage return alone and a backspace act on the current line; a
+    character split across two reads is kept until it is complete. Once the shell ended, `read`
+    says so with its exit code. `write(text)` types text; `key(k)` sends Enter, Tab, Escape, Ctrl-C,
+    Ctrl-D, the arrows, Home and End as the bytes a terminal sends. `resize(cols, rows)` and
+    `close_shell()` (not `close`, behaviour 7). The core keeps the last 1 MiB of the terminal's
+    text, cut at a line start, and hands the app the whole text when it changed. Full-screen programs (an editor,
+    `top`) are not usable in this slice: there is no screen emulation on the phone. [GEN]
+30. **The terminal across a resume.** The terminal belongs to the session: a resumed session
+    (behaviour 15) attaches again with `term.attach` from the last byte it read, so nothing is shown
+    twice or lost, and what was typed while the connection was gone is sent once after the attach.
+    When the host opened a new session, the terminal has ended with the old one and `read` says so.
+    Ending the session or closing the terminal ends the shell on the host. [ADR-0026 §7]
+31. **Tests.** `run_configurations()` also names the configurations of kind `test`. A test run is
+    a run (behaviour 20); in addition the core keeps the host's test report of each run, which
+    arrives as the `run.event` notification `tests` once the run ended, also when it was replayed
+    after a resume. `RemoteRun.test_report()` returns it, if there is one: the counts (tests,
+    passed, failed, errors, skipped) and the tests in report order, each with its suite path,
+    name, status, duration and failure message, at most 2000 tests and 4 KiB of message each, and
+    whether that cut the list.
+    `start_run_at(path, line)` runs the test or run marker at a line of a file (`run.start` with
+    `context`), as the gutter of the desktop does; a line without one is reported as such. [GEN]
+32. **Branches.** `git_branches()` lists the local and the remote branches, which one is current
+    (none while HEAD is detached) and the short id each points at. `checkout(name)` switches to a
+    local branch, or creates a local one tracking a remote branch of that name;
+    `create_branch(name)` creates a branch at HEAD and switches to it; `delete_branch(name)`
+    deletes a local branch the way the host's Git does without force: an unmerged branch is
+    refused with the host's message, and, as it starts a `git` process, only in a trusted project
+    (behaviour 33). A dirty working tree that blocks a switch is the host's refusal, shown as it
+    is. [GEN]
+33. **Fetch, pull, push.** `fetch()` and `pull(rebase)` need `vcs-write`; `push()` needs `push`,
+    pushes the current branch to its upstream and sets the upstream when there is none. The
+    phone offers no force push, no tag push and no choice of remote. The host's own Git
+    credentials are used on the host; the phone never sees, asks for or stores a credential. Each
+    answer is the host's summary (what was fetched, pulled or pushed, or why not). Like every Git
+    operation that starts a `git` process, these need a project the host trusts (SPEC-0318
+    behaviour 39); the phone never trusts one (behaviour 20). [ADR-0025, SEC-1]
+34. **Debugging.** `start_debug(name, breakpoints)` debugs a run configuration on the host: the core
+    asks `dap.plan` for what the configuration means there, starts the adapter with `dap.start`
+    (the host refuses an untrusted project), and speaks the Debug Adapter Protocol itself on the
+    session stream it gets: `initialize`, `launch` with the plan's program, arguments, folder and
+    environment, the breakpoints, `configurationDone`. This slice debugs Python (`debugpy`) and
+    native programs (`lldb-dap`); for any other kind the answer names the kind and that it is
+    debugged from the desktop for now. Breakpoints are `(path, line)` in the project; the core
+    maps them to the host's absolute paths and back, and a frame outside the project shows its
+    host path and does not open. [DOC, GEN]
+35. **Debug control.** `RemoteDebug.state(wait_ms)` returns the session's state (running,
+    stopped with the reason, the thread and its stack, or ended with the exit code) and the
+    program's output since the last call. `resume()`, `step_over()`, `step_into()`, `step_out()`
+    and `pause()` act on the stopped (or, for pause, running) thread; `stop()` ends the debuggee
+    and the adapter (`disconnect`, then `dap.stop`). `set_breakpoints(path, lines)` replaces the
+    breakpoints of one file and returns which the adapter verified. A request the adapter does
+    not answer in 30 seconds fails and names the request. [DOC]
+36. **Variables.** `variables(frame)` returns the scopes of a stack frame with their variables;
+    `children(reference)` the members of a structured value. Each value is the adapter's display
+    text, cut to 1000 characters; the phone neither changes values nor evaluates expressions in
+    this slice. [DOC, GEN]
+37. **Debugging across a resume.** After a resumed session the core attaches again with
+    `dap.attach` from the last byte it read and sends again the part of its own messages the host
+    says the adapter has not got (`received`), so no request or event is lost or doubled. When
+    the host opened a new session, the debug session has ended with the old one and `state` says
+    so. [ADR-0026 §7, SPEC-0322 behaviour 7]
+38. **Limits.** A terminal, a run and a debug session are streams of the connection, so the size
+    limit of behaviour 22 holds for each. A DAP message over 8 MiB ends the debug session with
+    `too_large`. [ADR-0025 SEC-14]
+
+### iOS and Android apps, third slice (v5)
+
+39. A project gets two more tabs, **Terminal** and **Debug**, beside **Files**, **Search**,
+    **Run** and **Git**. Terminal: the text, an input line that sends on Return, and keys for Tab,
+    Ctrl-C, Ctrl-D, Escape and the arrows. Run: test configurations are marked; a finished test
+    run shows the counts and the failed tests first, each opening its message. Git: the branch list
+    with **Switch**, **New branch**, **Delete** (asked first), and **Fetch**, **Pull**, **Push**,
+    each disabled without its right. Debug: name a project file and the lines of its breakpoints,
+    choose a configuration and start; while stopped the stack, the variables of the chosen
+    frame (expandable) and **Continue**, **Step Over**, **Step Into**, **Step Out**; while running
+    **Pause**; always **Stop**. Every call runs off the main thread; a lost connection calls
+    `reconnect` as in behaviours 24 and 26.
+40. **Self-tests:** the debug self-tests of both apps (behaviour 28) go on: they open a terminal,
+    type a command and read its output, run a test configuration and read its counts, create and
+    switch a branch, push it to a bare repository on the host, and debug a Python configuration
+    to a breakpoint, read a variable, step over and continue to its end. `scripts/mobile-selftest.py`
+    prepares the project (a test configuration, a Python file, a bare remote), trusts it on the
+    host before the app connects, and checks on the host that the branch arrived in the remote.
+
 ## Not in this slice
 
-A Play Store or App Store build and its signing keys (the project owner's accounts, GO-4), an
-x86_64 or 32-bit Android build, push, pull and branches from the phone, debugging, terminals,
-tests and agents from the phone (the rest of M17.2), syntax colours in the phone's editor,
+A Play Store or App Store build and its signing keys (the project owner's accounts, GO-4; M17.4), an
+x86_64 or 32-bit Android build, agents from the phone (the rest of M17.2, after several projects
+behind one listener), a terminal with screen emulation, debugging other kinds than Python and native
+programs, attaching to a process, changing values and evaluating expressions while debugging,
+force push, merge, rebase and stash from the phone, trusting a project from the phone, a local
+mode without a host (M17.3, which this remote mode does not depend on), syntax colours in the phone's editor,
 learning a host's address without typing it or scanning it (no network discovery, ADR-0025 §5),
 keeping a session across an app the system ended (the resume token stays in memory).
 
@@ -240,3 +352,30 @@ keeping a session across an app the system ended (the resume token stays in memo
   `ferris-idea-serve` (behaviour 28).
 - **AK-29 (v4)** Both apps build with the QR scanner; the camera permission is asked only when the
   scanner opens.
+- **AK-30 (v5)** A terminal opened from the phone runs a typed command in the project folder on
+  the host and shows its output without escape sequences; Ctrl-C ends a running command; closing
+  it ends the shell.
+- **AK-31 (v5)** After the connection was dropped, the resumed terminal shows the rest of the
+  output once and what was typed meanwhile reaches the shell once; after a new session it reports
+  that it ended.
+- **AK-32 (v5)** A test configuration run from the phone delivers its report: counts and each
+  test with status and failure message, also when the run ended while the connection was gone;
+  the test at a line runs by `context`.
+- **AK-33 (v5)** Branches are listed with the current one; create, switch and delete work with
+  `vcs-write`; an unmerged branch is not deleted.
+- **AK-34 (v5)** Fetch and pull with `vcs-write` bring a remote's commit; push with `push` puts
+  the branch into the remote and sets the upstream.
+- **AK-35 (v5)** Without `push`, a push is refused by the host and the remote is unchanged;
+  without `vcs-write`, switching, creating, deleting, fetching and pulling are refused; without
+  `run`, a terminal is refused; without `debug`, debugging is refused.
+- **AK-36 (v5)** A debug session started from the phone stops at a breakpoint of a project file,
+  shows the stack with project paths and the frame's variables, steps over, continues to the end
+  and reports the exit code; stop ends the debuggee.
+- **AK-37 (v5)** A kind other than Python or native is refused with its name, and the host's
+  refusal of an untrusted project is reported; nothing starts.
+- **AK-38 (v5)** After the connection was dropped while stopped at a breakpoint, the resumed debug
+  session still answers the stack and continues to the end.
+- **AK-39 (v5)** The debug app in an iOS simulator runs the v5 self-test against a real
+  `ferris-idea-serve` (behaviour 40).
+- **AK-40 (v5)** The debug app in an Android emulator runs the v5 self-test against a real
+  `ferris-idea-serve` (behaviour 40).

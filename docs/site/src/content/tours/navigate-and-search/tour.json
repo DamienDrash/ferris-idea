@@ -1,0 +1,66 @@
+{
+  "title": "From a name to its declaration, usages and callers",
+  "build": "v1.6.0 release build",
+  "recorded": "2026-12-04",
+  "how": "ferris-idea drive, then ferris-idea drive screenshot after each step (docs/site/scripts/record-tour.py)",
+  "project": "throwaway demo project, a small Python shop with Pyright as language server; theme Ferris IDEA Dark",
+  "width": 1600,
+  "height": 1109,
+  "steps": [
+    {
+      "caption": "The caret rests on a call of apply_discount in cart.py. The grey hints show how often each function is used and who changed it last.",
+      "alt": "Editor with cart.py: the class Cart with the methods add, subtotal_cents and total_cents, the caret in the call apply_discount on line 27",
+      "action": "Open shop/cart.py",
+      "duration": 3400,
+      "frame": "1-open.webp"
+    },
+    {
+      "caption": "Shift twice opens Search Everywhere on the All tab.",
+      "alt": "Search Everywhere popup with the tabs All, Classes, Files, Symbols, Actions, Text and Endpoints and an empty search field listing recent files",
+      "action": "Press Shift twice",
+      "duration": 2800,
+      "frame": "2-search-everywhere.webp"
+    },
+    {
+      "caption": "OrSe matches the word starts of OrderService. The row names the module and the file and line; Shift+Enter would open it in a split.",
+      "alt": "Search Everywhere with the query OrSe: under Symbols the class OrderService of shop.orders at orders.py:5 and a test function, under Actions Unindent Line or Selection",
+      "action": "Type OrSe",
+      "duration": 3600,
+      "frame": "3-camel-humps.webp"
+    },
+    {
+      "caption": "Escape closes the popup; the caret is still on apply_discount.",
+      "alt": "Editor with cart.py again, the caret in the call apply_discount",
+      "action": "Press Escape",
+      "duration": 2000,
+      "frame": "4-close-search.webp"
+    },
+    {
+      "caption": "Navigate › Declaration or Usages jumps to def apply_discount in pricing.py, which opens in a new tab.",
+      "alt": "Editor with pricing.py in a second tab, the caret on the function apply_discount on line 6",
+      "action": "Go to Declaration (Cmd+B)",
+      "duration": 3000,
+      "frame": "5-declaration.webp"
+    },
+    {
+      "caption": "Show Usages lists every place that uses apply_discount, each with its file and line: the import and the call in cart.py.",
+      "alt": "Popup Usages of apply_discount (2) under the caret with two rows: the import line at shop/cart.py:4 and the call at shop/cart.py:27",
+      "action": "Show Usages (Opt+Cmd+F7)",
+      "duration": 3600,
+      "frame": "6-usages.webp"
+    },
+    {
+      "caption": "Call Hierarchy shows who calls apply_discount, level by level: total_cents, then place of OrderService, then the tests. The Callees tab turns it around.",
+      "alt": "Hierarchy tool window on the right with the tabs Callers and Callees: apply_discount called by total_cents of class Cart, called by place of class OrderService and by test_total_includes_tax, and place called by test_order_service_records_revenue",
+      "action": "Call Hierarchy (Ctrl+Opt+H)",
+      "duration": 4200,
+      "frame": "9-callers.webp",
+      "focus": {
+        "x": 92.1,
+        "y": 5.5,
+        "w": 1.7,
+        "h": 2.4
+      }
+    }
+  ]
+}

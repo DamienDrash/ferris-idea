@@ -256,16 +256,19 @@ async fn ai_queue_orders_refuses_and_waits() {
         error_message(&refused).contains("not added by this client"),
         "{refused}"
     );
+    // Edited into a prompt that makes the agent ask again: once it goes, the session needs the
+    // person and the item behind it stays, however late the list below is read (the queue sends
+    // one item per Ready, every 250 ms; an echoing item emptied it before a slow read).
     let edited = json_text(
         &client
             .call(
                 "ai_queue",
-                json!({"action": "edit", "session": id, "item": mine, "text": "first, edited"}),
+                json!({"action": "edit", "session": id, "item": mine, "text": "needs-approval"}),
             )
             .await,
     );
     assert_eq!(
-        edited["items"][0]["first_line"], "first, edited",
+        edited["items"][0]["first_line"], "needs-approval",
         "{edited}"
     );
     let moved = json_text(

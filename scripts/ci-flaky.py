@@ -2,6 +2,7 @@
 """Flaky tests of a server CI run (ADR-0030, decision 16): read from nextest's JUnit report.
 
     ci-flaky.py JUNIT DB SHA REF [--now EPOCH] [--days 7] [--times 3] [--failed-out FILE]
+                [--flaky-out FILE]
 
 With `retries = 1` in the `ci` profile a test that fails and then passes on its retry does not fail
 the run; nextest writes it to the JUnit report as a test case with a `flakyFailure` and without a
@@ -17,6 +18,11 @@ followed by a readable report for the log. With --failed-out, the tests that fai
 appended to FILE, one `binary<TAB>test` per line (the server CI's lanes rerun them for the revert). Names are reduced to the characters a result line may
 carry, and each list is cut to about 300 characters (`+N` for the rest). A missing or unreadable
 report prints two empty lists, `failed=` and the reason.
+
+With --flaky-out, the output of every failed try of a flaky test (its message, standard output and
+standard error as the JUnit report keeps them, each cut to its last 200,000 characters) is
+appended to FILE; nothing is written when no test was flaky. The next run overwrites the report,
+and the log shows only the passing retry, so this is the only trace of why the first try failed.
 """
 import os
 import re
@@ -57,7 +63,10 @@ def cut(names, limit=300):
 
 
 failed_out = opts[opts.index('--failed-out') + 1] if '--failed-out' in opts else None
+flaky_out = opts[opts.index('--flaky-out') + 1] if '--flaky-out' in opts else None
+TAIL = 200_000
 flaky = []
+attempts = []  # (binary, test, [flakyFailure elements])
 failed = 0
 red = []
 try:
@@ -66,6 +75,7 @@ try:
         tags = {child.tag for child in case}
         if 'flakyFailure' in tags and not tags & {'failure', 'error'}:
             flaky.append((case.get('classname') or '?', case.get('name') or '?'))
+            attempts.append((flaky[-1][0], flaky[-1][1], [c for c in case if c.tag == 'flakyFailure']))
         elif tags & {'failure', 'error'}:
             failed += 1
             red.append((case.get('classname') or '?', case.get('name') or '?'))
@@ -96,6 +106,27 @@ if failed_out:
     with open(failed_out, 'a', encoding='utf-8') as f:
         for binary, name in red:
             f.write(f"{binary.replace(chr(9), ' ')}\t{name.replace(chr(9), ' ')}\n")
+
+
+def tail(text):
+    text = text or ''
+    if len(text) <= TAIL:
+        return text
+    return f'[... first {len(text) - TAIL} characters left out ...]\n' + text[-TAIL:]
+
+
+if flaky_out and attempts:
+    with open(flaky_out, 'a', encoding='utf-8') as f:
+        for binary, name, failures in attempts:
+            f.write(f'===== {binary} {name} (flaky in {sha} {ref}): {len(failures)} failed try(s)\n')
+            for i, failure in enumerate(failures, 1):
+                f.write(f'--- failed try {i}: {failure.get("type") or ""} {failure.get("message") or ""}'.rstrip() + '\n')
+                if (failure.text or '').strip():
+                    f.write(tail(failure.text).rstrip('\n') + '\n')
+                for part in failure:
+                    f.write(f'--- {part.tag}\n')
+                    f.write(tail(part.text).rstrip('\n') + '\n')
+            f.write('\n')
 
 counts = {}
 for parts in kept:

@@ -13,15 +13,27 @@ import javax.crypto.SecretKeyFactory
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import uniffi.ferris_idea_mobile.Breakpoint
+import uniffi.ferris_idea_mobile.DebugState
+import uniffi.ferris_idea_mobile.RemoteProject
 import uniffi.ferris_idea_mobile.SaveOutcome
+import uniffi.ferris_idea_mobile.TerminalKey
+import uniffi.ferris_idea_mobile.TestReport
+import uniffi.ferris_idea_mobile.TestStatus
 
 /**
- * The app's self-test (SPEC-0326 behaviours 9, 10 and 28): the path of a person through the same model,
+ * The app's self-test (SPEC-0326 behaviours 9, 10, 28 and 40): the path of a person through the same model,
  * driven by intent extras from `scripts/mobile-selftest.py`. Debug builds only: the release source
  * set has a stub with no code that confirms digits by itself.
  */
 object SelfTest {
-    class Request(val address: String, val code: String, val file: String, val search: String)
+    class Request(
+        val address: String,
+        val code: String,
+        val file: String,
+        val search: String,
+        val branch: String,
+    )
 
     private const val TAG = "FerrisIDEASelfTest"
 
@@ -32,6 +44,7 @@ object SelfTest {
             extras.getString("selftest_code") ?: return null,
             extras.getString("selftest_file") ?: return null,
             extras.getString("selftest_search") ?: "hello",
+            extras.getString("selftest_branch") ?: "selftest-phone",
         )
     }
 
@@ -94,9 +107,97 @@ object SelfTest {
         say("reconnect=$again")
         if (model.run { editor.save(false) } != SaveOutcome.SAVED) return fail("save after resume")
         say("saved after resume")
+        if (!terminalAndTests(model, project)) return
+        if (!gitAndDebug(model, project, request.branch)) return
         // Leave the file on screen for the screenshot.
         model.screen = files.copy(file = request.file)
         say("PASS")
+    }
+
+    /** v5 (behaviour 40): a terminal on the host and a test run with its report. */
+    private suspend fun terminalAndTests(model: AppModel, project: RemoteProject): Boolean {
+        fun fail(step: String): Boolean {
+            say("FAIL $step ${model.error ?: "?"}")
+            return false
+        }
+        val term = model.run { project.openTerminal(80u, 24u) } ?: return fail("terminal")
+        model.run {
+            term.write("echo selftest-\$((6*7))")
+            term.key(TerminalKey.ENTER)
+        } ?: return fail("terminal write")
+        var shown = ""
+        for (i in 0 until 40) {
+            model.run { term.read(500u) }?.text?.let { shown = it }
+            if (shown.contains("selftest-42")) break
+        }
+        if (!shown.contains("selftest-42")) return fail("terminal output")
+        say("terminal output=selftest-42")
+        model.run { term.closeShell() } ?: return fail("terminal close")
+        val configs = model.run { project.runConfigurations() } ?: return fail("run configurations")
+        val name = configs.tests.firstOrNull() ?: return fail("no test configuration")
+        val run = model.run { project.startRun(name) } ?: return fail("test run")
+        var finished = false
+        for (i in 0 until 60) {
+            finished = model.run { run.output(500u) }?.finished ?: false
+            if (finished) break
+        }
+        if (!finished) return fail("test run did not end")
+        var report: TestReport? = null
+        for (i in 0 until 25) {
+            report = withContext(Dispatchers.IO) { run.testReport() }
+            if (report != null) break
+            delay(200)
+        }
+        val r = report ?: return fail("no test report")
+        val c = r.counts
+        val failing = r.tests.filter { it.status == TestStatus.FAILED }.joinToString(",") { it.name }
+        say("tests $name passed=${c.passed} failed=${c.failed} skipped=${c.skipped} failing=$failing")
+        return true
+    }
+
+    /**
+     * v5 (behaviour 40): a new branch pushed to the host's remote, and a Python program debugged to
+     * a breakpoint, a variable read, a step and its end.
+     */
+    private suspend fun gitAndDebug(model: AppModel, project: RemoteProject, branch: String): Boolean {
+        fun fail(step: String): Boolean {
+            say("FAIL $step ${model.error ?: "?"}")
+            return false
+        }
+        model.run { project.createBranch(branch) } ?: return fail("create branch")
+        val branches = model.run { project.gitBranches() } ?: return fail("branches")
+        if (branches.branches.firstOrNull { it.current }?.name != branch) return fail("switched")
+        val pushed = model.run { project.push() } ?: return fail("push")
+        if (!pushed.ok) return fail("push: ${pushed.output}")
+        say("pushed branch=$branch")
+        val debug =
+            model.run { project.startDebug("selftest-debug", listOf(Breakpoint("selftest_debug.py", 2u))) }
+                ?: return fail("debug start")
+        var output = ""
+        suspend fun settle(): DebugState? {
+            repeat(60) {
+                val u = model.run { debug.state(500u) } ?: return null
+                output += u.output
+                if (u.state is DebugState.Stopped || u.state is DebugState.Ended) return u.state
+            }
+            return null
+        }
+        suspend fun value(frame: Long, name: String): String? =
+            model.run { debug.variables(frame) }?.flatMap { it.variables }?.firstOrNull { it.name == name }?.value
+        val stop = settle() as? DebugState.Stopped ?: return fail("breakpoint")
+        val top = stop.frames.firstOrNull() ?: return fail("no frames")
+        if (top.path != "selftest_debug.py" || top.line != 2u) return fail("breakpoint at ${top.path}:${top.line}")
+        val a = value(top.id, "a") ?: "-"
+        model.run { debug.stepOver() } ?: return fail("step over")
+        val next = (settle() as? DebugState.Stopped)?.frames?.firstOrNull() ?: return fail("after step")
+        val total = value(next.id, "total") ?: "-"
+        model.run { debug.resume() } ?: return fail("continue")
+        val end = settle() as? DebugState.Ended ?: return fail("end")
+        say(
+            "debug stopped=${top.line} a=$a stepped=${next.line} total=$total exit=${end.exitCode ?: "-"} " +
+                "output=${output.contains("debug result 5")}",
+        )
+        return true
     }
 
     /** What the Keystore and the vault folder really hold; never a value. */

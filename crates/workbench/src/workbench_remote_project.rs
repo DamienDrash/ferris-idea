@@ -1003,6 +1003,7 @@ impl WorkbenchView {
         cx.spawn(async move |this, cx| {
             let saved = task.await;
             let _ = this.update(cx, |this, cx| {
+                let on_host = saved.is_ok();
                 let doc = this
                     .remote_project
                     .as_mut()
@@ -1027,10 +1028,29 @@ impl WorkbenchView {
                     Err(e) => format!("Could not save {id} on {host}: {}", e.message),
                 });
                 this.remote_sync(&local, cx);
+                if on_host {
+                    this.remote_saved_for_hot_swap(&local, cx);
+                }
                 cx.notify();
             });
         })
         .detach();
+    }
+
+    /// A Java source saved on the host is built for the running Debug session's hot swap, as a
+    /// local save is (`SPEC-0091` v27 behaviour 37, `SPEC-0322`): only once the host has it, so
+    /// that the build there sees the saved text. Its errors hold back the reload (v13).
+    fn remote_saved_for_hot_swap(&mut self, path: &Path, cx: &mut Context<Self>) {
+        let Some(view) = self.debug_view.clone() else {
+            return;
+        };
+        let editor = self.editors.get(path).map(gpui::Entity::downgrade);
+        view.update(cx, |v, cx| {
+            if let Some(e) = editor {
+                v.watch_errors_of(path.to_path_buf(), e);
+            }
+            v.sources_saved(vec![path.to_path_buf()], cx);
+        });
     }
 
     /// Saves every remote document now, waiting for the host (quitting with Save All). Files that

@@ -26,6 +26,8 @@ ferris-idea-formats.workspace = true
 ferris-idea-http-script.workspace = true
 ferris-idea-languages.workspace = true
 ferris-idea-mcp.workspace = true
+# The stable exit statuses of `ferris-idea <domain> <verb>` (SPEC-0366).
+ferris-idea-sdk.workspace = true
 ferris-idea-vcs.workspace = true
 ferris-idea-terminal.workspace = true
 ferris-idea-workbench.workspace = true

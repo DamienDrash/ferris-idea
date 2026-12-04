@@ -1,6 +1,7 @@
 # SPEC-0096: HTTP client in the window
 
-- **Version:** 8 · **Date:** 2026-11-24 (v8 with SPEC-0046 v7: a response handler waits above
+- **Version:** 9 · **Date:** 2026-12-04 (v9: cookies leave "Out of scope", which v8 forgot; they
+  are behaviour 11; no change of behaviour); 2026-11-24 (v8 with SPEC-0046 v7: a response handler waits above
   the response for a person's Approve and Run, approved handlers run after each response and
   their results go to Output, the window keeps cookies in memory and Clear HTTP Cookies forgets
   them; behaviours 10 and 11, AK-12 and AK-13 new, behaviour 3 and the deviations changed);
@@ -189,7 +190,7 @@ Try an HTTP endpoint from a request file and read the answer without leaving the
   Clear HTTP Cookies is under Tools › HTTP Client and its label is its title in Find Action.
 
 ## Out of scope
-Saving responses to files, request history, multipart helpers, cookies, a
+Saving responses to files, request history, multipart helpers, a
 separate result per request, a menu on the run mark (it sends; the reference also offers running
 with an environment from the mark). Environment files: SPEC-0102.
 

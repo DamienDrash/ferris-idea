@@ -5,6 +5,8 @@
 
 mod host_debug;
 #[cfg(unix)]
+mod host_debug_held;
+#[cfg(unix)]
 mod host_debug_left;
 mod host_debug_real;
 mod host_functions;

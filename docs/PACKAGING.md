@@ -190,7 +190,22 @@ Ferris IDEA the user installed (DMG or cask on macOS; `.deb`, AppImage or archiv
 the program named in the bundle's setting "Ferris IDEA program". The macOS program is signed and
 notarized only inside its app, so a copy outside it would not pass Gatekeeper. The zip is
 reproducible: the same version gives the same SHA-256, which is why the committed `server.json`
-can carry the bundle's checksum before the release exists.
+can carry the bundle's checksum before the release exists. The version cut writes it with
+`python3 -I scripts/version.py set X.Y.Z`, together with `Cargo.toml` and the tool counts of the
+README; `scripts/check-docs.sh` fails while `server.json` names another version than `Cargo.toml`
+or a rounded tool count ("400+") no longer matches the source.
+
+Without an installed Ferris IDEA, or with a project folder that does not exist, the launcher still
+speaks MCP instead of exiting: it answers `initialize` with the reason in its instructions, lists
+no tools, and answers every `tools/call` with the JSON-RPC error -32602 whose `data.reason` is
+`not_installed` or `no_project_folder` and whose message says how to fix it. Registry monitors
+start a bundle in exactly that state (a fresh container, no IDE, a placeholder folder); a launcher
+that exited there was reported as a server that crashed on start.
+`python3 -I scripts/mcpb/launcher_test.py` tests the launcher under the shells of macOS, Debian
+and Alpine where present; `python3 -I scripts/mcpb/conformance.py` starts a built bundle, or the
+IDE's own server, the way a client does and checks the handshake, the tools and their input
+schemas, the errors and the shutdown, and checks that `server.json`, the bundle and the release
+agree.
 
 ## Container image
 
@@ -254,12 +269,64 @@ and none of them needs a secret of this repository:
 | Homebrew tap `DamienDrash/homebrew-tap`, cask `ferris-idea` | version, checksum | the tap's workflow `bump-ferris-idea.yml` checks the newest release every three hours with the tap's own token, compares the DMG's `.sha256` file with GitHub's digest of the DMG, commits the new version and starts the tap's install test |
 | [Glama](https://glama.ai/mcp/servers/DamienDrash/ferris-idea) | release, README, tools | its build reads version and checksum from `packaging/aur/PKGBUILD` on `main`, so it follows once the manifests of the release are merged; the maintainer then starts "Build & Release" in Glama's admin page (Glama has no trigger for it) |
 | [LobeHub](https://lobehub.com/mcp/damiendrash-ferris-idea) `damiendrash-ferris-idea` | version, description, install options | the maintainer's `lhm plugin update` (LobeHub's CLI under the maintainer's own login, which does not belong in a workflow) |
-| mcp.so, [mcpservers.org](https://mcpservers.org/servers/damiendrash/ferris-idea), awesome lists | name, one-line description | no version; checked when the description of the product changes |
+| [mcpservers.org](https://mcpservers.org/servers/damiendrash/ferris-idea); the awesome lists [Awesome Mac](https://github.com/jaywcjlove/awesome-mac#ide) and [TensorBlock awesome-mcp-servers](https://github.com/TensorBlock/awesome-mcp-servers/blob/main/docs/developer-productivity--utilities.md) | name, one-line description | no version; checked when the description of the product changes |
+| Submitted, not listed yet: mcp.so, the awesome lists `punkpeye/awesome-mcp-servers` and `zed-industries/awesome-gpui` | — | no README badge or "listed" claim until the entry is accepted (DESIGN_SYSTEM §8, earned badges) |
 
 After each release the maintainer runs a follow-up check that compares every listing with the
 release, runs the LobeHub update, names the manual Glama step and fails while a listing is behind;
 a scheduled check repeats it. The descriptions come from [`server.json`](../server.json) (MCP
 Registry, at most 100 characters) and the README (Glama, LobeHub's overview); change them there.
+
+## Read-only mirrors
+
+**Status:** Planned: the workflow exists and is off; no mirror has been created.
+
+The workflow **Mirror** (`.github/workflows/mirror.yml`) can push this repository one way to code
+hosts in China, so that `git clone` works from a host there: Gitee and AtomGit (the platform
+GitCode merged into; the same account and API on `atomgit.com` and `gitcode.com`). GitHub stays the
+source of truth. A mirror carries the Git history only: branches named in `MIRROR_BRANCHES` and the
+release tags `v*`; release files (DMG, Linux packages) stay on GitHub Releases, and issues and pull
+requests are handled here only.
+
+What the workflow does and does not do:
+
+- It runs on a push to `main`, on a tag `v*` and by hand, only in `DamienDrash/ferris-idea`, and only
+  when the repository variable `MIRROR_ENABLED` is `true`. A fork never runs it.
+- It fetches from this public repository without credentials and pushes with an SSH key; the token
+  of the run stays read-only, and it uses no third-party action.
+- It never forces and never deletes at the mirror. A mirror with commits or tags the source does
+  not have makes the run fail with the reason; `MIRROR_ALLOW_FORCE=true` (for one run, then remove
+  it) overwrites them, `MIRROR_PRUNE=true` removes tags at the mirror that the source no longer has.
+- The mirror host's SSH key is pinned by a variable: a changed host key stops the push.
+
+Neither host offers a per-repository deploy key that can push (Gitee's deploy keys are read-only;
+GitCode/AtomGit has account keys only), so the key belongs to an account. Use a **dedicated mirror
+account** that owns nothing but the mirror repositories. Do not use the hosts' own pull mirrors: they
+want a GitHub token with `repo` scope stored on their platform.
+
+### Set-up (maintainer)
+
+1. Create the mirror account on the host and the empty repository `ferris-idea`, public. Gitee
+   reviews a public repository by hand before it shows it. Both hosts ask for a phone number and
+   apply the law of the People's Republic of China, including removal of content without notice.
+2. Make a key pair for the mirror alone: `ssh-keygen -t ed25519 -N "" -C ferris-idea-mirror -f mirror_key`.
+   Add `mirror_key.pub` to the mirror account's SSH keys.
+3. Pin the host key: `ssh-keyscan -t ed25519 gitee.com` (or `gitcode.com`); compare the fingerprint
+   (`ssh-keygen -lf <file>`) with the one the host publishes, or, if it publishes none, with a scan
+   from a second network.
+4. In this repository, Settings → Environments → **New environment** `mirror`; limit its deployment
+   branches and tags to `main` and `v*`. Add the secret `MIRROR_GITEE_SSH_KEY` or
+   `MIRROR_ATOMGIT_SSH_KEY` with the content of `mirror_key`, then delete `mirror_key`.
+5. Repository variables: `MIRROR_GITEE_URL` or `MIRROR_ATOMGIT_URL`, the SSH address
+   `git@<host>:<owner>/ferris-idea.git` with the host `gitee.com`, or `gitcode.com` (`atomgit.com`
+   works too); `MIRROR_GITEE_KNOWN_HOSTS` or
+   `MIRROR_ATOMGIT_KNOWN_HOSTS` (the line from step 3), optionally `MIRROR_BRANCHES` (default
+   `main`), and last `MIRROR_ENABLED` = `true`.
+6. Start **Mirror** by hand once and read its log. To stop mirroring, set `MIRROR_ENABLED` to
+   `false`; to retire a mirror, also delete the secret and the key on the host.
+
+A target without its URL is skipped; a URL whose host is not the target's (`gitee.com`, or
+`atomgit.com` and `gitcode.com`), a missing key or a missing host key fails the run.
 
 ## Notes
 

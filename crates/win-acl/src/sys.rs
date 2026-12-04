@@ -1,4 +1,5 @@
-//! The Win32 calls. Every `unsafe` block of the workspace's own code is in this file.
+//! The Win32 security calls. With `job.rs`, every `unsafe` block of the workspace's own code is
+//! in this crate.
 
 use std::fs::File;
 use std::io;

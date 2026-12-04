@@ -1,0 +1,93 @@
+---
+title: Edit code
+description: Edit with several carets and column selection, duplicate, move, join and comment lines, extend the selection by syntax, and the smaller commands such as sorting lines and copying a reference.
+sidebar:
+  order: 5
+---
+import ShortcutFinder from '../../../../components/ShortcutFinder.astro';
+import ToolExplorer from '../../../../components/ToolExplorer.astro';
+import Status from '../../../../components/Status.astro';
+
+The editor's commands work on lines, on syntax and on several places at once. Every command acts
+on every caret and is a single undo step. Editing commands, multiple carets and column selection:
+<Status is="works" />.
+
+## Edit in several places at once
+
+- **Add the next occurrence.** Put the caret on a word and choose **Edit › Add Selection for Next
+  Occurrence** (<kbd>⌃</kbd><kbd>G</kbd> on macOS, <kbd>Alt</kbd><kbd>J</kbd> on Linux). The first press
+  selects the word, each further press adds the next whole-word occurrence. With text selected, it
+  adds the next place with exactly that text. **Unselect Occurrence** takes the last one back.
+- **Select all occurrences** with **Edit › Select All Occurrences**, and type.
+- **Click to add carets**: <kbd>⌥</kbd><kbd>⇧</kbd>-click (<kbd>Alt</kbd><kbd>Shift</kbd>-click) adds or
+  removes a caret.
+- **Carets above and below**: press <kbd>⌥</kbd> (<kbd>Ctrl</kbd> on Linux) twice and keep it held,
+  then press <kbd>↑</kbd> or <kbd>↓</kbd> to add a caret per press.
+- **Ends of lines**: select some lines and choose **Edit › Add Carets to Ends of Selected Lines**.
+- **Column selection**: <kbd>⌥</kbd>-drag (<kbd>Alt</kbd>-drag) selects a rectangle. **Edit › Column
+  Selection Mode** makes every click and drag do that; the status bar shows **Column** while it is
+  on, and a click there turns it off. A column may reach past the end of short lines.
+
+Completion accepted with several carets goes in at every caret. Pasting as many lines as there are
+carets puts one line at each caret. <kbd>Esc</kbd> goes back to one caret.
+
+## Work with lines
+
+| Command | Menu | What it does |
+|---|---|---|
+| Duplicate Line | **Edit › Duplicate Line** | copies the line, or the selection, below; the copy stays selected |
+| Delete Line | **Edit › Delete Line** | deletes the lines of the carets |
+| Move Line Up / Down | **Code › Move Line Up**, **Move Line Down** | moves lines past their neighbors |
+| Move Statement Up / Down | **Code › Move Statement Up**, **Move Statement Down** | moves a whole statement or block, into and out of blocks, never out of its function |
+| Move Element Left / Right | (shortcut only) | swaps an argument, parameter or list item with its neighbor |
+| Join Lines | **Edit › Join Lines** | joins the next line, with one space where it belongs and none after `(` or before `)`, `,` or `;` |
+| Comment with Line Comment | **Code › Comment with Line Comment** | comments or uncomments the lines; in Markdown, HTML and XML it uses `<!-- -->` |
+| Comment with Block Comment | **Code › Comment with Block Comment** | wraps the selection in `/* */` or `<!-- -->`, or unwraps it |
+| Complete Current Statement | **Code › Complete Current Statement** | closes brackets and strings, adds the `;`, the `{}` or the `:` the language needs |
+| Unwrap/Remove… | **Code › Unwrap/Remove…** | removes an enclosing `if`, loop or block and keeps its body (languages with braces) |
+
+Typing an opening bracket or quote adds the closing one; <kbd>Tab</kbd> steps over it, and
+<kbd>⌫</kbd> in an empty pair deletes both. <kbd>↩</kbd> keeps the indentation and indents once
+more after `{`, `(`, `[` or `:`. Pasting several lines into source code re-indents them.
+
+## Select by syntax
+
+**Edit › Extend Selection** (<kbd>⌥</kbd><kbd>↑</kbd>, <kbd>Ctrl</kbd><kbd>W</kbd>) grows the selection
+step by step along the syntax tree: the word, the expression, the string's content, the
+statement, whole lines, the block, the whole file. **Shrink Selection** goes back one step.
+
+## Smaller commands
+
+In the **Edit** menu:
+
+- **Sort Lines** and **Reverse Lines** for the selected lines, or the whole file. Sorting compares
+  character codes: capitals before lower case, no numeric order.
+- **Transpose** swaps the characters around the caret; with several selections it rotates them.
+- **Toggle Case** lower-cases a selection with a capital letter in it and upper-cases any other.
+- **Convert Indents › To Spaces** or **To Tabs**, with the tab width of the file's `.editorconfig`
+  or code style.
+- **Paste from History…** offers the last 30 things you copied.
+- **Copy Path/Reference…** copies the absolute path, the file name, the path with line number, the
+  path from the project or source root, or a reference such as `shop.cart.Cart.total` (Python),
+  `crate::cart::Cart::total` (Rust) or `shop.Cart#total` (Java and Kotlin).
+
+**Code › Surround With…** wraps the selection in `if`, `while`, `for`, `try / catch` and other
+statements in Java files only. **Code › Surround with Live Template…** offers two folding-region
+comments in any language.
+
+## Undo
+
+<kbd>⌘</kbd><kbd>Z</kbd> (<kbd>Ctrl</kbd><kbd>Z</kbd>) undoes one command or one run of typing, and
+restores every caret and selection as it was. Saving ends an undo step. A refactoring that changed
+several files is undone as one, from any of them: [Refactor code](/guides/project/edit-and-refactor/#undo-a-refactoring).
+
+## Shortcuts
+
+<ShortcutFinder ids={['SelectNextOccurrence', 'UnselectPreviousOccurrence', 'SelectAllOccurrences', 'EditorAddCaretPerSelectedLine', 'EditorToggleColumnMode', 'EditorDuplicate', 'EditorDeleteLine', 'MoveLineUp', 'MoveLineDown', 'MoveStatementUp', 'MoveStatementDown', 'MoveElementLeft', 'MoveElementRight', 'EditorJoinLines', 'CommentByLineComment', 'CommentByBlockComment', 'EditorCompleteStatement', 'Unwrap', 'EditorSelectWord', 'EditorUnSelectWord', 'EditorToggleCase', 'PasteMultiple', 'CopyReference', 'SurroundWith', 'EditorMatchBrace', 'HippieCompletion']} />
+
+## For agents
+
+`editor_action` and `editor_keystrokes` apply these commands to a copy of a file and return the
+result, which lets an agent see what a command would do; they write nothing.
+
+<ToolExplorer names={['editor_action', 'editor_keystrokes', 'preview_multi_caret_edit', 'preview_column_edit', 'paste_history', 'surround_with']} />

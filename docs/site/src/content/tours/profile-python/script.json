@@ -1,0 +1,71 @@
+{
+  "title": "Profile a Python program",
+  "project": "throwaway Python demo project; theme Ferris IDEA Dark",
+  "width": 1600,
+  "steps": [
+    {
+      "name": "open",
+      "drive": [
+        "open",
+        "tidepool/forecast.py",
+        "--line",
+        "1"
+      ],
+      "settle_ms": 2000,
+      "action": "Open tidepool/forecast.py",
+      "caption": "A program that computes a year of tide heights and counts the high waters.",
+      "alt": "Editor with forecast.py: the functions harmonic, forecast and high_waters and a main block that forecasts a year and prints the number of high waters",
+      "duration": 3400
+    },
+    {
+      "name": "run",
+      "drive": [
+        "invoke",
+        "RunClass"
+      ],
+      "settle_ms": 5000,
+      "spot": "id=run-widget",
+      "action": "Run Current File (⌃⇧R)",
+      "caption": "Running it once makes it the selected configuration in the run widget.",
+      "alt": "The Run tool window shows the program's output, 706 high waters in a year, and Process finished with exit code 0; the run widget at the top now reads forecast.py",
+      "duration": 3400
+    },
+    {
+      "name": "profile",
+      "drive": [
+        "invoke",
+        "Profiler.ProfileSelected"
+      ],
+      "settle_ms": 9000,
+      "spot": "id=profiler-panel",
+      "action": "Run › Profile",
+      "caption": "Run › Profile runs it again under cProfile. The Call Tree shows where the time went, and the editor shows the cost per function in the gutter.",
+      "alt": "The Profiler tool window shows the Call Tree tab: builtins.exec 100 %, then <module>, forecast 95 %, <listcomp>, harmonic 87 %, builtins.sum and <genexpr>, each with total and own share and its file and line; the editor gutter shows milliseconds next to the def lines and the lines with comprehensions",
+      "duration": 5600
+    },
+    {
+      "name": "flame",
+      "drive": [
+        "click",
+        "text=\"Flame Graph\""
+      ],
+      "settle_ms": 1200,
+      "action": "Click Flame Graph",
+      "caption": "The flame graph shows the same calls with callers above callees; the wider a frame, the more of the run it took.",
+      "alt": "The Flame Graph tab: stacked bars from builtins.exec at the top down to math.cos, the widest bars for forecast, <listcomp> and harmonic, each labelled with its share",
+      "duration": 4800
+    },
+    {
+      "name": "hot-spots",
+      "drive": [
+        "click",
+        "text=\"Hot Spots\""
+      ],
+      "settle_ms": 1200,
+      "action": "Click Hot Spots",
+      "caption": "Hot Spots lists the functions by their own time, as a share of the run.",
+      "alt": "The Hot Spots tab lists functions by own time: <genexpr> self 45.7 %, builtins.sum, <listcomp>, math.cos, harmonic and math.radians with their milliseconds and totals",
+      "duration": 4200
+    }
+  ]
+}

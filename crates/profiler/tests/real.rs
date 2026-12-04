@@ -223,6 +223,37 @@ outer()\nprint('done')\n",
     assert_eq!(last_profile(&out).unwrap(), run);
 }
 
+/// SPEC-0120 behaviour 2: a module run with `-m` that ends with `SystemExit`, as
+/// `python3 -m pytest` does, is measured (it read "0 ms measured").
+#[test]
+fn python_module_under_cprofile() {
+    let Some(py) = python() else {
+        eprintln!("skipped: no python");
+        return;
+    };
+    let dir = scratch("pymod");
+    std::fs::create_dir_all(dir.join("runner")).unwrap();
+    std::fs::write(
+        dir.join("runner/__main__.py"),
+        "def slow_test():\n    return sum(i * i for i in range(400000))\n\n\
+def main():\n    slow_test()\n    print('1 passed')\n    return 0\n\n\
+raise SystemExit(main())\n",
+    )
+    .unwrap();
+    let target = ProfileTarget {
+        command: vec![py, "-m".into(), "runner".into()],
+        cwd: dir.clone(),
+        env: Default::default(),
+    };
+    let run = profile(&target, &dir.join("profiles"), Duration::from_secs(60)).unwrap();
+    assert_eq!(run.plan.engine, Engine::CProfile);
+    assert_eq!(run.exit_code, Some(0));
+    assert!(run.output.contains("1 passed"));
+    assert!(run.profile.total > 0.0, "{:?}", run.profile);
+    let hot = hot_spots(&run.profile);
+    assert!(hot.iter().any(|h| h.name == "slow_test"), "{hot:?}");
+}
+
 #[test]
 fn native_program_under_sample() {
     if !cfg!(target_os = "macos") || !Path::new(ferris_idea_profiler::SAMPLE).exists() || !has_cc()

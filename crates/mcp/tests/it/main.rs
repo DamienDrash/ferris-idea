@@ -23,6 +23,8 @@ mod open_files;
 mod own_ssh_hosts;
 mod planning;
 mod protocol;
+#[cfg(unix)]
+mod remote_delve;
 mod room_comment;
 mod room_history;
 mod room_runs;

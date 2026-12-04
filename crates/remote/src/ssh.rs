@@ -332,7 +332,7 @@ impl Remote {
         self.raw(&line, input, limit)
     }
 
-    fn raw(
+    pub(crate) fn raw(
         &self,
         line: &str,
         input: Option<&[u8]>,
@@ -427,11 +427,12 @@ impl Remote {
             buf
         });
         let err_reader = std::thread::spawn(move || {
-            let mut buf = String::new();
+            let mut buf = Vec::new();
             if let Some(e) = err.as_mut() {
-                let _ = e.read_to_string(&mut buf);
+                let _ = e.read_to_end(&mut buf);
             }
-            buf
+            // UTF-16 from Windows programs, invalid UTF-8 kept as far as it goes.
+            crate::console_text(&buf)
         });
         let start = Instant::now();
         let status = loop {

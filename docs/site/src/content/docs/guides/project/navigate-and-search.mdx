@@ -1,11 +1,145 @@
 ---
-title: "Navigate and search"
-description: "Go to any file, class or symbol, search in the project, and use bookmarks and recent locations."
-draft: true
+title: Navigate and search
+description: Find any file, class, symbol, action or line with Search Everywhere, jump to declarations and implementations, find usages, follow call and type hierarchies, and step back through where you were.
 sidebar:
   order: 1
 ---
+import ShortcutFinder from '../../../../components/ShortcutFinder.astro';
+import ToolExplorer from '../../../../components/ToolExplorer.astro';
+import Status from '../../../../components/Status.astro';
+import Tour from '../../../../components/Tour.astro';
 
-{/* Draft: not published until `draft: true` is removed. Brief: docs/site/CONTRIBUTING-CONTENT.md, section "project". */}
+Most moves in a project start with a name: of a file, a class, a function or a command. Search
+Everywhere finds all of them from one field, and the code insight of the language server takes you
+from a name to its declaration, its usages and its callers. Search Everywhere, go to declaration,
+usages and hierarchies: <Status is="works" />. The `/` commands of Search Everywhere:
+<Status is="experimental" />.
 
-This page is being written.
+<Tour id="navigate-and-search" />
+
+## Before you start
+
+Search Everywhere's files, actions and text work in any folder. Classes, symbols, declarations,
+usages and hierarchies come from the language server of the file's language; the page of
+[your language](/guides/languages/rust/) names the server and how to install it. Without one, those
+lists stay empty and the status bar says why.
+
+## Find anything with Search Everywhere
+
+1. Press <kbd>Shift</kbd> twice. The popup opens on the **All** tab.
+2. Type a few letters of what you look for. Fragments match at word starts and camel humps:
+   `OrSe` finds `OrderService`, `GoDe` finds `GotoDeclaration`. Words may come in any order; a `*`
+   lets a fragment match anywhere in the name.
+3. Press <kbd>↓</kbd> and <kbd>↩</kbd>, or click a row. <kbd>⇧</kbd><kbd>↩</kbd> opens it in a split
+   to the right.
+
+The **All** tab shows up to eight results per group (Files, Symbols, Actions, Text). A tab of its
+own shows up to 50: switch with <kbd>Tab</kbd> and <kbd>⇧</kbd><kbd>Tab</kbd>, or open a tab directly:
+
+| Tab | Opens with | Finds |
+|---|---|---|
+| **Classes** | **Navigate › Class…** | classes, interfaces, structs and enums |
+| **Files** | **Navigate › File…** | files by name or path |
+| **Symbols** | **Navigate › Symbol…** | functions, methods, fields, constants |
+| **Actions** | **Navigate › Action…**, **Help › Find Action…** | every command of the window, with its shortcut, and the Settings pages |
+| **Text** | **Navigate › Text…** | lines of text, with **Cc** (match case), **W** (words) and **.\*** (regex) |
+| **Endpoints** | **Navigate › Endpoint…** | the HTTP endpoints of the project |
+
+Useful extras:
+
+- **An empty field** lists the files you opened recently.
+- **`name:line`** or `name:line:column` opens the file at that place: `cart.py:42`.
+- **A sum** like `12*7` shows `= 84` on the **All** tab; <kbd>↩</kbd> copies the result.
+- **Include non-project items** widens the search to libraries and ignored files. Pressing the
+  tab's shortcut a second time switches it as well. It is off again at the next opening, so a
+  search never surprises you with library files.
+- **Commands.** <Status is="experimental" /> Type `/` to choose a tab by name: `/files`, `/symbols`,
+  `/actions`, `/text`. <kbd>Tab</kbd> completes the command.
+- **Open in Find Window** on the **Text** tab moves the results to the Find in Files panel, where
+  they stay: [Find and replace](/guides/project/find-and-replace/).
+
+## Go to a line, a recent file, a recent place
+
+- **Navigate › Line:Column…** asks for `42`, `42:7` or `:7`.
+- **View › Recent Files** lists the files you opened, the current one first and the previous one
+  selected, so <kbd>↩</kbd> takes you back. **Show edited only** keeps the files you changed. The
+  left column lists the tool windows.
+- **View › Recent Locations** shows the last 50 places you worked, each with its code, the
+  enclosing class and function, and how long ago. Type to filter; press the shortcut again inside
+  to keep only places you changed.
+- **Navigate › Back** and **Forward** step through the places you jumped to, up to 100.
+
+## Jump from a name to its declaration
+
+Put the caret on a name, or just after it, and:
+
+| Command | Menu | What you get |
+|---|---|---|
+| Declaration | **Navigate › Declaration or Usages**, or <kbd>⌘</kbd>-click (<kbd>Ctrl</kbd>-click) | the declaration; on the declaration itself, its usages |
+| Implementation | **Navigate › Implementation(s)** | the implementations of an interface, trait or abstract method |
+| Type declaration | **Navigate › Type Declaration** | the declaration of the variable's type |
+| Super method | **Navigate › Super Method** | the method this one overrides (Java, Kotlin) |
+| Quick Definition | **View › Quick Definition** | the target's source in a popup, without leaving the file |
+| Test | **Navigate › Test** | the test of this class, or the class of this test |
+| Related symbol | **Navigate › Related Symbol…** | the style sheets of an HTML file, and back |
+| Header/Source | **Navigate › Header/Source** | the header of a C or C++ file, or its source |
+
+With several targets, a list such as **Choose implementation of apply(int) (2)** lets you pick. A
+jump into folded code unfolds it. With nothing to go to, the status bar says
+`Cannot find a declaration to go to.`
+
+## Find usages
+
+- **Edit › Find Usages › Show Usages** opens a popup under the caret, **Usages of `total` (5)**,
+  one line per usage with its `file:line`. Choose one to go there.
+- **Edit › Find Usages › Find Usages** lists them in the **Find** tool window at the bottom, grouped
+  by file, with a preview. **Navigate › Next Occurrence** and **Previous Occurrence** step through
+  them without the mouse.
+- **Edit › Find Usages › Highlight Usages in File** marks every usage in the open file, reads and
+  writes in two colors, until you press <kbd>Esc</kbd>.
+
+Resting the caret on a name highlights its usages in the file by itself after a moment. The
+setting is **Highlight usages of the symbol at the caret** under **Settings › Editor › General ›
+Code Insight**.
+
+If the language server is too slow, Show Usages falls back to **Text occurrences of `total`**:
+the places where the name appears as text, which may include unrelated ones.
+
+## Follow callers and type hierarchies
+
+- **Navigate › Call Hierarchy** opens the **Hierarchy** tool window with **Callers of `apply`**, five
+  levels deep. The **Callees** tab turns it around. Recursion is marked `(recursive)`, and the tree
+  stops at 500 entries.
+- **Navigate › Type Hierarchy** shows the supertypes and subtypes of a class.
+- **Navigate › Method Hierarchy** shows which classes define, inherit or must define a method
+  (Java and Kotlin).
+
+The window stays open while you jump from its rows; <kbd>⇧</kbd><kbd>Esc</kbd> hides it.
+
+## Step through problems
+
+**Navigate › Next Highlighted Error** (<kbd>F2</kbd>) goes to the next error of the file, or to the
+next warning if there are no errors, and shows its message. **View › Error Description** shows the
+whole message. Fixing a problem: [Inspections and quick fixes](/guides/project/inspections/).
+
+## Shortcuts
+
+<ShortcutFinder ids={['SearchEverywhere', 'GotoClass', 'GotoFile', 'GotoSymbol', 'GotoAction', 'TextSearchAction', 'GotoLine', 'RecentFiles', 'RecentLocations', 'Back', 'Forward', 'GotoDeclaration', 'GotoImplementation', 'GotoTypeDeclaration', 'GotoSuperMethod', 'QuickImplementations', 'ShowUsages', 'FindUsages', 'HighlightUsagesInFile', 'NextOccurence', 'PreviousOccurence', 'CallHierarchy', 'TypeHierarchy', 'MethodHierarchy', 'GotoNextError', 'GotoPreviousError', 'MethodUp', 'MethodDown', 'JumpToLastChange']} />
+
+## When it does not work
+
+- **Classes or Symbols stay empty.** The language server of that language is not installed or
+  still loading. The status bar names it; in a project in safe mode some servers do not start at
+  all ([trust the project](/start/first-project/#trust-the-project-or-keep-safe-mode)).
+- **A file is not found.** Files outside the project's own sources (dependencies, `node_modules`,
+  build output, files Git ignores) appear only with **Include non-project items**.
+- **`Cannot find a declaration to go to.`** The server has no answer for that place: the name may
+  come from a library it does not index, or the file has syntax errors around the caret.
+- **The hierarchy is cut off.** It stops after five levels and 500 entries; start a new hierarchy
+  from a deeper function.
+
+## For agents
+
+The same searches and jumps, as tools. None of them needs a right.
+
+<ToolExplorer names={['search_everywhere', 'find_symbol_locations', 'find_usages', 'document_highlights', 'quick_definition', 'call_hierarchy', 'type_hierarchy', 'method_hierarchy', 'super_method', 'goto_test', 'related_files', 'header_source', 'file_diagnostics']} />

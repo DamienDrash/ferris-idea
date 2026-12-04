@@ -89,16 +89,19 @@ pub enum View {
     Gantt,
     /// The Eisenhower matrix (v4).
     Eisenhower,
+    /// The cumulative flow diagram (v6 behaviour 82).
+    Flow,
 }
 
 impl View {
     /// Every choice, in the toolbar's order (v4 behaviour 59).
-    pub const ALL: [View; 5] = [
+    pub const ALL: [View; 6] = [
         View::List,
         View::Board,
         View::Scrum,
         View::Gantt,
         View::Eisenhower,
+        View::Flow,
     ];
 
     /// The name as in the settings file and the tools.
@@ -109,6 +112,7 @@ impl View {
             View::Scrum => "scrum",
             View::Gantt => "gantt",
             View::Eisenhower => "eisenhower",
+            View::Flow => "flow",
         }
     }
 
@@ -120,6 +124,7 @@ impl View {
             View::Scrum => "Scrum",
             View::Gantt => "Gantt",
             View::Eisenhower => "Eisenhower",
+            View::Flow => "Flow",
         }
     }
 
@@ -170,6 +175,19 @@ fn is_default_urgent_days(d: &u32) -> bool {
     *d == URGENT_DAYS
 }
 
+/// The periods of the Flow board's toolbar, in days; the first default is 30 (v6 behaviour 82).
+pub const FLOW_DAYS: [u32; 3] = [14, 30, 90];
+/// The default period of the Flow board.
+pub const FLOW_DAYS_DEFAULT: u32 = 30;
+
+fn default_flow_days() -> u32 {
+    FLOW_DAYS_DEFAULT
+}
+
+fn is_default_flow_days(d: &u32) -> bool {
+    *d == FLOW_DAYS_DEFAULT
+}
+
 fn is_points(u: &EstimateUnit) -> bool {
     *u == EstimateUnit::Points
 }
@@ -187,6 +205,8 @@ pub struct BoardSettings {
     pub estimate_unit: EstimateUnit,
     /// Days ahead of a due date that make an item urgent, 0 to [`URGENT_DAYS_MAX`].
     pub urgent_days: u32,
+    /// The Flow board's period, one of [`FLOW_DAYS`] (v6 behaviour 82).
+    pub flow_days: u32,
 }
 
 impl Default for BoardSettings {
@@ -197,6 +217,7 @@ impl Default for BoardSettings {
             wip: BTreeMap::new(),
             estimate_unit: EstimateUnit::default(),
             urgent_days: URGENT_DAYS,
+            flow_days: FLOW_DAYS_DEFAULT,
         }
     }
 }
@@ -210,6 +231,15 @@ impl BoardSettings {
             ));
         }
         self.urgent_days = days;
+        Ok(())
+    }
+
+    /// Sets the Flow board's period; refused unless one of [`FLOW_DAYS`] (v6 behaviour 82).
+    pub fn set_flow_days(&mut self, days: u32) -> Result<(), String> {
+        if !FLOW_DAYS.contains(&days) {
+            return Err(format!("`flow_days` is 14, 30 or 90, not {days}"));
+        }
+        self.flow_days = days;
         Ok(())
     }
 
@@ -256,6 +286,11 @@ struct BoardsEntry {
         skip_serializing_if = "is_default_urgent_days"
     )]
     urgent_days: u32,
+    #[serde(
+        default = "default_flow_days",
+        skip_serializing_if = "is_default_flow_days"
+    )]
+    flow_days: u32,
 }
 
 /// The board settings file beside `grant_file` (behaviour 52).
@@ -295,6 +330,9 @@ pub fn load_board_settings(file: &Path, root: &Path) -> (BoardSettings, Option<S
     };
     let mut problem = None;
     if let Err(e) = out.set_urgent_days(w.urgent_days) {
+        problem = Some(format!("{}: {e}", file.display()));
+    }
+    if let Err(e) = out.set_flow_days(w.flow_days) {
         problem = Some(format!("{}: {e}", file.display()));
     }
     for (name, &limit) in &w.wip {
@@ -343,6 +381,7 @@ pub fn save_board_settings(
             .collect(),
         estimate_unit: settings.estimate_unit,
         urgent_days: settings.urgent_days,
+        flow_days: settings.flow_days,
     });
     parsed.workspace.sort_by(|a, b| a.path.cmp(&b.path));
     let text = toml::to_string(&parsed).map_err(|e| e.to_string())?;

@@ -2,7 +2,7 @@
 
 use std::io::{Read, Write};
 use std::path::Path;
-use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -85,6 +85,8 @@ pub struct Session {
     writer: Arc<Mutex<Box<dyn Write + Send>>>,
     terminal: Arc<Mutex<Terminal>>,
     generation: Arc<AtomicU64>,
+    /// Set by the reader thread once the output has ended (see [`Session::output_ended`]).
+    output_end: Arc<AtomicBool>,
 }
 
 /// How a session starts beyond its command and size.
@@ -164,7 +166,10 @@ impl Session {
         let reporter = Arc::new(AtomicI32::new(0));
         let (term, answer, changed) = (terminal.clone(), writer.clone(), generation.clone());
         let (group_of, reported_by) = (Arc::downgrade(&master), reporter.clone());
+        let output_end = Arc::new(AtomicBool::new(false));
+        let end = EndOnDrop(output_end.clone());
         std::thread::spawn(move || {
+            let _end = end;
             let mut buf = [0u8; 8192];
             let mut reports = 0;
             while let Ok(n) = reader.read(&mut buf) {
@@ -200,6 +205,7 @@ impl Session {
             writer,
             terminal,
             generation,
+            output_end,
         })
     }
 
@@ -219,7 +225,10 @@ impl Session {
             Arc::clone(&link),
             Arc::clone(&end),
         );
+        let output_end = Arc::new(AtomicBool::new(false));
+        let end_of_output = EndOnDrop(output_end.clone());
         std::thread::spawn(move || {
+            let _end = end_of_output;
             loop {
                 match reader.read(Duration::from_millis(100)) {
                     LinkRead::Idle => continue,
@@ -255,6 +264,7 @@ impl Session {
             writer,
             terminal,
             generation,
+            output_end,
         }
     }
 
@@ -280,6 +290,51 @@ impl Session {
     /// Counts output chunks read so far; a view redraws when it changes.
     pub fn generation(&self) -> u64 {
         self.generation.load(Ordering::Acquire)
+    }
+
+    /// Whether the program's output has ended: the reader thread saw the end of the terminal (no
+    /// process holds it any more) and fed everything before it to the screen. The exit of the
+    /// program comes earlier: Linux hands what a program wrote to the reading side through a kernel
+    /// work queue, so its last output can still be on the way when the exit status is known.
+    pub fn output_ended(&self) -> bool {
+        self.output_end.load(Ordering::Acquire)
+    }
+
+    /// Waits until [`Session::output_ended`] holds, up to `timeout`; returns whether it did. A
+    /// process the program left running in the background keeps the terminal open, so this can
+    /// wait the whole `timeout` after the program itself ended.
+    pub fn wait_output_end(&self, timeout: Duration) -> bool {
+        let start = Instant::now();
+        loop {
+            if self.output_ended() {
+                return true;
+            }
+            if start.elapsed() >= timeout {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// Waits until no output has arrived for `quiet`, up to `timeout`; returns whether it did. The
+    /// end of the output on Windows, where ConPTY keeps the terminal open until the session itself
+    /// closes it, so [`Session::output_ended`] never holds while the session lives (`SPEC-0207` v2
+    /// behaviour 3c).
+    pub fn wait_quiet(&self, quiet: Duration, timeout: Duration) -> bool {
+        let start = Instant::now();
+        let (mut seen, mut since) = (self.generation(), Instant::now());
+        loop {
+            let now = self.generation();
+            if now != seen {
+                (seen, since) = (now, Instant::now());
+            } else if since.elapsed() >= quiet {
+                return true;
+            }
+            if start.elapsed() >= timeout {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 
     /// Sends input bytes (keys) to the program.
@@ -402,8 +457,15 @@ impl Session {
     }
 
     /// Ends the program and everything it started: the PTY makes it lead its own session and
-    /// process group (`SPEC-0207` behaviour 3).
+    /// process group (`SPEC-0207` behaviour 3); on Windows its process tree, by its exact process
+    /// ID (`SPEC-0207` v2 behaviour 3c).
     pub fn kill_group(&mut self) -> Result<(), SessionError> {
+        #[cfg(windows)]
+        if let Backing::Pty { child, .. } = &self.backing
+            && let Some(pid) = child.process_id()
+        {
+            end_windows_tree(pid);
+        }
         #[cfg(unix)]
         if let Backing::Pty { child, .. } = &self.backing
             && let Some(pid) = child.process_id()
@@ -444,6 +506,44 @@ impl Drop for Session {
             }
             Backing::Link { link, .. } => link.close(),
         }
+    }
+}
+
+/// Ends process `pid` and every process it started, through `taskkill /T /F /PID` below
+/// `%SystemRoot%` (never a `taskkill.exe` found elsewhere, never by name). Waits at most 10 s.
+#[cfg(windows)]
+fn end_windows_tree(pid: u32) {
+    use std::os::windows::process::CommandExt;
+    /// No console window for `taskkill` (`CREATE_NO_WINDOW`).
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
+    let program = std::path::Path::new(&root).join("System32\\taskkill.exe");
+    let Ok(mut child) = std::process::Command::new(program)
+        .args(["/T", "/F", "/PID", &pid.to_string()])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn()
+    else {
+        return;
+    };
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(10) {
+        if !matches!(child.try_wait(), Ok(None)) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let _ = child.kill();
+}
+
+/// Marks the end of a session's output when the reader thread ends, however it ends.
+struct EndOnDrop(Arc<AtomicBool>);
+
+impl Drop for EndOnDrop {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Release);
     }
 }
 

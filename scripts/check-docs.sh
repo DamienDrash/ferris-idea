@@ -98,6 +98,17 @@ scripts/traceability.sh selftest >/dev/null || { scripts/traceability.sh selftes
 scripts/roadmap.sh check
 scripts/roadmap.sh selftest >/dev/null || { scripts/roadmap.sh selftest; exit 1; }
 scripts/spec-number.sh selftest >/dev/null || { scripts/spec-number.sh selftest; exit 1; }
+# Translations follow their English source (docs/TRANSLATIONS.md): a translation whose source changed
+# since it was translated is a WARNING line, never a failure, so English changes are not blocked.
+python3 -I scripts/check-translations.py selftest >/dev/null 2>&1 || { python3 -I scripts/check-translations.py selftest; exit 1; }
+python3 -I scripts/check-translations.py check
+# The version and the tool counts that server.json, the README, llms-install.md and the MCP bundle
+# repeat follow Cargo.toml and the source (AGENTS.md rule 11: `scripts/version.py set` at the cut).
+python3 -I scripts/version.py selftest >/dev/null || { python3 -I scripts/version.py selftest; exit 1; }
+python3 -I scripts/version.py check
+# The MCP Bundle's launcher answers MCP without an installed IDE instead of exiting before the
+# handshake (registry monitors start it that way); the built bundle passes the conformance checks.
+python3 -I scripts/mcpb/launcher_test.py >/dev/null 2>&1 || { python3 -I scripts/mcpb/launcher_test.py; exit 1; }
 # The server CI gate's selection of affected crates (scripts/ci-affected.py) on its own examples.
 python3 -I scripts/ci-affected.py selftest >/dev/null || { python3 -I scripts/ci-affected.py selftest; exit 1; }
 # The crate diagram in ARCHITECTURE.md matches the workspace.

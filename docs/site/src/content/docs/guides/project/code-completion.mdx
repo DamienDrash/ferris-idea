@@ -1,0 +1,104 @@
+---
+title: Complete code and read documentation
+description: Code completion as you type, smart and class-name completion, auto-import, postfix and live templates, parameter info and quick documentation.
+sidebar:
+  order: 6
+---
+import ShortcutFinder from '../../../../components/ShortcutFinder.astro';
+import ToolExplorer from '../../../../components/ToolExplorer.astro';
+import Status from '../../../../components/Status.astro';
+
+Completion suggests names as you type, with their signature and documentation, and adds the import
+a suggestion needs. Parameter info and quick documentation show what a function expects without
+leaving the line. All of it: <Status is="works" />.
+
+## Before you start
+
+Suggestions, signatures and documentation come from the language server of the file's language,
+working on the text as it is in the editor, saved or not. Install it as the page of
+[your language](/guides/languages/rust/) says. Without a server the status bar says
+`No suggestions`; **Cyclic Expand Word** (<kbd>⌥</kbd><kbd>/</kbd>) still completes from the words
+of the open file.
+
+## Complete as you type
+
+1. Type a name, or a `.` after an expression. The list opens by itself after a moment; it does not
+   open inside comments and strings.
+2. Each row shows the kind, the name with the typed part highlighted, the signature and the type.
+   The documentation of the selected row is shown next to the list.
+3. <kbd>↩</kbd> inserts the suggestion. <kbd>Tab</kbd> replaces the rest of the name after the caret
+   instead. <kbd>⌃</kbd><kbd>.</kbd> inserts it followed by a dot.
+
+To open the list by hand, choose **Code › Code Completion** (<kbd>⌃</kbd><kbd>Space</kbd>). macOS may
+take <kbd>⌃</kbd><kbd>Space</kbd> for switching input sources; <kbd>⌥</kbd><kbd>Esc</kbd> works too.
+
+**Auto-import.** When a suggestion comes from a module that is not imported yet, accepting it adds
+the import as well, in the same undo step. In Python, names of the standard library are offered with
+their import.
+
+## Narrow the list
+
+- **Smart type completion** (<kbd>⌃</kbd><kbd>⇧</kbd><kbd>Space</kbd>) keeps only suggestions of the
+  type expected at the caret: from a declaration, an assignment, an argument or a `return`. The hint
+  line under the list names that type. It compares type names; it is not a compiler. Not in Python.
+- **Code › Class Name Completion** (<kbd>⌃</kbd><kbd>⌥</kbd><kbd>Space</kbd>) keeps classes, interfaces,
+  enums and structs.
+
+## Postfix and live templates
+
+A postfix template turns the expression before it into something else. Type the expression, a dot
+and the template's name, and accept it from the list:
+
+| Language | Postfix templates | Examples |
+|---|---|---|
+| Python | `if`, `ifn`, `ifnn`, `not`, `var`, `for`, `fori`, `while`, `with`, `print`, `return`, `yield`, `raise`, `par`, `len`, `str`, `list`, `set`, `tuple`, `dict`, `isinstance`, `main` | `item.name.print` → `print(item.name)` |
+| JavaScript, TypeScript | `const`, `let`, `var`, `if`, `else`, `not`, `null`, `notnull`, `return`, `for`, `forin`, `fori`, `log`, `par`, `await`, `typeof` | `total.log` → `console.log(total);` |
+| Java | the templates of the Java language server | `sout` → `System.out.println()` |
+
+**Code › Insert Live Template…** (<kbd>⌘</kbd><kbd>J</kbd>, <kbd>Ctrl</kbd><kbd>J</kbd>) lists the
+snippets the language server offers at the caret, such as `tfn` from rust-analyzer or `main` from
+the Java server. Python has templates of its own: `main`, `iter`, `itere`, `prop`, `super`; type the
+abbreviation and press <kbd>Tab</kbd>. In a template, <kbd>Tab</kbd> and <kbd>⇧</kbd><kbd>Tab</kbd> move
+between its places. There is no editor for templates of your own yet.
+
+## Parameter info
+
+Typing `(` after a function name shows its parameters above the line after a second, the current
+one in bold. **View › Parameter Info** (<kbd>⌘</kbd><kbd>P</kbd>, <kbd>Ctrl</kbd><kbd>P</kbd>) shows it
+for the call at the caret.
+
+- <kbd>Tab</kbd> and <kbd>⇧</kbd><kbd>Tab</kbd> move between the arguments.
+- With several overloads, one row each: <kbd>⌥</kbd><kbd>↑</kbd> and <kbd>⌥</kbd><kbd>↓</kbd>
+  (<kbd>Ctrl</kbd><kbd>↑</kbd> and <kbd>Ctrl</kbd><kbd>↓</kbd>) choose which one to highlight.
+- <kbd>Esc</kbd> closes it. Outside a call it says `No parameters to show here.`
+
+## Quick documentation
+
+- **View › Quick Documentation** (<kbd>F1</kbd> on macOS, <kbd>Ctrl</kbd><kbd>Q</kbd> on Linux) shows
+  the documentation of the name at the caret in a popup. Resting the mouse on a name shows it too.
+- **External Documentation** (<kbd>⇧</kbd><kbd>F1</kbd>) opens the first web link of that
+  documentation in your browser.
+- **View › Type Info** shows the type of the expression at the caret.
+- **View › Quick Definition** shows the source of the declaration.
+
+The text is what the language server sends, rendered from Markdown. With nothing to show:
+`No documentation found.`
+
+## Shortcuts
+
+<ShortcutFinder ids={['CodeCompletion', 'SmartTypeCompletion', 'ClassNameCompletion', 'EditorChooseLookupItemDot', 'InsertLiveTemplate', 'HippieCompletion', 'ParameterInfo', 'QuickJavaDoc', 'ExternalJavaDoc', 'ExpressionTypeInfo', 'QuickImplementations']} />
+
+## When it does not work
+
+- **`No suggestions`.** The language server has none here, or is not running. The status bar and
+  the server list of [your language](/guides/languages/rust/) show its state.
+- **Completion never opens by itself.** The caret is in a comment or a string, where it stays
+  closed; <kbd>⌃</kbd><kbd>Space</kbd> opens it anyway.
+- **<kbd>⌃</kbd><kbd>Space</kbd> switches the keyboard language on macOS.** Use <kbd>⌥</kbd><kbd>Esc</kbd>,
+  or turn off the input-source shortcut in the macOS keyboard settings.
+
+## For agents
+
+The same suggestions, signatures and documentation as tools; none of them needs a right.
+
+<ToolExplorer names={['complete_code', 'smart_complete_code', 'signature_help', 'hover_symbol']} />

@@ -172,7 +172,7 @@ field `pid`, `languages::java_debug` `START_PRIVATE`, `pairing::keys` `KEY_KIND`
 | What | Where | Windows mechanism | Security note |
 |---|---|---|---|
 | Pseudo terminal | `terminal/src/session.rs`, `host/src/term.rs` (`portable-pty` 0.9) | `portable-pty` already uses ConPTY on Windows 10 1809+; keep it | — |
-| Default shell from `$SHELL`, else `/bin/sh` | `terminal/src/session.rs:126`, `host/src/term.rs:167` | PowerShell 7 (`pwsh.exe`) if found, else Windows PowerShell, else `%ComSpec%`; a setting picks Git Bash, WSL or another shell | resolve the shell to an absolute path (area 10) |
+| Default shell from `$SHELL`, else `/bin/sh` | `terminal/src/session.rs:126`, `host/src/term.rs:167` | PowerShell 7 (`pwsh.exe`) if found, else Windows PowerShell, else `%ComSpec%`; a setting picks Git Bash, WSL or another shell (done 2026-12-03 for `host/src/term.rs`, SPEC-0318 behaviour 17a; the local terminal follows in W2) | resolve the shell to an absolute path (area 10) |
 | Shell integration scripts for zsh and bash | `terminal/src/integration.rs` | a PowerShell prompt function that writes the same OSC 133 marks | the script is written to a private folder (area 4) |
 | Ending the shell and its children with `killpg` | `terminal/src/session.rs:362`, `host/src/term.rs` | close the pseudo console and end a Job Object that holds the shell (area 5) | — |
 | Raw terminal for `docker exec` (`rustix::termios`) | `containers/src/exec.rs` | Console API `SetConsoleMode` with virtual terminal input/processing | — |
@@ -200,6 +200,12 @@ in some places, refuses a file that others can read. Windows has no modes; `std`
 | File properties dialog shows the Unix mode | `core/src/file_properties.rs`, `session/src/fsops.rs:80` | show read-only and the owner; never offer `chmod` | — |
 
 ### 5. Processes and signals → Job Objects and console control events — size L
+
+Status 2026-12-03: `ferris_idea_win_acl::Job` (kill on close, terminate, count of live processes)
+exists, and run configurations (`core/src/run.rs`) put each program into a job of its own: stop,
+timeout and quitting end the whole job (SPEC-0261 v11 behaviour 13a). The graceful step with
+`CTRL_BREAK_EVENT` is not there yet (a stop ends the job at once), nor jobs for hooks, debug
+sessions and the terminal.
 
 | What | Where | Windows mechanism | Security note |
 |---|---|---|---|
@@ -233,7 +239,7 @@ counterpart is an AppContainer or a restricted token inside a Job Object (ADR-00
 | `canonicalize` returns `\\?\C:\…` | `core/src/project_root.rs`, `trust.rs`, `own_sources.rs`, `agent_files.rs`, `session/src/paths.rs` | strip the verbatim prefix where possible (`dunce`-style) before comparing or showing | a prefix check between `\\?\C:\x` and `C:\x` fails open or closed depending on direction: every "inside the project" check gets a Windows test |
 | Case-insensitive, case-preserving names | 73 files compare or lower-case paths | compare paths with the file system's rules (`CompareStringOrdinal` ignore-case) for "same file" and "inside folder" checks | an agent must not escape a folder by writing `..\SRC` |
 | Links: symlinks need a privilege or Developer Mode; junctions and other reparse points do not | 72 test lines create symlinks; `own_sources.rs` opens with `O_NOFOLLOW` | treat every reparse point (symlink, junction, mount point) as a link in escape checks; open with `FILE_FLAG_OPEN_REPARSE_POINT`; tests create junctions or skip with a reason | junctions are the Windows way out of a project folder and must be checked like symlinks |
-| Reserved names (`CON`, `NUL`, `AUX`, `COM1`…), trailing dots and spaces, `:` (alternate data streams), length over 260 | file creation, rename, refactoring, Git checkout | refuse such names with a clear message; long paths through the manifest | `file.txt:secret` writes a hidden stream: refuse `:` in names |
+| Reserved names (`CON`, `NUL`, `AUX`, `COM1`…), trailing dots and spaces, `:` (alternate data streams), length over 260 | file creation, rename, refactoring, Git checkout | refuse such names with a clear message (done 2026-12-03 for every path that crosses the remote wire: `session::paths::check_relative`, SPEC-0317 behaviour 18a; file creation, rename and refactoring in the local window follow in W2); long paths through the manifest | `file.txt:secret` writes a hidden stream: refuse `:` in names |
 | Settings, caches, logs, runtime folders from `HOME`, `XDG_*`, `~/Library` | `core/src/permissions.rs:374`, `database/src/connector.rs:1246`, `remote/src/mirror.rs`, `session/src/reattach.rs:115`; `core/src/logs.rs` already uses `%LOCALAPPDATA%\FerrisIDEA\Logs` | `%APPDATA%\FerrisIDEA` (settings), `%LOCALAPPDATA%\FerrisIDEA` (caches, logs, runtime) via `SHGetKnownFolderPath`; `HOME` is not set on Windows | the folders get the owner-only ACL of area 4 |
 | Line endings and code pages | editor (CRLF is handled), process output | keep CRLF as found; decode program output as UTF-8 and set `CP_UTF8` for child consoles; name the OEM code page when output is not UTF-8 | — |
 
@@ -286,7 +292,7 @@ counterpart is an AppContainer or a restricted token inside a Job Object (ADR-00
 
 | What | Where | Windows mechanism | Security note |
 |---|---|---|---|
-| System OpenSSH client | `remote/src/ssh.rs`, `remote/src/pq.rs` | Windows 11 ships OpenSSH 9.5, which has `sntrup761x25519-sha512`; ADR-0025 §1a's key-exchange list holds; `ssh.exe` is found with the lookup of area 10 | refuse a client without a post-quantum key exchange, as on macOS |
+| System OpenSSH client | `remote/src/ssh.rs`, `remote/src/pq.rs` | Windows 11 ships OpenSSH 9.5p2, which on the Windows 11 Arm64 VM (10.0.26300, 2026-12-03) offers **no** post-quantum key exchange (only `curve25519`, ECDH, DH), so ADR-0025 §1a fails with the built-in client and server; a Windows host or window needs an OpenSSH with `mlkem768x25519-sha256` or `sntrup761x25519-sha512`, or `paired://` (open question, WINDOWS_VM.md section 11); `ssh.exe` is found with the lookup of area 10 | refuse a client without a post-quantum key exchange, as on macOS |
 | WSL transport | `remote` (`wsl://`) | exists, never run on Windows | — |
 | Git-over-SSH helper is a POSIX script | `vcs` | a small Rust helper or a `.cmd` | — |
 | Listeners on 127.0.0.1 (56 files) | `mcp`, `serve`, `web`, debuggers | no firewall prompt for loopback; `--allow-network` triggers the Windows Defender Firewall prompt, which Ferris IDEA explains before | other local users can reach loopback ports on Windows as on Unix: the existing tokens stay mandatory |

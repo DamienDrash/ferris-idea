@@ -1,11 +1,204 @@
 ---
-title: "Open your first project"
-description: "Open a folder, trust it or keep it in safe mode, and find your way around the project."
-draft: true
+title: Open your first project
+description: Open a folder, trust it or keep it in safe mode, see the modules Ferris IDEA reads from your build files, and find recent projects again.
 sidebar:
   order: 2
 ---
+import ShortcutFinder from '../../../components/ShortcutFinder.astro';
+import ToolExplorer from '../../../components/ToolExplorer.astro';
+import Command from '../../../components/Command.astro';
+import Status from '../../../components/Status.astro';
+import Screenshot from '../../../components/Screenshot.astro';
+import safeShot from '../../../assets/shots/first-project-safe-mode.webp';
 
-{/* Draft: not published until `draft: true` is removed. Brief: docs/site/CONTRIBUTING-CONTENT.md, section "start". */}
+A project in Ferris IDEA is a folder. There is no import step and no project file to create: open
+the folder, decide whether Ferris IDEA may run its code, and start working. Opening, trust and
+safe mode, recent projects and the Welcome window: <Status is="works" />.
 
-This page is being written.
+## Before you start
+
+Ferris IDEA is installed ([Install](/start/install/)). Any folder works; a folder with a build file
+(`Cargo.toml`, `package.json`, `pyproject.toml`, `pom.xml`, `build.gradle`, `go.mod` and others)
+also gets modules and suggested run configurations.
+
+## Open a folder
+
+Pick one of these ways in.
+
+- **From the Welcome window.** Start Ferris IDEA from the Dock, Finder or Spotlight (or
+  `ferris-idea launch` on the command line). With no project to reopen, the window
+  **Welcome to Ferris IDEA** opens. Choose **Open** (<kbd>⌘</kbd><kbd>O</kbd> in that window) and
+  pick the folder, or choose a row of the project list.
+- **From an open project.** Choose **File › Open…**, or the project widget at the left of the
+  toolbar and then **Open…**. The folder opens in a window of its own; Ferris IDEA never replaces
+  the project of the window you are in. If the folder is already open, its window comes to the
+  front.
+- **From the command line.**
+
+  <Command
+    macos="/Applications/FerrisIDEA.app/Contents/MacOS/ferris-idea ui ~/Projects/demo-shop"
+    linux="ferris-idea ui ~/Projects/demo-shop"
+    note="Tested with v1.6.0 on 2026-12-04."
+  />
+
+  `ferris-idea ui` without a folder opens the current folder. Given a file instead of a folder, it
+  opens the file's project and the file in an editor tab. The project is the nearest folder
+  above the file with a `.ferris-idea` or `.idea` folder, else the root of its Git, Mercurial or
+  Subversion repository, else the nearest folder with a build file.
+
+:::note
+`ferris-idea open <folder>` does not open a window. It prints a short summary of the workspace
+(its settings and how many files of each language it holds) and is meant for scripts.
+:::
+
+## Trust the project, or keep safe mode
+
+The first time a window opens a folder, Ferris IDEA asks **Trust and open project "demo-shop"?**
+and lists what in the folder would run code: `Cargo.toml` runs Cargo build scripts and procedural
+macros, `package.json` its scripts, `gradlew` and `mvnw` the build tool, run configurations their
+programs.
+
+| Button | What happens |
+|---|---|
+| **Preview in Safe Mode** (the default, <kbd>↩</kbd>) | The project opens. You read, edit, search and commit; nothing of the project runs. |
+| **Trust Projects in "Projects"** | Trusts the parent folder: every project in it and below opens trusted. |
+| **Trust Project** | Trusts this folder. |
+| **Don't Open** (<kbd>Esc</kbd>) | The window does not open. |
+
+In safe mode a banner at the top of the editor says what was found and offers **Trust Project…**.
+
+<Screenshot src={safeShot} alt="Ferris IDEA window on the project demo-shop with a banner above the editor: Safe mode: this project's run configurations, tests and tasks are off until you trust it, and the button Trust Project…" what="A project opened in safe mode" how="ferris-idea drive screenshot" build="v1.6.0 release build" date="2026-12-04" />
+Until you trust the project, Ferris IDEA starts none of these:
+
+- build scripts and procedural macros (language servers start without them, or not at all where
+  the server would run project code: kotlin-language-server, Metals, SourceKit-LSP and others);
+- build-tool sync, such as Maven and Gradle dependency resolution;
+- run configurations, tests, tasks, profiling and debugging;
+- ESLint and Prettier from the project's `node_modules`;
+- installing packages into the project's environment.
+
+Trusting removes the banner and restarts the language servers with their full features. Your
+decision is stored in `trusted-projects.toml` in your settings folder, never in the project, so
+a project you download cannot trust itself.
+
+### Trust from the command line
+
+<Command
+  macos={'ferris-idea trust status ~/Projects/demo-shop\nferris-idea trust add ~/Projects/demo-shop\nferris-idea trust add ~/Projects --folder\nferris-idea trust list\nferris-idea trust remove ~/Projects/demo-shop'}
+  linux={'ferris-idea trust status ~/Projects/demo-shop\nferris-idea trust add ~/Projects/demo-shop\nferris-idea trust add ~/Projects --folder\nferris-idea trust list\nferris-idea trust remove ~/Projects/demo-shop'}
+  note="Tested with v1.6.0 on 2026-12-04."
+/>
+
+`trust status` answers `safe mode: … is not trusted` with one `found:` line per finding, or
+`trusted: …`. `--folder` trusts a folder and every project below it. To trust a folder only for
+one run, add `--trust` to `ferris-idea ui` or `ferris-idea mcp`.
+
+To see and remove trusted locations in the window, open **Settings › Appearance & Behavior ›
+Trusted Locations**. A window notices the change when you switch back to it.
+
+## See what Ferris IDEA read from your build files
+
+Ferris IDEA reads the build files anywhere in the folder and makes one module from each: its kind,
+name, version, toolchain, dependencies (with the resolved versions from the lock file) and tasks.
+
+| Build file | Module | Suggested run configurations |
+|---|---|---|
+| `Cargo.toml` | Cargo package | `cargo build`, `cargo test` |
+| `package.json` | npm package | `npm run <script>` for each script |
+| `pyproject.toml`, `requirements.txt` | Python project | `python -m pytest` when pytest is a dependency |
+| `pom.xml` | Maven module | `mvn test`; Spring Boot, Quarkus and Micronaut run goals |
+| `build.gradle(.kts)`, `settings.gradle(.kts)` | Gradle project | none; its tasks are listed in the module |
+| `go.mod` | Go module | `go test ./...` |
+
+Reading never writes into the project. Gradle files are read as text and never evaluated, so a
+build that computes its modules in code shows fewer modules than Gradle itself would. A malformed
+build file shows up as a problem; the other modules are still read. The suggested run
+configurations are offered, not written: see
+[Run configurations](/guides/run-debug/run-configurations/).
+
+To link or unlink a build file by hand, list it under `linked` or `unlinked` in
+`.ferris-idea/build-tools.toml` of the project.
+
+## Create a new project
+
+Choose the project widget in the toolbar and **New Project…**, or **New Project** in the Welcome
+window (<kbd>⌘</kbd><kbd>N</kbd> there). Give a **Name** (one folder name) and a **Location** (a
+folder that exists), keep or clear **Create Git repository**, and choose **Create**.
+
+Ferris IDEA makes an empty folder, runs `git init` if you asked for it, and opens the folder in a
+new window, trusted, because it holds nothing but what `git init` wrote. There are no project
+templates and no build file is generated; run `cargo init`, `npm init` or your build tool's own
+command in the [terminal](/guides/terminal/terminal/).
+
+## Clone a repository
+
+Choose **Clone Repository…** in the project widget or **Clone Repository** in the Welcome window,
+give the **URL** and the **Location**, and choose **Clone**. The status bar shows the progress with
+a **Cancel** button; when it is done, the clone opens in a new window and asks the trust question.
+
+- Only `https://…`, `ssh://…` and `user@host:path` addresses are accepted, without a password or
+  token in them. Git takes credentials from your credential helper or SSH agent and never asks.
+- The target folder must not exist yet. A clone that fails or is cancelled leaves no folder.
+- An SSH host whose key is not in `known_hosts` fails with a hint to add it; Ferris IDEA does not
+  accept unknown host keys for you.
+
+## Recent projects and the Welcome window
+
+Ferris IDEA remembers the last 25 projects you opened. They are listed in the project widget
+under **Recent Projects** (also **File › Recent Projects…**) and in the Welcome window.
+
+The Welcome window opens when you start Ferris IDEA without a project to reopen, and when you
+close the last project window. In it:
+
+- **Projects** lists recent projects with their folder and Git branch. Type to filter, <kbd>↑</kbd>
+  <kbd>↓</kbd> and <kbd>↩</kbd> to open, <kbd>⌘</kbd><kbd>⌫</kbd> or **Remove from list** to drop a
+  row; the folder itself is not touched. A folder that no longer exists is shown greyed until you
+  remove it.
+- **Remote Development › SSH** lists your SSH hosts: see [SSH](/guides/remote/ssh/).
+- **Customize** sets the theme, the editor color scheme and font size, compact mode and the keymap
+  without opening Settings.
+- **Plugins** and **Learn** (shortcuts, documentation, release notes).
+
+<kbd>⌘</kbd><kbd>1</kbd> to <kbd>⌘</kbd><kbd>5</kbd> switch between the sections. Closing the
+Welcome window while no project is open quits Ferris IDEA. Whether Ferris IDEA reopens your last
+project instead is the setting **Reopen the last project at start-up** under **Settings › System
+Settings** (on by default).
+
+## Close a project
+
+**File › Close Project** closes the project of the window, as does the window's close button;
+<kbd>⌘</kbd><kbd>W</kbd> closes an editor tab, never the window. **Close All Projects** and
+**Close Other Projects** are in the same menu. If files are unsaved or programs still run, one
+question asks whether to save, discard or cancel. Closing stops the project's run configurations,
+tests and debug sessions.
+
+To move between open project windows:
+
+<ShortcutFinder ids={['NextProjectWindow', 'PreviousProjectWindow', 'ActivateProjectToolWindow', 'GotoFile', 'SearchEverywhere', 'ShowSettings']} />
+
+## When it does not work
+
+- **`… is a file, not a project folder; its project is … — pass that folder`**: `ferris-idea mcp`,
+  `call` and `open` take a folder. Pass the folder the message names.
+- **`Safe mode: … is not trusted, so Ferris IDEA runs none of its code …`**: a run, test or build
+  was asked for in an untrusted project. Choose **Trust Project…** in the banner or run
+  `ferris-idea trust add <folder>`.
+- **A language server says it `is not started in safe mode`**: the server would run project code.
+  Trust the project, and it starts.
+- **The Welcome window shows a project as missing**: the folder was moved or deleted. Remove it from
+  the list or put the folder back.
+- **Clone refused: `The address must not hold a password or token`**: remove the credentials from
+  the URL and let the credential helper or your SSH key supply them.
+
+## For agents
+
+An agent connected to a project reads its model and trust state without any right. Trusting needs
+the `trust` right, creating a project `write`, cloning `remote` and `write`, and reading your list
+of recent projects `recent-projects`. Connect one: [Connect an AI agent](/start/connect-an-agent/).
+
+<ToolExplorer names={['workspace_info', 'project_model', 'project_trust', 'trust_project', 'revoke_project_trust', 'recent_projects', 'welcome', 'new_project', 'clone_repository', 'close_project']} />
+
+## Next
+
+- The parts of the window: [A tour of the window](/start/window-tour/).
+- Find your way in the code: [Navigate and search](/guides/project/navigate-and-search/).

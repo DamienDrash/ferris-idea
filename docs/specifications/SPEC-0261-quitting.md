@@ -1,6 +1,6 @@
 # SPEC-0261: Quitting with unsaved files
 
-- **Version:** 10 · **Date:** 2026-11-23 (v10: `ferris-idea quit` answers within 10 s, a call the window does not answer in time is withdrawn and named with what to do, behaviour 11, AK-14; OBS-0116, where `quit --discard --pid` waited 120 s without a word); 2026-11-14 (v9: the user may ask for a question also with nothing pending, behaviour 1, SPEC-0337 behaviour 2; v8: quitting through MCP always needs the right `quit`, also with nothing pending, behaviours 7 and 8 — SPEC-0053 v8 behaviour 13; v7: the close button of a project window asks it too,
+- **Version:** 11 · **Date:** 2026-12-03 (v11: on Windows the process group of behaviour 13 is a job object, behaviour 13a, AK-15; ADR-0036 phase W2, decision E1 of 2026-12-03); 2026-11-23 (v10: `ferris-idea quit` answers within 10 s, a call the window does not answer in time is withdrawn and named with what to do, behaviour 11, AK-14; OBS-0116, where `quit --discard --pid` waited 120 s without a word); 2026-11-14 (v9: the user may ask for a question also with nothing pending, behaviour 1, SPEC-0337 behaviour 2; v8: quitting through MCP always needs the right `quit`, also with nothing pending, behaviours 7 and 8 — SPEC-0053 v8 behaviour 13; v7: the close button of a project window asks it too,
   behaviour 19; v6: closing project windows asks the same question with the
   words of closing, behaviour 19; v5: the drawn question is sized to its content,
   behaviour 5; v4 after the coordinator's window run of 2026-11-10,
@@ -93,6 +93,15 @@ can be done by a script or an agent as well as by the user.
     `run_configuration`) is ended with its whole process group: first asked to end (SIGTERM), killed
     after half a second (SIGKILL); a before-launch chain does not go on. `quit_ide` lists them as
     `stopped`, `ferris-idea quit` prints "Saved:" and "Stopped:". [GEN, IMP-0002]
+13a. **Windows: a job object instead of a process group (v11):** Windows has no process groups and no
+    SIGTERM. Each program started by a run configuration is put into a job object of its own right
+    after it starts (`ferris_idea_win_acl::Job`); every process it starts joins that job. Ending all
+    runs, stopping a run and its timeout end the whole job at once (`TerminateJobObject`, exit code 1),
+    and a run ended so counts as `stopped`. When the program itself ends, its job is closed and what it
+    left running ends with it, so no run leaves processes behind. The job is made to end its processes
+    when its last handle closes: when Ferris IDEA ends in any other way, a crash included, Windows ends
+    them. A process the program starts in the first moment, before it joined the job, stays outside
+    (the standard library cannot start a process suspended). [GEN, IMP-0002]
 14. **Every project window counts:** the unsaved files, the running work and Save All cover every
     project window of the process, whatever view the window has at its root (the first window
     wraps the workbench in the self-test's view). [GEN]
@@ -160,9 +169,13 @@ can be done by a script or an agent as well as by the user.
 - **AK-14 (v10, behaviour 11)** Over HTTP with a stand-in window that never answers the question
   for `quit` (`crates/mcp/tests/it/http.rs`: `a_quit_the_window_does_not_answer_is_withdrawn`): the
   client's call with an 8 s limit returns a timeout within 10 s, the question is withdrawn and the
-  window never quits; unit test `tests::quit_reports_a_window_that_does_not_answer`
+  window never quits; unit test `tests::quit_reports_a_silent_window_within_the_budget`
   (`crates/app/src/main.rs`): `ferris-idea quit --discard --pid` against that server exits with status 1
   within 10 s and names the right, the withdrawal and `kill <pid>`.
+- **AK-15 (v11, behaviour 13a)** On Windows (the nightly run in the test VM, `cargo test -p
+  ferris-idea-win-acl`): ending a job ends the program and the process it started; dropping the job
+  ends them too (`job::tests`). Compile check of `run.rs` for Windows: `scripts/windows-check.sh
+  ferris-idea-core`.
 
 ## Out of scope
 Quitting several windows with one command (v6: closing them is SPEC-0094 v3).

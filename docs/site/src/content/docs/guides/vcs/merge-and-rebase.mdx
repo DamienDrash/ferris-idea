@@ -1,0 +1,111 @@
+---
+title: Merge, rebase and resolve conflicts
+description: Merge and rebase branches, cherry-pick a commit, rework history with an interactive rebase, and resolve conflicts in the three-pane merge view.
+sidebar:
+  order: 3
+---
+import Screenshot from '../../../../components/Screenshot.astro';
+import mergingShot from '../../../../assets/shots/branch-widget-merging.webp';
+import ShortcutFinder from '../../../../components/ShortcutFinder.astro';
+import ToolExplorer from '../../../../components/ToolExplorer.astro';
+import Status from '../../../../components/Status.astro';
+
+Merging, rebasing and cherry-picking start from the branch popup or the Git log. When Git stops on
+a conflict, the merge view opens by itself with your side, the result and their side. Merge,
+rebase, cherry-pick and the three-pane conflict view: <Status is="works" />.
+
+## Merge a branch
+
+1. Open the branch popup (click the branch in the main toolbar).
+2. Select the branch to merge and press <kbd>⌘</kbd><kbd>↩</kbd>, or choose **Merge 'feature' into
+   'main'** from its submenu (<kbd>→</kbd>).
+
+The result is "up to date", a fast-forward, or a merge commit with the message
+`Merge branch 'feature'` (plus `into <branch>` when the current branch is not `main` or `master`).
+If Git stops on conflicts, the merge view opens; see [Resolve conflicts](#resolve-conflicts). Until
+the merge is finished, the branch widget says so:
+
+<Screenshot src={mergingShot} alt="The main toolbar shows the project corner-shop and, in place of the branch name, a warning sign with Merging main" what="Branch widget while a merge waits for conflicts to be resolved" how="ferris-idea drive screenshot" build="v1.6.0 release build" date="2026-12-04" />
+
+`--no-ff`, squash and octopus merges are not offered; run them in the terminal if you need them.
+
+## Rebase a branch
+
+- **Onto another branch:** in the branch popup, select the target and press
+  <kbd>⌥</kbd><kbd>↩</kbd>, or choose **Rebase 'main' onto '…'**. **Checkout and Rebase onto
+  'main'** switches to a branch and rebases it in one step.
+- **While a rebase waits** for you (after a conflict), the branch widget says "Rebasing …" and the
+  popup offers **Continue Rebase**, **Abort Rebase** and **Skip Commit**. The same actions are in
+  the **Git** menu.
+
+## Rework commits with an interactive rebase
+
+1. In the Git log, select the oldest commit to change and press <kbd>⌥</kbd><kbd>I</kbd>
+   (**Interactively Rebase from Here…**), or choose **Git › Interactively Rebase…** for the commits
+   since the upstream.
+2. The dialog **Interactive Rebase onto …** lists the commits. For each, choose an action with a
+   key: <kbd>P</kbd> pick, <kbd>R</kbd> reword, <kbd>S</kbd> squash, <kbd>F</kbd> fixup,
+   <kbd>D</kbd> drop. Move a commit with <kbd>⌥</kbd><kbd>↑</kbd> and <kbd>⌥</kbd><kbd>↓</kbd>.
+3. The right side shows the selected commit's files and diff (<kbd>F7</kbd> through the changes).
+4. Press <kbd>↩</kbd> to start, <kbd>Esc</kbd> to cancel.
+
+Local changes are stashed around the rebase and come back afterwards. A range that contains a merge
+commit, or a branch without an upstream (for the menu entry), is refused. `edit` and `exec` lines
+and `--rebase-merges` are not available.
+
+For a single commit, the Git log's context menu has shortcuts: **Edit Commit Message…**
+(<kbd>F2</kbd>), **Fixup…**, **Squash Into…** and **Drop Commit**.
+
+## Cherry-pick a commit
+
+In the Git log, select a commit of another branch and press <kbd>⌥</kbd><kbd>↩</kbd> or choose
+**Cherry-Pick**. The change is applied to the current branch as a new commit. One commit at a time;
+a conflict stops it, and the branch widget says "Cherry-picking" until you continue, skip or abort.
+
+## Resolve conflicts
+
+The merge view opens by itself when a merge, rebase, cherry-pick, pull, unstash or Continue stops
+on a conflict. **Git › Resolve Conflicts…** opens it again.
+
+The view has three columns: **Yours (HEAD)**, **Result** and **Theirs**. During a rebase they read
+"Yours (feature)" and "Theirs (rebase target)", because Git applies your commits onto the target.
+Changes that do not conflict are already in the result when the file opens.
+
+1. Click **Resolve Simple** first. It resolves the conflicts whose changes do not overlap, word by
+   word.
+2. For each remaining conflict, take a side with the **»** or **«** arrow, or ignore it with **×**.
+   **Accept Left** and **Accept Right** in the header take one side for the whole file.
+3. Edit the **Result** column freely; it has undo.
+4. <kbd>F7</kbd> and <kbd>⇧</kbd><kbd>F7</kbd> move between the changes.
+5. Click **Apply** once no conflict is open. The result is written and added to the index. On the
+   last file, Git continues the merge, rebase or cherry-pick.
+
+If the result still contains conflict markers, Apply asks **Apply Anyway** or **Keep Resolving**.
+Closing with unapplied work asks **Discard and Close** or **Keep Resolving**. Binary files, files
+that are not UTF-8, and a file deleted on one side and changed on the other are resolved by taking a
+whole side.
+
+## When it does not work
+
+- **Apply says "1 conflict(s) still open"**: take a side or ignore the remaining conflicts first.
+- **The interactive rebase is refused**: the range contains a merge commit, or the branch has no
+  upstream.
+- **A revert stopped**: a conflicting **Revert Commit** from the log is aborted, leaving your branch
+  as it was. Revert by hand in the terminal and resolve there.
+
+## Keys
+
+<ShortcutFinder ids={['NextDiff', 'PreviousDiff', 'Diff.ApplyLeftSide', 'Diff.ApplyRightSide']} />
+
+The keys in the popup and the log (<kbd>⌘</kbd><kbd>↩</kbd> merge, <kbd>⌥</kbd><kbd>↩</kbd>
+rebase or cherry-pick, <kbd>⌥</kbd><kbd>I</kbd> interactive rebase) belong to those views and are
+not in the keymap.
+
+## For agents
+
+`git_conflicts` lists the conflicted files with their sides. Merging, rebasing, cherry-picking and
+resolving need the right `vcs-write`. `git_merge` refuses up front when the merge would conflict,
+and names the files; `git_resolve_conflict` takes a side or a resolved text for one file and adds
+it.
+
+<ToolExplorer names={['git_merge', 'git_rebase', 'git_cherry_pick', 'git_conflicts', 'git_resolve_conflict']} />

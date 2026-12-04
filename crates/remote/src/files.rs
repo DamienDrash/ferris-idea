@@ -1,11 +1,13 @@
 //! Files on the host (behaviour 3): listing a folder, reading and writing a file with a check
-//! that nobody changed it in between. Only POSIX tools run on the host (`sh`, `cat`, `cksum`,
-//! `cp`, `mv`), so any Unix host works without installing anything.
+//! that nobody changed it in between. On a Unix host only POSIX tools run (`sh`, `cat`, `cksum`,
+//! `cp`, `mv`), so any Unix host works without installing anything; on a Windows host the same
+//! is done by Windows PowerShell ([`crate::files_windows`]).
 
 use std::time::Duration;
 
 use serde::Serialize;
 
+use crate::files_windows as win;
 use crate::ssh::{Remote, RemoteError, TIMEOUT};
 
 /// Largest file opened from a host.
@@ -37,7 +39,8 @@ pub struct RemoteEntry {
 pub struct RemoteFile {
     /// Content.
     pub bytes: Vec<u8>,
-    /// POSIX `cksum` as `"<crc> <size>"`, used to notice changes on the host.
+    /// Used to notice changes on the host: POSIX `cksum` as `"<crc> <size>"`, on a Windows host
+    /// SHA-256 and size.
     pub stamp: String,
 }
 
@@ -167,6 +170,16 @@ pub fn check_path(path: &str) -> Result<(), RemoteError> {
     Ok(())
 }
 
+/// [`check_path`] for a path on either kind of host: a POSIX path, or a Windows path on a drive
+/// (`C:\…`) without a name Windows refuses or changes (`SPEC-0317` behaviour 18a).
+pub fn check_host_path(path: &str) -> Result<(), RemoteError> {
+    if win::is_drive_path(path) {
+        win::check_path(path).map_err(RemoteError::Failed)
+    } else {
+        check_path(path)
+    }
+}
+
 fn failed(out: &crate::ssh::RemoteOutput) -> RemoteError {
     let msg = out.stderr.trim();
     RemoteError::Failed(if msg.is_empty() {
@@ -179,6 +192,13 @@ fn failed(out: &crate::ssh::RemoteOutput) -> RemoteError {
 impl Remote {
     /// The user's home folder on the host.
     pub fn home(&self) -> Result<String, RemoteError> {
+        if self.on_windows()? {
+            let out = self.ps(win::HOME, &[], None, TIMEOUT)?;
+            if !out.success() {
+                return Err(failed(&out));
+            }
+            return win::text(&out);
+        }
         let out = self.sh("cd && pwd -P", &[], None, TIMEOUT)?;
         if !out.success() {
             return Err(failed(&out));
@@ -188,11 +208,20 @@ impl Remote {
 
     /// `path` with links and `..` resolved; refuses what is not a folder.
     pub fn resolve_dir(&self, path: &str) -> Result<String, RemoteError> {
-        let out = self.sh(r#"cd -- "$1" && pwd -P"#, &[path], None, TIMEOUT)?;
+        let windows = self.on_windows()?;
+        let out = if windows {
+            self.check(path, true)?;
+            self.ps(win::RESOLVE_DIR, &[path], None, TIMEOUT)?
+        } else {
+            self.sh(r#"cd -- "$1" && pwd -P"#, &[path], None, TIMEOUT)?
+        };
         if !out.success() {
             return Err(RemoteError::Failed(format!(
                 "{path} is not a folder on the host"
             )));
+        }
+        if windows {
+            return win::text(&out);
         }
         Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
     }
@@ -200,7 +229,13 @@ impl Remote {
     /// The entries of folder `path`: folders first, then files, each by name; `.` and `..`
     /// are left out, hidden entries are listed.
     pub fn list(&self, path: &str) -> Result<Vec<RemoteEntry>, RemoteError> {
-        let out = self.sh(LIST, &[path], None, TIMEOUT)?;
+        let windows = self.on_windows()?;
+        let out = if windows {
+            self.check(path, true)?;
+            self.ps(win::LIST, &[path], None, TIMEOUT)?
+        } else {
+            self.sh(LIST, &[path], None, TIMEOUT)?
+        };
         if out.exit_code == Some(2) {
             return Err(RemoteError::Failed(format!(
                 "{path} is not a folder on the host"
@@ -209,9 +244,23 @@ impl Remote {
         if !out.success() {
             return Err(failed(&out));
         }
-        let mut entries: Vec<RemoteEntry> = out
-            .stdout
-            .split(|b| *b == 0)
+        let records: Vec<Vec<u8>> = if windows {
+            // `dl <Base64 name>` per line.
+            out.stdout
+                .split(|b| *b == b'\n')
+                .map(|l| l.strip_suffix(b"\r").unwrap_or(l))
+                .filter(|l| l.len() > 3)
+                .map(|l| {
+                    let mut r = l[..3].to_vec();
+                    r.extend(win::decode(&l[3..]).map_err(RemoteError::Failed)?);
+                    Ok(r)
+                })
+                .collect::<Result<_, RemoteError>>()?
+        } else {
+            out.stdout.split(|b| *b == 0).map(<[u8]>::to_vec).collect()
+        };
+        let mut entries: Vec<RemoteEntry> = records
+            .iter()
             .filter(|r| r.len() > 3)
             .map(|r| RemoteEntry {
                 kind: if r[0] == b'd' {
@@ -230,6 +279,16 @@ impl Remote {
     /// Reads file `path` (at most [`MAX_FILE`] bytes).
     pub fn read(&self, path: &str) -> Result<RemoteFile, RemoteError> {
         let limit = MAX_FILE.to_string();
+        if self.on_windows()? {
+            self.check(path, true)?;
+            let out = self.ps(win::READ, &[path, &limit], None, Duration::from_secs(120))?;
+            if !out.success() {
+                return Err(failed(&out));
+            }
+            let bytes = win::decode(&out.stdout).map_err(RemoteError::Failed)?;
+            let stamp = win::stamp(&bytes);
+            return Ok(RemoteFile { bytes, stamp });
+        }
         let out = self.sh(READ, &[path, &limit], None, Duration::from_secs(120))?;
         if !out.success() {
             return Err(failed(&out));
@@ -265,12 +324,17 @@ impl Remote {
     /// Creates an empty file or a folder at `path`; refused when something of that name exists
     /// (`SPEC-0253` behaviour 1).
     pub fn create(&self, path: &str, kind: NewEntry) -> Result<(), RemoteError> {
-        check_path(path)?;
+        let windows = self.on_windows()?;
+        self.check(path, windows)?;
         let kind = match kind {
             NewEntry::File => "file",
             NewEntry::Dir => "dir",
         };
-        let out = self.sh(CREATE, &[path, kind], None, TIMEOUT)?;
+        let out = if windows {
+            self.ps(win::CREATE, &[path, kind], None, TIMEOUT)?
+        } else {
+            self.sh(CREATE, &[path, kind], None, TIMEOUT)?
+        };
         if out.success() {
             Ok(())
         } else {
@@ -281,9 +345,14 @@ impl Remote {
     /// Renames or moves `from` to `to`; refused when `to` exists or its folder does not
     /// (behaviour 2).
     pub fn rename(&self, from: &str, to: &str) -> Result<(), RemoteError> {
-        check_path(from)?;
-        check_path(to)?;
-        let out = self.sh(RENAME, &[from, to], None, TIMEOUT)?;
+        let windows = self.on_windows()?;
+        self.check(from, windows)?;
+        self.check(to, windows)?;
+        let out = if windows {
+            self.ps(win::RENAME, &[from, to], None, TIMEOUT)?
+        } else {
+            self.sh(RENAME, &[from, to], None, TIMEOUT)?
+        };
         if out.success() {
             Ok(())
         } else {
@@ -293,7 +362,12 @@ impl Remote {
 
     /// Number of entries below folder `path` (0 for a file or a link).
     pub fn count_entries(&self, path: &str) -> Result<u64, RemoteError> {
-        let out = self.sh(COUNT, &[path], None, Duration::from_secs(60))?;
+        let out = if self.on_windows()? {
+            self.check(path, true)?;
+            self.ps(win::COUNT, &[path], None, Duration::from_secs(60))?
+        } else {
+            self.sh(COUNT, &[path], None, Duration::from_secs(60))?
+        };
         if !out.success() {
             return Err(failed(&out));
         }
@@ -306,16 +380,26 @@ impl Remote {
     /// Deletes a file, a link (never followed) or an empty folder; a non-empty folder only with
     /// `recursive`. `/`, the home folder and folders that hold it are refused (behaviour 3).
     pub fn delete(&self, path: &str, recursive: bool) -> Result<(), RemoteError> {
-        check_path(path)?;
+        let windows = self.on_windows()?;
+        self.check(path, windows)?;
         // Checked here as well as on the host, where links are resolved too.
         let home = self.home()?;
-        if protects_home(&home, path) {
+        let holds_home = if windows {
+            win::protects_home(&home, path)
+        } else {
+            protects_home(&home, path)
+        };
+        if holds_home {
             return Err(RemoteError::Failed(format!(
                 "refusing to delete {path}: it holds the home folder"
             )));
         }
         let mode = if recursive { "recursive" } else { "single" };
-        let out = self.sh(DELETE, &[path, mode], None, Duration::from_secs(120))?;
+        let out = if windows {
+            self.ps(win::DELETE, &[path, mode], None, Duration::from_secs(120))?
+        } else {
+            self.sh(DELETE, &[path, mode], None, Duration::from_secs(120))?
+        };
         if out.success() {
             Ok(())
         } else {
@@ -323,9 +407,31 @@ impl Remote {
         }
     }
 
+    /// Refuses `path` unless it fits the host: on Windows a path on a drive, else a POSIX path.
+    fn check(&self, path: &str, windows: bool) -> Result<(), RemoteError> {
+        if windows {
+            win::check_path(path).map_err(RemoteError::Failed)
+        } else {
+            check_path(path)
+        }
+    }
+
     fn write_checked(&self, path: &str, bytes: &[u8], want: &str) -> Result<String, RemoteError> {
-        let out = self.sh(WRITE, &[path, want], Some(bytes), Duration::from_secs(120))?;
+        let windows = self.on_windows()?;
+        let out = if windows {
+            self.check(path, true)?;
+            let lines = win::input_lines(bytes);
+            self.ps(
+                win::WRITE,
+                &[path, want],
+                Some(&lines),
+                Duration::from_secs(120),
+            )?
+        } else {
+            self.sh(WRITE, &[path, want], Some(bytes), Duration::from_secs(120))?
+        };
         match out.exit_code {
+            Some(0) if windows => Ok(win::stamp(bytes)),
             Some(0) => Ok(cksum(bytes)),
             Some(3) => Err(RemoteError::Changed {
                 path: path.to_owned(),

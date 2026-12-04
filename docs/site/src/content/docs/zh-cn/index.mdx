@@ -1,0 +1,53 @@
+---
+# translation-of: docs/site/src/content/docs/index.mdx blob: b83569916c0e405754ea1bc1c872ecfb77cdd3d7
+title: Ferris IDEA 文档
+description: Ferris IDEA 是一款用 Rust 原生编写、内置 SQL 客户端的开源 IDE，同时也是一个 MCP 服务器：你和你选择的 AI 在这里一起写软件。安装、上手，并查阅每个工具和快捷键。
+template: splash
+editUrl: false
+hero:
+  title: 你的 IDE。你的数据库。你的模型。
+  tagline: 一款用 Rust 原生编写、内置 SQL 客户端的 IDE：你和你选择的 AI 在这里一起写软件。
+  actions:
+    - text: 安装 Ferris IDEA
+      link: start/install/
+      icon: right-arrow
+    - text: 浏览 MCP 工具
+      link: reference/mcp-tools/
+      variant: minimal
+    - text: GitHub 上的源码
+      link: https://github.com/DamienDrash/ferris-idea
+      icon: external
+      variant: minimal
+---
+import { CardGrid, LinkCard } from '@astrojs/starlight/components';
+import Screenshot from '../../../components/Screenshot.astro';
+import hero from '../../../../../images/shot-1-hero-dark.png';
+import tools from '../../../generated/mcp-tools.json';
+
+<Screenshot
+  src={hero}
+  wide
+  alt="Ferris IDEA 窗口打开一个小型 Java 项目：左侧是 Project 树，编辑器停在 Warehouse.java 的一个断点上，代码旁显示变量值；下方是 Debug 工具窗口，显示两个栈帧以及变量 batch、ordered、item、fresh、this 和 items"
+  what="Java 程序停在断点处，显示行内变量值和 Debug 工具窗口"
+  how="演示项目，主题 Ferris IDEA Dark"
+  build="提交 970f18e3 的调试构建"
+  date="2026-11-14"
+/>
+
+{/* Links in component props and in the hero are not rewritten for the base path: on this page
+    they are written relative to /zh-cn/ (CONTRIBUTING-CONTENT.md). */}
+
+Ferris IDEA 是一款用 Rust 编写的开源桌面 IDE：编辑器、基于语言服务器的代码智能、调试器、Git、数据库工具（SQL 客户端）、
+HTTP 客户端和终端都在同一个窗口里。它的操作同时以 MCP 工具的形式提供给你接入的 AI 智能体，每个会修改内容的工具都要先检查你授予的权限。
+本站的中文页面是英文文档的译文，以英文版为准；还没有翻译的页面以英文显示。
+
+## 从哪里开始
+
+<CardGrid>
+  <LinkCard title="快速开始" href="start/install/" description="在 macOS 或 Linux 上安装，或者在容器中运行无界面服务器。" />
+  <LinkCard title="接入 AI 智能体" href="start/connect-an-agent/" description="把 Claude Code、Cursor 或其他 MCP 客户端接入项目，并授予第一项权限。" />
+  <LinkCard title="MCP 工具" href="reference/mcp-tools/" description={`智能体可以调用的全部 ${tools.count || ''} 个工具，以及它们的参数和所需权限（英文）。`} />
+  <LinkCard title="键盘快捷键" href="reference/keyboard-shortcuts/" description="按名称查找快捷键，或者按下按键查找对应的操作（英文）。" />
+  <LinkCard title="智能体的调用如何被检查" href="explanation/agent-calls/" description="权限、dry run、项目信任以及修改类调用的日志（英文）。" />
+  <LinkCard title="常见问题" href="faq/" description="安全、智能体与模型、离线使用、费用和许可证。" />
+</CardGrid>

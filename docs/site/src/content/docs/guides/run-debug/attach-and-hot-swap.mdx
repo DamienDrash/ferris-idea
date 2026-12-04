@@ -1,0 +1,74 @@
+---
+title: Attach, hot swap and remote debugging
+description: Debug a process that is already running, reload changed Java classes without a restart, and debug on a remote host, in a container or in a pod.
+sidebar:
+  order: 4
+---
+import ToolExplorer from '../../../../components/ToolExplorer.astro';
+import ShortcutFinder from '../../../../components/ShortcutFinder.astro';
+import Status from '../../../../components/Status.astro';
+
+Attach to a running process and hot swap for Java are <Status is="works" />. Debugging on a
+remote host is <Status is="experimental" />: it is implemented and tested without the window.
+
+## Attach to a running process
+
+1. **Run › Attach to Process…** (<kbd>⌥</kbd><kbd>⇧</kbd><kbd>F5</kbd>). A list of your own
+   processes opens with a field: "Attach to Process (filter, or host:port of a debug port)".
+2. Type part of a name to filter, or type the address of a debug port.
+3. Choose the process with <kbd>↑</kbd> <kbd>↓</kbd> and press <kbd>↩</kbd>.
+
+| Program | Attach by |
+|---|---|
+| native (C, C++, Rust, Swift) | process id, through lldb-dap; or a gdb-remote address |
+| Python | process id, through debugpy; or the port of `debugpy --listen` |
+| Node.js | process id, or the port of `node --inspect` |
+| Java | a JDWP port only, for example a JVM started with `-agentlib:jdwp=transport=dt_socket,server=y,address=5005` |
+| Go | process id, through Delve; or a headless Delve server on the loopback interface |
+
+The session then works as in [Debug a program](/guides/run-debug/debug/). **Stop** detaches; the
+console says "Detached; the program goes on running".
+
+There is no separate "remote JVM" configuration: type `localhost:5005` into the attach field.
+
+## Reload changed Java classes
+
+During a Java debug session:
+
+1. Change a method body and save the file. jdtls compiles the class.
+2. A bar shows "Code changed" with the changed files and **Reload Changed Classes**
+   (<kbd>⌃</kbd><kbd>⌥</kbd><kbd>⇧</kbd><kbd>F9</kbd>; also in the Debug toolbar's ⋮ menu).
+3. Click it. The running program uses the new code from the next call on.
+
+Reloading is refused while a changed file has errors. The JVM decides what it accepts: changes to
+method bodies are reloaded, new fields or methods usually are not. Hot swap is Java only; other
+adapters refuse it with a line in the debug console.
+
+## Debug on a remote host
+
+In a project opened on another machine over SSH,{/* link: /guides/remote/ssh/ */} the debug
+adapters run on that host, next to the program. Debug Current File, debug configurations, Attach to
+Process (which then lists the host's processes) and hot swap work as they do locally; a dropped connection shows "Reconnecting…".
+
+In a remote project the attach field also takes:
+
+| Address | Target |
+|---|---|
+| `host:port` | a debug port the remote host can reach |
+| `docker:<container>:<port>` | a debug port inside a Docker container {/* link: /guides/remote/containers/ */} |
+| `pod:[namespace/]<pod>:<port>` | a debug port in a Kubernetes pod |
+
+Add `=<folder>` to name the folder in the target that holds the project's sources, for example
+`docker:api:5005=/srv/api`; Ferris IDEA then maps paths between the two. Debug ports are expected on the loopback interface; when you type
+another address, the console warns that the debug traffic to it is not protected.
+
+## Shortcuts
+
+<ShortcutFinder ids={['XDebugger.AttachToProcess', 'Hotswap', 'Stop']} />
+
+## For agents
+
+`debug_attach` and `debug_hot_swap` need the right `debug`. The remote tools run the same session
+on the host of a remote project.
+
+<ToolExplorer names={['debug_processes', 'debug_attach', 'debug_hot_swap', 'remote_debug_start', 'remote_debug_attach']} />

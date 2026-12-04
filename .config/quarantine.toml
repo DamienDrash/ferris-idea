@@ -28,3 +28,17 @@ reason = 'p95 over the 100 ms budget on the loaded build server in 5 runs (media
 issue = '#1282'
 entered = '2026-11-30'
 expires = '2026-12-14'
+
+[[quarantine]]
+filter = 'test(=java_generate::delegate_methods_import_hint_and_constructor_hints)'
+reason = 'passes only on the retry on the build server (2026-11-30, three times on 2026-12-03): five cold jdtls starts under load, first-attempt output not kept'
+issue = '#1384'
+entered = '2026-12-03'
+expires = '2026-12-17'
+
+[[quarantine]]
+filter = 'test(=protocol::java_constant_name_and_inline_method_variants)'
+reason = 'passes only on the retry on the build server (three times on 2026-12-02): jdtls answers late under load (initialize: no answer within 60 s)'
+issue = '#1384'
+entered = '2026-12-03'
+expires = '2026-12-17'

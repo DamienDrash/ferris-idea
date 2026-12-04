@@ -1,6 +1,8 @@
 # SPEC-0046: HTTP client — request files and sending
 
-- **Version:** 7 · **Date:** 2026-11-24 (v7 after the Project Owner's answer to open question 45:
+- **Version:** 8 · **Date:** 2026-12-04 (v8 after #1392: the script process's limits fail closed, it
+  is not dumpable and writes no core file, and a refused allocation is reported as the memory limit;
+  behaviour 13, AK-15 and AK-16 changed); 2026-11-24 (v7 after the Project Owner's answer to open question 45:
   response handler scripts run, but only after a person approved the script for the project, in a
   sandboxed engine of its own process; cookies are kept between requests in memory only;
   behaviour 9 changed, 13 and 14 new, AK-7 changed, AK-15 to AK-19 new); 2026-11-16 (v2: sending through MCP with SPEC-0053; v3 after the headless
@@ -214,7 +216,14 @@ Write HTTP requests in a text file next to the code and send them from the IDE.
       Landlock with a network namespace when the kernel offers them (the results say which:
       `seatbelt`, `landlock` or `process`). Limits, which no request file and no setting changes:
       10,000,000 loop iterations in all, 256 nested calls, 5 s of wall time and 10 s of CPU time,
-      512 MiB of memory (watched from outside; on Linux also a data limit), 64 KiB of script.
+      512 MiB of memory (watched from outside; on Linux also a data limit of 768 MiB), 64 KiB of
+      script. **v8:** The process sets its limits on itself before it reads the script (CPU time,
+      no core file, on Linux the data limit) and fails closed: a limit that cannot be set stops it
+      with the error "The script did not run: the limits for scripts cannot be applied (…)",
+      isolation `none`, and the script is never run. On Linux it is not dumpable, so no crash
+      handler gets its memory (the response) and an allocation the data limit refuses ends it at
+      once; such an end is reported as the memory limit ("it asked for more memory than its limit
+      of 768 MiB"), not as a process that ended without a result or the time limit.
       A script that reaches a limit is stopped; what it logged, tested and set before an error of
       its own is kept, a process stopped from outside leaves the globals unchanged. Results are
       cut to 1,000 tests, 1,000 log lines and 1,000 globals, lines to 4 KiB; a global whose name is
@@ -313,11 +322,15 @@ Write HTTP requests in a text file next to the code and send them from the IDE.
   `Deno` and `import()` reach nothing; an endless loop and endless recursion stop with an error and
   keep what was logged before; a syntax error; a script over 64 KiB; `client` and `response` cannot
   be replaced), `results_are_limited` (1,000 entries, cut lines, a global over 64 KiB and one with
-  braces keep their earlier value, a body over 2 MiB is not handed over).
+  braces keep their earlier value, a body over 2 MiB is not handed over). **v8:**
+  `limits_fail_closed` (CPU time, core files 0 and on Linux the data limit are set; a limit that
+  cannot be set is an error naming it, no later limit is tried, and the script with it does not run).
 - **AK-16 (v7, behaviour 13)** `crates/http-script/tests/process.rs`: a script runs in its own
   process (`seatbelt` on macOS), a script that backtracks for ever is stopped by the time limit
   within twice its length, one that takes more than the memory limit is stopped and logs nothing
-  after, a missing script program is an error, not a panic.
+  after, a missing script program is an error, not a panic. **v8:** the memory test asks for one
+  900 MiB string and is stopped by the memory limit before the time limit; on Linux the error says
+  the data limit refused the allocation.
 - **AK-17 (v7, behaviour 13)** `approval::tests::approvals_are_per_project_and_script` (one
   project, one text, mode 0600, approving twice keeps one entry, revoking). Over MCP against a
   local server (`crates/mcp/tests/it/http_scripts.rs`): without approval `http_requests`, the dry

@@ -35,6 +35,8 @@ pub mod file_undo;
 pub mod format;
 mod fuzzy;
 mod history;
+/// The shell of host terminals and `terminal_command` (SPEC-0318 behaviour 17a, SPEC-0207 v2).
+pub mod host_shell;
 mod ide_settings;
 mod ideadatasources;
 mod ideaproject;
@@ -79,6 +81,8 @@ mod test_rerun;
 mod testreport;
 pub mod tickets;
 pub mod trust;
+/// Paths without Windows' `\\?\` prefix where they mean the same (SPEC-0207 v2 behaviour 3b).
+pub mod verbatim;
 mod watch;
 mod workspace;
 

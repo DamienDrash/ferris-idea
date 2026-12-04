@@ -91,12 +91,14 @@ that is already implied by a longer path is left out).
 graph TD
   ai --> database
   ai --> vault
+  app --> sdk
   app --> serve
   app --> workbench
   bench --> editor
   bench --> languages
   containers --> remote
   core --> http
+  core --> sandbox
   core --> win-acl
   database --> remote
   debugger --> core
@@ -194,7 +196,7 @@ graph TD
 |---|---|---|
 | `ferris-idea ui [folder]` | the user | the desktop window; one process for all project windows |
 | `ferris-idea mcp <folder>` | an MCP client (agent) | one process per client connection, MCP over stdin/stdout, one workspace |
-| MCP HTTP server | the window, when the setting `mcp.http` is on (off by default; the user switches it on in Settings › AI Assistant) | threads inside the window process: Streamable HTTP on `127.0.0.1` at a port the system picks, a bearer token per start, `Host`/`Origin` checks, a discovery file (mode 0600) in the user's settings folder; serves every open project and sees unsaved editor text (`SPEC-0220`, `SPEC-0221`) |
+| MCP HTTP server | the window, when the setting `mcp.http` is on (off by default; the user switches it on in Settings › Tools › AI Assistant) | threads inside the window process: Streamable HTTP on `127.0.0.1` at a port the system picks, a bearer token per start, `Host`/`Origin` checks, a discovery file (mode 0600) in the user's settings folder; serves every open project and sees unsaved editor text (`SPEC-0220`, `SPEC-0221`) |
 | `ferris-idea open <folder>` | the user or scripts | headless summary of a workspace, then exits |
 | `ferris-idea serve [<folder>] --stdio` | the window, over the system `ssh` on a remote host | the headless backend of a remote project: session protocol on standard input and output, owns the documents, keeps a session for a reattach after a broken connection (`SPEC-0317`, ADR-0026). It is not an MCP server |
 | `ferris-idea serve` with `--pair`, `--wss`, `--attach`, `--devices` or `--revoke` | the user | the encrypted listener for hosts without SSH and paired devices, the WebSocket endpoint, the bridge to a waiting session, the device list. Both listeners bind `127.0.0.1` unless the network is allowed explicitly (`SPEC-0321`, `SPEC-0325`; In progress) |

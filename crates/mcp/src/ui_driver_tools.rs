@@ -126,7 +126,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Whether agents and scripts may operate the Ferris IDEA window (`external`, switched only by the user in Settings › AI Assistant), which clients drive which windows, whether the user's input pauses them, and the last emergency stop. Needs no right. Experimental."
+        description = "Whether agents and scripts may operate the Ferris IDEA window (`external`, user-only: Settings › Tools › AI Assistant), which clients drive which windows, whether the user's input pauses them, and the last emergency stop. Needs no right. Experimental."
     )]
     async fn ui_driver_status(&self) -> Result<CallToolResult, McpError> {
         self.ui_driver_status_impl().await

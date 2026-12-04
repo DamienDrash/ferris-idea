@@ -2,18 +2,18 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.DamienDrash/ferris-idea",
   "title": "Ferris IDEA",
-  "description": "Rust-native IDE for code and databases: 300+ IDE operations as MCP tools, under rights you grant.",
+  "description": "Rust-native IDE for code and databases: 400+ IDE operations as MCP tools, under rights you grant.",
   "websiteUrl": "https://github.com/DamienDrash/ferris-idea",
   "repository": {
     "url": "https://github.com/DamienDrash/ferris-idea",
     "source": "github"
   },
-  "version": "1.5.1",
+  "version": "1.7.0",
   "packages": [
     {
       "registryType": "mcpb",
-      "identifier": "https://github.com/DamienDrash/ferris-idea/releases/download/v1.5.1/ferris-idea-mcp-1.5.1.mcpb",
-      "fileSha256": "0c1a411f49c69c6981153407abc9de6bca97ddb2a749aad5c35ea40fc20aa197",
+      "identifier": "https://github.com/DamienDrash/ferris-idea/releases/download/v1.7.0/ferris-idea-mcp-1.7.0.mcpb",
+      "fileSha256": "659d3cd18cb01eec471fe26849caf7f71cb904152d40f3d7e193be9e72fcc886",
       "transport": {
         "type": "stdio"
       }

@@ -59,6 +59,38 @@ fn address_note(host: &str, port: u16) -> Option<String> {
     })
 }
 
+/// The `attach` parameter of `dap.start` for a process or address the dialog offers
+/// (`SPEC-0322` behaviour 10).
+pub fn host_attach(target: &Target) -> Value {
+    match target {
+        Target::Pid(pid) => json!({ "kind": "pid", "pid": pid }),
+        Target::Address { host, port } => json!({ "kind": "address", "host": host, "port": port }),
+    }
+}
+
+/// Why the window does not attach `runtime`'s debugger to `attach` on the host, or `None`
+/// (`SPEC-0322` behaviours 10 and 17). Go only as a headless Delve server on the host's loopback,
+/// as for agents (behaviour 19): it speaks DAP itself, its port is neither encrypted nor
+/// authenticated, and a Go process, container or pod is debugged by starting it (`SPEC-0147` v3).
+pub fn host_attach_refusal(runtime: Runtime, attach: &Value) -> Option<String> {
+    if runtime != Runtime::Go {
+        return None;
+    }
+    if attach["kind"] != "address" {
+        return Some(
+            "Cannot attach: Go on a host is attached to as a headless Delve server by its host:port on the host's loopback; start other Go programs with Debug"
+                .into(),
+        );
+    }
+    let host = attach["host"].as_str().unwrap_or_default();
+    let bare = host.trim_start_matches('[').trim_end_matches(']');
+    (!ferris_idea_debugger::is_loopback(bare)).then(|| {
+        format!(
+            "Cannot attach: a Delve server's port is not protected, so it is attached to on the host's loopback only, not {host}"
+        )
+    })
+}
+
 /// Starts the adapter on the host and launches or attaches.
 pub fn start(
     launch: &Launch,
@@ -196,5 +228,55 @@ mod tests {
             "{note}"
         );
         assert!(address_note("build.example", 2345).is_some());
+    }
+
+    /// SPEC-0322 behaviours 10 and 17 (AK-18, window): the dialog's `127.0.0.1:<port>` row for Go
+    /// reaches the host as an address and is attached to, as for agents; a Go process, container
+    /// or pod and an address outside the host's loopback are refused before the host is asked.
+    #[test]
+    fn the_window_attaches_go_only_to_a_delve_server_on_the_hosts_loopback() {
+        let rows = crate::attach_view::attach_rows(&[], "127.0.0.1:38213");
+        let go = rows
+            .iter()
+            .find(|r| r.runtime == Runtime::Go)
+            .expect("a Go row for the host's loopback");
+        assert_eq!(go.detail, "dlv --headless");
+        let attach = host_attach(go.target.as_ref().unwrap());
+        assert_eq!(
+            attach,
+            json!({ "kind": "address", "host": "127.0.0.1", "port": 38213 })
+        );
+        assert_eq!(host_attach_refusal(Runtime::Go, &attach), None);
+        for host in ["localhost", "::1", "[::1]"] {
+            let attach = json!({ "kind": "address", "host": host, "port": 2345 });
+            assert_eq!(host_attach_refusal(Runtime::Go, &attach), None, "{host}");
+        }
+        let far = json!({ "kind": "address", "host": "10.0.0.7", "port": 2345 });
+        let why = host_attach_refusal(Runtime::Go, &far).unwrap();
+        assert!(
+            why.contains("loopback") && why.contains("10.0.0.7"),
+            "{why}"
+        );
+        for other in [
+            host_attach(&Target::Pid(42)),
+            json!({ "kind": "docker", "container": "api", "port": 2345 }),
+            json!({ "kind": "pod", "pod": "api", "port": 2345 }),
+        ] {
+            let why = host_attach_refusal(Runtime::Go, &other).unwrap();
+            assert!(why.contains("headless Delve"), "{why}");
+        }
+        // Other runtimes are left to the host, which knows their targets.
+        for runtime in [
+            Runtime::Python,
+            Runtime::Java,
+            Runtime::Node,
+            Runtime::Native,
+        ] {
+            assert_eq!(host_attach_refusal(runtime, &far), None, "{runtime:?}");
+            assert_eq!(
+                host_attach_refusal(runtime, &host_attach(&Target::Pid(42))),
+                None
+            );
+        }
     }
 }

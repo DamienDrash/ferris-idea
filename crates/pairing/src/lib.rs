@@ -16,7 +16,7 @@ pub use client::{
     default_device_name, start_pairing, start_pairing_on, start_pairing_with_link,
 };
 pub use code::{PairLink, parse_link};
-pub use keys::{Device, EXIT_REFUSED, KeyError, PairedHost, Side, Store};
+pub use keys::{Device, EXIT_REFUSED, KeyError, PairedHost, Side, Store, WorkspaceGrant};
 pub use listener::{Console, ListenError, ListenOptions, Running, Timing, listen};
 pub use noise::{Identity, fingerprint};
 

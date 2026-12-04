@@ -406,7 +406,7 @@ fn run_exec(e: &ExecRoute, line: &str, input: Option<&[u8]>) -> Result<RemoteOut
         .map_err(|err| RemoteError::Failed(err.to_string()))?;
     Ok(RemoteOutput {
         stdout: out.stdout,
-        stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+        stderr: crate::console_text(&out.stderr),
         exit_code: out.status.code(),
     })
 }

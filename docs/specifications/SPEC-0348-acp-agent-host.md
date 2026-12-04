@@ -1,7 +1,8 @@
 # SPEC-0348: Agent host over ACP
 
-- **Version:** 3.1 · **Date:** 2026-11-30 (v3.1 2026-11-30, v3 2026-11-24, v2 2026-11-23, v1
-  2026-11-18)
+- **Version:** 5 · **Date:** 2026-12-04 (v5 and v4 2026-12-04; v3.2 2026-12-04: behaviour 13,
+  `CLAUDE_CODE_EXECUTABLE` for a Claude ACP adapter, SPEC-0368 behaviour 37; v3.1 2026-11-30, v3
+  2026-11-24, v2 2026-11-23, v1 2026-11-18)
 - **Changes in v2:** proposed edits of a permission request with their diff (behaviour 24), the
   mark of a request that repeats a refused one (behaviour 25), what a turn changed in the
   workspace and undoing it (behaviours 26–29), MCP `agent_host_changes` (behaviour 30); from
@@ -17,6 +18,12 @@
   runs, after it failed, and when the agent signed in but still opens no session; hand test 220
   (2026-11-30), where the card kept "Needs input" and the same sign-in buttons after the person had
   signed in; IMP-0588.
+- **Changes in v4:** every hosted agent runs inside the sandbox of SPEC-0347 (behaviours 38–42,
+  open point 1 closed): its policy, a private temporary folder, the refusal with a named reason
+  when the sandbox cannot be applied, the sandbox shown per agent, and `[agent.sandbox]` in
+  `agent-host.toml`; behaviour 19's "the sandbox (none yet)" becomes the sandbox report.
+- **Changes in v5:** credentials from the vault for a hosted agent's environment, by handle,
+  asked for on every start (behaviour 43, AK-14; SPEC-0353 v2 behaviour 12a; open point 3).
 - **Sources:** `GEN` (Agent Client Protocol version 1, the open protocol for an editor that hosts a
   coding agent as a subprocess: JSON-RPC 2.0 over stdio, one message per line; `initialize`,
   `session/new`, `session/prompt` with its stop reasons, `session/update`,
@@ -116,7 +123,10 @@ it.
     `AUTH`, `COOKIE`, `PRIVATE`, or `TOKEN`, `SECRET`, `PASSWORD`, `CREDENTIAL`, `APIKEY` anywhere)
     is refused in the configuration and never passed: the agent's own program keeps its
     credentials (ADR-0017); handing one over through the vault is open point 3. Answers name the
-    environment passed, never its values. [ADR-0017, ADR-0023 rule 7]
+    environment passed, never its values. **v3.2:** a Claude ACP adapter (`claude-agent-acp`,
+    `claude-code-acp`) also gets `CLAUDE_CODE_EXECUTABLE` with the absolute path of the person's
+    installed Claude Code as SPEC-0368 behaviour 8 finds it, and is not started without one.
+    [ADR-0017, ADR-0023 rule 7, SPEC-0368]
 14. The agent starts in the workspace (resolved) and its session is opened there. The host offers
     no file system, no terminal and no MCP server to the agent: every request from the agent other
     than `session/request_permission` is answered with error -32601 "method not found" and shown
@@ -144,7 +154,7 @@ it.
     the hosted agents with state, detail, session, turns, the number of waiting approvals and the
     exit, and the notices. `agent_host_start` takes `agent` and has a dry run (`dry_run`, default
     true) that answers the plan — program, arguments, working folder, environment names — what is
-    offered, and the sandbox (none yet). `dry_run: false` needs `agents`, starts the agent, waits up
+    offered, and the sandbox (v4 behaviour 40). `dry_run: false` needs `agents`, starts the agent, waits up
     to `wait_seconds` (default 10, at most 120) for the session and answers the hosted agent.
     [ADR-0008]
 20. `agent_host_prompt` takes `id`, `text` and `wait_seconds` (default 0) and needs `agents`. [ADR-0008]
@@ -250,6 +260,60 @@ it.
     each; nothing is attached without the click, and the chips go with that prompt only.
     [OBS-0121 R8, SPEC-0313]
 
+### Sandbox (v4)
+38. **Every agent in the sandbox.** A hosted agent is started only through the sandbox of SPEC-0347
+    (Seatbelt on macOS, Landlock and namespaces on Linux); there is no key, setting, argument or
+    tool call that starts it without. Its policy:
+    - write roots: the workspace (resolved), the agent's private temporary folder (behaviour 39)
+      and the paths of its `[agent.sandbox] write`;
+    - read roots: the folders of the agent's own program files — the folder of `command` and of
+      every argument that is an absolute path of an existing file (a script the program runs),
+      each as written and resolved, without the system locations of SPEC-0347 behaviour 5, and of
+      a program the host names in the agent's environment (v3.2 `CLAUDE_CODE_EXECUTABLE`) — the
+      folder of Ferris IDEA's program when the agent has the IDE's tools (behaviour 35; its MCP
+      server runs inside the agent's sandbox), and the paths of its `[agent.sandbox] read`;
+    - hosts: its `[agent.sandbox] hosts`, reached only through the allowlist proxy (SPEC-0347
+      behaviour 9); without hosts the agent has no network.
+    The rules of SPEC-0347 behaviours 2 and 3 apply: the home folder, `/` or a folder above the
+    home folder is never a root. [GEN, SPEC-0347, ADR-0023 rule 7]
+39. **Private temporary folder.** At the start the host creates a folder of the agent's own below
+    the system's temporary folder, readable only by the user, names it in `TMPDIR` instead of
+    Ferris IDEA's own, and removes it with everything in it when the agent's process ended. [GEN]
+40. **Fail closed.** The start is refused, the reason named and nothing started, when the
+    sandbox mechanism is not available on this machine (another operating system, `sandbox-exec`
+    missing, a Linux kernel without Landlock ABI 9, the Linux launcher not beside the running
+    program), when the policy has a problem (each problem with its entry), or when the sandbox's
+    probe fails (SPEC-0347 behaviour 11). The dry run of `agent_host_start` answers the
+    `sandbox`: `mechanism`, `ready` with its `reason`, the `policy` (resolved when valid), its
+    `problems` and the private temporary folder. On Linux a policy with hosts is refused
+    (SPEC-0347 behaviour 10), so an agent that needs the network is not started there yet.
+    [GEN, SPEC-0347, CLAUDE.md rule 12]
+41. **Shown per agent.** Every hosted agent carries its sandbox's summary (SPEC-0347 behaviour
+    12): mechanism, read and write roots, hosts, the proxy's port and decisions so far;
+    `agent_host_list` and the start's answer show it, a destination masked like other agent
+    words (behaviour 17), and the start's output entry names the mechanism, the write roots and
+    the hosts. [GEN, SPEC-0347]
+42. **Configuration.** `[agent.sandbox]` of an `[[agent]]` in `agent-host.toml` has `read`,
+    `write` (absolute paths, at most 24 together) and `hosts` (at most 64 entries of SPEC-0347
+    behaviour 3); any other key is a problem of the file (behaviour 11), so no key can switch the
+    sandbox off. Whether a listed path exists and is allowed is checked at each start (behaviour
+    40), so a missing path refuses that agent only. [SPEC-0053, SPEC-0347]
+
+### Credentials from the vault (v5)
+43. An `[[agent]]` may name `env_from_vault`, a table from environment variable names
+    (`[A-Za-z_][A-Za-z0-9_]*`, at most 16; credential-like names allowed here, since they are
+    meant) to vault handles (`vlt_…`, SPEC-0353). Only the person writes it, in their own
+    settings file (behaviour 11); no tool call can name a handle for an agent. A start through MCP
+    uses each handle once in the form `process-env` with the destination "agent `<id>` in its
+    sandbox": the scope check, the person's approval in the window on every start and the audit
+    record of SPEC-0353 behaviours 8–10 apply, and without a window or an answer the start is
+    refused and nothing starts. The values go into the started process's environment only, never
+    into an answer, the plan, the output or a log: answers and the dry run name the variables and
+    handles, and every value is registered for redaction (SPEC-0353 behaviour 17), so the agent's
+    output that carries one is masked. A start without the approvals — from the window's Agents
+    tab, or a scheduled run (SPEC-0342 v2), where nobody is asked — is refused with that reason.
+    [SPEC-0353, ADR-0017, ADR-0023 rule 7]
+
 ## Acceptance criteria
 - **AK-1** Given a fake ACP agent (a shell script, no model, no network), when it is started, then
   `initialize` and `session/new` are spoken, the agent is `waiting_for_input` with an open session
@@ -303,6 +367,28 @@ it.
   sign-in buttons; one that signs in and opens the session shows "signed in through" and waits for
   the first prompt (`agent_host::tests::sign_in_shows_its_outcome`) (behaviour 34).
 
+- **AK-12** v4 (macOS): given a fake agent with one listed host, then it starts in Seatbelt with
+  its workspace and private temporary folder as write roots and the proxy; it writes in the
+  workspace and its `TMPDIR`, but writing another folder, reading a file outside its roots, a
+  direct connection to a loopback listener and the proxy to an unlisted port are denied, and
+  nothing reaches the unlisted listener; the proxy's decisions show the allowed and the refused
+  destination; after the stop the temporary folder is gone
+  (`agent_host::tests::a_hosted_agent_cannot_write_outside_its_workspace_or_reach_unlisted_hosts`)
+  (behaviours 38–41).
+- **AK-13** v4: a relative `[agent.sandbox]` path and an unknown key in it are problems of the
+  file; a start with a missing read root or the home folder as write root, and every start where
+  the sandbox is not available, is refused with the reason and runs nothing; the dry run's report
+  names the problem (`agent_host::tests::an_agent_whose_sandbox_cannot_be_applied_is_not_started`,
+  `crates/mcp/tests/it/agent_host.rs`) (behaviours 40, 42).
+
+- **AK-14** v5: given an agent with `env_from_vault` and a vault entry for `process-env`, when it is
+  started over MCP and the window allows the use, then the agent's environment has the value and
+  its output that prints it comes back masked; the dry run names only the variable and the handle;
+  without the window's answer, and when started directly without approvals, the start is refused
+  and nothing starts; a malformed name or handle is a problem of the file
+  (`crates/mcp/tests/it/agent_host.rs`, `agent_host::tests::config_bounds_and_credentials_are_refused`)
+  (behaviour 43).
+
 ## Out of scope
 - The window's view: agents with their state in the sidebar, the task board and the status bar,
   and the approval dialog (ADR-0023 rule 9); the notices already reach the notifications.
@@ -312,15 +398,17 @@ it.
 - Conducting other agents with grants and budgets (M19.6), models and costs per agent (M19.7).
 
 ## Open points (integration)
-1. **Sandbox (SPEC-0347, M19.9).** The host builds a `SpawnPlan` (program, arguments, working
-   folder, whole environment) and starts exactly that. The sandbox wraps the plan before the start
-   (for example a Seatbelt or Landlock launcher in front of the program, and its proxy in the
-   environment). Until then the agent runs with the user's rights, and every start answer says so.
+1. **Sandbox (SPEC-0347, M19.9).** Closed in v4 (behaviours 38–42). Still open: Linux agents that
+   need the network (SPEC-0347 behaviour 10 and its question Q1), shipping the Linux launcher
+   beside the packaged program, a policy proposed per detected agent (its own settings folder and
+   provider hosts), and the grant file for the IDE's MCP server inside the sandbox, which cannot
+   read the user's settings folder.
 2. **Shared agent configuration (SPEC-0346, M19.8).** Project rules and skills are not passed to
    hosted agents yet; the agent reads its own. Hooks are never run by the host (behaviour 16).
-3. **Credentials (M19.15).** An agent that needs a key gets it from its own program's store. The
-   vault will hand a credential to a started process by reference; until then no credential is
-   passed (behaviour 13).
+3. **Credentials (M19.15).** Closed in v5 for starts over MCP (behaviour 43); the window's Agents
+   tab does not ask for vault uses yet and refuses such an agent. Otherwise an agent keeps its key
+   in its own program's store, inside the sandbox only when the person lists that store under
+   `[agent.sandbox]`.
 4. **Ferris IDEA's tools for hosted agents.** v3 passes Ferris IDEA's own MCP server to agents
    the person lists (behaviour 35), with the rights the person granted agents in the workspace;
    rights of their own per agent stay for M19.1 and M19.6.
@@ -348,3 +436,6 @@ on purpose:
   (OBS-0121 R5d); here it carries the mark of the refusal (behaviour 25, IMP-0547).
 - **D4** The programs come only from the user's settings folder, never from the project or a tool
   call (behaviour 11).
+- **D7** v4: an agent never runs with the user's full rights: the sandbox is always on, and when
+  it cannot be applied the agent is not started rather than started without it (behaviours
+  38–40).

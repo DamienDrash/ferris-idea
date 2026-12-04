@@ -1,11 +1,86 @@
 ---
-title: "Go"
-description: "Go modules, gopls, running and testing Go code."
-draft: true
+title: Go
+description: Go modules with gopls, running and testing with go test, and debugging with Delve.
 sidebar:
   order: 5
 ---
+import Command from '../../../../components/Command.astro';
+import ToolExplorer from '../../../../components/ToolExplorer.astro';
+import ShortcutFinder from '../../../../components/ShortcutFinder.astro';
+import Status from '../../../../components/Status.astro';
 
-{/* Draft: not published until `draft: true` is removed. Brief: docs/site/CONTRIBUTING-CONTENT.md, section "languages". */}
+Open a folder with a `go.mod` and Ferris IDEA starts gopls for code insight, offers `go test` as a
+run configuration with a result tree, and debugs programs and tests with Delve. Go support is
+<Status is="works" />.
 
-This page is being written.
+## Before you start
+
+- **Go**, with `go` on the `PATH`.
+- **gopls**:
+
+  <Command
+    macos="go install golang.org/x/tools/gopls@latest"
+    linux="go install golang.org/x/tools/gopls@latest"
+    note="The install command Ferris IDEA names in language_servers, version 1.6.0."
+  />
+
+- **Delve** for debugging. Ferris IDEA looks for `dlv` in `FERRIS_IDEA_DLV`, on the `PATH`, in
+  `$GOBIN`, `$GOPATH/bin` and `~/go/bin`:
+
+  <Command
+    macos="go install github.com/go-delve/delve/cmd/dlv@latest"
+    linux="go install github.com/go-delve/delve/cmd/dlv@latest"
+  />
+
+- **Developer Mode on macOS** for debugging: `sudo DevToolsSecurity -enable`.
+
+## What you get
+
+Completion, navigation, find usages, rename, hierarchies, diagnostics and quick fixes come from
+gopls, with parameter-name hints turned on. **Reformat Code**
+(<kbd>⌥</kbd><kbd>⌘</kbd><kbd>L</kbd>) asks gopls, which formats the way `gofmt` does.
+
+## Run and test
+
+1. Open the project. The run list shows **go test** (`go test -json ./...`) under
+   "Detected from build files".
+2. In `*_test.go` files the gutter shows ▶ on every `TestXxx` function.
+3. **Run › Run Current File** (<kbd>⌃</kbd><kbd>⇧</kbd><kbd>R</kbd>):
+
+   | Caret in | Command |
+   |---|---|
+   | a file of `package main` | `go run <file>` |
+   | a test function | `go test -json -run '^TestName$' <package>` |
+   | elsewhere in a `_test.go` file | `go test -json <package>` |
+
+4. The JSON output of `go test` fills the result tree; see [Run tests](/guides/run-debug/tests/).
+
+## Debug
+
+1. Set a breakpoint on a line with a statement (<kbd>⌘</kbd><kbd>F8</kbd>).
+2. **Run › Debug Current File** (<kbd>⌃</kbd><kbd>⇧</kbd><kbd>D</kbd>) on a `package main` file, or
+   with the caret in a test. Delve builds and starts the program.
+3. Step and evaluate as in [Debug a program](/guides/run-debug/debug/). An exception breakpoint for
+   Go with "uncaught" stops on a panic that nothing recovers, with its message. Delve cannot stop
+   on every panic, so "caught" only gets a note in the debug console and the session goes on.
+
+To debug a running Go program, use [Attach to Process](/guides/run-debug/attach-and-hot-swap/)
+with its process id, or a headless Delve server on the loopback interface.
+
+## When it does not work
+
+- **"Cannot debug Go: Delve is not installed …"**: run the `go install` command above, or set
+  `FERRIS_IDEA_DLV` to the `dlv` program.
+- **A breakpoint stays hollow with "could not find statement at …"**: the line has no statement,
+  for example a closing brace; move it to a line with code.
+- **"Cannot debug: this Mac needs Developer Mode"**: run `sudo DevToolsSecurity -enable` once.
+
+## Shortcuts
+
+<ShortcutFinder ids={['RunClass', 'DebugClass', 'ToggleLineBreakpoint', 'ReformatCode']} />
+
+## For agents
+
+`debug_start` takes `go_test` to debug one test.
+
+<ToolExplorer names={['run_markers', 'run_command', 'debug_start', 'debug_attach', 'format_file']} />

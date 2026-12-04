@@ -151,6 +151,9 @@ pub struct BackendConfig {
     pub ring: (usize, usize),
     /// File watching interval (coalescing window, 100 ms).
     pub watch_interval: Duration,
+    /// The workspace's id within a workspace set (`SPEC-0364` behaviour 2): answered in
+    /// `session.hello` and written to the audit log; `None` outside a set.
+    pub workspace: Option<String>,
 }
 
 impl Default for BackendConfig {
@@ -168,6 +171,7 @@ impl Default for BackendConfig {
             registry: DocumentRegistry::default(),
             ring: (crate::events::RING_ENTRIES, crate::events::RING_BYTES),
             watch_interval: Duration::from_millis(100),
+            workspace: None,
         }
     }
 }
@@ -947,11 +951,14 @@ impl Backend {
         if crate::reattach::private_dir(dir).is_ok()
             && crate::reattach::private_dir(&remote).is_ok()
         {
-            let line = json!({
+            let mut line = json!({
                 "time": now_ms(), "peer": peer.unwrap_or(&self.0.config.peer), "method": method,
                 "path": path, "outcome": outcome,
-            })
-            .to_string();
+            });
+            if let Some(ws) = &self.0.config.workspace {
+                line["workspace"] = json!(ws);
+            }
+            let line = line.to_string();
             if let Err(e) = crate::reattach::append_private(&remote.join("audit.jsonl"), &line) {
                 log(&format!("audit log: {e}"));
             }
@@ -1016,16 +1023,33 @@ impl Backend {
     /// Serves one connection until it ends: the first message is `session.hello` or
     /// `session.resume`; a session outlives its connection for the reattach period.
     pub fn serve(&self, transport: Transport) {
-        self.serve_inner(transport, false, None);
+        self.serve_inner(transport, false, None, None);
+    }
+
+    /// Serves a connection whose first frame a workspace set already read to choose this
+    /// workspace (`SPEC-0364` behaviour 4); `peer` is the paired device with its rights here.
+    pub fn serve_opened(&self, transport: Transport, first: Frame, peer: Option<Peer>) {
+        self.serve_inner(transport, false, peer, Some(first));
+    }
+
+    /// Whether session `id` lives in this backend (connected or waiting for reattachment).
+    pub fn has_session(&self, id: &str) -> bool {
+        self.state().sessions.contains_key(id)
     }
 
     /// Serves a connection of a paired device: its sessions have the device's rights and only
     /// that device can resume them (`SPEC-0321` behaviour 18).
     pub fn serve_as(&self, transport: Transport, peer: Peer) {
-        self.serve_inner(transport, false, Some(peer));
+        self.serve_inner(transport, false, Some(peer), None);
     }
 
-    fn serve_inner(&self, transport: Transport, resume_only: bool, peer: Option<Peer>) {
+    fn serve_inner(
+        &self,
+        transport: Transport,
+        resume_only: bool,
+        peer: Option<Peer>,
+        first: Option<Frame>,
+    ) {
         let Transport {
             mut reader,
             writer,
@@ -1061,7 +1085,7 @@ impl Backend {
                 }
             });
         }
-        let first = match read_frame(&mut reader) {
+        let first = match first.map_or_else(|| read_frame(&mut reader), |f| Ok(Some(f))) {
             Ok(Some(f)) => f,
             Ok(None) => {
                 out.close();
@@ -1415,6 +1439,7 @@ impl Backend {
             "platform": format!("{} {}", std::env::consts::OS, std::env::consts::ARCH),
             "reattach_seconds": self.0.config.reattach.as_secs(),
             "socket": socket.is_some(),
+            "workspace": self.0.config.workspace,
         });
         let (ring_entries, ring_bytes) = self.0.config.ring;
         st.sessions.insert(
@@ -1584,6 +1609,7 @@ impl Backend {
                             }),
                         },
                         true,
+                        None,
                         None,
                     );
                 });

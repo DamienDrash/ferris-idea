@@ -4,3 +4,4 @@
 mod listener;
 mod paths;
 mod secret_service;
+mod workspaces;

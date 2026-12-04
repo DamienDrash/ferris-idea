@@ -1,11 +1,149 @@
 ---
-title: "Use the terminal"
-description: "Terminal tabs, shells, splitting, and what an agent may read from it."
-draft: true
+title: Use the terminal
+description: Open shells in tabs and splits, search the output, jump between commands, open files and links from the output, and decide what an agent may read from the terminal.
 sidebar:
   order: 1
 ---
+import ShortcutFinder from '../../../../components/ShortcutFinder.astro';
+import ToolExplorer from '../../../../components/ToolExplorer.astro';
+import Status from '../../../../components/Status.astro';
 
-{/* Draft: not published until `draft: true` is removed. Brief: docs/site/CONTRIBUTING-CONTENT.md, section "terminal". */}
+The Terminal tool window runs your shell in the project folder, in tabs and splits that come back
+when you reopen the project. It marks each command with its result, finds text in the output, and
+opens the files and addresses the output names. Terminal, tabs, splits, search and links:
+<Status is="works" /> on macOS and Linux.
 
-This page is being written.
+## Open the terminal
+
+Press <kbd>⌥</kbd><kbd>F12</kbd> (<kbd>Alt</kbd><kbd>F12</kbd>), choose **View › Tool Windows ›
+Terminal**, or click **Terminal** in the stripe at the bottom. The first time, your shell starts in
+the project folder; the same key hides the window again when it has the focus. **Open in Terminal**
+in the Project tool window's context menu starts a shell in the selected folder.
+
+The shell is the one in `$SHELL`, else `/bin/sh`. To use another, enter its path under
+**Settings › Tools › Terminal › Shell path** and press <kbd>↩</kbd>; new terminals use it.
+
+### Choose the shell
+
+| You want | Do |
+|---|---|
+| your login shell | leave **Shell path** empty |
+| another installed shell, such as fish | enter its full path, for example `/opt/homebrew/bin/fish` |
+| no shell integration | start Ferris IDEA with `FERRIS_IDEA_SHELL_INTEGRATION=0` |
+
+## Tabs and splits
+
+| Action | macOS | Linux |
+|---|---|---|
+| New tab with a new shell | <kbd>⌘</kbd><kbd>T</kbd>, or **+** | <kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>T</kbd>, or **+** |
+| Split to the right | <kbd>⌘</kbd><kbd>D</kbd> | <kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>D</kbd> |
+| Split below | <kbd>⇧</kbd><kbd>⌘</kbd><kbd>D</kbd> | <kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>Alt</kbd><kbd>D</kbd> |
+| Next or previous shell of the tab | <kbd>⌥</kbd><kbd>⌘</kbd><kbd>→</kbd>, <kbd>⌥</kbd><kbd>⌘</kbd><kbd>←</kbd> | <kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>→</kbd>, <kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>←</kbd> |
+| Close the shell with the focus | <kbd>⌘</kbd><kbd>W</kbd> | <kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>W</kbd> |
+| Find in the output | <kbd>⌘</kbd><kbd>F</kbd> | <kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>F</kbd> |
+| Previous or next command | <kbd>⌘</kbd><kbd>↑</kbd>, <kbd>⌘</kbd><kbd>↓</kbd> | <kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>↑</kbd>, <kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>↓</kbd> |
+| Copy the selection, paste | <kbd>⌘</kbd><kbd>C</kbd>, <kbd>⌘</kbd><kbd>V</kbd> | <kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>C</kbd>, <kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>V</kbd> |
+
+These keys work while the terminal has the focus; other shortcuts with <kbd>⌘</kbd> go to Ferris
+IDEA, and the rest go to the program in the terminal.
+
+- Tabs are named **Local**, **Local (2)** and so on. Double-click a tab to rename it.
+- A split starts its shell in the current folder of the shell you split from. The shells of a tab
+  share its space equally.
+- **×** on a tab closes all its shells. When a shell ends (`exit`), its place closes; closing the
+  last tab hides the window.
+
+**When you reopen the project**, its terminal comes back as you left it: the tabs with their names,
+the splits, each shell in its last folder, and the last 1,000 lines of each shell's output above the
+new prompt. Programs that were running are not restarted. Terminals of SSH logins are not restored.
+
+## Find, select and scroll
+
+- <kbd>⌘</kbd><kbd>F</kbd> (<kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>F</kbd>) opens a find field above the
+  terminal with the selected text or your last search. Every match in the output and its history is
+  highlighted; **Cc** makes the search case-sensitive. <kbd>↩</kbd> and <kbd>⇧</kbd><kbd>↩</kbd> go to
+  the next and previous match; <kbd>Esc</kbd> returns to the shell.
+- Drag to select, double-click for a word (a path or an address stays whole), triple-click for
+  lines. When a program such as `vim`, `htop` or `less` uses the mouse itself, hold
+  <kbd>⇧</kbd> to select anyway.
+- Scrolling back keeps your place while new output arrives. Typing returns to the live screen. The
+  history keeps 10,000 lines.
+
+## Follow your commands
+
+When your shell is zsh or bash, Ferris IDEA adds a small integration as it starts the shell, without
+changing your own start-up files: zsh gets its start-up folder set to generated files that load
+yours first, and bash a generated `--rcfile` that loads your `~/.bashrc` first. With it:
+
+- every command's prompt line has a mark at the left edge, green when the command succeeded, red when
+  it failed, grey while it runs;
+- <kbd>⌘</kbd><kbd>↑</kbd> and <kbd>⌘</kbd><kbd>↓</kbd> jump from command to command;
+- the terminal knows the shell's current folder, which new splits and links use.
+
+For other shells, the current folder comes from the shell's process.
+
+## Open files and links from the output
+
+Output that names a file or an address becomes a link when you point at it with <kbd>⌘</kbd>
+(<kbd>Ctrl</kbd>) held:
+
+- `https://`, `http://`, `ftp://` and `file://` addresses open in your browser;
+- file paths open in the editor, at the line and column when the output gives them:
+  `src/cart.rs:42:7`, `Main.java(12,5)`, Python's `File "shop/cart.py", line 42`;
+- links a program marks itself (OSC 8 hyperlinks, as `ls --hyperlink` and many build tools print)
+  open their address.
+
+Relative paths are resolved against the shell's current folder, then against the folder the
+terminal started in. A path that names no existing file is not a link.
+
+## The environment of the terminal
+
+Started from the Dock or Finder, Ferris IDEA asks your login shell once for its environment, so
+`PATH`, `JAVA_HOME`, `NVM_DIR` and similar variables are the same as in your own terminal, for the
+terminal tool window and every tool Ferris IDEA starts. If the shell does not answer within five
+seconds, Ferris IDEA adds the usual folders such as `/opt/homebrew/bin` and `~/.cargo/bin` to `PATH`
+and says in the status bar that tools may be missing. `FERRIS_IDEA_SHELL_ENV=off` turns the asking
+off.
+
+## What a terminal answers and refuses
+
+Output can come from anywhere: a file you `cat`, a log, a remote host. So the terminal answers only
+fixed questions (the cursor position, its status and its kind), never with text a program could
+choose. Output cannot read or write your clipboard, cannot ask for the window title or colors, and
+cannot make the terminal grow without bound. Pasted text loses control characters, so a pasted
+escape sequence cannot end the paste early and run the rest as commands.
+
+## What an agent may read
+
+An agent can see the terminal only with the `terminal-read` right, which you grant per project
+([Connect an AI agent](/start/connect-an-agent/#the-first-refused-call-and-the-grant)). With it,
+`terminal_read` reads a tab of the running window: the last command, its output and its exit code,
+or the last lines. Secrets in the text, such as tokens and private keys, are masked before the agent
+sees them, and every read is logged in `.ferris-idea/agent-log.jsonl`. The same holds for the saved
+lines of `terminal_sessions`.
+
+Running a command is a different right: `terminal_command` runs one command line in a pseudo
+terminal with the `run` right, previews by default, and logs every run. It does not type into your
+open tabs.
+
+## Shortcuts
+
+<ShortcutFinder ids={['ActivateTerminalToolWindow', 'HideActiveWindow']} />
+
+The keys of the table above work inside the terminal and are not part of the keymap.
+
+## When it does not work
+
+- **A tool is "command not found" in Ferris IDEA but not in your own terminal.** Ferris IDEA may have
+  fallen back to the default `PATH`; the status bar said `Tools may be missing: …` at start. Check
+  that your login shell starts within five seconds, or start Ferris IDEA from your terminal with
+  `ferris-idea launch`.
+- **Your prompt looks different or shows twice.** Turn off the integration with
+  `FERRIS_IDEA_SHELL_INTEGRATION=0`.
+- **Selecting text does nothing in `vim` or `htop`.** The program uses the mouse; hold <kbd>⇧</kbd>.
+- **A path in the output is not clickable.** The file does not exist relative to the shell's current
+  folder or the terminal's start folder.
+
+## For agents
+
+<ToolExplorer names={['terminal_read', 'terminal_sessions', 'terminal_command', 'terminal_render', 'environment_source']} />

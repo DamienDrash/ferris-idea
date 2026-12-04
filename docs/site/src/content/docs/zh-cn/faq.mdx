@@ -1,0 +1,58 @@
+---
+# translation-of: docs/site/src/content/docs/faq.mdx blob: 238364338d40d7da83710240b3002af6a6fd3d5a
+title: 常见问题
+description: 关于安全、智能体和模型、离线使用、费用、许可证以及 Ferris IDEA 进展的简短回答。
+---
+
+## 让智能体使用我的 IDE 安全吗？
+
+它增加了 shell 没有的检查，但并非没有风险。智能体可以不经询问读取你的项目，名称上通常含有密钥的文件除外。只有在你授权某个连接之后，
+它才能访问该数据库。每个会修改内容的工具都会检查你按工作区授予的权限，其中一部分先预览；未信任的项目被设计为不运行任何代码，并拒绝其数据库连接。
+智能体运行的程序没有沙箱：拥有 `run` 权限的智能体会以你的身份启动程序。细节和局限见
+[智能体的调用如何被检查](/zh-cn/explanation/agent-calls/)（英文）。
+
+## 支持哪些智能体和客户端？
+
+任何通过标准输入输出，或通过带 bearer token 的 HTTP 使用 MCP 的客户端。项目用 Claude Code 测试。其他客户端预期可以使用，但尚未测试。
+配置方法见[接入 AI 智能体](/zh-cn/start/connect-an-agent/)。
+
+## Ferris IDEA 自带智能体或模型吗？
+
+不自带模型，也不自带智能体。它提供工具、权限和检查；智能体循环属于你接入的智能体。AI Chat 的 Agents 标签页会启动你自己安装的智能体，
+例如 Claude Code 或使用 Agent Client Protocol 的智能体，并显示它们的状态、审批和修改（Experimental）。内置的 AI 助手是一个可选的聊天功能，
+连接你自己的接口。
+
+## 可以离线使用吗？
+
+IDE、MCP 服务器和本地工具不需要网络，也不需要账号。只有你主动要求的操作（Git 远程仓库、HTTP 请求、包索引、远程主机、你打开的 AI 助手）
+以及 Ferris IDEA 在已信任项目中为你启动的工具会使用网络。
+
+## 这个网站会跟踪我吗？
+
+不会。它不设置 cookie，不运行统计分析，也不从其他服务器加载任何内容：字体、搜索和脚本都来自本站，每个页面的内容安全策略
+（Content-Security-Policy）不允许加载其他来源。你为命令选择的操作系统只保存在浏览器的本地存储中。
+
+## 要花多少钱？
+
+Ferris IDEA 没有价格、没有试用期、没有付费版本。你自带的智能体或模型有它自己的费用。
+[费用与对比](/zh-cn/explanation/comparison/)（英文）把其他 IDE 的许可证费用放在一起比较。
+
+## 它是开源的吗？
+
+是的。自 2026-11-25 起，Ferris IDEA 使用 Apache License 2.0：你可以出于任何目的使用、修改和分发它，包括用于竞争产品。
+具有法律效力的是英文许可证文本。名称和标志不在许可证范围内
+（[TRADEMARKS.md](https://github.com/DamienDrash/ferris-idea/blob/main/TRADEMARKS.md)）。
+
+## 它能替代参照 IDE 吗？
+
+不能。参照 IDE 定义了功能目标。Ferris IDEA 可以日常用于它的两个优先工作流：使用一种优先语言的项目，以及针对 PostgreSQL 或 MySQL 的
+SQL 工作；许多其他功能还不如参照 IDE 完整。
+
+## 为什么要信任一个由 AI 智能体写的 IDE？
+
+不要信任它，要检查它。每个功能都有状态词，不足都列在 README 中，规格说明和测试都在仓库里，智能体遵守的规则在
+[AGENTS.md](https://github.com/DamienDrash/ferris-idea/blob/main/AGENTS.md) 中。
+
+## 有中文界面吗？
+
+没有。应用界面目前只有英文。本站部分页面和仓库中的 README（`README.zh-CN.md`）有简体中文译文，以英文版为准。

@@ -186,6 +186,38 @@ mod tests {
         }
     }
 
+    /// `scripts/version.py` counts the tools for the README, llms-install.md and server.json from
+    /// the source, one `#[tool]` attribute per tool (AGENTS.md rule 11): that count stays the
+    /// number of tools the server serves.
+    #[test]
+    fn the_tool_attributes_in_the_source_are_the_served_tools() {
+        fn attributes(dir: &std::path::Path) -> usize {
+            let mut n = 0;
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    n += attributes(&path);
+                } else if path.extension().is_some_and(|x| x == "rs") {
+                    let text = std::fs::read_to_string(&path).unwrap();
+                    n += text
+                        .lines()
+                        .filter(|l| {
+                            let l = l.trim_start();
+                            l.starts_with("#[tool]") || l.starts_with("#[tool(")
+                        })
+                        .count();
+                }
+            }
+            n
+        }
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        assert_eq!(
+            attributes(&src),
+            crate::IdeServer::all_tools().list_all().len(),
+            "scripts/version.py counts `#[tool]` lines in crates/mcp/src"
+        );
+    }
+
     #[test]
     fn a_long_description_is_cut_at_a_sentence() {
         let long = format!("First part. {}", "word ".repeat(400));

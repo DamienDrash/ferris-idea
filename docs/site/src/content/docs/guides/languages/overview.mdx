@@ -1,0 +1,99 @@
+---
+title: Language support at a glance
+description: Which languages get completion, navigation, refactorings, a build model, a test runner and a debugger, and which program each one needs.
+sidebar:
+  order: 0
+---
+import Command from '../../../../components/Command.astro';
+import ToolExplorer from '../../../../components/ToolExplorer.astro';
+import Screenshot from '../../../../components/Screenshot.astro';
+import shot from '../../../../assets/languages-settings-page.webp';
+import Status from '../../../../components/Status.astro';
+
+Ferris IDEA gets its code insight from language servers and its debugger from debug adapters.
+Neither is bundled: you install the ones for your languages, and Ferris IDEA finds them on your
+`PATH` the next time a file of that language opens. SQL needs nothing; Ferris IDEA serves it
+itself, in the SQL console and the database tools.{/* link: /guides/databases/connect/ */}
+
+## Support per language
+
+The table is derived from the specifications and from what the MCP tools `language_servers`,
+`debug_adapters` and `project_model` report in the main build of version 1.6.0 on 2026-12-04.
+"Own" means Ferris IDEA does it itself, without the server.
+
+| Language | Code insight | Build model and detected runs | Tests in the result tree | Debugger | Formatter |
+|---|---|---|---|---|---|
+| [Rust](/guides/languages/rust/) | rust-analyzer: <Status is="works" /> | Cargo: `cargo build`, `cargo test` | libtest | lldb-dap | rustfmt through rust-analyzer |
+| [Python](/guides/languages/python/) | basedpyright, pyright or pylsp: <Status is="works" /> | `pyproject.toml`, interpreters and virtual environments; `pytest` | pytest | debugpy | ruff or black |
+| [Java](/guides/languages/java-kotlin/) | jdtls: <Status is="works" /> | Maven and Gradle: compile, build, test, framework servers | JUnit through Maven and Gradle | java-debug, with hot swap | jdtls |
+| [Kotlin](/guides/languages/java-kotlin/) | kotlin-language-server: <Status is="works" /> | Maven and Gradle | JUnit through Maven and Gradle | kotlin-debug-adapter | kotlin-language-server |
+| [JavaScript, TypeScript](/guides/languages/javascript-typescript/) | typescript-language-server, vtsls or `tsc --lsp`: <Status is="works" /> | `package.json`: one run per script; Vitest, Jest | Vitest, Jest | js-debug | Prettier, else the server |
+| Vue, Svelte, Angular | their language servers: <Status is="works" /> | as JavaScript | as JavaScript | js-debug | Prettier, else the server |
+| [Go](/guides/languages/go/) | gopls: <Status is="works" /> | Go modules: `go test` | `go test -json` | Delve (dlv) | gopls |
+| [C and C++](/guides/languages/more-languages/) | clangd: <Status is="works" /> | none | none | lldb-dap | clangd |
+| [PHP](/guides/languages/more-languages/) | intelephense or phpactor: <Status is="works" /> | none | none | none | the server |
+| [Ruby](/guides/languages/more-languages/) | ruby-lsp or solargraph: <Status is="works" /> | Ruby versions only, no build model | none | none | RuboCop or Syntax Tree in the project |
+| [HTML, CSS, SCSS, Less](/guides/languages/more-languages/) | the HTML and CSS servers, plus own class and id navigation: <Status is="works" /> | none | none | none of its own | the server, or Prettier |
+| SQL | own: <Status is="works" /> | none | none | none | own |
+| JSON, XML, YAML, Markdown, TOML, Shell, Dockerfile, Groovy, Scala, Swift, Lua, R | their servers: <Status is="experimental" /> | none | none | Swift: lldb-dap | some, see [more languages](/guides/languages/more-languages/#other-languages) |
+
+What every language with a server shares — completion, go to declaration, find usages, rename,
+inspections, quick fixes and Reformat Code — is described once in the guides
+*Edit and refactor* {/* link: /guides/project/edit-and-refactor/ */} and
+*Navigate and search*.{/* link: /guides/project/navigate-and-search/ */} What a server does not offer, the
+language page says.
+
+## See what this machine has
+
+**Settings › Languages & Frameworks** lists every language with the server it uses on this machine,
+or "missing" with the install command of the first candidate. The page only reads; nothing is
+stored there.
+
+<Screenshot
+  src={shot}
+  alt="The Settings dialog on the page Languages & Frameworks, with the note Read from this project and this machine; nothing is stored here, and one line per language such as go: gopls, java: jdtls and python: pyright-langserver; ruby is shown as missing with gem install ruby-lsp, and properties and sql as missing with no server known"
+  what="Settings › Languages & Frameworks on a Mac with most servers installed"
+  how="ferris-idea drive screenshot, cropped"
+  build="main build of v1.6.0"
+  date="2026-12-04"
+/>
+
+SQL and `.properties` show as "missing — no server known" on this page, although Ferris IDEA
+handles both itself.
+
+An agent, or you on the command line, gets the same answer with more detail: the candidates in
+the order Ferris IDEA tries them, why each unusable one was skipped, and how the project's safe
+mode limits it.
+
+<Command
+  macos="ferris-idea call ~/Projects/tidepool language_servers"
+  linux="ferris-idea call ~/Projects/tidepool language_servers"
+  note="Prints JSON; tried with the main build of 1.6.0 on 2026-12-04."
+/>
+
+Debug adapters have their own list: the MCP tool `debug_adapters` names each adapter, its
+languages and the command it would start.
+
+## How a server is found
+
+1. Each language has an ordered list of candidate programs; the first one that is an executable
+   file on your `PATH` is used. There is no setting to point at a program elsewhere: put it, or a
+   link to it, on the `PATH`.
+2. Started from the Dock, Finder or `open`, Ferris IDEA reads your login shell's environment once
+   at start-up, so the `PATH` is the one your terminal has.
+3. When no candidate is usable, the status bar says once per language and session
+   "No *Language* language server: *program* not found (install: *command*)". Install it and
+   reopen the file.
+
+A project you have not trusted runs in safe mode: some servers start with the project's own code
+turned off (rust-analyzer without build scripts and proc macros, the TypeScript of the project not
+used), and the servers that would run the project's build are not started at all (Kotlin, Scala,
+Swift, Lua, R, ruby-lsp). Trusting the project starts them; see the guide
+*Open your first project*.{/* link: /start/first-project/ */}
+
+## For agents
+
+Reading what is installed needs no right. The code tools an agent uses on any of these languages
+are in the `code` domain of the [MCP tool reference](/reference/mcp-tools/).
+
+<ToolExplorer names={['language_servers', 'debug_adapters', 'project_model', 'run_markers', 'detect_language']} />

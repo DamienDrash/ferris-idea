@@ -44,6 +44,13 @@ decision 6).
 | SPEC-0360 | Identities, roles, messages and decisions | m12-identity-spec, m12-identity-core, m12-identity-mcp, m12-messages-core, m12-messages-mcp | 2026-11-25 |
 | ADR-0037 | Capability registry | m10-capability-spec, m10-capability-registry | 2026-11-25 |
 | SPEC-0361 | Capability registry | m10-capability-spec, m10-capability-registry, m10-capability-cli | 2026-11-25 |
-| SPEC-0362 | Project cockpit | m20-4-cockpit-spec, m20-4-cockpit-core, m20-4-cockpit-mcp, m20-4-cockpit-ui | 2026-11-25 |
+| SPEC-0362 | Lapsed 2026-12-04, never used: the project cockpit is SPEC-0351; the number stays unassigned | – | 2026-11-25 |
 | ADR-0038 | Open-source licence: Apache-2.0 | relicense-apache-2-0 | 2026-11-25 |
 | SPEC-0363 | AI Chat window: sessions, needs-you dock, queue and agent inbox | DamienDrash/ai-chat-redesign-29fb05, DamienDrash/ai-chat-r1-sessions, DamienDrash/ai-chat-r2-dock, DamienDrash/ai-chat-r3-queue, DamienDrash/ai-chat-r4-inbox | 2026-12-01 |
+| ADR-0039 | Documentation website: generator, build and hosting | docs-site-platform, docs-site-components, docs-site-deploy | 2026-12-04 |
+| SPEC-0364 | Several workspaces per process (M10.4) | | 2026-12-04 |
+| SPEC-0365 | Worktree, runtime and test database per agent session (M12.4) | | 2026-12-04 |
+| SPEC-0366 | Command line by domain and verb, and SDK (M11.4) | | 2026-12-04 |
+| SPEC-0367 | Budgets, rate limits and kill switch (M12.6) | | 2026-12-04 |
+| ADR-0040 | Optional self-hostable relay for remote access (M16.2) | | 2026-12-04 |
+| SPEC-0368 | Claude with the person's own plan through their installed Claude Code (M19.16) | claude-plan-spec | 2026-12-04 |

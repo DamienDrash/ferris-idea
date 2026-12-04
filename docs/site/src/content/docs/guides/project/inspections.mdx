@@ -1,0 +1,109 @@
+---
+title: Inspections and quick fixes
+description: See errors and warnings as you type, fix them with context actions, inspect a whole project, and choose which inspections run and how severe they are.
+sidebar:
+  order: 7
+---
+import ShortcutFinder from '../../../../components/ShortcutFinder.astro';
+import ToolExplorer from '../../../../components/ToolExplorer.astro';
+import Status from '../../../../components/Status.astro';
+import Tour from '../../../../components/Tour.astro';
+
+Problems in the code are underlined as you work. <kbd>⌥</kbd><kbd>↩</kbd> on a problem offers its
+fixes, and Inspect Code checks the whole project at once. Problems in the editor, context actions
+and Inspect Code: <Status is="works" />.
+
+<Tour id="quick-fix" />
+
+## Where the problems come from
+
+- **The language server** of the file's language: compiler errors, type errors, its own lints.
+  They are asked for when a file opens, after a save, and while you type.
+- **Ferris IDEA's own inspections**, for what the language servers miss. Their messages start with
+  `Ferris IDEA: `. Among them: empty `catch` blocks and `==` between strings in Java, empty `catch`
+  in Kotlin, a bare `except:` and unused variables or imports in Python, `==` where `===` is meant
+  in JavaScript, merge-conflict markers left in any file, and lambda simplifications in Java. The
+  set is much smaller than a full IDE's own analysis.
+
+## Read the problems of a file
+
+- Errors, warnings and weak warnings are underlined in their colors; unused code is drawn grey.
+- The indicator at the top right of the editor counts them (a check mark when there are none). Its
+  arrows go to the previous and next error, and a click opens the **Problems** tool window.
+- The stripe at the right edge marks every problem of the file; click a mark to go there.
+- With the caret on a problem, the status bar shows its message and source, such as
+  `clang: use of undeclared identifier 'missing'`. **View › Error Description** shows it in full.
+- <kbd>F2</kbd> and <kbd>⇧</kbd><kbd>F2</kbd> step to the next and previous error, or to warnings if
+  the file has no errors.
+
+To quieten a file, set its **highlighting level** to None, Syntax, Essential or All (the default).
+The choice is kept per file in `.ferris-idea/highlighting.json`.
+
+## Fix a problem with context actions
+
+1. Put the caret on the problem, or anywhere you want an action for.
+2. Press <kbd>⌥</kbd><kbd>↩</kbd> (<kbd>Alt</kbd><kbd>Enter</kbd>), or **Code › Show Context Actions**.
+   The list opens with quick fixes (red bulb) and other context actions (yellow bulb). Ferris IDEA's
+   own appear at once, the language server's join them.
+3. Type to filter. Press the Quick Documentation key (<kbd>F1</kbd>, <kbd>Ctrl</kbd><kbd>Q</kbd>) to
+   preview the change next to the list.
+4. <kbd>↩</kbd> applies the action. An action that changes several files is undone as one.
+
+Actions the server offers but cannot apply here are shown greyed, with the server's reason. On a
+line with a run marker the list also offers **Run**, **Debug** and **Profile**. <kbd>⌥</kbd><kbd>⇧</kbd><kbd>↩</kbd>
+applies the first quick fix without opening the list. If there is nothing to offer:
+`No context actions available here.`
+
+For an action of Ferris IDEA's own inspections, the submenu (<kbd>→</kbd>) offers **Disable
+inspection**, **Edit inspection settings**, **Run inspection on…** and fixing all its findings in
+the file.
+
+## Inspect a whole project
+
+1. Choose **Code › Inspect Code…**.
+2. Choose the scope, **Whole project**, **Current file** or **Folder of the current file**, and
+   **Analyze**.
+3. The **Problems** tool window opens a tab **Inspection: …** with the findings grouped by
+   inspection and file. Choose one to go there; **Rerun** runs the inspection again.
+
+**Code › Inspect Current File** checks only the open file, and **Code › Run Inspection by Name…**
+runs one inspection you pick. Only the project's own sources are inspected.
+
+## Choose inspections and their severity
+
+**Settings › Editor › Inspections** lists Ferris IDEA's own inspections by language: Java, Kotlin,
+JavaScript and TypeScript, Python, Properties, Natural language and General.
+
+- The checkbox switches an inspection on or off (<kbd>Space</kbd>).
+- The severity cycles through Error, Warning, Weak Warning and No highlighting (<kbd>↩</kbd>).
+- **Reset** (or <kbd>Delete</kbd>) returns a row to its default.
+
+The choices hold for the project and are written to `.idea/inspectionProfiles/Project_Default.xml`,
+only where they differ from the default. It is the file format of IntelliJ-based IDEs, so a team
+that also uses one shares the same profile. The language servers' own checks are configured in
+their own files (`rustfmt.toml`, `pyproject.toml`, `tsconfig.json`, `.eslintrc` and so on).
+
+To silence one finding in the code, use the language's own comment or annotation: `//noinspection`
+or `@SuppressWarnings` in Java, `@Suppress` in Kotlin.
+
+## Shortcuts
+
+<ShortcutFinder ids={['ShowIntentionActions', 'QuickActionPopup', 'GotoNextError', 'GotoPreviousError', 'ShowErrorDescription', 'CodeInspection.OnEditor', 'RunInspection', 'ActivateProblemsViewToolWindow']} />
+
+## When it does not work
+
+- **No underlines at all.** The language server is not running (the status bar says so), the
+  file's highlighting level is None, or the project is in safe mode and the server is one that
+  does not start there.
+- **A finding you disagree with.** For Ferris IDEA's own inspections, lower the severity or switch
+  it off in **Settings › Editor › Inspections**; for the server's, change the server's own
+  configuration.
+- **`No context actions available here.`** Neither the server nor Ferris IDEA has an action for
+  that place; move the caret onto the name or the problem.
+
+## For agents
+
+Reading problems and listing actions need no right. Applying an action or a fix previews by
+default and needs `write`; a fix in a project needs the project to be trusted.
+
+<ToolExplorer names={['file_diagnostics', 'inspect_code', 'code_actions', 'apply_code_action', 'context_actions', 'apply_context_action', 'fix_inspection', 'suppress_inspection', 'inspection_profile', 'highlighting_level']} />

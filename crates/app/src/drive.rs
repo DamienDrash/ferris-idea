@@ -455,7 +455,7 @@ fn connect(options: &Options) -> Result<ferris_idea_mcp::client::Client, Failure
         [one] => one.clone(),
         [] => {
             return Err(Failure::Unavailable(format!(
-                "no running Ferris IDEA window serves a project containing {} over MCP (Settings › AI Assistant › \"Serve MCP to local agents over HTTP\")",
+                "no running Ferris IDEA window serves a project containing {} over MCP (Settings › Tools › AI Assistant › \"Serve MCP to local agents over HTTP\")",
                 folder.display()
             )));
         }

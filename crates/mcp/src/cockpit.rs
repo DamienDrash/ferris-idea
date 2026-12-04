@@ -138,7 +138,7 @@ pub struct Inputs<'a> {
     pub tickets: Option<(&'a Path, &'a [ferris_idea_core::tickets::Ticket])>,
     /// The session history folder beside the grant file (v2 behaviour 14).
     pub sessions: Option<&'a Path>,
-    /// Questions open in the window now; `None` without a window (v2 behaviour 14).
+    /// Approval requests the agent sessions wait for now (v4 behaviour 26); `None` when not counted.
     pub waiting_approvals: Option<usize>,
     /// Open items of the agent inbox (v3 behaviour 14, `SPEC-0363` behaviour 64).
     pub inbox_open: Option<usize>,
@@ -1112,7 +1112,6 @@ struct Call {
     tiles: Vec<String>,
     series: bool,
     saved: ferris_idea_core::cockpit_settings::CockpitSettings,
-    waiting_approvals: Option<usize>,
 }
 
 /// The cockpit of `root` from the ticket store and session history beside `grant_file`, the test
@@ -1141,7 +1140,7 @@ fn compute_saved(
             .zip(loaded.as_ref())
             .map(|(s, l)| (s.root(), l.tickets.as_slice())),
         sessions: sessions.as_deref(),
-        waiting_approvals: call.waiting_approvals,
+        waiting_approvals: Some(waiting_approvals(root)),
         inbox_open: Some(inbox_open(grant_file, root)),
         github: call.saved.github.as_ref(),
         pull_snapshot: snapshot.as_deref(),
@@ -1172,17 +1171,30 @@ pub fn inbox_open(grant_file: Option<&Path>, root: &Path) -> usize {
     .open_count()
 }
 
+/// The approval requests the agent sessions of `root` wait for now in this process (v4 behaviour
+/// 26): each hosted agent's pending permission requests, and one for each other session in Needs
+/// approval, from the session registry the window and the MCP server share.
+pub fn waiting_approvals(root: &Path) -> usize {
+    use ferris_idea_core::ai_sessions::{self, Kind, Status};
+    let registry = ai_sessions::shared(root);
+    registry
+        .sessions()
+        .iter()
+        .map(|s| match s.kind {
+            Kind::Agent => registry
+                .host()
+                .snapshot(&s.id)
+                .map_or(0, |x| x.pending_approvals.len()),
+            _ => usize::from(s.status == Status::NeedsApproval),
+        })
+        .sum()
+}
+
 /// The cockpit as the Cockpit tool window shows it (v2 behaviour 21): the saved choice of `root`
 /// beside `grant_file`, now, with weekly series; with `refresh` (the person's Refresh) the
 /// connected pull requests are fetched first (behaviour 15). A problem with the saved choice
 /// or the fetch is answered as `refresh_error`.
-pub fn for_window(
-    grant_file: &Path,
-    root: &Path,
-    history: Option<&Path>,
-    refresh: bool,
-    waiting_approvals: Option<usize>,
-) -> Value {
+pub fn for_window(grant_file: &Path, root: &Path, history: Option<&Path>, refresh: bool) -> Value {
     let (saved, problem) = ferris_idea_core::cockpit_settings::load(
         &ferris_idea_core::cockpit_settings::cockpit_file(grant_file),
         root,
@@ -1209,7 +1221,6 @@ pub fn for_window(
         tiles: saved.tiles.clone(),
         series: true,
         saved,
-        waiting_approvals,
     };
     let mut answer = compute_saved(Some(grant_file), root, history, &call);
     if let Some(e) = refresh_error {
@@ -1246,7 +1257,7 @@ impl IdeServer {
     #[tool(
         description = "Read-only project cockpit, computed locally (nothing sent). Tiles: `tests`, `build`, `coverage`, `inspections`, `dependencies` (lock files against a local OSV copy, never downloaded), `git`, `delivery` (DORA metrics from tags matching `deploy_tags`), `flow` (throughput, lead and cycle time, WIP, blocked, flow efficiency, incidents from the tickets' event logs), `agents` (sessions, tool calls, errors, refusals, failed gates from the session history; `inbox_open`) and `pull_requests` (from the snapshot of a connected GitHub repository; off until connected with cockpit_settings). Each tile has its definition and sources, or `not_enough_data` with a reason instead of a guess; `series` adds weekly points; `hints` name values beyond the thresholds of cockpit_settings; `not_available` names KPIs awaiting other data. Tiles, period and tags default to the saved choice. `as_of` and `period_days` (1 to 365) make it deterministic. Ticket keys only, no ticket text. Needs no right."
     )]
-    async fn project_cockpit(
+    pub(crate) async fn project_cockpit(
         &self,
         Parameters(args): Parameters<ProjectCockpitArgs>,
     ) -> Result<CallToolResult, McpError> {
@@ -1330,7 +1341,6 @@ impl IdeServer {
             tiles,
             series,
             saved,
-            waiting_approvals: None,
         };
         let mut answer = tokio::task::spawn_blocking(move || {
             compute_saved(grant.as_deref(), &root, history.as_deref(), &call)

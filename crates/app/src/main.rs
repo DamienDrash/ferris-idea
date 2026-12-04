@@ -9,6 +9,8 @@
 mod app_icon;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod claude_link;
+/// `ferris-idea <domain> <verb>` (SPEC-0366).
+mod cli_verbs;
 mod drive;
 #[cfg(all(test, target_os = "macos"))]
 mod f083_driver_tests;
@@ -96,6 +98,10 @@ const USAGES: &[(&str, &str)] = &[
     (
         "capabilities",
         "ferris-idea capabilities [--json] [<domain> | <id>]",
+    ),
+    (
+        "<domain>",
+        "ferris-idea <domain> <verb> [--<option> <value>]… [--project <directory>] [--json] [--input <json>]",
     ),
     (
         "agent-bench",
@@ -194,7 +200,6 @@ fn cockpit_source(request: &ferris_idea_workbench::CockpitRequest) -> serde_json
         &request.root,
         Some(&ferris_idea_core::history_dir(&request.settings)),
         request.refresh,
-        request.waiting_approvals,
     )
 }
 
@@ -235,7 +240,9 @@ fn main() -> ExitCode {
     // `--trust` after `ui <folder>` or `mcp <folder>` trusts that folder for this run only
     // (SPEC-0278 behaviour 10).
     let trust_flag = matches!(args.first().map(String::as_str), Some("ui" | "mcp"))
-        && args.iter().any(|a| a == "--trust");
+        && args.iter().any(|a| a == "--trust")
+        // A verb of the domain `ui` trusts nothing (SPEC-0366 behaviour 9).
+        && !cli_verbs::claims(&args[0], &args[1..]);
     if trust_flag {
         args.retain(|a| a != "--trust");
         let folder = args
@@ -251,6 +258,8 @@ fn main() -> ExitCode {
         ferris_idea_core::trust::trust_for_process(&folder);
     }
     match args.as_slice() {
+        // Every capability as `ferris-idea <domain> <verb>` (SPEC-0366).
+        [cmd, rest @ ..] if cli_verbs::claims(cmd, rest) => cli_verbs::run(cmd, rest),
         // `--help` and `-h` (`SPEC-0321` v6 behaviour 1a); `serve`, `device`, `drive`, `trust`
         // and `quit` answer it themselves.
         [flag] if ferris_idea_serve::is_help(flag) => {
@@ -894,7 +903,7 @@ pub(crate) fn quit_with(args: &[String], config: Option<&Path>, console: &mut Co
         (None, [one]) => one,
         (None, []) => {
             return fail(
-                "no running Ferris IDEA window serves MCP over HTTP (Settings › AI Assistant › \"Serve MCP to local agents over HTTP\")".into(),
+                "no running Ferris IDEA window serves MCP over HTTP (Settings › Tools › AI Assistant › \"Serve MCP to local agents over HTTP\")".into(),
                 console.err,
             );
         }
@@ -1122,9 +1131,11 @@ mod tests {
 
     /// SPEC-0261 AK-14 (v10, behaviour 11): `ferris-idea quit --discard --pid` against a window that
     /// never answers the question for `quit` exits with status 1 within 10 s, names the right, the
-    /// withdrawal and `kill <pid>`; the question is withdrawn and the window never quits.
+    /// withdrawal and `kill <pid>`; the question is withdrawn and the window never quits. A time
+    /// budget on the wall clock (8 s limit, 10 s at most), so named as one: it runs alone, after the
+    /// merge and at night (`.config/nextest.toml`), not beside thousands of other tests.
     #[test]
-    fn quit_reports_a_window_that_does_not_answer() {
+    fn quit_reports_a_silent_window_within_the_budget() {
         let base =
             std::env::temp_dir().join(format!("ferris-idea-quit-silent-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);

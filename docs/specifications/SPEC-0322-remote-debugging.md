@@ -1,6 +1,16 @@
 # SPEC-0322: Remote debugging — debug adapters on the host, attach, containers and pods
 
-- **Version:** 9 · **Date:** 2026-12-03 (v9: an adapter does not outlive a session without a
+- **Version:** 15 · **Date:** 2026-12-04 (v15: a Java source saved on the host during a remote Java
+  session is built for hot swap and offered as Reload Changed Classes, as a local save is, behaviour 16,
+  AK-26; window check of 2026-12-04, M6.13); 2026-12-04 (v14: the window's Attach to Process attaches its Go row
+  for `host:port` on the host's loopback to a headless Delve server, as agents do, behaviour 17,
+  AK-18; window check of 2026-12-04 09:42); 2026-12-04 (v13: Stop of a headless Delve attach leaves the program
+  running and says what happened to the server, behaviour 10, AK-24; an agent's session on a
+  project the server holds waits through a break and goes on, or ends with a reason, behaviour 19,
+  AK-25; night window check of 2026-12-04); 2026-12-03 (v12: `debug_hot_swap` of an agent's remote Java
+  session takes files on the host, behaviour 19, AK-23, finding 8 fixed); 2026-12-03 (v11: agents attach to a headless Delve server by
+  its port, behaviour 19, AK-18); 2026-12-03 (v10: a bundled window never uploads its own program as
+  the backend, finding 9 fixed in `ferris_idea_remote::bootstrap::select_build`); 2026-12-03 (v9: an adapter does not outlive a session without a
   connection by more than the window's wait, and a link that gives up stops its adapter,
   behaviour 8, AK-22); 2026-11-26 (v8: a program a debug adapter started is a debuggee, so its
   ports are debug ports whatever its command line says, behaviour 3a, AK-21; window check of
@@ -123,7 +133,18 @@ port is opened on the window's machine, ever.
     `mode: remote`; before v7 the attach failed with "no debugger found"). Its port is neither
     encrypted nor authenticated, so an address outside the host's loopback is refused with
     `denied` before anything connects; the console says what Stop does to the server.
-    [ADR-0025 §6, SPEC-0147]
+    **(v13) Stop of a headless Delve attach.** A Delve server keeps the program as its client left
+    it, breakpoints included, and ignores DAP's `suspendDebuggee`; with `--accept-multiclient` a
+    `disconnect` without `terminateDebuggee` only closes the client (tried with Delve 1.27.2). So
+    Stop first clears the session's line and function breakpoints, continues a paused program,
+    then disconnects with `terminateDebuggee: false`. The console says what Delve reports: with
+    `--accept-multiclient` "Detached; the program keeps running; the Delve server at
+    `<address>` on the host stays up"; without it Delve ends a program it started (`dlv exec`,
+    `dlv debug`) together with the server, which the console says as well, and detaches from one
+    it attached to (`dlv attach`), the server ending. Before v13 the program stayed paused at the
+    breakpoint under a server still holding that breakpoint, and the console said nothing (night
+    window check of 2026-12-04). [ADR-0025 §6, SPEC-0147, OSS Delve `service/dap/server.go`
+    `onDisconnectRequest`]
 11. **Other addresses.** An address other than the host's loopback is the user's explicit entry
     only; the Debug console says that the traffic between the host and that address is not
     protected by Ferris IDEA. Agents may name only loopback addresses, as for forwards. [ADR-0025 §6]
@@ -160,10 +181,25 @@ port is opened on the window's machine, ever.
     then starts as behaviour 5 and opens the normal Debug tool window; Stop, Rerun, stepping,
     variables, evaluation, Set Value, watches and hot swap work as locally. The stand-in folder
     never leaves the window. [SPEC-0091]
+    **(v15) Hot swap.** A Java source saved in a remote document (⌘S, Save All; "Saved on host")
+    while a Java session runs or is paused is built for hot swap as a local save is (SPEC-0091
+    behaviour 37): once the host reports the save, so that the build on the host sees the saved
+    text, the file goes to the jdtls on the host (behaviour 4), the console says "Code changed" and
+    Reload Changed Classes reloads it through the remote session. A save the host refused or still
+    holds back is not built. Before v15 a remote save skipped the hot swap: no "Code changed", no
+    Reload Changed Classes (window check of 2026-12-04).
 17. **Attach to Process** (⌥⇧F5) in a remote project lists the host's processes and accepts
     `host:port`, `docker:<container>:<port>` and `pod:[<namespace>/]<pod>:<port>`, each optionally
     followed by `=<folder in the target>` for the source mapping. These two prefixes are refused
-    with a reason in a local project (out of scope below). [SPEC-0147]
+    with a reason in a local project (out of scope below).
+    **(v14) Go.** For `host:port` on the host's loopback the dialog offers Go ("dlv --headless")
+    and attaches to that headless Delve server as behaviour 10 says, through the same start as an
+    agent's attach (behaviour 19): the console says what Stop does to the server before the first
+    stop, Stop detaches as behaviour 10, and a break is behaviour 18. For any other address the Go
+    row is not offered; a Go process, container or pod, or an address outside the host's loopback
+    reaching the window by another way, is refused in the status bar before the host is asked.
+    Before v14 the window refused the Go row it offered with "Go programs on a host are debugged by
+    starting them, not by attaching" (window check of 2026-12-04 09:42). [SPEC-0147]
 18. **A break** shows "Reconnecting…" in the Debug console; the session continues after the
     reattach. Requests that time out meanwhile fail as locally; messages are neither lost nor
     repeated (behaviour 7). A session whose adapter ended during the break ends with a message.
@@ -174,6 +210,28 @@ port is opened on the window's machine, ever.
     `remote_debug_attach {host, folder, runtime, target…, breakpoints?, wait_seconds?, dry_run?}`
     start a session on an open remote project, with `dry_run` defaulting to true and the `debug`
     right required otherwise. The session then answers to the existing `debug_*` tools by its id. [ADR-0008]
+    **(v12)** An agent's remote Java session passes settings, exception types and hot swap to the
+    jdtls on the host, as the window does (behaviour 4). `debug_hot_swap` takes its `files` relative
+    to the host project folder or as host paths below it; anything outside that folder is refused
+    before the host is asked, and the host checks again. Workspace files stay for local sessions.
+    **(v11)** `runtime: "go"` takes only `port`: a headless Delve server on the host's loopback
+    (behaviour 10); a Go process id, container or pod is refused with that hint, as such programs
+    are started with `remote_debug_start` (SPEC-0147 v3). Before v11 agents could not attach to Go
+    at all.
+    **(v13) Breaks.** An agent's session on a remote project the server holds itself follows that
+    project's connection, as a window's session follows the window (behaviours 7 and 18): after a
+    break it says "Reconnecting…" in its console and waits; once the project is connected again
+    to the same backend (`remote_project_reconnect`, or the session resumed by itself) it
+    reattaches and goes on, losing and repeating nothing. When it cannot come back — the project
+    was closed, the host's backend is a new one that does not know the adapter, or 5 minutes
+    passed (the adapter's hold of behaviour 8) — it ends with a reason, "the debug session ended:
+    connection to the host lost (…)" or "…: the debug adapter ended on the host", in the console;
+    the next `debug_*` call answers "debug session N ended: <reason>; start a new one" once and
+    forgets the session, `debug_sessions` lists it with `ended` until then, and `debug_stop`
+    answers with `ended`. Never a session that only answers with an I/O error. Before v13 such a
+    session was bound to the connection it started on and answered every later call with "debug
+    adapter I/O: broken pipe", although the project had resumed (night window check of
+    2026-12-04, the rest of finding 7).
 
 ## Acceptance criteria
 - **AK-1** `dap.adapters` names the transport of every adapter and the host root.
@@ -208,7 +266,10 @@ port is opened on the window's machine, ever.
   session while paused, evaluation afterwards, Step Over, Resume, the program's exit code and output.
 - **AK-18** `host:port` attach to a real headless Delve server on the host's loopback: no adapter
   port, stop at a breakpoint, a variable, a break while paused, Resume to the next stop; an address
-  outside the loopback is refused (`denied`) without a connection attempt.
+  outside the loopback is refused (`denied`) without a connection attempt. **(v14)** The same through the
+  window's Attach to Process (the dialog's Go row for `127.0.0.1:<port>`): stop at a breakpoint in
+  the stand-in path, the Stop note before it, Resume to the next stop, Stop detaches with the
+  program running on; a Go process id, container, pod or outside address is refused in the window.
 - **AK-19** A real lldb-dap on the host: breakpoint in the stand-in path, frame in the stand-in
   path, a local, Step Into and Step Out, a break while paused, Step Over, Resume, exit code, output.
 - **AK-20** A real java-debug in jdtls on the host: breakpoint in the stand-in path, a local, a break
@@ -219,6 +280,21 @@ port is opened on the window's machine, ever.
 - **AK-22** (v9) With the session's connection gone, an adapter ends after the hold although the
   session waits longer; an adapter on a backend the window left for a new one ends; a debugger
   stopped during a break stops its adapter as soon as the session is back.
+- **AK-23** (v12) `debug_hot_swap` of a remote Java session names its files below the host
+  project folder (relative or host path); a path outside it is refused.
+- **AK-24** (v13) Stop of an agent's attach to a real headless Delve server (`--accept-multiclient`)
+  paused at a breakpoint: the program keeps running afterwards, the server stays up without that
+  breakpoint, and the console names the server's address and both facts; Delve's other answers
+  (a program it ended, a server that ended) are told apart.
+- **AK-25** (v13) An agent's debug link on a project held without a window goes on after a break
+  once the project is back on the same backend; when the project is closed, or the backend is a
+  new one, the session ends with the reason, the next `debug_*` call says so once and the session
+  is gone afterwards.
+- **AK-26** (v15) In a remote project's window with java-debug in jdtls on the (in-process) host,
+  paused at a breakpoint in the stand-in folder, ⌘S of a changed method saves it on the host, the
+  console says "Code changed", Reload Changed Classes reloads the class through the remote session
+  and the program runs the new code (`remote_java_hot_swap::a_java_source_saved_on_the_host_is_hot_swapped`,
+  macOS window test; skipped without jdtls or java-debug).
 
 ## Out of scope
 Containers and pods as attach targets of a local project (the same resolution would run locally;
@@ -279,10 +355,13 @@ window's Debug tool window not involved):**
    `debug_stop`, below the first backend process, while the window went on with a second backend
    process. The window's own js-debug session kept showing its pause after the break (not operated
    further, see below).
-8. **`debug_hot_swap` does not take a remote session's file:** a project-relative path is resolved
+8. **`debug_hot_swap` does not take a remote session's file** (fixed in v12, behaviour 19): a project-relative path is resolved
    in the local workspace ("No such file or directory") and the host path is refused as outside the
    workspace. Hot swap of a remote Java session through the window was not reached.
-9. **A bundled window cannot use this Mac as a host without a backend build beside it:** the
+9. **A bundled window cannot use this Mac as a host without a backend build beside it** (fixed in
+   v10: the bootstrap no longer picks the program of an app bundle; it takes a `ferris-idea-serve`
+   for the host's platform from the bundle's `Resources/backends/<target>/` or beside the program,
+   and without one it says that there is no backend build, as for any other platform): the
    bootstrap picks the running program when the platforms match and uploads the bundle's main
    executable; outside the bundle its signature no longer matches (it is bound to the bundle's
    `Info.plist`) and macOS kills it at start ("load code signature error 4", exit 137), so the

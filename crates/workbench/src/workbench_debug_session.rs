@@ -274,14 +274,7 @@ impl WorkbenchView {
         cx: &mut Context<Self>,
     ) {
         if self.remote_project.is_some() {
-            let attach = match &target {
-                ferris_idea_debugger::Target::Pid(pid) => {
-                    serde_json::json!({ "kind": "pid", "pid": pid })
-                }
-                ferris_idea_debugger::Target::Address { host, port } => {
-                    serde_json::json!({ "kind": "address", "host": host, "port": port })
-                }
-            };
+            let attach = crate::debug_remote::host_attach(&target);
             self.remote_attach(runtime, attach, None, label, window, cx);
             return;
         }

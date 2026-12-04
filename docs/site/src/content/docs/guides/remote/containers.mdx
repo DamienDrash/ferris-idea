@@ -1,11 +1,126 @@
 ---
-title: "Containers and Kubernetes"
-description: "See containers and pods, open a shell in a container, and read logs."
-draft: true
+title: Containers and Kubernetes
+description: See and control containers, Compose services and Kubernetes workloads, read logs, open shells and forward ports, and open a container or pod as a project host.
 sidebar:
-  order: 2
+  order: 3
 ---
+import ToolExplorer from '../../../../components/ToolExplorer.astro';
+import Status from '../../../../components/Status.astro';
 
-{/* Draft: not published until `draft: true` is removed. Brief: docs/site/CONTRIBUTING-CONTENT.md, section "remote". */}
+The **Containers** tool window shows the containers, images, networks and volumes of a Docker or
+Podman engine, the Compose services of your project, and the workloads of a Kubernetes namespace.
+From it you read logs, open a shell inside a container or pod, and forward ports to your browser.
+The Containers window is <Status is="experimental" />; opening a container or pod as a project
+host is <Status is="in-progress" />.
 
-This page is being written.
+## Before you start
+
+- **An engine Ferris IDEA can reach.** It speaks the Docker Engine API itself, so no Docker CLI is
+  needed. It looks at `DOCKER_HOST`, then the Docker CLI's current context, then the sockets of
+  Docker Desktop, Colima, OrbStack, Rancher Desktop, a Podman machine and `/var/run/docker.sock`,
+  plus each Lima instance. An engine on another machine is reached with `ssh://user@host` in
+  `DOCKER_HOST` or a Docker context; each request then goes through your system `ssh` with the same
+  post-quantum rule as every other SSH connection.
+- **`kubectl` on your `PATH` for Kubernetes.** Your kubeconfig, its credentials and exec plugins
+  are used unchanged; no credential passes through Ferris IDEA.
+
+## Look at containers and their output
+
+1. Open **View › Tool Windows › Containers**. Docker comes first, Kubernetes below; **F5** reads
+   again. While the window is shown it follows the engine's events, so new and stopped
+   containers appear without a refresh.
+2. The tree groups the engine into a Compose project with its services, other Compose groups,
+   Containers, Images, Networks and Volumes. **←** and **→** fold and unfold a section.
+3. Select a container and press a key, or open the context menu with a secondary click:
+
+| Key | On a container |
+|---|---|
+| <kbd>Enter</kbd> or <kbd>l</kbd> | Logs: the output, followed live with time stamps (up to 20 000 lines kept); <kbd>⌘</kbd><kbd>S</kbd> in the pane saves it to a file in the project |
+| <kbd>i</kbd> | Details: image, command, environment, ports, mounts; values of secret-looking names are masked |
+| <kbd>t</kbd> | Processes inside the container |
+| <kbd>b</kbd> | Files: browse the container's folders and read a file as text |
+| <kbd>e</kbd> | Shell: a terminal tab `Exec: <name>` inside the container |
+| <kbd>s</kbd>, <kbd>x</kbd>, <kbd>r</kbd>, <kbd>z</kbd> | Start, stop, restart, pause or unpause |
+| <kbd>o</kbd> | Open the first published port in the browser |
+| <kbd>Delete</kbd> twice | Remove the container |
+
+On a section heading, **Delete** names what a prune would remove before anything goes; on the
+Images heading, **p** pulls an image by its full reference. With more than one engine, **e** on a
+heading switches to the next one.
+
+## Run the project's Compose services
+
+When the project folder has `compose.yaml` (or `compose.yml`, `docker-compose.yaml`,
+`docker-compose.yml`), the window shows a group **Compose: `<project>` (`<file>`)** with each
+service and the state of its containers.
+
+- **u** on the project row starts all services (`up --detach`); **d** stops and removes them
+  (`down`; volumes and images stay).
+- **u** on a service starts just that service; **+** scales it to a number of containers.
+- **F4** on a service opens the Compose file at its definition.
+
+Compose runs through `docker compose`, or the standalone `docker-compose` when the plugin is
+missing; its output appears line by line in the pane.
+
+## Work with Kubernetes
+
+The Kubernetes part shows the current context and namespace; **c** switches the context, **n**
+the namespace. Workloads, Network, Configuration (secrets list only their key names; values are
+never read), Storage, Custom Resources and Events each have a section.
+
+| Key | On a Kubernetes object |
+|---|---|
+| <kbd>Enter</kbd> | Logs |
+| <kbd>e</kbd> | Shell: a terminal tab `Exec: <kind> <name>` running `kubectl exec -it` |
+| <kbd>f</kbd> | Forward a port: `kubectl port-forward` on `127.0.0.1`; <kbd>o</kbd> opens it |
+| <kbd>r</kbd> | Restart: `kubectl rollout restart`, or delete a pod so its controller replaces it |
+| <kbd>y</kbd>, <kbd>k</kbd> | The object as YAML (secret values masked), or `kubectl describe` |
+| <kbd>g</kbd> on a pod, twice | A debug container: `kubectl debug` with a pinned `busybox:1.36.1` image; the first press says that it stays in the pod until the pod is deleted |
+
+Port forwards belong to the running Ferris IDEA: the window and agents see the same list, and all
+of them stop when Ferris IDEA quits.
+
+## Open a container or pod as a project host
+
+<Status is="in-progress" /> A folder inside a running container or pod can open as a
+[remote project](/guides/remote/ssh/), with the backend running inside it. In
+**File › Remote Development…**, type the host string and the folder separated by a space:
+
+| Host string | Reaches |
+|---|---|
+| `docker://<container> /app` | a Docker container, through `docker exec` |
+| `podman://<container> /app` | a Podman container, through `podman exec` |
+| `k8s://<namespace>/<pod> /app` | a pod's first container, through `kubectl exec` |
+| `k8s://<namespace>/<pod>/<container> /app` | a named container of the pod |
+| `k8s://<context>/<namespace>/<pod>/<container> /app` | the same in another context (a context name must contain `:`, as cluster ARNs do) |
+
+These channels use the access you already have to the engine or cluster; no port is opened on
+either side. The container needs a POSIX shell (`sh`), and Ferris IDEA needs a backend build for the
+container's system and processor next to the program (`backends/` or `FERRIS_IDEA_BACKENDS_DIR`).
+This has been tested with a stand-in `docker` program in the test suite; a run against a real
+engine and cluster from the window is still open.
+
+### Dev Containers
+
+<Status is="not-planned" /> for now: Ferris IDEA does not read `devcontainer.json`, build an image
+from it or start a container for you. Start the container yourself (for example with Compose
+above) and open its folder with `docker://`.
+
+## When it does not work
+
+| What you see | What it means |
+|---|---|
+| No engine listed | None of the sockets above exists and `DOCKER_HOST` is not set. Start your engine. |
+| *TLS is not supported yet* on an engine | An engine that needs TLS (`DOCKER_TLS_VERIFY`, a context with TLS material) is listed but not contacted. Reach it over `ssh://` instead. |
+| A warning on a `tcp://` engine | A `tcp://` engine on another machine is used, but the connection is neither encrypted nor authenticated. Prefer `ssh://`. |
+| `kubectl` calls end after 20 s | Each call has a 20-second limit; check `kubectl get pods` in a terminal with the same context. |
+| A container host string is refused | Each part may hold only letters, digits, `.`, `_` and `-`, and may not start with `-`. |
+
+## For agents
+
+Every change (start, stop, remove, prune, exec, forward, Compose up and down) defaults to a dry
+run that reports what would happen, and needs the right `run` that you grant; changes are logged
+in `.ferris-idea/agent-log.jsonl`. `docker_exec` and `kubernetes_exec` take an argument list, never
+a shell line.
+
+<ToolExplorer domain="containers" />

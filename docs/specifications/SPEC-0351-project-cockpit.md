@@ -1,6 +1,9 @@
 # SPEC-0351: Project cockpit
 
-- **Version:** 3 · **Date:** 2026-12-01 (v3: the `agents` tile answers `inbox_open`, the number
+- **Version:** 4 · **Date:** 2026-12-04 (v4: Customize in the Cockpit window sets the tiles'
+  order and the thresholds; `waiting_approvals` counts the approvals the agent sessions of the
+  workspace wait for, on every server; Export of the cockpit as CSV or Markdown; behaviours
+  25–28, AK-12 to AK-14); 2026-12-01 (v3: the `agents` tile answers `inbox_open`, the number
   of open items of the agent inbox of SPEC-0363, and offers Open inbox; behaviour 14, AK-11);
   2026-11-25 (v2: the `flow` tile from the work items' event logs, the
   `agents` tile from the session history, the `pull_requests` tile from a connected GitHub
@@ -27,7 +30,8 @@ the lockfiles, and Git (commits, open branches, deployments as tags). Every numb
 definition, its sources and the time they were read. Where the data does not support a number, the
 tile says so instead of guessing. v1 has no window view; the tool answers the tiles. v2 adds the
 flow of the work items, the agents' sessions, open pull requests of a connected repository, time
-series, the person's choice of tiles with thresholds, and the Cockpit tool window.
+series, the person's choice of tiles with thresholds, and the Cockpit tool window. v4 lets the
+window set the order and the thresholds, counts waiting approvals and exports the cockpit.
 
 ## Behaviour
 
@@ -221,6 +225,33 @@ series, the person's choice of tiles with thresholds, and the Cockpit tool windo
 24. **Performance:** the tiles are computed off the UI thread; flow and agents for 2,000 items and
     500 sessions in under one second on the reference machine. [GEN]
 
+### The window's choice, waiting approvals and export (v4)
+25. **Customize** (behaviour 21) also sets the order and the thresholds: the chosen tiles stand in
+    their order, each with ↑ and ↓ (the first has no ↑, the last no ↓), and every move is saved
+    at once (behaviour 17). Below them, one row per value of behaviour 18 that belongs to a chosen
+    tile: its name, a choice of None, Min and Max, and a number. Apply Thresholds checks every
+    row — a finite number not below 0; at most 100 for a share or a per cent value; a whole number
+    for a count — and saves them together, as `cockpit_settings` does; a wrong number is named
+    with its value and nothing is saved. A threshold of a tile chosen off is kept, not shown.
+    After a save the cockpit is computed again (behaviour 24). [ADR-0034 decision 8]
+26. **`waiting_approvals`** (behaviour 14) is the number of approval requests the agent sessions of
+    this workspace wait for now in this process: the permission requests of hosted agents
+    (SPEC-0348) and Claude Code sessions in Needs approval (SPEC-0363 behaviour 7), counted from the
+    session registry the window and the MCP server share. Every server answers it, with or
+    without a window, 0 when nothing waits; it replaces v2's `null`. Approvals asked of a person
+    for MCP calls of an outside client are not counted (they are answered at once or time out).
+    The `agents` tile with `waiting_approvals` above 0 says "n approvals waiting" on the tile and
+    `agents.waiting_approvals` takes a threshold. [SPEC-0363 behaviour 7, SPEC-0348]
+27. **Export ▾** in the Cockpit window's toolbar offers Copy as CSV, Copy as Markdown, Save as CSV…
+    and Save as Markdown… of the cockpit as computed last, in the formats and with the guards of
+    SPEC-0352 v6 behaviours 87 and 88: a table of the values (tile, value, the value as text,
+    definition), a table of the hints (tile, value, the value, threshold, sentence), a table of the
+    tiles without enough data (tile, reason) and, with series, a table of the weekly points (tile,
+    series, week, value). Sources' paths and times are left out (they name the user's folders).
+    MCP: `board_export` with `board: cockpit` (SPEC-0352 v6 behaviour 89). [ADR-0007, rule 12]
+28. Nothing of an export leaves the machine; Copy uses the clipboard and Save the file the person
+    chose. [ADR-0007]
+
 ## Acceptance criteria
 - **AK-1** `crates/mcp/tests/it/cockpit.rs`: `tests_coverage_and_inspections`:
   - a test history of two configurations, with a run after `as_of` left out;
@@ -269,6 +300,18 @@ series, the person's choice of tiles with thresholds, and the Cockpit tool windo
   session in the period; after one of them is dismissed in the inbox it gives 1 (behaviour 14 v3,
   SPEC-0363 AK-33).
 
+- **AK-12** `crates/workbench/tests/it/cockpit.rs`: Customize moves a tile down and up and the
+  order is saved and shown; a threshold set in the rows is saved and gives its hint after the
+  computation; a wrong number (negative, above 100 for a share, not a number) is named and nothing
+  is saved (behaviour 25).
+- **AK-13** `crates/mcp/tests/it/cockpit.rs`: `waiting_approvals_counts_the_sessions`: without a
+  session it is 0 without a window; a hosted test agent that asks for a permission makes it 1, and
+  its threshold gives a hint (behaviour 26).
+- **AK-14** `crates/mcp/tests/it/cockpit.rs` and the window test: `board_export` with
+  `board: cockpit` answers the tables of behaviour 27 in both formats with no path of the settings
+  folder; Export › Copy as Markdown in the window puts the same text on the clipboard (behaviours
+  27, 28).
+
 ## Out of scope
 - **Connected services:** hosted CI runs and deployments; pull requests of hosts other than
   GitHub (GitLab and others) (M20.5, ADR-0034 question 5).
@@ -278,7 +321,7 @@ series, the person's choice of tiles with thresholds, and the Cockpit tool windo
 - **Advisory copy:** downloading the OSV copy (ADR-0034 question 6).
 - **Agents and databases:** the agent success rate, cost and budget (M19.10, M19.7) and database
   KPIs.
-- **Exports:** CSV, Markdown and PDF (M20.6).
+- **Exports:** PDF and reports over several projects (M20.6, with M13.2).
 
 ## Known deviations from the reference
 None: the reference has no project cockpit.

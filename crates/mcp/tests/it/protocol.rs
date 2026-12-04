@@ -16741,7 +16741,7 @@ async fn ide_settings_tools() {
 }
 
 /// SPEC-0221 v3 AK-8: MCP over HTTP is off by default, and an agent can switch it off but never on;
-/// only the user switches it on in Settings › AI Assistant.
+/// only the user switches it on in Settings › Tools › AI Assistant.
 #[tokio::test]
 async fn mcp_over_http_is_off_by_default_and_agents_cannot_switch_it_on() {
     let (mut client, _root) = connect_with(&[ferris_idea_core::Grant::Settings]).await;
@@ -16756,7 +16756,7 @@ async fn mcp_over_http_is_off_by_default_and_agents_cannot_switch_it_on() {
             .await;
         assert!(is_error(&refused), "{refused}");
         assert!(
-            format!("{refused}").contains("Settings › AI Assistant"),
+            format!("{refused}").contains("Settings › Tools › AI Assistant"),
             "{refused}"
         );
     }

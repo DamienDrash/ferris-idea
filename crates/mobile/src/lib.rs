@@ -27,10 +27,20 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use zeroize::Zeroizing;
 
+mod debug;
 mod editor;
+mod git;
+mod terminal;
+mod tests_report;
 mod work;
 
+pub use debug::{
+    Breakpoint, BreakpointState, DebugState, DebugUpdate, RemoteDebug, Scope, StackFrame, Variable,
+};
 pub use editor::{ReloadOutcome, RemoteEditor, SaveOutcome};
+pub use git::{GitBranch, GitBranches, GitOutcome};
+pub use terminal::{MAX_TERMINAL_TEXT, PlainText, RemoteTerminal, TerminalKey, TerminalOutput};
+pub use tests_report::{TestCounts, TestReport, TestResult, TestStatus};
 pub use work::{
     GitFile, GitStatus, RemoteRun, RunConfigurations, RunOutput, SearchFile, SearchMatch,
     SearchResult,
@@ -445,6 +455,8 @@ impl MobileCore {
             address,
             session: Mutex::new(session),
             generation: AtomicU64::new(0),
+            epoch: AtomicU64::new(0),
+            reports: Mutex::new(Vec::new()),
         }))
     }
 }
@@ -594,15 +606,36 @@ pub struct RemoteProject {
     session: Mutex<ClientSession>,
     /// Counts the connections; a run attaches again after a change (v4 behaviour 20).
     pub(crate) generation: AtomicU64,
+    /// Counts the host's sessions: after a new one, the ids of runs and terminals of the old one
+    /// name nothing of this device's any more (v5 behaviour 30).
+    pub(crate) epoch: AtomicU64,
+    /// The test reports of the last runs, from the host's `run.event` (v5 behaviour 31).
+    pub(crate) reports: Mutex<Vec<(String, serde_json::Value)>>,
 }
 
+/// Test reports kept per project.
+const KEPT_REPORTS: usize = 16;
+
 impl RemoteProject {
-    /// The session after handling what arrived. Host notifications are dropped here: the app
-    /// asks for state when it needs it, and an unread list would only grow.
+    /// The session after handling what arrived. Host notifications are dropped here, but for the
+    /// test reports of runs (v5 behaviour 31): the app asks for state when it needs it, and an
+    /// unread list would only grow.
     pub(crate) fn session(&self) -> MutexGuard<'_, ClientSession> {
         let mut s = lock(&self.session);
         s.pump(Duration::ZERO);
-        s.host_events.clear();
+        for (method, params) in s.host_events.drain(..) {
+            if method == "run.event"
+                && params["kind"] == "tests"
+                && let Some(run) = params["run"].as_str()
+            {
+                let mut reports = lock(&self.reports);
+                reports.retain(|(r, _)| r != run);
+                if reports.len() >= KEPT_REPORTS {
+                    reports.remove(0);
+                }
+                reports.push((run.to_owned(), params["report"].clone()));
+            }
+        }
         s.tree_events.clear();
         s.log.clear();
         s
@@ -679,6 +712,10 @@ impl RemoteProject {
         };
         limit_streams(&s);
         s.log.clear();
+        if matches!(done, Reconnected::NewBackend { .. }) {
+            self.epoch.fetch_add(1, Ordering::SeqCst);
+            lock(&self.reports).clear();
+        }
         self.generation.fetch_add(1, Ordering::SeqCst);
         Ok(match done {
             Reconnected::Resumed { resent, resync } => Reconnection::Resumed {
@@ -800,7 +837,16 @@ mod tests {
         let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/src");
         let word = ["uns", "afe"].concat();
         let words = [" ", "(", "{"].map(|end| format!("{word}{end}"));
-        for file in ["lib.rs", "editor.rs", "work.rs", "bin/uniffi-bindgen.rs"] {
+        for file in [
+            "lib.rs",
+            "editor.rs",
+            "work.rs",
+            "terminal.rs",
+            "tests_report.rs",
+            "git.rs",
+            "debug.rs",
+            "bin/uniffi-bindgen.rs",
+        ] {
             let text = std::fs::read_to_string(format!("{dir}/{file}")).unwrap();
             let code: String = text
                 .lines()

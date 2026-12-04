@@ -199,3 +199,67 @@ fn ak24_the_host_refuses_what_a_view_only_device_may_not_do() {
     assert_eq!(project.git_status().unwrap().files.len(), 1);
     project.disconnect();
 }
+
+#[test]
+fn ak32_a_test_run_delivers_its_report_also_across_a_break_and_at_a_line() {
+    let host = host(&[Right::View, Right::Run]);
+    std::fs::create_dir_all(host.project.join(".ferris-idea")).unwrap();
+    std::fs::write(
+        host.project.join(".ferris-idea/run.toml"),
+        r#"[[run]]
+name = "unit"
+kind = "test"
+report = "tap"
+command = ["sh", "-c", "sleep 1; echo 1..3; echo ok 1 - adds; echo not ok 2 - divides; echo '  ---'; echo '  message: by zero'; echo '  ...'; echo ok 3 - skipped one '# SKIP later'"]
+
+[[run]]
+name = "plain"
+command = ["sh", "-c", "echo plain"]
+"#,
+    )
+    .unwrap();
+    let (_vault, core) = core();
+    pair(&core, &host);
+    let project = Arc::clone(&core)
+        .open_project(host.address(), String::new())
+        .unwrap();
+    let configs = project.run_configurations().unwrap();
+    assert_eq!(configs.tests, ["unit"], "{configs:?}");
+    let run = Arc::clone(&project).start_run("unit".to_owned()).unwrap();
+    assert!(run.test_report().is_none());
+    // The run ends while the connection is gone: the report is replayed with the resume.
+    project.drop_connection();
+    std::thread::sleep(Duration::from_millis(2500));
+    project.reconnect().unwrap();
+    let (_, code) = collect(&run);
+    assert_eq!(code, Some(0));
+    let end = Instant::now() + Duration::from_secs(5);
+    let report = loop {
+        if let Some(r) = run.test_report() {
+            break r;
+        }
+        assert!(Instant::now() < end, "no report");
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    assert_eq!(report.counts.tests, 3, "{report:?}");
+    assert_eq!(report.counts.passed, 1, "{report:?}");
+    assert_eq!(report.counts.failed, 1, "{report:?}");
+    assert_eq!(report.counts.skipped, 1, "{report:?}");
+    let failed = report
+        .tests
+        .iter()
+        .find(|t| t.status == ferris_idea_mobile::TestStatus::Failed)
+        .unwrap();
+    assert!(failed.name.contains("divides"), "{failed:?}");
+    // A plain run has no report.
+    let plain = Arc::clone(&project).start_run("plain".to_owned()).unwrap();
+    collect(&plain);
+    assert!(plain.test_report().is_none());
+    // A line without a marker is named.
+    let e = Arc::clone(&project)
+        .start_run_at("README.md".to_owned(), 1)
+        .err()
+        .unwrap();
+    assert!(e.to_string().contains("nothing to run"), "{e}");
+    project.disconnect();
+}

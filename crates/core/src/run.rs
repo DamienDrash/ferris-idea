@@ -513,6 +513,25 @@ fn ended_ids() -> MutexGuard<'static, Vec<u32>> {
     ENDED.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// The job object of each live program on Windows, by id (`SPEC-0261` v11 behaviour 13a): there
+/// it stands for the process group. Dropping a job ends what is still in it. Taken after the lock
+/// of [`LIVE`] when both are needed.
+#[cfg(windows)]
+static JOBS: Mutex<Vec<(u32, ferris_idea_win_acl::Job)>> = Mutex::new(Vec::new());
+
+#[cfg(windows)]
+fn jobs() -> MutexGuard<'static, Vec<(u32, ferris_idea_win_acl::Job)>> {
+    JOBS.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Ends the job of `id` with everything in it (Windows' `killpg` with SIGKILL).
+#[cfg(windows)]
+fn terminate_job(id: u32) {
+    if let Some((_, job)) = jobs().iter().find(|(i, _)| *i == id) {
+        let _ = job.terminate(1);
+    }
+}
+
 fn live() -> MutexGuard<'static, Vec<u32>> {
     // A panic while holding the lock leaves plain data behind; go on with it.
     LIVE.lock().unwrap_or_else(|e| e.into_inner())
@@ -538,6 +557,9 @@ pub fn end_all_runs(grace: Duration) -> usize {
             }
             #[cfg(unix)]
             signal_group(*id, nix::sys::signal::Signal::SIGTERM);
+            // No SIGTERM on Windows: the job ends at once (behaviour 13a).
+            #[cfg(windows)]
+            terminate_job(*id);
         }
         ids.len()
     };
@@ -816,6 +838,14 @@ fn run_one_with(
         match cmd.spawn() {
             Ok(child) => {
                 ids.push(child.id());
+                // Its own job, so a stop or timeout ends what it starts too (behaviour 13a). A
+                // job that cannot be made leaves the stop to `Child::kill`, as before.
+                #[cfg(windows)]
+                if let Ok(job) = ferris_idea_win_acl::Job::new()
+                    && job.assign(&child).is_ok()
+                {
+                    jobs().push((child.id(), job));
+                }
                 child
             }
             Err(e) => {
@@ -939,14 +969,19 @@ fn run_one_with(
                 Ordering::SeqCst,
             );
             ids.retain(|i| *i != id);
+            // The program ended: closing its job ends what it left running (behaviour 13a).
+            #[cfg(windows)]
+            jobs().retain(|(i, _)| *i != id);
         }
         got
     };
     let status = loop {
         match reap(&mut child, false) {
             Ok(Some(status)) => {
-                // Ended by `end_all_runs` (a signal): counts as stopped.
-                if status.code().is_none() && ending_at_reap.load(Ordering::SeqCst) {
+                // Ended by `end_all_runs` (a signal, or on Windows its job): counts as stopped.
+                if (cfg!(windows) || status.code().is_none())
+                    && ending_at_reap.load(Ordering::SeqCst)
+                {
                     outcome.stopped = true;
                     break None;
                 }
@@ -965,6 +1000,8 @@ fn run_one_with(
             Ok(None) => std::thread::sleep(Duration::from_millis(10)),
             Err(e) => {
                 live().retain(|i| *i != id);
+                #[cfg(windows)]
+                jobs().retain(|(i, _)| *i != id);
                 outcome.start_error = Some(e.to_string());
                 break None;
             }
@@ -1064,8 +1101,10 @@ fn group_alive(id: u32) -> bool {
         .is_ok_and(|pid| nix::sys::signal::killpg(nix::unistd::Pid::from_raw(pid), None).is_ok())
 }
 
-/// Kills the process and everything in its process group.
+/// Kills the process and everything in its process group (on Windows: its job).
 fn kill_tree(child: &mut std::process::Child) {
+    #[cfg(windows)]
+    terminate_job(child.id());
     #[cfg(unix)]
     if let Ok(pid) = i32::try_from(child.id()) {
         // The group was created for the child at spawn, so its id is the child's pid.

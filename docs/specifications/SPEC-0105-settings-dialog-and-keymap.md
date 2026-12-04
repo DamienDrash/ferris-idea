@@ -1,6 +1,8 @@
 # SPEC-0105: Settings dialog and keymap settings
 
-- **Version:** 12 · **Date:** 2026-11-23 (v12: the keymap page marks a shortcut that macOS takes
+- **Version:** 13 · **Date:** 2026-12-04 (v13: behaviour 1 lists the 19 pages of today's page list,
+  behaviour 5 names the keymap file `keymaps/FerrisIDEA.toml` of SPEC-0303 behaviour 14; both still
+  said what v1 had; no change of behaviour); 2026-11-23 (v12: the keymap page marks a shortcut that macOS takes
   itself, behaviour 18, AK-20; OBS-0119 K5, IMP-0544); 2026-11-19 (v11: the options of every page switch by a click on their label as on their box and select their row, the page then takes Space, Enter and ⌫, the search only the keys it has; a search never starts with a space; behaviour 17, window check of 2026-11-18 G1; v10: a page's note goes when another page is shown; on the keymap page a click on a row or Tab from the search gives the keys to the list, so ⌫ removes and Escape goes back to the search; behaviours 15, 16, window check of 2026-11-18 S8 and K1; v9: each page says whether its settings belong to the IDE or to the project and where they are kept, project pages are marked in the list; File › Manage IDE Settings imports and exports a settings file; behaviours 13, 14; v8: Select All, Copy, Cut, Paste, Undo and Redo act on
   the dialog's focused field, also when the menu bar takes the key; the page list rolls, with a
   scroll bar, keeps the page shown in view and takes ↑/↓ after a click; the dialog takes the
@@ -34,6 +36,11 @@ apply at once in every window and are kept in the reference's keymap format.
 ## Behaviour
 1. **Opening:** `ShowSettings` (⌘, on macOS, Ctrl+Alt+S elsewhere) opens a dialog with a search
    field, a page list (`Appearance`, `Keymap`) and the selected page; Escape closes it. [GEN, OSS]
+   **v13:** the page list holds 19 pages in the outline of behaviour 2 (`settings_model::Page::ALL`):
+   Appearance & Behavior › Appearance, System Settings, Notifications, Trusted Locations; Keymap;
+   Editor › General, Font, Editor Tabs, Code Style, Inspections, Natural Languages, Grammar and
+   Style; Plugins; Version Control; Build, Execution, Deployment › Build Tools; Languages &
+   Frameworks; Tools › Terminal, AI Assistant; Advanced Settings.
 2. **Pages:** clicking a page or Tab shows it. (v6) The page list follows the outline of
    SPEC-0337 behaviour 1: Appearance stands under the group Appearance & Behavior with System
    Settings, Notifications and Trusted Locations, Tab goes through the pages in the list's order,
@@ -72,7 +79,9 @@ apply at once in every window and are kept in the reference's keymap format.
    changed shortcut is undone with Shift+Delete, a setting by setting it back. [GEN]
 5. **User keymap:** changes are saved to `keymaps/FerrisIDEA.xml` in the user's settings folder in the
    reference's format: a keymap `Ferris IDEA` whose parent is the platform's bundled keymap, with only
-   the changed actions. Every window uses the bundled keymap with these changes from start-up on and
+   the changed actions. **v13:** since SPEC-0303 behaviour 14 the file is `keymaps/FerrisIDEA.toml`
+   (Ferris IDEA's keymap format, still only the changed actions on top of the bundled parent); the
+   XML file of older versions is read while it does not exist and kept as `FerrisIDEA.xml.bak`. Every window uses the bundled keymap with these changes from start-up on and
    right after a change, also for Search Everywhere. [OSS]
 6. **MCP:** `set_shortcut` gives an action exactly the given shortcuts, removes them (empty list) or
    restores the bundled ones (`reset`), and reports actions that share a first keystroke;

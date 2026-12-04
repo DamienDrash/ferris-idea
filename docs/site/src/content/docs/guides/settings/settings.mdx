@@ -1,11 +1,147 @@
 ---
-title: "Settings, keymaps and themes"
-description: "Layered settings, the keymap editor, themes, and moving settings between machines."
-draft: true
+title: Change settings
+description: Open the Settings dialog, find a setting by searching, see where each setting is stored, and move your settings to another machine with an exchange file.
 sidebar:
   order: 1
 ---
+import ShortcutFinder from '../../../../components/ShortcutFinder.astro';
+import ToolExplorer from '../../../../components/ToolExplorer.astro';
+import Command from '../../../../components/Command.astro';
+import Status from '../../../../components/Status.astro';
+import Tour from '../../../../components/Tour.astro';
 
-{/* Draft: not published until `draft: true` is removed. Brief: docs/site/CONTRIBUTING-CONTENT.md, section "settings". */}
+All settings are in one dialog and in readable TOML files in your settings folder. A change applies
+the moment you make it; there is no OK or Apply button. Settings dialog, search and exchange files:
+<Status is="works" />.
 
-This page is being written.
+<Tour id="settings-pages" />
+
+## Open Settings
+
+- Press <kbd>⌘</kbd><kbd>,</kbd> on macOS or <kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>S</kbd> on Linux.
+- Or choose **Ferris IDEA › Settings…** (macOS), **File › Settings…**, or the gear button at the
+  right of the toolbar and then **Settings…**.
+- From the Welcome window: the gear menu at its foot, **All Settings…**.
+
+The dialog lies over the window. <kbd>Esc</kbd> moves the focus to the search field, a second
+<kbd>Esc</kbd> closes the dialog. What you changed stays changed: closing does not undo.
+
+## Find a setting
+
+Type anywhere in the dialog; the text goes into **Search settings**. Pages whose title, keywords
+or any setting on them match stay in the list, and on the page you see, the matching settings are
+framed. **Keymap** stays in the list too, because it searches its actions by name, id and
+shortcut: typing `reformat` finds **Reformat Code** and its keys.
+
+<kbd>Tab</kbd> moves from page to page; after clicking the page list, <kbd>↑</kbd> and <kbd>↓</kbd>
+move through it. On a page, a click on a label switches its option, as do <kbd>Space</kbd> and
+<kbd>↩</kbd>.
+
+## The pages
+
+| Group | Page | What it holds |
+|---|---|---|
+| Appearance & Behavior | **Appearance** | theme, sync with the system's light or dark mode, compact mode, editor color scheme, startup animation: [Themes, fonts and layout](/guides/settings/themes-and-fonts/) |
+| | **System Settings** | **Confirm before quitting**, **Reopen the last project at start-up**, **Save files when the window loses the focus** |
+| | **Notifications** | whether informational notes stay in the Notifications tool window; failures always do |
+| | **Trusted Locations** | projects and folders whose code may run: [Open your first project](/start/first-project/#trust-the-project-or-keep-safe-mode) |
+| — | **Keymap** | every action and its shortcuts: [Keymaps and shortcuts](/guides/settings/keymaps/) |
+| Editor | **General** | trailing spaces and final line break on save, code folding, usage highlighting, inlay hints |
+| | **Font** | editor font, size, line spacing, ligatures |
+| | **Editor Tabs** | tab placement, rows, limit, close button: [Files, tabs and structure](/guides/project/files-and-structure/#editor-tabs) |
+| | **Code Style** | right margin, indentation per language: [Code style and EditorConfig](/guides/settings/code-style/) |
+| | **Inspections** | Ferris IDEA's own inspections and their severity, for this project: [Inspections and quick fixes](/guides/project/inspections/#choose-inspections-and-their-severity) |
+| | **Natural Languages**, **Grammar and Style** | the languages and rules of the spelling and grammar check |
+| — | **Plugins** | installed plugins, their permissions: [Plugins](/guides/plugins/plugins/) |
+| — | **Version Control** | update method (merge or rebase), force push with lease, protected branches |
+| Build, Execution, Deployment | **Build Tools** | the build tools and toolchains found for this project and machine (read only) |
+| — | **Languages & Frameworks** | the language servers and runtimes found (read only) |
+| Tools | **Terminal** | the shell: [Use the terminal](/guides/terminal/terminal/#choose-the-shell) |
+| | **AI Assistant** | the chat's endpoint and model, and serving MCP over HTTP: [Connect an AI agent](/start/connect-an-agent/#connect-over-http-with-the-window) |
+| — | **Advanced Settings** | rarely changed settings in a flat list, each with its key and default |
+
+A line above each page says where its settings are stored, such as **IDE · settings.toml, the same
+for every project**. A page you have changed has a dot in the list, and the bar above it offers
+**Revert changes** (back to how the page was when you opened it) and **Restore defaults**.
+
+## Advanced Settings
+
+The last page lists settings that rarely need a change, one row each with its label, key, value and
+default; **Show modified only** narrows the list. <kbd>Delete</kbd> resets the selected row. Among
+them: **Compact middle packages in the project tree**, **Largest chat attachment** and the
+**Address for database problem reports**.
+
+Settings that weaken a protection, such as serving MCP over HTTP or classic SSH key exchange, are
+never in this list. They sit on their own pages, and neither an agent nor the window's automation
+can switch them on.
+
+## Where settings are stored
+
+Your settings are files in the settings folder, the same place on macOS and Linux:
+
+1. the folder in `FERRIS_IDEA_CONFIG_DIR`, if it is set;
+2. else `$XDG_CONFIG_HOME/ferris-idea`, if `XDG_CONFIG_HOME` is set;
+3. else `~/.config/ferris-idea`.
+
+| File | Holds |
+|---|---|
+| `settings.toml` | every setting of the dialog |
+| `keymaps/FerrisIDEA.toml` | the shortcuts you changed |
+| `trusted-projects.toml` | trusted projects and folders |
+| `agent-permissions.toml` | what agents may do, per project |
+| `window-layouts.json` | your saved tool window layouts |
+| `recent-projects` | the projects you opened, newest first |
+| `plugins/` | installed plugins and their grants |
+
+Settings are the same for every project. What belongs to a project lives in the project:
+`.editorconfig`, the inspection profile under `.idea/inspectionProfiles/`, and the `.ferris-idea/`
+folder (run configurations, bookmarks, breakpoints, local history). A value of the wrong type in
+`settings.toml` resets only that setting, and a value out of range is brought into range, so one
+mistake never resets the rest.
+
+To start with clean settings for a test, point `FERRIS_IDEA_CONFIG_DIR` at an empty folder:
+
+<Command
+  macos="FERRIS_IDEA_CONFIG_DIR=/tmp/fi-clean /Applications/FerrisIDEA.app/Contents/MacOS/ferris-idea ui ~/Projects/demo-shop"
+  linux="FERRIS_IDEA_CONFIG_DIR=/tmp/fi-clean ferris-idea ui ~/Projects/demo-shop"
+/>
+
+## Move your settings to another machine
+
+1. Choose **File › Manage IDE Settings › Export Settings…** and save `settings.idcsettings`.
+2. Copy the file to the other machine.
+3. There, choose **File › Manage IDE Settings › Import Settings…** and pick the file, or open it
+   from Finder, drop it on the window, or run `ferris-idea open settings.idcsettings`.
+4. A preview lists what will change. **Import** (<kbd>↩</kbd>) applies it; **Cancel** (<kbd>Esc</kbd>)
+   leaves everything as it was.
+
+The file holds appearance, editor, code style and version control settings, and your shortcuts if
+you changed any. It leaves out what belongs to one machine or holds secrets, such as the AI
+Assistant, database, SSH and terminal settings; the status bar names what was left out.
+`ferris-idea open --print <file>` shows what a file would change without changing anything.
+
+Themes (`.idctheme`), keymaps (`.idckeymap`), run configurations (`.idcrun`) and data sources
+(`.idcsources`) travel the same way. Their formats: [File formats](/reference/file-formats/).
+
+## Shortcuts
+
+<ShortcutFinder ids={['ShowSettings', 'GotoAction', 'QuickChangeScheme']} />
+
+**Help › Find Action…** finds every settings page by name as well.
+
+## When it does not work
+
+- **`error: no settings folder (set HOME or FERRIS_IDEA_CONFIG_DIR)`.** Neither variable is set,
+  which happens in some service environments. Set one of them.
+- **An exchange file is refused as `written by a newer Ferris IDEA`.** Update Ferris IDEA on this
+  machine, or export the file again from the older version.
+- **A setting seems to have no effect in one project.** A project's `.editorconfig` comes before
+  **Code Style**, and the inspection profile is the project's own; the line above the page says so.
+
+## For agents
+
+An agent reads all settings without a right. Changing one needs the `settings` right and previews
+first; the AI Assistant's key and endpoint, and serving MCP over HTTP, cannot be switched on by an
+agent at all.
+
+<ToolExplorer names={['ide_settings', 'set_ide_settings', 'export_file', 'import_file']} />

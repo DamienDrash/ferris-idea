@@ -889,7 +889,11 @@ mod tests {
             for entry in std::fs::read_dir(&folder).unwrap().flatten() {
                 let path = entry.path();
                 if path.is_dir() {
-                    folders.push(path);
+                    // Third-party packages of the documentation site (`docs/site`), installed
+                    // there by `npm ci` and not part of the repository.
+                    if path.file_name().is_some_and(|n| n != "node_modules") {
+                        folders.push(path);
+                    }
                 } else if path.extension().is_some_and(|e| e == "md") {
                     let text = std::fs::read_to_string(&path).unwrap();
                     let out = match format_markdown(&text) {

@@ -42,6 +42,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.ferris_idea_mobile.GitStatus
 import uniffi.ferris_idea_mobile.MobileException
+import uniffi.ferris_idea_mobile.TestReport
 import uniffi.ferris_idea_mobile.RemoteEditor
 import uniffi.ferris_idea_mobile.RemoteProject
 import uniffi.ferris_idea_mobile.RemoteRun
@@ -288,12 +289,13 @@ internal fun RunScreen(model: AppModel, project: RemoteProject) {
     var run by remember(project) { mutableStateOf<RemoteRun?>(null) }
     var output by remember(project) { mutableStateOf("") }
     var state by remember(project) { mutableStateOf("") }
+    var report by remember(project) { mutableStateOf<TestReport?>(null) }
     var mayRun by remember(project) { mutableStateOf(false) }
     LaunchedEffect(project) {
         mayRun = withContext(Dispatchers.IO) { project.rights().contains("run") }
         configs = model.run { project.runConfigurations() }
     }
-    Column(Modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         Title("Run")
         ErrorText(model)
         configs?.let { c ->
@@ -311,6 +313,7 @@ internal fun RunScreen(model: AppModel, project: RemoteProject) {
                             val started = model.run { project.startRun(name) } ?: return@launch
                             run = started
                             output = ""
+                            report = null
                             state = "running"
                             while (true) {
                                 val now = model.run { started.output(500u) } ?: break
@@ -321,10 +324,17 @@ internal fun RunScreen(model: AppModel, project: RemoteProject) {
                                 }
                             }
                             if (state == "running") state = "lost; reconnect and look again"
+                            // The report arrives right after the end of the output (v5 behaviour 31).
+                            for (i in 0 until 10) {
+                                if (state == "running") break
+                                report = withContext(Dispatchers.IO) { started.testReport() }
+                                if (report != null) break
+                                delay(200)
+                            }
                             run = null
                         }
                     },
-                ) { Text(name) }
+                ) { Text(if (name in c.tests) "✓ $name (tests)" else name) }
             }
         }
         if (output.isNotEmpty() || run != null) {
@@ -332,19 +342,20 @@ internal fun RunScreen(model: AppModel, project: RemoteProject) {
                 Text(state, Modifier.weight(1f))
                 run?.let { r -> TextButton(onClick = { scope.launch { model.run { r.stop() } } }) { Text("Stop") } }
             }
+            report?.let { TestReportList(it) }
             SelectionContainer {
                 Text(
                     output,
                     fontFamily = FontFamily.Monospace,
                     style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+                    modifier = Modifier.fillMaxWidth().padding(16.dp),
                 )
             }
         }
     }
 }
 
-/** Changed files and a commit (v4 behaviour 21). */
+/** Changed files and a commit (v4 behaviour 21), branches, fetch, pull and push (v5). */
 @Composable
 internal fun GitScreen(model: AppModel, project: RemoteProject) {
     val scope = rememberCoroutineScope()
@@ -387,5 +398,6 @@ internal fun GitScreen(model: AppModel, project: RemoteProject) {
             }
         }
         done?.let { Text("Committed $it", modifier = Modifier.padding(16.dp)) }
+        BranchesPanel(model, project) { status = model.run { project.gitStatus() } }
     }
 }

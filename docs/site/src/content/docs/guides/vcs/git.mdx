@@ -1,11 +1,157 @@
 ---
-title: "Work with Git"
-description: "Commit with a diff, branches, merge and rebase, conflicts, history, blame and stashes."
-draft: true
+title: Commit changes
+description: See what changed in the Commit tool window and the gutter, read the diff, roll back what you do not want, group work in changelists, and commit with your Git hooks.
 sidebar:
   order: 1
 ---
+import Screenshot from '../../../../components/Screenshot.astro';
+import commitShot from '../../../../assets/shots/commit-window.webp';
+import gutterShot from '../../../../assets/shots/gutter-markers.webp';
+import ShortcutFinder from '../../../../components/ShortcutFinder.astro';
+import ToolExplorer from '../../../../components/ToolExplorer.astro';
+import Status from '../../../../components/Status.astro';
 
-{/* Draft: not published until `draft: true` is removed. Brief: docs/site/CONTRIBUTING-CONTENT.md, section "vcs". */}
+Git is the version control system of Ferris IDEA; there is no other. The Commit tool window lists
+your changes, the gutter marks them line by line, and a commit runs your repository's own hooks.
+Git from status to rebase, with hooks: <Status is="works" />. Changelists and the commit message
+history: <Status is="experimental" />.
 
-This page is being written.
+<Screenshot src={commitShot} alt="The Commit tool window on the left lists OrderController.java ticked under Changes and Discount.java unticked under Unversioned Files; below them the Amend last commit switch with the last commit, the empty Commit message field and the buttons Commit and Commit and Push…" what="Commit tool window with one changed and one new file in a throwaway demo project" how="ferris-idea drive screenshot" build="v1.6.0 release build" date="2026-12-04" />
+
+## Before you start
+
+- **A Git repository.** Ferris IDEA finds the repository the project lies in, and nested ones up to
+  four folders deep. To get one from a server, see [Push, pull and
+  clone](/guides/vcs/remotes/#clone-a-repository).
+- **Git installed.** Status, diff, log, blame, commit and switching branches run inside Ferris IDEA;
+  network operations, stash, rebase, cherry-pick, revert and reset call the `git` on your `PATH`.
+- **Your name and e-mail** in Git's configuration (`git config --global user.name` and
+  `user.email`).
+
+## Review what changed
+
+Open the **Commit** tool window with <kbd>⌘</kbd><kbd>0</kbd> (<kbd>Alt</kbd><kbd>0</kbd>), or
+**Git › Commit…** (<kbd>⌘</kbd><kbd>K</kbd>, <kbd>Ctrl</kbd><kbd>K</kbd>). It opens on the left, in
+place of the Project tree, with the focus in the message field.
+
+- Changed files are listed under **Changes**, new files under **Unversioned Files**. Tracked files
+  are ticked, unversioned ones are not.
+- Files with unsaved changes in an editor are listed too and saved before the commit.
+- **Group By** shows the files by **Directory** (<kbd>⌃</kbd><kbd>P</kbd>) or **Module**
+  (<kbd>⌃</kbd><kbd>M</kbd>). <kbd>F4</kbd> opens a file in the editor.
+- The list follows changes made outside Ferris IDEA within two seconds.
+
+### Read the diff
+
+Double-click a file, or select it and press <kbd>⌘</kbd><kbd>D</kbd> (<kbd>Ctrl</kbd><kbd>D</kbd>).
+The diff opens as a tab with **HEAD** on the left and **Working copy** on the right, with syntax
+colours and changed words marked.
+
+- <kbd>U</kbd> or the switch in the header changes to a unified view; the choice is remembered.
+- <kbd>F7</kbd> and <kbd>⇧</kbd><kbd>F7</kbd> go to the next and previous change. At the last
+  change of a file, <kbd>F7</kbd> again goes to the next file.
+- The **»** arrows take a HEAD block into your working copy. Only the working copy can be changed;
+  HEAD, branches and stashes are read-only.
+
+To compare any two files, select both in the Project tree and press <kbd>⌘</kbd><kbd>D</kbd>. To
+compare the current file with another branch, use **Git › Compare with Branch…** in the editor's
+context menu.
+
+### Follow changes in the gutter
+
+<Screenshot src={gutterShot} alt="OrderController.java in the editor with a green change bar in the gutter beside lines 13 to 15, where a DeleteMapping method was added; the author Robin Park is shown after the class and method declarations" what="Change markers for three added lines" how="ferris-idea drive screenshot" build="v1.6.0 release build" date="2026-12-04" />
+
+While you edit, a bar in the gutter marks added and modified lines, and a mark shows where lines
+were deleted, against the last commit. Click a marker to open the change bar:
+
+- the text as it was in HEAD (up to 12 lines),
+- **↑** and **↓** to the previous and next change,
+- **Rollback** (<kbd>⌥</kbd><kbd>⌘</kbd><kbd>Z</kbd>, <kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>Z</kbd>)
+  to restore those lines, as one undo step,
+- **Show Diff** and **Copy**,
+- a message field: type a message and press <kbd>↩</kbd> to commit only this change.
+
+## Commit
+
+1. Tick the files to commit.
+2. Type the message. <kbd>⌃</kbd><kbd>M</kbd> in the field opens the last 25 messages of this
+   project.
+3. Click **Commit** or press <kbd>⌘</kbd><kbd>↩</kbd> (<kbd>Ctrl</kbd><kbd>Enter</kbd>).
+   **Commit and Push…** commits and then opens the push dialog.
+
+Only the ticked files go into the commit; other changes, staged or not, stay as they are.
+
+### Amend the last commit
+
+Turn on **Amend last commit** (<kbd>⌃</kbd><kbd>⌥</kbd><kbd>M</kbd>, <kbd>Alt</kbd><kbd>M</kbd>).
+It shows the last commit's short id and subject and fills in its message. You can change only the
+message, or add files. The author is kept unless you set one.
+
+### Commit options
+
+The gear button (<kbd>⌃</kbd><kbd>O</kbd>) opens the options: **Author**, as `Name <email>`, and
+**Run Git hooks** when the repository has hooks.
+
+## Run your Git hooks
+
+A commit runs the repository's `pre-commit`, `prepare-commit-msg`, `commit-msg` and `post-commit`
+hooks, found the way Git finds them (`core.hooksPath` included) and run when the file is executable.
+
+- Hooks see exactly the files of the commit. A formatter in `pre-commit` that runs `git add`
+  changes what is committed, as on the command line.
+- While hooks run, the button says **Committing…**.
+- A failing `pre-commit`, `prepare-commit-msg` or `commit-msg`, or one that runs longer than five
+  minutes, stops the commit with "Commit blocked by pre-commit hook (exit 1)" and the last 200 lines
+  of its output. Your message and ticks are kept.
+- `post-commit` output is shown; its exit code does not undo the commit.
+- Untick **Run Git hooks** to skip `pre-commit` and `commit-msg` for one commit, like
+  `git commit --no-verify`. `prepare-commit-msg` and `post-commit` still run.
+
+The gutter's one-change commit runs the hooks too. `pre-push` is run by Git itself when you push.
+
+## Roll back changes
+
+Select files in the Commit tool window and click **Rollback** (<kbd>⌥</kbd><kbd>⌘</kbd><kbd>Z</kbd>).
+A strip in the window asks to confirm, with an option to also delete files you added (off by
+default). Unversioned files are never rolled back.
+
+## Group work in changelists
+
+Changelists split your changes into named groups that you commit separately; they exist only in
+Ferris IDEA, Git does not know them. With more than the default list **Changes**, the Commit tool
+window shows one group per list.
+
+- **New Changelist…** and **Delete Changelist** are in the **Changelists** button of the toolbar.
+- **Move to Another Changelist…** (<kbd>⇧</kbd><kbd>⌘</kbd><kbd>M</kbd>) moves the selected files.
+- **Set Active Changelist** (<kbd>⌃</kbd><kbd>Space</kbd>) chooses where new changes go.
+- **Edit Changelist…** (<kbd>F2</kbd>) renames it.
+
+A file belongs to one list as a whole; there are no partial changelists. Up to 100 lists, kept in
+`.ferris-idea/changelists.toml`.
+
+## What is not there
+
+No partial or hunk commits from the Commit window (the gutter commits one change), no sign-off or
+commit signing, no code analysis before a commit, no shelf, and no other version control system.
+
+## When it does not work
+
+- **"Commit blocked by … hook"**: read the hook's output under the message, fix the problem and
+  commit again, or untick **Run Git hooks** if you mean to skip it.
+- **A file is missing from the list**: it is ignored by `.gitignore`, or it lies in a nested
+  repository deeper than four folders.
+
+## Keys
+
+<ShortcutFinder ids={['ActivateCommitToolWindow', 'CheckinProject', 'Vcs.ToggleAmendCommitMode', 'ChangesView.ShowCommitOptions', 'Vcs.ShowMessageHistory', 'Diff.ShowDiff', 'NextDiff', 'PreviousDiff', 'Vcs.RollbackChangedLines', 'VcsShowNextChangeMarker', 'VcsShowPrevChangeMarker', 'ChangesView.Move', 'Vcs.QuickListPopupAction']} />
+
+<kbd>⌃</kbd><kbd>V</kbd> (<kbd>Alt</kbd><kbd>`</kbd>) opens the **VCS Operations** popup with the
+numbered entries Commit…, Commit File…, Rollback…, Show History, Annotate with Git Blame, Show
+Diff, Branches…, Push…, Stash Changes… and Unstash Changes….
+
+## For agents
+
+Reading status, diffs and history needs no right. `git_commit` and `git_rollback` need the right
+`vcs-write`; `git_commit` runs the hooks unless the call says `no_verify`.
+
+<ToolExplorer names={['git_status', 'git_diff', 'git_commit', 'git_rollback', 'git_line_change', 'changelists']} />

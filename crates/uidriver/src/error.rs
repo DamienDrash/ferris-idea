@@ -156,7 +156,7 @@ impl UiError {
         Self::new(
             ErrorCode::Unavailable,
             "unavailable: agents and scripts may not operate the Ferris IDEA window",
-            "only the user can switch it on: Settings › AI Assistant › \"Allow agents and scripts to operate the window\"",
+            "only the user can switch it on: Settings › Tools › AI Assistant › \"Allow agents and scripts to operate the window\"",
         )
     }
 

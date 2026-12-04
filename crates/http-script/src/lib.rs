@@ -38,6 +38,15 @@ pub const CPU_LIMIT_SECS: u64 = 10;
 /// Memory of the script process (resident), watched from outside and enforced as a data limit
 /// inside on Linux.
 pub const MEMORY_LIMIT: u64 = 512 * 1024 * 1024;
+/// The data limit of the script process on Linux (`RLIMIT_DATA`, which since Linux 4.7 also counts
+/// private anonymous mappings, so large allocations too): an allocation that would take the process
+/// over it is refused before a page is written.
+pub const DATA_LIMIT: u64 = MEMORY_LIMIT + 256 * 1024 * 1024;
+/// What the standard library writes to standard error when an allocation is refused, before it
+/// aborts the process.
+const ALLOCATION_REFUSED: &str = "memory allocation of ";
+/// Most bytes of the script process's standard error that are read.
+const MAX_STDERR: u64 = 4096;
 /// Most test results, log lines and globals kept from one run, each.
 pub const MAX_ENTRIES: usize = 1000;
 /// Longest log line, test name or message, global name, in bytes; longer ones are cut.
@@ -319,20 +328,45 @@ fn evaluate(input: &ScriptInput) -> ScriptOutcome {
     }
 }
 
-/// Limits the script process sets on itself before it reads the script: CPU time, and on Linux
-/// its data size, the sandbox (Landlock, no network) when the kernel has it. The isolation that
-/// holds.
-fn confine() -> String {
+/// Sets the script process's resource limits through `set`, which gets the resource and the value
+/// for both the soft and the hard limit: CPU time, no core files, and on Linux the data size
+/// ([`DATA_LIMIT`]). Fails closed: the first limit that cannot be set is the error, and the script
+/// must not run then.
+#[cfg(unix)]
+fn set_limits(
+    set: &mut dyn FnMut(nix::sys::resource::Resource, u64) -> nix::Result<()>,
+) -> Result<(), String> {
+    use nix::sys::resource::Resource;
+    let limits = [
+        (Resource::RLIMIT_CPU, CPU_LIMIT_SECS),
+        (Resource::RLIMIT_CORE, 0),
+        #[cfg(target_os = "linux")]
+        (Resource::RLIMIT_DATA, DATA_LIMIT),
+    ];
+    for (resource, value) in limits {
+        set(resource, value).map_err(|e| format!("{resource:?} cannot be set to {value}: {e}"))?;
+    }
+    Ok(())
+}
+
+/// Limits the script process sets on itself before it reads the script: CPU time, no core files,
+/// and on Linux its data size, the sandbox (Landlock, no network) when the kernel has it, and no
+/// core dump at all (not dumpable: a refused allocation aborts the process, and a crash handler
+/// such as apport would otherwise get its memory, the response, and hold the process for seconds
+/// while it writes a report). The isolation that holds, or why the limits cannot be applied.
+fn confine() -> Result<String, String> {
     #[cfg(unix)]
     {
-        use nix::sys::resource::{Resource, setrlimit};
-        let _ = setrlimit(Resource::RLIMIT_CPU, CPU_LIMIT_SECS, CPU_LIMIT_SECS);
-        #[cfg(target_os = "linux")]
-        {
-            let data = MEMORY_LIMIT + 256 * 1024 * 1024;
-            let _ = setrlimit(Resource::RLIMIT_DATA, data, data);
-        }
+        use nix::sys::resource::{getrlimit, setrlimit};
+        set_limits(&mut |resource, value| {
+            // Never above a hard limit the process already has: raising it is refused.
+            let (_, hard) = getrlimit(resource)?;
+            let value = value.min(hard);
+            setrlimit(resource, value, value)
+        })?;
     }
+    #[allow(unused_mut)]
+    let mut isolation = "process".to_owned();
     #[cfg(target_os = "linux")]
     {
         let empty = ferris_idea_sandbox::Policy {
@@ -343,20 +377,45 @@ fn confine() -> String {
         if let Ok(policy) = empty.validate(None)
             && ferris_idea_sandbox::linux::enter(&policy).is_ok()
         {
-            return "landlock".into();
+            isolation = "landlock".into();
         }
+        // After the namespace: writing its user map needs a dumpable process.
+        nix::sys::prctl::set_dumpable(false)
+            .map_err(|e| format!("the process cannot be made not dumpable: {e}"))?;
     }
-    "process".into()
+    Ok(isolation)
 }
 
 /// The script process: reads a [`ScriptInput`] as JSON from standard input, runs it and writes
 /// the [`ScriptOutcome`] as JSON to standard output. `ferris-idea http-script` runs this.
 pub fn child_main() -> ExitCode {
-    let isolation = confine();
+    let out = serve(confine(), std::io::stdin());
+    let text = serde_json::to_string(&out).unwrap_or_default();
+    let mut stdout = std::io::stdout().lock();
+    if stdout.write_all(text.as_bytes()).is_err() || stdout.flush().is_err() {
+        return ExitCode::FAILURE;
+    }
+    ExitCode::SUCCESS
+}
+
+/// What the script process answers: the script's outcome when `confined` holds the isolation, else
+/// an error without reading or running the script.
+fn serve(confined: Result<String, String>, input: impl Read) -> ScriptOutcome {
+    let isolation = match confined {
+        Ok(isolation) => isolation,
+        Err(why) => {
+            let mut out = ScriptOutcome::failed(
+                &BTreeMap::new(),
+                format!(
+                    "The script did not run: the limits for scripts cannot be applied ({why})."
+                ),
+            );
+            out.isolation = "none".into();
+            return out;
+        }
+    };
     let mut bytes = Vec::new();
-    let read = std::io::stdin()
-        .take(MAX_WIRE as u64 + 1)
-        .read_to_end(&mut bytes);
+    let read = input.take(MAX_WIRE as u64 + 1).read_to_end(&mut bytes);
     let mut out = match read {
         Ok(_) if bytes.len() <= MAX_WIRE => match serde_json::from_slice::<ScriptInput>(&bytes) {
             Ok(input) => limit(evaluate(&input), &input.globals),
@@ -365,12 +424,7 @@ pub fn child_main() -> ExitCode {
         _ => ScriptOutcome::failed(&BTreeMap::new(), "the input is too large".into()),
     };
     out.isolation = isolation;
-    let text = serde_json::to_string(&out).unwrap_or_default();
-    let mut stdout = std::io::stdout().lock();
-    if stdout.write_all(text.as_bytes()).is_err() || stdout.flush().is_err() {
-        return ExitCode::FAILURE;
-    }
-    ExitCode::SUCCESS
+    out
 }
 
 /// How scripts are started.
@@ -443,7 +497,7 @@ fn spawn(program: &std::path::Path, args: &[OsString]) -> Result<(Child, String)
             .current_dir("/")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped())
             .spawn()
             .map_err(|e| format!("the sandbox for scripts cannot be applied: {e}"))?;
         Ok((child.child, "seatbelt".into()))
@@ -456,7 +510,7 @@ fn spawn(program: &std::path::Path, args: &[OsString]) -> Result<(Child, String)
             .current_dir("/")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped())
             .spawn()
             .map_err(|e| format!("the script process did not start: {e}"))?;
         Ok((child, String::new()))
@@ -484,7 +538,9 @@ fn run_process(program: &std::path::Path, args: &[OsString], input: &ScriptInput
         Ok(c) => c,
         Err(e) => return fail(e),
     };
-    let (Some(mut stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
+    let (Some(mut stdin), Some(stdout), Some(stderr)) =
+        (child.stdin.take(), child.stdout.take(), child.stderr.take())
+    else {
         let _ = child.kill();
         let _ = child.wait();
         return fail("the script process has no pipes".into());
@@ -495,6 +551,16 @@ fn run_process(program: &std::path::Path, args: &[OsString], input: &ScriptInput
     let reader = std::thread::spawn(move || {
         let mut out = Vec::new();
         let _ = stdout.take(MAX_WIRE as u64 + 1).read_to_end(&mut out);
+        out
+    });
+    let errors = std::thread::spawn(move || {
+        let mut stderr = stderr;
+        let mut out = Vec::new();
+        let _ = Read::by_ref(&mut stderr)
+            .take(MAX_STDERR)
+            .read_to_end(&mut out);
+        // The rest is read and dropped, so that the process never waits on a full pipe.
+        let _ = std::io::copy(&mut stderr, &mut std::io::sink());
         out
     });
     let started = Instant::now();
@@ -529,6 +595,17 @@ fn run_process(program: &std::path::Path, args: &[OsString], input: &ScriptInput
     let _ = child.wait();
     let _ = writer.join();
     let bytes = reader.join().unwrap_or_default();
+    let errors = errors.join().unwrap_or_default();
+    let stopped = stopped.map_err(|why| {
+        if String::from_utf8_lossy(&errors).contains(ALLOCATION_REFUSED) {
+            format!(
+                "The script was stopped: it asked for more memory than its limit of {} MiB.",
+                DATA_LIMIT / (1024 * 1024)
+            )
+        } else {
+            why
+        }
+    });
     if let Err(why) = stopped {
         let mut out = fail(why);
         out.isolation = isolation;
@@ -617,6 +694,51 @@ mod tests {
             ]
         );
         assert!(!out.passed());
+    }
+
+    /// `SPEC-0046` v8 behaviour 13: the process limits are all set, and a limit that cannot be
+    /// set stops the script before it is read or run.
+    #[cfg(unix)]
+    #[test]
+    fn limits_fail_closed() {
+        use nix::sys::resource::Resource;
+        let mut set = Vec::new();
+        set_limits(&mut |resource, value| {
+            set.push((resource, value));
+            Ok(())
+        })
+        .unwrap();
+        assert!(set.contains(&(Resource::RLIMIT_CPU, CPU_LIMIT_SECS)));
+        assert!(set.contains(&(Resource::RLIMIT_CORE, 0)));
+        #[cfg(target_os = "linux")]
+        assert!(set.contains(&(Resource::RLIMIT_DATA, DATA_LIMIT)));
+
+        let mut tried = Vec::new();
+        let refused = set_limits(&mut |resource, _| {
+            tried.push(resource);
+            if resource == Resource::RLIMIT_CORE {
+                Err(nix::errno::Errno::EPERM)
+            } else {
+                Ok(())
+            }
+        });
+        assert!(
+            refused.as_ref().is_err_and(|e| e.contains("RLIMIT_CORE")),
+            "{refused:?}"
+        );
+        assert_eq!(tried.last(), Some(&Resource::RLIMIT_CORE), "stops at once");
+
+        let script = serde_json::to_vec(&input("client.log('ran');", "{}")).unwrap();
+        let out = serve(Err("RLIMIT_DATA: EPERM".into()), script.as_slice());
+        assert!(out.log.is_empty(), "the script must not run: {out:?}");
+        assert!(
+            out.error
+                .as_deref()
+                .is_some_and(|e| e.contains("did not run") && e.contains("RLIMIT_DATA")),
+            "{out:?}"
+        );
+        let ran = serve(Ok("process".into()), script.as_slice());
+        assert_eq!(ran.log, ["ran"]);
     }
 
     /// `SPEC-0046` v7 behaviour 13: no host functions, errors and the engine's limits.

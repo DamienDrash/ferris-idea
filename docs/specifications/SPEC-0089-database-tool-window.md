@@ -1,6 +1,8 @@
 # SPEC-0089: Database tool window
 
-- **Version:** 17 · **Date:** 2026-11-23 (v17: after a run that may change the schema the tree reads a
+- **Version:** 19 · **Date:** 2026-12-04 (v19: behaviour 12 names every dialect with sequences, as
+  the window lists them since SPEC-0116 v3 behaviour 11 — MariaDB, DuckDB, Oracle, SQL Server besides
+  PostgreSQL; it said PostgreSQL only; no change of behaviour); 2026-12-04 (v18: a connection saved by another writer, such as an agent's `save_connection`, shows without a restart, behaviour 30, AK-34; found while writing the documentation site); 2026-11-23 (v17: after a run that may change the schema the tree reads a
   connection it has read again, routines included, behaviour 29, AK-32–33 — OBS-0120 X2); 2026-11-19 (v16: the data sources of the reference's `.idea/dataSources.xml` that are not added yet are offered below the connections, added only through the connection dialog, behaviour 28, AK-31 — SPEC-0049 v7, SPEC-0008 v9, gap DS1 of OBS-0109); 2026-11-17 (v15: a foreign key's row and its documentation name its actions, an
   index's row and line its access method, behaviour 27, AK-30 — SPEC-0013 v8, OBS-0076 D1–D2); 2026-11-16 (v14: the selection stays on its node while rows come and go, also
   while a connection is read again after Copy Table, and goes to the nearest parent of a node that
@@ -97,8 +99,10 @@ See what is in the project's databases without leaving the editor.
     text. [OBS-0026, STD, GEN, ADR-0008]
 12. **v5 – Sequences:** under a PostgreSQL connection, after "tables" and "views", a "sequences" row with
     their count lists the sequences of the current schema (e.g. the one of a `serial` column), read
-    with the schema from `information_schema.sequences`. Other dialects and the other schemas of
-    behaviour 8 have no sequences row. [OBS-0026, STD]
+    with the schema from `information_schema.sequences`. **v19:** the same row on MariaDB, DuckDB,
+    Oracle (without the sequences of identity columns) and SQL Server, read from their catalogs
+    (SPEC-0116 v3 behaviour 11); MySQL and SQLite have no sequences and no row, nor have the other
+    schemas of behaviour 8. [OBS-0026, STD]
 13. **v6 – Quick documentation:** F1 or ⌃J (and the toolbar's "?") shows, above the tree, what the tree
     already read about the selection: for a table or view its kind and name, connection and database,
     each column with type, `PK`, `→ table(column)` for a foreign key, `NOT NULL` and default, the primary
@@ -225,6 +229,11 @@ See what is in the project's databases without leaving the editor.
     22): tables, views, sequences, procedures, functions and triggers alike, keeping the open nodes and
     the selection. A procedure a MariaDB script created between `DELIMITER` lines appears under
     Procedures without Refresh. A connection the tree has not read yet stays as it is. [GEN]
+30. **v18 – Saved by another writer:** while the window is open it notices within a second when
+    `.ferris-idea/connections.toml` or `.ferris-idea/stores.toml` changed on disk (modification time or
+    size), for example after an agent's `save_connection` or `remove_connection`, and reads them again
+    as Refresh does (behaviour 22), keeping the open nodes and the selection. An unchanged file is not
+    read again. Before, a connection saved over MCP appeared only after a restart. [GEN]
 
 ## Acceptance criteria
 - **AK-1** Connection rows and details, loading, failure and empty states, groups, sections and the texts
@@ -338,6 +347,9 @@ See what is in the project's databases without leaving the editor.
   `routines_a_script_creates_are_listed`): a procedure and a function created by a script — MariaDB
   and MySQL between `DELIMITER` lines, SQL Server in `GO` batches, Oracle ended with `/`, PostgreSQL —
   are in the catalog the tree reads.
+- **AK-34 (v18, behaviour 30)** `crates/workbench/tests/it/database_selection_after_reload.rs`
+  `a_connection_saved_outside_shows_without_a_restart`: an unchanged file is not read again; a
+  connection appended to `connections.toml` by another writer is listed after the check.
 
 ## Out of scope
 Adding or editing connections in a dialog (F-051 remains partly open), renaming or comparing objects of

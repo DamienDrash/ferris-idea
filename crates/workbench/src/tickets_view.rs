@@ -4,8 +4,13 @@
 //! store in the background and sets it (`workbench_tickets.rs`). From v3 a person edits in it:
 //! New, Edit, Comment and Move to (behaviours 38–45); the workbench writes what it asks for
 //! ([`TicketsEvent::Write`]) through [`crate::tickets_edit`]. From v4 the toolbar chooses the
-//! board: List, Kanban, Scrum, Gantt or Eisenhower (`tickets_plan_view.rs`).
+//! board: List, Kanban, Scrum, Gantt or Eisenhower (`tickets_plan_view.rs`); from v6 also Flow,
+//! the cumulative flow diagram (`tickets_flow_view.rs`).
 
+#[path = "tickets_export_view.rs"]
+mod export;
+#[path = "tickets_flow_view.rs"]
+mod flow;
 #[path = "tickets_plan_view.rs"]
 mod plan;
 
@@ -33,7 +38,7 @@ static REFRESH: Control =
 static SHOW_CLOSED: Control = Control::new("tickets-show-closed", "Show Closed")
     .detail("Lists done, cancelled and failed tickets too");
 /// The board choice in the toolbar's order of [`View::ALL`] (v4 behaviour 59).
-static VIEWS: [Control; 5] = [
+static VIEWS: [Control; 6] = [
     Control::new("tickets-view-list", "List").detail("Shows the tickets as a list"),
     Control::new("tickets-view-board", "Kanban")
         .detail("Shows the tickets as a Kanban board with a column per state"),
@@ -43,7 +48,11 @@ static VIEWS: [Control; 5] = [
         .detail("Shows the schedule by the critical path method"),
     Control::new("tickets-view-eisenhower", "Eisenhower")
         .detail("Shows the open tickets by importance and urgency"),
+    Control::new("tickets-view-flow", "Flow")
+        .detail("Shows the cumulative flow diagram: the tickets per state and day"),
 ];
+static EXPORT: Control = Control::new("tickets-export", "Export")
+    .detail("Copies or saves the board shown as CSV or Markdown");
 static LANES: Control = Control::new("tickets-swimlanes", "Swimlanes")
     .detail("Groups the board's cards by assignee or kind");
 static NEW: Control = Control::new("tickets-new", "New").detail("Writes a new ticket");
@@ -149,6 +158,10 @@ pub struct TicketsToolView {
     drag_from: Option<State>,
     /// New Iteration or Edit Iteration in place of the detail (v4 behaviour 62).
     iter_form: Option<IterForm>,
+    /// Export ▾ is open (v6 behaviour 86).
+    exporting: bool,
+    /// What the last export did.
+    info: Option<String>,
 }
 
 impl EventEmitter<TicketsEvent> for TicketsToolView {}
@@ -166,7 +179,49 @@ impl TicketsToolView {
             busy: false,
             drag_from: None,
             iter_form: None,
+            exporting: false,
+            info: None,
         }
+    }
+
+    /// Says what an export did, in the muted colour under the window.
+    fn set_info(&mut self, info: String, cx: &mut Context<Self>) {
+        self.info = Some(info);
+        cx.notify();
+    }
+
+    /// A button of a row without a static control (Export ▾).
+    fn plain_button(
+        &self,
+        id: &'static str,
+        title: &'static str,
+        cx: &mut Context<Self>,
+        click: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) -> gpui::AnyElement {
+        let p = Palette::current();
+        div()
+            .id(id)
+            .h(px(22.))
+            .px(px(6.))
+            .flex()
+            .flex_none()
+            .items_center()
+            .rounded(px(4.))
+            .text_color(c(p.ui_muted))
+            .hover(|s| s.bg(c(p.toolbar_hover)))
+            .child(title)
+            .semantics(
+                Semantics::new(Role::Button)
+                    .name(title)
+                    .test_id(id)
+                    .action(AxAction::Click)
+                    .effects(&[Effect::None]),
+            )
+            .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
+                window.focus(&this.focus);
+                click(this, window, cx);
+            }))
+            .into_any_element()
     }
 
     /// Sets the person's board settings as read (v3 behaviour 52).
@@ -183,9 +238,19 @@ impl TicketsToolView {
         cx.notify();
     }
 
-    /// The board: List, Kanban, Scrum, Gantt or Eisenhower (v4 behaviour 59).
+    /// The board: List, Kanban, Scrum, Gantt, Eisenhower or Flow (v4 behaviour 59, v6 82).
     pub fn set_view(&mut self, view: View, cx: &mut Context<Self>) {
         self.change_board(|s| s.view = view, cx);
+    }
+
+    /// The Flow board's period, 14, 30 or 90 days (v6 behaviour 82).
+    pub fn set_flow_days(&mut self, days: u32, cx: &mut Context<Self>) {
+        self.change_board(
+            |s| {
+                let _ = s.set_flow_days(days);
+            },
+            cx,
+        );
     }
 
     /// The swimlanes (v3 behaviour 51).
@@ -593,6 +658,9 @@ impl TicketsToolView {
                     this.new_ticket(window, cx);
                 } else if name == EDIT.name {
                     this.edit_ticket(window, cx);
+                } else if name == EXPORT.name {
+                    let on = !this.exporting;
+                    this.set_exporting(on, cx);
                 } else {
                     let on = !this.model.show_closed();
                     this.set_show_closed(on, cx);
@@ -1126,6 +1194,7 @@ impl Render for TicketsToolView {
             View::Scrum => self.scrum_view(cx),
             View::Gantt => self.gantt_view(cx),
             View::Eisenhower => self.matrix_view(cx),
+            View::Flow => self.flow_view(cx),
         };
         let on_list = view == View::List;
         let views: Vec<gpui::AnyElement> = VIEWS
@@ -1163,7 +1232,8 @@ impl Render for TicketsToolView {
                         )
                     })
                     .when(!self.model.remote && self.model.read(), |d| {
-                        d.child(self.tool(&NEW, false, cx))
+                        d.child(self.tool(&EXPORT, self.exporting, cx))
+                            .child(self.tool(&NEW, false, cx))
                             .when(self.model.selected().is_some(), |d| {
                                 d.child(self.tool(&EDIT, false, cx))
                             })
@@ -1178,6 +1248,7 @@ impl Render for TicketsToolView {
                         )
                     }),
             )
+            .when(self.exporting, |d| d.child(self.export_row(cx)))
             .child(
                 div()
                     .flex_1()
@@ -1229,6 +1300,22 @@ impl Render for TicketsToolView {
                             Semantics::new(Role::Status)
                                 .name(line)
                                 .test_id("tickets-note"),
+                        ),
+                )
+            })
+            .when_some(self.info.clone(), |d, line| {
+                d.child(
+                    div()
+                        .id("tickets-info")
+                        .flex_none()
+                        .px_3()
+                        .py(px(2.))
+                        .text_color(c(p.ui_dim))
+                        .child(line.clone())
+                        .semantics(
+                            Semantics::new(Role::Status)
+                                .name(line)
+                                .test_id("tickets-info"),
                         ),
                 )
             })

@@ -138,6 +138,10 @@ pub struct DatabaseView {
     /// Why `connections.toml` could not be read, if so.
     problem: Option<String>,
     expanded: HashSet<Node>,
+    /// Modification time and length of `connections.toml` and `stores.toml` when last read: a
+    /// change by another writer (an agent's `save_connection`) is read within a second
+    /// (`SPEC-0089` v18 behaviour 30).
+    read_stamp: Vec<Option<(std::time::SystemTime, u64)>>,
     /// The node to select again once its row is back (after [`Self::reload_keeping`] or while its
     /// connection is read again), with the nodes it hangs under, nearest first (`SPEC-0089` v14
     /// behaviour 26).
@@ -285,6 +289,7 @@ impl DatabaseView {
             stores: Vec::new(),
             problem: None,
             expanded: HashSet::new(),
+            read_stamp: Vec::new(),
             keep_selection: None,
             selected: None,
             focus: cx.focus_handle(),
@@ -375,8 +380,32 @@ impl DatabaseView {
         cx.notify();
     }
 
+    /// The stamps of the files the connections and stores are read from.
+    fn files_stamp(&self) -> Vec<Option<(std::time::SystemTime, u64)>> {
+        [PROFILE_FILE, ferris_idea_nosql::STORE_FILE]
+            .iter()
+            .map(|file| {
+                std::fs::metadata(self.root.join(file))
+                    .ok()
+                    .and_then(|m| Some((m.modified().ok()?, m.len())))
+            })
+            .collect()
+    }
+
+    /// Reads the connections again, keeping the open nodes, when `connections.toml` or
+    /// `stores.toml` changed since they were read (`SPEC-0089` v18 behaviour 30); `true` then.
+    pub fn reload_if_changed(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.files_stamp() == self.read_stamp {
+            return false;
+        }
+        self.reload_keeping(cx);
+        cx.notify();
+        true
+    }
+
     /// Reads `.ferris-idea/connections.toml` again and forgets every loaded schema (behaviour 5).
     pub fn reload(&mut self) {
+        self.read_stamp = self.files_stamp();
         match load_profiles(&self.root) {
             Ok(profiles) => {
                 self.problem = None;

@@ -830,7 +830,7 @@ pub struct GitSettings {
 #[serde(default)]
 pub struct McpSettings {
     /// Whether the window serves MCP over HTTP on loopback with a token (`SPEC-0221` v3 behaviour
-    /// 9): off unless the user switches it on in Settings › AI Assistant, because a listening port
+    /// 9): off unless the user switches it on in Settings › Tools › AI Assistant, because a listening port
     /// is attack surface that only the user should open (security first).
     pub http: bool,
 }

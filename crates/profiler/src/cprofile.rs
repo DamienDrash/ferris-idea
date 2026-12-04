@@ -111,11 +111,49 @@ pub fn parse_cprofile(json: &str) -> Result<Profile, String> {
         });
         node
     }
-    let mut roots: Vec<ProfileNode> = functions
+    let mut entries: Vec<Key> = functions
         .iter()
         .filter(|f| f.callers.is_empty())
         .map(|f| (f.file.clone(), f.line, f.name.clone()))
         .filter(|k| !profiler_own(k))
+        .collect();
+    // A module run with `-m` is called through `exec` from `runpy`, itself called by that `exec`:
+    // the whole program is a cycle without an uncalled entry. The costliest function no entry
+    // reaches becomes one, until every function with time is reached.
+    let mut reached: std::collections::BTreeSet<Key> = std::collections::BTreeSet::new();
+    let reach = |from: &Key, reached: &mut std::collections::BTreeSet<Key>| {
+        let mut todo = vec![from.clone()];
+        while let Some(k) = todo.pop() {
+            if reached.insert(k.clone()) {
+                todo.extend(
+                    callees
+                        .get(&k)
+                        .into_iter()
+                        .flatten()
+                        .map(|(c, _, _)| c.clone()),
+                );
+            }
+        }
+    };
+    for k in &entries {
+        reach(k, &mut reached);
+    }
+    while let Some(k) = functions
+        .iter()
+        .map(|f| (f.file.clone(), f.line, f.name.clone()))
+        .filter(|k| !reached.contains(k) && !profiler_own(k) && by_key[k].total > 0.0)
+        .max_by(|a, b| {
+            by_key[a]
+                .total
+                .partial_cmp(&by_key[b].total)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        })
+    {
+        reach(&k, &mut reached);
+        entries.push(k);
+    }
+    let mut roots: Vec<ProfileNode> = entries
+        .into_iter()
         .map(|k| {
             let f = by_key[&k];
             build(&k, f.total, f.calls, &by_key, &callees, &mut Vec::new())
@@ -181,5 +219,35 @@ mod tests {
         assert!(fact.children.is_empty());
         assert_eq!(p.total, 1.0);
         assert!(parse_cprofile("not json").is_err());
+    }
+
+    /// SPEC-0120 behaviour 2: a module run with `-m` (`python -m cProfile -m pytest`) is a cycle
+    /// through `exec` and `runpy` with no uncalled entry; its time is still measured (it read
+    /// "0 ms measured").
+    #[test]
+    fn a_module_run_with_dash_m_is_measured() {
+        let json = r#"[
+          {"file": "~", "line": 0, "name": "<method 'disable' of '_lsprof.Profiler' objects>", "calls": 1, "self": 0.0, "total": 0.0, "callers": []},
+          {"file": "~", "line": 0, "name": "<built-in method builtins.exec>", "calls": 2, "self": 0.0, "total": 2.0,
+           "callers": [{"file": "runpy.py", "line": 64, "name": "_run_code", "calls": 1, "total": 1.9}]},
+          {"file": "<string>", "line": 1, "name": "<module>", "calls": 1, "self": 0.0, "total": 1.99,
+           "callers": [{"file": "~", "line": 0, "name": "<built-in method builtins.exec>", "calls": 1, "total": 2.0}]},
+          {"file": "runpy.py", "line": 200, "name": "run_module", "calls": 1, "self": 0.0, "total": 1.98,
+           "callers": [{"file": "<string>", "line": 1, "name": "<module>", "calls": 1, "total": 2.0}]},
+          {"file": "runpy.py", "line": 64, "name": "_run_code", "calls": 1, "self": 0.0, "total": 1.9,
+           "callers": [{"file": "runpy.py", "line": 200, "name": "run_module", "calls": 1, "total": 1.9}]},
+          {"file": "tests/test_a.py", "line": 3, "name": "test_slow", "calls": 1, "self": 1.5, "total": 1.5,
+           "callers": [{"file": "~", "line": 0, "name": "<built-in method builtins.exec>", "calls": 1, "total": 1.5}]}
+        ]"#;
+        let p = parse_cprofile(json).unwrap();
+        assert_eq!(p.roots.len(), 1, "{:?}", p.roots);
+        assert_eq!(p.roots[0].name, "builtins.exec");
+        assert_eq!(p.total, 2.0);
+        assert!(
+            p.roots[0]
+                .children
+                .iter()
+                .any(|c| c.name == "test_slow" && c.total == 1.5)
+        );
     }
 }

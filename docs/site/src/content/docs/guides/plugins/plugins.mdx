@@ -1,11 +1,130 @@
 ---
-title: "Plugins"
-description: "Install, update and remove plugins, and what a plugin may do."
-draft: true
+title: Install and manage plugins
+description: Install a plugin from a file after reviewing what it adds and asks for, update and remove it, grant or withdraw its permissions, and know what a plugin can and cannot do.
 sidebar:
   order: 1
 ---
+import ToolExplorer from '../../../../components/ToolExplorer.astro';
+import FlowDiagram from '../../../../components/FlowDiagram.astro';
+import Status from '../../../../components/Status.astro';
+import Screenshot from '../../../../components/Screenshot.astro';
+import pluginsShot from '../../../../assets/shots/plugins-settings-page.webp';
 
-{/* Draft: not published until `draft: true` is removed. Brief: docs/site/CONTRIBUTING-CONTENT.md, section "plugins". */}
+A plugin adds commands, inspections, completions, file types, a status bar item, a tool window, run
+configurations or a database connector. Plugins are WebAssembly modules that run in a sandbox: a
+plugin answers with data, and Ferris IDEA checks and applies it. Installing, updating, removing and
+permissions: <Status is="works" />.
 
-This page is being written.
+There is no plugin marketplace. You install a plugin from a `.wasm` file you got from its author,
+and you update it the same way.
+
+<Screenshot src={pluginsShot} alt="Settings dialog on the page Plugins with the button Install Plugin from Disk…, the key hints and the installed sample plugin Line Count 1.0, enabled" what="Settings › Plugins with the sample plugin Line Count installed" how="ferris-idea drive settings plugins, then ferris-idea drive screenshot" build="v1.6.0 release build" date="2026-12-04" />
+
+## Install a plugin
+
+1. Open **Settings › Plugins** (also **File › Plugins…**, or the gear button in the toolbar, then
+   **Plugins…**).
+2. Choose **Install Plugin from Disk…** (<kbd>⌘</kbd><kbd>O</kbd> on the page, <kbd>Ctrl</kbd><kbd>O</kbd>
+   on Linux) and pick the `.wasm` file.
+3. A review opens before anything is installed. It names the plugin, its version and author as the
+   plugin states them, what it adds (actions, completion, inspections, status bar, tool window,
+   file types) and the permissions it asks for, each with a checkbox.
+4. Leave the permissions you do not want to give unchecked, and choose **Install** (<kbd>↩</kbd>).
+   **Cancel** (<kbd>Esc</kbd>) installs nothing.
+
+The plugin works at once, in every window, without a restart. Exactly the file you reviewed is
+installed; it is copied into the `plugins` folder of your settings folder (or the folder in
+`FERRIS_IDEA_PLUGINS`). A project cannot bring plugins of its own.
+
+The author shown is what the plugin says about itself. Plugins are not signed, so nothing confirms
+it: install plugins from people you trust, and give a plugin only the permissions its purpose needs.
+
+## Use a plugin
+
+- **Commands** appear in Search Everywhere and **Help › Find Action…** as `Plugin name: Title`. They
+  work on the selection or the whole file; an edit is one undo step.
+- **Inspections** underline problems as Ferris IDEA's own do, with the plugin's name before the
+  message, and offer their fixes with <kbd>⌥</kbd><kbd>↩</kbd>.
+- **Completions** appear in the completion list after the language's own suggestions.
+- **File types** give files with the plugin's extensions comments and keyword highlighting; a
+  plugin never takes over a language Ferris IDEA already knows.
+- **A status bar item** shows the plugin's short text; `⚠ plugin name` means it failed.
+- **A tool window** named **Plugins** at the right lists the plugin's rows; choose one to open its
+  file and line. **Refresh** asks the plugin again.
+- **Run configurations** of a plugin are listed under **From plugin: …** in the run configuration
+  chooser. Each run asks first: **Cancel**, **Run Once** or **Always Allow in This Workspace**.
+  A plugin's configuration cannot start a shell, and it cannot be debugged.
+- **Database connectors** add a database system to the Database tool window
+  ([Connect to a database](/guides/databases/connect/)).
+
+## Update, disable or remove
+
+- **Update:** install the newer `.wasm` with **Install Plugin from Disk…**. The review says
+  **Update 1.0 → 1.1**, warns for a **Downgrade**, and warns when the file is a different plugin
+  that replaces the installed one. Permissions carry over only for what the new version still asks
+  for; a permission it newly asks for is never granted by the update. Nothing updates by itself.
+- **Disable or enable:** select the plugin and press <kbd>↩</kbd>, or double-click it.
+- **Remove:** select it and press <kbd>Delete</kbd>; the list says
+  **Press Delete again to remove …**, and the second press removes it. On a Mac keyboard,
+  <kbd>⌫</kbd>, or <kbd>fn</kbd><kbd>⌫</kbd> while the search field has text.
+
+A file in the plugins folder that is not a valid plugin is listed with ⚠ and the reason.
+
+## What a plugin may do
+
+Without permissions, a plugin sees only what the window hands it for one call (the text of the file,
+the selection) and answers with data. It cannot write files, read the clock, open network
+connections or start programs.
+
+| Permission | What it allows |
+|---|---|
+| `project-read` | reads the project: lists its files and reads them, within limits |
+| `suggest-commands` | suggests commands to run, as run configurations you approve per run |
+| `profile-network` | connects to the host and port of a connection you pick, for a database connector |
+
+<kbd>Space</kbd> on the **Plugins** page grants or withdraws the selected permission later.
+
+With `project-read`, a plugin reads only the project's own sources: never `.git`, `.idea`,
+`.ferris-idea`, ignored files or symbolic links, never files larger than 4 MiB, and never files whose
+names commonly hold secrets (`.env`, keys, `credentials`, `.npmrc` and others). When you run a
+plugin's command yourself on such a file, the window asks **Give … to the plugin …?** first, with
+**Cancel** as the default. Every refused read is written to `file-audit.jsonl` in the plugins folder.
+
+<FlowDiagram
+  label="How a database connector plugin reaches the network"
+  steps={[
+    { title: 'You pick a connection', text: 'In the Database tool window, a connection whose database system a plugin provides.' },
+    { title: 'Ferris IDEA asks', text: 'Allow network access for plugin “…”? names the host and port.', no: 'Cancel: the plugin gets no connection.' },
+    { title: 'Allow and connect', text: 'The plugin may open connections to that host and port only, at most four at a time, with TLS 1.2 or later where the connection asks for TLS.' },
+    { title: 'Every connection is recorded', text: 'In network-audit.jsonl in the plugins folder; the grant is in network-grants.json.' },
+  ]}
+  caption="No other host, no listening sockets, no UDP. Shift+Delete on the Plugins page withdraws a plugin's network grants."
+/>
+
+Each call has limits: 64 MiB of memory, 4 MiB of input and output, and a budget of instructions; a
+plugin that runs too long is stopped, and the status bar says so.
+
+An agent connected over MCP cannot install, enable, remove or grant permissions to a plugin; those
+steps are yours.
+
+## When it does not work
+
+- **The file is listed with ⚠.** It is not a valid plugin, or it is larger than 16 MiB. The reason is
+  shown next to it.
+- **`stopped: it ran too long`.** The plugin exceeded its budget for one call. Ask its author.
+- **A command does nothing on `.env` or a key file.** Plugins do not get files with secrets unless
+  you confirm it for that file.
+- **A `.idcplugin` file is refused.** That package format is reserved and not available in this
+  version; install the `.wasm` file.
+
+## Write a plugin
+
+[Write a plugin](/guides/plugins/write-a-plugin/) describes the module's exports, the manifest and
+what each kind of contribution receives and answers.
+
+## For agents
+
+Agents list plugins and try their actions without installing anything or writing files. Running a
+plugin's run configuration needs the `run` right and your **Always Allow** for that workspace.
+
+<ToolExplorer names={['plugins', 'run_plugin_action', 'inspect_plugin_file', 'plugin_inspections', 'plugin_file_type', 'plugin_run_configurations', 'run_plugin_configuration', 'revoke_plugin_run_permission', 'plugin_network', 'grant_plugin_network', 'revoke_plugin_network']} />

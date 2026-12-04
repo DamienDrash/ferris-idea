@@ -61,21 +61,32 @@ fn a_script_that_runs_too_long_is_stopped() {
 
 #[test]
 fn a_script_that_takes_too_much_memory_is_stopped() {
-    // A 64 MiB block from three repeats (about 2100 loop iterations, not a million), then copies
-    // of it: the memory limit is crossed after nine large allocations, in well under a second even
-    // on a loaded machine, so the wall limit never comes first (a loop of 1 MiB copies took longer
-    // than the 5 s time limit in a loaded server CI run on 2026-11-30).
+    // One string of 900 MiB, built from a 1 MiB one in a single allocation (Boa's `repeat` copies
+    // into one buffer). On Linux the data limit refuses that allocation before a page is written,
+    // so the process ends at once and the result says so; that it is quick on a loaded machine
+    // too needs the process to be not dumpable (a crash handler held it for 12 s on the build
+    // server, #1392). Where there is no data limit (macOS), copying into the buffer crosses the
+    // memory limit after 512 MiB, in a fraction of a second, and the watcher stops it.
+    let started = Instant::now();
     let out = runner().run(&input(
-        "const kept = []; const block = 'x'.repeat(1024).repeat(1024).repeat(64);
-         for (let i = 0; i < 64; i++) { kept.push(block + i); }
-         client.log('never');",
+        "const big = 'x'.repeat(1024).repeat(1024).repeat(900);
+         client.log('never', big.length);",
     ));
+    let took = started.elapsed();
     let error = out.error.clone().unwrap_or_default();
-    assert!(
-        error.contains("memory") || error.contains("without a result"),
-        "{out:?}"
-    );
+    if cfg!(target_os = "linux") {
+        assert!(
+            error.contains("asked for more memory than its limit"),
+            "the data limit must refuse the allocation: {out:?}"
+        );
+    } else {
+        assert!(error.contains("memory"), "{out:?}");
+    }
     assert!(out.log.is_empty());
+    assert!(
+        took < WALL_LIMIT,
+        "stopped in {took:?}, before the time limit"
+    );
 }
 
 #[test]

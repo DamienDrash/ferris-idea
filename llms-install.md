@@ -1,7 +1,7 @@
 # Installing the Ferris IDEA MCP server (instructions for AI agents)
 
 Ferris IDEA is an open-source (Apache-2.0), Rust-native IDE for code and databases. Its program
-`ferris-idea` is also an MCP server: `ferris-idea mcp <project folder>` serves more than 300 of the
+`ferris-idea` is also an MCP server: `ferris-idea mcp <project folder>` serves more than 400 of the
 IDE's operations as typed tools over stdio (rename a symbol, set a breakpoint, run SQL, Git,
 tests). Every tool that changes something checks a right the user grants; reading the project's
 files and previews need none. Stage: 1.0 for two workflows; details in the
@@ -59,7 +59,8 @@ claude mcp add ferris-idea -- /Applications/FerrisIDEA.app/Contents/MacOS/ferris
   `ferris-idea-mcp-<version>.mcpb` from the
   [latest release](https://github.com/DamienDrash/ferris-idea/releases/latest) (from v1.5.1 on).
   It asks for the project folder and starts the installed Ferris IDEA; it holds no copy of the
-  IDE, so step 1 still comes first. Its listing in the official MCP Registry is
+  IDE, so step 1 still comes first: without it, the server starts with no tools and every tool
+  call answers with the reason and how to install Ferris IDEA. Its listing in the official MCP Registry is
   `io.github.DamienDrash/ferris-idea`.
 - Do not add `--trust` on your own. It trusts the folder for this run, so the project's own code
   (build scripts, tests, run configurations) may run. Only the user decides that.
@@ -84,7 +85,7 @@ writes the grant file, and a file inside the project can only take rights away.
 
 ## 4. Optional: MCP over HTTP from the running window
 
-With the IDE window open, the user can switch on Settings › AI Assistant › "Serve MCP to local
+With the IDE window open, the user can switch on Settings › Tools › AI Assistant › "Serve MCP to local
 agents over HTTP". The window then serves `http://127.0.0.1:<port>/mcp` with a bearer token that
 changes on every start, and writes address and token to `mcp-http/<pid>.json` in the settings
 folder. Over HTTP the window asks the user when a call needs a right. Never paste that token into

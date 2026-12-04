@@ -1,5 +1,6 @@
-//! Search, runs and Git on the paired host (`SPEC-0326` v4 behaviours 19 to 21). Each is an
-//! existing session method; the host checks the device's right on every request.
+//! Search, runs, tests and Git on the paired host (`SPEC-0326` v4 behaviours 19 to 21, v5
+//! behaviour 31). Each is an existing session method; the host checks the device's right on every
+//! request.
 
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
@@ -7,7 +8,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use crate::{MobileError, RemoteProject, lock};
+use crate::{MobileError, RemoteProject, TestReport, lock};
 
 /// Matches one search returns at most.
 const MAX_MATCHES: u64 = 500;
@@ -52,6 +53,8 @@ pub struct SearchResult {
 pub struct RunConfigurations {
     /// Their names, in file order.
     pub names: Vec<String>,
+    /// The names of the test configurations among them (v5 behaviour 31).
+    pub tests: Vec<String>,
     /// Whether the host trusts the project, so that it may run its code.
     pub trusted: bool,
     /// Problems the host found in the configurations.
@@ -155,8 +158,17 @@ impl RemoteProject {
                 .map(|x| string(key.map_or(x, |k| &x[k])))
                 .collect()
         };
+        let tests = v["configs"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+            .iter()
+            .filter(|c| c["kind"] == "test")
+            .map(|c| string(&c["name"]))
+            .collect();
         Ok(RunConfigurations {
             names: strings(&v["configs"], Some("name")),
+            tests,
             trusted: v["trusted"].as_bool() == Some(true),
             problems: strings(&v["problems"], None),
         })
@@ -164,14 +176,17 @@ impl RemoteProject {
 
     /// Starts the configuration `name`; the host refuses it for a project it does not trust.
     pub fn start_run(self: Arc<Self>, name: String) -> Result<Arc<RemoteRun>, MobileError> {
-        let v = self.session().call("run.start", json!({ "name": name }))?;
-        let streams = Streams::from_answer(&v, self.generation.load(Ordering::SeqCst));
-        Ok(Arc::new(RemoteRun {
-            id: string(&v["run"]),
-            name: string(&v["name"]),
-            project: self,
-            streams: Mutex::new(streams),
-        }))
+        self.start(json!({ "name": name }))
+    }
+
+    /// Runs the test or run marker at `line` (from 1) of `path`, as the desktop's gutter does
+    /// (v5 behaviour 31).
+    pub fn start_run_at(
+        self: Arc<Self>,
+        path: String,
+        line: u32,
+    ) -> Result<Arc<RemoteRun>, MobileError> {
+        self.start(json!({ "context": { "doc": path, "line": line.saturating_sub(1) } }))
     }
 
     /// The branch and the changed files.
@@ -212,6 +227,20 @@ impl RemoteProject {
     }
 }
 
+impl RemoteProject {
+    fn start(self: Arc<Self>, params: Value) -> Result<Arc<RemoteRun>, MobileError> {
+        let v = self.session().call("run.start", params)?;
+        let streams = Streams::from_answer(&v, self.generation.load(Ordering::SeqCst));
+        Ok(Arc::new(RemoteRun {
+            id: string(&v["run"]),
+            name: string(&v["name"]),
+            epoch: self.epoch.load(Ordering::SeqCst),
+            project: self,
+            streams: Mutex::new(streams),
+        }))
+    }
+}
+
 struct Streams {
     stdout: u32,
     stderr: u32,
@@ -244,6 +273,8 @@ pub struct RemoteRun {
     project: Arc<RemoteProject>,
     id: String,
     name: String,
+    /// The host session the run belongs to.
+    epoch: u64,
     streams: Mutex<Streams>,
 }
 
@@ -259,6 +290,17 @@ impl RemoteRun {
     pub fn output(&self, wait_ms: u32) -> Result<RunOutput, MobileError> {
         let mut st = lock(&self.streams);
         let generation = self.project.generation.load(Ordering::SeqCst);
+        // A new session on the host: the run ended with the old one.
+        if self.epoch != self.project.epoch.load(Ordering::SeqCst) {
+            st.stdout_done = true;
+            st.stderr_done = true;
+            return Ok(RunOutput {
+                stdout: String::new(),
+                stderr: String::new(),
+                finished: true,
+                exit_code: None,
+            });
+        }
         if st.generation != generation && !(st.stdout_done && st.stderr_done) {
             let v = self.project.session().call(
                 "run.attach",
@@ -310,6 +352,16 @@ impl RemoteRun {
             finished,
             exit_code,
         })
+    }
+
+    /// The host's test report, once a test run ended and the report arrived (v5 behaviour 31).
+    pub fn test_report(&self) -> Option<TestReport> {
+        drop(self.project.session());
+        lock(&self.project.reports)
+            .iter()
+            .find(|(r, _)| *r == self.id)
+            .filter(|_| self.epoch == self.project.epoch.load(Ordering::SeqCst))
+            .map(|(_, v)| crate::tests_report::flatten(v))
     }
 
     /// Stops the run.

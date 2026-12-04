@@ -1,11 +1,108 @@
 ---
-title: "Profile a program"
-description: "CPU and allocation profiles, flame graphs and the timeline of a Java program."
-draft: true
+title: Profile a program
+description: Record CPU and memory profiles of Python, Java and native programs, read them as call tree, hot spots and flame graph, follow Java threads on a timeline, and attach to a running process.
 sidebar:
   order: 1
 ---
+import Tour from '../../../../components/Tour.astro';
+import ToolExplorer from '../../../../components/ToolExplorer.astro';
+import Status from '../../../../components/Status.astro';
 
-{/* Draft: not published until `draft: true` is removed. Brief: docs/site/CONTRIBUTING-CONTENT.md, section "profiling". */}
+The profiler runs a run configuration once under the profiler that fits its program, and shows
+where the time or the memory went, down to the line in the editor. The profiler is
+<Status is="experimental" />.
 
-This page is being written.
+<Tour id="profile-python" />
+
+## Which profiler runs
+
+Ferris IDEA chooses from the configuration's program and your system; there is no choice to make.
+
+| Program | CPU | Memory | What it needs |
+|---|---|---|---|
+| Python (`python`, `python3`, `pypy3` with a script) | cProfile | tracemalloc | nothing; the configuration's own interpreter runs it |
+| Java (`java`, Maven `exec:java`, Gradle `run`) | JDK Flight Recorder, a sample every millisecond | the allocation samples of the same recording | JDK 17 or later, with the `jfr` tool next to `java` or in `JAVA_HOME` |
+| native program, macOS | `/usr/bin/sample`, every millisecond | `leaks` at exit: what was still allocated, by call tree | nothing |
+| native program, Linux | `perf`, user space, 1000 samples a second | Valgrind Massif, the peak | `perf` or `valgrind` installed |
+
+On Linux, `perf` must be allowed: when `kernel.perf_event_paranoid` is above 2, Ferris IDEA says
+so before it starts and names the command (`sudo sysctl kernel.perf_event_paranoid=2`); it never
+changes the setting itself. Profiling on Windows is not available. Kotlin's own `kotlin` launcher
+is not profiled; run the program through `java` or Gradle `run` instead.
+
+## Profile a run configuration
+
+1. Select the configuration in the run widget: one from `run.toml`, or what you ran last, such as
+   a file started with Run Current File ([Run configurations](/guides/run-debug/run-configurations/)).
+2. Choose **Run › Profile** for time, or **Run › Profile Memory**. Both are also in the ⋮ menu
+   next to the Run and Debug buttons. On a line with a ▶ for a `main`, <kbd>⌥</kbd><kbd>↩</kbd>
+   offers **Profile '*name*'** as well.
+3. The before-launch steps run, then the program runs once under the profiler. The status bar
+   says "Profiled *name*: *n* ms" when it is done, and the **Profiler** tool window opens.
+
+The profile ends when the program ends, or when the configuration's timeout stops it. Only one
+profile records at a time.
+
+## Read the profile
+
+The Profiler tool window (**View › Tool Windows › Profiler**) has these views; <kbd>Tab</kbd> or
+<kbd>1</kbd> to <kbd>6</kbd> switch between them:
+
+| View | Shows |
+|---|---|
+| Call Tree | who called whom, with total and own time; <kbd>→</kbd> and <kbd>←</kbd> open and close |
+| Hot Spots | the functions with the most own time, as a share of the run |
+| Flame Graph | callers above callees, wider is more time; frames under 0.5 % and deeper than 32 levels are left out |
+| Timeline (Java) | one row per thread over time, with the CPU load; <kbd>=</kbd> and <kbd>-</kbd> zoom down to a sixteenth, <kbd>←</kbd> <kbd>→</kbd> move, <kbd>0</kbd> shows all |
+| Events (Java) | the recording's events in order |
+| Event Types (Java) | each event type with its count; <kbd>↩</kbd> lists its events |
+
+- **Only project code** (<kbd>P</kbd>) hides frames outside the project.
+- For Java, **CPU time**, **Total time** (including waiting) and **Allocations** (<kbd>T</kbd>
+  cycles them) switch what the views count.
+- <kbd>↩</kbd> or a double-click opens the source at the line. In the Timeline, <kbd>↩</kbd> opens
+  the call tree of that thread.
+- <kbd>F5</kbd> profiles again; **Close** removes the profile.
+
+While a profile is shown, the editor shows the cost of each line in the gutter; click a cost to
+select its function in the call tree. The costs disappear when you edit the file and come back on
+undo. cProfile measures whole functions, so its costs stand on the lines where a function or a
+comprehension starts; `perf` and memory profiles give none.
+
+## Attach to a running process
+
+1. **Run › Attach Profiler to Process…**. The Profiler tool window lists your own processes, newest
+   first.
+2. Type to filter and choose one with <kbd>↑</kbd> <kbd>↓</kbd>.
+3. Press <kbd>↩</kbd> for ten seconds of CPU samples, or on macOS <kbd>⌥</kbd><kbd>↩</kbd> for a heap
+   snapshot by class (bytes and count).
+
+On macOS this uses `sample` and `heap`, on Linux `perf -p`, where a heap snapshot is not
+available. The duration is ten seconds in the window; an agent can choose up to 120.
+
+## What is kept
+
+Only the last profile is kept, in `.ferris-idea/profiles/` in the project, with the raw output of
+the profiler beside it (`last.prof`, `last.jfr`, `last.sample.txt` and so on). A new profile
+replaces it. There is no search inside a profile, no zoom in the flame graph, and no way to save
+or open other recordings yet.
+
+## When it does not work
+
+- **macOS refuses to sample**: allow the app that starts Ferris IDEA under
+  **System Settings › Privacy & Security › Developer Tools**.
+- **"Java memory profiles are not supported yet"**: use **Profile** and the **Allocations** view
+  of the recording instead.
+- **Linux: perf is missing**: install `linux-perf` (Debian), `linux-tools-common` and
+  `linux-tools-generic` (Ubuntu) or `perf` (Fedora, Arch).
+- **Python: the configuration is refused**: profiling needs a script; `python -c` and a bare
+  `python` are not profiled.
+- **"A profile is already being recorded"**: wait until the running one ends.
+
+## For agents
+
+Reading the last profile and the process list needs no right; recording needs the right `run`,
+and a run configuration also a trusted project. Both record tools do a dry run unless the agent
+asks otherwise.
+
+<ToolExplorer names={['profile_run', 'profile_attach', 'profile_last', 'profile_processes', 'profile_recording']} />

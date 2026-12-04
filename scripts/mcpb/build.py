@@ -33,12 +33,12 @@ def manifest(version):
         "name": "ferris-idea",
         "display_name": "Ferris IDEA",
         "version": version,
-        "description": "Rust-native IDE for code and databases: 300+ IDE operations as MCP tools, "
+        "description": "Rust-native IDE for code and databases: 400+ IDE operations as MCP tools, "
                        "under rights you grant.",
         "long_description": (
             "Ferris IDEA is an open-source (Apache-2.0), Rust-native IDE for code and databases. "
             "This extension starts its MCP server, `ferris-idea mcp <project folder>`, on your "
-            "device: more than 300 of the IDE's operations as typed tools (rename a symbol, set a "
+            "device: more than 400 of the IDE's operations as typed tools (rename a symbol, set a "
             "breakpoint and step, run SQL, Git, tests).\n\n"
             "Install Ferris IDEA first: on macOS `brew install --cask damiendrash/tap/ferris-idea` "
             "or the DMG of the latest release; on Linux the .deb, AppImage or archive of the latest "

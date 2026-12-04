@@ -1,6 +1,11 @@
 # SPEC-0160: AI Assistant with a chat subscription
 
-- **Version:** 2 · **Date:** 2026-11-23 (v2: a setting switches how Claude with the Claude plan is
+- **Version:** 3 · **Date:** 2026-12-04 (v3: for Claude, behaviours 1, 2, 5 and 6 are replaced by
+  SPEC-0368 v1 behaviours 1–6 — a switch between the Anthropic API key, the default, and the
+  person's own Claude plan through their installed Claude Code with native chat and agent
+  sessions; inline completion never uses the plan; AK-1's Claude part, AK-2's
+  `claude_plan_mode`, AK-7, AK-8 and AK-10 are replaced by SPEC-0368 AK-1–AK-4; Codex, Gemini CLI
+  and behaviour 7 stay) · 2026-11-23 (v2: a setting switches how Claude with the Claude plan is
   used — "Chat" behind AI Chat as in v1, the default, or "Terminal" as the user's own Claude Code in a
   terminal tab, where the chat uses Claude only with the user's Anthropic API key or sends nothing
   and says why; behaviours 5–7, AK-2, AK-7–AK-10 — Project Owner's answer to open question 53)
@@ -23,6 +28,8 @@ Anthropic's approval of this use) and the plan in the terminal as Claude Code (t
 Anthropic's current terms), with Claude in the chat through the user's own Anthropic API key.
 
 ## Behaviour
+*(v3: for Claude, behaviours 1, 2, 5 and 6 are replaced by SPEC-0368 behaviours 1–6; the rest
+holds for Codex and Gemini CLI, and behaviour 7 for Claude too.)*
 1. **Choice:** Settings › Tools › AI Assistant › Provider cycles through Claude subscription (Claude
    Code), ChatGPT subscription (Codex), Google account (Gemini CLI), then the API templates
    (SPEC-0143). Choosing a subscription saves `ai.subscription` and checks in the background whether

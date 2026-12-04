@@ -1,6 +1,11 @@
 # SPEC-0352: Tickets for people and agents — data model, storage, agent rights, search
 
-- **Version:** 5 · **Date:** 2026-12-01 (v5: agents work on items from the Tickets window —
+- **Version:** 6 · **Date:** 2026-12-04 (v6: the burnup as its own chart on the Scrum board,
+  dependency arrows on the Gantt board, the cumulative flow diagram as the sixth board Flow with
+  MCP `ticket_flow`, and the export of every board as CSV or Markdown — Export in the window, MCP
+  `board_export`, cells that cannot run as spreadsheet formulas, Markdown that cannot add links or
+  HTML; behaviours 80–90, AK-27 to AK-31; M20.3, first part of M20.6);
+  2026-12-01 (v5: agents work on items from the Tickets window —
   "Work on this with an agent ▸" in the detail, the linked sessions on the detail and the board
   card, Open inbox in the toolbar, as SPEC-0363 behaviour 63 asks; behaviours 76–79, AK-26);
   2026-11-25 (v4: planning fields `estimate`, `iteration`, `start`,
@@ -49,7 +54,9 @@ states and their transition table, its files on disk, who may change what, and h
 found. It covers the ticket model, its store, full-text search, the MCP tools and (v2) a
 Tickets tool window, read-only in v2; v3 adds editing by a person in the window and the first
 board, Kanban (M20.3); v4 adds the planning fields, iterations and the Scrum, Gantt and
-Eisenhower boards (M20.3). The cockpit follows in M20.4 (SPEC-0351).
+Eisenhower boards (M20.3); v6 adds the burnup chart, the Gantt arrows, the cumulative flow
+diagram (M20.3) and the export of the boards as CSV and Markdown (first part of M20.6). The cockpit
+follows in M20.4 (SPEC-0351).
 
 ## Behaviour
 
@@ -498,6 +505,80 @@ Eisenhower boards (M20.3). The cockpit follows in M20.4 (SPEC-0351).
 79. **Open inbox** in the window's toolbar opens the agent inbox of SPEC-0363 behaviour 59 with
     its number of open items. [SPEC-0363 behaviour 59]
 
+### Burnup, Gantt arrows and the cumulative flow diagram (v6)
+80. **Burnup** is its own chart on the Scrum board beside the burndown (behaviour 63): per day of
+    the chosen iteration the *done* estimates as bars and the *scope* as a mark on each bar, so a
+    change of scope reads apart from progress. Its text alternative names done and scope per day.
+    [GEN, behaviour 73]
+81. **Gantt arrows:** every dependency between two rows of the Gantt board (behaviour 66) is drawn
+    as an arrow from the end of the predecessor's bar (or its diamond) to the start of the
+    dependent's bar: out of the predecessor to the right, along the gap between the rows to the
+    dependent's row, into the dependent's start with an arrowhead. An arrow between two items of
+    the critical path uses the palette's error colour and says "critical" in its accessible name
+    and tooltip; the others use the muted text colour. Each arrow is named "`<from>` → `<to>`"
+    with test id `tickets-arrow-<from>-<to>`. A dependency on an item that has no row (cancelled,
+    an epic, filtered out, in a cycle) is not drawn; the row's name keeps "after …". [GEN,
+    ADR-0009]
+82. **Flow** is a sixth board of the toolbar choice (behaviour 59, `view = "flow"`): the
+    cumulative flow diagram over the items of the filter. For each day from `days − 1` days before
+    today to today (UTC days, behaviour 60) it counts the items in each state at the end of that
+    day, by the event log as behaviour 63 reads it; an item created later does not count before
+    its creation. The states stand in the table's order (behaviour 47); `failed` and `cancelled`
+    count only with Show Closed. Items with an unverified state are left out and counted beside the
+    chart (behaviour 65). `days` is 14, 30 (default) or 90 in the board's toolbar, kept as
+    `flow_days` in `ticket-boards.toml` (behaviour 52); MCP takes 7 to 365. Under the chart: the
+    counts of the last day per state, and the items that reached `done` in the period. [GEN
+    (cumulative flow diagram as Kanban practice draws it), ADR-0034 decisions 7 and 8]
+83. **Display of Flow:** a column per day, stacked from the first state at the top to the last at
+    the bottom, each band's height its count. States keep no colours of their own (behaviour 54):
+    the bands are steps of the accent colour by their position, a legend names each band in its
+    order, each day's tooltip lists the counts per state, and the chart's accessible description
+    names the counts per day. [ADR-0009, behaviour 73]
+84. **MCP `ticket_flow`** answers the diagram: `today`, `days`, the states in order, per day its
+    date and its count per state, the last day's counts, `done_in_period`, `unverified`, under the
+    filters of `ticket_scrum` (`kind`, `assignee`, `label`, `query`) and `show_closed`; reading
+    needs no right. `ticket_board`'s `set_view` takes `flow`. [ADR-0008]
+85. **Performance:** the diagram of 2,000 items over 90 days is computed in under 100 ms on the
+    reference machine, from the loaded store without further file reads (behaviour 75). [GEN]
+
+### Export of the boards (v6, M20.6 first part)
+86. **Export ▾** in the Tickets window's toolbar offers Copy as CSV, Copy as Markdown, Save as
+    CSV… and Save as Markdown… for the board shown, under its filter and Show Closed, as one or
+    more tables:
+    - List and Kanban: key, kind, title, state, priority, assignee, labels, estimate, iteration,
+      start, due, in the list's order; Kanban adds the column and, with swimlanes, the lane, in
+      the board's order;
+    - Scrum: the backlog (key, title, priority, estimate, carried from), the iteration's items
+      (group, key, title, state, estimate), the days (day, remaining, done, scope, ideal) and the
+      velocity (iteration, end, done);
+    - Gantt: key, title, kind, state, start, finish, latest start, latest finish, slack,
+      critical, late by, after;
+    - Eisenhower: quadrant, key, title, priority, due, urgent;
+    - Flow: the day and one column per state.
+
+    Save asks for the file with the system's save dialog and writes it through a rename; Copy
+    puts the text on the clipboard. A note says what was copied or saved, or why not. [GEN,
+    ADR-0034 decision 9]
+87. **Formats:** CSV as RFC 4180 (comma, CRLF line ends, a field with a comma, quote or line break
+    in quotes with quotes doubled); several tables in one file are separated by an empty line and
+    a line with the table's name. Markdown: a heading with the board, the store, the filter and
+    the day, then one GitHub-flavoured table per table under its own heading. [STD (RFC 4180),
+    GEN]
+88. **Exports are data, not code** (rule 12): ticket text is exported as plain text. In CSV a
+    field that begins with `=`, `+`, `-`, `@`, a tab or a carriage return gets a leading
+    apostrophe, so a spreadsheet program never runs it as a formula. In Markdown line breaks
+    become spaces and backslash, backtick, `*`, `_`, `[`, `]`, `<`, `>`, `|`, `#` and `!` are
+    escaped with a backslash, so ticket text adds no link, image, HTML or table cell. An export holds the
+    board's values only: no path of the settings folder, no grant, no origin of an actor. [rule 12,
+    OWASP CSV injection, ADR-0023 rule 7]
+89. **MCP `board_export`**: `board` (`list`, `kanban`, `scrum`, `gantt`, `eisenhower`, `flow`,
+    `cockpit`), `format` (`csv` or `markdown`), the filters and `today`, `iteration`, `days` of the
+    board tools; answers `text`, the number of rows, `untrusted_data`; reading needs no right and
+    writes nothing (an agent that wants a file writes the text with the file tools and their
+    rights). `cockpit` exports the project cockpit as SPEC-0351 v4 behaviour 27 describes.
+    [ADR-0008]
+90. The export of 2,000 items is built in under 100 ms on the reference machine. [GEN]
+
 ## Acceptance criteria
 - **AK-1** Given a new store, when an item is created, updated and commented, then `item.toml`
   has the envelope, fixed key order, sorted one-per-line lists and no changing timestamp field,
@@ -604,19 +685,40 @@ Eisenhower boards (M20.3). The cockpit follows in M20.4 (SPEC-0351).
   76–79; window test `ai_window::a_session_works_on_a_ticket` of SPEC-0363, MCP
   `agent_host_start_links_a_ticket`).
 
+- **AK-27** Given items moved through their states on given days, one created inside the period,
+  one unverified and one cancelled, when the cumulative flow diagram is computed for 14 days, then
+  each day's counts per state are exact, the later item counts from its creation on, the unverified
+  item is counted apart, the cancelled one counts only with Show Closed, and `done_in_period` is
+  right (behaviour 82; `crates/core/tests/it/plan_boards.rs`).
+- **AK-28** Given an MCP client, when it calls `ticket_flow` with and without filters and `days`
+  out of bounds, then it gets the days and counts of AK-27, the bounds are refused, no right is
+  needed, and `ticket_board` `set_view: flow` is kept (behaviours 82, 84).
+- **AK-29** Given the window in the workbench, when the person chooses Scrum, Gantt and Flow, then
+  the Scrum board shows the burnup chart with done and scope per day, the Gantt board an arrow per
+  drawn dependency with "critical" on the critical path's arrows, and Flow a band per state with
+  the legend, the period choice kept in the settings (behaviours 80–83).
+- **AK-30** Given tables with commas, quotes, line breaks, a cell that begins with `=` and ticket
+  text with Markdown and HTML, when they are exported, then the CSV is RFC 4180 with the formula
+  guard and the Markdown escapes the text; each board gives its tables with the columns of
+  behaviour 86 (behaviours 86–88; `crates/core/tests/it/export.rs`).
+- **AK-31** Given an MCP client, when it calls `board_export` for each board and the cockpit in
+  both formats, then it gets the text and rows of AK-30 without a right and nothing is written;
+  given the window, Export › Copy as CSV and Copy as Markdown put the shown board on the
+  clipboard (behaviours 86, 89).
+
 ## Out of scope
 - The other boards (Scrumban, Lean, to-do list with Gantt, roadmap), stages inside a state,
-  ranks (reordering inside a column or the backlog), the cumulative flow diagram: ROADMAP M20.3,
-  next versions. Gantt: dependency types other than finish-to-start, lag, a working calendar,
+  ranks (reordering inside a column or the backlog): ROADMAP M20.3, next versions. Gantt: dependency types other than finish-to-start, lag, a working calendar,
   baselines, summary bars for epics and dragging bars: next versions. Scrum: iteration membership
   over time from the event log (D7), shared board definitions.
 - The cockpit and its KPIs: ROADMAP M20.4, SPEC-0351. The event log is kept for them.
 - Editing parent, dependencies, links and acceptance criteria in the window, confirming a
   field-wise merge of a conflicting `item.toml`, and shared board definitions in the store's
   `boards/` folder: next versions; until then the MCP tools and the files.
-- **Next slices, in this order:** M20.3 further boards (stages and ranks on Kanban, the
-  cumulative flow diagram), then Scrumban, Lean and the roadmap timeline; M20.4 the cockpit
-  (SPEC-0351); M20.5 tracker import and sync over official APIs; M20.6 reports and export. Each
+- **Next slices, in this order:** M20.3 further boards (stages and ranks on Kanban), then
+  Scrumban, Lean and the roadmap timeline; M20.4 the cockpit (SPEC-0351); M20.5 tracker import and
+  sync over official APIs; M20.6 PDF reports and the portfolio over several projects (with
+  M13.2). Each
   extends format 1 without changing the fields above.
 - The project room store (ADR-0034 decision 2, M6.15), the private store as its own Git
   repository, moving items between stores, items with `visibility = "private"`, and marking a
@@ -625,7 +727,7 @@ Eisenhower boards (M20.3). The cockpit follows in M20.4 (SPEC-0351).
   (ADR-0034 open question 3, alternative): a Project Owner decision.
 - File tools refusing paths inside a store (ADR-0034 decision 5): until then an agent with `write`
   can change the files, and the result reads as unverified (behaviour 13).
-- A search index, external tracker sync (M20.5), reports and export (M20.6), the scheduler's
+- A search index, external tracker sync (M20.5), PDF reports and the portfolio (M20.6), the scheduler's
   `ticket_status` event source (SPEC-0342), links to costs of agent sessions (M19.10).
 - A JSON Schema of the kinds `work-item` and `work-store` under `docs/formats/`.
 
@@ -651,3 +753,5 @@ copied. Deviations from common trackers, on purpose:
   silently (behaviour 68).
 - **D9** An agent cannot plan (estimate, iteration, dates, urgency) without a person's
   confirmation for that call (behaviour 57).
+- **D10** Exports guard spreadsheet formulas and escape Markdown instead of writing ticket text
+  as it is (behaviour 88): common trackers' CSV exports open as formulas in spreadsheet programs.

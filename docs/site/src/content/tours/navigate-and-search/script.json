@@ -1,0 +1,95 @@
+{
+  "title": "From a name to its declaration, usages and callers",
+  "project": "throwaway demo project, a small Python shop with Pyright as language server; theme Ferris IDEA Dark",
+  "width": 1600,
+  "steps": [
+    {
+      "name": "open",
+      "drive": [
+        "open",
+        "shop/cart.py",
+        "--line",
+        "27",
+        "--column",
+        "25"
+      ],
+      "settle_ms": 2500,
+      "action": "Open shop/cart.py",
+      "caption": "The caret rests on a call of apply_discount in cart.py. The grey hints show how often each function is used and who changed it last.",
+      "alt": "Editor with cart.py: the class Cart with the methods add, subtotal_cents and total_cents, the caret in the call apply_discount on line 27",
+      "duration": 3400
+    },
+    {
+      "name": "search-everywhere",
+      "drive": [
+        "invoke",
+        "SearchEverywhere"
+      ],
+      "settle_ms": 900,
+      "action": "Press Shift twice",
+      "caption": "Shift twice opens Search Everywhere on the All tab.",
+      "alt": "Search Everywhere popup with the tabs All, Classes, Files, Symbols, Actions, Text and Endpoints and an empty search field listing recent files",
+      "duration": 2800
+    },
+    {
+      "name": "camel-humps",
+      "drive": [
+        "type-text",
+        "OrSe"
+      ],
+      "settle_ms": 1500,
+      "action": "Type OrSe",
+      "caption": "OrSe matches the word starts of OrderService. The row names the module and the file and line; Shift+Enter would open it in a split.",
+      "alt": "Search Everywhere with the query OrSe: under Symbols the class OrderService of shop.orders at orders.py:5 and a test function, under Actions Unindent Line or Selection",
+      "duration": 3600
+    },
+    {
+      "name": "close-search",
+      "drive": [
+        "dismiss"
+      ],
+      "settle_ms": 500,
+      "action": "Press Escape",
+      "caption": "Escape closes the popup; the caret is still on apply_discount.",
+      "alt": "Editor with cart.py again, the caret in the call apply_discount",
+      "duration": 2000
+    },
+    {
+      "name": "declaration",
+      "drive": [
+        "invoke",
+        "GotoDeclaration"
+      ],
+      "settle_ms": 2000,
+      "action": "Go to Declaration (Cmd+B)",
+      "caption": "Navigate › Declaration or Usages jumps to def apply_discount in pricing.py, which opens in a new tab.",
+      "alt": "Editor with pricing.py in a second tab, the caret on the function apply_discount on line 6",
+      "duration": 3000
+    },
+    {
+      "name": "usages",
+      "drive": [
+        "invoke",
+        "ShowUsages"
+      ],
+      "settle_ms": 2500,
+      "action": "Show Usages (Opt+Cmd+F7)",
+      "caption": "Show Usages lists every place that uses apply_discount, each with its file and line: the import and the call in cart.py.",
+      "alt": "Popup Usages of apply_discount (2) under the caret with two rows: the import line at shop/cart.py:4 and the call at shop/cart.py:27",
+      "duration": 3600
+    },
+    {
+      "name": "callers",
+      "drive": [
+        "invoke",
+        "CallHierarchy"
+      ],
+      "settle_ms": 3000,
+      "spot": "id=hierarchy-refresh",
+      "action": "Call Hierarchy (Ctrl+Opt+H)",
+      "caption": "Call Hierarchy shows who calls apply_discount, level by level: total_cents, then place of OrderService, then the tests. The Callees tab turns it around.",
+      "alt": "Hierarchy tool window on the right with the tabs Callers and Callees: apply_discount called by total_cents of class Cart, called by place of class OrderService and by test_total_includes_tax, and place called by test_order_service_records_revenue",
+      "duration": 4200
+    }
+  ]
+}

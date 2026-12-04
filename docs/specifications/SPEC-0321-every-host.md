@@ -1,6 +1,6 @@
 # SPEC-0321: Every host
 
-- **Version:** 7 · **Date:** 2026-11-26 (v7: window check of the macOS part attempted, section "Window check of 2026-11-26 (v7)"); 2026-11-18 (v6: `--help` and `-h` for every command, behaviour 1a, AK-23; off Unix nothing runs with less protection than on Unix, behaviour 8a, AK-24); 2026-11-11 (v5: a used pairing code closes the pairing window however the confirmation ends, and each side still reads the other's `no` when its own answer can no longer be sent, behaviour 17, AK-13; v4, Project Owner's decisions of 2026-11-09 evening: the host confirms storing a paired device before the window pins it, behaviour 17, AK-21; the Secret Service on Linux, debug builds on Linux keep keys in files too, behaviour 20, AK-22; v3: debug builds on macOS keep keys in the file store; v2: a backend older than the window is refused when connecting, behaviour 5a)
+- **Version:** 9 · **Date:** 2026-12-03 (v9: the single-file path on Windows hosts, behaviour 7a; a backend without a reattach socket ends with its connection, behaviour 8; UTF-16 output of host programs, behaviour 11a; the host's MCP family on Windows, behaviour 2; AK-26 to AK-29, after the Windows VM run of 2026-12-03); 2026-12-03 (v8: the upload to a Windows host as Base64 lines through PowerShell's `$input`, behaviour 5b, after the Windows VM run of 2026-12-03); 2026-11-26 (v7: window check of the macOS part attempted, section "Window check of 2026-11-26 (v7)"); 2026-11-18 (v6: `--help` and `-h` for every command, behaviour 1a, AK-23; off Unix nothing runs with less protection than on Unix, behaviour 8a, AK-24); 2026-11-11 (v5: a used pairing code closes the pairing window however the confirmation ends, and each side still reads the other's `no` when its own answer can no longer be sent, behaviour 17, AK-13; v4, Project Owner's decisions of 2026-11-09 evening: the host confirms storing a paired device before the window pins it, behaviour 17, AK-21; the Secret Service on Linux, debug builds on Linux keep keys in files too, behaviour 20, AK-22; v3: debug builds on macOS keep keys in the file store; v2: a backend older than the window is refused when connecting, behaviour 5a)
 - **Sources:** [`ADR-0025`](../adr/0025-network-security-for-remote-connections.md) (`GEN`, `STD`: Noise rev. 34, FIPS 203),
   [`ADR-0026`](../adr/0026-session-protocol-window-and-serve.md) (`GEN`),
   [`REMOTE_AND_MOBILE.md`](../architecture/REMOTE_AND_MOBILE.md) section M6.14 (`GEN`),
@@ -34,9 +34,11 @@ without SSH, by starting `ferris-idea serve --pair` there and pairing it with th
    `aarch64-apple-darwin`, `x86_64-pc-windows-gnu`, `aarch64-pc-windows-gnullvm`. `scripts/build-backends.sh`
    builds them into `dist/backends/<target>/` and writes `dist/backends/SHA256SUMS`; the CI workflow
    has a job per target. The result table of the last run on real platforms is kept in
-   the status file; a target that was only compiled is named as such. Windows builds leave out the
-   feature `mcp` (the host's `mcp.*` family and `ferris-idea-serve mcp`), because the database stack
-   below it does not build there yet; such a backend does not advertise that family. Linux builds
+   the status file; a target that was only compiled is named as such. (v9) Every build,
+   Windows included, has the feature `mcp` (the host's `mcp.*` family and `ferris-idea-serve mcp`),
+   so search, terminals and runs through `mcp.call` work on a Windows host too; until v9 Windows
+   builds left it out and answered `method not found: mcp.call` (Windows VM run of 2026-12-03). A
+   backend built with `--no-default-features` does not advertise that family. Linux builds
    compile OpenSSL in, so they need no `libssl` on the host. [GEN]
 3. Backends are looked up on the window's machine in this order: `FERRIS_IDEA_BACKENDS_DIR`, the folder
    `backends` beside the program, `../Resources/backends` of a macOS bundle. When the host has the
@@ -55,6 +57,13 @@ without SSH, by starting `ferris-idea serve --pair` there and pairing it with th
    place). A mismatch deletes the copy and refuses; an existing installed file is checked the same way
    before each start. A build that cannot run on the host (`--version` fails, for example the glibc
    build on a musl system) is refused and named. [GEN]
+5b. **(v8) Upload to a Windows host.** The build goes to the host's PowerShell on standard input as
+   Base64 lines of 48 KiB of the build each, which the script reads through `$input` and writes to
+   the `.part` file; progress records are switched off. A raw stream read with
+   `[Console]::OpenStandardInput()` got nothing through Win32-OpenSSH 10.4 (the upload hung at 0
+   bytes, Windows 11 Arm64 VM, 2026-12-03), because `powershell.exe` with redirected input reads
+   it itself for `$input`, and progress came as CLIXML on standard output. The SHA-256 check of
+   behaviour 5 is unchanged. [GEN]
 5a. A build on the window's machine or a file on the host can be stale although its version number
    matches. The window therefore compares what a backend serves, not what it is called: the answer
    to `session.hello` carries the backend's `minor` (ADR-0026 §4), and a backend whose `minor` is
@@ -67,11 +76,27 @@ without SSH, by starting `ferris-idea serve --pair` there and pairing it with th
    `scripts/build-backends.sh`"). Nothing is worked around. [GEN, ADR-0025 §8]
 7. After the bootstrap no host tool is used for project work: `fs.*`, `doc.*`, search, Git, terminals
    and runs are the backend's (SPEC-0317, SPEC-0318), so the host's shell no longer matters. The
-   old single-file path of SPEC-0121 (`Remote::read` and friends) stays POSIX-only and is
-   not offered for a host that is not POSIX. [GEN]
+   old single-file path of SPEC-0121 (`Remote::read` and friends) works on POSIX and Windows
+   hosts (behaviour 7a). [GEN]
+7a. **(v9) Single files on Windows.** Listing a folder, reading, the checked write, creating,
+   renaming, counting and deleting (SPEC-0121, SPEC-0253) ask the host's family once per host and
+   process (`sh` first, then the PowerShell probe of behaviour 4) and on Windows run Windows
+   PowerShell 5.1 instead of `sh`. Arguments reach the script only as Base64 of their UTF-8, so no
+   typed character becomes PowerShell syntax; names and contents come back as Base64, so the
+   console code page never changes a name; contents go in as Base64 lines through `$input` as in
+   behaviour 5b. The stamp of a file is its SHA-256 and size (`Get-FileHash` on the host) instead
+   of `cksum`; stamps stay opaque to callers. Paths are absolute on a drive (`C:\…` or `C:/…`);
+   UNC paths, a drive's root, `.`/`..` at the end and names Windows refuses or changes (SPEC-0317
+   behaviour 18a) are refused before anything runs. A write replaces the file with
+   `File.Replace`, which keeps its permissions. Deleting refuses a drive's root and folders that
+   hold the profile folder, compared without regard to case or separator, on the window and again
+   on the host. [GEN]
 8. On a Windows host the reattach socket does not exist (ADR-0025 §5 describes a Unix socket), so a
    broken SSH channel is recovered by starting a new backend and reconciling each document
-   (SPEC-0317 behaviour for a lost backend). The window says so in the connection log. [GEN]
+   (SPEC-0317 behaviour for a lost backend). The window says so in the connection log. (v9) As
+   nothing can resume its session, a backend without a reattach socket has no reattach period: it
+   ends as soon as its connection breaks or the window disconnects or closes, so no backend
+   process stays on the host (the Windows VM run of 2026-12-03 found them still running). [GEN]
 8a. **(v6) Off Unix, fail closed.** Where Ferris IDEA protects a file, folder or listener with Unix
    means (mode 0600/0700, an owner check, a Unix socket in a private folder), a build for another
    system (Windows) has no equivalent yet. There the operation is refused with an error that says
@@ -112,6 +137,11 @@ without SSH, by starting `ferris-idea serve --pair` there and pairing it with th
     cluster's TLS API). No port is opened on either side and no credential passes through
     Ferris IDEA. WSL is a local channel of Windows. On another system a `wsl://` host is refused and
     names the reason. [GEN, ADR-0025]
+11a. **(v9)** What a host program prints on standard error (and `remote_exec` on standard output)
+    is read as UTF-16LE when it starts with that byte order mark or looks like it (a NUL in at
+    least half of the odd positions and in none of the even ones), else as UTF-8. `wsl.exe` prints
+    its messages and the list of distributions in UTF-16LE even into a pipe, which read as UTF-8
+    showed a NUL after every letter. [GEN]
 12. Container and pod names that go away, a missing engine program and refused access are
     named with their cause and what to do, like SSH refusals. [GEN, ADR-0025 §8]
 
@@ -315,6 +345,27 @@ without SSH, by starting `ferris-idea serve --pair` there and pairing it with th
 - **AK-24** (v6, behaviour 8a) Each refusal off Unix is a `cfg(not(unix))` branch that returns the
   error; `cargo check --target x86_64-pc-windows-gnu` passes for the crates without C code that it
   touches (`core`, `debugger`, `session` where reached), and the Unix test suites are unchanged.
+- **AK-25** (v8, behaviour 5b) `bootstrap::tests::windows_scripts_check_the_hash_before_moving`:
+  the upload script reads `$input`, never `OpenStandardInput`, starts with progress off and checks
+  the hash before the move; `bootstrap::tests::upload_lines_decode_alone_and_join_to_the_build`:
+  every line but the last is a whole 48 KiB chunk without padding. On a real Windows host: open
+  until the next Windows VM run.
+- **AK-26** (v9, behaviour 7a) `files_windows::tests`: arguments reach the script only as Base64
+  (a name with `'`, `;`, `$(…)` and a backtick does not appear in the script text); drive paths are
+  accepted and UNC, relative, POSIX, root, `.`/`..`, data-stream, trailing-dot and device names
+  refused; the profile folder and what holds it are protected regardless of case and separator;
+  contents go in as lines that decode alone; the stamp matches `Get-FileHash` (SHA-256 of
+  `hello\n` and of nothing). On a real Windows host: open until the next Windows VM run.
+- **AK-27** (v9, behaviour 8) `serve::tests::without_a_reattach_socket_a_broken_session_ends_at_once`:
+  without a reattach socket the period is zero whatever `--reattach-minutes` says; with one the
+  default and the option apply as before.
+- **AK-29** (v9, behaviour 2) `scripts/build-backends.sh` builds both Windows targets with the
+  feature `mcp`; `cargo build -p ferris-idea-serve --target aarch64-pc-windows-gnullvm` with the
+  default features links. On a real Windows host `remote_backend_call` with `search_in_files`
+  answers: open until the next Windows VM run.
+- **AK-28** (v9, behaviour 11a) `console::tests`: `wsl.exe`'s message in UTF-16LE, with and
+  without a byte order mark and with letters outside ASCII, is decoded; UTF-8 and binary output
+  with scattered NULs stay as they are.
 
 ## Window check of 2026-11-26 (v7)
 Release bundle of `main` @ `558aa72a1` (1.4.0) on macOS 27.0.1, throwaway settings folder. None of

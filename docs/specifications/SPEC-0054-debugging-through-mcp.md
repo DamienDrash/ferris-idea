@@ -1,6 +1,7 @@
 # SPEC-0054: Debugging through MCP
 
-- **Version:** 6 · **Date:** 2026-11-16 (v6: registers, memory and disassembly of a stopped native session, behaviour 11, AK-6–8, OBS-0071 O5); 2026-11-16 (v5: `debug_sessions` lists the open sessions, behaviour 10, AK-5, OBS-0071 G5; deviation IMP-0446); 2026-11-13 (v4: Go programs and tests with Delve; v3: Python scripts through debugpy, waiting for a program that still runs, inspecting is logged; v2: pending breakpoints in the state, `source_map`)
+- **Version:** 7 · **Date:** 2026-12-04 (v7: behaviour 5 says that `debug_stop` checks the right
+  `debug`, as it has since SPEC-0053 v8 (#724); no change of behaviour); 2026-11-16 (v6: registers, memory and disassembly of a stopped native session, behaviour 11, AK-6–8, OBS-0071 O5); 2026-11-16 (v5: `debug_sessions` lists the open sessions, behaviour 10, AK-5, OBS-0071 G5; deviation IMP-0446); 2026-11-13 (v4: Go programs and tests with Delve; v3: Python scripts through debugpy, waiting for a program that still runs, inspecting is logged; v2: pending breakpoints in the state, `source_map`)
 - **Sources:** GEN (agents set breakpoints, run to them, step and inspect variables; F-070, F-071), STD
   (Debug Adapter Protocol: `launch`, `setBreakpoints`, `stopped`/`exited`/`terminated` events,
   `stackTrace`, `scopes`, `variables`, `evaluate`, `continue`/`next`/`stepIn`/`stepOut`, `disconnect`;
@@ -29,8 +30,10 @@ variables, expressions — under the user's `debug` right.
 4. `debug_resume` (`continue`, `next`, `step_in`, `step_out` on the thread that stopped last),
    `debug_evaluate` (expression in a frame, default the top frame; logged because it can change the
    program), `debug_variables` (children of a structured value). These need the `debug` right. [STD]
-5. `debug_stop` terminates the program and the adapter and returns the output; it needs no right, so
-   an agent can always clean up. [GEN]
+5. `debug_stop` terminates the program and the adapter and returns the output. Until v6 it needed no
+   right, so an agent could always clean up; **v7:** it checks the right `debug` like the other
+   debugging tools (SPEC-0053 v8: every tool that changes something checks a right, and stopping a
+   session ends a process), and an agent without it gets the refusal of SPEC-0053. [GEN, SPEC-0053]
 6. **Python (v3):** a program ending in `.py` is started with debugpy (`type` `python`, the
    internal console, only the project's own code) and the workspace's selected interpreter, as
    the window's Debug action does (SPEC-0091 v2); Developer Mode is not needed for it. Before,

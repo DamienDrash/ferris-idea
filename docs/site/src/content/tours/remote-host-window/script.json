@@ -1,0 +1,55 @@
+{
+  "title": "Edit a file on an SSH host",
+  "project": "throwaway local project; Remote Host connected to a throwaway SSH server on 127.0.0.1 with the made-up project demo-shop; theme Ferris IDEA Dark",
+  "width": 1600,
+  "steps": [
+    {
+      "name": "folder",
+      "settle_ms": 800,
+      "spot": "id=remote-field",
+      "action": "Start",
+      "caption": "The Remote Host tool window is connected to build-host. The header names the host and folder; the field holds the path, and the list shows the folder's entries, folders first.",
+      "alt": "Ferris IDEA window with the Remote Host tool window at the bottom: header build-host and the buttons SSH Terminal, Hosts, New File, New Folder, Rename, Delete and Start Backend; the Path field shows the demo-shop folder on the host, with .ferris-idea, .git, shop, tests and README.md below",
+      "duration": 3800
+    },
+    {
+      "name": "select-shop",
+      "drive": ["press", "Down Down Down", "--on", "id=remote-field"],
+      "settle_ms": 600,
+      "spot": "id=remote-row-3",
+      "action": "Select shop/",
+      "caption": "Arrow keys move through the list while the field keeps the focus.",
+      "alt": "The row shop/ is selected in the Remote Host list",
+      "duration": 3000
+    },
+    {
+      "name": "into-shop",
+      "drive": ["press", "Enter", "--on", "id=remote-field"],
+      "settle_ms": 2500,
+      "spot": "id=remote-field",
+      "action": "Press Enter",
+      "caption": "Enter on a folder lists it; the path in the field follows.",
+      "alt": "The Path field shows demo-shop/shop and the list holds .., __init__.py, cart.py and server.py",
+      "duration": 3400
+    },
+    {
+      "name": "select-cart",
+      "drive": ["press", "Down Down", "--on", "id=remote-field"],
+      "settle_ms": 600,
+      "spot": "id=remote-row-2",
+      "action": "Select cart.py",
+      "caption": "Select the file to edit.",
+      "alt": "The row cart.py is selected in the Remote Host list",
+      "duration": 2800
+    },
+    {
+      "name": "open-cart",
+      "drive": ["press", "Enter", "--on", "id=remote-field"],
+      "settle_ms": 3000,
+      "action": "Press Enter",
+      "caption": "Enter on a file copies it into your cache folder and opens it in an editor, highlighted as locally. Saving uploads it, and a file changed on the host since you read it is never overwritten by a save alone.",
+      "alt": "The editor shows cart.py with the dataclasses Item and Cart in a tab, while the Remote Host list below still shows the shop folder with cart.py selected",
+      "duration": 4400
+    }
+  ]
+}

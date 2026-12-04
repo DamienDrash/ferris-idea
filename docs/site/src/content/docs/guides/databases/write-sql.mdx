@@ -1,0 +1,86 @@
+---
+title: Write SQL with completion and inspections
+description: Complete tables, columns and join conditions from the live schema, catch unknown names and unsafe changes before they run, and reuse statements from the query history.
+sidebar:
+  order: 3
+---
+import ShortcutFinder from '../../../../components/ShortcutFinder.astro';
+import ToolExplorer from '../../../../components/ToolExplorer.astro';
+import Status from '../../../../components/Status.astro';
+
+In a console or a `.sql` file bound to a connection, the editor knows that connection's schema. It
+completes names, marks the ones that do not exist, warns about changes that would touch every row,
+and keeps the statements you ran. Completion, inspections and query history: <Status is="works" />.
+
+## Before you start
+
+A console or a `.sql` file bound to a connection:
+[Query and edit data](/guides/databases/query-and-edit/#open-a-console).
+
+## Complete names
+
+Press <kbd>⌃</kbd><kbd>Space</kbd> (<kbd>Ctrl</kbd><kbd>Space</kbd>). After `FROM`, `JOIN`,
+`INTO` and `UPDATE`, the list also opens by itself when you type the space.
+
+| Where the caret is | What is offered |
+|---|---|
+| After `FROM`, `JOIN`, `INTO`, `UPDATE`, `TABLE` | Tables and views: the current schema first, then the others. System schemas only when you type their name. |
+| After `alias.` | The columns of that table only. |
+| After `JOIN` | Ready join clauses built from real foreign keys, with aliases, for example `item i on m.sku = i.sku`. |
+| Elsewhere in a statement | The columns of the statement's tables, then keywords. |
+| Inside a string or a comment | Nothing. |
+
+Each entry names its kind and schema at the right, for example `table · public`. Names that need
+quotes are inserted with them. Before completing, the editor checks whether the schema changed (at
+most every 2 seconds), so a table created in another program shows up without a refresh.
+
+Functions, parameters and the columns of a `WITH` query are not completed yet.
+
+## Catch mistakes before you run
+
+The editor checks each statement against the connection's schema and underlines what it finds.
+The same problems are listed in the **Problems** tool window under "SQL".
+
+| Problem | Severity | Example message |
+|---|---|---|
+| Unknown table | error | unknown table `custmer` |
+| Unknown column | error | unknown column `emial` in `customer` |
+| Change without `WHERE` | warning | DELETE without WHERE removes every row of `stock`; add a WHERE clause (or `WHERE true` …) |
+| Foreign key MySQL ignores | warning | MySQL ignores REFERENCES in the definition of column `customer_id`; … |
+
+- On an unknown name, <kbd>⌥</kbd><kbd>↩</kbd> (<kbd>Alt</kbd><kbd>Enter</kbd>) offers **Replace
+  with `name`** for up to three close matches.
+- Tables a script creates are known to its later statements, and the columns of a `WITH` query are
+  checked against the query.
+- The warning about a change without `WHERE` also appears in orange after the statement. Write
+  `WHERE true` when you mean every row.
+
+Type checks and ambiguous column names are not inspected yet.
+
+## Reuse a statement from the history
+
+1. Click **History** in the console bar, or press <kbd>⌥</kbd><kbd>⌘</kbd><kbd>E</kbd>
+   (<kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>E</kbd>).
+2. Click a statement to insert it at the caret. <kbd>Esc</kbd> or a click outside closes the list.
+
+The history is per connection and project, newest first, at most 500 entries; a repeated statement
+appears once, failed ones in the error colour. It lives in your settings folder under
+`sql-history/` (folder mode 700, files mode 600), not in the project. Statements that contain a
+password are not kept.
+
+## Rename a table or column across the project
+
+Select the object in the Database tool window and press <kbd>⇧</kbd><kbd>F6</kbd> (**Rename…**).
+The dialog shows the statement for the database and the places in the project's `.sql` files that
+name the object. See [Explore and change a schema](/guides/databases/schema/#rename-an-object).
+
+## Keys
+
+<ShortcutFinder ids={['CodeCompletion', 'ShowIntentionActions', 'Console.History.Browse']} />
+
+## For agents
+
+The same completion, inspections and history are tools. They need the permission `read-schema` on
+the connection (`sql_history` needs `read-data`, because past statements contain values).
+
+<ToolExplorer names={['complete_sql', 'inspect_sql', 'sql_history', 'sql_refactorings_at']} />

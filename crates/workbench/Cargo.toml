@@ -56,6 +56,8 @@ workspace = true
 [dev-dependencies]
 # The SSH test host runs inside the test process (`ferris_idea_remote::testing`, feature `test-host`).
 ferris-idea-remote = { workspace = true, features = ["test-host"] }
+# The host side of an in-process remote project: a real headless Delve attach (SPEC-0322 AK-18).
+ferris-idea-host.workspace = true
 duckdb.workspace = true
 wat = "1"
 # known_hosts lines of the room link window test (SPEC-0323 v7).

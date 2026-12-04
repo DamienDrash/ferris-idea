@@ -46,7 +46,8 @@ pub struct HostOptions {
     pub mcp: Option<Arc<dyn McpBridge>>,
     /// Start the language server pool and follow the documents (off in tests without servers).
     pub language_servers: bool,
-    /// The shell of `term.open` (default: `$SHELL` of the host account, else `/bin/sh`).
+    /// The shell of `term.open` (default on Unix: `$SHELL` of the host account, else `/bin/sh`; on
+    /// Windows: PowerShell 7, else Windows PowerShell, else `%ComSpec%`; `SPEC-0318` behaviour 17a).
     pub shell: Option<String>,
     /// The host's trust list that `run.trust` adds to (default: the settings folder's).
     pub trust_file: Option<PathBuf>,

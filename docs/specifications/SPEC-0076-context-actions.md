@@ -1,6 +1,7 @@
 # SPEC-0076: Context actions from the editor (Alt+Enter)
 
-- **Version:** 13 · **Date:** 2026-11-19 (v13: a row's submenu goes left of the list when the window's right edge would cut it off, behaviour 19, AK-16; window check after #1046, OBS-0100 SM1); 2026-11-19 (v12 (v10 was set aside for it): the list opens at once with Ferris IDEA's own offers, the language server's actions join it, behaviour 18, AK-15; window check 2026-11-18, F-081/F-033: the menu came after 3–5 s); 2026-11-18 (v11: Run, Debug and Profile at a run marker, behaviour 14; a submenu per
+- **Version:** 14 · **Date:** 2026-12-04 (v14: behaviour 6 names the MCP tool `code_actions`; there
+  never was a tool `list_code_actions`; no change of behaviour); 2026-11-19 (v13: a row's submenu goes left of the list when the window's right edge would cut it off, behaviour 19, AK-16; window check after #1046, OBS-0100 SM1); 2026-11-19 (v12 (v10 was set aside for it): the list opens at once with Ferris IDEA's own offers, the language server's actions join it, behaviour 18, AK-15; window check 2026-11-18, F-081/F-033: the menu came after 3–5 s); 2026-11-18 (v11: Run, Debug and Profile at a run marker, behaviour 14; a submenu per
   intention with Disable and the intention settings, behaviour 15; the preview as a before/after pane
   beside the list, behaviour 16; MCP `context_actions` and `apply_context_action`, behaviour 17;
   OBS-0096 AE1 and AE2); 2026-11-16 (v9: Quick Actions open the context actions, behaviour 13, AK-10; eleventh package of docs/research/KEYMAP_COVERAGE.md); 2026-11-13 (v2: problems on the caret's line count; hand test; v3: preview
@@ -49,7 +50,8 @@ editor.
 5. **Apply:** the chosen action is planned again on the editor's current text (edits and server
    commands, lazily computed actions resolved first, SPEC-0041 v2). The whole action is one undo group
    across all files it changes (SPEC-0193). The status bar names the action and whether it worked. [GEN]
-6. The MCP counterparts are `list_code_actions` and `apply_code_action` with a preview by default
+6. The MCP counterparts are `code_actions` (v14: written `list_code_actions` until v13) and
+   `apply_code_action` with a preview by default
    (SPEC-0041); they work on the saved file. [ADR-0008]
 7. **Preview:** the key of `QuickJavaDoc` in the popup turns a preview of the selected action on or off.
    The preview plans the action without applying it (resolving it if needed) and shows, per file, the

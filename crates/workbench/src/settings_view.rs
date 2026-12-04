@@ -2997,10 +2997,21 @@ fn build_tools_info(root: Option<&Path>) -> Vec<(String, bool)> {
 /// The Languages & Frameworks page: each language's server, or what to install (`SPEC-0129`
 /// behaviour 5, IMP-0019).
 fn languages_info() -> Vec<(String, bool)> {
-    ferris_idea_languages::servers::overview()
+    languages_lines(ferris_idea_languages::servers::overview())
+}
+
+/// The lines of [`languages_info`]; a language without server candidates (SQL, `.properties`) is
+/// served by Ferris IDEA itself and is not missing anything.
+fn languages_lines(
+    overview: Vec<ferris_idea_languages::servers::LanguageServers>,
+) -> Vec<(String, bool)> {
+    overview
         .into_iter()
         .map(|l| match l.selected {
             Some(program) => (format!("{}: {program}", l.language), false),
+            None if l.candidates.is_empty() => {
+                (format!("{}: built in (Ferris IDEA)", l.language), false)
+            }
             None => {
                 let hint = l
                     .candidates
@@ -4741,7 +4752,33 @@ fn forget_plugin_runs(file: &str) {
 
 #[cfg(test)]
 mod tests {
-    use super::{extends_query, list_key, models_note, searchable_text};
+    use super::{extends_query, languages_lines, list_key, models_note, searchable_text};
+
+    /// SPEC-0129 behaviour 5: SQL and `.properties`, which Ferris IDEA serves itself, are not
+    /// shown as missing; a language without its server still is.
+    #[test]
+    fn built_in_languages_are_not_missing() {
+        let lines = languages_lines(ferris_idea_languages::servers::overview());
+        for built_in in ["sql", "properties"] {
+            let line = lines
+                .iter()
+                .find(|(l, _)| l.starts_with(&format!("{built_in}:")))
+                .unwrap_or_else(|| panic!("{built_in} not listed: {lines:?}"));
+            assert_eq!(
+                line,
+                &(format!("{built_in}: built in (Ferris IDEA)"), false)
+            );
+        }
+        let mut overview = ferris_idea_languages::servers::overview();
+        overview.retain(|l| !l.candidates.is_empty());
+        let mut first = overview.remove(0);
+        first.selected = None;
+        let missing = languages_lines(vec![first]);
+        assert!(
+            missing[0].1 && missing[0].0.contains("missing"),
+            "{missing:?}"
+        );
+    }
 
     /// SPEC-0105 v3 AK-6: the committed text is what is searched, not the key behind it.
     #[test]

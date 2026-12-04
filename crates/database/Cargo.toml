@@ -24,6 +24,7 @@ serde_json = { version = "1", features = ["preserve_order"] }
 sha2 = "0.10"
 thiserror.workspace = true
 toml.workspace = true
+toml_edit.workspace = true
 tokio = { workspace = true, features = ["rt", "sync", "time", "net"] }
 tokio-postgres.workspace = true
 oracle = "0.6.3"

@@ -1557,6 +1557,11 @@ impl WorkbenchView {
                 let alive = this.update(cx, |this, cx| {
                     this.sync_bookmarks(cx);
                     this.expire_status(cx);
+                    // A connection saved by an agent shows without a restart (SPEC-0089 v18
+                    // behaviour 30).
+                    if let Some(db) = this.database.clone() {
+                        db.update(cx, |d, cx| d.reload_if_changed(cx));
+                    }
                 });
                 if alive.is_err() {
                     break;

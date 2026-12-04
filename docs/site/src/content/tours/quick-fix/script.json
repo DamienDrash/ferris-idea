@@ -1,0 +1,53 @@
+{
+  "title": "Fix a problem with a context action",
+  "project": "throwaway demo project, a small Python shop with Pyright as language server; theme Ferris IDEA Dark",
+  "crop": [
+    0.35,
+    0,
+    0.65,
+    0.5
+  ],
+  "width": 1600,
+  "steps": [
+    {
+      "name": "problem",
+      "drive": [
+        "open",
+        "tests/test_cart.py",
+        "--line",
+        "15",
+        "--column",
+        "42"
+      ],
+      "settle_ms": 2500,
+      "action": "Open tests/test_cart.py",
+      "caption": "with_tax is used but not imported: the language server underlines it in red, and the indicator at the top right counts one error.",
+      "alt": "Editor with test_cart.py: on line 15 the name with_tax is underlined with a red wavy line, and the indicator at the top right shows one error",
+      "duration": 3600
+    },
+    {
+      "name": "actions",
+      "drive": [
+        "invoke",
+        "ShowIntentionActions"
+      ],
+      "settle_ms": 2500,
+      "action": "Press Option+Enter",
+      "caption": "Option+Enter (Alt+Enter) lists what can be done here: import with_tax from shop.pricing, or make it a parameter. F1 would preview the change.",
+      "alt": "Context action list below line 15 with Import 'with_tax' from 'shop.pricing' selected and Create parameter 'with_tax', and the hint F1 toggles preview",
+      "duration": 4000
+    },
+    {
+      "name": "applied",
+      "drive": [
+        "press",
+        "enter"
+      ],
+      "settle_ms": 2500,
+      "action": "Press Enter",
+      "caption": "Enter applies the fix: the import is added at the top of the file, and the error is gone.",
+      "alt": "Editor with test_cart.py: line 3 now imports with_tax from shop.pricing, the underline is gone and the indicator shows a check mark",
+      "duration": 3600
+    }
+  ]
+}

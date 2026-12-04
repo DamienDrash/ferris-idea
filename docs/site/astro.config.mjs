@@ -29,11 +29,28 @@ export default defineConfig({
         'Documentation of Ferris IDEA, a Rust-native IDE with a built-in SQL client, where you and the AI you choose build software together.',
       logo: { dark: '../design/assets/idecraft-symbol.svg', light: '../design/assets/idecraft-symbol-light.svg', alt: 'Ferris IDEA' },
       favicon: '/favicon.svg',
+      // The card that X, Mastodon, chat apps and search results show for a link to the site: the
+      // social preview of the repository (docs/design/assets/idecraft-social-preview.png).
+      head: [
+        { tag: 'meta', attrs: { property: 'og:image', content: `${site}${base}/social-preview.png` } },
+        { tag: 'meta', attrs: { property: 'og:image:width', content: '1280' } },
+        { tag: 'meta', attrs: { property: 'og:image:height', content: '640' } },
+        {
+          tag: 'meta',
+          attrs: { property: 'og:image:alt', content: 'Ferris IDEA. Your IDE. Your database. Your model.' },
+        },
+        { tag: 'meta', attrs: { name: 'twitter:image', content: `${site}${base}/social-preview.png` } },
+      ],
       social: [{ icon: 'github', label: 'Ferris IDEA on GitHub', href: 'https://github.com/DamienDrash/ferris-idea' }],
       editLink: { baseUrl: 'https://github.com/DamienDrash/ferris-idea/edit/main/docs/site/' },
-      // i18n-ready: English is the root locale; a translation adds a folder and an entry here.
+      // English is the root locale and canonical; a translation adds a folder and an entry here
+      // (docs/TRANSLATIONS.md). A page without a translation is shown in English with Starlight's
+      // notice that it is not translated yet.
       defaultLocale: 'root',
-      locales: { root: { label: 'English', lang: 'en' } },
+      locales: {
+        root: { label: 'English', lang: 'en' },
+        'zh-cn': { label: '简体中文', lang: 'zh-CN' },
+      },
       lastUpdated: false,
       credits: false,
       customCss: [

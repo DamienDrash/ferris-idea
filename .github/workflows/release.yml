@@ -171,11 +171,70 @@ jobs:
           path: out/*
           if-no-files-found: error
 
+  # The MCP server as an MCP client or a registry monitor starts it, from the files of this run
+  # (scripts/mcpb/conformance.py; docs/PACKAGING.md, "After a release"): the bundle unpacked into
+  # an empty folder with an empty HOME and no Ferris IDEA, where the handshake must succeed and
+  # every tool call name the missing IDE; then this run's Debian package installed as a user
+  # installs it, the bundle starting it (its tools and their input schemas, a tool call, a project
+  # folder that does not exist), the IDE's server with every tool offered, and server.json, the
+  # bundle's manifest and the version in agreement. Both architectures, and the launcher alone
+  # on macOS. Nothing reaches the draft release, and so the MCP Registry, when one of them fails.
+  mcp-check:
+    name: MCP server ${{ matrix.os }} ${{ matrix.arch }}
+    needs: [version, linux, mcpb]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-24.04, os: linux, arch: x86_64, deb: amd64 }
+          - { runner: ubuntu-24.04-arm, os: linux, arch: aarch64, deb: arm64 }
+          - { runner: macos-15, os: macos, arch: arm64 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: mcpb
+          path: mcpb
+      - name: The launcher's tests, and the bundle without Ferris IDEA
+        run: |
+          set -euo pipefail
+          python3 -I scripts/mcpb/launcher_test.py
+          python3 -I scripts/mcpb/conformance.py bundle "mcpb/ferris-idea-mcp-$VERSION.mcpb"
+      - name: server.json, the bundle and the version agree
+        run: python3 -I scripts/mcpb/conformance.py release server.json "mcpb/ferris-idea-mcp-$VERSION.mcpb" "$VERSION"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: matrix.os == 'linux'
+        with:
+          name: linux-${{ matrix.arch }}
+          path: linux
+      - name: Install this run's Debian package as a user does
+        if: matrix.os == 'linux'
+        run: |
+          set -euo pipefail
+          sudo apt-get update -q
+          # python3-jsonschema from Ubuntu's archive: the tools' input schemas are checked as JSON Schema.
+          sudo apt-get install -y -q python3-jsonschema "./linux/ferris-idea_${VERSION}_${{ matrix.deb }}-unsigned.deb"
+          python3 -I -c 'import jsonschema'
+          ferris-idea --version
+      - name: The bundle and the IDE's MCP server with Ferris IDEA installed
+        if: matrix.os == 'linux'
+        run: |
+          set -euo pipefail
+          python3 -I scripts/mcpb/conformance.py bundle "mcpb/ferris-idea-mcp-$VERSION.mcpb" --program /usr/bin/ferris-idea
+          project=$(mktemp -d)
+          python3 -I scripts/mcpb/conformance.py server -- /usr/bin/ferris-idea mcp "$project" --tools all
+
   # Writes to the release, never to a published one. It adds exactly the files the build jobs
   # produced, so the provenance covers what CI built and nothing else.
   draft:
     name: Provenance, files to the draft release
-    needs: [version, linux, mcpb]
+    needs: [version, linux, mcpb, mcp-check]
     if: github.event_name == 'push' || inputs.action == 'draft'
     runs-on: ubuntu-24.04
     timeout-minutes: 30

@@ -3,6 +3,12 @@
 
 use crate::*;
 
+/// Host folders of the agents' remote Java sessions by server and session id: `debug_hot_swap`
+/// names their changed files on the host (`SPEC-0322` v10 behaviour 19).
+static REMOTE_JAVA: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashMap<(usize, u64), String>>,
+> = std::sync::LazyLock::new(Default::default);
+
 #[tool_router(router = remote_project_router, vis = "pub(crate)")]
 impl IdeServer {
     #[tool(
@@ -340,14 +346,30 @@ impl IdeServer {
             &log_root,
             serde_json::json!({ "time": unix_time(), "tool": "remote_debug_start", "host": args.host, "folder": args.folder, "plan": plan["name"] }),
         )?;
-        self.finish_remote_debug(tokio::task::spawn_blocking(move || {
-            let debug = ferris_idea_remote::host_debug::start_host_debug(
+        let java = kind == ferris_idea_debugger::Kind::Java;
+        let host_root = root.clone();
+        let task = tokio::task::spawn_blocking(move || {
+            let mut debug = ferris_idea_remote::host_debug::start_host_debug(
                 &link,
                 kind.adapter_name(),
                 params,
                 None,
             )
             .map_err(|e| ferris_idea_debugger::DapError::Start(e.message))?;
+            if java {
+                // Settings, hot swap and exception types go to the jdtls on the host; the agent's
+                // paths are host paths, so the host folder stands in (SPEC-0322 v10 behaviour 19).
+                use ferris_idea_remote::host_debug::{java_exception_types, java_host};
+                let session = debug.adapter.session.clone();
+                debug.client = debug
+                    .client
+                    .with_exception_types(java_exception_types(&link, &session))
+                    .with_host(Box::new(java_host(
+                        &link,
+                        &session,
+                        std::path::Path::new(&root),
+                    )));
+            }
             let (mut launch, id) = (launch, kind.adapter_name());
             if let Some(c) = &debug.adapter.classpath {
                 launch["modulePaths"] = c["modules"].clone();
@@ -386,8 +408,69 @@ impl IdeServer {
             let (mut session, placed) = started?;
             let state = session.wait_state(wait, DEBUG_FRAMES)?;
             Ok((session, placed, state))
-        }))
-        .await
+        });
+        let started = self.finish_remote_debug(task).await?;
+        if java {
+            self.remember_remote_java(&started, host_root);
+        }
+        Ok(started)
+    }
+
+    /// Notes the host folder of a started remote Java session for `debug_hot_swap`.
+    fn remember_remote_java(&self, started: &CallToolResult, root: String) {
+        let id = serde_json::to_value(started)
+            .ok()
+            .and_then(|v| v["content"][0]["text"].as_str().map(str::to_owned))
+            .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+            .and_then(|v| v["session"].as_u64());
+        if let (Some(id), Ok(mut roots)) = (id, REMOTE_JAVA.lock()) {
+            roots.insert((self.debug_key(), id), root);
+        }
+    }
+
+    /// The debug link to a remote project this server holds, while it is connected: it follows
+    /// the project's connection, so a session waits through a break and goes on after
+    /// `remote_project_reconnect`, and ends with a reason once the project is closed
+    /// (`SPEC-0322` v13 behaviour 19).
+    pub(crate) fn held_link(
+        &self,
+        host: &str,
+        folder: &str,
+    ) -> Option<ferris_idea_remote::host_debug::HostLink> {
+        use ferris_idea_remote::host_debug::{HostLink, Reach};
+        let key = format!("{host}|{folder}");
+        let projects = self.remote_projects.clone();
+        projects
+            .lock()
+            .ok()?
+            .get(&key)
+            .and_then(|p| p.session.connection())?;
+        Some(HostLink::Held(Arc::new(move || {
+            // A reconnection holds the map; meanwhile the project counts as away.
+            match projects.try_lock() {
+                Ok(map) => match map.get(&key) {
+                    Some(p) => p.session.connection().map_or(Reach::Away, Reach::Connected),
+                    None => Reach::Closed,
+                },
+                Err(std::sync::TryLockError::WouldBlock) => Reach::Away,
+                Err(std::sync::TryLockError::Poisoned(_)) => Reach::Closed,
+            }
+        })))
+    }
+
+    fn debug_key(&self) -> usize {
+        Arc::as_ptr(&self.debug_sessions) as *const () as usize
+    }
+
+    /// The host folder of remote Java session `id`; `forget` drops it (the session ended).
+    pub(crate) fn remote_java_root(&self, id: u64, forget: bool) -> Option<String> {
+        let mut roots = REMOTE_JAVA.lock().ok()?;
+        let key = (self.debug_key(), id);
+        if forget {
+            roots.remove(&key)
+        } else {
+            roots.get(&key).cloned()
+        }
     }
 
     #[tool(
@@ -399,13 +482,23 @@ impl IdeServer {
     ) -> Result<CallToolResult, McpError> {
         let runtime = ferris_idea_debugger::Runtime::parse(&args.runtime).ok_or_else(|| {
             McpError::invalid_params(
-                format!("runtime `{}`: native, python, node or java", args.runtime),
+                format!(
+                    "runtime `{}`: native, python, node, java or go",
+                    args.runtime
+                ),
                 None,
             )
         })?;
-        if runtime == ferris_idea_debugger::Runtime::Go {
+        // Go only as a headless Delve server on a port of the host's loopback, which speaks DAP
+        // itself (SPEC-0322 v7 behaviour 10, AK-18); other Go programs are started instead.
+        if runtime == ferris_idea_debugger::Runtime::Go
+            && (args.port.is_none()
+                || args.pid.is_some()
+                || args.container.is_some()
+                || args.pod.is_some())
+        {
             return Err(McpError::invalid_params(
-                "Go programs on a host are debugged by starting them (remote_debug_start), not by attaching (SPEC-0147 v3)",
+                "Go on a host: attach to a headless Delve server by its `port` on the host's loopback, or start the program (remote_debug_start, SPEC-0147 v3)",
                 None,
             ));
         }
@@ -591,7 +684,8 @@ impl IdeServer {
         )?;
         let out = result.map_err(|e| McpError::invalid_params(e.to_string(), None))?;
         let cap = |b: &[u8]| {
-            let text = String::from_utf8_lossy(b);
+            // UTF-16 output of Windows programs (`wsl.exe`) decoded, not NUL after every letter.
+            let text = ferris_idea_remote::console_text(b);
             text.chars().take(256 * 1024).collect::<String>()
         };
         json_result(serde_json::json!({

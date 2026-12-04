@@ -1,6 +1,8 @@
 # SPEC-0347: Sandbox for agent processes on the desktop
 
-- **Version:** 1 · **Date:** 2026-11-18
+- **Version:** 2 · **Date:** 2026-12-04 (v2 2026-12-04, v1 2026-11-18)
+- **Changes in v2:** the agent host starts every hosted agent through this module (behaviour 14;
+  SPEC-0348 v4 behaviours 38–42), so that follow-up leaves Out of scope.
 - **Sources:** `GEN` (process sandboxes: deny by default, allowed file system roots, network
   egress through a filtering proxy that the sandbox alone may reach, fail closed when the sandbox
   cannot be applied; HTTP `CONNECT` tunnels; addresses that must not be reached through a name:
@@ -134,6 +136,13 @@ applied. The policy can be shown and checked over MCP before any agent uses it.
     chosen at launch). On Linux a policy with hosts is answered as not valid (behaviour 10). It
     needs no right and changes nothing. [ADR-0008, ADR-0023 rule 7]
 
+### Agent host (v2)
+14. The agent host of SPEC-0348 starts every hosted agent with `SandboxCommand` and nothing else:
+    its policy is built from the workspace, the agent's program files, a private temporary folder
+    and the person's `[agent.sandbox]` (SPEC-0348 v4 behaviours 38, 39, 42); a refusal of this
+    module refuses the start with its reason (SPEC-0348 v4 behaviour 40); and the summary of
+    behaviour 12 is shown per agent (SPEC-0348 v4 behaviour 41). [GEN]
+
 ## Acceptance criteria
 - **AK-1** Validation refuses a relative root, a missing root, `/`, the home folder and a folder
   above it, a path with `"`, more than 32 roots, a bare `*`, `*.com`, a wildcard inside a label, a
@@ -161,9 +170,12 @@ applied. The policy can be shown and checked over MCP before any agent uses it.
   hosts; with a bad entry it answers `valid: false` and the problem; on macOS it includes the
   profile (`crates/mcp/tests/it/sandbox.rs`).
 
+- **AK-8** v2: the agent host starts a hosted agent only inside this module's sandbox and refuses
+  the start with this module's reason (SPEC-0348 v4 AK-12, AK-13) (behaviour 14).
+
 ## Out of scope
-- Starting agents in the sandbox from the agent host and showing the summary in its view (M19.5;
-  named follow-up of this spec), and choosing a policy per agent in the window.
+- Choosing a policy per agent in the window (the agent host's start in the sandbox and its summary
+  are behaviour 14 since v2).
 - The network allowlist on Linux (behaviour 10): a Unix socket bound into the network namespace
   that leads to the proxy, or an equivalent. A seccomp filter that blocks Unix sockets so that
   kernels before Landlock ABI 9 can be used. Both keep the protection of behaviour 8; neither is a

@@ -2,7 +2,7 @@
     import Foundation
     import Security
 
-    /// The app's self-test (SPEC-0326 behaviours 9 and 28): the path of a person through the same
+    /// The app's self-test (SPEC-0326 behaviours 9, 28 and 40): the path of a person through the same
     /// model, driven by `SIMCTL_CHILD_FERRIS_IDEA_SELFTEST_*`. Debug builds only: a release build has
     /// no code that confirms digits by itself. `scripts/mobile-selftest.py` compares the digits with
     /// the host's, changes the file on the host when asked and checks what the app saved.
@@ -97,7 +97,122 @@
                 return fail("save after resume")
             }
             say("saved after resume")
+            guard await terminalAndTests(model, project, say: say) else { return fail("v5") }
+            let branch = env["FERRIS_IDEA_SELFTEST_BRANCH"] ?? "selftest-phone"
+            guard await gitAndDebug(model, project, branch: branch, say: say) else {
+                return fail("v5")
+            }
             say("PASS")
+        }
+
+        /// v5 (behaviour 40): a new branch pushed to the host's remote, and a Python program
+        /// debugged to a breakpoint, a variable read, a step and its end.
+        static func gitAndDebug(
+            _ model: AppModel, _ project: RemoteProject, branch: String, say: (String) -> Void
+        ) async -> Bool {
+            func fail(_ step: String) -> Bool {
+                say("FAIL \(step) \(model.error ?? "?")")
+                return false
+            }
+            guard await model.run({ try project.createBranch(name: branch) }) != nil,
+                let branches = await model.run({ try project.gitBranches() }),
+                branches.branches.first(where: \.current)?.name == branch
+            else { return fail("create branch") }
+            guard let pushed = await model.run({ try project.push() }), pushed.ok else {
+                return fail("push")
+            }
+            say("pushed branch=\(branch)")
+            let marks = [Breakpoint(path: "selftest_debug.py", line: 2)]
+            guard
+                let debug = await model.run({
+                    try project.startDebug(name: "selftest-debug", breakpoints: marks)
+                })
+            else { return fail("debug start") }
+            var output = ""
+            func settle() async -> DebugState? {
+                for _ in 0..<60 {
+                    guard let u = await model.run({ try debug.state(waitMs: 500) }) else {
+                        return nil
+                    }
+                    output += u.output
+                    switch u.state {
+                    case .stopped, .ended: return u.state
+                    default: continue
+                    }
+                }
+                return nil
+            }
+            func value(_ frame: Int64, _ name: String) async -> String? {
+                let scopes = await model.run { try debug.variables(frame: frame) } ?? []
+                return scopes.flatMap(\.variables).first(where: { $0.name == name })?.value
+            }
+            guard case .stopped(_, _, _, let frames) = await settle(), let top = frames.first,
+                top.path == "selftest_debug.py", top.line == 2
+            else { return fail("breakpoint") }
+            let a = await value(top.id, "a") ?? "-"
+            guard await model.run({ try debug.stepOver() }) != nil,
+                case .stopped(_, _, _, let next) = await settle(), let step = next.first
+            else { return fail("step over") }
+            let total = await value(step.id, "total") ?? "-"
+            guard await model.run({ try debug.resume() }) != nil,
+                case .ended(let code, _) = await settle()
+            else { return fail("continue") }
+            say(
+                "debug stopped=\(top.line) a=\(a) stepped=\(step.line) total=\(total) "
+                    + "exit=\(code.map(String.init) ?? "-") output=\(output.contains("debug result 5"))")
+            return true
+        }
+
+        /// v5 (behaviour 40): a terminal on the host and a test run with its report.
+        static func terminalAndTests(
+            _ model: AppModel, _ project: RemoteProject, say: (String) -> Void
+        ) async -> Bool {
+            func fail(_ step: String) -> Bool {
+                say("FAIL \(step) \(model.error ?? "?")")
+                return false
+            }
+            guard let term = await model.run({ try project.openTerminal(cols: 80, rows: 24) })
+            else { return fail("terminal") }
+            guard
+                await model.run({ () throws -> Void in
+                    try term.write(text: "echo selftest-$((6*7))")
+                    try term.key(key: .enter)
+                }) != nil
+            else { return fail("terminal write") }
+            var shown = ""
+            for _ in 0..<40 where !shown.contains("selftest-42") {
+                if let out = await model.run({ try term.read(waitMs: 500) }), let t = out.text {
+                    shown = t
+                }
+            }
+            guard shown.contains("selftest-42") else { return fail("terminal output") }
+            say("terminal output=selftest-42")
+            guard await model.run({ try term.closeShell() }) != nil else {
+                return fail("terminal close")
+            }
+            guard let configs = await model.run({ try project.runConfigurations() }),
+                let name = configs.tests.first
+            else { return fail("no test configuration") }
+            guard let run = await model.run({ try project.startRun(name: name) }) else {
+                return fail("test run")
+            }
+            var finished = false
+            for _ in 0..<60 where !finished {
+                finished = await model.run({ try run.output(waitMs: 500) })?.finished ?? false
+            }
+            guard finished else { return fail("test run did not end") }
+            var report: TestReport?
+            for _ in 0..<25 where report == nil {
+                report = await Task.detached { run.testReport() }.value
+                if report == nil { try? await Task.sleep(for: .milliseconds(200)) }
+            }
+            guard let report else { return fail("no test report") }
+            let c = report.counts
+            let failed = report.tests.filter { $0.status == .failed }.map(\.name)
+            say(
+                "tests \(name) passed=\(c.passed) failed=\(c.failed) skipped=\(c.skipped) "
+                    + "failing=\(failed.joined(separator: ","))")
+            return true
         }
     }
 #endif

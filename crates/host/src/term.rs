@@ -215,11 +215,12 @@ pub fn bind(backend: &Backend, options: &HostOptions) {
                     env.push((k.clone(), v.as_str().unwrap_or_default().to_owned()));
                 }
             }
-            let program = shell
-                .clone()
-                .or_else(|| std::env::var("SHELL").ok())
-                .filter(|s| !s.is_empty())
-                .unwrap_or_else(|| "/bin/sh".to_owned());
+            let (program, args) = shell_command(
+                shell.as_deref(),
+                cfg!(windows),
+                &|k| std::env::var_os(k),
+                &|p| p.is_file(),
+            );
             let pair = native_pty_system()
                 .openpty(PtySize {
                     rows,
@@ -229,9 +230,9 @@ pub fn bind(backend: &Backend, options: &HostOptions) {
                 })
                 .map_err(internal)?;
             let mut cmd = CommandBuilder::new(&program);
-            // A login shell, as an SSH login would start it.
-            cmd.arg("-l");
-            cmd.cwd(&dir);
+            cmd.args(&args);
+            // `cmd.exe` refuses a folder with the `\\?\` prefix (`SPEC-0207` v2 behaviour 3b).
+            cmd.cwd(ferris_idea_core::verbatim::simplified(&dir));
             cmd.env("TERM", "xterm-256color");
             for (k, v) in env {
                 cmd.env(k, v);
@@ -430,9 +431,106 @@ pub fn bind(backend: &Backend, options: &HostOptions) {
     );
 }
 
+/// The shell `term.open` starts and its arguments (`SPEC-0318` behaviour 17a): the rules live in
+/// [`ferris_idea_core::host_shell::interactive`], shared with `terminal_command` (`SPEC-0207` v2).
+fn shell_command(
+    shell: Option<&str>,
+    windows: bool,
+    env: &dyn Fn(&str) -> Option<std::ffi::OsString>,
+    is_file: &dyn Fn(&std::path::Path) -> bool,
+) -> (String, Vec<&'static str>) {
+    ferris_idea_core::host_shell::interactive(shell, windows, env, is_file)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::ffi::OsString;
+    use std::path::Path;
+
+    fn vars(list: &'static [(&'static str, &'static str)]) -> impl Fn(&str) -> Option<OsString> {
+        move |k| {
+            list.iter()
+                .find(|(n, _)| *n == k)
+                .map(|(_, v)| OsString::from(v))
+        }
+    }
+
+    #[test]
+    fn unix_keeps_the_setting_then_shell_then_bin_sh_as_a_login_shell() {
+        let none = |_: &Path| false;
+        let env = vars(&[("SHELL", "/bin/zsh")]);
+        assert_eq!(
+            shell_command(Some("/bin/fish"), false, &env, &none),
+            ("/bin/fish".into(), vec!["-l"])
+        );
+        assert_eq!(
+            shell_command(None, false, &env, &none),
+            ("/bin/zsh".into(), vec!["-l"])
+        );
+        assert_eq!(
+            shell_command(Some(""), false, &vars(&[]), &none),
+            ("/bin/sh".into(), vec!["-l"])
+        );
+    }
+
+    #[test]
+    fn windows_picks_powershell_7_then_windows_powershell_then_comspec() {
+        let all = |_: &Path| true;
+        let env = vars(&[
+            ("SHELL", "/usr/bin/bash"),
+            ("PATH", "relative;C:\\Program Files\\PowerShell\\7"),
+            ("SystemRoot", "C:\\Windows"),
+            ("ComSpec", "C:\\Windows\\System32\\cmd.exe"),
+        ]);
+        // `join` uses this build's separator before the file name, so compare the parts.
+        let (p, a) = shell_command(None, true, &env, &all);
+        assert!(
+            p.starts_with("C:\\Program Files\\PowerShell\\7") && p.ends_with("pwsh.exe"),
+            "{p}"
+        );
+        assert_eq!(a, vec!["-NoLogo"]);
+        let no_pwsh = |p: &Path| !p.to_string_lossy().ends_with("pwsh.exe");
+        let (p, a) = shell_command(None, true, &env, &no_pwsh);
+        assert!(
+            p.starts_with("C:\\Windows") && p.ends_with("powershell.exe"),
+            "{p}"
+        );
+        assert_eq!(a, vec!["-NoLogo"]);
+        let only_cmd = |p: &Path| p.to_string_lossy().ends_with("cmd.exe");
+        let (p, a) = shell_command(None, true, &env, &only_cmd);
+        assert_eq!(p, "C:\\Windows\\System32\\cmd.exe");
+        assert!(a.is_empty());
+        let nothing = |_: &Path| false;
+        let (p, _) = shell_command(None, true, &vars(&[]), &nothing);
+        assert_eq!(p, "C:\\Windows\\System32\\cmd.exe");
+    }
+
+    #[test]
+    fn windows_never_takes_a_relative_path_entry_or_shell() {
+        let all = |_: &Path| true;
+        let (p, _) = shell_command(None, true, &vars(&[("PATH", ".")]), &all);
+        assert_eq!(p, "C:\\Windows\\System32\\cmd.exe");
+        let (p, _) = shell_command(None, true, &vars(&[("SHELL", "/usr/bin/bash")]), &all);
+        assert!(!p.contains("bash"), "{p}");
+    }
+
+    #[test]
+    fn windows_settings_choose_the_arguments_by_program() {
+        let none = |_: &Path| false;
+        let e = vars(&[]);
+        for (shell, args) in [
+            ("C:\\Program Files\\Git\\bin\\bash.exe", vec!["-l"]),
+            ("C:\\Tools\\PWSH.EXE", vec!["-NoLogo"]),
+            ("C:\\Windows\\System32\\cmd.exe", vec![]),
+            ("C:\\Windows\\System32\\wsl.exe", vec![]),
+        ] {
+            assert_eq!(
+                shell_command(Some(shell), true, &e, &none),
+                (shell.into(), args)
+            );
+        }
+    }
 
     #[test]
     fn only_plain_variable_names_are_taken() {

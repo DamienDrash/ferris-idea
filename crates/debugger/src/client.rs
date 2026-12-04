@@ -4,6 +4,7 @@ use std::collections::VecDeque;
 use std::io::{BufReader, Read, Write};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -71,6 +72,9 @@ pub struct DapClient {
     /// Arguments of `startDebugging` reverse requests, answered with success (js-debug's child
     /// sessions, `SPEC-0039` v5 behaviour 10).
     starts: VecDeque<Value>,
+    /// Why the link to an adapter on another machine ended for good, once it has (`SPEC-0322`
+    /// v13 behaviour 19).
+    end: Option<Arc<OnceLock<String>>>,
 }
 
 impl DapClient {
@@ -105,6 +109,27 @@ impl DapClient {
     pub fn with_exception_types(mut self, set: ExceptionTypes) -> Self {
         self.exception_types = Some(set);
         self
+    }
+
+    /// The same client with the place where its link writes why it ended for good: requests then
+    /// fail with [`DapError::Ended`] and that reason instead of a broken pipe (`SPEC-0322` v13
+    /// behaviour 19).
+    pub fn with_end(mut self, end: Arc<OnceLock<String>>) -> Self {
+        self.end = Some(end);
+        self
+    }
+
+    /// Why the link ended for good, once it has.
+    pub fn ended(&self) -> Option<&str> {
+        self.end.as_ref().and_then(|e| e.get()).map(String::as_str)
+    }
+
+    /// `e`, or the end of the link when that is what made it fail.
+    fn or_ended(&self, e: DapError) -> DapError {
+        match self.ended() {
+            Some(why) => DapError::Ended(why.to_owned()),
+            None => e,
+        }
     }
 
     /// The same client with the program hosting the adapter (`SPEC-0091` v12).
@@ -199,6 +224,7 @@ impl DapClient {
             events: VecDeque::new(),
             responses: Vec::new(),
             starts: VecDeque::new(),
+            end: None,
         }
     }
 
@@ -212,7 +238,7 @@ impl DapClient {
         let message = json!({
             "seq": self.seq, "type": "request", "command": command, "arguments": arguments,
         });
-        write_message(&mut self.stdin, &message)?;
+        write_message(&mut self.stdin, &message).map_err(|e| self.or_ended(e))?;
         Ok(self.seq)
     }
 
@@ -227,7 +253,7 @@ impl DapClient {
         let message = match self.incoming.recv_timeout(left) {
             Ok(m) => m,
             Err(RecvTimeoutError::Timeout) => return Err(DapError::Timeout),
-            Err(RecvTimeoutError::Disconnected) => return Err(DapError::Closed),
+            Err(RecvTimeoutError::Disconnected) => return Err(self.or_ended(DapError::Closed)),
         };
         match message["type"].as_str() {
             Some("event") => self.events.push_back(message),
@@ -248,7 +274,7 @@ impl DapClient {
                         "success": false, "message": "not supported by Ferris IDEA",
                     })
                 };
-                write_message(&mut self.stdin, &answer)?;
+                write_message(&mut self.stdin, &answer).map_err(|e| self.or_ended(e))?;
                 if start {
                     self.starts.push_back(message["arguments"].clone());
                 }
@@ -374,6 +400,12 @@ impl DapClient {
     /// Whether the adapter sees other paths than this machine (`SPEC-0322` behaviour 14).
     pub(crate) fn remote(&self) -> bool {
         self.paths.is_some()
+    }
+
+    /// Whether the adapter runs on another machine: its paths differ, or its link can end for good
+    /// (`SPEC-0322`).
+    pub(crate) fn on_host(&self) -> bool {
+        self.paths.is_some() || self.end.is_some()
     }
 
     /// Whether an event named `name` is queued.

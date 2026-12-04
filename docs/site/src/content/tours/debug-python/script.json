@@ -1,0 +1,101 @@
+{
+  "title": "Stop at a breakpoint, step and evaluate",
+  "project": "throwaway Python demo project with a virtual environment; theme Ferris IDEA Dark",
+  "width": 1600,
+  "steps": [
+    {
+      "name": "open",
+      "drive": [
+        "open",
+        "tidepool/tides.py",
+        "--line",
+        "3"
+      ],
+      "settle_ms": 1500,
+      "spot": "id=editor-text",
+      "action": "Open tidepool/tides.py",
+      "caption": "A small Python module: average() sums the readings and divides by their number.",
+      "alt": "Ferris IDEA editor with tides.py open: the function average sums readings into total and returns total divided by the number of readings; below it a main block calls average on four readings; the caret is on line 3",
+      "duration": 3600
+    },
+    {
+      "name": "breakpoint",
+      "drive": [
+        "invoke",
+        "ToggleLineBreakpoint"
+      ],
+      "settle_ms": 800,
+      "action": "Toggle Line Breakpoint (⌘F8)",
+      "caption": "⌘F8 sets a breakpoint on the caret line; a red dot appears next to the line number.",
+      "alt": "The same editor with a red breakpoint dot next to line 3, total = sum(readings), and the line tinted red",
+      "duration": 3200
+    },
+    {
+      "name": "debug",
+      "drive": [
+        "invoke",
+        "DebugClass"
+      ],
+      "settle_ms": 8000,
+      "spot": "id=stripe-debug",
+      "action": "Debug Current File (⌃⇧D)",
+      "caption": "Debug Current File starts the file under debugpy. It stops at the breakpoint; the Debug tool window shows the frames and the variables.",
+      "alt": "The program is paused at line 3, highlighted in blue with the inline value of readings after it; the Debug tool window below shows the tabs Threads & Variables and Console, the frames average:3 and <module>:9, the variable readings with four values, and Paused (breakpoint)",
+      "duration": 4800
+    },
+    {
+      "name": "step",
+      "drive": [
+        "invoke",
+        "StepOver"
+      ],
+      "settle_ms": 2500,
+      "spot": "id=debug-step-over",
+      "action": "Step Over (F8)",
+      "caption": "Step Over runs the line. total now has a value, in the Variables pane and inline after the line in the editor.",
+      "alt": "After Step Over the highlight is on line 4, return total / len(readings), with readings and total: 474.4 shown inline; the Variables pane now lists total = 474.4 float and the state says Paused (step)",
+      "duration": 4200
+    },
+    {
+      "name": "caret",
+      "drive": [
+        "open",
+        "tidepool/tides.py",
+        "--line",
+        "4",
+        "--column",
+        "30"
+      ],
+      "settle_ms": 800,
+      "action": "Put the caret on readings",
+      "caption": "Put the caret on an expression in the editor …",
+      "alt": "The caret is inside the word readings on line 4 while the program is still paused",
+      "duration": 2600
+    },
+    {
+      "name": "quick-evaluate",
+      "drive": [
+        "invoke",
+        "QuickEvaluateExpression"
+      ],
+      "settle_ms": 1500,
+      "action": "Quick Evaluate Expression (⌥⌘F8)",
+      "caption": "… and Quick Evaluate Expression shows its value in a popup below the caret.",
+      "alt": "A popup below line 4 shows readings = [112.0, 98.5, 143.2, 120.7]",
+      "duration": 4200
+    },
+    {
+      "name": "resume",
+      "drive": [
+        "invoke",
+        "Resume"
+      ],
+      "settle_ms": 2500,
+      "spot": "id=debug-resume",
+      "action": "Resume Program (F9)",
+      "caption": "Resume runs the program to its end; the Debug tool window says \"Process finished with exit code 0\".",
+      "alt": "The Debug tool window says Process finished with exit code 0 and Frames appear when the program is paused; the breakpoint stays on line 3",
+      "duration": 3600
+    }
+  ]
+}

@@ -1,6 +1,6 @@
 # SPEC-0317: Remote project — session and window
 
-- **Version:** 9 · **Date:** 2026-11-15 (v9: closing is final when it meets a round of the supervisor or a reconnection, see "Details fixed in v9"); 2026-11-13 (v8: Disconnect stays when it meets a round of the supervisor, see "Details fixed in v8"; v7: the time the host may take for the backend's checksum follows the build's size, a simulated break returns once the session is disconnected, found on a busy Linux host; v6: the tree's root row and the path actions name the host folder; see "Details fixed in v6". v5: when an editor meets its replica, numbered notifications that overtake each other, host paths in popups; see "Details fixed in v5". v1 written before the observation of the reference's
+- **Version:** 11 · **Date:** 2026-12-04 (v11: behaviour 9, the headless session of the MCP server sends a heartbeat); 2026-12-03 (v10: behaviour 18a, names a Windows host would refuse or change); 2026-11-15 (v9: closing is final when it meets a round of the supervisor or a reconnection, see "Details fixed in v9"); 2026-11-13 (v8: Disconnect stays when it meets a round of the supervisor, see "Details fixed in v8"; v7: the time the host may take for the backend's checksum follows the build's size, a simulated break returns once the session is disconnected, found on a busy Linux host; v6: the tree's root row and the path actions name the host folder; see "Details fixed in v6". v5: when an editor meets its replica, numbered notifications that overtake each other, host paths in popups; see "Details fixed in v5". v1 written before the observation of the reference's
   remote development; the open points at the end are compared after it. v2: the headless part of
   steps 2 and 3 is built — protocol in its own crate, acknowledgements in the event stream, one
   edit in flight per document and client, attach and state options of `serve`, MCP without a
@@ -122,6 +122,14 @@ network break or a closed laptop lid does not lose a single unsaved character.
     project folder; the window refuses paths from the backend that leave it (`..`, absolute, links
     out of the folder) and writes nothing on the window's machine except its own state and recovery
     files. The backend refuses the same for paths from the window. [ADR-0025 T5]
+18a. **(v10) Names Windows refuses or changes.** A process on Windows (a backend on a Windows host, or a
+    window on Windows writing its replica) also refuses a relative path with a part that Windows would
+    not store under that name: a `:` (it writes a hidden alternate data stream of another file), one
+    of `<>"|?*` or a control character, a trailing dot or space (Windows drops them, so `src.` names
+    `src`), or a reserved device name with or without an extension, in any case (`CON`, `PRN`, `AUX`,
+    `NUL`, `CONIN$`, `CONOUT$`, `COM1`–`COM9`, `LPT1`–`LPT9` and the superscript forms `COM¹`–`COM³`,
+    `LPT¹`–`LPT³`). The error names the rule. On other systems such names stay valid. [GEN, ADR-0036
+    decision 3, docs/architecture/WINDOWS_PORT.md area 8]
 19. **Rights:** the SSH session has the user's own rights on the host. Agent rights on the host
     stay those of the host project (SPEC-0053, SPEC-0158 behaviour 3). Opening, resuming, saving,
     tree changes and ending the session are written to `remote/audit.jsonl` in the user state
@@ -260,7 +268,12 @@ Building the protocol without a window fixed these points; ADR-0026 stays the ru
    session (documents, tree, reconnection) instead of opening a window; the window integration
    (step 3) opens a project window on it. The dry run does not connect: it names the host as
    resolved from the SSH configuration, this build's platform and SHA-256, where the backend is
-   looked for and that it is uploaded when missing. [ADR-0008, SPEC-0053]
+   looked for and that it is uploaded when missing. **(v11)** Without a window there is no
+   supervisor, so the headless session sends `session.ping` every 15 s itself, on the connection
+   of the moment (also after a reconnect), until the project is closed: the backend counts 45 s
+   without a frame as a break (protocol detail 7), which before ended a host call that took longer
+   (`terminal_command` with its default timeout of 120 s) and every session left idle for 45 s
+   (fifth M6.14 VM run, 2026-12-04). [ADR-0008, SPEC-0053]
 10. **Families not yet bound:** `lsp`, `dap`, `term`, `run` and `port` are reserved names; until a
     spec binds them the backend answers "method not found" and leaves them out of its capability
     list. Further families register handlers with a right and a priority. [ADR-0026 §6]
@@ -385,6 +398,12 @@ Found by a window check of M6.13: the tree showed the stand-in folder beside the
   not reconnect it; `live::tests::closing_during_running_rounds_ends_closed` closes while a
   supervisor runs round after round (20 times); the MCP test reads `remote_projects` once right
   after the close.
+- **AK-13 (v10)** `paths::tests::names_windows_refuses_or_changes_are_refused_on_windows` checks the
+  rules of behaviour 18a on every system: each kind of refused name (alternate data stream, forbidden
+  character, trailing dot or space, device name with extension and in any case, superscript forms)
+  is refused, look-alikes such as `console.rs`, `CONFIG` and `com10.txt` are accepted;
+  `paths::tests::this_build_uses_its_own_systems_rules` shows that `check_relative` applies them on
+  Windows only, and `paths::tests::paths_leaving_the_folder_are_refused` that Unix keeps such names.
 
 ## Out of scope
 Language servers, search, index, Git, terminal, run configurations, build tools and database

@@ -996,3 +996,72 @@ async fn cockpit_agents_tile_counts_the_inbox() {
     );
     assert_eq!(answer["tiles"][0]["values"]["inbox_open"], 1, "{answer}");
 }
+
+/// SPEC-0351 AK-13 (v4 behaviour 26): `waiting_approvals` is 0 without a session and without a
+/// window; a hosted test agent that asks for a permission makes it 1, and its threshold gives a
+/// hint.
+#[tokio::test]
+async fn waiting_approvals_counts_the_sessions() {
+    use ferris_idea_core::Grant;
+    use ferris_idea_core::agent_host::host_file;
+
+    const FAKE: &str = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../core/tests/fixtures/fake-acp-agent.sh"
+    );
+    let (mut client, root) = connect_exact(&[Grant::Agents, Grant::Settings], |s, _| s).await;
+    let agents = |c: &Value| c["tiles"][0]["values"]["waiting_approvals"].clone();
+    let none = json_text(
+        &client
+            .call("project_cockpit", json!({"tiles": ["agents"]}))
+            .await,
+    );
+    assert_eq!(agents(&none), json!(0), "{none}");
+    assert_eq!(cockpit::waiting_approvals(&root), 0);
+
+    std::fs::write(
+        host_file(&root.with_extension("agent-permissions.toml")),
+        format!(
+            "max_agents = 1\n\n[[agent]]\nid = \"fake\"\nname = \"Fake agent\"\ncommand = \"/bin/sh\"\nargs = [\"{FAKE}\"]\n"
+        ),
+    )
+    .unwrap();
+    let started = json_text(
+        &client
+            .call(
+                "agent_host_start",
+                json!({"agent": "fake", "dry_run": false}),
+            )
+            .await,
+    );
+    let id = started["hosted"]["id"].as_str().unwrap().to_owned();
+    let asked = json_text(
+        &client
+            .call(
+                "agent_host_prompt",
+                json!({"id": id, "text": "needs-approval", "wait_seconds": 10}),
+            )
+            .await,
+    );
+    assert_eq!(asked["hosted"]["state"], "waiting_for_approval", "{asked}");
+    let saved = client
+        .call(
+            "cockpit_settings",
+            json!({"thresholds": {"agents.waiting_approvals": {"max": 0}}, "dry_run": false}),
+        )
+        .await;
+    assert!(!is_error(&saved), "{saved}");
+    let one = json_text(
+        &client
+            .call("project_cockpit", json!({"tiles": ["agents"]}))
+            .await,
+    );
+    assert_eq!(agents(&one), json!(1), "{one}");
+    let hint = &one["hints"][0];
+    assert_eq!(hint["value"], "waiting_approvals", "{one}");
+    assert_eq!(
+        hint["text"], "Agents: waiting approvals 1 is above 0",
+        "{one}"
+    );
+    let _ = client.call("agent_host_stop", json!({"id": id})).await;
+}

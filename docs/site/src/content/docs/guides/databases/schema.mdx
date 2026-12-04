@@ -1,11 +1,125 @@
 ---
-title: "Explore and change a schema"
-description: "Browse the schema tree, read DDL, compare schemas and let an agent work with permissions you grant per connection."
-draft: true
+title: Explore and change a schema
+description: Browse tables, keys, indexes and routines in the Database tool window, read an object's DDL and documentation, and rename, retype or copy tables with a preview of every statement.
 sidebar:
-  order: 3
+  order: 5
 ---
+import ShortcutFinder from '../../../../components/ShortcutFinder.astro';
+import ToolExplorer from '../../../../components/ToolExplorer.astro';
+import Status from '../../../../components/Status.astro';
 
-{/* Draft: not published until `draft: true` is removed. Brief: docs/site/CONTRIBUTING-CONTENT.md, section "databases". */}
+The Database tool window shows each connection's schema as a tree: tables with their columns,
+keys and indexes, views, and, where the database has them, sequences, routines, triggers and types.
+From there you read an object's definition and change it, always with the statement shown before it
+runs. Schema tree, Show DDL and the database refactorings: <Status is="works" />.
 
-This page is being written.
+## Browse the tree
+
+Open the **Database** tool window from the right stripe. Each connection row says what it is, for
+example "SQLite · shop.db" or "PostgreSQL · db.example.com:5432/shop"; once the schema is read, a
+server connection ends in "· TLS" or "· TLS: no".
+
+Under the current schema the tree has folders **tables** and **views** with their counts, then,
+where present, **sequences**, **functions**, **procedures**, **aggregates**, **triggers** and
+**types**. A kind without objects gets no folder. Each table has **columns**, **keys** and
+**indexes**:
+
+- a column shows its type, "primary key", "not null", its default and "generated" columns;
+- a foreign key shows "(columns) → table(columns)" and its rules, such as "on delete cascade";
+- an index shows its columns, "unique", a partial condition ("where …"), collation and method.
+
+What is read depends on the database:
+
+| System | Object kinds in the tree |
+|---|---|
+| PostgreSQL | tables, views, sequences, functions, procedures, aggregates, triggers, types |
+| MySQL | tables, views, functions, procedures, triggers |
+| MariaDB | as MySQL, plus sequences |
+| SQLite | tables, views, triggers |
+| SQL Server, Oracle, DuckDB | tables, views, sequences |
+
+Other schemas appear as further rows with their tables and views. The **▽** (Filter Schemas)
+button, or the connection's **Schemas** option, limits which ones. Typing in the tree starts a speed
+search.
+
+- **Refresh** reads the schema again and keeps open nodes and the selection. After you run DDL,
+  `CALL` or `EXEC` in a console, the connection is read again by itself.
+- A schema that cannot be read shows "Could not read the schema: …" with a **Retry** row.
+
+## Read an object's documentation and DDL
+
+- **Quick documentation:** select a table, view, column or connection and press <kbd>F1</kbd> or
+  <kbd>⌃</kbd><kbd>J</kbd>, or click **?**. For a table it lists the columns with keys, `NOT NULL`
+  and defaults, the tables that reference it and its indexes; for a connection its system, URL
+  (never the password), tunnel, TLS mode and options. It uses what the tree has read and asks the
+  database nothing.
+- **Show DDL:** right-click and choose **Show DDL**, click **DDL**, or press
+  <kbd>⌥</kbd><kbd>⇧</kbd><kbd>⌘</kbd><kbd>D</kbd> (<kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>Shift</kbd><kbd>D</kbd>).
+  A read-only tab "customer (DDL).sql" opens with the `CREATE` statement, read fresh from the
+  database. SQLite shows the statements it stored; the other systems get DDL built from the schema
+  (columns, primary key, foreign keys, indexes; a view as `CREATE VIEW … AS`). Routines, triggers
+  and types show the definition the database reports.
+
+## Rename an object
+
+1. Select a table, column, view, index, sequence or named constraint and press
+   <kbd>⇧</kbd><kbd>F6</kbd>, or right-click and choose **Rename…**.
+2. Type the new name. The dialog shows the statement in the connection's dialect, notes on risk,
+   and the places in the project's `.sql` files that name the object.
+3. Press **Refactor** (<kbd>↩</kbd>). Nothing runs before that.
+
+On PostgreSQL, SQLite, SQL Server and DuckDB the rename and the renames it implies run in one
+transaction; MySQL, MariaDB and Oracle commit each statement on its own. SQLite cannot rename views,
+indexes or constraints; routines can be renamed on PostgreSQL and SQL Server.
+
+<kbd>⌘</kbd><kbd>Z</kbd> afterwards undoes the change in your files. A popup then asks whether to
+**Keep the database as it is** or **Rename back in the database…**. Files bound to another
+connection are listed but never changed.
+
+## Change a column's type
+
+Select a column and press <kbd>⌘</kbd><kbd>F6</kbd> (<kbd>Ctrl</kbd><kbd>F6</kbd>), or choose
+**Change Column Type…**. The dialog keeps `NOT NULL` and the default where the database allows it,
+shows the statement, and warns that values may be lost. It is not offered for views and on SQLite,
+which cannot change a type without rebuilding the table.
+
+## Copy a table
+
+1. Select a table and press <kbd>F5</kbd>. The **Copy Table … To…** dialog opens.
+2. Choose the target schema and name (`<table>_copy` by default).
+3. Keep or clear what to take along: primary key, unique constraints, `NOT NULL`, defaults,
+   `CHECK` constraints and rows are on; foreign keys are off.
+4. Read the preview (`CREATE TABLE` and `INSERT … SELECT`) and confirm. Output reports "Table
+   copied: N row(s)".
+
+On PostgreSQL, SQLite and SQL Server the copy is one transaction; on MySQL, MariaDB and Oracle a
+failed step drops the new table again. Copies stay within one connection.
+
+## Generate a whole schema's DDL
+
+The `generate_ddl` tool writes the `CREATE` script of a schema or of chosen tables (tables, keys,
+indexes, foreign keys). It is the script for an empty database; to bring an existing database up to
+date, compare the two: [Compare schemas](/guides/databases/compare-and-plan/).
+
+## What is not there
+
+No `DROP` refactoring, no editing of nullability or defaults in a dialog, no rewriting of view
+definitions after a rename, and no copying between connections. To drop or alter anything else,
+write the statement in a console.
+
+## Keys
+
+<ShortcutFinder ids={['FerrisIDEA.Database.ShowDdl', 'RenameElement', 'QuickJavaDoc']} />
+
+In the Database tree: <kbd>F1</kbd> or <kbd>⌃</kbd><kbd>J</kbd> documentation, <kbd>F4</kbd> edit
+data or properties, <kbd>F5</kbd> copy table, <kbd>⇧</kbd><kbd>F6</kbd> rename,
+<kbd>⌘</kbd><kbd>F6</kbd> change column type, <kbd>⌥</kbd><kbd>⇧</kbd><kbd>⌘</kbd><kbd>U</kbd> ER
+diagram.
+
+## For agents
+
+Reading the schema needs the permission `read-schema` on the connection. The refactorings preview
+first and change the database only with `apply: true` and the permission `modify-schema`
+(`copy_table` with rows also needs `modify-data`).
+
+<ToolExplorer names={['list_schemas', 'list_tables', 'describe_table', 'schema_objects', 'object_doc', 'object_definition', 'table_ddl', 'generate_ddl', 'rename_sql_object', 'change_column_type', 'copy_table']} />

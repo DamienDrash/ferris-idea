@@ -853,6 +853,10 @@ pub fn load_profiles(root: &Path) -> Result<Vec<ConnectionProfile>, ProfileError
     for p in &mut file.connections {
         p.options.startup_allowed = trusted;
         p.options.base = Some(root.to_path_buf());
+        // A database file has no SSL mode; the file does not keep one (see `without_file_ssl`).
+        if p.dialect.file_based() {
+            p.ssl = SslMode::default();
+        }
     }
     Ok(file.connections)
 }
@@ -872,6 +876,7 @@ pub fn save_profiles(root: &Path, profiles: &[ConnectionProfile]) -> Result<(), 
         path: path.clone(),
         message,
     })?;
+    let text = without_file_ssl(&text);
     let io_err = |source| ProfileError::Io {
         path: path.clone(),
         source,
@@ -886,6 +891,29 @@ pub fn save_profiles(root: &Path, profiles: &[ConnectionProfile]) -> Result<(), 
         let _ = fs::remove_file(&tmp);
         io_err(e)
     })
+}
+
+/// `text` of `connections.toml` without the SSL mode of SQLite and DuckDB connections: a database
+/// file has no transport to secure (`SPEC-0108`).
+fn without_file_ssl(text: &str) -> String {
+    let Ok(mut doc) = text.parse::<toml_edit::DocumentMut>() else {
+        return text.to_owned();
+    };
+    if let Some(list) = doc
+        .get_mut("connection")
+        .and_then(toml_edit::Item::as_array_of_tables_mut)
+    {
+        for table in list.iter_mut() {
+            let file = table
+                .get("dialect")
+                .and_then(toml_edit::Item::as_str)
+                .is_some_and(|d| matches!(d, "sqlite" | "duckdb"));
+            if file {
+                table.remove("ssl");
+            }
+        }
+    }
+    doc.to_string()
 }
 
 fn parse_ssl(value: &str) -> Result<SslMode, ProfileError> {
@@ -1131,6 +1159,8 @@ mod tests {
         assert_eq!(load_profiles(&dir.0).unwrap(), [p, s]);
         let text = fs::read_to_string(dir.0.join(PROFILE_FILE)).unwrap();
         assert!(!text.contains("password"));
+        // A database file has no transport to secure: only the server connection names a mode.
+        assert_eq!(text.matches("ssl = ").count(), 1, "{text}");
         let leftovers: Vec<_> = fs::read_dir(dir.0.join(".ferris-idea"))
             .unwrap()
             .map(|e| e.unwrap().file_name())

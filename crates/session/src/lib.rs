@@ -6,7 +6,8 @@
 //! resume tokens), [`events`] (numbered notifications, replay after a break), [`ot`] (edits and
 //! their transformation), [`docs`] (the backend's documents), [`backend`] (sessions, rights,
 //! audit, file watching, reattach socket), [`client`] and [`replica`] (the window's half), and
-//! [`transport`] (byte streams, queues, credit, in-process pipes).
+//! [`transport`] (byte streams, queues, credit, in-process pipes), and [`workspaces`] (several
+//! workspaces behind one listener, `SPEC-0364`).
 
 pub mod backend;
 pub mod client;
@@ -24,6 +25,7 @@ pub mod room;
 pub mod rpc;
 pub mod testing;
 pub mod transport;
+pub mod workspaces;
 
 pub use backend::{
     Backend, BackendConfig, Call, Handler, Peer, Right, RoomLink, RoomSeat, SessionHandle,
@@ -34,3 +36,4 @@ pub use ot::{Op, TextOp};
 pub use replica::{ClientSession, Reconnected, Recovery, RecoveryCopy, RemoteDoc, SessionInfo};
 pub use rpc::{ErrorCode, Message, RpcError};
 pub use transport::{Transport, in_process};
+pub use workspaces::{Grants, WorkspaceSet};

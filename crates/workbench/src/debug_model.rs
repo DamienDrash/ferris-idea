@@ -387,10 +387,15 @@ pub fn frame_scopes(scopes: &[(String, i64)]) -> (Option<i64>, Vec<Variable>) {
     (locals.map(|i| scopes[i].1), extra)
 }
 
-/// Ends `session` on Stop: a started program ends, an attached one is detached and goes on.
-fn end(session: DebugSession) -> Update {
+/// Ends `session` on Stop: a started program ends, an attached one is detached and goes on. What
+/// the console got while ending goes to it first: for a headless Delve server, what Stop did to
+/// the program and the server (`SPEC-0322` v13 behaviour 10).
+fn end(session: DebugSession, send: &dyn Fn(Update)) -> Update {
     let attached = session.attached();
-    let _ = session.disconnect();
+    let (_, said) = session.end();
+    if !said.is_empty() {
+        send(Update::Output(said));
+    }
     if attached {
         Update::Detached
     } else {
@@ -418,6 +423,11 @@ fn browser_profile(
         send(Update::Output(note));
     }
     Ok(lock)
+}
+
+/// Whether `launch` attaches to a running program, here or on a project's host.
+fn attaching(launch: &Launch) -> bool {
+    launch.attach.is_some() || launch.remote.as_ref().is_some_and(|r| r.attach.is_some())
 }
 
 fn run(launch: Launch, commands: &Receiver<Command>, updates: &Sender<Update>) {
@@ -458,9 +468,9 @@ fn run(launch: Launch, commands: &Receiver<Command>, updates: &Sender<Update>) {
         None
     };
     // Go: what Delve cannot debug (`go build`, several packages) is said before anything starts
-    // (SPEC-0039 v7 behaviour 11).
+    // (SPEC-0039 v7 behaviour 11). An attach starts nothing, also on a host (SPEC-0322 behaviour 10).
     if launch.kind == Kind::Go
-        && launch.attach.is_none()
+        && !attaching(&launch)
         && let Err(why) = ferris_idea_debugger::go_command(&launch.args)
     {
         send(Update::Failed(why));
@@ -650,7 +660,7 @@ fn run(launch: Launch, commands: &Receiver<Command>, updates: &Sender<Update>) {
             loop {
                 match commands.try_recv() {
                     Ok(Command::Stop) | Err(TryRecvError::Disconnected) => {
-                        send(end(session));
+                        send(end(session, &send));
                         return;
                     }
                     Ok(Command::Breakpoints(path, lines)) => {
@@ -916,7 +926,7 @@ fn run(launch: Launch, commands: &Receiver<Command>, updates: &Sender<Update>) {
             Command::StepInto => session.step_in(thread),
             Command::StepOut => session.step_out(thread),
             Command::Stop => {
-                send(end(session));
+                send(end(session, &send));
                 return;
             }
             Command::Breakpoints(path, lines) => {

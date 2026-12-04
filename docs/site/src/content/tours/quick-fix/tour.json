@@ -1,0 +1,32 @@
+{
+  "title": "Fix a problem with a context action",
+  "build": "v1.6.0 release build",
+  "recorded": "2026-12-04",
+  "how": "ferris-idea drive, then ferris-idea drive screenshot after each step (docs/site/scripts/record-tour.py)",
+  "project": "throwaway demo project, a small Python shop with Pyright as language server; theme Ferris IDEA Dark",
+  "width": 1600,
+  "height": 853,
+  "steps": [
+    {
+      "caption": "with_tax is used but not imported: the language server underlines it in red, and the indicator at the top right counts one error.",
+      "alt": "Editor with test_cart.py: on line 15 the name with_tax is underlined with a red wavy line, and the indicator at the top right shows one error",
+      "action": "Open tests/test_cart.py",
+      "duration": 3600,
+      "frame": "1-problem.webp"
+    },
+    {
+      "caption": "Option+Enter (Alt+Enter) lists what can be done here: import with_tax from shop.pricing, or make it a parameter. F1 would preview the change.",
+      "alt": "Context action list below line 15 with Import 'with_tax' from 'shop.pricing' selected and Create parameter 'with_tax', and the hint F1 toggles preview",
+      "action": "Press Option+Enter",
+      "duration": 4000,
+      "frame": "2-actions.webp"
+    },
+    {
+      "caption": "Enter applies the fix: the import is added at the top of the file, and the error is gone.",
+      "alt": "Editor with test_cart.py: line 3 now imports with_tax from shop.pricing, the underline is gone and the indicator shows a check mark",
+      "action": "Press Enter",
+      "duration": 3600,
+      "frame": "3-applied.webp"
+    }
+  ]
+}

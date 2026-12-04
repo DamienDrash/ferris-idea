@@ -6315,9 +6315,21 @@ fn ai_steps() -> Vec<Step> {
             "answers are asked for as a stream (SPEC-0157)",
             Box::new(|_, _| bodies().iter().all(|body| body.contains("\"stream\":true"))),
         ),
+        // SPEC-0363 behaviour 55: with nothing to close, stop or remove, Escape returns to the
+        // editor and the chat stays shown; ⇧Escape hides it.
         Step::Key("escape", None),
         Step::Expect(
-            "Escape hides the chat",
+            "Escape returns to the editor and the chat stays shown",
+            Box::new(|b, _| b.ai_chat_view().is_some()),
+        ),
+        Step::Act(Box::new(|b, window, cx| {
+            if let Some(v) = b.ai_chat_view() {
+                window.focus(&v.read(cx).focus(cx));
+            }
+        })),
+        Step::Key("shift-escape", None),
+        Step::Expect(
+            "⇧Escape in the chat hides it",
             Box::new(|b, _| b.ai_chat_view().is_none()),
         ),
         // Inline completion (SPEC-0157): switched on, a pause after typing shows the endpoint's
@@ -6560,11 +6572,13 @@ fn ai_context_steps() -> Vec<Step> {
             b.choose_context_item("Explain with AI", window, cx);
         })),
         Step::Expect(
-            "Explain with AI adds the chip and prefills the question without sending it",
+            "Explain with AI keeps the one chip of the command and prefills the question without sending it",
             Box::new(|b, cx| {
+                // The last command is attached already; the same chip twice would send it twice
+                // (SPEC-0138 v5 behaviour 3).
                 chat(b, cx).is_some_and(|v| {
                     let v = v.read(cx);
-                    v.chips().len() == 2
+                    v.chips().len() == 1
                         && v.question(cx) == ferris_idea_ai::context::EXPLAIN_OUTPUT
                         && !v.busy()
                 }) && bodies().is_empty()
@@ -12737,11 +12751,14 @@ fn python_steps() -> Vec<Step> {
             }),
         ),
         // SPEC-0117 v4: ⌥↩ on an unresolved import installs the declared requirement. The
-        // language server's mark is set here, so the step does not depend on pyright.
+        // language server's mark is set here, so the step does not depend on pyright. The mark
+        // covers exactly the module name, as pyright's does (a mark on a part of it names another
+        // module and offers its package).
         Step::Act(Box::new(|b, window, cx| {
+            const MODULE: &str = "ferris_idea_demo_pkg";
             if let Some(dir) = FIXTURE.get() {
                 let file = dir.join("uses_demo.py");
-                let _ = std::fs::write(&file, "import ferris_idea_demo_pkg\n");
+                let _ = std::fs::write(&file, format!("import {MODULE}\n"));
                 b.open(&file, window, cx);
             }
             if let Some(e) = b.active_editor_entity() {
@@ -12752,8 +12769,8 @@ fn python_steps() -> Vec<Step> {
                             start_line: 0,
                             start_character: 7,
                             end_line: 0,
-                            end_character: 24,
-                            message: "Import \"ferris_idea_demo_pkg\" could not be resolved".into(),
+                            end_character: 7 + MODULE.len() as u64,
+                            message: format!("Import \"{MODULE}\" could not be resolved"),
                             source: Some("Pyright".into()),
                             code: Some("reportMissingImports".into()),
                             unnecessary: false,
@@ -13324,7 +13341,7 @@ fn prompt_keys_steps() -> Vec<Step> {
 }
 
 /// SPEC-0221 v3 AK-5 and AK-8, SPEC-0220 AK-3: MCP over HTTP is off by default and switching it on
-/// in Settings › AI Assistant starts the server; an unsaved edit is in the document registry and a
+/// in Settings › Tools › AI Assistant starts the server; an unsaved edit is in the document registry and a
 /// client over HTTP reads it while Settings is open; switching `mcp.http` off closes the port.
 fn mcp_http_steps() -> Vec<Step> {
     use ferris_idea_workbench::settings_model::Page;
@@ -13356,7 +13373,7 @@ fn mcp_http_steps() -> Vec<Step> {
             }
         })),
         Step::Expect(
-            "switching it on in Settings › AI Assistant starts the server at once",
+            "switching it on in Settings › Tools › AI Assistant starts the server at once",
             Box::new(|_, cx| {
                 ferris_idea_workbench::appearance::ide_settings(cx).mcp.http
                     && crate::mcp_http::running(cx).is_some()
@@ -14368,6 +14385,9 @@ fn jvm_steps() -> Vec<Step> {
             }
         })),
         Step::Key(generate, None),
+        // SPEC-0122 v10 behaviour 3d: after what can be generated come Override Methods…,
+        // Delegate Methods… (the class has fields) and Test… (it is no test); Implement Methods…
+        // only with a supertype, Copyright only with a profile.
         Step::Expect(
             "Generate offers the reference's choices",
             Box::new(move |b, cx| {
@@ -14379,6 +14399,9 @@ fn jvm_steps() -> Vec<Step> {
                         "Getter and Setter",
                         "equals() and hashCode()",
                         "toString()",
+                        "Override Methods…",
+                        "Delegate Methods…",
+                        "Test…",
                     ]
             }),
         ),
@@ -15860,12 +15883,34 @@ fn remote_steps() -> Vec<Step> {
                     })
             }),
         ),
-        Step::Key(save, None),
+        // SPEC-0121 v7 behaviour 4a: the save asks; nothing is sent before an answer, and only
+        // Overwrite Host Version sends the copy over the host's change.
         Step::WaitFor(
-            "saving again overwrites it",
+            "the save asks what to do with the host's change and sends nothing",
+            Box::new(|b, _| {
+                b.drawn_question().is_some_and(|q| {
+                    q.message == "notes.txt changed on the host since you opened it"
+                        && q.buttons == ["Merge…", "Compare", "Overwrite Host Version", "Cancel"]
+                }) && project().is_some_and(|p| {
+                    std::fs::read_to_string(p.join("notes.txt")).ok().as_deref()
+                        == Some("changed on the host\n")
+                })
+            }),
+        ),
+        Step::Act(Box::new(|b, window, cx| {
+            if let Some(i) = b
+                .drawn_question()
+                .and_then(|q| q.buttons.iter().position(|l| l == "Overwrite Host Version"))
+            {
+                b.answer_drawn_question(i, window, cx);
+            }
+        })),
+        Step::WaitFor(
+            "Overwrite Host Version sends the copy over the host's change",
             Box::new(|b, cx| {
-                b.status_message(cx)
-                    .is_some_and(|s| s.starts_with("Uploaded to"))
+                b.drawn_question().is_none()
+                    && b.status_message(cx)
+                        .is_some_and(|s| s.starts_with("Uploaded to"))
                     && project().is_some_and(|p| {
                         std::fs::read_to_string(p.join("notes.txt")).ok().as_deref()
                             == Some("xyremote notes\n")

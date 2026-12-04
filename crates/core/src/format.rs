@@ -397,7 +397,7 @@ pub const CONNECTION: Shape = Shape::Table(&[
     ),
     opt(
         "ssl",
-        Shape::Enum(&["disable", "prefer", "require", "verify-full"]),
+        Shape::Enum(&["disable", "prefer", "require", "verify-ca", "verify-full"]),
         "TLS mode.",
     ),
     opt("read_only", Shape::Bool, "Open read-only."),

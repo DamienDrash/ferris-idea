@@ -72,14 +72,16 @@ mod tests {
         }
     }
 
-    /// Set in the child of [`a_signal_ends_a_process_whose_window_thread_is_blocked`].
+    /// Set in the child of [`a_signal_ends_a_blocked_window_process_within_the_budget`].
     const CHILD: &str = "FERRIS_IDEA_TERMINATION_TEST_CHILD";
 
     /// SPEC-0262 AK-5 (v3, behaviour 3): a process that caught the signals and whose main thread
     /// then blocks (as a stalled window thread that never polls the flag) has ended with status 0
-    /// within 5 s of `SIGTERM`.
+    /// within 5 s of `SIGTERM`. A time budget on the wall clock (4 s deadline, 1 s for the rest), so
+    /// named as one: it runs alone, after the merge and at night (`.config/nextest.toml`); beside
+    /// thousands of other tests the process's last second came late on the build server.
     #[test]
-    fn a_signal_ends_a_process_whose_window_thread_is_blocked() {
+    fn a_signal_ends_a_blocked_window_process_within_the_budget() {
         use std::io::BufRead;
         if std::env::var_os(CHILD).is_some() {
             catch().unwrap();
@@ -90,7 +92,7 @@ mod tests {
         }
         let name = concat!(
             module_path!(),
-            "::a_signal_ends_a_process_whose_window_thread_is_blocked"
+            "::a_signal_ends_a_blocked_window_process_within_the_budget"
         );
         let name = name.split_once("::").map_or(name, |(_, rest)| rest);
         let mut child = std::process::Command::new(std::env::current_exe().unwrap())

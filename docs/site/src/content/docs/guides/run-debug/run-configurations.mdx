@@ -1,11 +1,134 @@
 ---
-title: "Run configurations"
-description: "Run and debug configurations, before-launch tasks and run anything."
-draft: true
+title: Run configurations
+description: Run what the build files offer, write your own configurations with before-launch tasks, and run any command with Run Anything.
 sidebar:
   order: 1
 ---
+import ToolExplorer from '../../../../components/ToolExplorer.astro';
+import ShortcutFinder from '../../../../components/ShortcutFinder.astro';
+import Status from '../../../../components/Status.astro';
 
-{/* Draft: not published until `draft: true` is removed. Brief: docs/site/CONTRIBUTING-CONTENT.md, section "run-debug". */}
+A run configuration is a command line with its folder, environment, test report and the steps to
+run before it. Ferris IDEA suggests configurations from your build files, and keeps the ones you
+write in `.ferris-idea/run.toml` in the project, where you can commit them. Run configurations are
+<Status is="works" />; Run Anything is <Status is="experimental" />.
 
-This page is being written.
+## Run something right away
+
+- **Run › Run Current File** (<kbd>⌃</kbd><kbd>⇧</kbd><kbd>R</kbd>) runs what fits the caret: a
+  `main`, a script, a test function or a whole test file. The language pages list the commands per
+  language, for example [Rust](/guides/languages/rust/#run-and-test).
+- The ▶ in the gutter does the same for one line.
+- **Run › Run…** (<kbd>⌃</kbd><kbd>⌥</kbd><kbd>R</kbd>) opens the list of configurations.
+
+Each start opens a tab in the **Run** tool window (<kbd>⌘</kbd><kbd>4</kbd>). The first line is the
+command line, error output is shown in the error colour, and the run ends with
+"Process finished with exit code *n*". Modified files are saved before every start.
+
+## Choose a configuration
+
+**Run › Run…** and **Run › Debug…** (<kbd>⌃</kbd><kbd>⌥</kbd><kbd>D</kbd>) open the same list,
+also reachable from the run widget at the top of the window:
+
+| Heading | What it holds |
+|---|---|
+| Pinned | the configurations you pinned |
+| Run Configurations | the ones in `run.toml`, grouped by their folder |
+| Temporary | the last five things you ran without saving them |
+| Detected from build files | the suggestions from Cargo, npm, Go, Maven, Gradle and pytest |
+
+Type to filter; <kbd>1</kbd> to <kbd>9</kbd> pick a row and <kbd>0</kbd> opens
+**Edit Configurations…**. Hold <kbd>⇧</kbd> to debug instead of run. The ⋮ menu of a row offers
+Edit…, Delete, Pin, **Save Configuration** for a temporary one and **Copy to run.toml** for a
+detected one.
+
+## Create or edit a configuration
+
+1. **Run › Edit Configurations…**. The dialog "Run/Debug Configurations" opens.
+2. **Add** (<kbd>⌘</kbd><kbd>N</kbd>) and choose a type: Command, Shell script, Node.js file,
+   npm script, Python file, Cargo, Maven, Gradle, Go test or pytest.
+3. Fill in the form:
+
+   | Field | Meaning |
+   |---|---|
+   | Name | unique in the project |
+   | Command line | one line, quoted as in a shell; nothing is expanded except `${workspace}` and `${env:NAME}` |
+   | Working directory | inside the project; empty means the project folder |
+   | Environment | one `NAME=value` per line |
+   | Kind | **Run**, or **Test** to read a report into the result tree |
+   | Report format and file | for tests: `junit`, `libtest`, `tap`, `jest` (also Vitest) or `gotest` |
+   | Timeout | seconds until the run is stopped; 600 unless you change it |
+   | Folder | a group in the run list |
+   | Instances | **One at a time**, or **Allow multiple instances** |
+
+4. Under **Before launch**, add configurations to run first, and tasks: **Build**,
+   **Run external tool…** or **Open browser…**.
+5. **Apply** writes `run.toml` and keeps its comments; **Run** and **Debug** start it at once.
+
+Problems show under the field they belong to while you type. **Edit templates per type…** sets
+the defaults a new configuration of that type starts with, including the interpreter for Python
+and Node.js. In a project you have not trusted the dialog only shows.
+
+### What `run.toml` looks like
+
+```toml
+[[run]]
+name = "tides"
+command = ["python3", "tidepool/tides.py", "--days", "7"]
+env = { TIDE_STATION = "harbour" }
+before = ["fetch readings"]
+
+[[run]]
+name = "fetch readings"
+command = ["sh", "scripts/fetch.sh"]
+timeout = 120
+```
+
+A configuration from IntelliJ IDEA's project files (`.idea/runConfigurations`, `workspace.xml`,
+`.ipr`) of the types Application, JUnit, Gradle, Maven, Python, Shell Script and HTTP request is
+listed and run as it is; it is read only, and one in `run.toml` with the same name hides it.
+
+## Before-launch tasks
+
+The order is: the configurations named under **Before launch**, then **Build** (Maven, Gradle,
+Cargo, Go or the package's `build` script), then external tools. **Open browser…** opens an
+`http(s)` address or a project `.html` file once the program has started, and can wait up to 60
+seconds for a local port. When a step fails, the chain stops with "Run stopped: *step* failed".
+
+## Rerun and stop
+
+- In the Run tool window: **Rerun** (<kbd>⌘</kbd><kbd>R</kbd>) and **Stop**
+  (<kbd>⌘</kbd><kbd>F2</kbd>). Stop ends the whole process group, first politely, after three
+  seconds by force.
+- Starting a configuration that is still running asks **Stop and Rerun** or **Cancel**, unless it
+  allows multiple instances; then the new run gets its own tab, "*name* (2)".
+- **Send EOF** (<kbd>⌘</kbd><kbd>D</kbd> in the Run tool window) closes the program's input.
+- The ⋮ menu of the Run tool window has **Copy Command Line** and **Open Run Configuration**.
+
+The Run console keeps the last 10,000 lines. It does not turn file names in the output into links
+and shows no ANSI colours; the debug console does follow Java and Python stack traces.
+
+## Run Anything
+
+Press <kbd>⌃</kbd> twice. Type a command line and press <kbd>↩</kbd>: it runs in the project folder
+as a temporary configuration. The list also offers your run configurations and the last 20
+commands. The command is split as a shell would split it, but nothing is expanded; use a Shell
+script configuration for pipes and variables. In a remote project Run Anything runs typed commands
+on this machine only, so it refuses them there; use the Terminal tool window.{/* link: /guides/terminal/terminal/ */}
+
+## What is not there
+
+- No compound configurations that start several at once.
+- No coverage run; see [Run tests](/guides/run-debug/tests/#coverage).
+
+## Shortcuts
+
+<ShortcutFinder ids={['Run', 'Debug', 'ChooseRunConfiguration', 'ChooseDebugConfiguration', 'RunClass', 'DebugClass', 'Stop', 'Rerun', 'RunAnything', 'ActivateRunToolWindow', 'SendEOF']} />
+
+## For agents
+
+Listing needs no right. Running needs the right `run` and a trusted project; editing `run.toml`
+also needs `write`. Each tool does a dry run unless the agent asks otherwise, and every real run is
+written to the agent log. You grant rights per workspace.{/* link: /guides/ai/rights/ */}
+
+<ToolExplorer names={['run_configurations', 'run_configuration', 'run_configuration_edit', 'run_command', 'run_markers', 'run_output', 'project_model', 'build_project']} />

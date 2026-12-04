@@ -11,6 +11,64 @@ are pull requests; a short hash marks a commit made without one.
 
 ## Unreleased
 
+## Ferris IDEA v1.7.0 — 2026-12-04
+
+Stage: stable
+
+### Added
+- Tickets: Export in the toolbar copies or saves the board shown — List, Kanban, Scrum, Gantt, Eisenhower or Flow — as CSV or Markdown; cells that a spreadsheet would run as formulas get a leading apostrophe and ticket text is escaped in Markdown; MCP `board_export` answers the boards and the project cockpit the same way (SPEC-0352, SPEC-0351) (#1463)
+- The iOS and Android apps debug Python and native run configurations on the paired host: breakpoints, Continue, Step Over, Step Into, Step Out, Pause, Stop, the stack and its variables, also after the phone was away (SPEC-0326 v5) (#1462)
+- Every capability is a command: `ferris-idea <domain> <verb> --<option> <value>`, generated from the capability registry, with `--json`, `--help` per domain and verb, and an exit status per stable error code; it has the rights and safe mode of `ferris-idea call` (SPEC-0366) (#1459)
+- `ferris-idea-sdk`, an early preview of a Rust library that calls the capabilities over `ferris-idea mcp` with stable error codes (SPEC-0366) (#1459)
+- Cockpit: Customize moves the tiles with ↑ and ↓ and sets a threshold per value with None, Min or Max and a number; a wrong number is named and nothing is saved (SPEC-0351) (#1455)
+- Tickets: the Flow board shows the cumulative flow diagram, the tickets per state and day over 14, 30 or 90 days, with a legend and the counts per day; MCP `ticket_flow` (SPEC-0352) (#1454)
+- Tickets: the Scrum board shows the burnup as its own chart, done work beside the scope per day (SPEC-0352) (#1454)
+- Tickets: the Gantt board draws an arrow for each dependency, in the error colour and named "critical" on the critical path (SPEC-0352) (#1454)
+- The iOS and Android apps list, create, switch and delete branches and fetch, pull and push on the paired host; a push needs the device right `push`, and the phone offers no force push (SPEC-0326 v5) (#1452)
+- The README in Simplified Chinese (`README.zh-CN.md`), with a language switcher at the top of both READMEs (#1446)
+- The documentation website in Simplified Chinese for its home page, Install, Connect an AI agent and the questions and answers, with a language picker; pages not translated yet show the English text with a notice (#1444)
+- Remote control: one `ferris-idea serve --pair` listener serves several folders as separate workspaces; a paired device opens only the workspaces it was granted, with rights per workspace, and a session of one workspace can neither read nor learn about another (`--grant-workspace`, `--revoke-workspace`, `--grant-workspaces`, `workspace.list`) (SPEC-0364) (#1443)
+- The iOS and Android apps open a terminal on the paired host: type commands, Tab, Ctrl-C, Ctrl-D and the arrows, plain text without escape sequences, and the terminal goes on after the phone was away (SPEC-0326 v5) (#1441)
+- Test configurations run from the phone show their results: counts and every test with its status and failure message, failed tests first (SPEC-0326 v5) (#1441)
+- Documentation website at https://damiendrash.github.io/ferris-idea/: install per platform, guides by use case, a searchable reference of every MCP tool with its arguments and rights, a keyboard-shortcut finder for macOS and for Linux and Windows, the command line, a cost calculator, and step-by-step tours made from real frames of the window; no cookies, no analytics, nothing loaded from other servers (ADR-0039) (#1398)
+- Every release is also a container image, `ghcr.io/damiendrash/ferris-idea` for linux/amd64 and linux/arm64: the release's `ferris-idea` program on a distroless non-root base for the MCP server and the other headless commands, with build provenance and SBOM attestations (#1386)
+- Remote debugging: agents attach to a headless Delve server on the host's loopback with `remote_debug_attach` and a `port` (SPEC-0322) (#1382)
+
+### Changed
+- Cockpit: the Agents tile counts the approvals the agent sessions of the project wait for, on every server and also without a window, and says "n approvals waiting"; `agents.waiting_approvals` takes a threshold (SPEC-0351) (#1455)
+
+### Fixed
+- A link to the documentation website shows the Ferris IDEA card with name and tagline on X, Mastodon and in chat apps (#1456)
+- The MCP Bundle no longer exits before the handshake when Ferris IDEA is not installed or the project folder is missing: it answers `initialize`, lists no tools and names the reason and the fix in every tool call (#1453)
+- Saving a Java file in a remote project during a Java debug session offers Reload Changed Classes and reloads it on the host, as a local save does (SPEC-0322) (#1440)
+- Remote debugging: Run › Attach to Process in a remote project attaches the Go row for `host:port` on the host's loopback to a headless Delve server instead of refusing it (SPEC-0322) (#1424)
+- `remote_backend_call` on a disconnected remote project says to reconnect it with `remote_project_reconnect` instead of starting a backend (SPEC-0318) (#1422)
+- The Database window lists a connection an agent saved with `save_connection` within a second instead of after a restart (SPEC-0089) (#1421)
+- SQLite and DuckDB connections are saved without an SSL mode (SPEC-0108) (#1421)
+- Settings › Languages & Frameworks shows SQL and `.properties` as built in instead of a red "missing — no server known" (SPEC-0129) (#1420)
+- Refactor › Extract/Introduce and Find Action name Extract Variable…, Extract Constant… and Extract Field…, as the editor's context menu and Refactor This do; they said Introduce … (#1419)
+- A data sources exchange file with the TLS mode `verify-ca` is accepted on import; the published schema `sources.schema.json` lacked the mode (#1419)
+- Messages of the command line, the UI driver and the MCP server, the README and the install guide for agents name the page where you switch on MCP over HTTP and UI automation as Settings › Tools › AI Assistant, where it is (#1419)
+- Step Over on a Python `return` stops in the caller instead of running the program to its end when the call was the caller's last line (SPEC-0091) (#1418)
+- Profiling a Python module run with `-m`, such as `python3 -m pytest`, measures the run instead of reporting 0 ms (SPEC-0120) (#1418)
+- The MCP Registry entry (`server.json`) names v1.6.0 and its bundle instead of v1.5.1, and the install guide for agents, the registry entry and the MCP Bundle say "more than 400" tools instead of 300; the README counts 439 tools (#1416)
+- Remote debugging: Stop of an attach to a headless Delve server leaves the program running instead of paused at the breakpoint, and the debug console says that the server stays up (SPEC-0322) (#1414)
+- Remote debugging: an agent's debug session survives a lost connection to the host once the remote project is reconnected, and otherwise ends with a clear reason instead of answering only "broken pipe" (SPEC-0322) (#1414)
+- A remote project an agent opens without a window keeps its connection while a long host call runs or nothing happens for 45 s; before, the backend ended and the call got no answer (SPEC-0317) (#1412)
+- A response handler script that asks for too much memory on Linux is stopped at once and the result names the memory limit, not the time limit (SPEC-0046) (#1394)
+- Remote debugging: `debug_hot_swap` takes the changed files of an agent's remote Java session on the host, relative to the project folder or as host paths, and reloads them through the host's Java language server (SPEC-0322) (#1388)
+- Remote hosts: listing folders, opening, saving, creating, renaming and deleting single files now work on Windows hosts, through Windows PowerShell instead of POSIX tools (SPEC-0321) (#1387)
+- Remote hosts: a backend on a Windows host ends when its connection breaks or the window disconnects or closes, instead of staying behind on the host (SPEC-0321) (#1387)
+- Remote hosts: messages of `wsl.exe` and other programs that print UTF-16 are shown as text instead of letters separated by NUL characters (SPEC-0321) (#1387)
+- Remote hosts: `terminal_command` on a Windows host runs the command in PowerShell (or `cmd.exe`) in the project folder instead of an interactive `cmd.exe` in `C:\Windows`, and its timeout ends the command and everything it started before the window gives up (SPEC-0207) (#1387)
+- Remote hosts: folders on a Windows host are shown as `C:\…` instead of `\\?\C:\…` in `workspace_info` and `trust_project` (SPEC-0207) (#1387)
+- `terminal_command` returns the whole output of a command that ends at once, also on a loaded Linux machine, where its last output could still be on the way when the exit status came (SPEC-0207) (#1383)
+- Remote projects: an installed app no longer uploads its own program as the backend to a host of the same platform, which macOS stopped at start; it uses the backend build it carries or says that none is there (SPEC-0322) (#1379)
+- Remote debugging: a debug adapter and its paused program no longer keep running on the host after the connection is lost and the debug session cannot resume; they end after 5 minutes, or at once when the debugger was stopped during the break (SPEC-0322) (#1369)
+
+### Security
+- A response handler script does not run when its process cannot set its time and memory limits, and on Linux its process writes no crash report with the response in it (SPEC-0046) (#1394)
+
 ## Ferris IDEA v1.6.0 — 2026-12-03
 
 Stage: stable

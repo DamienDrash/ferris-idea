@@ -1,11 +1,123 @@
 ---
-title: "JavaScript and TypeScript"
-description: "npm projects, typescript-language-server, Prettier and ESLint, debugging with js-debug."
-draft: true
+title: JavaScript and TypeScript
+description: npm, pnpm, Yarn and Bun projects, typescript-language-server, Vue, Svelte and Angular, Vitest and Jest, Prettier and ESLint, and debugging with js-debug.
 sidebar:
   order: 4
 ---
+import Command from '../../../../components/Command.astro';
+import ToolExplorer from '../../../../components/ToolExplorer.astro';
+import ShortcutFinder from '../../../../components/ShortcutFinder.astro';
+import Status from '../../../../components/Status.astro';
 
-{/* Draft: not published until `draft: true` is removed. Brief: docs/site/CONTRIBUTING-CONTENT.md, section "languages". */}
+Open a folder with a `package.json` and Ferris IDEA offers a run configuration per script, runs
+Vitest and Jest into the result tree, formats with the project's Prettier, fixes with its ESLint,
+and debugs Node.js with js-debug. JavaScript and TypeScript support is <Status is="works" />;
+Extract Interface, Extract Superclass and Pull Members Up are <Status is="experimental" />.
 
-This page is being written.
+## Before you start
+
+- **Node.js.** Ferris IDEA finds `node` on the `PATH` and the versions of nvm (`NVM_DIR`) and fnm
+  (`FNM_DIR`), and reads `.nvmrc`, `.node-version` and `engines.node` to choose and check one.
+- **A language server.** The first one found is used:
+
+  | Server | Install |
+  |---|---|
+  | typescript-language-server | `npm install -g typescript-language-server typescript@5` |
+  | vtsls | `npm install -g @vtsls/language-server` |
+  | `tsc --lsp` (TypeScript 7) | `npm install -g typescript@7` |
+
+  <Command
+    macos="npm install -g typescript-language-server typescript@5"
+    linux="npm install -g typescript-language-server typescript@5"
+    note="The install command Ferris IDEA names in language_servers, version 1.6.0."
+  />
+
+  The TypeScript installed beside the server is used when the project has none of its own, so a
+  project does not need `node_modules/typescript` for code insight. In a project you have not
+  trusted, the project's own TypeScript is never loaded.
+
+- **Framework servers**, when you use them:
+
+  | Framework | Server | Install |
+  |---|---|---|
+  | Vue | vue-language-server | `npm install -g @vue/language-server@2 typescript` |
+  | Svelte | svelteserver | `npm install -g svelte-language-server` |
+  | Angular templates | ngserver, only when `angular.json` exists | `npm install -g @angular/language-server` |
+
+- **js-debug** for debugging: unpack the `js-debug-dap` release of the vscode-js-debug project so
+  that `~/.local/opt/js-debug-<version>/js-debug/src/dapDebugServer.js` exists (the newest such
+  folder is used), or name that file in `FERRIS_IDEA_JS_DEBUG`.
+- **Prettier and ESLint** as dev dependencies of the project. Ferris IDEA uses them only from the
+  project's `node_modules/.bin`, never global ones.
+
+## The package manager
+
+Ferris IDEA takes the package manager from the `packageManager` field, else from the lockfile
+(`package-lock.json`, `yarn.lock`, `pnpm-lock.yaml`, `bun.lock`, `bun.lockb`), else npm.
+**View › Tool Windows › npm** lists the scripts of every `package.json`; the ▶ next to a script in
+`package.json` runs it with that package manager.
+
+## Run scripts and files
+
+1. Open the project. The run list shows **npm run *name*** for every script under
+   "Detected from build files", plus **vitest** or **jest** when the project depends on them.
+2. **Run › Run Current File** (<kbd>⌃</kbd><kbd>⇧</kbd><kbd>R</kbd>) on a `.js`, `.mjs`, `.cjs`,
+   `.ts`, `.mts` or `.cts` file runs `node <file>`. TypeScript files run through Node's own type
+   stripping, which needs Node 22.18 or later; `.tsx` and `.d.ts` files are not run, and
+   TypeScript that needs a transform (enums, namespaces) fails in Node.
+
+## Run tests with Vitest and Jest
+
+1. In a test file the gutter shows ▶ on every `describe`, `suite`, `it` and `test` call. Run one
+   and only that test runs, filtered by its full name.
+2. The **vitest** and **jest** configurations run the whole suite with a JSON report that fills
+   the result tree. See [Run tests](/guides/run-debug/tests/).
+
+Mocha and Node's own test runner are not read into the tree.
+
+## Debug
+
+1. Set a breakpoint (<kbd>⌘</kbd><kbd>F8</kbd>) in a `.js` or `.ts` file.
+2. **Run › Debug Current File** (<kbd>⌃</kbd><kbd>⇧</kbd><kbd>D</kbd>), or debug a script
+   configuration: npm, pnpm, Yarn and Bun scripts, `npm start` and `npm test` run under js-debug,
+   which follows the child processes they start. A Jest ▶ offers **Debug** too; Jest is then run
+   with `--runInBand`.
+3. Step and evaluate as in [Debug a program](/guides/run-debug/debug/). To debug a Node process
+   started with `--inspect`, use [Attach to Process](/guides/run-debug/attach-and-hot-swap/).
+
+## Format, lint and organize imports
+
+- **Reformat Code** (<kbd>⌥</kbd><kbd>⌘</kbd><kbd>L</kbd>) uses the project's Prettier for the
+  whole file in a trusted project, otherwise the language server. Without Prettier, the server
+  keeps one-line blocks as they are.
+- **Code › Reformat with Prettier** (<kbd>⌥</kbd><kbd>⇧</kbd><kbd>⌘</kbd><kbd>P</kbd>) also covers
+  CSS, SCSS, Less, JSON, Markdown, YAML, HTML and GraphQL.
+- **Code › Fix ESLint Problems** applies ESLint's fixes. ESLint runs only when the project has a
+  configuration (`eslint.config.*`, `.eslintrc*` or `eslintConfig` in `package.json`).
+- **Code › Optimize Imports** (<kbd>⌃</kbd><kbd>⌥</kbd><kbd>O</kbd>) uses the server's own
+  "remove unused" and "sort imports", never ESLint or Prettier.
+
+## Refactor
+
+Rename, Introduce Field and the server's extract actions come from the language server. Ferris
+IDEA adds Extract Interface, Extract Superclass and Pull Members Up for TypeScript classes, worked
+out from the syntax tree, and its own Extract Variable where the server offers none (TypeScript 7).
+
+## When it does not work
+
+- **"Cannot debug JavaScript: node or js-debug is missing …"**: unpack the js-debug release into
+  `~/.local/opt` or set `FERRIS_IDEA_JS_DEBUG`.
+- **Reformat ignores your Prettier settings**: Prettier is not in the project's `node_modules`,
+  or the project is not trusted; run the package manager's install and trust the project.
+- **A TypeScript file does not run**: the Node version is older than 22.18, or the file needs a
+  transform. Use a script with your loader instead.
+- **Vue files have no insight**: install the server with the command above
+  (`@vue/language-server@2`).
+
+## Shortcuts
+
+<ShortcutFinder ids={['RunClass', 'DebugClass', 'ReformatCode', 'ReformatWithPrettierAction', 'OptimizeImports']} />
+
+## For agents
+
+<ToolExplorer names={['node_environment', 'package_scripts', 'eslint_file', 'prettier_file', 'extract_interface', 'extract_superclass', 'pull_members_up', 'debug_start']} />

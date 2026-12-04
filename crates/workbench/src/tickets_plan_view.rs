@@ -30,6 +30,11 @@ const ITER_FIELDS: [&str; 4] = ["Name", "Start", "End", "Goal"];
 const DAY: f32 = 18.;
 /// The height of a chart.
 const CHART: f32 = 72.;
+/// The height of a Gantt row and the gap between rows.
+const ROW: f32 = 22.;
+const ROW_GAP: f32 = 2.;
+/// The width of the Gantt rows' names, left of the day scale.
+const NAMES: f32 = 220.;
 
 /// A panel of a board: a frame on the window's background with a muted heading (behaviour 73).
 fn panel(title: String) -> Div {
@@ -110,6 +115,131 @@ fn chart(id: &str, name: &str, description: String, values: &[(String, f64, Opti
                 .description(description)
                 .test_id(id.to_owned()),
         )
+}
+
+/// One line of an arrow, in the Gantt rows' coordinates: from `(x, y)` `len` long, across or down.
+struct Segment {
+    x: f32,
+    y: f32,
+    len: f32,
+    across: bool,
+}
+
+/// The arrows of the dependencies between the Gantt board's rows (v6 behaviour 81): out of the
+/// predecessor's end to the right, along the gap above the dependent's row when it starts earlier,
+/// into the dependent's start with an arrowhead. Critical arrows in the error colour and named so.
+fn arrows(
+    sch: &ferris_idea_core::tickets::plan_boards::Schedule<'_>,
+    x: impl Fn(Day) -> gpui::Pixels,
+) -> Vec<AnyElement> {
+    let p = Palette::current();
+    let on_path = |i: usize| sch.critical_path.contains(&i);
+    let mid = |row: usize| row as f32 * (ROW + ROW_GAP) + ROW / 2.;
+    let mut out = Vec::new();
+    for (to, b) in sch.bars.iter().enumerate() {
+        for &from in &b.depends_on {
+            let a = &sch.bars[from];
+            let critical = on_path(from) && on_path(to) && a.critical && b.critical;
+            let colour = if critical { p.error_text } else { p.ui_muted };
+            let xf = NAMES + f32::from(x(a.finish));
+            let xs = NAMES + f32::from(x(b.start)) - if b.milestone() { 6. } else { 0. };
+            let (yf, ys) = (mid(from), mid(to));
+            let out_x = xf + 4.;
+            let mut lines = vec![Segment {
+                x: xf,
+                y: yf,
+                len: 4.,
+                across: true,
+            }];
+            if xs >= out_x + 6. {
+                lines.push(Segment {
+                    x: out_x,
+                    y: yf.min(ys),
+                    len: (ys - yf).abs(),
+                    across: false,
+                });
+                lines.push(Segment {
+                    x: out_x,
+                    y: ys,
+                    len: xs - out_x,
+                    across: true,
+                });
+            } else {
+                // The dependent starts before the predecessor's end: along the gap above its row.
+                let gap = if ys > yf {
+                    ys - ROW / 2. - ROW_GAP / 2.
+                } else {
+                    ys + ROW / 2. + ROW_GAP / 2.
+                };
+                let back = xs - 6.;
+                lines.push(Segment {
+                    x: out_x,
+                    y: yf.min(gap),
+                    len: (gap - yf).abs(),
+                    across: false,
+                });
+                lines.push(Segment {
+                    x: back,
+                    y: gap,
+                    len: out_x - back,
+                    across: true,
+                });
+                lines.push(Segment {
+                    x: back,
+                    y: gap.min(ys),
+                    len: (ys - gap).abs(),
+                    across: false,
+                });
+                lines.push(Segment {
+                    x: back,
+                    y: ys,
+                    len: 6.,
+                    across: true,
+                });
+            }
+            let (fk, tk) = (&a.ticket.key, &b.ticket.key);
+            let mut name = format!("{fk} → {tk}");
+            if critical {
+                name.push_str(", critical");
+            }
+            let test_id = format!("tickets-arrow-{fk}-{tk}");
+            out.push(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .children(lines.into_iter().map(|l| {
+                        let d = div().absolute().left(px(l.x)).top(px(l.y)).bg(c(colour));
+                        if l.across {
+                            d.w(px(l.len.max(1.))).h(px(1.))
+                        } else {
+                            d.w(px(1.)).h(px(l.len.max(1.)))
+                        }
+                    }))
+                    .child(
+                        div()
+                            .id(SharedString::from(test_id.clone()))
+                            .absolute()
+                            .left(px(xs - 7.))
+                            .top(px(ys - 8.))
+                            .text_xs()
+                            .text_color(c(colour))
+                            .child("▸")
+                            .tip_text(
+                                test_id.clone(),
+                                Tip {
+                                    title: name.clone(),
+                                    shortcut: String::new(),
+                                    details: Vec::new(),
+                                },
+                            )
+                            .semantics(Semantics::new(Role::Image).name(name).test_id(test_id)),
+                    )
+                    .into_any_element(),
+            );
+        }
+    }
+    out
 }
 
 impl TicketsToolView {
@@ -490,6 +620,25 @@ impl TicketsToolView {
                 .collect::<Vec<_>>()
                 .join("; ");
             body.push(chart("tickets-burndown", "Burndown", text, &days).into_any_element());
+            // The burnup as its own chart: done as bars, the scope as a mark (v6 behaviour 80).
+            let up: Vec<(String, f64, Option<f64>)> = s
+                .days
+                .iter()
+                .map(|d| {
+                    (
+                        d.day.to_string(),
+                        f64::from(d.done),
+                        Some(f64::from(d.scope)),
+                    )
+                })
+                .collect();
+            let text = s
+                .days
+                .iter()
+                .map(|d| format!("{} done {}, scope {}", d.day, d.done, d.scope))
+                .collect::<Vec<_>>()
+                .join("; ");
+            body.push(chart("tickets-burnup", "Burnup", text, &up).into_any_element());
             if !s.unestimated.is_empty() {
                 let keys = s.unestimated.join(", ");
                 body.push(warning(format!("Unestimated, counted as 0: {keys}")).into_any_element());
@@ -685,13 +834,13 @@ impl TicketsToolView {
                 div()
                     .id(SharedString::from(test_id.clone()))
                     .flex()
-                    .h(px(22.))
+                    .h(px(ROW))
                     .rounded(px(4.))
                     .when(on, |d| d.bg(c(p.tree_selection)))
                     .when(!on, |d| d.hover(|s| s.bg(c(p.tree_hover))))
                     .child(
                         div()
-                            .w(px(220.))
+                            .w(px(NAMES))
                             .flex_none()
                             .px_1()
                             .overflow_hidden()
@@ -749,6 +898,7 @@ impl TicketsToolView {
                     .into_any_element()
             })
             .collect();
+        let arrows = arrows(&sch, x);
         let path: Vec<&str> = sch
             .critical_path
             .iter()
@@ -781,7 +931,7 @@ impl TicketsToolView {
                     .flex()
                     .h(px(34.))
                     .text_color(c(p.ui_muted))
-                    .child(div().w(px(220.)).flex_none())
+                    .child(div().w(px(NAMES)).flex_none())
                     .child(
                         div()
                             .relative()
@@ -791,7 +941,15 @@ impl TicketsToolView {
                             .children(scale),
                     ),
             )
-            .children(rows)
+            .child(
+                div()
+                    .relative()
+                    .flex()
+                    .flex_col()
+                    .gap(px(ROW_GAP))
+                    .children(rows)
+                    .children(arrows),
+            )
             .semantics(
                 Semantics::new(Role::Group)
                     .name("Gantt")

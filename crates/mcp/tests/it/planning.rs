@@ -271,3 +271,143 @@ async fn the_boards_read_without_a_right() {
         .await;
     assert!(error_message(&r).contains("`urgent_days`"), "{r}");
 }
+
+/// SPEC-0352 v6 AK-28: `ticket_flow` answers the cumulative flow diagram without a right, refuses
+/// a period out of bounds, and `ticket_board` takes `flow` as a board.
+#[tokio::test]
+async fn the_flow_reads_without_a_right() {
+    use ferris_idea_core::tickets::{ItemChange, State};
+
+    let (mut client, root) = connect_exact(&[], |s, _| s).await;
+    let store = store_of(&root);
+    let a = create(&store, "Design login");
+    let _b = create(&store, "Build login");
+    let loaded = store.load();
+    let plan = store
+        .plan_update(
+            &loaded,
+            &a,
+            ItemChange {
+                state: Some(State::Ready),
+                ..Default::default()
+            },
+            &Actor::person("ada"),
+            NOW + 86_400,
+        )
+        .unwrap();
+    store.apply(&plan, false).unwrap();
+    // NOW is 2026-11-18 (UTC); a week later both items exist, one of them ready.
+    let f = json_text(
+        &client
+            .call("ticket_flow", json!({"today": "2026-11-25", "days": 7}))
+            .await,
+    );
+    assert_eq!(f["period_days"], 7, "{f}");
+    assert_eq!(f["days"].as_array().unwrap().len(), 7, "{f}");
+    assert_eq!(f["states"][0], "proposed", "{f}");
+    assert_eq!(f["last"]["proposed"], 1, "{f}");
+    assert_eq!(f["last"]["ready"], 1, "{f}");
+    assert_eq!(f["done_in_period"], 0, "{f}");
+    assert!(
+        f["states"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|s| s != "cancelled")
+    );
+    assert!(f["untrusted_data"].is_string());
+    let closed = json_text(
+        &client
+            .call(
+                "ticket_flow",
+                json!({"today": "2026-11-25", "show_closed": true, "query": "design"}),
+            )
+            .await,
+    );
+    assert_eq!(closed["days"].as_array().unwrap().len(), 30, "{closed}");
+    assert_eq!(closed["last"]["ready"], 1, "{closed}");
+    assert_eq!(closed["last"]["proposed"], 0, "{closed}");
+    assert_eq!(closed["last"]["cancelled"], 0, "{closed}");
+    for days in [6, 366] {
+        let r = client.call("ticket_flow", json!({"days": days})).await;
+        assert!(is_error(&r) && error_message(&r).contains("`days`"), "{r}");
+    }
+    let r = client
+        .call("ticket_board", json!({"set_view": "flow"}))
+        .await;
+    assert!(!is_error(&r), "{r}");
+    let r = client
+        .call("ticket_board", json!({"set_view": "roadmap"}))
+        .await;
+    assert!(error_message(&r).contains("flow"), "{r}");
+}
+
+/// SPEC-0352 v6 AK-31 (MCP): `board_export` answers every board and the cockpit in both formats
+/// without a right, guards formulas, and writes nothing.
+#[tokio::test]
+async fn board_export_answers_text_without_a_right() {
+    let (mut client, root) = connect_exact(&[], |s, _| s).await;
+    let store = store_of(&root);
+    let _a = create(&store, "=HYPERLINK(\"https://x.invalid\")");
+    let _b = create(&store, "Build [login](https://y.invalid)");
+    let before: Vec<_> = std::fs::read_dir(&root)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect();
+    for board in [
+        "list",
+        "kanban",
+        "scrum",
+        "gantt",
+        "eisenhower",
+        "flow",
+        "cockpit",
+    ] {
+        for format in ["csv", "markdown"] {
+            let r = json_text(
+                &client
+                    .call(
+                        "board_export",
+                        json!({"board": board, "format": format, "today": "2026-11-25"}),
+                    )
+                    .await,
+            );
+            let text = r["text"].as_str().unwrap_or_default();
+            assert!(!text.is_empty(), "{board} {format}: {r}");
+            assert!(r["untrusted_data"].is_string());
+            if board == "list" && format == "csv" {
+                assert!(
+                    text.contains("\"'=HYPERLINK(\"\"https://x.invalid\"\")\""),
+                    "{text}"
+                );
+                assert_eq!(r["rows"], 2, "{r}");
+            }
+            if board == "list" && format == "markdown" {
+                assert!(
+                    text.contains("Build \\[login\\](https://y.invalid)"),
+                    "{text}"
+                );
+            }
+            if board == "cockpit" {
+                assert!(text.contains("Values"), "{text}");
+                assert!(!text.contains(&*root.to_string_lossy()), "{text}");
+            }
+        }
+    }
+    for (args, why) in [
+        (json!({"board": "roadmap", "format": "csv"}), "no board"),
+        (json!({"board": "list", "format": "pdf"}), "no format"),
+        (
+            json!({"board": "flow", "format": "csv", "days": 3}),
+            "`days`",
+        ),
+    ] {
+        let r = client.call("board_export", args).await;
+        assert!(is_error(&r) && error_message(&r).contains(why), "{r}");
+    }
+    let after: Vec<_> = std::fs::read_dir(&root)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect();
+    assert_eq!(before, after, "nothing is written in the workspace");
+}

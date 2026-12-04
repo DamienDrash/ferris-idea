@@ -1,0 +1,181 @@
+---
+title: Pair a host without SSH
+description: Start the headless backend with ferris-idea serve --pair, pair a window or device with a short code and six digits, give each device its rights, and revoke it.
+sidebar:
+  order: 4
+---
+import Command from '../../../../components/Command.astro';
+import FlowDiagram from '../../../../components/FlowDiagram.astro';
+import ToolExplorer from '../../../../components/ToolExplorer.astro';
+import Status from '../../../../components/Status.astro';
+
+On a machine without an SSH server, or when you want a device to reach one project and nothing
+else, start the headless backend there with `ferris-idea serve --pair` and pair your window with it
+once. After that the window opens the project as `paired://` with the same editing, search, Git,
+terminals and runs as over SSH. Paired hosts are <Status is="in-progress" />: the pairing and the
+channel are tested end to end on one machine; a run between two machines over a real network and
+the window's pairing dialog are still to be checked.
+
+<FlowDiagram
+  label="How pairing works"
+  steps={[
+    { title: 'serve --pair', text: 'The host prints its address, key fingerprint and a 10-character code, valid for 5 minutes and one device.' },
+    { title: 'Handshake', text: 'The window or device connects with the code: a Noise handshake combined with ML-KEM-1024.', no: 'A wrong code, three failed handshakes or 5 minutes close the pairing window.' },
+    { title: 'Six digits', text: 'Both sides show six digits derived from the handshake. You compare them.', no: 'Different digits or a No on either side: nothing is stored.' },
+    { title: 'Rights', text: 'The host asks which rights the device gets; view is the default.' },
+    { title: 'Pinned keys', text: 'Each side keeps the other\'s public key. Later connections need no code.' },
+  ]}
+  caption="The code is used once; the six digits catch a machine in the middle that the code alone could not."
+/>
+
+## Start the backend on the host
+
+The program on the host is `ferris-idea` or the headless `ferris-idea-serve`, which has no window
+toolkit (both take the same arguments). A paired backend serves exactly one project folder:
+
+<Command
+  macos="ferris-idea serve ~/Projects/demo-shop --pair"
+  linux="ferris-idea-serve serve ~/Projects/demo-shop --pair"
+  note="Tried with a debug build of v1.6.0 on macOS, 2026-12-04; loopback only."
+/>
+
+It answers with three lines:
+
+```text
+ferris-idea serve: listening on 127.0.0.1:47100; only paired devices can connect
+key fingerprint ef7f4f90b4fa4c38 (key stored in …)
+Pair a device within 5 minutes: enter address 127.0.0.1:47100 and code <code> in the window
+```
+
+- **Loopback by default.** Without options it listens on `127.0.0.1:47100`, reachable only from
+  the same machine (or through SSH, below). For another machine on your network give
+  `--listen 192.168.1.20:47100 --allow-network`; the start line then says that the listener is
+  reachable from the network. There is no discovery: the address is always typed or scanned.
+- **Only paired devices.** The listener accepts nothing but the pairing handshake while the
+  pairing window is open, and handshakes from pinned keys. Plain HTTP, JSON or an SSH banner get no
+  byte in reply.
+- **`--new-device`** opens a pairing window when devices are already paired. **`--grant edit,run`**
+  sets the new device's rights without asking. **`--qr`** shows a QR code and a pairing link
+  instead of a short code.
+
+## Pair a window and open the project
+
+1. In your window choose **File › Remote Development…** and type
+   `paired://192.168.1.20:47100#<code> ~/Projects/demo-shop`: the address, `#` and the code, a
+   space, and the project folder on the host. The code is used for the handshake and never stored
+   or shown in a title or the recent list.
+2. The window shows six digits. The host's console shows *Device &lt;name&gt; (&lt;fingerprint&gt;) wants
+   to pair. Digits: …*. Confirm on both sides only if the digits are the same.
+3. On the host, answer which rights the device gets (below). The window pins the host only after
+   the host has stored the device, so the project opens right away.
+
+Later, open `paired://192.168.1.20:47100 ~/Projects/demo-shop` without a code. Ferris IDEA connects
+only with the key pinned at pairing; a different key is reported as a changed host key.
+
+### Pair from a command line
+
+`ferris-idea device` is the device side without a window, for scripts and checks. It asks for the
+digits on its terminal; with no terminal the pairing is declined.
+
+```text
+$ ferris-idea device pair 127.0.0.1:47100 --code <code>
+Host key ef7f4f90b4fa4c38. Digits: 845377
+Do these digits match the ones on the host? [y/N] y
+paired, host key ef7f4f90b4fa4c38
+$ ferris-idea device call 127.0.0.1:47100 ~/Projects/demo-shop device.whoami
+{"name":"Ada","fingerprint":"15d97a2ef3bb44c0","rights":["view","edit","run"]}
+```
+
+`ferris-idea device hosts` lists the pinned hosts, `forget <address>` removes a pin, and
+`pair <link>` takes the link of `serve --qr`, checking that the host's key equals the one in the
+link before it shows any digits. The device's name comes from the `HOSTNAME` variable.
+
+### Reach a paired host through SSH
+
+When the host has SSH but the listener should stay on its loopback address, write
+`paired://<alias>:<port>@ssh`, with the listener's port (47100 by default). The window runs
+`ssh -W 127.0.0.1:<port> <alias>` with all the rules of [SSH connections](/guides/remote/ssh/)
+and opens no local port. The paired channel runs end to end inside the SSH pipe, so the SSH server
+sees only ciphertext. `ferris-idea device add-path`
+copies an existing pin to such a second path without new digits.
+
+## Choose what a device may do
+
+A paired device gets only `view` unless you add rights at the prompt or with `--grant`. A session
+on the paired channel has exactly its device's rights; anything else is refused with
+`not_granted` and logged.
+
+| Right | Allows |
+|---|---|
+| `view` | read files, open buffers, problems, test results (always granted) |
+| `edit` | change buffers and save |
+| `run` | run configurations, terminals |
+| `debug` | debug sessions |
+| `vcs-write` | commit, branch, merge |
+| `push` | push to a Git remote |
+| `ports` | forward ports |
+| `agents` | use the host project's agent tools, within the host project's own agent rights |
+
+Change them on the host while it runs:
+
+<Command
+  macos={`ferris-idea serve --devices
+ferris-idea serve --rights 15d97a2ef3bb44c0 view,edit
+ferris-idea serve --revoke 15d97a2ef3bb44c0
+ferris-idea serve --device-log
+ferris-idea serve --access-off`}
+  linux={`ferris-idea-serve serve --devices
+ferris-idea-serve serve --rights 15d97a2ef3bb44c0 view,edit
+ferris-idea-serve serve --revoke 15d97a2ef3bb44c0
+ferris-idea-serve serve --device-log
+ferris-idea-serve serve --access-off`}
+  note="Lists the devices, narrows one, revokes one, shows the newest access log lines, and switches remote access off."
+/>
+
+- **Narrowing** a device's rights ends its sessions within a second (its terminals, runs and
+  debug sessions end with them); it reconnects with the new rights. Widening applies at once.
+- **Revoking** removes the device's key, puts its fingerprint on a revocation list and closes its
+  sessions within a second. A revoked key cannot connect again, even if an old device list is
+  restored.
+- **`--access-off`** closes every device session and stops the listener; start `--pair` again to
+  switch it back on.
+- **The access log** `remote/audit.jsonl` records every request of a device (time, device, method,
+  target, outcome), refused ones included, never content.
+
+## Where the keys are kept
+
+The host's private key and the pinned keys of devices are in the system keychain: the Keychain on
+macOS, the Credential Manager on Windows, the Secret Service on Linux with a desktop session. A
+locked or unreachable keychain stops the start with what to do; there is no silent fallback to a
+file. On a Linux or Unix server without a Secret Service the key is kept in a file like an OpenSSH
+host key, `~/.config/ferris-idea/remote/serve-key`, and the start line says so. `serve` checks that
+file and its folder at every start (owner-only modes, owned by you, no symbolic link) and refuses
+to start with status 78, naming the path and the fix, if anything is wrong. It never repairs
+modes itself. On such a machine with a desktop session, `--key-file` chooses the file explicitly.
+
+## For a browser: the WebSocket endpoint
+
+<Status is="in-progress" /> `ferris-idea serve <folder> --wss --wss-cert <file> --wss-key <file>`
+serves the same backend over WebSocket with TLS 1.3 and the hybrid post-quantum group
+`X25519MLKEM768` only, for a browser client. There is no web client yet; the endpoint ships a
+small connection check page and has not been run in a real browser.
+
+## When it does not work
+
+| Message | What it means |
+|---|---|
+| The pairing is declined: standard input is not a terminal | Only a person at a terminal can confirm the digits. Start `serve --pair` in a terminal, not from a service manager. |
+| A changed host key | The host's key differs from the pinned one: a new installation, a deleted key file, or someone in the middle. Find out which before you forget the pin and pair again. |
+| `refusing to start: the key file … can be read by group or others` | Run the `chmod` the message names, or delete the file and pair your devices again if someone else may have read it. |
+| `the system keychain cannot be read` | Unlock the keychain or log in to the desktop session. |
+| A non-loopback address is refused | Add `--allow-network` when you mean it. |
+| `not_granted` for an action | The device lacks the right; widen it with `serve --rights`. |
+
+## For agents
+
+An agent can list paired hosts, start a pairing in the window and forget a pin; the digits are
+confirmed only by you in the window, so without a window `remote_pair_start` is refused. On the
+host, agents can list, narrow and revoke devices and switch access off, but no tool can widen a
+right or switch remote access on.
+
+<ToolExplorer names={['remote_hosts_paired', 'remote_pair_start', 'remote_pair_forget', 'remote_pair_add_path', 'remote_host_probe', 'device_list', 'device_restrict', 'device_revoke', 'device_log', 'remote_access_status', 'remote_access_off']} />

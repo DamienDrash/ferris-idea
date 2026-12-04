@@ -116,7 +116,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Read a file on an SSH host (at most 10 MiB) as UTF-8 text (invalid bytes replaced) with its `stamp` (POSIX cksum), to pass to `remote_write` so a change made on the host meanwhile is not overwritten. Needs the user-granted `ssh` right."
+        description = "Read a file on an SSH host (at most 10 MiB) as UTF-8 text (invalid bytes replaced) with its `stamp` (POSIX cksum; SHA-256 and size on a Windows host), to pass to `remote_write` so a change made on the host meanwhile is not overwritten. Needs the user-granted `ssh` right."
     )]
     pub(crate) async fn remote_read(
         &self,
@@ -143,9 +143,8 @@ impl IdeServer {
         &self,
         Parameters(args): Parameters<RemoteWriteArgs>,
     ) -> Result<CallToolResult, McpError> {
-        if !args.path.starts_with('/') {
-            return Err(McpError::invalid_params("the path must be absolute", None));
-        }
+        ferris_idea_remote::check_host_path(&args.path)
+            .map_err(|e| McpError::invalid_params(e.to_string(), None))?;
         let size = args.content.len();
         if args.dry_run.unwrap_or(true) {
             return json_result(serde_json::json!({
@@ -217,7 +216,7 @@ impl IdeServer {
                 ));
             }
         };
-        ferris_idea_remote::check_path(&args.path)
+        ferris_idea_remote::check_host_path(&args.path)
             .map_err(|e| McpError::invalid_params(e.to_string(), None))?;
         if args.dry_run.unwrap_or(true) {
             return json_result(serde_json::json!({
@@ -249,7 +248,7 @@ impl IdeServer {
         Parameters(args): Parameters<RemoteRenameArgs>,
     ) -> Result<CallToolResult, McpError> {
         for p in [&args.from, &args.to] {
-            ferris_idea_remote::check_path(p)
+            ferris_idea_remote::check_host_path(p)
                 .map_err(|e| McpError::invalid_params(e.to_string(), None))?;
         }
         if args.dry_run.unwrap_or(true) {
@@ -281,7 +280,7 @@ impl IdeServer {
         &self,
         Parameters(args): Parameters<RemoteDeleteArgs>,
     ) -> Result<CallToolResult, McpError> {
-        ferris_idea_remote::check_path(&args.path)
+        ferris_idea_remote::check_host_path(&args.path)
             .map_err(|e| McpError::invalid_params(e.to_string(), None))?;
         let recursive = args.recursive.unwrap_or(false);
         self.require(ferris_idea_core::Grant::Ssh).await?;
@@ -394,12 +393,14 @@ impl IdeServer {
             } else {
                 args.arguments.clone()
             };
+            let limit = mcp_call_limit(&args.tool, &arguments);
             let answer = self
-                .host_call(
+                .host_call_within(
                     &args.host,
                     &args.folder,
                     "mcp.call",
                     serde_json::json!({ "tool": args.tool, "arguments": arguments }),
+                    limit,
                 )
                 .await;
             let root = self.workspace.root().to_path_buf();
@@ -413,15 +414,20 @@ impl IdeServer {
             return json_result(answer?["result"].clone());
         }
         let key = format!("{}|{}", args.host, args.folder);
+        // An open remote project without a connection is disconnected: reconnecting it is the
+        // way on, not a second backend (SPEC-0318 v10 behaviour 29).
+        let open = self
+            .remote_projects
+            .lock()
+            .is_ok_and(|m| m.contains_key(&key))
+            || Self::window_remote(&args.host, &args.folder).is_some();
         let backends = self.backends.clone();
         let (tool, arguments) = (args.tool.clone(), args.arguments.clone());
         let answer = tokio::task::spawn_blocking(move || {
             let mut map = backends
                 .lock()
                 .map_err(|_| "the backends are not available".to_owned())?;
-            let backend = map.get_mut(&key).ok_or_else(|| {
-                "no backend for this host and folder; start it with remote_backend_start".to_owned()
-            })?;
+            let backend = map.get_mut(&key).ok_or_else(|| no_backend(open))?;
             let arguments = if arguments.is_null() {
                 serde_json::json!({})
             } else {
@@ -552,8 +558,9 @@ impl IdeServer {
         let (project, described) =
             opened.map_err(|e| McpError::invalid_params(e.to_string(), None))?;
         if let Ok(mut map) = self.remote_projects.lock() {
-            map.insert(key, project);
+            map.insert(key.clone(), project);
         }
+        crate::keep_remote_project_alive(&self.remote_projects, key);
         json_result(described)
     }
 
@@ -769,5 +776,66 @@ impl IdeServer {
             .map_err(|m| McpError::invalid_params(m, None))?;
         self.log_device("web_endpoint_check", Some(&args.url))?;
         json_result(report.to_json())
+    }
+}
+
+/// How long the window waits for `mcp.call` of `tool`: 120 s, and for `terminal_command` its own
+/// timeout (default 120 s, at most 600 s) plus 60 s, so the tool ends the command and answers
+/// before the window gives up (`SPEC-0207` v2 behaviour 3c).
+fn mcp_call_limit(tool: &str, arguments: &serde_json::Value) -> std::time::Duration {
+    let secs = match tool {
+        "terminal_command" => arguments["timeout"].as_u64().unwrap_or(120).clamp(1, 600) + 60,
+        _ => 120,
+    };
+    std::time::Duration::from_secs(secs.max(120))
+}
+
+/// Why `remote_backend_call` has nothing to call: an open remote project that is disconnected, or
+/// no backend at all.
+fn no_backend(open_project: bool) -> String {
+    if open_project {
+        "the remote project for this host and folder is disconnected; reconnect it with \
+         remote_project_reconnect"
+            .to_owned()
+    } else {
+        "no backend for this host and folder; start it with remote_backend_start".to_owned()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{mcp_call_limit, no_backend};
+
+    /// SPEC-0318 v10 behaviour 29: a disconnected remote project points to
+    /// `remote_project_reconnect`, a missing backend to `remote_backend_start`.
+    #[test]
+    fn a_disconnected_project_is_reconnected_not_started() {
+        assert!(no_backend(true).contains("remote_project_reconnect"));
+        assert!(!no_backend(true).contains("remote_backend_start"));
+        assert!(no_backend(false).contains("remote_backend_start"));
+    }
+    use serde_json::json;
+    use std::time::Duration;
+
+    #[test]
+    fn the_window_waits_for_terminal_command_beyond_its_timeout() {
+        let at = |tool, args| mcp_call_limit(tool, &args);
+        assert_eq!(at("terminal_command", json!({})), Duration::from_secs(180));
+        assert_eq!(
+            at("terminal_command", json!({"timeout": 600})),
+            Duration::from_secs(660)
+        );
+        assert_eq!(
+            at("terminal_command", json!({"timeout": 9999})),
+            Duration::from_secs(660)
+        );
+        assert_eq!(
+            at("terminal_command", json!({"timeout": 5})),
+            Duration::from_secs(120)
+        );
+        assert_eq!(
+            at("search_in_files", json!({"timeout": 600})),
+            Duration::from_secs(120)
+        );
     }
 }

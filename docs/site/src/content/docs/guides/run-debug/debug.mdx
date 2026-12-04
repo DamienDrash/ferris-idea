@@ -1,11 +1,152 @@
 ---
-title: "Debug a program"
-description: "Breakpoints, stepping, inline values, the debug console and evaluating expressions."
-draft: true
+title: Debug a program
+description: Set breakpoints and their conditions, step through code, read variables and inline values, evaluate expressions and keep watches.
 sidebar:
   order: 3
 ---
+import Tour from '../../../../components/Tour.astro';
+import ToolExplorer from '../../../../components/ToolExplorer.astro';
+import ShortcutFinder from '../../../../components/ShortcutFinder.astro';
+import Status from '../../../../components/Status.astro';
 
-{/* Draft: not published until `draft: true` is removed. Brief: docs/site/CONTRIBUTING-CONTENT.md, section "run-debug". */}
+Ferris IDEA debugs through the Debug Adapter Protocol: one adapter per language, which you install
+once. The debugger, breakpoints with conditions, hit counts and log messages, watches and the
+Breakpoints dialog are <Status is="works" />.
 
-This page is being written.
+<Tour id="debug-python" />
+
+## Before you start
+
+Install the debug adapter for your language; each language page names the command.
+
+| Language | Adapter | Install |
+|---|---|---|
+| Rust, C, C++, Swift | lldb-dap | [Rust](/guides/languages/rust/#before-you-start) |
+| Python | debugpy | [Python](/guides/languages/python/#before-you-start) |
+| JavaScript, TypeScript | js-debug | [JavaScript and TypeScript](/guides/languages/javascript-typescript/#before-you-start) |
+| Go | Delve | [Go](/guides/languages/go/#before-you-start) |
+| Java | java-debug, inside jdtls | [Java and Kotlin](/guides/languages/java-kotlin/#before-you-start) |
+| Kotlin | kotlin-debug-adapter | [Java and Kotlin](/guides/languages/java-kotlin/#before-you-start) |
+
+On macOS, native programs and Go need Developer Mode: `sudo DevToolsSecurity -enable`.
+
+## Start a debug session
+
+1. Set a breakpoint: click a line number, or put the caret on the line and press
+   <kbd>⌘</kbd><kbd>F8</kbd> (**Run › Toggle Line Breakpoint**).
+2. Start the program under the debugger in one of these ways:
+   - **Run › Debug Current File** (<kbd>⌃</kbd><kbd>⇧</kbd><kbd>D</kbd>);
+   - **Run › Debug** (<kbd>⌃</kbd><kbd>D</kbd>) for the selected configuration, or **Run › Debug…**
+     (<kbd>⌃</kbd><kbd>⌥</kbd><kbd>D</kbd>) to pick one;
+   - the **Debug** button in **Edit Configurations…** or the run widget.
+3. Ferris IDEA picks the adapter from the command: `python` → debugpy, `node` and package scripts →
+   js-debug, `go run` and `go test` → Delve, `cargo run` → a `cargo build`, then lldb-dap, `java` and
+   Maven's `exec:java` → java-debug.
+4. The program stops at the breakpoint. The line is highlighted, and the **Debug** tool window
+   (<kbd>⌘</kbd><kbd>5</kbd>) opens with **Threads & Variables** and **Console**.
+
+## Step through code
+
+The Debug toolbar and the **Run** menu have the same commands:
+
+| Command | Key | What it does |
+|---|---|---|
+| Step Over | <kbd>F8</kbd> | runs the current line, stops at the next |
+| Step Into | <kbd>F7</kbd> | goes into the function called on this line |
+| Smart Step Into | <kbd>⇧</kbd><kbd>F7</kbd> | asks which of the calls on the line to enter |
+| Step Out | <kbd>⇧</kbd><kbd>F8</kbd> | runs to the end of the current function |
+| Run to Cursor | <kbd>⌥</kbd><kbd>F9</kbd> | runs to the caret line |
+| Resume Program | <kbd>⌥</kbd><kbd>⌘</kbd><kbd>R</kbd> or <kbd>F9</kbd> | runs to the next breakpoint |
+| Pause Program | none | stops the program where it is |
+| Stop | <kbd>⌘</kbd><kbd>F2</kbd> | ends the session |
+
+The ⋮ menu of the toolbar has more: Force Step Over and Into, Force Run to Cursor, Show Execution
+Point (<kbd>⌥</kbd><kbd>F10</kbd>), Reset Frame, Step Out of Code Block, Resume and Pause All
+Threads, Get Thread Dump and Reload Changed Classes.
+
+## Read the state
+
+- **Frames:** the call stack of the selected thread; library frames are folded into
+  "*n* hidden frames". Select a frame to see its variables. Java shows the thread with its state
+  and group.
+- **Variables:** expand objects and collections. The context menu has Set Value… (<kbd>F2</kbd>),
+  Copy Value, Copy Name, Add to Watches, Inspect…, View as, and a renderer per type.
+- **Inline values:** while paused, the editor shows the values of the variables a line uses after
+  that line, in grey.
+
+## Evaluate an expression
+
+1. While paused, press <kbd>⌥</kbd><kbd>F8</kbd> (**Run › Evaluate Expression…**). The focus goes
+   to the field at the top of the Variables pane, "Evaluate (↩) · Watch (⇧⌘↩)".
+2. Type an expression in the program's language; completion helps. Press <kbd>↩</kbd>. The result
+   shows in the Variables pane, where you expand it like any variable.
+3. <kbd>⇧</kbd><kbd>↩</kbd> switches to several lines (code fragment mode); evaluate them with
+   <kbd>⌘</kbd><kbd>↩</kbd>. <kbd>↑</kbd> and <kbd>↓</kbd> step through earlier expressions.
+
+For a quick look, put the caret on an expression in the editor and press
+<kbd>⌥</kbd><kbd>⌘</kbd><kbd>F8</kbd> (**Quick Evaluate Expression**): the value opens in a popup.
+The debug console's `>>>` line evaluates in the adapter's own console as well.
+
+## Keep watches
+
+Press <kbd>⇧</kbd><kbd>⌘</kbd><kbd>↩</kbd> in the evaluate field, or choose **Add to Watches** in the
+editor's or the Variables pane's context menu. Watches are evaluated at every stop and kept for
+the next session.
+
+## Breakpoint properties
+
+Right-click a breakpoint, or press <kbd>⇧</kbd><kbd>⌘</kbd><kbd>F8</kbd> on its line, for a small
+popup with **Enabled**, **Suspend** (all threads or this thread) and **Condition**. **More** opens
+the **Breakpoints** dialog (**Run › View Breakpoints…**), with every breakpoint grouped by kind and
+these properties:
+
+| Property | Effect |
+|---|---|
+| Condition | stops only when the expression is true; <kbd>⇧</kbd><kbd>↩</kbd> gives five lines |
+| Pass count | stops on every *n*-th hit |
+| Log message | writes a message to the console; `{expression}` parts are evaluated |
+| Log "breakpoint hit" message, Log stack trace | write to the console at each hit |
+| Remove once hit | a temporary breakpoint; also <kbd>⌥</kbd><kbd>⇧</kbd><kbd>⌘</kbd><kbd>F8</kbd> or <kbd>⌥</kbd>-click on a free line |
+| Disable until hitting | waits for another breakpoint first |
+| Instance, class and caller filters | stop only for matching objects or callers |
+
+When an adapter cannot evaluate conditions, pass counts or log messages itself, Ferris IDEA does
+it at each stop. That is slower, and the debug console says so. A condition that fails to
+evaluate stops the program and the console names the error.
+
+<kbd>⌥</kbd>-click on a breakpoint turns it off and on. **Mute Breakpoints** in the Debug toolbar
+skips all of them for the session.
+
+## Exception, method and field breakpoints
+
+In the Breakpoints dialog:
+
+- **Exception Breakpoints** per language (Java, Python, JavaScript, native, Go): stop on caught,
+  uncaught or both, optionally only for named exception types (classes for Java).
+- **+ Method Breakpoint** (<kbd>⌘</kbd><kbd>N</kbd>): stop on entry or exit of a function or method.
+  <kbd>⌘</kbd><kbd>F8</kbd> on a Java method header sets one directly.
+- **+ Field Watchpoint** (<kbd>⇧</kbd><kbd>⌘</kbd><kbd>N</kbd>), Java only: stop when a field is
+  read, written or both. **Add Field Watchpoint** is also in the Variables menu.
+
+Breakpoints are saved in the project's `.ferris-idea` folder and come back when you reopen it.
+
+## When it does not work
+
+- **"Cannot debug *Language*: … is not installed (…)"**: the message names the install command or
+  the folder the adapter goes into.
+- **A breakpoint is not hit and stays unverified**: the adapter could not place it, for example on
+  a line without code, or in a program built from another path or without debug information.
+- **The program runs past the breakpoint**: the program that ran is not the one built from these
+  sources, or breakpoints are muted.
+
+## Shortcuts
+
+<ShortcutFinder ids={['ToggleLineBreakpoint', 'ToggleTemporaryLineBreakpoint', 'ViewBreakpoints', 'DebugClass', 'Debug', 'StepOver', 'StepInto', 'SmartStepInto', 'StepOut', 'RunToCursor', 'Resume', 'EvaluateExpression', 'QuickEvaluateExpression', 'ShowExecutionPoint', 'XDebugger.SetValue', 'ActivateDebugToolWindow']} />
+
+## For agents
+
+An agent debugs through the same sessions. Reading adapters and sessions needs no right; starting,
+stepping and evaluating need `debug`, and starting also a trusted project; setting breakpoints
+needs `write`; you grant rights per workspace.{/* link: /guides/ai/rights/ */}
+
+<ToolExplorer domain="debug" />

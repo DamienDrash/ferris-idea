@@ -1,0 +1,87 @@
+{
+  "title": "Rename a function across files, and undo it in one step",
+  "project": "throwaway demo project, a small Python shop with Pyright as language server; theme Ferris IDEA Dark",
+  "width": 1600,
+  "steps": [
+    {
+      "name": "start",
+      "drive": [
+        "open",
+        "shop/pricing.py",
+        "--line",
+        "11",
+        "--column",
+        "7"
+      ],
+      "settle_ms": 1500,
+      "action": "Open shop/pricing.py",
+      "caption": "The caret is on the function with_tax in pricing.py, which cart.py and the tests use.",
+      "alt": "Editor with pricing.py, the caret on the name with_tax on line 11, its hint says 4 usages",
+      "duration": 3000
+    },
+    {
+      "name": "popup",
+      "drive": [
+        "invoke",
+        "RenameElement"
+      ],
+      "settle_ms": 1500,
+      "action": "Rename (Shift+F6)",
+      "caption": "Shift+F6 opens the rename popup with the name selected, and the options to search comments and strings, and text occurrences.",
+      "alt": "Popup Rename 'with_tax' and its usages to, with the name in the field, Search in comments and strings checked and Search for text occurrences not checked",
+      "duration": 3400
+    },
+    {
+      "name": "type",
+      "drive": [
+        "type-text",
+        "add_tax"
+      ],
+      "settle_ms": 800,
+      "action": "Type add_tax",
+      "caption": "Type the new name.",
+      "alt": "The rename popup with add_tax typed into the field",
+      "duration": 2400
+    },
+    {
+      "name": "done",
+      "drive": [
+        "press",
+        "enter"
+      ],
+      "settle_ms": 3000,
+      "action": "Press Enter",
+      "caption": "Enter renames: the status bar says Renamed with_tax to add_tax in 3 file(s). The changed files are open in their tabs, unsaved, marked with *.",
+      "alt": "Editor with pricing.py now defining add_tax; the tabs cart.py, pricing.py and test_cart.py are marked as changed, and the status bar says Renamed with_tax to add_tax in 3 file(s)",
+      "duration": 3800
+    },
+    {
+      "name": "other-file",
+      "drive": [
+        "open",
+        "shop/cart.py",
+        "--line",
+        "28",
+        "--column",
+        "16"
+      ],
+      "settle_ms": 1500,
+      "action": "Open shop/cart.py",
+      "caption": "The import and the call in cart.py use the new name too.",
+      "alt": "Editor with cart.py: the import line and the return statement now use add_tax",
+      "duration": 3000
+    },
+    {
+      "name": "undo",
+      "drive": [
+        "invoke",
+        "$Undo"
+      ],
+      "settle_ms": 2000,
+      "action": "Undo (Cmd+Z)",
+      "caption": "One undo in any of the files takes the whole rename back: Undone: Rename with_tax to add_tax (3 files).",
+      "alt": "Editor with cart.py using with_tax again; the status bar says Undone: Rename with_tax to add_tax (3 files)",
+      "duration": 3800
+    }
+  ]
+}

@@ -402,3 +402,88 @@ fn the_matrix_sorts_by_importance_and_urgency() {
         Quadrant::DoNow
     );
 }
+
+/// SPEC-0352 v6 AK-27: the cumulative flow diagram counts each day's states by the event log, an
+/// item from its creation on, an unverified item apart and closed states only with Show Closed.
+#[test]
+fn the_cumulative_flow_diagram_counts_states_per_day() {
+    use ferris_idea_core::tickets::cfd::{cfd, states};
+    let mut f = Fixture::new("cfd");
+    let a = f.item(Kind::Task, "A", "2026-11-01", |_| {});
+    f.walk(&a, &[State::Ready, State::InProgress], "2026-11-20");
+    f.walk(&a, &[State::InReview, State::Done], "2026-11-22");
+    let b = f.item(Kind::Task, "B", "2026-11-01", |_| {});
+    f.walk(&b, &[State::Ready], "2026-11-19");
+    let late = f.item(Kind::Bug, "Late", "2026-11-23", |_| {});
+    let gone = f.item(Kind::Task, "Gone", "2026-11-01", |_| {});
+    f.walk(&gone, &[State::Cancelled], "2026-11-21");
+    let odd = f.item(Kind::Task, "Odd", "2026-11-01", |_| {});
+
+    let mut loaded = f.store.load();
+    loaded
+        .tickets
+        .iter_mut()
+        .find(|t| t.item.id == odd)
+        .unwrap()
+        .state_verified = false;
+    let shown: Vec<_> = loaded.tickets.iter().collect();
+    let today = day("2026-11-25");
+    let c = cfd(&shown, today, 14, false);
+    assert_eq!(c.states, states(false));
+    assert!(!c.states.contains(&State::Cancelled));
+    assert_eq!(c.days.len(), 14);
+    assert_eq!(c.days[0].day, day("2026-11-12"));
+    assert_eq!(c.days[13].day, today);
+    assert_eq!(c.unverified, 1);
+    let col = |s: State| c.states.iter().position(|x| *x == s).unwrap();
+    let on = |d: &str, s: State| {
+        let i = (day(d).0 - day("2026-11-12").0) as usize;
+        c.days[i].counts[col(s)]
+    };
+    // 12 Nov: A, B and Gone proposed (Gone counts only with Show Closed after its cancel).
+    assert_eq!(on("2026-11-12", State::Proposed), 3);
+    assert_eq!(on("2026-11-19", State::Proposed), 2);
+    assert_eq!(on("2026-11-19", State::Ready), 1);
+    assert_eq!(on("2026-11-20", State::InProgress), 1);
+    assert_eq!(on("2026-11-21", State::Proposed), 0);
+    assert_eq!(on("2026-11-22", State::Done), 1);
+    assert_eq!(on("2026-11-22", State::InProgress), 0);
+    // Late counts from its creation on.
+    assert_eq!(on("2026-11-22", State::Proposed), 0);
+    assert_eq!(on("2026-11-23", State::Proposed), 1);
+    assert_eq!(c.done_in_period, 1);
+    let last: Vec<_> = c.last().into_iter().filter(|(_, n)| *n > 0).collect();
+    assert_eq!(
+        last,
+        vec![(State::Proposed, 1), (State::Ready, 1), (State::Done, 1)]
+    );
+    let closed = cfd(&shown, today, 14, true);
+    let i = closed
+        .states
+        .iter()
+        .position(|x| *x == State::Cancelled)
+        .unwrap();
+    assert_eq!(closed.days[9].counts[i], 1);
+    assert_eq!(closed.days[8].counts[i], 0);
+    // A period that starts before every item counts nothing on its first days.
+    let long = cfd(&shown, today, 90, false);
+    assert_eq!(long.days.len(), 90);
+    assert!(long.days[0].counts.iter().all(|n| *n == 0));
+    let _ = late;
+}
+
+/// SPEC-0352 v6 behaviour 85: 2,000 items over 90 days in well under the budget.
+#[test]
+fn the_cumulative_flow_diagram_of_many_items_is_quick() {
+    use ferris_idea_core::tickets::cfd::cfd;
+    let mut f = Fixture::new("cfd-many");
+    let one = f.item(Kind::Task, "One", "2026-10-01", |_| {});
+    f.walk(&one, &DONE, "2026-11-01");
+    let loaded = f.store.load();
+    let shown: Vec<_> = std::iter::repeat_n(&loaded.tickets[0], 2_000).collect();
+    let t = std::time::Instant::now();
+    let c = cfd(&shown, day("2026-11-25"), 90, false);
+    // The reference machine's budget is 100 ms; a loaded test machine gets ten times that.
+    assert!(t.elapsed().as_millis() < 1_000, "{:?}", t.elapsed());
+    assert_eq!(c.done_in_period, 2_000);
+}

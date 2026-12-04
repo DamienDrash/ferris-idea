@@ -45,7 +45,7 @@ one.
 - **AK-4** The 5 s deadline ends a process whose quit does not finish (`lifecycle::tests`); hand
   check: with a debug session and a long-running configuration, `kill <pid>` ends the window
   within 5 s (SPEC-0261 v4 AK-12).
-- **AK-5 (v3, behaviour 3)** Process test `termination::tests::a_signal_ends_a_process_whose_window_thread_is_blocked`
+- **AK-5 (v3, behaviour 3)** Process test `termination::tests::a_signal_ends_a_blocked_window_process_within_the_budget`
   (`crates/app/src/termination.rs`): a child process catches the signals and then blocks its main
   thread; after `SIGTERM` it has exited with status 0 within 5 s. `lifecycle::tests`: the signal
   deadline is 4 s and shares the once-only arming with the quit deadline.

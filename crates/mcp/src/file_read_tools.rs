@@ -133,7 +133,7 @@ impl IdeServer {
         }
         json_result(serde_json::json!({
             "name": self.workspace.name(),
-            "root": self.workspace.root().display().to_string(),
+            "root": ferris_idea_core::verbatim::shown(self.workspace.root()),
             "files": files.len(),
             "languages": by_language,
         }))

@@ -7,8 +7,12 @@
 # Release workflow and added to the DRAFT release with its .sha256 file, because a published
 # release is immutable. After the release is published this workflow checks that the bundle on the
 # release matches its .sha256 file and is the file the tag's build.py writes (the zip is
-# reproducible), then publishes server.json with the bundle's URL and SHA-256 to the MCP Registry
-# as io.github.DamienDrash/ferris-idea. The Registry login is GitHub's OIDC token of this run: no
+# reproducible), starts the bundle the way an MCP client or a registry monitor does (an empty
+# folder, an empty HOME, no Ferris IDEA: the handshake must succeed and every tool call name the
+# missing IDE; scripts/mcpb/conformance.py), then publishes server.json with the bundle's URL and
+# SHA-256 to the MCP Registry as io.github.DamienDrash/ferris-idea, after the Registry's own
+# validation of that server.json and a check that it, the bundle's manifest and the tag agree. A
+# tag without scripts/mcpb/conformance.py (up to v1.6.0) is checked but not published. The Registry login is GitHub's OIDC token of this run: no
 # key, no password, no account login. It only reads the release.
 #
 # Started by the Release workflow's finalize step after it published a release (a release
@@ -83,6 +87,15 @@ jobs:
             echo "::notice::the tag $TAG has no scripts/mcpb/build.py; only the .sha256 file was checked"
           fi
           echo "sha256=$(sha256sum "released/$f" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - name: The bundle starts as a client starts it
+        run: |
+          set -euo pipefail
+          f="ferris-idea-mcp-${TAG#v}.mcpb"
+          if [ -f scripts/mcpb/conformance.py ]; then
+            python3 -I scripts/mcpb/conformance.py bundle "released/$f"
+          else
+            echo "::warning::the tag $TAG has no scripts/mcpb/conformance.py; its bundle is not started, and it is not published"
+          fi
 
   publish:
     name: Publish to the MCP Registry
@@ -102,6 +115,10 @@ jobs:
           ref: refs/tags/${{ env.TAG }}
           persist-credentials: false
           path: src
+      - name: The tag has the conformance check
+        run: |
+          [ -f src/scripts/mcpb/conformance.py ] ||
+            { echo "::error::the tag $TAG has no scripts/mcpb/conformance.py: a bundle that was not started as a client starts it is not published"; exit 1; }
       - name: Write server.json
         env:
           SHA: ${{ needs.check.outputs.sha256 }}
@@ -130,6 +147,18 @@ jobs:
             --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
             "$archive"
           tar xzf "$archive" mcp-publisher
+      - name: server.json, the bundle on the release and the tag agree
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ needs.check.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          f="ferris-idea-mcp-${TAG#v}.mcpb"
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" --dir released --pattern "$f"
+          echo "$SHA  released/$f" | sha256sum -c
+          python3 -I src/scripts/mcpb/conformance.py release server.json "released/$f" "${TAG#v}"
+      - name: The Registry's own validation of server.json
+        run: ./mcp-publisher validate server.json
       - run: ./mcp-publisher login github-oidc
       - run: ./mcp-publisher publish
       - name: The Registry lists this version

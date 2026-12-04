@@ -1,0 +1,114 @@
+---
+title: Push, pull and clone
+description: Fetch, update and push with a preview of what goes out, force-push only with a lease, clone a repository, and know how credentials and SSH are handled and which hosting features exist.
+sidebar:
+  order: 5
+---
+import ShortcutFinder from '../../../../components/ShortcutFinder.astro';
+import ToolExplorer from '../../../../components/ToolExplorer.astro';
+import Status from '../../../../components/Status.astro';
+
+Fetch, pull and push run your installed `git` with your credential helper, SSH configuration and
+SSH agent; Ferris IDEA never asks for or stores a password. Fetch, pull and push:
+<Status is="works" />.
+
+## Get changes from the remote
+
+- **Fetch:** **Git › Fetch**, or the Fetch button in the Git log's branch pane. Fetches all remotes
+  and removes remote branches that were deleted on the server. Your local branches do not change.
+- **Update the current branch:** **Update Project…** (<kbd>⌘</kbd><kbd>T</kbd>,
+  <kbd>Ctrl</kbd><kbd>T</kbd>), also **Git › Pull…** and the top of the branch popup. The dialog
+  offers:
+  - **Merge incoming changes into the current branch** (<kbd>⌥</kbd><kbd>M</kbd>), the default;
+  - **Rebase the current branch on top of incoming changes** (<kbd>⌥</kbd><kbd>R</kbd>);
+  - **Reset the current branch to its upstream, giving up N local commits**
+    (<kbd>⌥</kbd><kbd>E</kbd>).
+
+Your last choice is remembered, except Reset. Local changes are stashed around a rebase or reset.
+Afterwards an **Update Info** popup sums up the commits and files that came in. A conflict opens the
+merge view: [Resolve conflicts](/guides/vcs/merge-and-rebase/#resolve-conflicts).
+
+A branch without an upstream, or a detached HEAD, cannot be updated; this is said before any network
+access.
+
+## Push
+
+1. Press <kbd>⇧</kbd><kbd>⌘</kbd><kbd>K</kbd> (<kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>K</kbd>), or
+   choose **Push…** in the branch popup or **Commit and Push…** in the Commit tool window.
+2. The dialog **Push main → origin/main** lists the commits that will go, with their files. It is
+   built from what was last fetched, without network access. "(new)" means the remote has no branch
+   of that name yet.
+3. Change **Target branch** if you want to push under another name. Tick **Push tags**
+   (<kbd>⌥</kbd><kbd>T</kbd>) to send your tags along.
+4. Click **Push**.
+
+Git's own `pre-push` hook runs as on the command line.
+
+### Force push, with a lease only
+
+**Force push, only if unchanged since fetch** (<kbd>⌥</kbd><kbd>F</kbd>) turns the button into
+**Force Push**. It uses `--force-with-lease`: if someone pushed to the branch since your last fetch,
+the push is refused instead of overwriting their work. A plain force push is not offered.
+
+In **Settings › Version Control**, **Allow force push (with lease)** turns the option off entirely,
+and **Protected branches** (by default `master, main`) are never force-pushed.
+
+## Clone a repository
+
+1. Open the project popup in the main toolbar and choose **Clone Repository…**.
+2. Paste an `https://` or SSH address (`git@host.example:team/shop.git`) and choose the folder.
+3. Progress shows as "Cloning shop: receiving objects 42%"; **Cancel** stops it and removes the
+   folder.
+
+An address with a user name, password or token in it is refused: credentials come from your
+credential helper or SSH key, never from the address. Submodules are not cloned, and only `https`
+and `ssh` transports are allowed. The new project opens and asks whether you trust it.
+
+## Credentials and SSH
+
+- **HTTPS:** your Git credential helper (for example the macOS keychain helper or Git Credential
+  Manager) supplies user and token. Git is never allowed to prompt, so a missing credential fails at
+  once with a message instead of waiting in the background. Set the helper up once in a terminal.
+- **SSH:** your `~/.ssh/config`, keys and SSH agent are used. A host whose key is not yet in your
+  `known_hosts` is refused; connect once with `ssh` in a terminal to check and add it.
+- **Post-quantum key exchange only.** Ferris IDEA runs SSH with hybrid post-quantum key exchange
+  (such as `mlkem768x25519-sha256`) and overrides `GIT_SSH_COMMAND` and `core.sshCommand` to do so.
+  GitHub, GitLab, Bitbucket and Codeberg supported it when checked on 2026-11-07. A server that does
+  not fails with an SSH refusal.
+- **Azure DevOps** does not offer it yet. **Allow a classical SSH key exchange for Azure DevOps** in
+  **Settings › Version Control** (on by default) allows it for `ssh.dev.azure.com` and
+  `vs-ssh.visualstudio.com` only, says so in the result, and logs each use.
+- A `ProxyCommand` from your SSH configuration is refused unless you tick **Allow a ProxyCommand
+  from the SSH configuration** in the same settings page; `ProxyJump` works without it.
+
+Network operations stop after 120 seconds, a clone after one hour.
+
+## GitHub, GitLab and other hosts
+
+Ferris IDEA works with any Git host over HTTPS or SSH. It has no account sign-in for GitHub or
+GitLab, no list of your hosted repositories to clone from, and no pull or merge requests: create
+and review those in the browser or with the host's command-line tool in the
+terminal. The project cockpit can show the number and age of a GitHub repository's open pull
+requests (read-only, off by default).
+
+## When it does not work
+
+- **"auth_required"** or an authentication error: set up your credential helper or SSH key in a
+  terminal; Ferris IDEA cannot ask for a password.
+- **An SSH refusal**: the server or your OpenSSH lacks post-quantum key exchange. Update OpenSSH
+  (9.0 or later; ML-KEM from 9.9).
+- **Force Push is disabled**: the branch is protected, or force push is turned off in the settings.
+- **Update is refused**: the branch has no upstream; push it once, or set one with
+  `git branch -u origin/feature` in the terminal.
+
+## Keys
+
+<ShortcutFinder ids={['Vcs.Push', 'Vcs.UpdateProject', 'Vcs.QuickListPopupAction']} />
+
+## For agents
+
+`git_outgoing` and `git_remotes` read without network access and need no right. `git_fetch` needs
+the right `remote`; `git_pull` and `git_push` need `remote` and `vcs-write`. `git_push` is a dry
+run by default that lists what would be sent.
+
+<ToolExplorer names={['git_remotes', 'git_outgoing', 'git_fetch', 'git_pull', 'git_push', 'clone_repository', 'git_repositories']} />

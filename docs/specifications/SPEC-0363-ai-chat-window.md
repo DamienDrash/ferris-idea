@@ -1,6 +1,8 @@
 # SPEC-0363: AI Chat window — sessions, needs-you dock, queue and agent inbox
 
-- **Version:** 1 · **Date:** 2026-12-01 (v1: the redesign of the AI Chat tool window after hand
+- **Version:** 1.1 · **Date:** 2026-12-04 (v1.1: plan sessions of SPEC-0368 — the + item "Claude
+  Agent (your plan)", the kind `claude_plan`, `ai_queue` `add` refuses them; behaviours 3, 73,
+  75) · 2026-12-01 (v1: the redesign of the AI Chat tool window after hand
   test 220; base design "Atlas" with the grafts of the arena verdict, plus an agent inbox linked to
   tickets, messages and decisions; the Project Owner's decisions Q1–Q5 of 2026-12-01)
 - **Sources:**
@@ -78,7 +80,8 @@ sessions and tickets is gathered in an agent inbox, without making the tool wind
    Settings…" when it is off); under a separator, each configured agent of `agent-host.toml` by
    its name, which starts it at once and shows its new session (SPEC-0357 behaviour 2, moved);
    "Claude Code (Terminal)…" when `claude` is installed, which shows its start card first
-   (behaviour 57); "Find agents on this computer…" with the number found, which opens a small
+   (behaviour 57); **v1.1:** "Claude Agent (your plan)" when the Claude switch is on My Claude plan
+   (SPEC-0368 behaviour 5); "Find agents on this computer…" with the number found, which opens a small
    dialog listing each found ACP program with its path and **Add** (SPEC-0357 behaviour 3,
    moved; Add keeps `Effect::Trust`); "Edit agent configuration" (opens `agent-host.toml` in the
    editor). A configuration problem is a disabled line in the warning style in this menu, with
@@ -686,7 +689,7 @@ sessions and tickets is gathered in an agent inbox, without making the tool wind
 
 ### MCP (ADR-0008)
 73. **`ai_sessions`** (reads, no right): every session of the workspace with `id`, `kind` (`chat`,
-    `agent`, `claude_code`, `claude_code_earlier`), `name`, `title` (masked), `status` (the word of
+    `agent`, `claude_code`, `claude_code_earlier`, **v1.1:** `claude_plan`), `name`, `title` (masked), `status` (the word of
     behaviour 7), `status_sentence`, `since`, `step`, `step_since`, `needs_you`, `unseen`,
     `ticket`, `mode` with `no_questions`, `model` with `model_source` (`agent_list`,
     `agent_settings`, `endpoint`), `error` (`kind`, `sentence`, `fix`), `queue_length`,
@@ -699,7 +702,8 @@ sessions and tickets is gathered in an agent inbox, without making the tool wind
     answers, starts, stops or sends.
 75. **`ai_queue`** (needs `agents`): `list` (a session's items with id, position, origin, first
     line masked, chips by label), `add` (text and chip labels; refused for a chat session — agents
-    cannot send through the chat, SPEC-0138 behaviour 6 — and for a Claude Code session), `move`
+    cannot send through the chat, SPEC-0138 behaviour 6 — for a Claude Code session, and **v1.1:**
+    for a plan session of SPEC-0368), `move`
     (an item to a position), `edit` (only items this client added), `remove`, `pause`, `resume`.
     Each write is a line of the agent log; the window shows the item's origin ("added by
     <client>") on items not added by the person.

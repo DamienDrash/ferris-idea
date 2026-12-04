@@ -1,11 +1,166 @@
 ---
-title: "Query and edit data"
-description: "Write SQL in a console with completion, run scripts statement by statement, and edit rows in the result grid."
-draft: true
+title: Query and edit data
+description: Run SQL in a console bound to a connection, read the results page by page, sort and filter them, edit rows in the grid and control transactions.
 sidebar:
   order: 2
 ---
+import ShortcutFinder from '../../../../components/ShortcutFinder.astro';
+import ToolExplorer from '../../../../components/ToolExplorer.astro';
+import Status from '../../../../components/Status.astro';
 
-{/* Draft: not published until `draft: true` is removed. Brief: docs/site/CONTRIBUTING-CONTENT.md, section "databases". */}
+A query console is a SQL file bound to one connection. You run a statement or the whole script,
+the results open in the Services tool window, and rows of a single table can be edited there and
+written back in one transaction. Console, result grid and data editing: <Status is="works" />.
 
-This page is being written.
+## Before you start
+
+A saved connection: [Connect to a database](/guides/databases/connect/).
+
+## Open a console
+
+1. In the **Database** tool window, select the connection (or any table under it).
+2. Click **SQL** (New Query Console) in the toolbar, or right-click and choose
+   **New › Query Console**. **Tools › Database › New Console** does the same from the menu bar.
+
+The console opens as `console.sql` (then `console_2.sql` and so on), kept in
+`.ferris-idea/consoles/<connection id>/`, and starts in the connection's default schema, for
+example `public` on PostgreSQL. The bar above the editor shows the connection and schema, the run
+and cancel buttons, the transaction mode and **History**.
+
+Any other `.sql` file of the project can run against a connection too. The first time you run one,
+a popup asks for the connection, with one of the matching dialect preselected; the choice is kept
+in `.ferris-idea/sql-files.toml`. **Tools › Database › Choose Data Source** changes it.
+
+## Run statements
+
+1. Put the caret in a statement, or select the text you want to run.
+2. Press <kbd>⌘</kbd><kbd>↩</kbd> (<kbd>Ctrl</kbd><kbd>Enter</kbd>) or click **▶**.
+
+- A selection runs as it is; a script of one statement runs that statement.
+- With several statements and no selection, a popup asks: "Statement at caret: …" (preselected)
+  or "Whole script (N statements)". <kbd>Esc</kbd> runs nothing.
+- A comment line directly above a statement belongs to it. Inside a `CREATE FUNCTION` or
+  `CREATE PROCEDURE` body, the whole `CREATE` is offered, not the inner statement.
+- The script is split by the dialect's own rules: `DELIMITER` in MySQL and MariaDB, dollar quotes
+  and `E''` strings in PostgreSQL, `BEGIN … END` bodies, `GO` batches in SQL Server.
+- After each statement a grey note at its last line says how it went: "12 ms · 3 rows",
+  "1 row affected", or "failed" in red.
+
+A failed statement stops the run. The **Output** tab lists the error with its SQLSTATE and, where
+the database names one, the position ("at column 8"); the statements after it are listed as not
+run. PostgreSQL notices (`RAISE NOTICE`) appear under their statement in Output.
+
+### Changes without WHERE ask first
+
+An `UPDATE` or `DELETE` without a `WHERE` clause asks before it runs, with the number of rows it
+would touch, for example "Delete all 42 rows of `stock`?". The choices are **Run**, **Run, don't
+ask again for shop in this session** (with your connection's name) and **Cancel** (preselected).
+**Tools › Database › Ask Again for Unsafe Changes** turns the question back on.
+
+### Cancel a running statement
+
+Click **■** (Cancel Running Statement). PostgreSQL gets a cancel request, MySQL and MariaDB a
+`KILL QUERY` on a second connection, SQLite an interrupt. SQL Server, Oracle and DuckDB cannot be
+cancelled yet; the button stays grey for them.
+
+## Control transactions
+
+The **Tx** button of the console bar switches the mode:
+
+- **Tx: Auto** commits every statement. This is the default unless the connection's
+  **Auto-commit** option is off.
+- **Tx: Manual** keeps one session open. The first statement starts a transaction, the button
+  shows the number of statements, and **Commit** and **Rollback** appear. Typing `COMMIT` or
+  `ROLLBACK` ends the transaction too, and the console stays in manual mode.
+
+Switching back to Auto, or closing the window, with a transaction open rolls it back and says so.
+Nothing is ever committed without you asking.
+
+## Read the results
+
+The first run opens the **Services** tool window (<kbd>⌘</kbd><kbd>8</kbd>,
+<kbd>Alt</kbd><kbd>8</kbd>). It has an **Output** tab and one **Result** tab per result set, so a
+script with three `SELECT`s gives Result 1 to Result 3.
+
+- **Pages.** 500 rows per page by default; the **Page** menu offers 10, 100, 250, 500, 1000 and
+  All. The pager (⏮ ‹ › ⏭) and a label such as "1–500 of 1200" sit in the toolbar.
+- **Sort.** Click a column header: ascending, descending, original order. <kbd>⇧</kbd>-click adds
+  a second key; the headers show ▲1 and ▼2. Console results are sorted on the rows already loaded,
+  without running the query again.
+- **Filter.** The **Filter** field keeps the rows with a cell that contains the text, ignoring
+  case. The **⏷** mark in a header opens the column's values with their counts, to tick the ones
+  you want. Both filters combine; the label then says "2 rows (filtered from 4)".
+- **Views.** **Table**, **Tree** and **Text**; **Transpose** shows one line per column, handy for
+  wide rows. **Record** (<kbd>⇧</kbd><kbd>↩</kbd>) opens a side panel with the current row, the
+  full value of a cell and a summary.
+- **Keep a result.** A new run replaces the unpinned result tabs of the statements it runs. Pin a
+  tab with **📌** (<kbd>⌥</kbd><kbd>⇧</kbd><kbd>P</kbd>) to keep it.
+
+`NULL` shows as a dimmed `<null>`. Numbers are right-aligned. Columns size themselves up to
+320 pixels; drag a header edge to change one, double-click it to fit.
+
+## Edit rows in the grid
+
+A result can be edited when it comes from a plain `SELECT` on one table (no join, subquery,
+`GROUP BY`, `DISTINCT`, set operation or `WITH`), the table has a primary key or a unique index over
+`NOT NULL` columns, and every key column is in the result. Computed columns stay read-only.
+
+1. Double-click a cell, or press <kbd>↩</kbd> or <kbd>F2</kbd>. Type the new value and press
+   <kbd>↩</kbd>. <kbd>Delete</kbd> sets the cell to `NULL`. Changed cells are highlighted.
+2. Add a row with **+ Row** (<kbd>⌘</kbd><kbd>N</kbd>). Columns you leave empty show `<default>`
+   and are left out of the `INSERT`.
+3. Mark a row for deletion with **− Row** (<kbd>⌘</kbd><kbd>⌫</kbd>, <kbd>Ctrl</kbd><kbd>Delete</kbd>);
+   it is struck through until you submit.
+4. Click **Preview** (<kbd>⌥</kbd><kbd>⇧</kbd><kbd>⌘</kbd><kbd>↩</kbd>) to read the statements
+   that will run.
+5. Click **Submit (n)** (<kbd>⌘</kbd><kbd>↩</kbd>). All changes run in one transaction (deletes,
+   then updates, then inserts) and the query runs again. Sort, filter, page and view stay as they
+   were.
+
+**Revert** (<kbd>⌥</kbd><kbd>⌘</kbd><kbd>Z</kbd>) drops every pending change.
+
+Each `UPDATE` and `DELETE` matches the key and the values as they were loaded. If someone changed
+the row in the meantime, so that a change hits anything other than exactly one row, the whole batch
+is rolled back and the note names the row.
+
+## Open a table's data
+
+Double-click a table in the Database tool window, or select it and press <kbd>F4</kbd> (**Edit
+Data**). The table opens in a Services tab of its own, read from the server page by page:
+
+- **WHERE** and **ORDER BY** fields filter and sort on the server; <kbd>↩</kbd> runs the query
+  again. Clicking a header edits the `ORDER BY`. Text that would end the statement or comment out
+  the rest is refused.
+- 500 rows per page; the total comes from `COUNT(*)`. Without an `ORDER BY` the table's key gives
+  the order, so pages stay stable.
+- Views and tables without a key open read-only.
+- **Tx: Auto ▾** chooses the transaction mode and the isolation level. In manual mode each
+  **Submit** is kept behind a savepoint until **Commit (n)** or **Rollback**.
+
+## When it does not work
+
+- **The grid does not let you edit:** the result is not a plain single-table `SELECT`, the table has
+  no key, or a key column is missing from the select list. Add the key column, or open the table
+  with **Edit Data**.
+- **Submit says a row was changed by someone else:** reload (run the query again), then edit
+  again.
+- **■ stays grey:** the system cannot be cancelled yet (SQL Server, Oracle, DuckDB). Set a **Query
+  timeout** on PostgreSQL, MySQL or MariaDB connections instead.
+- **Nothing happens on <kbd>⌘</kbd><kbd>↩</kbd> in a new `.sql` file:** the data source popup is
+  open and waits for a connection.
+
+## Keys
+
+<ShortcutFinder ids={['Console.Execute.Multiline', 'Console.Open', 'Console.History.Browse', 'ActivateServicesToolWindow']} />
+
+The grid's own keys (Submit, Revert, + Row, − Row, Preview, Pin, Record) are named above; they are
+not in the keymap and cannot be changed.
+
+## For agents
+
+An agent runs SQL with `run_sql`. Statements that only read run at once in a read-only session;
+anything that could change data or schema is previewed until the call says `apply: true`, and each
+statement needs the permission of its kind on that connection. `edit_table_data` edits rows by key
+the same way. Details: [Let an agent use a database](/guides/databases/agents/).
+
+<ToolExplorer names={['sql_console', 'sql_file_data_source', 'run_sql', 'cancel_sql', 'read_table_data', 'edit_table_data', 'split_sql_statements']} />

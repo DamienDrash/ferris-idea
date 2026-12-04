@@ -1,0 +1,104 @@
+---
+title: Work with branches and stashes
+description: Create, switch, rename and delete branches from the branch popup, keep favourites, switch with local changes, and set work aside in a stash.
+sidebar:
+  order: 2
+---
+import ShortcutFinder from '../../../../components/ShortcutFinder.astro';
+import ToolExplorer from '../../../../components/ToolExplorer.astro';
+import Status from '../../../../components/Status.astro';
+
+The branch widget in the main toolbar shows where you are and opens every branch operation. Local
+changes that would be overwritten by a switch go into a stash and come back afterwards. Branches,
+stash and cherry-pick: <Status is="works" />.
+
+## Open the branch popup
+
+Click the branch name in the main toolbar, or choose **Git › Branches…**. The widget shows the
+branch with how far it is ahead of and behind its upstream (`↑2 ↓1`), or, while an operation waits
+for you, "Rebasing main", "Merging main" or "Cherry-picking" with a warning sign.
+
+The popup lists, with an empty filter:
+
+- at the top: **Update Project…**, **Commit…**, **Push…**, **New Branch…** and **Checkout Tag or
+  Revision…**;
+- **Recent** (up to five, the current branch first), **Local**, **Remote** (one folder per
+  remote) and **Tags**, which starts closed. Names with `/` are grouped into folders.
+
+Type to filter the list. The footer names the keys: <kbd>↩</kbd> checkout, <kbd>→</kbd> more
+actions, <kbd>⌥</kbd><kbd>↩</kbd> rebase onto, <kbd>⌘</kbd><kbd>↩</kbd> merge into current.
+
+## Create and switch branches
+
+- **New branch:** **New Branch…** in the popup, or <kbd>⌥</kbd><kbd>⌘</kbd><kbd>N</kbd>
+  (<kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>N</kbd>). It starts at the current commit. **New Branch from
+  'feature'…** in a branch's submenu starts it there.
+- **Switch:** select a branch and press <kbd>↩</kbd>. Only the files that differ between the two
+  branches change; unrelated local changes stay.
+- **A remote branch:** checking out `origin/feature` creates a local `feature`. It is not set to
+  track `origin/feature`; set the upstream with `git branch -u` in the terminal or on the first push.
+- **A tag or a commit:** **Checkout Tag or Revision…** puts you on a detached HEAD.
+
+### Switch with local changes in the way
+
+When a checkout or merge would overwrite local changes, a popup names the files ("Local changes
+would be overwritten: …") and offers **Smart Checkout (stash, check out, unstash)** (or **Smart
+Merge**) and **Cancel**.
+
+Smart Checkout puts your changes, untracked files included, into a real Git stash named "Ferris
+IDEA smart checkout: main → feature", switches, and applies the stash again. If applying conflicts,
+the conflicts view opens and the stash stays in the list, so nothing is lost.
+
+## Rename, delete and mark branches
+
+Press <kbd>→</kbd> on a local branch for its submenu:
+
+- **Checkout**, **New Branch from '…'…**
+- **Checkout and Rebase onto 'main'**, **Rebase 'main' onto '…'**, **Merge '…' into 'main'**
+- **Compare with 'main'**, **Show Diff with Working Tree**
+- **Push…**, **Rename…** (<kbd>F2</kbd>), **Delete**
+- **Mark as Favorite** / **Unmark as Favorite**
+
+**Delete** removes only branches that are merged, never the current branch and never by force.
+After you merge a branch from the popup, a question offers **Delete branch '…'** or **Keep '…'**.
+
+**Favourites** are listed first. Click the star on a row or press <kbd>Space</kbd>. `main` and
+`master` and their remote versions start as favourites; the list is kept in
+`.ferris-idea/branch-favorites.toml`.
+
+## Set work aside in a stash
+
+1. Choose **Git › Stash Changes…**.
+2. Type a message (<kbd>↑</kbd> brings back earlier ones). Tick **Keep index**
+   (<kbd>⌥</kbd><kbd>K</kbd>) to leave staged changes in place, or **Include untracked files**
+   (<kbd>⌥</kbd><kbd>U</kbd>).
+3. Confirm. Your working tree is clean.
+
+To bring it back, choose **Git › Unstash Changes…**. The list shows your stashes, newest selected:
+
+- <kbd>↩</kbd> applies the stash and keeps it, <kbd>⇧</kbd><kbd>↩</kbd> applies and drops it
+  (pop), <kbd>Delete</kbd> drops it.
+- <kbd>⌘</kbd><kbd>D</kbd> shows what the stash contains, **Base** against **Stash**.
+
+A stash that conflicts with your files opens the conflicts view: [Merge, rebase and resolve
+conflicts](/guides/vcs/merge-and-rebase/#resolve-conflicts).
+
+Stashing single files, applying single files of a stash, and the shelf are not available.
+
+## When it does not work
+
+- **"Local changes would be overwritten"**: choose Smart Checkout, or commit or stash first.
+- **Delete is refused**: the branch is not merged into the current one. Merge it first, or delete
+  it with `git branch -D` in the terminal if you are sure.
+- **A new local branch does not show ahead/behind counts**: it has no upstream yet; push it once.
+
+## Keys
+
+<ShortcutFinder ids={['Git.CreateNewBranch', 'Git.Rename.Local.Branch']} />
+
+## For agents
+
+Reading branches needs no right; creating, switching, merging, deleting branches and stashing need
+the right `vcs-write`.
+
+<ToolExplorer names={['git_branches', 'git_create_branch', 'git_switch_branch', 'git_branch_action', 'git_branch_favorite', 'git_stash']} />

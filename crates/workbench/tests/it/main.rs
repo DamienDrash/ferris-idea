@@ -89,6 +89,8 @@ mod plan_and_compare_keys;
 mod plan_views;
 mod project_popup_windows;
 mod python_install_failure;
+mod remote_delve_attach;
+mod remote_java_hot_swap;
 mod room_coedit_window;
 mod room_comments_window;
 mod room_history_window;

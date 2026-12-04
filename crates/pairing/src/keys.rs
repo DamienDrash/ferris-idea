@@ -56,6 +56,19 @@ pub struct Device {
     pub rights: Vec<String>,
     /// Unix time of pairing.
     pub paired_on: u64,
+    /// The workspaces it may open, each a canonical folder with its rights (`SPEC-0364`
+    /// behaviour 11); absent for a device paired before grants existed (behaviour 12).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspaces: Option<Vec<WorkspaceGrant>>,
+}
+
+/// A device's grant for one workspace (`SPEC-0364` behaviour 11).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkspaceGrant {
+    /// The canonical folder.
+    pub folder: String,
+    /// The rights there (`view` always among them).
+    pub rights: Vec<String>,
 }
 
 /// A paired host, as the window knows it.
@@ -632,6 +645,17 @@ impl Store {
         name: &str,
         rights: &[String],
     ) -> Result<(), KeyError> {
+        self.add_device_with(public, name, rights, None)
+    }
+
+    /// [`Self::add_device`] with the device's workspace grants (`SPEC-0364` behaviour 13).
+    pub fn add_device_with(
+        &self,
+        public: &[u8; 32],
+        name: &str,
+        rights: &[String],
+        workspaces: Option<Vec<WorkspaceGrant>>,
+    ) -> Result<(), KeyError> {
         let fp = fingerprint(public);
         let mut list = self.load()?;
         if list.revoked.contains(&fp) {
@@ -645,6 +669,7 @@ impl Store {
             public: hexed,
             rights: rights.to_vec(),
             paired_on: now(),
+            workspaces,
         });
         self.save(&list)
     }
@@ -671,6 +696,42 @@ impl Store {
         d.rights = rights.to_vec();
         self.save(&list)?;
         Ok(true)
+    }
+
+    /// Adds or replaces the device's grant for `folder` (`SPEC-0364` behaviour 14); `false` when
+    /// it is not paired. A device paired before grants gets its first explicit grant.
+    pub fn grant_workspace(
+        &self,
+        fp: &str,
+        folder: &str,
+        rights: &[String],
+    ) -> Result<bool, KeyError> {
+        let mut list = self.load()?;
+        let Some(d) = list.devices.iter_mut().find(|d| d.fingerprint == fp) else {
+            return Ok(false);
+        };
+        let grants = d.workspaces.get_or_insert_with(Vec::new);
+        grants.retain(|g| g.folder != folder);
+        grants.push(WorkspaceGrant {
+            folder: folder.to_owned(),
+            rights: rights.to_vec(),
+        });
+        self.save(&list)?;
+        Ok(true)
+    }
+
+    /// Removes the device's grant for `folder`; `false` when it had none.
+    pub fn revoke_workspace(&self, fp: &str, folder: &str) -> Result<bool, KeyError> {
+        let mut list = self.load()?;
+        let Some(d) = list.devices.iter_mut().find(|d| d.fingerprint == fp) else {
+            return Ok(false);
+        };
+        let grants = d.workspaces.get_or_insert_with(Vec::new);
+        let before = grants.len();
+        grants.retain(|g| g.folder != folder);
+        let removed = grants.len() < before;
+        self.save(&list)?;
+        Ok(removed)
     }
 
     /// Whether remote access was switched off (`SPEC-0324` behaviour 11).

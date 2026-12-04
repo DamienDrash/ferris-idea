@@ -1,6 +1,6 @@
 # SPEC-0324: Remote control of the local machine (first slice of M16)
 
-- **Version:** 3 · **Date:** 2026-11-12 (v3: a run's notice exists before the run is reported finished, behaviour 13, found by the server CI; v2: the end of a session is in the audit before the connection closes, behaviour 8, found by the server CI)
+- **Version:** 4 · **Date:** 2026-12-04 (v4: behaviour 2, one listener serves several projects with grants per workspace, SPEC-0364); 2026-11-12 (v3: a run's notice exists before the run is reported finished, behaviour 13, found by the server CI; v2: the end of a session is in the audit before the connection closes, behaviour 8, found by the server CI)
 - **Sources:** [`REMOTE_AND_MOBILE.md`](../architecture/REMOTE_AND_MOBILE.md) section M16 and the
   Project Owner's order of 2026-11-09 to implement M16 and decide open points (`GEN`),
   [`ADR-0025`](../adr/0025-network-security-for-remote-connections.md) §2, §4, §5, §7,
@@ -35,6 +35,8 @@ part of it (see "Out of scope").
    folder. `ferris-idea serve --pair` without `<folder>` is refused before anything listens, and
    `session.hello` from a device on a backend without a fixed folder answers `denied`. A device
    can name no other folder. Serving several projects means several listeners (one port each).
+   **v4:** one listener serves several folders as a workspace set, and a device opens only the
+   workspaces it was granted (SPEC-0364 behaviours 1, 11–14).
    [ADR-0025 §4; deviation from SPEC-0321 behaviour 13, where the folder was optional, because
    a device would otherwise read any folder of the user.]
 3. `--qr` opens the pairing window with a 256-bit secret instead of the short code, and shows a QR

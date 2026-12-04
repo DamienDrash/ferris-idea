@@ -9,7 +9,7 @@ use std::sync::Arc;
 use ferris_idea_pairing::{
     Console, EXIT_REFUSED, Limits, ListenError, ListenOptions, Side, Store, Timing, listen,
 };
-use ferris_idea_session::{Backend, Right};
+use ferris_idea_session::{Right, WorkspaceSet};
 
 /// The address `--pair` binds without `--listen`.
 pub fn default_address() -> SocketAddr {
@@ -40,6 +40,7 @@ pub fn parse_rights(text: &str) -> Result<Vec<Right>, String> {
 /// The console of `serve --pair`: standard error for text, standard input for answers.
 struct Terminal {
     grant: Option<Vec<Right>>,
+    workspaces: Option<Vec<String>>,
 }
 
 fn ask(question: &str) -> String {
@@ -72,6 +73,26 @@ impl Console for Terminal {
     fn pairing_link(&self, link: &str) {
         eprintln!("{}", crate::pair::qr_text(link));
         eprintln!("Pairing link: {link}");
+    }
+
+    fn workspaces(&self, device: &str, offered: &[String]) -> Vec<String> {
+        if let Some(w) = &self.workspaces {
+            return w.clone();
+        }
+        // Nobody to ask: none (SPEC-0364 behaviour 13).
+        if !std::io::stdin().is_terminal() {
+            return Vec::new();
+        }
+        let answer = ask(&format!(
+            "Workspaces {device} may open (comma separated, from {}; none if empty): ",
+            offered.join(", ")
+        ));
+        answer
+            .split(',')
+            .map(str::trim)
+            .filter(|n| offered.iter().any(|o| o == n))
+            .map(str::to_owned)
+            .collect()
     }
 
     fn rights(&self, device: &str, offered: &[Right]) -> Vec<Right> {
@@ -109,7 +130,24 @@ pub fn list_devices(state: &Path, allow_file: bool) -> ExitCode {
     match store.devices() {
         Ok(list) => {
             for d in list {
-                println!("{}  {}  {}", d.fingerprint, d.name, d.rights.join(","));
+                let workspaces = match &d.workspaces {
+                    None => "workspaces: as paired before grants (only a single served folder)"
+                        .to_owned(),
+                    Some(g) if g.is_empty() => "workspaces: none".to_owned(),
+                    Some(g) => format!(
+                        "workspaces: {}",
+                        g.iter()
+                            .map(|w| format!("{} ({})", w.folder, w.rights.join(",")))
+                            .collect::<Vec<_>>()
+                            .join("; ")
+                    ),
+                };
+                println!(
+                    "{}  {}  {}  {workspaces}",
+                    d.fingerprint,
+                    d.name,
+                    d.rights.join(",")
+                );
             }
             ExitCode::SUCCESS
         }
@@ -148,6 +186,8 @@ pub struct PairOptions {
     pub new_device: bool,
     /// `--grant`.
     pub grant: Option<Vec<Right>>,
+    /// `--grant-workspaces`.
+    pub grant_workspaces: Option<Vec<String>>,
     /// `--key-file`.
     pub key_file: bool,
     /// `--qr`.
@@ -190,6 +230,77 @@ pub fn set_rights(state: &Path, fingerprint: &str, rights: &[Right], allow_file:
     }
 }
 
+/// `--grant-workspace <fingerprint> <folder> <rights>` (`SPEC-0364` behaviour 14).
+pub fn grant_workspace(
+    state: &Path,
+    fingerprint: &str,
+    folder: &Path,
+    rights: &[Right],
+    allow_file: bool,
+) -> ExitCode {
+    let root = match std::fs::canonicalize(folder) {
+        Ok(r) if r.is_dir() => r,
+        Ok(_) => {
+            eprintln!("error: {} is not a folder", folder.display());
+            return ExitCode::from(2);
+        }
+        Err(e) => {
+            eprintln!("error: {}: {e}", folder.display());
+            return ExitCode::from(2);
+        }
+    };
+    let store = match Store::open(Side::Serve, &store_dir(state), allow_file) {
+        Ok(s) => s,
+        Err(e) => return refused(&e.0),
+    };
+    let names: Vec<String> = rights.iter().map(|r| r.name().to_owned()).collect();
+    match store.grant_workspace(fingerprint, &root.display().to_string(), &names) {
+        Ok(true) => {
+            eprintln!(
+                "{fingerprint} may open {} with {}; a running listener applies this within a second",
+                root.display(),
+                names.join(",")
+            );
+            ExitCode::SUCCESS
+        }
+        Ok(false) => {
+            eprintln!("error: {fingerprint} is not a paired device");
+            ExitCode::from(2)
+        }
+        Err(e) => refused(&e.0),
+    }
+}
+
+/// `--revoke-workspace <fingerprint> <folder>` (`SPEC-0364` behaviour 14).
+pub fn revoke_workspace(
+    state: &Path,
+    fingerprint: &str,
+    folder: &Path,
+    allow_file: bool,
+) -> ExitCode {
+    // A folder that is gone is matched as written.
+    let root = std::fs::canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf());
+    let store = match Store::open(Side::Serve, &store_dir(state), allow_file) {
+        Ok(s) => s,
+        Err(e) => return refused(&e.0),
+    };
+    match store.revoke_workspace(fingerprint, &root.display().to_string()) {
+        Ok(true) => {
+            eprintln!(
+                "{fingerprint} may no longer open {}; a running listener ends its sessions there \
+                 within a second",
+                root.display()
+            );
+            ExitCode::SUCCESS
+        }
+        Ok(false) => {
+            eprintln!("{fingerprint} had no grant for {}", root.display());
+            ExitCode::SUCCESS
+        }
+        Err(e) => refused(&e.0),
+    }
+}
+
 /// `--device-log`: the newest lines of the log, one JSON object per line.
 pub fn show_log(state: &Path, fingerprint: Option<&str>) -> ExitCode {
     for line in ferris_idea_pairing::audit::read_log(state, fingerprint, 200) {
@@ -214,7 +325,7 @@ pub fn switch_off(state: &Path, allow_file: bool) -> ExitCode {
 }
 
 /// Runs the listener until the process ends.
-pub fn run(backend: Backend, state: &Path, o: PairOptions) -> ExitCode {
+pub fn run(set: Option<WorkspaceSet>, state: &Path, o: PairOptions) -> ExitCode {
     let store = match Store::open(Side::Serve, &store_dir(state), o.key_file) {
         Ok(s) => s,
         Err(e) => return refused(&e.0),
@@ -223,13 +334,30 @@ pub fn run(backend: Backend, state: &Path, o: PairOptions) -> ExitCode {
     if let Err(e) = store.identity() {
         return refused(&e.0);
     }
-    // A device is bound to one project (`SPEC-0324` behaviour 2).
-    if !o.has_folder {
+    // A device opens only the folders it was granted (`SPEC-0324` behaviour 2, `SPEC-0364`).
+    let Some(set) = set.filter(|_| o.has_folder) else {
         eprintln!(
-            "error: --pair needs a folder: a paired device is bound to one project \
-             (ferris-idea serve --pair <folder>)"
+            "error: --pair needs a folder: a paired device opens only the folders served \
+             (ferris-idea serve <folder>… --pair)"
         );
         return ExitCode::from(2);
+    };
+    if let Some(ids) = &o.grant_workspaces
+        && let Some(unknown) = ids
+            .iter()
+            .find(|id| set.workspaces().iter().all(|w| &w.id != *id))
+    {
+        let known: Vec<&str> = set.workspaces().iter().map(|w| w.id.as_str()).collect();
+        eprintln!(
+            "error: --grant-workspaces names {unknown}, which is not served; the workspaces are {}",
+            known.join(", ")
+        );
+        return ExitCode::from(2);
+    }
+    for w in set.workspaces() {
+        if let Some(root) = &w.root {
+            eprintln!("workspace {}: {}", w.id, root.display());
+        }
     }
     let options = ListenOptions {
         addr: o.addr,
@@ -239,8 +367,11 @@ pub fn run(backend: Backend, state: &Path, o: PairOptions) -> ExitCode {
         timing: Timing::default(),
         limits: Limits::default(),
     };
-    let console = Arc::new(Terminal { grant: o.grant });
-    match listen(options, store, backend, console) {
+    let console = Arc::new(Terminal {
+        grant: o.grant,
+        workspaces: o.grant_workspaces,
+    });
+    match listen(options, store, set, console) {
         Ok(running) => {
             while !running.stopped() {
                 std::thread::sleep(std::time::Duration::from_millis(200));

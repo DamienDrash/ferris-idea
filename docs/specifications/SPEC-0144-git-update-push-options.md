@@ -1,6 +1,8 @@
 # SPEC-0144: Update with rebase and push options
 
-- **Version:** 5 · **Date:** 2026-11-06 (v5: the reset choice wraps inside the popup, behaviour 10; v4: Update Info and reset to the upstream; OBS-0022 L16; v2: lightweight tags, Enter in the target field, title
+- **Version:** 6 · **Date:** 2026-12-04 (v6: Update Project is the eleventh entry of the VCS popup,
+  after the line and without a digit, since SPEC-0109 v2 behaviour 6; behaviour 1 and AK-4 still
+  named the digit 3 of SPEC-0109 v1; no change of behaviour); 2026-11-06 (v5: the reset choice wraps inside the popup, behaviour 10; v4: Update Info and reset to the upstream; OBS-0022 L16; v2: lightweight tags, Enter in the target field, title
   follows the target, the reason of a rejection; hand test 70, D35; v3: Git's merge message for a remote-tracking branch; OBS-0022)
 - **Sources:** GEN (IDEs ask how Update Project brings in incoming commits — merge or rebase — and
   remember the choice; their push dialog lets the user edit the target branch, push tags and
@@ -14,7 +16,8 @@ Close the gaps SPEC-0109 left out: update by rebase, push under another branch n
 or over rewritten history, without a plain force push.
 
 ## Behaviour
-1. **Update Project dialog:** `Vcs.UpdateProject` (also `Git.Pull`, the VCS popup's "3") opens a
+1. **Update Project dialog:** `Vcs.UpdateProject` (also `Git.Pull`, ⌘T, the VCS popup's "Update Project…" after the line,
+   which has no digit: SPEC-0109 v2 behaviour 6) opens a
    dialog with "Merge incoming changes into the current branch" and "Rebase the current branch on
    top of incoming changes"; the last choice is preselected (`settings.toml` `[vcs]
    update_method`, default merge). ↑/↓, ⌥M, ⌥R or a click choose; Enter updates and remembers the
@@ -72,7 +75,7 @@ or over rewritten history, without a plain force push.
   and for real (`crates/mcp/tests/it/protocol.rs`: `git_update_with_rebase_and_push_options`).
 - **AK-4** Window self-test: the Push dialog with target and ⌥T pushes the commit and its
   lightweight tag to the target branch, its title names the typed target, and Enter in the target
-  field pushes; ⌃V 3 opens Update Project with merge preselected; ↓ Enter rebases, reports
+  field pushes; ⌃V and its entry "Update Project…" open Update Project with merge preselected; ↓ Enter rebases, reports
   "already up to date" and remembers rebase.
 - **AK-5** Hand test (round 4, no. 70): both update methods and the push options against a real
   remote, next to the reference.

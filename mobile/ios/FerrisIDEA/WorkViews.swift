@@ -227,7 +227,8 @@ struct SearchView: View {
     }
 }
 
-/// The host's run configurations and one run's output (v4 behaviour 20).
+/// The host's run configurations, one run's output and a test run's results (v4 behaviour 20,
+/// v5 behaviour 31).
 struct RunView: View {
     @EnvironmentObject private var model: AppModel
     let project: RemoteProject
@@ -235,6 +236,8 @@ struct RunView: View {
     @State private var run: RemoteRun?
     @State private var output = ""
     @State private var state = ""
+    @State private var finished = ""
+    @State private var report: TestReport?
 
     var body: some View {
         List {
@@ -246,8 +249,14 @@ struct RunView: View {
                 }
                 Section("Configurations") {
                     ForEach(configs.names, id: \.self) { name in
-                        Button(name) { Task { await start(name) } }
-                            .disabled(!project.rights().contains("run") || run != nil)
+                        Button {
+                            Task { await start(name) }
+                        } label: {
+                            Label(
+                                name,
+                                systemImage: configs.tests.contains(name) ? "checklist" : "play")
+                        }
+                        .disabled(!project.rights().contains("run") || run != nil)
                     }
                 }
             }
@@ -257,6 +266,12 @@ struct RunView: View {
                     Button("Stop", role: .destructive) {
                         Task { _ = await model.run({ try run.stop() }) }
                     }
+                }
+            }
+            if let report { TestReportView(report: report) }
+            if !finished.isEmpty {
+                Section(state) {
+                    Text(finished).font(.caption.monospaced()).textSelection(.enabled)
                 }
             }
         }
@@ -275,6 +290,8 @@ struct RunView: View {
         guard let started = await model.run({ try project.startRun(name: name) }) else { return }
         run = started
         output = ""
+        finished = ""
+        report = nil
         state = "running"
         while let now = try? await Task.detached(operation: { try started.output(waitMs: 500) })
             .value
@@ -287,12 +304,18 @@ struct RunView: View {
             }
             if Task.isCancelled { break }
         }
+        // The report arrives right after the end of the output (v5 behaviour 31).
+        for _ in 0..<10 where report == nil && state != "running" {
+            report = await Task.detached { started.testReport() }.value
+            if report == nil { try? await Task.sleep(for: .milliseconds(200)) }
+        }
+        finished = output
         run = nil
         if state == "running" { state = "lost; reconnect and look again" }
     }
 }
 
-/// Changed files and a commit (v4 behaviour 21).
+/// Changed files and a commit (v4 behaviour 21), branches, fetch, pull and push (v5).
 struct GitView: View {
     @EnvironmentObject private var model: AppModel
     let project: RemoteProject
@@ -323,6 +346,7 @@ struct GitView: View {
                 }
             }
             if let done { Text("Committed \(done)") }
+            BranchesSection(project: project) { await load() }
         }
         .navigationTitle("Git")
         .refreshable { await load() }

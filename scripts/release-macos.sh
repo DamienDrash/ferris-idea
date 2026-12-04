@@ -209,9 +209,14 @@ codesign --verify --deep --strict "$mnt/FerrisIDEA.app" &&
   spctl --assess --type execute "$mnt/FerrisIDEA.app" &&
   xcrun stapler validate -q "$mnt/FerrisIDEA.app" &&
   said=$("$mnt/FerrisIDEA.app/Contents/MacOS/ferris-idea" --version) &&
-  [ "${said%% (*}" = "ferris-idea $version" ] && inside=1
+  [ "${said%% (*}" = "ferris-idea $version" ] &&
+  # The MCP Bundle of this version starting this app as an MCP client does: handshake, tools and
+  # their input schemas, a project folder that does not exist, shutdown (scripts/mcpb/conformance.py).
+  python3 -I scripts/mcpb/build.py "$version" "$work/mcpb" >/dev/null &&
+  python3 -I scripts/mcpb/conformance.py bundle "$work/mcpb/ferris-idea-mcp-$version.mcpb" \
+    --program "$mnt/FerrisIDEA.app/Contents/MacOS/ferris-idea" && inside=1
 hdiutil detach -quiet "$mnt" || hdiutil detach -quiet -force "$mnt" || true
-[ "$inside" = 1 ] || fail "the app inside the DMG does not pass the checks or does not start"
+[ "$inside" = 1 ] || fail "the app inside the DMG does not pass the checks, does not start, or its MCP server fails the bundle checks"
 [ "$(git rev-parse HEAD)" = "$commit" ] || fail "HEAD moved during the build"
 
 sum=$(shasum -a 256 "$dmg" | awk '{print $1}')

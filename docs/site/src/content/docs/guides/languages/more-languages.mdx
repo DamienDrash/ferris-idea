@@ -1,11 +1,113 @@
 ---
-title: "C and C++, PHP, Ruby, HTML and CSS"
-description: "What works for the other languages with code insight, and how to add a language through its server."
-draft: true
+title: C and C++, PHP, Ruby, HTML and CSS
+description: What works for the other languages with code insight, the servers to install, and the languages whose servers are registered but not checked further.
 sidebar:
   order: 6
 ---
+import Command from '../../../../components/Command.astro';
+import ToolExplorer from '../../../../components/ToolExplorer.astro';
+import Status from '../../../../components/Status.astro';
 
-{/* Draft: not published until `draft: true` is removed. Brief: docs/site/CONTRIBUTING-CONTENT.md, section "languages". */}
+These languages get code insight through their language servers: completion, navigation, find
+usages, rename where the server offers it, diagnostics and formatting. They have no build model of
+their own in Ferris IDEA, so run configurations are ones you write
+([Run configurations](/guides/run-debug/run-configurations/)). C, C++, PHP, Ruby, HTML and CSS are
+<Status is="works" />; the languages under [Other languages](#other-languages) are
+<Status is="experimental" />.
 
-This page is being written.
+## C and C++
+
+- **Server:** clangd. `.c` files are C; `.cc`, `.cpp`, `.cxx`, `.h`, `.hh`, `.hpp` and `.hxx` are
+  C++. clangd reads `compile_commands.json` for the flags; without it, it guesses.
+
+  <Command
+    macos="xcode-select --install"
+    linux="sudo apt install clangd"
+    note="Ferris IDEA names: Xcode command line tools, brew install llvm, or the distribution's clangd package."
+  />
+
+- **Debug:** lldb-dap, as for [Rust](/guides/languages/rust/#debug). Ferris IDEA does not build C
+  or C++ programs before debugging; build them with debug information first and debug the
+  program through a **Command** configuration.
+- **Move File** rewrites relative `#include "…"` lines that point to the moved file.
+- No CMake or Makefile project model, and no test runner.
+
+## PHP
+
+- **Servers, in order:** intelephense, then phpactor.
+
+  <Command
+    macos="npm install -g intelephense"
+    linux="npm install -g intelephense"
+    note="Or: composer global require phpactor/phpactor"
+  />
+
+- The free intelephense has no rename, implementations, type declarations, code actions or type
+  hierarchy. Rename then says "intelephense does not offer renaming".
+- No project model, debugger or test runner.
+
+## Ruby
+
+- **Servers, in order:** ruby-lsp, then solargraph. A server locked in `Gemfile.lock` is preferred
+  and started with `bundle exec`.
+
+  <Command
+    macos="gem install ruby-lsp"
+    linux="gem install ruby-lsp"
+    note="Or: gem install solargraph"
+  />
+
+- **Ruby versions:** Ferris IDEA reads the requested version from `.ruby-version`,
+  `.tool-versions`, `mise.toml` or the Gemfile's `ruby` line, and finds versions installed with
+  rbenv, rvm, chruby, asdf and mise. The servers are looked for in that Ruby's `bin`, the gem
+  folders, then the `PATH`.
+- ruby-lsp is not started in a project you have not trusted, because it runs Bundler.
+- Formatting and style checks need RuboCop or Syntax Tree in the project.
+- No build model, debugger or test runner: Ruby projects get no detected run configurations.
+
+## HTML and CSS
+
+- **Servers:** the HTML, CSS (also SCSS and Less) and JSON servers from one package:
+
+  <Command
+    macos="npm install -g vscode-langservers-extracted"
+    linux="npm install -g vscode-langservers-extracted"
+  />
+
+- Ferris IDEA adds its own features that need no server: go from a `class` or `id` in HTML to its
+  CSS rule, complete class names and ids from the project's style sheets, rename a class or id
+  across files, and colour swatches in the gutter.
+- Angular templates get the Angular server when `angular.json` exists; see
+  [JavaScript and TypeScript](/guides/languages/javascript-typescript/).
+
+## Other languages
+
+For these, a server is registered and syntax highlighting works; they are not checked further.
+
+| Language | Server | Install |
+|---|---|---|
+| JSON | vscode-json-language-server | `npm install -g vscode-langservers-extracted` |
+| XML | lemminx | the lemminx binary from the vscode-xml releases |
+| YAML | yaml-language-server | `npm install -g yaml-language-server` |
+| Markdown | marksman | from the marksman releases |
+| TOML | taplo | `npm install -g @taplo/cli` or `cargo install taplo-cli --features lsp` |
+| Shell | bash-language-server | `npm install -g bash-language-server` |
+| Dockerfile | docker-langserver | `npm install -g dockerfile-language-server-nodejs` |
+| Groovy | groovy-language-server | build it from source and put a start script on the `PATH` |
+| Scala | metals | `cs install metals` (Coursier) |
+| Swift | sourcekit-lsp | comes with Xcode or the Swift toolchain |
+| Lua | lua-language-server | from the LuaLS releases |
+| R | the `languageserver` package | `install.packages("languageserver")` in R |
+
+Formatting notes: Markdown is formatted by Ferris IDEA itself, whole files only; Shell needs
+`shfmt`; Scala needs a `.scalafmt.conf`; Groovy has no formatter. metals, sourcekit-lsp,
+lua-language-server and the R server are not started in a project you have not trusted.
+
+## A language that is not listed
+
+Ferris IDEA starts only the servers it knows. A language that is not in this list gets no code
+insight; a plugin {/* link: /guides/plugins/plugins/ */} can add a file type, completion and inspections.
+
+## For agents
+
+<ToolExplorer names={['language_servers', 'detect_language', 'file_diagnostics', 'format_file']} />

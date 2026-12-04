@@ -518,3 +518,192 @@ fn the_eisenhower_matrix_moves_cards_between_quadrants(cx: &mut TestAppContext) 
     let _ = std::fs::remove_dir_all(&root);
     let _ = std::fs::remove_dir_all(&settings);
 }
+
+/// The semantic tree of the window as `(test id, name, description)`.
+fn semantic(cx: &mut VisualTestContext) -> Vec<(String, String, String)> {
+    use ferris_idea_workbench::semantics;
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    let tree = cx
+        .update(|window, _| semantics::tree(semantics::window_id(window)))
+        .expect("a tree is built");
+    tree.iter()
+        .filter_map(|n| {
+            Some((
+                n.test_id()?.to_owned(),
+                n.name().unwrap_or_default().to_owned(),
+                n.node.description().unwrap_or_default().to_owned(),
+            ))
+        })
+        .collect()
+}
+
+/// SPEC-0352 v6 AK-29: the Scrum board's burnup chart names done and scope per day, the Gantt
+/// board draws the dependency as an arrow named critical on the critical path, and the Flow board
+/// shows a band per state with its legend and keeps its period for the workspace.
+#[gpui::test]
+fn the_burnup_the_gantt_arrows_and_the_flow_board(cx: &mut TestAppContext) {
+    use ferris_idea_core::tickets::ItemChange;
+    use ferris_idea_core::tickets::board::{self, View};
+    use ferris_idea_core::tickets::planning::{Iteration, PlanningChange, save_iteration};
+    ferris_idea_workbench::semantics::set_consumer(
+        ferris_idea_workbench::semantics::Consumer::SelfTest,
+        true,
+    );
+    let (cx, tool, root, settings, store, bug) = open(cx, "flow", View::Scrum, |store, bug| {
+        save_iteration(
+            store.root(),
+            &Iteration {
+                name: "S1".into(),
+                start: day("2026-11-16"),
+                end: day("2026-11-27"),
+                goal: String::new(),
+            },
+        )
+        .unwrap();
+        let loaded = store.load();
+        let task = loaded
+            .tickets
+            .iter()
+            .find(|t| t.item.kind == Kind::Task)
+            .unwrap()
+            .item
+            .id
+            .clone();
+        for (id, estimate) in [(bug, 3), (task.as_str(), 2)] {
+            change(
+                store,
+                id,
+                ItemChange {
+                    planning: PlanningChange {
+                        estimate: Some(Some(estimate)),
+                        iteration: Some(Some("S1".into())),
+                        due: Some(Some(day("2026-11-24"))),
+                        ..PlanningChange::default()
+                    },
+                    ..ItemChange::default()
+                },
+            );
+        }
+        // The bug depends on the done task.
+        change(
+            store,
+            bug,
+            ItemChange {
+                add_depends_on: vec![task],
+                ..ItemChange::default()
+            },
+        );
+    });
+    tool.update(cx, |t, cx| t.choose_iteration(Some("S1".into()), cx));
+    let tree = semantic(cx);
+    let burnup = tree
+        .iter()
+        .find(|(id, ..)| id == "tickets-burnup")
+        .expect("the burnup chart");
+    assert_eq!(burnup.1, "Burnup");
+    assert!(
+        burnup.2.contains("2026-11-20 done 2, scope 5"),
+        "{}",
+        burnup.2
+    );
+
+    tool.update(cx, |t, cx| t.set_view(View::Gantt, cx));
+    let (task_key, bug_key, critical) = tool.read_with(cx, |t, _| {
+        let s = t.model().schedule().unwrap();
+        let to = s.bars.iter().position(|b| b.ticket.item.id == bug).unwrap();
+        let from = s.bars[to].depends_on[0];
+        let (a, b) = (&s.bars[from], &s.bars[to]);
+        let path = |i: usize| s.critical_path.contains(&i);
+        (
+            a.ticket.key.clone(),
+            b.ticket.key.clone(),
+            a.critical && b.critical && path(from) && path(to),
+        )
+    });
+    let tree = semantic(cx);
+    let arrow = tree
+        .iter()
+        .find(|(id, ..)| *id == format!("tickets-arrow-{task_key}-{bug_key}"))
+        .expect("the dependency's arrow");
+    assert!(
+        arrow.1.starts_with(&format!("{task_key} → {bug_key}")),
+        "{}",
+        arrow.1
+    );
+    assert_eq!(arrow.1.contains("critical"), critical, "{}", arrow.1);
+
+    tool.update(cx, |t, cx| t.set_view(View::Flow, cx));
+    let tree = semantic(cx);
+    let chart = tree
+        .iter()
+        .find(|(id, ..)| id == "tickets-flow-chart")
+        .expect("the flow chart");
+    // The task was done on 2026-11-18, the bug stays proposed.
+    assert!(
+        chart.2.contains("2026-11-20: proposed 1, ready 0, assigned 0, in_progress 0, in_review 0, blocked 0, done 1"),
+        "{}",
+        chart.2
+    );
+    for state in ["proposed", "done"] {
+        assert!(
+            tree.iter()
+                .any(|(id, ..)| *id == format!("tickets-flow-legend-{state}")),
+            "legend {state}"
+        );
+    }
+    assert!(
+        !tree
+            .iter()
+            .any(|(id, ..)| id == "tickets-flow-legend-cancelled")
+    );
+    let days = |cx: &mut VisualTestContext| {
+        tool.read_with(cx, |t, _| t.model().flow().unwrap().days.len())
+    };
+    assert_eq!(days(cx), 30);
+    tool.update(cx, |t, cx| t.set_flow_days(14, cx));
+    assert_eq!(days(cx), 14);
+    let file = board::boards_file(&settings.join(ferris_idea_core::GRANT_FILE));
+    until(&tool, cx, |_| {
+        let s = board::load_board_settings(&file, &root).0;
+        s.view == View::Flow && s.flow_days == 14
+    });
+    let _ = store;
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&settings);
+}
+
+/// SPEC-0352 v6 AK-31 (window): Export › Copy as CSV and Copy as Markdown put the board shown on
+/// the clipboard; Save writes the file the person chose.
+#[gpui::test]
+fn export_copies_and_saves_the_board_shown(cx: &mut TestAppContext) {
+    use ferris_idea_core::tickets::board::View;
+    use ferris_idea_core::tickets::export::Format;
+    let (cx, tool, root, settings, _, _) = open(cx, "export", View::Board, |_, _| {});
+    tool.update(cx, |t, cx| {
+        t.set_exporting(true, cx);
+        t.copy_export(Format::Csv, cx);
+    });
+    let csv = cx
+        .read_from_clipboard()
+        .and_then(|c| c.text())
+        .expect("CSV on the clipboard");
+    assert!(csv.starts_with("column,key,kind,title"), "{csv}");
+    assert!(csv.contains("proposed,"), "{csv}");
+    assert!(csv.contains("Login fails on Safari"), "{csv}");
+    assert!(!tool.read_with(cx, |t, _| t.exporting()));
+
+    tool.update(cx, |t, cx| t.copy_export(Format::Markdown, cx));
+    let md = cx
+        .read_from_clipboard()
+        .and_then(|c| c.text())
+        .expect("Markdown on the clipboard");
+    assert!(md.starts_with("# Tickets — Kanban\n"), "{md}");
+    assert!(md.contains("| column | key | kind | title |"), "{md}");
+
+    let target = settings.join("board.md");
+    tool.update(cx, |t, cx| t.save_export_to(Format::Markdown, &target, cx));
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), md);
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&settings);
+}

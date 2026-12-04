@@ -9,7 +9,9 @@
 use std::path::PathBuf;
 use std::sync::RwLock;
 
-use ferris_idea_core::cockpit_settings::CockpitSettings;
+use std::collections::BTreeMap;
+
+use ferris_idea_core::cockpit_settings::{CockpitSettings, THRESHOLD_VALUES, Threshold};
 use serde_json::Value;
 
 /// The tiles in the order of SPEC-0351 behaviour 3 and v2, with their titles (the choice in
@@ -42,8 +44,6 @@ pub struct CockpitRequest {
     pub settings: PathBuf,
     /// The person pressed Refresh: connected pull requests are fetched first (behaviour 15).
     pub refresh: bool,
-    /// Questions open in the window now; `None` when the window has no count of them.
-    pub waiting_approvals: Option<usize>,
 }
 
 /// Computes the cockpit as `project_cockpit` answers it, with series.
@@ -154,7 +154,14 @@ pub fn main_value(id: &str, values: &Value) -> Option<String> {
             shown(v("throughput")?),
             shown(v("wip").unwrap_or(0.0))
         ),
-        "agents" => format!("{} sessions", shown(v("sessions")?)),
+        "agents" => match v("waiting_approvals").filter(|n| *n > 0.0) {
+            Some(n) => format!(
+                "{} sessions, {} approvals waiting",
+                shown(v("sessions")?),
+                shown(n)
+            ),
+            None => format!("{} sessions", shown(v("sessions")?)),
+        },
         "pull_requests" => format!("{} open", shown(v("open")?)),
         _ => return None,
     })
@@ -320,6 +327,88 @@ pub fn detail(tile: &TileView) -> Vec<(&'static str, Vec<String>)> {
     out
 }
 
+/// The bound of a threshold row in Customize (v4 behaviour 25).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Bound {
+    /// No threshold.
+    #[default]
+    None,
+    /// A hint below the number.
+    Min,
+    /// A hint above the number.
+    Max,
+}
+
+impl Bound {
+    /// The choices in their order.
+    pub const ALL: [Bound; 3] = [Bound::None, Bound::Min, Bound::Max];
+
+    /// The word on its button.
+    pub fn label(self) -> &'static str {
+        match self {
+            Bound::None => "None",
+            Bound::Min => "Min",
+            Bound::Max => "Max",
+        }
+    }
+}
+
+/// A threshold row of Customize as the person edits it (v4 behaviour 25).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ThresholdDraft {
+    /// The bound chosen.
+    pub bound: Bound,
+    /// The number as typed.
+    pub text: String,
+    /// The person changed the row; an untouched row keeps the saved threshold (also one with
+    /// both bounds, set over MCP).
+    pub touched: bool,
+}
+
+/// The values whose thresholds are shares or per cent values: at most 100 (v4 behaviour 25).
+const PER_CENT: [&str; 3] = [
+    "tests.green_share",
+    "coverage.line_coverage_percent",
+    "delivery.change_failure_rate",
+];
+/// The values that are counts: whole numbers.
+const COUNTS: [&str; 6] = [
+    "dependencies.affected",
+    "flow.wip",
+    "flow.blocked",
+    "agents.errors",
+    "agents.waiting_approvals",
+    "pull_requests.open",
+];
+
+/// The number of a threshold row, or why not (v4 behaviour 25).
+pub fn threshold_number(name: &str, text: &str) -> Result<f64, String> {
+    let t = text.trim();
+    let n: f64 = t
+        .parse()
+        .ok()
+        .filter(|n: &f64| n.is_finite())
+        .ok_or_else(|| format!("{name}: `{t}` is no number"))?;
+    if n < 0.0 {
+        return Err(format!("{name}: {t} is below 0"));
+    }
+    if PER_CENT.contains(&name) && n > 100.0 {
+        return Err(format!("{name}: {t} is above 100"));
+    }
+    if COUNTS.contains(&name) && n.fract() != 0.0 {
+        return Err(format!("{name}: {t} is no whole number"));
+    }
+    Ok(n)
+}
+
+fn shown_number(x: f64) -> String {
+    if x.fract() == 0.0 && x.abs() < 1e15 {
+        format!("{}", x as i64)
+    } else {
+        format!("{x}")
+    }
+}
+
 /// The window's state.
 #[derive(Debug, Default)]
 pub struct CockpitModel {
@@ -329,6 +418,7 @@ pub struct CockpitModel {
     error: Option<String>,
     settings: CockpitSettings,
     customizing: bool,
+    drafts: BTreeMap<String, ThresholdDraft>,
 }
 
 impl CockpitModel {
@@ -390,9 +480,121 @@ impl CockpitModel {
         self.customizing
     }
 
-    /// Opens or closes Customize.
+    /// Opens or closes Customize; opening starts the threshold rows from the saved choice.
     pub fn set_customizing(&mut self, on: bool) {
         self.customizing = on;
+        if on {
+            self.drafts = THRESHOLD_VALUES
+                .iter()
+                .map(|name| {
+                    let saved = self.settings.thresholds.get(*name);
+                    let draft = match saved {
+                        Some(Threshold { min: Some(n), .. }) => ThresholdDraft {
+                            bound: Bound::Min,
+                            text: shown_number(*n),
+                            touched: false,
+                        },
+                        Some(Threshold { max: Some(n), .. }) => ThresholdDraft {
+                            bound: Bound::Max,
+                            text: shown_number(*n),
+                            touched: false,
+                        },
+                        _ => ThresholdDraft::default(),
+                    };
+                    ((*name).to_owned(), draft)
+                })
+                .collect();
+        }
+    }
+
+    /// Every threshold row as Customize started it, by value name.
+    pub fn drafts(&self) -> &BTreeMap<String, ThresholdDraft> {
+        &self.drafts
+    }
+
+    /// The threshold rows of the chosen tiles, in the order of the values (v4 behaviour 25).
+    pub fn threshold_rows(&self) -> Vec<(&str, &ThresholdDraft)> {
+        let chosen = self.chosen();
+        THRESHOLD_VALUES
+            .iter()
+            .filter(|name| {
+                let tile = name.split('.').next().unwrap_or_default();
+                chosen.iter().any(|t| t == tile)
+            })
+            .filter_map(|name| Some((*name, self.drafts.get(*name)?)))
+            .collect()
+    }
+
+    /// Chooses the bound of a threshold row.
+    pub fn set_threshold_bound(&mut self, name: &str, bound: Bound) {
+        if let Some(d) = self.drafts.get_mut(name) {
+            d.bound = bound;
+            d.touched = true;
+        }
+    }
+
+    /// Sets the number of a threshold row as typed.
+    pub fn set_threshold_text(&mut self, name: &str, text: &str) {
+        if let Some(d) = self.drafts.get_mut(name)
+            && d.text != text
+        {
+            d.text = text.to_owned();
+            d.touched = true;
+        }
+    }
+
+    /// Apply Thresholds: checks every changed row and sets them together; a wrong number is
+    /// named and nothing changes (v4 behaviour 25). Thresholds of tiles chosen off are kept.
+    pub fn apply_thresholds(&mut self) -> Result<(), String> {
+        let mut next = self.settings.thresholds.clone();
+        for (name, d) in self.threshold_rows() {
+            if !d.touched {
+                continue;
+            }
+            match d.bound {
+                Bound::None => {
+                    next.remove(name);
+                }
+                Bound::Min | Bound::Max => {
+                    let n = threshold_number(name, &d.text)?;
+                    let t = if d.bound == Bound::Min {
+                        Threshold {
+                            min: Some(n),
+                            max: None,
+                        }
+                    } else {
+                        Threshold {
+                            min: None,
+                            max: Some(n),
+                        }
+                    };
+                    next.insert(name.to_owned(), t);
+                }
+            }
+        }
+        self.settings.thresholds = next;
+        for d in self.drafts.values_mut() {
+            d.touched = false;
+        }
+        Ok(())
+    }
+
+    /// Moves a chosen tile one place up or down; the order is the saved choice (v4 behaviour 25).
+    pub fn move_tile(&mut self, id: &str, up: bool) {
+        let mut chosen = self.chosen();
+        let Some(at) = chosen.iter().position(|t| t == id) else {
+            return;
+        };
+        let to = if up {
+            at.checked_sub(1)
+        } else {
+            (at + 1 < chosen.len()).then_some(at + 1)
+        };
+        if let Some(to) = to {
+            chosen.swap(at, to);
+            let all: Vec<String> = TILES.iter().map(|t| t.0.to_owned()).collect();
+            self.settings.tiles = if chosen == all { Vec::new() } else { chosen };
+        }
     }
 
     /// The chosen tile ids in their order; all without a choice.
@@ -490,5 +692,82 @@ mod tests {
         m.set_period(30);
         assert_eq!(m.settings().period_days, None);
         assert_eq!(duration(90_000.0), "1 d");
+    }
+
+    /// SPEC-0351 v4 AK-12 (model): the order moves, rows of chosen tiles only, numbers checked,
+    /// nothing set on a wrong one, untouched rows keep a threshold with both bounds.
+    #[test]
+    fn customize_orders_tiles_and_checks_thresholds() {
+        let mut m = CockpitModel::default();
+        m.set_settings(CockpitSettings {
+            tiles: vec!["flow".into(), "agents".into(), "tests".into()],
+            ..Default::default()
+        });
+        m.move_tile("agents", true);
+        assert_eq!(m.chosen(), ["agents", "flow", "tests"]);
+        m.move_tile("agents", true);
+        m.move_tile("tests", false);
+        assert_eq!(m.chosen(), ["agents", "flow", "tests"]);
+        m.move_tile("flow", false);
+        assert_eq!(m.chosen(), ["agents", "tests", "flow"]);
+
+        let mut saved = m.settings().clone();
+        saved.thresholds.insert(
+            "flow.cycle_time_median".into(),
+            Threshold {
+                min: Some(60.0),
+                max: Some(600.0),
+            },
+        );
+        saved.thresholds.insert(
+            "coverage.line_coverage_percent".into(),
+            Threshold {
+                min: Some(80.0),
+                max: None,
+            },
+        );
+        m.set_settings(saved);
+        m.set_customizing(true);
+        let rows: Vec<&str> = m.threshold_rows().iter().map(|r| r.0).collect();
+        assert!(rows.contains(&"agents.waiting_approvals"), "{rows:?}");
+        assert!(rows.contains(&"flow.wip") && rows.contains(&"tests.green_share"));
+        assert!(
+            !rows.contains(&"coverage.line_coverage_percent"),
+            "{rows:?}"
+        );
+
+        for (name, text, why) in [
+            ("flow.wip", "-1", "below 0"),
+            ("flow.wip", "2.5", "no whole number"),
+            ("tests.green_share", "120", "above 100"),
+            ("flow.blocked", "many", "no number"),
+        ] {
+            m.set_customizing(true);
+            m.set_threshold_bound(name, Bound::Max);
+            m.set_threshold_text(name, text);
+            let e = m.apply_thresholds().unwrap_err();
+            assert!(e.contains(name) && e.contains(why), "{e}");
+            assert!(!m.settings().thresholds.contains_key(name));
+        }
+        m.set_customizing(true);
+        m.set_threshold_bound("flow.wip", Bound::Max);
+        m.set_threshold_text("flow.wip", " 5 ");
+        m.set_threshold_bound("tests.green_share", Bound::Min);
+        m.set_threshold_text("tests.green_share", "0.9");
+        m.apply_thresholds().unwrap();
+        let th = &m.settings().thresholds;
+        assert_eq!(th["flow.wip"].max, Some(5.0));
+        assert_eq!(th["tests.green_share"].min, Some(0.9));
+        // Untouched and hidden ones stay as saved.
+        assert_eq!(th["flow.cycle_time_median"].max, Some(600.0));
+        assert_eq!(th["coverage.line_coverage_percent"].min, Some(80.0));
+        m.set_customizing(true);
+        m.set_threshold_bound("flow.wip", Bound::None);
+        m.apply_thresholds().unwrap();
+        assert!(!m.settings().thresholds.contains_key("flow.wip"));
+        assert_eq!(
+            main_value("agents", &json!({"sessions": 2, "waiting_approvals": 1})).as_deref(),
+            Some("2 sessions, 1 approvals waiting")
+        );
     }
 }

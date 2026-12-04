@@ -56,11 +56,12 @@ pub fn local_target() -> Option<&'static str> {
     target_triple(&crate::local_platform())
 }
 
-/// The folders searched for backend builds, in order.
-fn backend_folders(local_binary: &Path) -> Vec<PathBuf> {
+/// The folders searched for backend builds, in order: `backends_dir` (`FERRIS_IDEA_BACKENDS_DIR`),
+/// then beside the program.
+fn backend_folders(local_binary: &Path, backends_dir: Option<&Path>) -> Vec<PathBuf> {
     let mut out = Vec::new();
-    if let Some(d) = ferris_idea_core::product_var_os("FERRIS_IDEA_BACKENDS_DIR") {
-        out.push(PathBuf::from(d));
+    if let Some(d) = backends_dir {
+        out.push(d.to_path_buf());
     }
     if let Some(dir) = local_binary.parent() {
         out.push(dir.join("backends"));
@@ -81,9 +82,20 @@ pub fn backend_program(target: &str) -> &'static str {
 /// Picks the build for `host`: a dedicated build for its target, else the running program when
 /// the platforms match. A platform without a build is refused and says what to do.
 pub fn select_build(host: &HostPlatform, local_binary: &Path) -> Result<PathBuf, RemoteError> {
+    let dir = ferris_idea_core::product_var_os("FERRIS_IDEA_BACKENDS_DIR").map(PathBuf::from);
+    select_build_in(host, local_binary, dir.as_deref())
+}
+
+/// [`select_build`] with the folder of `FERRIS_IDEA_BACKENDS_DIR` given, so the tests of the
+/// lookup hold whatever the environment names (the server CI sets it for its host tests).
+fn select_build_in(
+    host: &HostPlatform,
+    local_binary: &Path,
+    backends_dir: Option<&Path>,
+) -> Result<PathBuf, RemoteError> {
     let target = target_triple(&host.platform);
     if let Some(t) = target {
-        for folder in backend_folders(local_binary) {
+        for folder in backend_folders(local_binary, backends_dir) {
             let path = folder.join(t).join(backend_program(t));
             if path.is_file() {
                 return Ok(path);
@@ -91,14 +103,23 @@ pub fn select_build(host: &HostPlatform, local_binary: &Path) -> Result<PathBuf,
         }
     }
     if crate::same_platform(&host.platform, &crate::local_platform()) {
-        return Ok(local_binary.to_path_buf());
+        // A program inside a macOS app bundle is signed together with the bundle: a copy on a
+        // host is killed at start (`SPEC-0322` v10, window check finding 9). The backend beside it is used
+        // instead; without one the platform counts as one without a build.
+        if !in_app_bundle(local_binary) {
+            return Ok(local_binary.to_path_buf());
+        }
+        let beside = local_binary.with_file_name(backend_program(target.unwrap_or_default()));
+        if beside.is_file() {
+            return Ok(beside);
+        }
     }
     Err(RemoteError::Failed(match target {
         Some(t) => format!(
             "no backend build for {} ({t}) in {}; run scripts/build-backends.sh to build it, or \
              install ferris-idea-serve on the host and start it with --pair",
             host.platform,
-            backend_folders(local_binary)
+            backend_folders(local_binary, backends_dir)
                 .iter()
                 .map(|p| p.display().to_string())
                 .collect::<Vec<_>>()
@@ -110,6 +131,21 @@ pub fn select_build(host: &HostPlatform, local_binary: &Path) -> Result<PathBuf,
             host.platform
         ),
     }))
+}
+
+/// Whether `binary` is the program of a macOS app bundle (`….app/Contents/MacOS/<program>`).
+pub fn in_app_bundle(binary: &Path) -> bool {
+    let mut up = binary.ancestors().skip(1);
+    let (macos, contents, app) = (up.next(), up.next(), up.next());
+    let named = |p: Option<&Path>, name: &str| {
+        p.and_then(Path::file_name)
+            .is_some_and(|n| n.to_string_lossy() == name)
+    };
+    named(macos, "MacOS")
+        && named(contents, "Contents")
+        && app
+            .and_then(Path::extension)
+            .is_some_and(|e| e.eq_ignore_ascii_case("app"))
 }
 
 /// SHA-256 of a local file as hex.
@@ -212,13 +248,25 @@ pub fn windows_backend_path(version: &str, sha: &str) -> String {
     )
 }
 
+/// Bytes of the build per Base64 line of the upload (a multiple of 3, so lines decode alone).
+pub const UPLOAD_CHUNK: usize = 48 * 1024;
+
 /// The PowerShell script that receives the build on standard input and checks it.
+///
+/// The build arrives as Base64 lines that PowerShell reads through `$input`: with redirected
+/// standard input, `powershell.exe` reads it itself for `$input`, so a raw stream opened with
+/// `[Console]::OpenStandardInput()` got nothing through Win32-OpenSSH and the upload hung at
+/// 0 bytes (Windows VM run of 2026-12-03, SPEC-0321 v8 behaviour 5). Progress records are off:
+/// with redirected output PowerShell writes them as CLIXML ("Preparing modules for first use").
 pub fn windows_upload_script(path: &str, sha: &str) -> String {
     format!(
-        "$p = \"{path}\"; \
+        "$ProgressPreference = 'SilentlyContinue'; \
+         $p = \"{path}\"; \
          New-Item -ItemType Directory -Force -Path (Split-Path $p) | Out-Null; \
          $t = \"$p.part\"; \
-         $s = [Console]::OpenStandardInput(); $f = [IO.File]::Create($t); $s.CopyTo($f); $f.Close(); \
+         $f = [IO.File]::Create($t); \
+         try {{ foreach ($l in $input) {{ if ($l) {{ $b = [Convert]::FromBase64String($l); $f.Write($b, 0, $b.Length) }} }} }} \
+         finally {{ $f.Close() }}; \
          $h = (Get-FileHash -Algorithm SHA256 $t).Hash.ToLower(); \
          if ($h -ne '{sha}') {{ Remove-Item -Force $t; Write-Error 'the backend upload was damaged'; exit 3 }}; \
          Move-Item -Force $t $p"
@@ -257,21 +305,52 @@ pub fn install_windows(
         .map_err(|e| RemoteError::Failed(e.to_string()))?
         .success();
     if !present {
-        let file = std::fs::File::open(build)
+        let bytes = std::fs::read(build)
             .map_err(|e| RemoteError::Failed(format!("{}: {e}", build.display())))?;
-        let out = route
+        let mut child = route
             .command()?
             .arg(powershell_line(&windows_upload_script(&path, &sha)))
-            .stdin(Stdio::from(file))
+            .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
-            .output()
+            .spawn()
             .map_err(|e| RemoteError::Failed(e.to_string()))?;
+        let mut stdin = child.stdin.take();
+        // Written on its own thread so a full stderr pipe cannot block both sides.
+        let writer = std::thread::spawn(move || -> std::io::Result<()> {
+            use std::io::Write;
+            if let Some(w) = stdin.as_mut() {
+                let mut w = std::io::BufWriter::new(w);
+                for line in upload_lines(&bytes) {
+                    w.write_all(line.as_bytes())?;
+                    w.write_all(b"\n")?;
+                }
+                w.flush()?;
+            }
+            drop(stdin);
+            Ok(())
+        });
+        let out = child
+            .wait_with_output()
+            .map_err(|e| RemoteError::Failed(e.to_string()))?;
+        let written = writer
+            .join()
+            .map_err(|_| RemoteError::Failed("the upload writer panicked".into()))?;
+        if let Err(e) = written
+            && out.status.success()
+        {
+            return Err(RemoteError::Failed(format!("uploading the backend: {e}")));
+        }
         if !out.status.success() {
             return Err(route.refusal(&String::from_utf8_lossy(&out.stderr)));
         }
     }
     Ok((path, sha))
+}
+
+/// The build as the Base64 lines [`windows_upload_script`] reads, [`UPLOAD_CHUNK`] bytes each.
+pub fn upload_lines(bytes: &[u8]) -> impl Iterator<Item = String> + '_ {
+    bytes.chunks(UPLOAD_CHUNK).map(base64)
 }
 
 /// Verifies an installed Windows backend before a start.
@@ -343,12 +422,13 @@ mod tests {
     #[test]
     fn ak2_a_missing_build_is_refused_with_what_to_do() {
         let binary = PathBuf::from("/nonexistent/ferris-idea");
-        let e = select_build(
+        let e = select_build_in(
             &HostPlatform {
                 family: HostFamily::Posix,
                 platform: "FreeBSD amd64".into(),
             },
             &binary,
+            None,
         )
         .unwrap_err()
         .to_string();
@@ -362,12 +442,13 @@ mod tests {
         } else {
             "Linux x86_64"
         };
-        let e = select_build(
+        let e = select_build_in(
             &HostPlatform {
                 family: HostFamily::Posix,
                 platform: other.into(),
             },
             &binary,
+            None,
         )
         .unwrap_err()
         .to_string();
@@ -377,15 +458,59 @@ mod tests {
     #[test]
     fn ak2_same_platform_falls_back_to_the_running_program() {
         let binary = std::env::current_exe().unwrap();
-        let picked = select_build(
+        let picked = select_build_in(
             &HostPlatform {
                 family: HostFamily::Posix,
                 platform: crate::local_platform(),
             },
             &binary,
+            None,
         )
         .unwrap();
         assert_eq!(picked, binary);
+    }
+
+    /// The bundle's own program is never uploaded: macOS kills the copy at start (window check
+    /// of 2026-11-26, SPEC-0322 finding 9); the backend beside it is, or the platform is refused.
+    #[test]
+    fn a_bundled_program_is_not_uploaded_as_the_backend() {
+        let dir = tempfile::tempdir().unwrap();
+        let macos = dir.path().join("Ferris IDEA.app/Contents/MacOS");
+        std::fs::create_dir_all(&macos).unwrap();
+        let binary = macos.join("ferris-idea");
+        std::fs::write(&binary, b"x").unwrap();
+        assert!(in_app_bundle(&binary));
+        assert!(!in_app_bundle(
+            &dir.path().join("target/release/ferris-idea")
+        ));
+        assert!(!in_app_bundle(
+            &dir.path().join("Contents/MacOS/ferris-idea")
+        ));
+        let host = HostPlatform {
+            family: HostFamily::Posix,
+            platform: crate::local_platform(),
+        };
+        let Some(target) = local_target() else {
+            return;
+        };
+        let e = select_build_in(&host, &binary, None)
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("no backend build"), "{e}");
+        let beside = macos.join(backend_program(target));
+        std::fs::write(&beside, b"x").unwrap();
+        assert_eq!(select_build_in(&host, &binary, None).unwrap(), beside);
+        let resources = dir
+            .path()
+            .join("Ferris IDEA.app/Contents/Resources/backends")
+            .join(target);
+        std::fs::create_dir_all(&resources).unwrap();
+        std::fs::write(resources.join(backend_program(target)), b"x").unwrap();
+        let picked = select_build_in(&host, &binary, None).unwrap();
+        assert!(
+            picked.ends_with(format!("backends/{target}/{}", backend_program(target))),
+            "a dedicated build still wins: {picked:?}"
+        );
     }
 
     #[test]
@@ -396,15 +521,30 @@ mod tests {
         std::fs::create_dir_all(&folder).unwrap();
         std::fs::write(folder.join("ferris-idea-serve"), b"x").unwrap();
         let binary = dir.path().join("ferris-idea");
-        let picked = select_build(
+        let picked = select_build_in(
             &HostPlatform {
                 family: HostFamily::Posix,
                 platform: "Linux x86_64".into(),
             },
             &binary,
+            None,
         )
         .unwrap();
         assert_eq!(picked, folder.join("ferris-idea-serve"));
+        // FERRIS_IDEA_BACKENDS_DIR comes first.
+        let named = dir.path().join("named").join(t);
+        std::fs::create_dir_all(&named).unwrap();
+        std::fs::write(named.join("ferris-idea-serve"), b"x").unwrap();
+        let picked = select_build_in(
+            &HostPlatform {
+                family: HostFamily::Posix,
+                platform: "Linux x86_64".into(),
+            },
+            &binary,
+            Some(&dir.path().join("named")),
+        )
+        .unwrap();
+        assert_eq!(picked, named.join("ferris-idea-serve"));
     }
 
     #[test]
@@ -425,5 +565,27 @@ mod tests {
         let mv = s.find("Move-Item").unwrap();
         assert!(hash < mv, "the hash check comes first");
         assert!(s.contains(&sha));
+        assert!(
+            s.contains("$input") && !s.contains("OpenStandardInput"),
+            "{s}"
+        );
+        assert!(s.starts_with("$ProgressPreference = 'SilentlyContinue';"));
+    }
+
+    #[test]
+    fn upload_lines_decode_alone_and_join_to_the_build() {
+        assert_eq!(UPLOAD_CHUNK % 3, 0, "no padding inside the stream");
+        let bytes: Vec<u8> = (0..(2 * UPLOAD_CHUNK + 5))
+            .map(|i| (i * 7 % 251) as u8)
+            .collect();
+        let lines: Vec<String> = upload_lines(&bytes).collect();
+        assert_eq!(lines.len(), 3);
+        assert!(
+            lines[..2]
+                .iter()
+                .all(|l| !l.contains('=') && l.len() == UPLOAD_CHUNK / 3 * 4)
+        );
+        assert_eq!(lines[2], base64(&bytes[2 * UPLOAD_CHUNK..]));
+        assert_eq!(upload_lines(&[]).count(), 0);
     }
 }

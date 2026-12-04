@@ -218,7 +218,7 @@ private fun DigitsScreen(model: AppModel, s: Screen.Digits) {
     }
 }
 
-/** A project with its four tabs (v4 behaviour 24). */
+/** A project with its tabs (v4 behaviour 24, v5 behaviour 39). */
 @Composable
 private fun ProjectScreen(model: AppModel, s: Screen.Files) {
     Column(Modifier.fillMaxSize()) {
@@ -228,6 +228,8 @@ private fun ProjectScreen(model: AppModel, s: Screen.Files) {
                 s.tab == Tab.FILES -> FolderScreen(model, s)
                 s.tab == Tab.SEARCH -> SearchScreen(model, s)
                 s.tab == Tab.RUN -> RunScreen(model, s.project)
+                s.tab == Tab.TERMINAL -> TerminalScreen(model, s.project)
+                s.tab == Tab.DEBUG -> DebugScreen(model, s.project)
                 else -> GitScreen(model, s.project)
             }
         }

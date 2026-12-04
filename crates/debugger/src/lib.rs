@@ -76,6 +76,10 @@ pub enum DapError {
     /// The adapter ended.
     #[error("the debug adapter ended")]
     Closed,
+    /// The link to an adapter on another machine ended for good, for this reason (`SPEC-0322`
+    /// v13 behaviour 19): the session is over and cannot come back.
+    #[error("the debug session ended: {0}")]
+    Ended(String),
 }
 
 impl DapError {

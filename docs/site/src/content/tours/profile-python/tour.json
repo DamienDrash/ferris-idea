@@ -1,0 +1,58 @@
+{
+  "title": "Profile a Python program",
+  "build": "main build of v1.6.0",
+  "recorded": "2026-12-04",
+  "how": "ferris-idea drive, then ferris-idea drive screenshot after each step (docs/site/scripts/record-tour.py)",
+  "project": "throwaway Python demo project; theme Ferris IDEA Dark",
+  "width": 1600,
+  "height": 1109,
+  "steps": [
+    {
+      "caption": "A program that computes a year of tide heights and counts the high waters.",
+      "alt": "Editor with forecast.py: the functions harmonic, forecast and high_waters and a main block that forecasts a year and prints the number of high waters",
+      "action": "Open tidepool/forecast.py",
+      "duration": 3400,
+      "frame": "1-open.webp"
+    },
+    {
+      "caption": "Running it once makes it the selected configuration in the run widget.",
+      "alt": "The Run tool window shows the program's output, 706 high waters in a year, and Process finished with exit code 0; the run widget at the top now reads forecast.py",
+      "action": "Run Current File (⌃⇧R)",
+      "duration": 3400,
+      "frame": "2-run.webp",
+      "focus": {
+        "x": 78.4,
+        "y": 0.5,
+        "w": 7.9,
+        "h": 3.4
+      }
+    },
+    {
+      "caption": "Run › Profile runs it again under cProfile. The Call Tree shows where the time went, and the editor shows the cost per function in the gutter.",
+      "alt": "The Profiler tool window shows the Call Tree tab: builtins.exec 100 %, then <module>, forecast 95 %, <listcomp>, harmonic 87 %, builtins.sum and <genexpr>, each with total and own share and its file and line; the editor gutter shows milliseconds next to the def lines and the lines with comprehensions",
+      "action": "Run › Profile",
+      "duration": 5600,
+      "frame": "3-profile.webp",
+      "focus": {
+        "x": 3.1,
+        "y": 64.0,
+        "w": 93.8,
+        "h": 32.5
+      }
+    },
+    {
+      "caption": "The flame graph shows the same calls with callers above callees; the wider a frame, the more of the run it took.",
+      "alt": "The Flame Graph tab: stacked bars from builtins.exec at the top down to math.cos, the widest bars for forecast, <listcomp> and harmonic, each labelled with its share",
+      "action": "Click Flame Graph",
+      "duration": 4800,
+      "frame": "4-flame.webp"
+    },
+    {
+      "caption": "Hot Spots lists the functions by their own time, as a share of the run.",
+      "alt": "The Hot Spots tab lists functions by own time: <genexpr> self 45.7 %, builtins.sum, <listcomp>, math.cos, harmonic and math.radians with their milliseconds and totals",
+      "action": "Click Hot Spots",
+      "duration": 4200,
+      "frame": "5-hot-spots.webp"
+    }
+  ]
+}

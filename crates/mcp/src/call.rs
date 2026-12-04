@@ -21,6 +21,17 @@ pub enum Answer {
 /// Calls `tool` with `arguments` (a JSON object) on `server` and returns its answer. `Err` means
 /// the call could not be made at all (the server did not start or answer).
 pub async fn call_once(server: IdeServer, tool: &str, arguments: Value) -> Result<Answer, String> {
+    Ok(interpret(&call_response(server, tool, arguments).await?))
+}
+
+/// [`call_once`] with the whole JSON-RPC response, so a caller reads the stable code in
+/// `error.data.code` (`SPEC-0006` v57 behaviour 13) as `ferris-idea <domain> <verb>` does
+/// (`SPEC-0366`).
+pub async fn call_response(
+    server: IdeServer,
+    tool: &str,
+    arguments: Value,
+) -> Result<Value, String> {
     // A capability id names its tool (`SPEC-0361` behaviour 16); tool names have no dot.
     let tool = if tool.contains('.') {
         crate::capabilities::find(tool).map_or(tool, |c| c.tool.as_str())
@@ -62,7 +73,7 @@ pub async fn call_once(server: IdeServer, tool: &str, arguments: Value) -> Resul
     .await?;
     let answer = reply(&mut lines, 2).await?;
     serving.abort();
-    Ok(interpret(&answer))
+    Ok(answer)
 }
 
 /// The tools of `server` (name, description, input schema each), as `tools/list` returns them

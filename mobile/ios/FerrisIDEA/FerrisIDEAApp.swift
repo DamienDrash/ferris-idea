@@ -145,6 +145,10 @@ struct ProjectView: View {
                 .tabItem { Label("Run", systemImage: "play") }
             NavigationStack { GitView(project: project) }
                 .tabItem { Label("Git", systemImage: "arrow.triangle.branch") }
+            NavigationStack { TerminalView(project: project) }
+                .tabItem { Label("Terminal", systemImage: "terminal") }
+            NavigationStack { DebugView(project: project) }
+                .tabItem { Label("Debug", systemImage: "ladybug") }
         }
     }
 }

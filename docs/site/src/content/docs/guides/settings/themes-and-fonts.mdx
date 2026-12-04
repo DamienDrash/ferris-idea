@@ -1,0 +1,72 @@
+---
+title: Themes, fonts and layout
+description: Choose one of the six themes, follow the system's light or dark mode, set the editor color scheme and font, and make the window denser with compact mode.
+sidebar:
+  order: 3
+---
+import ShortcutFinder from '../../../../components/ShortcutFinder.astro';
+import ToolExplorer from '../../../../components/ToolExplorer.astro';
+import Status from '../../../../components/Status.astro';
+
+Pick a theme for the window, a color scheme for the editor and the editor's font. Each change shows
+at once in every window. Themes, color schemes, fonts and compact mode: <Status is="works" />.
+
+## Choose a theme
+
+Ferris IDEA comes with six themes:
+
+| Theme | Kind |
+|---|---|
+| **Ferris IDEA Dark** (the default) | dark, the product's own colors |
+| **Ferris IDEA Light** | light, the product's own colors |
+| **Islands Dark**, **Islands Light** | dark and light, the look of current IntelliJ-based IDEs |
+| **Dark**, **Light** | dark and light, the classic look of IntelliJ-based IDEs |
+
+Switch with any of these:
+
+- **View › Quick Switch Scheme…** (<kbd>⌃</kbd><kbd>{'`'}</kbd>) and choose a theme in the list;
+- the gear button in the toolbar, then **Theme…**;
+- **Settings › Appearance**, or **Customize** in the Welcome window.
+
+To follow the system, switch on **Sync with OS** and choose one theme for light mode and one for dark
+mode. Ferris IDEA changes when the system does.
+
+There are no theme files of your own yet. A `.idctheme` file names one of the six themes, to pass a
+choice on, not new colors; high-contrast variants are not included.
+
+## Choose the editor's color scheme
+
+**Settings › Appearance › Editor color scheme** is **Same as theme** unless you pick another: Ferris
+IDEA Dark, Ferris IDEA Light, Islands Dark, Dark or Light. A dark window with a light editor, or the
+other way round, is allowed.
+
+## Choose the editor font
+
+**Settings › Editor › Font**:
+
+- **Font**: JetBrains Mono, which comes with Ferris IDEA, or a monospaced font installed on your
+  system, such as Menlo, SF Mono, Fira Code or Source Code Pro.
+- **Size**: 8 to 40, 13 by default.
+- **Line spacing**: 1.0 to 2.0, 1.2 by default.
+- **Enable ligatures**, off by default, for fonts that have them.
+
+The preview below the settings can be edited to try the font on your own code; it is not saved.
+
+To change the size for a while, use **View › Increase Font Size in All Editors** and **Decrease
+Font Size in All Editors**; the status bar shows the new size, `Editor font size: 14`.
+
+## Compact mode
+
+**View › Compact Mode**, or **Compact mode** under **Settings › Appearance**, makes rows of trees and
+lists, tabs and the toolbar smaller, so more fits on a small screen. The status bar says
+`Compact mode on`.
+
+## Shortcuts
+
+<ShortcutFinder ids={['QuickChangeScheme', 'EditorIncreaseFontSizeGlobal', 'EditorDecreaseFontSizeGlobal', 'ShowSettings']} />
+
+## For agents
+
+An agent lists the themes and the chosen one without a right; switching needs the `settings` right.
+
+<ToolExplorer names={['themes', 'ide_settings', 'set_ide_settings']} />

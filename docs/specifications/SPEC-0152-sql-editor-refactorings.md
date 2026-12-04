@@ -1,6 +1,7 @@
 # SPEC-0152: Refactorings in the SQL editor
 
-- **Version:** 4 · **Date:** 2026-11-16 (v4: the message for a refactoring SQL files do not offer reads as a whole sentence, behaviour 6a — OBS-0068 N1); 2026-11-16 (v3: every way to Inline and Refactor This work in SQL files, other refactorings name no language server, behaviour 6a — OBS-0068 L4); 2026-11-15 (v2: Inline of a common table expression, behaviours 6–7 —
+- **Version:** 5 · **Date:** 2026-12-04 (v5: Extract Variable is named as the menus name it since
+  SPEC-0124 v21; no change of behaviour); 2026-11-16 (v4: the message for a refactoring SQL files do not offer reads as a whole sentence, behaviour 6a — OBS-0068 N1); 2026-11-16 (v3: every way to Inline and Refactor This work in SQL files, other refactorings name no language server, behaviour 6a — OBS-0068 L4); 2026-11-15 (v2: Inline of a common table expression, behaviours 6–7 —
   the "Inline fehlt" gap of F-057); 2026-11-03
 - **Sources:** GEN (database IDEs rename a table or column from its name in a SQL script with
   ⇧F6 and offer "Expand column list" on `*` of a select list with ⌥↩; F-057), DOC (action ids
@@ -41,7 +42,7 @@ Refactor the schema where the SQL is written, not only from the Database tool wi
 6a. **v3 – Every way there (OBS-0068 L4):** in a `.sql` file the action Inline does behaviour 6
    whether it comes from the Refactor menu, the context menu, ⌥⌘N or Find Action; Refactor This
    opens the list of `⌥↩` at the caret, which holds the Inline of behaviour 6 and the expansion of
-   `*`. Refactorings SQL files do not have (Extract Method, Introduce Variable and the like) say in
+   `*`. Refactorings SQL files do not have (Extract Method, Extract Variable and the like) say in
    the status bar that they are not offered in SQL files and name the ones that are; no message
    names a language server, which SQL files never have. [GEN]
    **v4 (OBS-0068 N1):** the message reads "`<refactoring>` is not offered in SQL files. Offered:

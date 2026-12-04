@@ -56,7 +56,7 @@ das Verhalten ist in eigenen Worten und auf Fachebene beschrieben (Quelltyp
 | ID | Referenzfunktion | Beobachtbares Verhalten | Methode | Rust | Tests | Abweichungen | Recht |
 |---|---|---|---|---|---|---|---|
 | F-050 | SQL-Skript in Anweisungen zerlegen | aktuelle Anweisung oder ganzes Skript ausführen | GEN, STD | I (SPEC-0005) | 9 | kein `DELIMITER`, kein `GO` | 🟢 |
-| F-051 | Verbindungen verwalten | Profile, Treiber, SSH-Tunnel, SSL | GEN, DOC, OBS | I (SPEC-0008) | 5 | Zugangsdaten nur im System-Schlüsselbund; SSH-Tunnel offen, TLS nach SPEC-0016 | 🟡 |
+| F-051 | Verbindungen verwalten | Profile, Treiber, SSH-Tunnel, SSL | GEN, DOC, OBS | I (SPEC-0008) | 5 | Zugangsdaten nur im System-Schlüsselbund; SSH-Tunnel über das System-`ssh` (SPEC-0108 v4, IMP-0373), TLS nach SPEC-0016 | 🟡 |
 | F-052 | Schema-Introspektion | Baum: Schemas, Tabellen, Spalten, Indizes, Schlüssel | STD (information_schema, Kataloge) | I (SPEC-0013) | 5 | — | 🟢 |
 | F-053 | SQL-Editor mit Schema-Vervollständigung | Tabellen-/Spaltennamen aus live Schema | GEN, OBS | L (SPEC-0014) | 5 | — | 🟡 |
 | F-054 | Ergebnisraster | sortieren, filtern, paginieren, exportieren | GEN, OBS, OSS | L (SPEC-0007, SPEC-0021) | 15 | stabile Sortierung, Wertübersicht mit Umfang, Export unterscheidet NULL und Leerstring | 🟢 |

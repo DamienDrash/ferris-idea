@@ -113,9 +113,10 @@ Since 2026-12-01 (the project owner's decision for the project's reach) the numb
 not limited. Every badge must be **true and verifiable**: what it shows exists today, and its link
 leads to where a reader can check it.
 
-- **Static, factual** (shields.io static URLs): stage (`status: 1.0`; `success` since 1.0, earlier
-  `warning`), license (`license: Apache-2.0`), the verified desktop platform
-  (`desktop: macOS (Apple Silicon)`), "MCP server". A static badge links to
+- **Static, factual** (shields.io static URLs): stage (`stage: stable`, the word of
+  `crates/core/src/release.rs`; `success` since 1.0, earlier `warning`), license
+  (`license: Apache-2.0`), the verified desktop platform (`desktop: macOS (Apple Silicon)`),
+  "MCP server". A static badge links to
   the README section or document that explains it and carries no number that can go stale.
 - **Live** (the value is computed by the service at view time): the public repository's CI
   workflow (GitHub's own badge), latest GitHub release, total GitHub release downloads, stars,
@@ -124,7 +125,9 @@ leads to where a reader can check it.
 - **Earned** (a third party has to grant or compute it first): the MCP Registry entry, the
   OpenSSF Scorecard (`api.scorecard.dev`, once a Scorecard run has published results), OpenSSF
   Best Practices, REUSE, listings in MCP directories and awesome lists, package channels. Added
-  only after the entry or project id exists and the check passes (`reuse lint` for REUSE); until
+  only after the entry or project id exists and the check passes (for a list: its pull request is
+  merged and the entry is on the list's page; a submission alone earns no badge, not even
+  "submitted") (`reuse lint` for REUSE); until
   then the README holds an HTML comment in its place, never the badge.
 - **Never:** CI or coverage badges for a workflow that does not run on the public repository,
   invented or hand-written counts (downloads, users, tools, tests), "passing" claims for checks

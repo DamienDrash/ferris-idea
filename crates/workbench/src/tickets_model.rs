@@ -3,7 +3,10 @@
 //! and the window's messages. Free of the UI toolkit; the view is [`crate::tickets_view`], the
 //! store is [`ferris_idea_core::tickets`].
 
+use ferris_idea_core::tickets::board::View;
 use ferris_idea_core::tickets::board::{self, Board, BoardSettings};
+use ferris_idea_core::tickets::cfd::{self, Cfd};
+use ferris_idea_core::tickets::export::{self, Export};
 use ferris_idea_core::tickets::plan_boards::{self, Quadrant, Schedule, Scrum};
 use ferris_idea_core::tickets::planning::{Day, Iteration};
 use ferris_idea_core::tickets::{
@@ -180,6 +183,56 @@ impl TicketsModel {
     /// The Gantt schedule of the store (v4 behaviours 66–69).
     pub fn schedule(&self) -> Option<Schedule<'_>> {
         Some(plan_boards::schedule(self.loaded.as_ref()?, self.today()))
+    }
+
+    /// The cumulative flow diagram of the items under the typed filter, closed ones included so
+    /// `done` counts; `failed` and `cancelled` only with Show Closed (v6 behaviour 82).
+    pub fn flow(&self) -> Option<Cfd> {
+        let loaded = self.loaded.as_ref()?;
+        let items: Vec<&Ticket> = if self.query.trim().is_empty() {
+            loaded.tickets.iter().collect()
+        } else {
+            search(&loaded.tickets, &self.query, &Filter::default())
+                .into_iter()
+                .map(|h| h.ticket)
+                .collect()
+        };
+        Some(cfd::cfd(
+            &items,
+            self.today(),
+            self.settings.flow_days,
+            self.show_closed,
+        ))
+    }
+
+    /// The board shown as an export: its tables under the filter and Show Closed (v6 behaviour 86).
+    pub fn export(&self) -> Option<Export> {
+        let (_, shown) = self.shown()?;
+        let view = self.settings.view;
+        let mut context = vec![
+            (
+                "store".to_owned(),
+                self.store.map(|s| s.name()).unwrap_or_default().to_owned(),
+            ),
+            ("day".to_owned(), self.today().to_string()),
+        ];
+        if !self.query.trim().is_empty() {
+            context.push(("filter".to_owned(), self.query.clone()));
+        }
+        let tables = match view {
+            View::List => export::list_tables(&shown),
+            View::Board => export::kanban_tables(&self.board()?),
+            View::Scrum => export::scrum_tables(&self.scrum()?.ok()?),
+            // The Gantt board shows every scheduled item, as the window draws it.
+            View::Gantt => export::gantt_tables(&self.schedule()?, |_| true),
+            View::Eisenhower => export::matrix_tables(&self.matrix()?),
+            View::Flow => export::flow_tables(&self.flow()?),
+        };
+        Some(Export {
+            title: format!("Tickets — {}", view.label()),
+            context,
+            tables,
+        })
     }
 
     /// The Eisenhower matrix of the rows shown (v4 behaviour 70).

@@ -1,11 +1,104 @@
 ---
-title: "Run tests"
-description: "Run tests from the editor and the test tree, rerun failed tests, and read coverage."
-draft: true
+title: Run tests
+description: Run one test or a suite from the editor, read the result tree, rerun the failed tests, compare with earlier runs, and what there is for coverage.
 sidebar:
   order: 2
 ---
+import Tour from '../../../../components/Tour.astro';
+import ToolExplorer from '../../../../components/ToolExplorer.astro';
+import ShortcutFinder from '../../../../components/ShortcutFinder.astro';
+import Status from '../../../../components/Status.astro';
 
-{/* Draft: not published until `draft: true` is removed. Brief: docs/site/CONTRIBUTING-CONTENT.md, section "run-debug". */}
+Ferris IDEA runs your tests with the project's own test runner and reads its report into a tree of
+passed and failed tests. The test runner and the result tree are <Status is="works" />.
 
-This page is being written.
+<Tour id="python-tests" />
+
+## Which test runners
+
+| Language | Runner | Report it reads |
+|---|---|---|
+| Rust | `cargo test` | Cargo's test output |
+| Python | pytest | JUnit XML (`--junitxml`) |
+| JavaScript, TypeScript | Vitest, Jest | their JSON report |
+| Go | `go test` | `go test -json` |
+| Java, Kotlin | JUnit through Maven or Gradle | the JUnit XML of Surefire or Gradle |
+| anything that writes TAP or JUnit XML | your command | set the report format in the configuration |
+
+Plain `unittest` for Python, Mocha, Node's own test runner, NUnit and xUnit are not read.
+
+## Run one test
+
+1. Open a test file. The gutter shows ▶ next to every test the runner knows: pytest `test…`
+   functions and `Test…` classes, Vitest and Jest `describe`, `it` and `test`, Go `TestXxx`,
+   Rust `#[test]` and `#[tokio::test]`, JUnit methods and classes.
+2. Click ▶, or put the caret in the test and choose **Run › Run Current File**
+   (<kbd>⌃</kbd><kbd>⇧</kbd><kbd>R</kbd>). Only that test runs.
+3. The Run tool window opens with the result tree beside the output.
+
+## Run the whole suite
+
+Choose the detected test configuration in **Run › Run…** (<kbd>⌃</kbd><kbd>⌥</kbd><kbd>R</kbd>):
+**cargo test**, **pytest**, **vitest**, **jest**, **go test**, **mvn test** or **gradle test**.
+For your own command, create a configuration of kind **Test** with its report format and file
+([Run configurations](/guides/run-debug/run-configurations/)).
+
+## Read the result tree
+
+The tree appears when the run ends; it does not fill while tests run.
+
+- Above the output, the summary: for example "Tests failed: 1, passed: 2 of 3 tests – 512 ms".
+- Under **Test Results**, each suite and test with its status (passed, failed, error, ignored)
+  and its time.
+- Select a test to see its message, details and output.
+- Double-click a test, or press <kbd>↩</kbd>, to open it at its line. This works for pytest, Jest
+  and Vitest; for JUnit, Go, Rust and TAP reports it is not available yet.
+
+The toolbar:
+
+| Button | What it does |
+|---|---|
+| Show Passed | shows or hides passed tests |
+| Rerun Failed Tests | runs only the tests that failed, as a temporary configuration "Failed tests of *name*"; greyed, with the reason in its tooltip, when the runner cannot select tests |
+| Sort | in the runner's order, alphabetically or by time |
+| Expand All, Collapse All | the whole tree |
+| Test History | the last ten runs of this configuration |
+
+**Run › Rerun Tests** (<kbd>⌃</kbd><kbd>⌘</kbd><kbd>R</kbd>) reruns every test tab.
+
+Test history is kept beside your settings, never in the project, and holds only the tree, not the
+output. There is no export of results.
+
+## Debug a test
+
+Put the caret in the test and choose **Run › Debug Current File**
+(<kbd>⌃</kbd><kbd>⇧</kbd><kbd>D</kbd>). For Jest the ▶ menu also has **Debug**. Debugging is
+described in [Debug a program](/guides/run-debug/debug/).
+
+## Coverage
+
+Ferris IDEA has no coverage runner: there is no "Run with Coverage" and no coverage in the editor
+gutter. If your build writes an LCOV or Cobertura report (for example `coverage/lcov.info` or
+`coverage.xml`), the project cockpit can show its line coverage as a tile
+in its Cockpit tool window.{/* link: /guides/planning/cockpit/ */}
+
+## When it does not work
+
+- **The tree stays empty**: the configuration has no report, or the report file is not where the
+  configuration says. A detected configuration sets both; for your own, set kind **Test**, the
+  format and the file.
+- **pytest: "No module named pytest"**: install pytest into the selected interpreter
+  ([Python](/guides/languages/python/#choose-the-interpreter)).
+- **Rerun Failed Tests is greyed**: its tooltip names why, for example a runner that cannot pick
+  single tests.
+
+## Shortcuts
+
+<ShortcutFinder ids={['RunClass', 'DebugClass', 'RerunTests', 'ChooseRunConfiguration']} />
+
+## For agents
+
+`run_configuration` with `failed_only` reruns the tests that failed last time. `parse_test_report`
+reads a report file in any of the formats above without running anything.
+
+<ToolExplorer names={['run_configuration', 'run_markers', 'parse_test_report', 'goto_test', 'create_test']} />

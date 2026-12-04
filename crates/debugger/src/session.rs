@@ -2982,9 +2982,36 @@ impl DebugSession {
         self.resume("continue", thread_id)
     }
 
-    /// Steps over the current line.
+    /// Steps over the current line. A Python line that leaves its function (a `return`, or the
+    /// function's last line) is stepped out of instead: debugpy's `next` would only stop at the
+    /// caller's next line and run to the end when the call was the caller's last line
+    /// (`SPEC-0091` v23 behaviour 47).
     pub fn next(&mut self, thread_id: i64) -> Result<(), DapError> {
+        if self.lang() == Lang::Python && self.python_line_leaves_function(thread_id) {
+            return self.resume("stepOut", thread_id);
+        }
         self.resume("next", thread_id)
+    }
+
+    fn python_line_leaves_function(&mut self, thread_id: i64) -> bool {
+        let Ok(frames) = self.stack_trace(thread_id) else {
+            return false;
+        };
+        let Some(top) = frames.first() else {
+            return false;
+        };
+        // Comprehensions, lambdas and the module have no function to leave.
+        if top.name.starts_with('<') || frames.len() < 2 {
+            return false;
+        }
+        let Some(source) = top
+            .path
+            .as_ref()
+            .and_then(|p| std::fs::read_to_string(p).ok())
+        else {
+            return false;
+        };
+        usize::try_from(top.line).is_ok_and(|line| python_leaves_function(&source, line))
     }
 
     /// Steps into a call.
@@ -3303,9 +3330,28 @@ impl DebugSession {
         }
     }
 
+    /// Why the session's link to an adapter on another machine ended for good, once it has
+    /// (`SPEC-0322` v13 behaviour 19).
+    pub fn ended(&self) -> Option<&str> {
+        self.client.ended()
+    }
+
     /// Ends the program and the adapter; an attached program is detached and goes on running
     /// (`SPEC-0147` behaviour 5).
-    pub fn disconnect(mut self) -> Result<(), DapError> {
+    pub fn disconnect(self) -> Result<(), DapError> {
+        self.end().0
+    }
+
+    /// [`DebugSession::disconnect`], with what the debug console got while ending: for a
+    /// headless Delve server, what Stop did to the program and to the server (`SPEC-0322` v13
+    /// behaviour 10).
+    pub fn end(mut self) -> (Result<(), DapError>, String) {
+        self.collect_output();
+        let before = self.console.len();
+        let delve = self.attached && matches!(self.adapter_id.as_str(), "dlv" | "go");
+        if delve {
+            self.release_delve();
+        }
         let ended = self.client.request(
             "disconnect",
             json!({"terminateDebuggee": !self.attached}),
@@ -3323,13 +3369,230 @@ impl DebugSession {
                 );
             }
         }
-        ended.map(|_| ())
+        self.client.drain(Duration::from_millis(100));
+        self.collect_output();
+        if delve && let Some(said) = delve_stop_note(&self.console[before..], self.client.on_host())
+        {
+            self.console.push_str(&said);
+            self.transcript.push_str(&said);
+        }
+        let said = self.console[before..].to_owned();
+        (ended.map(|_| ()), said)
     }
+
+    /// A Delve server outlives its client and keeps the program as the client left it, its
+    /// breakpoints included; it ignores DAP's `suspendDebuggee`. So before detaching, this
+    /// session's breakpoints go and a paused program continues; a running one answers `continue`
+    /// with an error, which is fine (`SPEC-0322` v13 behaviour 10).
+    fn release_delve(&mut self) {
+        const LIMIT: Duration = Duration::from_secs(5);
+        let mut files: Vec<PathBuf> = self.requested.keys().cloned().collect();
+        files.extend(self.placed.keys().cloned());
+        files.sort();
+        files.dedup();
+        for file in files {
+            let _ = self.client.request(
+                "setBreakpoints",
+                json!({"source": {"path": file}, "breakpoints": []}),
+                LIMIT,
+            );
+        }
+        let _ = self
+            .client
+            .request("setFunctionBreakpoints", json!({"breakpoints": []}), LIMIT);
+        let thread = self
+            .client
+            .request("threads", json!({}), LIMIT)
+            .ok()
+            .and_then(|b| b["threads"][0]["id"].as_i64())
+            .unwrap_or(1);
+        let _ = self
+            .client
+            .request("continue", json!({"threadId": thread}), LIMIT);
+    }
+}
+
+/// Ferris IDEA's console line after Stop of an attached Delve session, from what Delve said while
+/// it ended (`SPEC-0322` v13 behaviour 10): Delve 1.27 says "Closing client session, but leaving
+/// multi-client DAP server at <address> with debuggee <state>" when it was started with
+/// `--accept-multiclient`, else "Detaching and terminating target process" for a program it started
+/// itself and "Detaching without terminating target process" for one it attached to.
+fn delve_stop_note(said: &str, remote: bool) -> Option<String> {
+    let place = if remote { " on the host" } else { "" };
+    if let Some(rest) = said.split("multi-client DAP server at ").nth(1) {
+        let address = rest.split_whitespace().next().unwrap_or_default();
+        let program = if rest.contains("with debuggee running") {
+            "the program keeps running"
+        } else if rest.contains("with debuggee exited") {
+            "the program has ended"
+        } else {
+            "the program stays paused"
+        };
+        return Some(format!(
+            "[Ferris IDEA] Detached; {program}; the Delve server at {address}{place} stays up.\n"
+        ));
+    }
+    if said.contains("Detaching and terminating target process") {
+        return Some(format!(
+            "[Ferris IDEA] Delve ended the program and its server{place}: a server started without \
+             --accept-multiclient ends a program it started when its client leaves.\n"
+        ));
+    }
+    if said.contains("Detaching without terminating target process") {
+        return Some(format!(
+            "[Ferris IDEA] Detached; the program keeps running; the Delve server{place} ended \
+             (started without --accept-multiclient).\n"
+        ));
+    }
+    None
+}
+
+/// Whether running Python line `line` (1-based) of `source` leaves its function: a `return`
+/// statement, or the function's last line. `false` inside a loop, a `try` or its handlers (more
+/// of the function may run: the next pass, a `finally`), in a class body and at module level.
+fn python_leaves_function(source: &str, line: usize) -> bool {
+    let lines: Vec<&str> = source.lines().collect();
+    let code = |l: &str| {
+        let t = l.trim();
+        !t.is_empty() && !t.starts_with('#')
+    };
+    let indent = |l: &str| l.len() - l.trim_start().len();
+    let Some(current) = line.checked_sub(1).and_then(|i| lines.get(i)) else {
+        return false;
+    };
+    if !code(current) {
+        return false;
+    }
+    let text = current.trim();
+    let mut level = indent(current);
+    let mut function = None;
+    for above in lines[..line - 1].iter().rev().filter(|l| code(l)) {
+        if indent(above) >= level {
+            continue;
+        }
+        level = indent(above);
+        let header = above.trim_start();
+        let word = header
+            .split(|c: char| !c.is_alphanumeric() && c != '_')
+            .next()
+            .unwrap_or_default();
+        match word {
+            "def" => {
+                function = Some(level);
+                break;
+            }
+            "async" if header.starts_with("async def") => {
+                function = Some(level);
+                break;
+            }
+            "if" | "elif" | "with" | "async" | "match" | "case" => {}
+            // `else` may belong to a loop or a `try`; a decorator or anything else: unknown.
+            _ => return false,
+        }
+    }
+    let Some(function) = function else {
+        return false;
+    };
+    let returns = text == "return"
+        || text.starts_with("return ")
+        || text.starts_with("return(")
+        || text.starts_with("return;");
+    if returns {
+        return true;
+    }
+    if text.ends_with(':') || text.ends_with('\\') {
+        return false;
+    }
+    lines[line..]
+        .iter()
+        .find(|l| code(l))
+        .is_none_or(|next| indent(next) <= function)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// SPEC-0091 v23 behaviour 47: which Python lines leave their function.
+    #[test]
+    fn python_lines_that_leave_their_function() {
+        let source = "\
+def average(readings):
+    total = sum(readings)
+    return total / len(readings)
+
+def walk(items):
+    for i in items:
+        if i:
+            return i
+    try:
+        return 1
+    finally:
+        print()
+    print('last')
+
+class C:
+    x = 1
+
+async def later():
+    if True:
+        await go()
+    # done
+
+y = average([1])
+";
+        let leaves = |line| python_leaves_function(source, line);
+        assert!(!leaves(2), "an ordinary line");
+        assert!(leaves(3), "a return");
+        assert!(!leaves(8), "a return inside a loop");
+        assert!(!leaves(10), "a return inside a try");
+        assert!(leaves(13), "the function's last line");
+        assert!(!leaves(16), "a class body");
+        assert!(
+            leaves(20),
+            "the last line of an async function, a comment after it"
+        );
+        assert!(!leaves(23), "module level");
+        assert!(!leaves(4), "a blank line");
+        assert!(!leaves(99), "past the end");
+    }
+
+    /// SPEC-0322 v13 behaviour 10: the console says what Stop did to a headless Delve server and
+    /// its program, from what Delve said.
+    #[test]
+    fn stop_of_a_headless_delve_is_explained() {
+        let multi = |state: &str| {
+            format!(
+                "Closing client session, but leaving multi-client DAP server at 127.0.0.1:4711 \
+                 with debuggee {state}\n"
+            )
+        };
+        let running = delve_stop_note(&multi("running"), true).unwrap();
+        assert!(running.contains("the program keeps running"), "{running}");
+        assert!(
+            running.contains("the Delve server at 127.0.0.1:4711 on the host stays up"),
+            "{running}"
+        );
+        let halted = delve_stop_note(&multi("halted"), false).unwrap();
+        assert!(halted.contains("stays paused"), "{halted}");
+        assert!(!halted.contains("on the host"), "{halted}");
+        assert!(
+            delve_stop_note(&multi("exited"), false)
+                .unwrap()
+                .contains("has ended")
+        );
+        let killed = delve_stop_note("Detaching and terminating target process\n", true).unwrap();
+        assert!(
+            killed.contains("ended the program and its server"),
+            "{killed}"
+        );
+        let left = delve_stop_note("Detaching without terminating target process\n", true).unwrap();
+        assert!(left.contains("keeps running"), "{left}");
+        assert_eq!(
+            delve_stop_note("Type 'dlv help' for list of commands.\n", true),
+            None
+        );
+    }
 
     /// SPEC-0322 v7 behaviour 8: java-debug's fixed 0 is not shown as the program's exit code.
     #[test]

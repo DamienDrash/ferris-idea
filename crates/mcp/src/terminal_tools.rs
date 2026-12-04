@@ -3,6 +3,13 @@
 
 use crate::*;
 
+/// How long `terminal_command` waits for the end of the output beyond the command's timeout: after
+/// its processes were ended the terminal closes at once, so this only covers a loaded machine.
+const OUTPUT_END_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+/// On Windows: how long no output must arrive after the command's end before the output counts as
+/// complete (`SPEC-0207` v2 behaviour 3c).
+const WINDOWS_QUIET: std::time::Duration = std::time::Duration::from_millis(500);
+
 #[tool_router(router = terminal_router, vis = "pub(crate)")]
 impl IdeServer {
     #[tool(
@@ -85,7 +92,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Run one shell command line in a pseudo terminal in the workspace, as the IDE's terminal would: pipes, `&&` and globbing work. dry_run defaults to true and returns shell, command, folder, timeout and size; dry_run=false runs `<shell> -c <command>` (needs the user-granted `run` right) and returns exit code (null after the timeout, which ends the command and everything it started), timed_out, duration_ms and `output`: scrollback and screen as the terminal shows them (colours stripped, carriage-return overwrites applied), the last 256 KiB with `truncated`. Every run is logged in `.ferris-idea/agent-log.jsonl`."
+        description = "Run one shell command line in a pseudo terminal in the workspace, as the IDE's terminal would: pipes, `&&` and globbing work. dry_run defaults to true and returns shell, argv, command, folder, timeout and size; dry_run=false runs `<shell> -c <command>` (on Windows PowerShell's `-Command` or cmd.exe's `/D /S /C`; needs the user-granted `run` right) and returns exit code (null after the timeout, which ends the command and everything it started), timed_out, duration_ms and `output`: scrollback and screen as the terminal shows them (colours stripped, carriage-return overwrites applied), the last 256 KiB with `truncated`. Every run is logged in `.ferris-idea/agent-log.jsonl`."
     )]
     pub(crate) async fn terminal_command(
         &self,
@@ -113,12 +120,24 @@ impl IdeServer {
             args.rows.unwrap_or(40).clamp(2, 500),
             args.cols.unwrap_or(120).clamp(20, 1000),
         );
-        let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".to_owned());
+        // The shell of a terminal on this host in its non-interactive form; on Windows never
+        // `$SHELL` (`SPEC-0207` v2 behaviour 3a).
+        let argv = ferris_idea_core::host_shell::command(
+            None,
+            cfg!(windows),
+            &|k| std::env::var_os(k),
+            &|p| p.is_file(),
+            &args.command,
+        )
+        .map_err(|e| McpError::invalid_params(e, None))?;
+        // `cmd.exe` refuses a working folder with the `\\?\` prefix (behaviour 3b).
+        let dir = ferris_idea_core::verbatim::simplified(&dir);
         if args.dry_run.unwrap_or(true) {
             return json_result(serde_json::json!({
                 "dry_run": true,
                 "would_run": {
-                    "shell": shell,
+                    "shell": argv[0],
+                    "argv": argv,
                     "command": args.command,
                     "cwd": args.cwd.unwrap_or_else(|| ".".into()),
                     "timeout": timeout,
@@ -128,26 +147,30 @@ impl IdeServer {
             }));
         }
         self.require(ferris_idea_core::Grant::Run).await?;
-        let argv = vec![shell, "-c".to_owned(), args.command.clone()];
         let result = tokio::task::spawn_blocking(move || {
             let start = std::time::Instant::now();
             let mut session = ferris_idea_terminal::Session::spawn(&argv, &dir, rows, cols)?;
-            let mut exit = session.wait_exit(std::time::Duration::from_secs(timeout))?;
+            let limit = std::time::Duration::from_secs(timeout);
+            let exit = session.wait_exit(limit)?;
             let timed_out = exit.is_none();
             if timed_out {
                 session.kill_group()?;
-                exit = None;
-            } else {
-                // The reader thread may still hold the last output: wait until it is quiet.
-                let mut seen = session.generation();
-                loop {
-                    std::thread::sleep(std::time::Duration::from_millis(50));
-                    let now = session.generation();
-                    if now == seen {
-                        break;
-                    }
-                    seen = now;
-                }
+            }
+            // The output is complete only at the terminal's end, once no process holds it: the
+            // exit status comes earlier, and on Linux the last output can still be on its way to
+            // the reader then (a quiet pause of 50 ms lost all of it under load). A process the
+            // command left behind that keeps the terminal open is ended at the command's timeout,
+            // as everything the command started is after a timeout.
+            let left = limit.saturating_sub(start.elapsed());
+            if cfg!(windows) {
+                // ConPTY keeps the terminal open until the session closes it, so its end never
+                // comes: there a quiet pause after the exit (or the tree's end) ends the output
+                // (`SPEC-0207` v2 behaviour 3c).
+                session.wait_quiet(WINDOWS_QUIET, OUTPUT_END_WAIT);
+            } else if !session.wait_output_end(left.max(OUTPUT_END_WAIT)) {
+                // The shell is gone already; only the processes it left behind are ended.
+                let _ = session.kill_group();
+                session.wait_output_end(OUTPUT_END_WAIT);
             }
             Ok::<_, ferris_idea_terminal::SessionError>((
                 exit,

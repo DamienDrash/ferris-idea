@@ -2994,7 +2994,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea"
-version = "1.6.0"
+version = "1.7.0"
 dependencies = [
  "base64 0.22.1",
  "block2",
@@ -3010,6 +3010,7 @@ dependencies = [
  "ferris-idea-languages",
  "ferris-idea-mcp",
  "ferris-idea-remote",
+ "ferris-idea-sdk",
  "ferris-idea-serve",
  "ferris-idea-session",
  "ferris-idea-terminal",
@@ -3035,7 +3036,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-ai"
-version = "1.6.0"
+version = "1.7.0"
 dependencies = [
  "ferris-idea-core",
  "ferris-idea-database",
@@ -3051,7 +3052,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-bench"
-version = "1.6.0"
+version = "1.7.0"
 dependencies = [
  "ferris-idea-core",
  "ferris-idea-editor",
@@ -3064,7 +3065,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-claude-link"
-version = "1.6.0"
+version = "1.7.0"
 dependencies = [
  "getrandom 0.4.3",
  "serde",
@@ -3075,7 +3076,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-containers"
-version = "1.6.0"
+version = "1.7.0"
 dependencies = [
  "ferris-idea-core",
  "ferris-idea-remote",
@@ -3088,9 +3089,10 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-core"
-version = "1.6.0"
+version = "1.7.0"
 dependencies = [
  "ferris-idea-http",
+ "ferris-idea-sandbox",
  "ferris-idea-win-acl",
  "flate2",
  "getrandom 0.4.3",
@@ -3109,7 +3111,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-database"
-version = "1.6.0"
+version = "1.7.0"
 dependencies = [
  "chrono",
  "duckdb",
@@ -3140,11 +3142,12 @@ dependencies = [
  "tokio-postgres",
  "tokio-util",
  "toml 0.9.12+spec-1.1.0",
+ "toml_edit 0.25.17+spec-1.1.0",
 ]
 
 [[package]]
 name = "ferris-idea-debugger"
-version = "1.6.0"
+version = "1.7.0"
 dependencies = [
  "ferris-idea-core",
  "nix 0.31.3",
@@ -3157,7 +3160,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-editor"
-version = "1.6.0"
+version = "1.7.0"
 dependencies = [
  "ropey",
  "thiserror 2.0.21",
@@ -3165,7 +3168,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-formats"
-version = "1.6.0"
+version = "1.7.0"
 dependencies = [
  "ferris-idea-core",
  "ferris-idea-database",
@@ -3176,7 +3179,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-hardening"
-version = "1.6.0"
+version = "1.7.0"
 dependencies = [
  "ferris-idea-ai",
  "ferris-idea-core",
@@ -3200,7 +3203,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-host"
-version = "1.6.0"
+version = "1.7.0"
 dependencies = [
  "ferris-idea-core",
  "ferris-idea-debugger",
@@ -3218,7 +3221,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-http"
-version = "1.6.0"
+version = "1.7.0"
 dependencies = [
  "flate2",
  "native-tls",
@@ -3230,7 +3233,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-http-script"
-version = "1.6.0"
+version = "1.7.0"
 dependencies = [
  "boa_engine",
  "ferris-idea-sandbox",
@@ -3244,7 +3247,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-languages"
-version = "1.6.0"
+version = "1.7.0"
 dependencies = [
  "ferris-idea-core",
  "ferris-idea-debugger",
@@ -3290,7 +3293,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-mcp"
-version = "1.6.0"
+version = "1.7.0"
 dependencies = [
  "bytes",
  "duckdb",
@@ -3337,7 +3340,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-mobile"
-version = "1.6.0"
+version = "1.7.0"
 dependencies = [
  "ferris-idea-host",
  "ferris-idea-pairing",
@@ -3352,7 +3355,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-nosql"
-version = "1.6.0"
+version = "1.7.0"
 dependencies = [
  "base64 0.22.1",
  "ferris-idea-core",
@@ -3369,7 +3372,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-pairing"
-version = "1.6.0"
+version = "1.7.0"
 dependencies = [
  "curve25519-dalek",
  "ferris-idea-core",
@@ -3395,7 +3398,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-plugins"
-version = "1.6.0"
+version = "1.7.0"
 dependencies = [
  "ferris-idea-core",
  "native-tls",
@@ -3411,7 +3414,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-profiler"
-version = "1.6.0"
+version = "1.7.0"
 dependencies = [
  "ferris-idea-core",
  "serde",
@@ -3420,11 +3423,11 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-refactoring"
-version = "1.6.0"
+version = "1.7.0"
 
 [[package]]
 name = "ferris-idea-remote"
-version = "1.6.0"
+version = "1.7.0"
 dependencies = [
  "base64 0.22.1",
  "ferris-idea-core",
@@ -3449,7 +3452,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-sandbox"
-version = "1.6.0"
+version = "1.7.0"
 dependencies = [
  "landlock",
  "nix 0.31.3",
@@ -3459,8 +3462,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "ferris-idea-sdk"
+version = "0.0.1"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "ferris-idea-serve"
-version = "1.6.0"
+version = "1.7.0"
 dependencies = [
  "ferris-idea-core",
  "ferris-idea-editor",
@@ -3481,7 +3492,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-session"
-version = "1.6.0"
+version = "1.7.0"
 dependencies = [
  "ferris-idea-core",
  "ferris-idea-editor",
@@ -3496,7 +3507,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-terminal"
-version = "1.6.0"
+version = "1.7.0"
 dependencies = [
  "nix 0.31.3",
  "portable-pty",
@@ -3510,7 +3521,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-ui"
-version = "1.6.0"
+version = "1.7.0"
 dependencies = [
  "ferris-idea-core",
  "gpui",
@@ -3523,7 +3534,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-uidriver"
-version = "1.6.0"
+version = "1.7.0"
 dependencies = [
  "accesskit",
  "futures",
@@ -3534,7 +3545,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-vault"
-version = "1.6.0"
+version = "1.7.0"
 dependencies = [
  "chacha20poly1305",
  "data-encoding",
@@ -3551,7 +3562,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-vcs"
-version = "1.6.0"
+version = "1.7.0"
 dependencies = [
  "ferris-idea-core",
  "ferris-idea-remote",
@@ -3566,7 +3577,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-web"
-version = "1.6.0"
+version = "1.7.0"
 dependencies = [
  "ferris-idea-session",
  "ferris-idea-win-acl",
@@ -3588,7 +3599,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-win-acl"
-version = "1.6.0"
+version = "1.7.0"
 dependencies = [
  "tempfile",
  "windows-sys 0.61.2",
@@ -3596,7 +3607,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-workbench"
-version = "1.6.0"
+version = "1.7.0"
 dependencies = [
  "async-channel 2.5.0",
  "base64 0.22.1",
@@ -3609,6 +3620,7 @@ dependencies = [
  "ferris-idea-debugger",
  "ferris-idea-editor",
  "ferris-idea-formats",
+ "ferris-idea-host",
  "ferris-idea-http",
  "ferris-idea-http-script",
  "ferris-idea-languages",

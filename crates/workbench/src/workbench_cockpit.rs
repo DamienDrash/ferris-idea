@@ -120,12 +120,11 @@ impl WorkbenchView {
             return;
         };
         self.cockpit.computing = true;
-        // The window has no cheap count of the open questions yet (behaviour 14).
+        // Waiting approvals come from the session registry the source reads (v4 behaviour 26).
         let request = CockpitRequest {
             root: self.root.clone(),
             settings,
             refresh,
-            waiting_approvals: None,
         };
         let task = cx
             .background_executor()

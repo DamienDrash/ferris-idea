@@ -1,0 +1,82 @@
+---
+title: Bookmarks and TODO items
+description: Mark lines with bookmarks and mnemonics to come back to them, and list the TODO and FIXME comments of the project in the TODO tool window.
+sidebar:
+  order: 4
+---
+import ShortcutFinder from '../../../../components/ShortcutFinder.astro';
+import ToolExplorer from '../../../../components/ToolExplorer.astro';
+import Status from '../../../../components/Status.astro';
+
+Bookmarks mark the lines you want to come back to; the TODO tool window lists the `TODO` and
+`FIXME` comments of the whole project. Both: <Status is="experimental" />.
+
+## Set a bookmark
+
+1. Put the caret on the line and choose **Edit › Bookmarks › Toggle Bookmark** (<kbd>F3</kbd> on
+   macOS, <kbd>F11</kbd> on Linux). A mark appears in the gutter in place of the line number.
+2. To give it a mnemonic, choose **Toggle Bookmark with Mnemonic** (<kbd>⌥</kbd><kbd>F3</kbd>,
+   <kbd>Ctrl</kbd><kbd>F11</kbd>) instead. A grid of `1` to `9`, `0` and `A` to `Z` opens: type a
+   character, or <kbd>Tab</kbd> to the **Description (optional)** field first. Taken characters are
+   marked.
+3. The same command on a bookmarked line removes the bookmark.
+
+A mnemonic is unique per project; letters are stored as capitals. For digits there are direct
+keys: <kbd>⌃</kbd><kbd>⇧</kbd><kbd>3</kbd> sets bookmark 3 and <kbd>⌃</kbd><kbd>3</kbd> jumps to it
+(<kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>3</kbd> and <kbd>Ctrl</kbd><kbd>3</kbd> on Linux).
+
+## Go back to a bookmark
+
+- **Edit › Bookmarks › Show Bookmarks** (<kbd>⌘</kbd><kbd>F3</kbd>, <kbd>Shift</kbd><kbd>F11</kbd>)
+  lists every bookmark, newest first, with a preview of its code. Type a mnemonic to jump to it, or
+  choose a row; <kbd>⌫</kbd> removes the selected bookmark.
+- **Go to Mnemonic…** lists only the bookmarks with a mnemonic, in order of the mnemonic.
+- **Go to Next Bookmark** and **Go to Previous Bookmark** step through the bookmarks of the open
+  file.
+- The **Bookmarks** tool window (<kbd>⌘</kbd><kbd>2</kbd>, <kbd>Alt</kbd><kbd>2</kbd>) shows them as a
+  tree of files; <kbd>Delete</kbd> removes one and <kbd>F2</kbd> edits its description.
+
+Bookmarks follow your edits: a line you move down moves its bookmark with it, and deleting the line
+deletes the bookmark. Renaming or moving a file in Ferris IDEA carries its bookmarks along; changes
+made by other programs are not followed. A breakpoint on the same line hides the bookmark's mark.
+
+Bookmarks are kept per project in `.ferris-idea/bookmarks.toml`, a readable file you may commit to
+share them ([File formats](/reference/file-formats/#bookmarks)). They are for files of the project;
+remote projects do not have them yet.
+
+## List the TODO items
+
+Open **View › Tool Windows › TODO**. The window lists every comment of the project that contains
+the word `TODO` or `FIXME`, in any case, grouped by folder and file with counts. Comments that
+continue on the next lines are joined.
+
+- The tabs **Project** and **Current File** switch the scope.
+- The filter shows **All**, only `todo` or only `fixme` items.
+- **Group by Modules**, **Group by Packages** and **Flatten Packages** change the tree; packages are
+  folders.
+- **Preview Source** shows the code next to the list. **Previous Occurrence** and **Next
+  Occurrence** step through the items and open each in the editor.
+
+Only text inside comments counts, so a variable named `todo` is not listed. Files of a language
+without a grammar are counted as not checked; plain `.txt` files are searched whole. The list
+stops at 5,000 items and says so. While the window is open it follows your edits, including
+unsaved ones, within two seconds.
+
+The patterns are fixed to `TODO` and `FIXME` for now; you cannot add your own.
+
+## Shortcuts
+
+<ShortcutFinder ids={['ToggleBookmark', 'ToggleBookmarkWithMnemonic', 'ShowBookmarks', 'ShowTypeBookmarks', 'ToggleBookmark1', 'GotoBookmark1', 'ActivateBookmarksToolWindow', 'NextOccurence', 'PreviousOccurence']} />
+
+## When it does not work
+
+- **`Bookmarks are for files of the project`.** The file lies outside the project folder.
+- **`No TODO items found.`** The words must stand in comments; check that the file's language is
+  one Ferris IDEA highlights.
+
+## For agents
+
+An agent lists bookmarks and TODO items without a right; setting or removing a bookmark needs
+`write` and previews first.
+
+<ToolExplorer names={['bookmarks', 'set_bookmark', 'remove_bookmark', 'todo_items']} />

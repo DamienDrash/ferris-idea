@@ -9,6 +9,8 @@
 !docs/**/diagrams/*.png
 # Brand assets (own work, see docs/design/BRAND_GUIDELINES.md)
 !docs/design/assets/*.png
+# The link card of the documentation website: a copy of docs/design/assets/idecraft-social-preview.png
+!docs/site/public/social-preview.png
 # Screenshots of Ferris IDEA itself for the README (docs/design/DESIGN_SYSTEM.md §5): our own
 # application on demo projects, never the reference
 !docs/images/*.png

@@ -31,6 +31,7 @@ pub mod db_rename_dialog;
 pub mod db_tree_model;
 pub mod debug_model;
 mod debug_remote;
+pub use debug_remote::RemoteLaunch;
 mod debug_view;
 pub mod decl_icon_model;
 pub mod decl_marks_model;

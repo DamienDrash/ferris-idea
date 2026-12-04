@@ -1,0 +1,199 @@
+---
+title: File formats
+description: The TOML and JSON files Ferris IDEA reads and writes, where each one lives, and the schema of every exchange, project and state file, generated from the program's own schemas.
+sidebar:
+  order: 4
+---
+import SchemaTable from '../../../components/SchemaTable.astro';
+import settingsSchema from '../../../../../formats/settings.schema.json';
+import keymapSchema from '../../../../../formats/keymap.schema.json';
+import themeSchema from '../../../../../formats/theme.schema.json';
+import runSchema from '../../../../../formats/run.schema.json';
+import sourcesSchema from '../../../../../formats/sources.schema.json';
+import breakpointsSchema from '../../../../../formats/breakpoints.schema.json';
+import bookmarksSchema from '../../../../../formats/bookmarks.schema.json';
+import layoutsSchema from '../../../../../formats/window-layouts.schema.json';
+
+Ferris IDEA keeps what it writes in files you can read: TOML for settings and project files, JSON for
+state it remembers for you. The tables on this page are generated from the JSON Schemas the program
+itself publishes, which a test keeps equal to the code.
+
+## How the files are built
+
+Every TOML file Ferris IDEA writes starts with a table that says what it is:
+
+```toml
+[ferris-idea]
+kind = "theme"          # what the file holds
+format = 1              # the version of that format
+name = "Light"          # optional, like id, author, licence, homepage, min_version
+
+[theme]
+name = "Ferris IDEA Light"
+```
+
+Ferris IDEA reads every format up to its own and migrates older ones as it reads them. A file from a
+newer version is refused with the format it found: `written by a newer Ferris IDEA (format 2); this
+version reads theme files up to format 1`. An import reports every problem at once, each with its key
+path. Files without a `[ferris-idea]` table count as format 0 and are still read; the first time
+Ferris IDEA writes the new form, it keeps the old file once as `<name>.bak`.
+
+To have your editor check a file, put a schema comment on its first line. TOML language servers
+such as Taplo understand it:
+
+```toml
+#:schema https://raw.githubusercontent.com/DamienDrash/ferris-idea/main/docs/formats/run.schema.json
+```
+
+## Where the files are
+
+| File | Kind | Where | Written by |
+|---|---|---|---|
+| `settings.toml` | IDE settings | settings folder | the Settings dialog |
+| `keymaps/FerrisIDEA.toml` | [keymap](#keymap) | settings folder | **Settings › Keymap** |
+| `window-layouts.json` | [window layouts](#window-layouts) | settings folder | **Window › Layouts** |
+| `trusted-projects.toml` | trusted locations | settings folder | the trust question, `ferris-idea trust` |
+| `agent-permissions.toml` | agents' rights per workspace | settings folder | you, or **Always for This Workspace** |
+| `.ferris-idea/bookmarks.toml` | [bookmarks](#bookmarks) | project | bookmarks |
+| `.ferris-idea/breakpoints.toml` | [breakpoints](#breakpoints) | project | the debugger |
+| `.ferris-idea/run.toml` | run configurations (`[[run]]`, each like [run](#run-configuration)) | project | the run configuration editor |
+| `.ferris-idea/connections.toml` | database connections | project | the Database tool window |
+| `*.idcsettings`, `*.idckeymap`, `*.idctheme`, `*.idcrun`, `*.idcsources` | [exchange files](#exchange-files) | anywhere | **Export** commands, the MCP tool `export_file` |
+
+The settings folder is `$FERRIS_IDEA_CONFIG_DIR`, else `$XDG_CONFIG_HOME/ferris-idea`, else
+`~/.config/ferris-idea`, on macOS as on Linux. The `.ferris-idea/.gitignore` that Ferris IDEA writes
+keeps machine-local files of the project (local history, recent files, the agent log, breakpoints,
+editor tabs, terminal sessions) out of Git; bookmarks and run configurations can be committed.
+
+## Exchange files
+
+Exchange files are made to be passed on. Opening one, by double-click, by dropping it on the window,
+with **File › Manage IDE Settings › Import Settings…** or with `ferris-idea open <file>`, shows what it
+holds and what it would change; nothing changes until you confirm. `ferris-idea open --print <file>`
+prints the same and changes nothing. Files over 64 KiB are refused. A file renamed to `.toml`, such
+as `mine.idckeymap.toml`, is read too.
+
+Exports leave out passwords and references to stored passwords, agent rights, environment variables
+named like secrets, paths outside the project, and the AI, MCP and terminal settings.
+
+| Kind | Extension | Import |
+|---|---|---|
+| `settings` | `.idcsettings` | Works |
+| `keymap` | `.idckeymap` | Works |
+| `theme` | `.idctheme` | Works |
+| `run` | `.idcrun` | Works |
+| `sources` | `.idcsources` | Works |
+| `connector`, `code-style`, `live-templates`, `plugin` | `.idcconnector`, `.idcstyle`, `.idctemplates`, `.idcplugin` | Planned |
+
+### Settings
+
+`.idcsettings`, from **File › Manage IDE Settings › Export Settings…**. A `[keymap]` table is included
+when you changed shortcuts.
+
+<SchemaTable schema={settingsSchema} />
+
+### Keymap
+
+`.idckeymap`, and your own keymap `keymaps/FerrisIDEA.toml`. Each action lists its shortcuts; an empty
+list removes them. How to write a shortcut: [Keymaps and shortcuts](/guides/settings/keymaps/#change-a-shortcut).
+
+```toml
+[ferris-idea]
+kind = "keymap"
+format = 1
+name = "Ferris IDEA"
+
+[keymap]
+name = "Ferris IDEA"
+parent = "Mac OS X 10.5+"
+
+[keymap.actions]
+ReformatCode = ["meta alt L"]
+SaveAll = []
+```
+
+<SchemaTable schema={keymapSchema} />
+
+### Theme
+
+`.idctheme` names one of the bundled themes and whether compact mode is on. It does not define
+colors.
+
+```toml
+[ferris-idea]
+kind = "theme"
+format = 1
+name = "Ferris IDEA Dark"
+
+[theme]
+name = "Ferris IDEA Dark"
+compact_mode = false
+```
+
+<SchemaTable schema={themeSchema} />
+
+### Run configuration
+
+`.idcrun` holds one `[run]`; the project's `.ferris-idea/run.toml` holds any number as `[[run]]`.
+
+```toml
+[ferris-idea]
+kind = "run"
+format = 1
+
+[run]
+name = "Tests"
+command = ["cargo", "test"]
+kind = "test"
+report = "libtest"
+```
+
+<SchemaTable schema={runSchema} />
+
+### Data sources
+
+`.idcsources` carries database connections without any secret: the user and the password are
+entered on the receiving side.
+
+<SchemaTable schema={sourcesSchema} />
+
+## Project files
+
+### Bookmarks
+
+`.ferris-idea/bookmarks.toml`, read again within a second when it changes on disk.
+
+```toml
+[ferris-idea]
+kind = "bookmarks"
+format = 1
+
+[[bookmark]]
+file = "src/cart.rs"
+line = 42
+mnemonic = "A"
+description = "rounding"
+```
+
+<SchemaTable schema={bookmarksSchema} />
+
+### Breakpoints
+
+`.ferris-idea/breakpoints.toml`: every breakpoint with its condition, hit count, log message and
+suspend rules.
+
+<SchemaTable schema={breakpointsSchema} />
+
+## State files
+
+State files hold what Ferris IDEA remembers for you. They are JSON with a `version`, not made to be
+shared. A state file from a newer version is neither read nor overwritten.
+
+### Window layouts
+
+`window-layouts.json` in the settings folder: your saved tool window layouts
+([Files, tabs and structure](/guides/project/files-and-structure/#save-layouts-of-the-tool-windows)).
+Unknown keys and unknown tool windows are ignored when it is read; a file that cannot be read is
+kept as `.bak`.
+
+<SchemaTable schema={layoutsSchema} />

@@ -572,12 +572,10 @@ impl WorkbenchView {
         let Some(r) = self.remote_project.as_ref() else {
             return;
         };
-        // Go programs on a host are started under Delve, not attached to (SPEC-0147 v3).
-        if runtime == ferris_idea_debugger::Runtime::Go {
-            self.status = Some(
-                "Cannot attach: Go programs on a host are debugged by starting them, not by attaching"
-                    .into(),
-            );
+        // Go only as a headless Delve server on the host's loopback (SPEC-0322 behaviour 10), as
+        // for agents; other Go programs are started under Delve (SPEC-0147 v3).
+        if let Some(why) = crate::debug_remote::host_attach_refusal(runtime, &attach) {
+            self.status = Some(why);
             cx.notify();
             return;
         }

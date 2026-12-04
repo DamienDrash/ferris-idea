@@ -22,6 +22,8 @@ use sha2::{Digest, Sha256};
 use crate::lifecycle::write_atomic;
 
 pub mod board;
+pub mod cfd;
+pub mod export;
 pub mod plan_boards;
 pub mod planning;
 

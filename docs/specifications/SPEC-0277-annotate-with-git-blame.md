@@ -1,6 +1,8 @@
 # SPEC-0277: Annotate with Git Blame
 
-- **Version:** 3 · **Date:** 2026-11-06 (v2: annotations per editor view, behaviour 13; v3: regional short date and DST-correct times; OBS-0022)
+- **Version:** 4 · **Date:** 2026-12-04 (v4: the deviation "the date is always `YYYY-MM-DD`" is
+  gone, since v3 behaviour 14 replaced it with the regional short date; no change of behaviour);
+  2026-11-06 (v2: annotations per editor view, behaviour 13; v3: regional short date and DST-correct times; OBS-0022)
 - **Sources:** GEN (IDEs show "who changed this line, when" as a column beside the line numbers of
   the editor, switched on from the editor's and the tab's menus, the line-number gutter and the
   action search; hovering a line's annotation shows the commit, clicking it leads to the commit in
@@ -30,7 +32,7 @@ the same blame, for a line range, over MCP.
    on the active editor's file. While the column is shown, the same entries read "Close Annotations"
    and close it. [GEN, DOC, OSS]
 2. **Column:** a column at the left of the gutter, before the line numbers, shows per line the
-   author date (`YYYY-MM-DD`, local time) and the author's name (at most 16 characters, longer
+   author date (`YYYY-MM-DD`, local time; since v3 the regional short date of behaviour 14) and the author's name (at most 16 characters, longer
    names end in `…`). Its width is that of the longest label of the file. Lines changed since HEAD
    show "not committed" in the dim annotation colour. [GEN, DOC]
 3. **Colours:** the label uses the scheme's annotation colour, the newest commit of the file its
@@ -128,8 +130,6 @@ the same blame, for a line range, over MCP.
 
 ## Known deviations from the reference
 - The action is never greyed out; it says why it cannot annotate (IMP-0278).
-- The date is always `YYYY-MM-DD`, independent of the system's short date format, so the column
-  sorts and reads the same everywhere.
 - v3: the column shows the full author name where the reference shows only the last name
   (IMP-0319); lines changed since HEAD read "not committed" where the reference leaves the cell
   empty, so a changed line is not mistaken for a line without history. The fixed `YYYY-MM-DD` of

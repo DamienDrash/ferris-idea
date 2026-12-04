@@ -1,11 +1,157 @@
 ---
-title: "Edit and refactor"
-description: "Completion, inspections and quick fixes, rename, extract and inline, and local history."
-draft: true
+title: Refactor and format code
+description: Rename across files, extract and inline variables, methods and constants, change a signature, move and safely delete, undo a refactoring as one step, and reformat code and imports.
 sidebar:
-  order: 2
+  order: 8
 ---
+import ShortcutFinder from '../../../../components/ShortcutFinder.astro';
+import ToolExplorer from '../../../../components/ToolExplorer.astro';
+import Status from '../../../../components/Status.astro';
+import Tour from '../../../../components/Tour.astro';
 
-{/* Draft: not published until `draft: true` is removed. Brief: docs/site/CONTRIBUTING-CONTENT.md, section "project". */}
+Refactorings change the structure of code without changing what it does: a new name everywhere it
+is used, a selected expression turned into a variable, a block into a method. Each one, across all
+the files it touches, is one step to undo. Rename, extract and inline: <Status is="works" />. The
+other refactorings: <Status is="experimental" />.
 
-This page is being written.
+<Tour id="rename" />
+
+## Before you start
+
+Most refactorings ask the language server of the file's language for the edit, on the text as it
+is in the editor. Install the server the page of [your language](/guides/languages/rust/) names.
+Which refactorings exist depends on the language:
+
+| Language | Rename | Extract and inline | Also |
+|---|---|---|---|
+| Rust | rust-analyzer | rust-analyzer's extract and inline actions | |
+| Python | Pyright | Ferris IDEA's own: Extract Variable, Extract Method, Extract Constant, Inline Variable | |
+| Java | the Eclipse Java server | the server's, including Extract Field and Introduce Parameter | Surround With… |
+| JavaScript, TypeScript | typescript-language-server | the server's; Ferris IDEA's own Extract Variable where the server offers none | Extract Interface, Extract Superclass, Pull Members Up (Ferris IDEA's own) |
+| C, C++ | clangd | clangd's extract actions, no Inline | |
+| other languages | the language server, if it renames | what the language server offers | |
+
+Change Signature is Ferris IDEA's own and works in Rust, Go, Python, Java, Kotlin, JavaScript,
+TypeScript, PHP, Ruby and the C-like languages. Move updates references through the server and
+Ferris IDEA's own rewriting, as described below. Where a refactoring comes from the server, it is
+as complete as that server's.
+
+## Rename
+
+1. Put the caret on a name and press <kbd>⇧</kbd><kbd>F6</kbd>, or **Refactor › Rename…**.
+2. A popup **Rename 'total' and its usages to** opens with the name selected. Type the new name.
+3. Keep or clear **Search in comments and strings** (on by default) and **Search for text
+   occurrences** (off by default).
+4. <kbd>↩</kbd> renames. The status bar names the old and new name and how many files changed.
+
+Open files change in their editors, unsaved; files that are not open are written to disk. Only the
+project's own sources are changed, never dependencies. Renaming a Java class in its own file renames
+the file too. On a keyword, a literal or a built-in type Ferris IDEA answers `Cannot rename this
+element: the caret should be on an identifier`.
+
+## Extract and inline
+
+1. Select an expression, or put the caret in one. For **Extract Method**, select the statements.
+2. Choose **Refactor › Extract/Introduce › Introduce Variable…** (<kbd>⌥</kbd><kbd>⌘</kbd><kbd>V</kbd>,
+   <kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>V</kbd>), **Introduce Constant…** or **Extract Method…**. The
+   editor's context menu calls them **Extract Variable…** and **Extract Constant…**.
+3. If there is one way to do it, it is done at once; with several (for example, which enclosing
+   expression), the list of context actions opens to choose.
+4. The rename popup opens on the new name the server chose (`value`, `placeholder`, …). Type yours
+   and press <kbd>↩</kbd>.
+
+**Refactor › Inline…** (<kbd>⌥</kbd><kbd>⌘</kbd><kbd>N</kbd>, <kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>N</kbd>) does
+the reverse: it replaces a variable, constant or method by its value or body at every use.
+
+A server has 45 seconds to answer; after that the status bar says which refactoring failed and why.
+Python's own extraction refuses with the reason, such as
+``Cannot extract `x +` into a variable: …``.
+
+## Refactor This
+
+**Refactor › Refactor This…** (<kbd>⌃</kbd><kbd>T</kbd> on macOS, <kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>Shift</kbd><kbd>T</kbd>
+on Linux) lists every refactoring that can act at the caret, from the server and Ferris IDEA's own,
+so you need not remember the keys.
+
+## Change Signature
+
+1. Put the caret on a function's declaration or a call and press <kbd>⌘</kbd><kbd>F6</kbd>
+   (<kbd>Ctrl</kbd><kbd>F6</kbd>), or **Refactor › Change Signature…**.
+2. The parameter list opens as one line of text. Reorder, rename, remove or add parameters. A new
+   parameter needs a value for the existing calls: `rate: float = 0.1`.
+3. <kbd>↩</kbd> changes the declaration and every call.
+
+Calls that do not fit the old signature, such as calls with unpacked arguments, are listed and left
+as they are, rather than changed wrongly. Overriding methods are not followed.
+
+## Move, copy and safe delete
+
+- **Refactor › Move…** (<kbd>F6</kbd>) moves the active file, or the files selected in the Project
+  tool window, to a folder you type. References are updated: by the language server (Rust modules,
+  Java packages, TypeScript imports) and by Ferris IDEA for relative C and C++ `#include` lines,
+  JavaScript and TypeScript imports, Rust `#[path]` attributes, and the `package` line of Java and
+  Kotlin. Save the file first; an unsaved file is not moved.
+- **Refactor › Copy…** (<kbd>F5</kbd>) copies a file.
+- **Refactor › Safe Delete…** (<kbd>⌘</kbd><kbd>⌦</kbd>, <kbd>Alt</kbd><kbd>Delete</kbd>) first
+  searches for usages. With none, it deletes the declaration with its comments and annotations;
+  with some, it lists them (**Safe Delete `name`: 3 usages**) and you choose **Delete anyway** or
+  **Cancel**.
+
+## Undo a refactoring
+
+A refactoring is one undo step named after it, such as `Rename helper to calc`, across every file
+it changed. Press <kbd>⌘</kbd><kbd>Z</kbd> in any of those files and all of them go back; the status
+bar says `Undone: Rename helper to calc`.
+
+If one of the files was changed after the refactoring, undo is refused and says which file, rather
+than mixing the two changes: undo that later change first, or restore the file from
+[local history](/guides/project/local-history/), where every refactoring leaves a labelled entry
+(`Before Rename helper to calc`). The 20 newest refactorings can be undone.
+
+## Reformat code and imports
+
+| Command | Menu | What it does |
+|---|---|---|
+| Reformat Code | **Code › Reformat Code** | formats the selection, or the whole file |
+| Reformat File | **Code › Reformat File…** | asks first: **Selected text only**, **Only changed lines (Git)**, **Optimize imports** |
+| Optimize Imports | **Code › Optimize Imports** | removes unused and duplicate imports and sorts them |
+| Reformat with Prettier | **Code › Reformat with Prettier** | runs the project's Prettier |
+| Fix ESLint Problems | **Code › Fix ESLint Problems** | applies the project's ESLint fixes |
+
+Ferris IDEA has no code style engine of its own; it runs the formatter that belongs to the
+language, so the result matches what your build and CI produce:
+
+- **Rust, Go, C and C++, TOML, YAML and others:** the language server's formatter (rustfmt through
+  rust-analyzer, gopls, clang-format through clangd, taplo).
+- **JavaScript, TypeScript, CSS and others:** Prettier from the project, in a trusted project that
+  has it; otherwise the language server.
+- **Python:** the project's `ruff` or `black`. Ferris IDEA installs neither; without them, the
+  status bar says so.
+- **SQL and Markdown** (without Prettier): Ferris IDEA's own formatter, whole files only.
+
+Indentation, tab width, trailing whitespace and the final newline follow the project's
+`.editorconfig` ([Settings](/guides/settings/code-style/#editorconfig)). Optimize Imports works in
+Java and Kotlin (by Ferris IDEA), Python (ruff or the server), and JavaScript, TypeScript, Vue and
+Svelte (the server). The result is one undo step and says what happened: `Already formatted.`,
+`Removed 1 import`.
+
+## Shortcuts
+
+<ShortcutFinder ids={['RenameElement', 'IntroduceVariable', 'IntroduceConstant', 'IntroduceField', 'IntroduceParameter', 'ExtractMethod', 'Inline', 'ChangeSignature', 'Refactorings.QuickListPopupAction', 'Move', 'CopyElement', 'SafeDelete', 'ReformatCode', 'ShowReformatFileDialog', 'OptimizeImports', '$Undo', '$Redo']} />
+
+## When it does not work
+
+- **Nothing happens.** The language server offers no such action at this place. Select the exact expression, or check the table above for your language.
+- **`… failed: …: no answer within 45 s`.** The server is busy indexing; try again when the status
+  bar shows it ready.
+- **`No ruff or black found …`.** Install one of them into the project's virtual environment or on
+  your `PATH`.
+- **Undo refused.** A file of the refactoring changed after it. Undo that change first, or use local
+  history.
+
+## For agents
+
+Every refactoring is a tool with a dry run that returns the edits per file. Applying needs `write`;
+formatting with a project's own tool also needs a trusted project.
+
+<ToolExplorer names={['rename_symbol', 'code_actions', 'apply_code_action', 'change_signature', 'move_file', 'safe_delete', 'extract_interface', 'extract_superclass', 'pull_members_up', 'undo_refactoring', 'redo_refactoring', 'format_file', 'optimize_imports', 'prettier_file', 'editorconfig']} />

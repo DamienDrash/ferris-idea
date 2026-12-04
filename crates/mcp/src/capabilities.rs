@@ -198,6 +198,23 @@ pub fn find(name: &str) -> Option<&'static Capability> {
         .or_else(|| registry().iter().find(|c| c.tool == name))
 }
 
+/// The description of the tool `tool` as `tools/list` shows it, for the help of
+/// `ferris-idea <domain> <verb>` (`SPEC-0366`); `None` for an unknown tool.
+pub fn description(tool: &str) -> Option<&'static str> {
+    static DESCRIPTIONS: LazyLock<std::collections::HashMap<String, String>> =
+        LazyLock::new(|| {
+            crate::annotated(IdeServer::all_tools())
+                .list_all()
+                .into_iter()
+                .map(|t| {
+                    let text = t.description.as_deref().unwrap_or_default().to_owned();
+                    (t.name.to_string(), text)
+                })
+                .collect()
+        });
+    DESCRIPTIONS.get(tool).map(String::as_str)
+}
+
 /// One capability as it is listed; with its schemas when `schemas` (behaviour 14).
 pub fn listed(c: &Capability, schemas: bool) -> Value {
     let mut v = json!({

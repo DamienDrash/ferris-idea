@@ -16,7 +16,7 @@ use crate::permissions::inside_workspace;
 pub const COCKPIT_FILE: &str = "cockpit.toml";
 
 /// The values a threshold may be set on (behaviour 18).
-pub const THRESHOLD_VALUES: [&str; 11] = [
+pub const THRESHOLD_VALUES: [&str; 12] = [
     "tests.green_share",
     "coverage.line_coverage_percent",
     "dependencies.affected",
@@ -26,6 +26,7 @@ pub const THRESHOLD_VALUES: [&str; 11] = [
     "flow.cycle_time_median",
     "flow.throughput_per_week",
     "agents.errors",
+    "agents.waiting_approvals",
     "pull_requests.open",
     "pull_requests.age_median",
 ];

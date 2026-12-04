@@ -581,10 +581,7 @@ impl IdeServer {
         let sessions = self.debug_sessions.clone();
         let result = tokio::task::spawn_blocking(move || {
             let mut guard = sessions.lock().map_err(|e| e.to_string())?;
-            let (session, thread) = guard
-                .open
-                .get_mut(&args.session)
-                .ok_or_else(|| format!("no debug session {}", args.session))?;
+            let (session, thread) = guard.session_mut(args.session)?;
             // Only waits: for a program that still ran when the last wait ended (SPEC-0054 v3
             // behaviour 7).
             if args.action == "wait" {
@@ -648,10 +645,7 @@ impl IdeServer {
         let sessions = self.debug_sessions.clone();
         let result = tokio::task::spawn_blocking(move || {
             let mut guard = sessions.lock().map_err(|e| e.to_string())?;
-            let (session, thread) = guard
-                .open
-                .get_mut(&args.session)
-                .ok_or_else(|| format!("no debug session {}", args.session))?;
+            let (session, thread) = guard.session_mut(args.session)?;
             // Pause All while stopped suspends the other threads at once (SPEC-0091 v12).
             if let (Some(t), true) = (*thread, args.all.unwrap_or(false)) {
                 session.pause_all(t, true).map_err(|e| e.to_string())?;
@@ -700,10 +694,7 @@ impl IdeServer {
         let sessions = self.debug_sessions.clone();
         let result = tokio::task::spawn_blocking(move || {
             let mut guard = sessions.lock().map_err(|e| e.to_string())?;
-            let (session, _) = guard
-                .open
-                .get_mut(&args.session)
-                .ok_or_else(|| format!("no debug session {}", args.session))?;
+            let (session, _) = guard.session_mut(args.session)?;
             let changed = match (&path, args.breakpoints) {
                 (Some(path), Some(list)) => {
                     let list: Vec<ferris_idea_debugger::SourceBreakpoint> = list
@@ -747,10 +738,7 @@ impl IdeServer {
         let sessions = self.debug_sessions.clone();
         let result = tokio::task::spawn_blocking(move || {
             let mut guard = sessions.lock().map_err(|e| e.to_string())?;
-            let (session, thread) = guard
-                .open
-                .get_mut(&args.session)
-                .ok_or_else(|| format!("no debug session {}", args.session))?;
+            let (session, thread) = guard.session_mut(args.session)?;
             let t = thread.ok_or("the program is not stopped")?;
             if args.force.unwrap_or(false) {
                 session.force_run_to_line(t, &file, args.line)
@@ -777,10 +765,7 @@ impl IdeServer {
         let sessions = self.debug_sessions.clone();
         let result = tokio::task::spawn_blocking(move || {
             let mut guard = sessions.lock().map_err(|e| e.to_string())?;
-            let (session, thread) = guard
-                .open
-                .get_mut(&args.session)
-                .ok_or_else(|| format!("no debug session {}", args.session))?;
+            let (session, thread) = guard.session_mut(args.session)?;
             let t = thread.ok_or("the program is not stopped")?;
             let frame = match args.frame {
                 Some(f) => f,
@@ -816,10 +801,7 @@ impl IdeServer {
         let sessions = self.debug_sessions.clone();
         let result = tokio::task::spawn_blocking(move || {
             let mut guard = sessions.lock().map_err(|e| e.to_string())?;
-            let (session, thread) = guard
-                .open
-                .get_mut(&args.session)
-                .ok_or_else(|| format!("no debug session {}", args.session))?;
+            let (session, thread) = guard.session_mut(args.session)?;
             let t = thread.ok_or("the program is not stopped")?;
             let frame = match args.frame {
                 Some(f) => f,
@@ -850,10 +832,7 @@ impl IdeServer {
         let sessions = self.debug_sessions.clone();
         let result = tokio::task::spawn_blocking(move || {
             let mut guard = sessions.lock().map_err(|e| e.to_string())?;
-            let (session, thread) = guard
-                .open
-                .get_mut(&args.session)
-                .ok_or_else(|| format!("no debug session {}", args.session))?;
+            let (session, thread) = guard.session_mut(args.session)?;
             let t = thread.ok_or("the program is not stopped")?;
             let frame = match args.frame {
                 Some(f) => f,
@@ -899,10 +878,7 @@ impl IdeServer {
         let sessions = self.debug_sessions.clone();
         let value = tokio::task::spawn_blocking(move || {
             let mut guard = sessions.lock().map_err(|e| e.to_string())?;
-            let (session, thread) = guard
-                .open
-                .get_mut(&args.session)
-                .ok_or_else(|| format!("no debug session {}", args.session))?;
+            let (session, thread) = guard.session_mut(args.session)?;
             let container = match args.reference {
                 Some(r) => r,
                 None => {
@@ -955,10 +931,7 @@ impl IdeServer {
         let sessions = self.debug_sessions.clone();
         let value = tokio::task::spawn_blocking(move || {
             let mut guard = sessions.lock().map_err(|e| e.to_string())?;
-            let (session, thread) = guard
-                .open
-                .get_mut(&args.session)
-                .ok_or_else(|| format!("no debug session {}", args.session))?;
+            let (session, thread) = guard.session_mut(args.session)?;
             let frame = match args.frame {
                 Some(f) => f,
                 None => {
@@ -1000,10 +973,7 @@ impl IdeServer {
         let sessions = self.debug_sessions.clone();
         let vars = tokio::task::spawn_blocking(move || {
             let mut guard = sessions.lock().map_err(|e| e.to_string())?;
-            let (session, _) = guard
-                .open
-                .get_mut(&args.session)
-                .ok_or_else(|| format!("no debug session {}", args.session))?;
+            let (session, _) = guard.session_mut(args.session)?;
             session.variables(args.reference).map_err(|e| e.to_string())
         })
         .await
@@ -1032,6 +1002,9 @@ impl IdeServer {
                     "adapter": session.adapter_id(),
                     "attached": session.attached(),
                 });
+                if let Some(why) = session.ended() {
+                    entry["ended"] = serde_json::json!(why);
+                }
                 if let Some(thread) = thread {
                     entry["thread"] = serde_json::json!(thread);
                 }
@@ -1052,10 +1025,7 @@ impl IdeServer {
         let sessions = self.debug_sessions.clone();
         let groups = tokio::task::spawn_blocking(move || {
             let mut guard = sessions.lock().map_err(|e| e.to_string())?;
-            let (session, thread) = guard
-                .open
-                .get_mut(&args.session)
-                .ok_or_else(|| format!("no debug session {}", args.session))?;
+            let (session, thread) = guard.session_mut(args.session)?;
             let thread = thread.ok_or(ferris_idea_debugger::native::NOT_STOPPED)?;
             session.registers(thread).map_err(|e| e.to_string())
         })
@@ -1078,10 +1048,7 @@ impl IdeServer {
         let sessions = self.debug_sessions.clone();
         let block = tokio::task::spawn_blocking(move || {
             let mut guard = sessions.lock().map_err(|e| e.to_string())?;
-            let (session, thread) = guard
-                .open
-                .get_mut(&args.session)
-                .ok_or_else(|| format!("no debug session {}", args.session))?;
+            let (session, thread) = guard.session_mut(args.session)?;
             thread.ok_or(ferris_idea_debugger::native::NOT_STOPPED)?;
             session
                 .read_memory(address, args.count)
@@ -1110,10 +1077,7 @@ impl IdeServer {
         let sessions = self.debug_sessions.clone();
         let code = tokio::task::spawn_blocking(move || {
             let mut guard = sessions.lock().map_err(|e| e.to_string())?;
-            let (session, thread) = guard
-                .open
-                .get_mut(&args.session)
-                .ok_or_else(|| format!("no debug session {}", args.session))?;
+            let (session, thread) = guard.session_mut(args.session)?;
             let thread = thread.ok_or(ferris_idea_debugger::native::NOT_STOPPED)?;
             let at = match address {
                 Some(a) => a,
@@ -1146,10 +1110,7 @@ impl IdeServer {
         let sessions = self.debug_sessions.clone();
         let result = tokio::task::spawn_blocking(move || {
             let mut guard = sessions.lock().map_err(|e| e.to_string())?;
-            let (session, thread) = guard
-                .open
-                .get_mut(&args.session)
-                .ok_or_else(|| format!("no debug session {}", args.session))?;
+            let (session, thread) = guard.session_mut(args.session)?;
             let frame = match *thread {
                 Some(t) => session
                     .stack_trace(t)
@@ -1211,10 +1172,7 @@ impl IdeServer {
         let sessions = self.debug_sessions.clone();
         let result = tokio::task::spawn_blocking(move || {
             let mut guard = sessions.lock().map_err(|e| e.to_string())?;
-            let (session, thread) = guard
-                .open
-                .get_mut(&args.session)
-                .ok_or_else(|| format!("no debug session {}", args.session))?;
+            let (session, thread) = guard.session_mut(args.session)?;
             let frame = match args.frame {
                 Some(f) => f,
                 None => {
@@ -1270,11 +1228,20 @@ impl IdeServer {
         Parameters(args): Parameters<DebugHotSwapArgs>,
     ) -> Result<CallToolResult, McpError> {
         self.require(ferris_idea_core::Grant::Debug).await?;
-        let files = args
-            .files
-            .iter()
-            .map(|f| self.resolve(f))
-            .collect::<Result<Vec<_>, _>>()?;
+        // A remote session's files are on the host: relative to its folder, or host paths below
+        // it, which the host checks (SPEC-0322 v10 behaviour 19); others are workspace files.
+        let files = match self.remote_java_root(args.session, false) {
+            Some(root) => args
+                .files
+                .iter()
+                .map(|f| on_host(&root, f))
+                .collect::<Result<Vec<_>, _>>()?,
+            None => args
+                .files
+                .iter()
+                .map(|f| self.resolve(f))
+                .collect::<Result<Vec<_>, _>>()?,
+        };
         let root = self.workspace.root().to_path_buf();
         self.log(
             &root,
@@ -1289,10 +1256,7 @@ impl IdeServer {
         let sessions = self.debug_sessions.clone();
         let result = tokio::task::spawn_blocking(move || {
             let mut guard = sessions.lock().map_err(|e| e.to_string())?;
-            let (session, _) = guard
-                .open
-                .get_mut(&args.session)
-                .ok_or_else(|| format!("no debug session {}", args.session))?;
+            let (session, _) = guard.session_mut(args.session)?;
             session
                 .build_changed(&files, wait)
                 .map_err(|e| e.to_string())?;
@@ -1316,10 +1280,7 @@ impl IdeServer {
         let sessions = self.debug_sessions.clone();
         let result = tokio::task::spawn_blocking(move || {
             let mut guard = sessions.lock().map_err(|e| e.to_string())?;
-            let (session, _) = guard
-                .open
-                .get_mut(&args.session)
-                .ok_or_else(|| format!("no debug session {}", args.session))?;
+            let (session, _) = guard.session_mut(args.session)?;
             let id = session
                 .field_watch_id(args.reference, &args.name)
                 .map_err(|e| e.to_string())?;
@@ -1386,6 +1347,7 @@ impl IdeServer {
             .map_err(|e| McpError::internal_error(e.to_string(), None))?
             .open
             .remove(&args.session);
+        self.remote_java_root(args.session, true);
         let Some((mut session, _)) = entry else {
             return Err(McpError::invalid_params(
                 format!("no debug session {}", args.session),
@@ -1393,12 +1355,92 @@ impl IdeServer {
             ));
         };
         let output = session.output().to_owned();
-        let console = session.console().to_owned();
-        // An attached program is detached and goes on running (SPEC-0147 behaviour 5).
+        let mut console = session.console().to_owned();
+        let ended = session.ended().map(str::to_owned);
+        // An attached program is detached and goes on running (SPEC-0147 behaviour 5); the
+        // console says what Stop did to a headless Delve server (SPEC-0322 v13 behaviour 10).
         let detached = session.attached();
-        let _ = tokio::task::spawn_blocking(move || session.disconnect()).await;
-        json_result(serde_json::json!({
+        if let Ok((_, said)) = tokio::task::spawn_blocking(move || session.end()).await {
+            console.push_str(&said);
+        }
+        let mut answer = serde_json::json!({
             "stopped": args.session, "detached": detached, "output": output, "console": console,
-        }))
+        });
+        if let Some(why) = ended {
+            answer["ended"] = serde_json::json!(why);
+        }
+        json_result(answer)
+    }
+}
+
+impl DebugSessions {
+    /// Session `id`, or why there is none. A remote session whose link to the host ended for
+    /// good is dropped with that reason, so the agent gets a definite answer once instead of a
+    /// broken pipe and can start again (`SPEC-0322` v13 behaviour 19).
+    fn session_mut(
+        &mut self,
+        id: u64,
+    ) -> Result<&mut (ferris_idea_debugger::DebugSession, Option<i64>), String> {
+        if let Some(why) = self
+            .open
+            .get(&id)
+            .and_then(|(s, _)| s.ended().map(str::to_owned))
+        {
+            self.open.remove(&id);
+            return Err(format!(
+                "debug session {id} ended: {why}; start a new one with remote_debug_start or remote_debug_attach"
+            ));
+        }
+        self.open
+            .get_mut(&id)
+            .ok_or_else(|| format!("no debug session {id}"))
+    }
+}
+
+/// `file` as a path below the host folder `root`: relative, or a host path below it; nothing that
+/// leaves the folder.
+fn on_host(root: &str, file: &str) -> Result<std::path::PathBuf, McpError> {
+    use std::path::{Component, Path};
+    let root = Path::new(root);
+    let path = Path::new(file);
+    let relative = if path.is_absolute() {
+        path.strip_prefix(root).unwrap_or(path)
+    } else {
+        path
+    };
+    let leaves = relative.is_absolute()
+        || relative.as_os_str().is_empty()
+        || relative
+            .components()
+            .any(|c| !matches!(c, Component::Normal(_) | Component::CurDir));
+    if leaves {
+        return Err(McpError::invalid_params(
+            format!("{file} is not inside the remote project's folder"),
+            None,
+        ));
+    }
+    Ok(root.join(relative))
+}
+
+#[cfg(test)]
+mod hot_swap_tests {
+    use super::on_host;
+
+    /// SPEC-0322 v10 behaviour 19: a remote session's changed files are named on the host.
+    #[test]
+    fn remote_files_stay_in_the_host_folder() {
+        let root = "/home/u/app";
+        let ok = |f: &str| on_host(root, f).unwrap().display().to_string();
+        assert_eq!(ok("src/App.java"), "/home/u/app/src/App.java");
+        assert_eq!(ok("/home/u/app/src/App.java"), "/home/u/app/src/App.java");
+        for bad in [
+            "../x/App.java",
+            "/etc/passwd",
+            "/home/u/application/A.java",
+            "",
+            "a/../../b",
+        ] {
+            assert!(on_host(root, bad).is_err(), "{bad}");
+        }
     }
 }

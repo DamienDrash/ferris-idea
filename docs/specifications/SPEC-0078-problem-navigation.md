@@ -1,6 +1,7 @@
 # SPEC-0078: Jump between problems in the editor
 
-- **Version:** 2 · **Date:** 2026-11-06 (v2: hover popup with the first fix, the inspection's
+- **Version:** 3 · **Date:** 2026-12-04 (v3: behaviour 4 names the MCP tool `file_diagnostics`; there
+  is no tool `diagnostics`; no change of behaviour); 2026-11-06 (v2: hover popup with the first fix, the inspection's
   description on a second ⌘F1, ⌥⇧↩ — OBS-0019 items 2–3)
 - **Sources:** GEN (next/previous highlighted problem and its description by shortcut; F-032), OSS
   (action ids `GotoNextError` F2, `GotoPreviousError` ⇧F2 and `ShowErrorDescription` Ctrl+F1, ⌘F1 on
@@ -22,7 +23,8 @@ Walk through the errors of a file from the keyboard and read each message where 
 3. **Description:** `ShowErrorDescription` shows the message of the most serious problem at the caret
    in the same popup; nothing happens when there is none. Escape closes the popup, other keys close it
    and act as usual. [GEN]
-4. Agents read the same problems with the MCP tool `diagnostics` (SPEC-0023); jumping is an editor
+4. Agents read the same problems with the MCP tool `file_diagnostics` (SPEC-0023; v3: written
+   `diagnostics` until v2); jumping is an editor
    action without its own tool. [ADR-0008]
 5. **Hover (v2):** resting the mouse pointer on a problem's text (wavy or grey) for half a second shows
    the problem popup at the pointer: the messages of the problems under the pointer, most serious

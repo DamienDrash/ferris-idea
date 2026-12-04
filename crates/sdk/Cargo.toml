@@ -1,0 +1,27 @@
+[package]
+name = "ferris-idea-sdk"
+description = "Early preview: call Ferris IDEA's capabilities from Rust over stdio, with stable error codes (the API will change)"
+# Its own version line (SPEC-0366): 0.0.x while the API is a preview, apart from the product's.
+version = "0.0.1"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage = "https://github.com/DamienDrash/ferris-idea"
+documentation = "https://docs.rs/ferris-idea-sdk"
+readme = "README.md"
+keywords = ["ide", "mcp", "agents", "sdk", "ferris-idea"]
+categories = ["development-tools", "api-bindings"]
+# The only crate of the workspace that may go to crates.io, and only there; publishing is
+# the project owner's step with their own token (SPEC-0366, decision of 2026-12-04).
+publish = ["crates-io"]
+include = ["src/**/*.rs", "README.md", "LICENSE.md", "Cargo.toml"]
+
+# No workspace crate: the SDK talks to the `ferris-idea` program over its standard streams, so it
+# builds alone from crates.io.
+[dependencies]
+serde.workspace = true
+serde_json = "1"
+
+[lints]
+workspace = true

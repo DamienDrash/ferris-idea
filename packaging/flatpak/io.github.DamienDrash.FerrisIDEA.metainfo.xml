@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- AppStream metainfo of the Linux packages (SPEC-0354 behaviour 6). scripts/release-linux.sh
-     writes the version and the date of the release for 1.5.1 and 2026-12-01. -->
+     writes the version and the date of the release for 1.7.0 and 2026-12-04. -->
 <component type="desktop-application">
   <id>io.github.DamienDrash.FerrisIDEA</id>
   <metadata_license>CC0-1.0</metadata_license>
@@ -41,6 +41,6 @@
   </provides>
   <content_rating type="oars-1.1"/>
   <releases>
-    <release version="1.5.1" date="2026-12-01"/>
+    <release version="1.7.0" date="2026-12-04"/>
   </releases>
 </component>

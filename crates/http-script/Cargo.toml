@@ -30,7 +30,7 @@ serde.workspace = true
 serde_json = "1"
 sha2 = "0.10"
 # The memory of the script process, watched from outside (as the terminal crate does).
-sysinfo = { version = "0.31", default-features = false, features = ["system"] }
+sysinfo = { version = "0.38", default-features = false, features = ["system"] }
 ferris-idea-sandbox.workspace = true
 
 [target.'cfg(unix)'.dependencies]

@@ -1,0 +1,269 @@
+---
+/**
+ * CostCalculator: what the license of each product costs for a number of developers and years,
+ * from the list prices of docs/COMPARISON.md (src/data/costs.json; the build fails when the two
+ * differ). Euros and dollars are never added up or converted: each product stays in the currency
+ * its vendor shows.
+ *
+ *   <CostCalculator />
+ *
+ * Without JavaScript: the three-year table for one developer and for a team of ten, the same
+ * numbers as the comparison. With it: developers, years, who pays, JetBrains AI Pro and the
+ * prices announced for 2027, as bars that follow the input.
+ */
+import data from '../generated/costs.json';
+import { total, money } from '../lib/costs.mjs';
+
+const products = data.products as any[];
+const row = (p: any, who: string, seats: number) => money(total(p, { who, seats, years: 3 }), p.currency);
+---
+
+<fi-cost-calculator class="fi-cost">
+	<form class="fi-cost__form fi-panel" data-fi-needs-js>
+		<fieldset>
+			<legend>Who pays</legend>
+			<label><input type="radio" name="who" value="individual" checked /> One developer, own license</label>
+			<label><input type="radio" name="who" value="organization" /> A company, per seat</label>
+		</fieldset>
+		<label class="fi-cost__field">
+			<span>Developers</span>
+			<input class="fi-input" type="number" name="seats" min="1" max="10000" value="1" inputmode="numeric" />
+		</label>
+		<label class="fi-cost__field">
+			<span>Years: <output name="yearsOut">3</output></span>
+			<input type="range" name="years" min="1" max="5" value="3" />
+		</label>
+		<fieldset>
+			<legend>Options</legend>
+			<label><input type="checkbox" name="ai" /> Add JetBrains AI Pro (one developer)</label>
+			<label><input type="checkbox" name="from2027" /> JetBrains prices announced from 1 February 2027</label>
+		</fieldset>
+	</form>
+
+	<div class="fi-cost__result" data-fi-needs-js>
+		<p class="fi-cost__summary" aria-live="polite" data-summary></p>
+		{
+			['EUR', 'USD'].map((cur) => (
+				<div class="fi-cost__currency">
+					<h3 class="fi-cost__cur">{cur === 'EUR' ? 'Prices in euros, without VAT' : 'Prices in US dollars, without taxes'}</h3>
+					<ul class="fi-cost__bars" data-currency={cur}>
+						{products
+							.filter((p) => p.currency === cur)
+							.map((p) => (
+								<li data-product={p.id} class:list={{ 'is-ours': p.id === 'ferris-idea' }}>
+									<span class="fi-cost__name">{p.name}</span>
+									<span class="fi-cost__track">
+										<span class="fi-cost__bar" />
+									</span>
+									<span class="fi-cost__value" data-value />
+								</li>
+							))}
+					</ul>
+				</div>
+			))
+		}
+	</div>
+
+	<table class="fi-cost__static">
+		<caption>Three years of list prices (yearly billing, without VAT)</caption>
+		<thead>
+			<tr>
+				<th scope="col">Product</th>
+				<th scope="col">One developer</th>
+				<th scope="col">Team of 10</th>
+			</tr>
+		</thead>
+		<tbody>
+			{
+				products.map((p) => (
+					<tr>
+						<th scope="row">{p.name}</th>
+						<td>{row(p, 'individual', 1)}</td>
+						<td>{row(p, 'organization', 10)}</td>
+					</tr>
+				))
+			}
+		</tbody>
+	</table>
+	<p class="fi-cost__source">
+		List prices read on {data.readOn} from the vendors' pages; plans, sources and what each price buys:
+		<a href="https://github.com/DamienDrash/ferris-idea/blob/main/docs/COMPARISON.md">docs/COMPARISON.md</a>. Products in one list do not buy the same thing, and
+		Ferris IDEA's AI features need a model or agent you pay for yourself.
+	</p>
+	<script type="application/json" data-costs set:html={JSON.stringify(products)} />
+</fi-cost-calculator>
+
+<style>
+	.fi-cost {
+		display: block;
+		margin-block: 1.5rem;
+	}
+	.fi-cost__form {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 1rem 2rem;
+		padding: 0.9rem 1rem;
+		align-items: start;
+	}
+	.fi-cost__form fieldset {
+		border: 0;
+		padding: 0;
+		margin: 0;
+		display: grid;
+		gap: 0.3rem;
+	}
+	.fi-cost__form legend,
+	.fi-cost__field > span {
+		font-size: var(--sl-text-xs);
+		color: var(--fi-text-muted);
+		margin-bottom: 0.2rem;
+	}
+	.fi-cost__form label {
+		font-size: var(--sl-text-sm);
+		display: flex;
+		gap: 0.4rem;
+		align-items: center;
+	}
+	.fi-cost__form .fi-cost__field {
+		display: grid;
+		gap: 0.2rem;
+	}
+	.fi-cost__field input[type='number'] {
+		width: 7rem;
+	}
+	.fi-cost__field input[type='range'] {
+		width: 10rem;
+		accent-color: var(--fi-accent);
+	}
+	.fi-cost__form input:disabled {
+		opacity: 0.5;
+	}
+	.fi-cost.is-live .fi-cost__form {
+		display: flex !important;
+	}
+	.fi-cost.is-live .fi-cost__result {
+		display: block !important;
+	}
+	.fi-cost.is-live .fi-cost__static {
+		display: none;
+	}
+	.fi-cost__summary {
+		font-size: var(--sl-text-sm);
+		margin-top: 1rem;
+	}
+	.fi-cost__cur {
+		font-size: var(--sl-text-sm);
+		font-weight: 600;
+		margin-top: 1rem;
+		color: var(--fi-text-muted);
+	}
+	.fi-cost__bars {
+		list-style: none;
+		padding: 0;
+		margin: 0.5rem 0 0;
+		display: grid;
+		gap: 0.45rem;
+	}
+	.fi-cost__bars li {
+		display: grid;
+		grid-template-columns: minmax(9rem, 15rem) 1fr 6.5rem;
+		gap: 0.75rem;
+		align-items: center;
+		margin: 0;
+		font-size: var(--sl-text-sm);
+	}
+	.fi-cost__track {
+		height: 0.9rem;
+		background: color-mix(in srgb, var(--fi-border) 45%, transparent);
+		border-radius: 3px;
+		overflow: hidden;
+	}
+	.fi-cost__bar {
+		display: block;
+		height: 100%;
+		width: 100%;
+		background: var(--sl-color-gray-4);
+		transform-origin: left;
+		transform: scaleX(var(--w, 0));
+		transition: transform 480ms var(--fi-ease);
+	}
+	.is-ours .fi-cost__bar {
+		background: var(--fi-accent);
+	}
+	.is-ours .fi-cost__name,
+	.is-ours .fi-cost__value {
+		font-weight: 600;
+		color: var(--fi-text);
+	}
+	.fi-cost__value {
+		text-align: end;
+		font-variant-numeric: tabular-nums;
+	}
+	.fi-cost__static {
+		display: table;
+		width: 100%;
+		font-size: var(--sl-text-sm);
+	}
+	.fi-cost__static caption {
+		text-align: start;
+		font-size: var(--sl-text-xs);
+		color: var(--fi-text-muted);
+		padding-bottom: 0.4rem;
+	}
+	.fi-cost__source {
+		margin-top: 1rem;
+		font-size: var(--sl-text-xs);
+		color: var(--fi-text-muted);
+	}
+	@media (max-width: 40rem) {
+		.fi-cost__bars li {
+			grid-template-columns: 1fr 6rem;
+		}
+		.fi-cost__track {
+			grid-column: 1 / -1;
+			grid-row: 2;
+		}
+	}
+</style>
+
+<script>
+	import { total, money } from '../lib/costs.mjs';
+
+	class FiCostCalculator extends HTMLElement {
+		connectedCallback() {
+			const products = JSON.parse(this.querySelector('[data-costs]')?.textContent ?? '[]');
+			const form = this.querySelector('form')!;
+			this.classList.add('is-live');
+			const update = () => {
+				const f = new FormData(form);
+				const who = (f.get('who') as string) ?? 'individual';
+				const seatsInput = form.elements.namedItem('seats') as HTMLInputElement;
+				const ai = form.elements.namedItem('ai') as HTMLInputElement;
+				// An individual license is one person's; the organization choice takes the count.
+				seatsInput.disabled = who === 'individual';
+				if (who === 'individual') seatsInput.value = '1';
+				ai.disabled = who !== 'individual';
+				const seats = Math.max(1, Math.min(10000, Number(seatsInput.value) || 1));
+				const years = Number(f.get('years')) || 3;
+				(form.elements.namedItem('yearsOut') as HTMLOutputElement).value = String(years);
+				const opts = { who, seats, years, ai: who === 'individual' && f.get('ai') === 'on', from2027: f.get('from2027') === 'on' };
+				for (const cur of ['EUR', 'USD']) {
+					const group = products.filter((p: any) => p.currency === cur);
+					const sums = group.map((p: any) => total(p, opts));
+					const max = Math.max(...sums, 1);
+					group.forEach((p: any, i: number) => {
+						const li = this.querySelector(`[data-product="${p.id}"]`) as HTMLElement;
+						li.querySelector<HTMLElement>('.fi-cost__bar')!.style.setProperty('--w', String(sums[i] / max));
+						li.querySelector('[data-value]')!.textContent = money(sums[i], cur);
+					});
+				}
+				const who_ = who === 'individual' ? 'one developer' : `${seats} developer${seats > 1 ? 's' : ''}`;
+				this.querySelector('[data-summary]')!.textContent = `${years} year${years > 1 ? 's' : ''} for ${who_}: Ferris IDEA costs €0 to license.`;
+			};
+			form.addEventListener('input', update);
+			form.addEventListener('submit', (e) => e.preventDefault());
+			update();
+		}
+	}
+	if (!customElements.get('fi-cost-calculator')) customElements.define('fi-cost-calculator', FiCostCalculator);
+</script>

@@ -1,0 +1,96 @@
+{
+  "$comment": "List prices for the cost calculator, taken from docs/COMPARISON.md. scripts/gen/costs.mjs fails the build when a quote is no longer in that file or when the three-year sums differ from its table, so this file cannot drift from the comparison. Change the comparison first, then this file.",
+  "source": "docs/COMPARISON.md",
+  "readOn": "2026-12-03",
+  "products": [
+    {
+      "id": "ferris-idea",
+      "name": "Ferris IDEA",
+      "currency": "EUR",
+      "individual": [0],
+      "organization": 0,
+      "note": "No license fee. Its AI features need a model or agent you bring and pay for yourself.",
+      "quotes": ["| **Ferris IDEA** | €0 | €0 |"]
+    },
+    {
+      "id": "intellij-ultimate",
+      "name": "IntelliJ IDEA Ultimate",
+      "currency": "EUR",
+      "individual": [199, 159, 119],
+      "organization": 719,
+      "from2027": { "individual": [209, 167, 125], "organization": 755 },
+      "ai": { "name": "JetBrains AI Pro", "individual": 100 },
+      "quotes": ["€199, second year €159, third year on €119", "| €719 |", "individual €209, €167, €125; organization €755", "AI Pro €100 (10 credits a month)"]
+    },
+    {
+      "id": "datagrip",
+      "name": "DataGrip",
+      "currency": "EUR",
+      "individual": [109, 87, 65],
+      "organization": 259,
+      "from2027": { "organization": 269 },
+      "quotes": ["€109, €87, €65", "| €259 |", "organization €269"]
+    },
+    {
+      "id": "all-products-pack",
+      "name": "All Products Pack",
+      "currency": "EUR",
+      "individual": [299, 239, 179],
+      "organization": 979,
+      "from2027": { "individual": [315, 252, 189], "organization": 1029 },
+      "quotes": ["€299, €239, €179", "€979 (20 AI credits a month)", "individual €315, €252, €189; organization €1,029"]
+    },
+    {
+      "id": "vscode-copilot",
+      "name": "Visual Studio Code with GitHub Copilot",
+      "currency": "USD",
+      "individual": [120],
+      "organization": 228,
+      "plans": "Copilot Pro for one developer, Business for organizations",
+      "quotes": ["Pro $10, Pro+ $39, Max $100 a month; Business $19"]
+    },
+    {
+      "id": "grok-build",
+      "name": "Grok Build (formerly Cursor)",
+      "currency": "USD",
+      "individual": [96],
+      "organization": 360,
+      "plans": "Plus for one developer, Teams for organizations",
+      "quotes": ["Plus $8, Premium $30, Super $100, Ultra $200 a month; Teams from $30 per seat a month"]
+    },
+    {
+      "id": "zed",
+      "name": "Zed",
+      "currency": "USD",
+      "individual": [120],
+      "organization": 360,
+      "plans": "Pro for one developer, Business for organizations; Personal with your own keys is $0",
+      "quotes": ["Pro $10 a month", "Business $30 per seat a month"]
+    },
+    {
+      "id": "eclipse",
+      "name": "Eclipse IDE",
+      "currency": "USD",
+      "individual": [0],
+      "organization": 0,
+      "quotes": ["| **Eclipse IDE** | $0 | $0 |"]
+    }
+  ],
+  "threeYearChecks": [
+    { "product": "intellij-ultimate", "who": "individual", "seats": 1, "expect": "€477" },
+    { "product": "intellij-ultimate", "who": "individual", "seats": 1, "ai": true, "expect": "€777" },
+    { "product": "intellij-ultimate", "who": "organization", "seats": 10, "expect": "€21,570" },
+    { "product": "datagrip", "who": "individual", "seats": 1, "expect": "€261" },
+    { "product": "datagrip", "who": "organization", "seats": 10, "expect": "€7,770" },
+    { "product": "all-products-pack", "who": "individual", "seats": 1, "expect": "€717" },
+    { "product": "all-products-pack", "who": "organization", "seats": 10, "expect": "€29,370" },
+    { "product": "vscode-copilot", "who": "individual", "seats": 1, "expect": "$360" },
+    { "product": "vscode-copilot", "who": "organization", "seats": 10, "expect": "$6,840" },
+    { "product": "grok-build", "who": "individual", "seats": 1, "expect": "$288" },
+    { "product": "grok-build", "who": "organization", "seats": 10, "expect": "$10,800" },
+    { "product": "zed", "who": "individual", "seats": 1, "expect": "$360" },
+    { "product": "zed", "who": "organization", "seats": 10, "expect": "$10,800" },
+    { "product": "intellij-ultimate", "who": "individual", "seats": 1, "from2027": true, "expect": "€491" },
+    { "product": "intellij-ultimate", "who": "organization", "seats": 10, "from2027": true, "expect": "€22,290" }
+  ]
+}

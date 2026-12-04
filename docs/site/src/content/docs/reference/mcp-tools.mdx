@@ -1,0 +1,21 @@
+---
+title: MCP tools
+description: Every tool Ferris IDEA offers an AI agent over MCP, with what it reads or changes, the right it needs, its dry run and its arguments.
+sidebar:
+  order: 1
+tableOfContents: false
+---
+import ToolExplorer from '../../../components/ToolExplorer.astro';
+import program from '../../../generated/program.json';
+
+Agents call Ferris IDEA's operations as tools over the Model Context Protocol. This list is
+generated from the program itself at build time (`tools/list` and `ferris-idea capabilities --json`
+of <code>{program.version ?? 'the program'}</code>), so it holds exactly what that version offers. Each
+tool's page has its arguments as a table and as JSON, and a command to call it from a shell.
+
+**Reading the tags:** *reads* tools change nothing. *changes* tools check a right you grant per
+workspace (for example `write` or `run`); the right is named on the tool. A tool with a *dry run*
+previews what it would do; *by default* means it previews unless the call turns the preview off.
+Press <kbd>/</kbd> to search.
+
+<ToolExplorer />

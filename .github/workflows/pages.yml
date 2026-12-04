@@ -1,0 +1,81 @@
+# The documentation website (docs/site/, ADR-0039): checked on every pull request that changes it,
+# built and deployed to GitHub Pages from main, and rebuilt when a release is published, so its
+# generated references describe the newest release. Rules: GitHub-hosted runners only, the run's
+# own token only, no pull_request_target, no dependency cache (nothing from one run feeds the
+# next). Every `uses:` names a full commit id with its release tag in a comment (looked up on
+# 2026-12-04).
+name: docs
+
+on:
+  pull_request:
+    paths:
+      - docs/site/**
+      - docs/design/tokens.json
+      - docs/design/assets/**
+      - docs/images/**
+      - docs/COMPARISON.md
+      - docs/research/KEYMAP_COVERAGE.md
+      - crates/ui/keymaps/**
+      - crates/ui/src/keymap.rs
+      - crates/ui/src/menus.rs
+      - CHANGELOG.md
+      - .github/workflows/pages.yml
+  push:
+    branches: [main]
+  release:
+    types: [published]
+  # Weekly: a fresh dependency audit, and the site rebuilt from main.
+  schedule:
+    - cron: "23 4 * * 1"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: docs-${{ github.event_name == 'pull_request' && github.ref || 'pages' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    # glibc 2.39, as the released Linux archive needs.
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24.18.0"
+      # The X11 and keyboard libraries the released program links against (as in its container
+      # image); it opens no window here.
+      - name: Libraries of the released program
+        run: sudo apt-get update -q && sudo apt-get install -y -q libxcb1 libxkbcommon0 libxkbcommon-x11-0 libxcb-xkb1
+      # Locked dependencies without install scripts, the audit, the references generated from the
+      # released program (downloaded and checked against SHA256SUMS), the build, and the check of
+      # every link and every page's Content-Security-Policy.
+      - name: Check and build the site
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          FERRIS_IDEA_RELEASE: ${{ github.event_name == 'release' && github.event.release.tag_name || '' }}
+          ASTRO_TELEMETRY_DISABLED: "1"
+        run: docs/site/scripts/check.sh
+      - if: github.event_name != 'pull_request'
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: docs/site/dist
+
+  deploy:
+    if: github.event_name != 'pull_request' && github.repository == 'DamienDrash/ferris-idea'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

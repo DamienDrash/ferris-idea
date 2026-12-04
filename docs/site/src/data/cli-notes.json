@@ -1,0 +1,17 @@
+{
+  "$comment": "One sentence per command, shown above its generated usage on the CLI reference page. Written by people; the usage itself comes from the program. Keep each note true for the latest release.",
+  "open": "Opens a folder in the window, or shows an exchange file (`.idc…`) with what importing it would change; `--print` prints that preview instead.",
+  "mcp": "Serves the folder's tools to an MCP client over standard input and output. An untrusted folder is served in safe mode; `--tools` chooses the tool groups offered.",
+  "call": "Runs one MCP tool from a shell with the rights and safe mode of `ferris-idea mcp`, prints the result and exits with 0, 1 when the tool refuses or fails, or 2 for wrong arguments.",
+  "capabilities": "Lists the capability registry: every operation with its id, version, access and rights; `--json` gives the full records, a capability id its schemas.",
+  "ui": "Opens the window on a folder; `--selftest` opens a window on a temporary folder and checks it with key presses and clicks (do not type or click while it runs).",
+  "drive": "Drives the running window through its own UI driver: find, click, type, press keys, take screenshots or run a UI script. The window shows a bar while a script drives it.",
+  "trust": "Reads and changes the remembered trusted locations: `status`, `add`, `list` and `remove`.",
+  "quit": "Quits the running window through its MCP server: saves all, discards or forces as you choose; exits with 2 when there is unsaved work and no terminal to ask on.",
+  "serve": "Runs the headless backend of a remote project: `--stdio` speaks the session protocol over standard input and output (the SSH channel); `--pair` starts the encrypted listener for hosts without SSH, on loopback unless the network is explicitly allowed; without either, nothing listens on the network.",
+  "device": "The command line of a paired device: pair with a machine running `ferris-idea serve --pair`, list and forget hosts, add a path, and call one method.",
+  "launch": "Starts the window on the folder; without one, on the most recent project that still exists, else the Welcome window.",
+  "edit": "Opens one file in a single editor window.",
+  "agent-bench": "Runs every recorded run of every task of the agent benchmark and prints the suite report as JSON; exits with 0 only when every run passes.",
+  "container-exec": "An interactive shell inside a running container on this terminal; the Containers window runs it in a terminal tab."
+}

@@ -1,0 +1,142 @@
+---
+/**
+ * SchemaTable: a JSON Schema (as the MCP tools and the file formats publish it) as a table of
+ * parameters, nested objects and arrays indented below their parent, `$ref` resolved.
+ *
+ *   <SchemaTable schema={tool.inputSchema} />
+ */
+import { inlineCode } from '../lib/text.mjs';
+
+interface Props {
+	schema: Record<string, any>;
+}
+const { schema } = Astro.props;
+const defs: Record<string, any> = schema.$defs ?? schema.definitions ?? {};
+
+type Row = { path: string; depth: number; type: string; required: boolean; detail: string[]; description: string };
+
+function resolve(s: any, seen = new Set<string>()): any {
+	if (s?.$ref && typeof s.$ref === 'string') {
+		const name = s.$ref.split('/').pop()!;
+		if (seen.has(name)) return { type: 'object', description: `(recursive: ${name})` };
+		seen.add(name);
+		return { ...resolve(defs[name] ?? {}, seen), ...Object.fromEntries(Object.entries(s).filter(([k]) => k !== '$ref')) };
+	}
+	return s ?? {};
+}
+
+function typeOf(s: any): { type: string; optionalNull: boolean; inner?: any } {
+	s = resolve(s);
+	const variants = s.anyOf ?? s.oneOf;
+	if (variants) {
+		const real = variants.map((v: any) => resolve(v)).filter((v: any) => v.type !== 'null');
+		const optionalNull = real.length < variants.length;
+		if (real.length === 1) return { ...typeOf(real[0]), optionalNull, inner: real[0] };
+		return { type: real.map((v: any) => typeOf(v).type).join(' | '), optionalNull };
+	}
+	let t = s.type;
+	let optionalNull = false;
+	if (Array.isArray(t)) {
+		optionalNull = t.includes('null');
+		t = t.filter((x: string) => x !== 'null').join(' | ');
+	}
+	if (s.enum) t = t ? `${t} (one of)` : 'one of';
+	if (t === 'array' && s.items) t = `array of ${typeOf(s.items).type}`;
+	if (!t && s.const !== undefined) t = 'constant';
+	return { type: t || 'any', optionalNull };
+}
+
+const rows: Row[] = [];
+function walk(s: any, prefix: string, depth: number) {
+	s = resolve(s);
+	const required = new Set<string>(s.required ?? []);
+	for (const [name, raw] of Object.entries<any>(s.properties ?? {})) {
+		const prop = resolve(raw);
+		const { type, inner } = typeOf(prop);
+		const body = resolve(inner ?? prop);
+		const detail: string[] = [];
+		if (body.enum) detail.push('values: ' + body.enum.map((v: unknown) => `\`${JSON.stringify(v)}\``).join(', '));
+		if (body.const !== undefined) detail.push(`always \`${JSON.stringify(body.const)}\``);
+		if (prop.default !== undefined && prop.default !== null) detail.push(`default \`${JSON.stringify(prop.default)}\``);
+		for (const k of ['minimum', 'maximum', 'minItems', 'maxItems', 'minLength', 'maxLength', 'pattern']) {
+			if (body[k] !== undefined) detail.push(`${k} \`${body[k]}\``);
+		}
+		rows.push({ path: prefix + name, depth, type, required: required.has(name), detail, description: prop.description ?? body.description ?? '' });
+		if (body.properties) walk(body, `${prefix}${name}.`, depth + 1);
+		const items = body.items ? resolve(body.items) : null;
+		if (items?.properties) walk(items, `${prefix}${name}[].`, depth + 1);
+	}
+}
+walk(schema, '', 0);
+---
+
+{
+	rows.length === 0 ? (
+		<p class="fi-schema-empty">No arguments.</p>
+	) : (
+		<div class="fi-schema" role="region" aria-label="Arguments" tabindex="0">
+			<table>
+				<thead>
+					<tr>
+						<th scope="col">Argument</th>
+						<th scope="col">Type</th>
+						<th scope="col">Description</th>
+					</tr>
+				</thead>
+				<tbody>
+					{rows.map((r) => (
+						<tr class:list={[`fi-depth-${Math.min(r.depth, 4)}`]}>
+							<th scope="row">
+								<code>{r.path}</code>
+								{r.required ? <span class="fi-req">required</span> : null}
+							</th>
+							<td>{r.type}</td>
+							<td>
+								<Fragment set:html={inlineCode(r.description)} />
+								{r.detail.length > 0 && <span class="fi-detail" set:html={inlineCode(r.detail.join(' · '))} />}
+							</td>
+						</tr>
+					))}
+				</tbody>
+			</table>
+		</div>
+	)
+}
+
+<style>
+	.fi-schema {
+		overflow-x: auto;
+	}
+	.fi-schema table {
+		width: 100%;
+		display: table;
+		font-size: var(--sl-text-sm);
+	}
+	.fi-schema th[scope='row'] {
+		white-space: nowrap;
+		font-weight: 400;
+	}
+	.fi-depth-1 th[scope='row'] {
+		padding-inline-start: 1.5rem;
+	}
+	.fi-depth-2 th[scope='row'] {
+		padding-inline-start: 2.75rem;
+	}
+	.fi-depth-3 th[scope='row'],
+	.fi-depth-4 th[scope='row'] {
+		padding-inline-start: 4rem;
+	}
+	.fi-req {
+		display: block;
+		font-size: var(--sl-text-2xs);
+		color: var(--fi-warning);
+		text-transform: uppercase;
+		letter-spacing: 0.04em;
+	}
+	.fi-detail {
+		display: block;
+		margin-top: 0.25rem;
+		font-size: var(--sl-text-xs);
+		color: var(--fi-text-muted);
+	}
+</style>

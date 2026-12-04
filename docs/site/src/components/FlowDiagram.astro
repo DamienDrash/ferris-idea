@@ -1,0 +1,198 @@
+---
+/**
+ * FlowDiagram: a process as numbered stages that light up one after the other when the diagram
+ * scrolls into view; a branch shows what happens when a stage says no. Real text, not an image:
+ * screen readers read it as an ordered list, and it is fully shown without scripts or motion.
+ *
+ *   <FlowDiagram
+ *     label="How a tool call travels"
+ *     steps={[
+ *       { title: 'Agent', text: 'Any MCP client calls a tool.' },
+ *       { title: 'Gate', text: 'Is the right granted?', no: 'Refused: the answer names the missing right.' },
+ *       { title: 'IDE services', text: 'The tool runs.' },
+ *     ]}
+ *     caption="Dotted: not every call takes this path."
+ *   />
+ */
+interface Step {
+	title: string;
+	text: string;
+	/** What happens when this stage refuses: drawn as a side branch. */
+	no?: string;
+	/** A note that applies only to some calls (drawn dotted). */
+	aside?: string;
+}
+interface Props {
+	label: string;
+	steps: Step[];
+	caption?: string;
+}
+const { label, steps, caption } = Astro.props;
+---
+
+<fi-flow class="fi-flow">
+	<figure>
+		<ol class="fi-flow__steps" aria-label={label}>
+			{
+				steps.map((s, i) => (
+					<li class="fi-flow__step" data-i={i}>
+						<span class="fi-flow__n" aria-hidden="true">{i + 1}</span>
+						<span class="fi-flow__card">
+							<strong>{s.title}</strong>
+							<span>{s.text}</span>
+							{s.no && (
+								<span class="fi-flow__no">
+									<span class="fi-sr-only">If not: </span>
+									{s.no}
+								</span>
+							)}
+							{s.aside && <span class="fi-flow__aside">{s.aside}</span>}
+						</span>
+					</li>
+				))
+			}
+		</ol>
+		{caption && <figcaption>{caption}</figcaption>}
+	</figure>
+</fi-flow>
+
+<style>
+	.fi-flow {
+		display: block;
+		margin-block: 1.5rem;
+	}
+	.fi-flow figure {
+		margin: 0;
+	}
+	.fi-flow__steps {
+		list-style: none;
+		padding: 0;
+		margin: 0;
+		display: grid;
+		gap: 0;
+		counter-reset: none;
+	}
+	.fi-flow__step {
+		position: relative;
+		display: grid;
+		grid-template-columns: 2rem 1fr;
+		gap: 0.75rem;
+		margin: 0;
+		padding-bottom: 1rem;
+	}
+	/* The connector between stages, drawn as it is reached. */
+	.fi-flow__step:not(:last-child)::before {
+		content: '';
+		position: absolute;
+		left: calc(1rem - 1px);
+		top: 2rem;
+		bottom: 0;
+		width: 2px;
+		background: var(--fi-border);
+	}
+	.fi-flow__step:not(:last-child)::after {
+		content: '';
+		position: absolute;
+		left: calc(1rem - 1px);
+		top: 2rem;
+		bottom: 0;
+		width: 2px;
+		background: var(--fi-accent);
+		transform-origin: top;
+		transform: scaleY(var(--fi-flow-line, 1));
+		transition: transform 380ms var(--fi-ease);
+	}
+	.fi-flow__n {
+		display: grid;
+		place-items: center;
+		width: 2rem;
+		height: 2rem;
+		border-radius: 999px;
+		border: 2px solid var(--fi-accent);
+		background: var(--sl-color-black);
+		font-family: var(--sl-font-mono);
+		font-size: var(--sl-text-xs);
+		color: var(--fi-text);
+		position: relative;
+		z-index: 1;
+		transition: background-color 300ms var(--fi-ease), color 300ms var(--fi-ease);
+	}
+	.fi-flow__card {
+		display: grid;
+		gap: 0.2rem;
+		padding: 0.55rem 0.8rem;
+		border: 1px solid var(--fi-border);
+		border-radius: var(--fi-radius);
+		background: var(--fi-surface);
+		font-size: var(--sl-text-sm);
+		transition: border-color 300ms var(--fi-ease), opacity 300ms var(--fi-ease), transform 300ms var(--fi-ease);
+	}
+	.fi-flow__card strong {
+		color: var(--fi-text);
+	}
+	.fi-flow__no {
+		margin-top: 0.3rem;
+		padding-inline-start: 0.6rem;
+		border-inline-start: 2px solid var(--fi-error);
+		color: var(--sl-color-gray-2);
+	}
+	.fi-flow__no::before {
+		content: 'No → ';
+		color: var(--fi-error);
+		font-weight: 600;
+	}
+	.fi-flow__aside {
+		margin-top: 0.3rem;
+		padding-inline-start: 0.6rem;
+		border-inline-start: 2px dotted var(--fi-text-muted);
+		color: var(--fi-text-muted);
+	}
+	.fi-flow figcaption {
+		font-size: var(--sl-text-xs);
+		color: var(--fi-text-muted);
+	}
+	/* Animated only once a script has set it up and the reader allows motion. */
+	.fi-flow.is-armed .fi-flow__step {
+		--fi-flow-line: 0;
+	}
+	.fi-flow.is-armed .fi-flow__card {
+		opacity: 0.35;
+		transform: translateX(-4px);
+	}
+	.fi-flow.is-armed .fi-flow__step.is-lit {
+		--fi-flow-line: 1;
+	}
+	.fi-flow.is-armed .fi-flow__step.is-lit .fi-flow__card {
+		opacity: 1;
+		transform: none;
+		border-color: var(--fi-accent);
+	}
+	.fi-flow.is-armed .fi-flow__step.is-lit .fi-flow__n {
+		background: var(--fi-accent);
+		color: var(--sl-color-black);
+	}
+	.fi-flow.is-done .fi-flow__step .fi-flow__card {
+		border-color: var(--fi-border);
+	}
+</style>
+
+<script>
+	class FiFlow extends HTMLElement {
+		connectedCallback() {
+			if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+			const steps = [...this.querySelectorAll<HTMLElement>('.fi-flow__step')];
+			this.classList.add('is-armed');
+			const io = new IntersectionObserver(
+				(entries) => {
+					if (!entries.some((e) => e.isIntersecting)) return;
+					io.disconnect();
+					steps.forEach((s, i) => setTimeout(() => s.classList.add('is-lit'), 180 + i * 420));
+					setTimeout(() => this.classList.add('is-done'), 180 + steps.length * 420 + 600);
+				},
+				{ threshold: 0.35 },
+			);
+			io.observe(this);
+		}
+	}
+	if (!customElements.get('fi-flow')) customElements.define('fi-flow', FiFlow);
+</script>

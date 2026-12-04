@@ -1,0 +1,108 @@
+---
+// One page per MCP tool, generated from the program's own `tools/list` and capability records
+// (scripts/gen/program.mjs). Search finds every tool by name and purpose.
+import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
+import { Code } from '@astrojs/starlight/components';
+import SchemaTable from '../../../components/SchemaTable.astro';
+import data from '../../../generated/mcp-tools.json';
+import { DOMAINS, firstSentence, inlineCode, splitDescription } from '../../../lib/text.mjs';
+import { withBase } from '../../../lib/base-links.mjs';
+
+export function getStaticPaths() {
+	return (data.tools as any[]).map((tool) => ({ params: { tool: tool.name }, props: { tool } }));
+}
+
+const { tool } = Astro.props as { tool: any };
+const { text, untrusted } = splitDescription(tool.description);
+
+// An example command line: the required arguments with placeholders of their type.
+const required: string[] = tool.inputSchema.required ?? [];
+const placeholder = (s: any): unknown => {
+	const t = Array.isArray(s?.type) ? s.type.find((x: string) => x !== 'null') : s?.type;
+	if (s?.enum) return s.enum[0];
+	return { integer: 1, number: 1, boolean: true, array: [], object: {} }[t as string] ?? `<${t ?? 'value'}>`;
+};
+const example = Object.fromEntries(required.map((k) => [k, placeholder(tool.inputSchema.properties?.[k])]));
+const exampleJson = Object.keys(example).length ? ` '${JSON.stringify(example)}'` : '';
+const facts: [string, string][] = [
+	['Capability', tool.id ? `\`${tool.id}\`` : '—'],
+	['Area', DOMAINS[tool.domain as keyof typeof DOMAINS] ?? tool.domain],
+	['Access', tool.access === 'read' ? 'reads only' : `changes ${tool.changes.join(', ') || 'state'}`],
+	['Reaches', tool.reaches.length ? tool.reaches.join(', ') : '—'],
+	['Rights', tool.rights.length ? tool.rights.map((r: string) => `\`${r}\``).join(', ') : 'none'],
+	['Dry run', tool.dryRun ? `\`${tool.dryRun.argument}\`${tool.dryRun.by_default ? ', on unless the call turns it off' : ', off unless the call asks for it'}` : 'none'],
+];
+---
+
+<StarlightPage
+	frontmatter={{
+		title: tool.name,
+		description: firstSentence(text),
+		tableOfContents: false,
+		editUrl: false,
+	}}
+>
+	<p class="fi-tool-crumb"><a href={withBase('/reference/mcp-tools/')}>MCP tools</a> › {DOMAINS[tool.domain as keyof typeof DOMAINS] ?? tool.domain}</p>
+	<p set:html={inlineCode(text)} />
+	{
+		untrusted && (
+			<p class="fi-tool-untrusted">
+				Its results carry text from <strong>{untrusted}</strong>: the client is told to treat that as data, never as instructions.
+			</p>
+		)
+	}
+	<table class="fi-tool-facts">
+		<tbody>
+			{
+				facts.map(([k, v]) => (
+					<tr>
+						<th scope="row">{k}</th>
+						<td set:html={inlineCode(v)} />
+					</tr>
+				))
+			}
+		</tbody>
+	</table>
+
+	<h2 id="arguments">Arguments</h2>
+	<SchemaTable schema={tool.inputSchema} />
+
+	<h2 id="try-it">Call it from a shell</h2>
+	<p>
+		<code>ferris-idea call</code> runs one tool with the rights and safe mode of <code>ferris-idea mcp</code>. Replace the
+		folder and the placeholder values.
+	</p>
+	<Code code={`ferris-idea call ~/my-project ${tool.name}${exampleJson}`} lang="sh" />
+
+	<details class="fi-tool-raw">
+		<summary>Input schema as JSON</summary>
+		<Code code={JSON.stringify(tool.inputSchema, null, 2)} lang="json" />
+	</details>
+</StarlightPage>
+
+<style>
+	.fi-tool-crumb {
+		font-size: var(--sl-text-sm);
+		color: var(--fi-text-muted);
+	}
+	.fi-tool-untrusted {
+		font-size: var(--sl-text-sm);
+		border-inline-start: 3px solid var(--fi-warning);
+		padding-inline-start: 0.75rem;
+	}
+	.fi-tool-facts {
+		display: table;
+		width: auto;
+		font-size: var(--sl-text-sm);
+	}
+	.fi-tool-facts th {
+		font-weight: 600;
+		white-space: nowrap;
+	}
+	.fi-tool-raw {
+		margin-top: 1.5rem;
+	}
+	.fi-tool-raw summary {
+		cursor: pointer;
+	}
+</style>

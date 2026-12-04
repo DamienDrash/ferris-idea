@@ -1,0 +1,17 @@
+---
+title: Command line
+description: Every command of the ferris-idea program with its usage, generated from the program's own help.
+sidebar:
+  order: 3
+---
+import CliReference from '../../../components/CliReference.astro';
+import program from '../../../generated/program.json';
+
+The `ferris-idea` program opens the window, serves the MCP tools, runs single tool calls from a
+shell and drives the window from scripts. The usage below is the program's own `--help` and
+`<command> --help` of <code>{program.version ?? 'the program'}</code>; `ferris-idea <command> --help`
+prints the same on your machine.
+
+On macOS the program is inside the app: `/Applications/FerrisIDEA.app/Contents/MacOS/ferris-idea`.
+
+<CliReference />

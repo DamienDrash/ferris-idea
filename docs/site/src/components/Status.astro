@@ -1,0 +1,71 @@
+---
+/**
+ * Status: one of the five status words of the content style guide (§4), with a shape so that
+ * the status never depends on colour alone.
+ *
+ *   <Status is="works" />  <Status is="experimental" />  <Status is="in-progress" />
+ *   <Status is="planned" />  <Status is="not-planned" />
+ */
+interface Props {
+	is: 'works' | 'experimental' | 'in-progress' | 'planned' | 'not-planned';
+}
+const WORDS = { works: 'Works', experimental: 'Experimental', 'in-progress': 'In progress', planned: 'Planned', 'not-planned': 'Not planned' };
+const { is } = Astro.props;
+if (!(is in WORDS)) throw new Error(`Status: unknown status "${is}"`);
+---
+
+<span class={`fi-status fi-status--${is}`}><span class="fi-status__mark" aria-hidden="true"></span>{WORDS[is]}</span>
+
+<style>
+	.fi-status {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.35em;
+		font-size: 0.85em;
+		font-weight: 600;
+		padding: 0.05em 0.55em;
+		border-radius: 999px;
+		border: 1px solid currentColor;
+		white-space: nowrap;
+		vertical-align: baseline;
+	}
+	.fi-status__mark {
+		width: 0.55em;
+		height: 0.55em;
+		background: currentColor;
+	}
+	.fi-status--works {
+		color: var(--fi-success);
+	}
+	.fi-status--works .fi-status__mark {
+		border-radius: 999px;
+	}
+	.fi-status--experimental {
+		color: var(--fi-warning);
+	}
+	.fi-status--experimental .fi-status__mark {
+		transform: rotate(45deg);
+	}
+	.fi-status--in-progress {
+		color: var(--sl-color-text-accent);
+	}
+	.fi-status--in-progress .fi-status__mark {
+		border-radius: 999px;
+		background: linear-gradient(90deg, currentColor 50%, transparent 50%);
+		border: 1px solid currentColor;
+	}
+	.fi-status--planned {
+		color: var(--fi-text-muted);
+	}
+	.fi-status--planned .fi-status__mark {
+		background: transparent;
+		border: 1.5px solid currentColor;
+		border-radius: 999px;
+	}
+	.fi-status--not-planned {
+		color: var(--fi-error);
+	}
+	.fi-status--not-planned .fi-status__mark {
+		height: 2px;
+	}
+</style>

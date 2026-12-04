@@ -1,0 +1,32 @@
+---
+// Starlight's footer plus the independence notice every public entry point carries
+// (BRAND_GUIDELINES.md §6) and the facts behind the site: no tracking, the version documented.
+import Default from '@astrojs/starlight/components/Footer.astro';
+import program from '../../generated/program.json';
+---
+
+<Default />
+<footer class="fi-footer">
+	<p>
+		Ferris IDEA is an independent research project. It is not affiliated with, endorsed by, or
+		sponsored by JetBrains or the ArtCraft team. JetBrains, IntelliJ IDEA and DataGrip are
+		trademarks of JetBrains s.r.o.; ArtCraft is a trademark of the ArtCraft Team.
+	</p>
+	<p>
+		Open source under the Apache License 2.0. This site sets no cookies and loads nothing from
+		other servers.{program.version && <> Generated references describe <code>{program.version}</code>.</>}
+	</p>
+</footer>
+
+<style>
+	.fi-footer {
+		margin-top: 2rem;
+		padding-top: 1rem;
+		border-top: 1px solid var(--sl-color-hairline);
+		font-size: var(--sl-text-xs);
+		color: var(--sl-color-gray-3);
+	}
+	.fi-footer p + p {
+		margin-top: 0.5rem;
+	}
+</style>

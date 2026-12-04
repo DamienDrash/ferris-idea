@@ -1,0 +1,37 @@
+---
+title: Plan work on boards
+description: See the same tickets as a list, a Kanban board, a Scrum iteration, a Gantt schedule or an Eisenhower matrix, and move them through their states.
+sidebar:
+  order: 2
+---
+import Tour from '../../../../components/Tour.astro';
+import ToolExplorer from '../../../../components/ToolExplorer.astro';
+import Status from '../../../../components/Status.astro';
+
+The Tickets tool window shows one set of tickets in five views. Every view reads the same
+tickets, so a change in one shows in all of them, and an agent sees the same states you do.
+Tickets, planning and the cockpit are <Status is="experimental" />.
+
+Open it with **View › Tool Windows › Tickets**. The toolbar switches the view; **Show Closed**
+adds the tickets that are done, failed or cancelled.
+
+<Tour id="ticket-boards" />
+
+## Move a ticket to another state
+
+1. Select the ticket in any view. Its fields show on the right.
+2. Under **Move to**, choose the next state. Only the states the ticket may go to next are offered.
+
+## Limit work in progress
+
+Each column of an open state can have a limit from 1 to 99: **+** in the column header sets or
+raises it, **−** lowers it, and **−** at 1 removes it. A column over its limit shows its header in
+the warning colour with "over the limit by n". The limit warns; it never refuses a move.
+
+## Let an agent plan with you
+
+An agent reads the same tickets through MCP tools. Reading needs no right; creating, commenting
+and moving tickets need the right `ticket-write`, and changing a board's settings needs `settings`.
+You grant rights per workspace.
+
+<ToolExplorer names={['ticket_list', 'ticket_show', 'ticket_board', 'ticket_scrum', 'gantt_schedule', 'ticket_eisenhower', 'ticket_create', 'ticket_update', 'ticket_comment', 'task_ready', 'task_why_blocked']} />

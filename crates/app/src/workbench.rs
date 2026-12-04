@@ -6322,7 +6322,8 @@ fn ai_steps() -> Vec<Step> {
             "Escape returns to the editor and the chat stays shown",
             Box::new(|b, _| b.ai_chat_view().is_some()),
         ),
-        Step::Act(Box::new(|b, window, cx| {
+        // Set-up: the focus goes back into the chat for the next key.
+        Step::Setup(Box::new(|b, window, cx| {
             if let Some(v) = b.ai_chat_view() {
                 window.focus(&v.read(cx).focus(cx));
             }
@@ -15897,14 +15898,8 @@ fn remote_steps() -> Vec<Step> {
                 })
             }),
         ),
-        Step::Act(Box::new(|b, window, cx| {
-            if let Some(i) = b
-                .drawn_question()
-                .and_then(|q| q.buttons.iter().position(|l| l == "Overwrite Host Version"))
-            {
-                b.answer_drawn_question(i, window, cx);
-            }
-        })),
+        // The third button, as the step above checked: Overwrite Host Version.
+        click("drawn-question-button-2", Click::Left(1)),
         Step::WaitFor(
             "Overwrite Host Version sends the copy over the host's change",
             Box::new(|b, cx| {

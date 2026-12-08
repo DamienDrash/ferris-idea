@@ -22,6 +22,7 @@ pub mod capabilities;
 mod change_sets;
 mod check_gates;
 mod claude_link_tools;
+mod claude_plan_tools;
 pub mod client;
 pub mod cockpit;
 mod code_info_tools;
@@ -73,6 +74,7 @@ mod sandbox;
 mod scheduler;
 mod search_tools;
 mod server;
+pub mod session_bridge;
 mod session_history;
 mod settings_tools;
 mod symbol_tools;
@@ -4618,6 +4620,9 @@ struct ConnectionOut {
     target: String,
     /// False in safe mode: no connection of an untrusted project is usable by an agent.
     usable: bool,
+    /// What a mode weaker than `verify-full` does not check (`SPEC-0016` v7 behaviour 16).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ssl_warning: Option<ferris_idea_database::SslWarning>,
 }
 
 /// The text of a connector definition from `text`, `path` (workspace-relative or absolute) or, when

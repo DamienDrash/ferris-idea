@@ -17,6 +17,10 @@
 #   secret   MIRROR_<T>_SSH_KEY      private key without passphrase of the mirror account
 # Shared: MIRROR_ENABLED, MIRROR_BRANCHES (space-separated, default "main"), MIRROR_ALLOW_FORCE,
 # MIRROR_PRUNE.
+#
+# One job per target, each naming only its own secret: a job never receives the other target's key,
+# and no dynamic secrets[...] lookup hands the runner every secret (CodeQL
+# actions/excessive-secrets-exposure). The steps of the second job are YAML aliases of the first's.
 name: Mirror
 
 on:
@@ -33,28 +37,18 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  mirror:
-    name: Mirror to ${{ matrix.target }}
+  gitee:
+    name: Mirror to Gitee
     if: github.repository == 'DamienDrash/ferris-idea' && vars.MIRROR_ENABLED == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     environment: mirror
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - target: Gitee
-            key: GITEE
-            hosts: gitee.com
-          - target: AtomGit
-            key: ATOMGIT
-            hosts: atomgit.com gitcode.com
     env:
       SOURCE: https://github.com/DamienDrash/ferris-idea.git
-      KEY: ${{ matrix.key }}
-      HOSTS: ${{ matrix.hosts }}
-      URL: ${{ vars[format('MIRROR_{0}_URL', matrix.key)] }}
-      KNOWN_HOSTS: ${{ vars[format('MIRROR_{0}_KNOWN_HOSTS', matrix.key)] }}
+      KEY: GITEE
+      HOSTS: gitee.com
+      URL: ${{ vars.MIRROR_GITEE_URL }}
+      KNOWN_HOSTS: ${{ vars.MIRROR_GITEE_KNOWN_HOSTS }}
       BRANCHES: ${{ vars.MIRROR_BRANCHES || 'main' }}
       ALLOW_FORCE: ${{ vars.MIRROR_ALLOW_FORCE }}
       PRUNE: ${{ vars.MIRROR_PRUNE }}
@@ -62,8 +56,8 @@ jobs:
       - name: Check the configuration
         id: config
         env:
-          SSH_KEY: ${{ secrets[format('MIRROR_{0}_SSH_KEY', matrix.key)] }}
-        run: |
+          SSH_KEY: ${{ secrets.MIRROR_GITEE_SSH_KEY }}
+        run: &check-config |
           set -euo pipefail
           fail() { echo "::error::$*"; exit 1; }
           if [ -z "$URL" ]; then
@@ -88,7 +82,8 @@ jobs:
             fail "MIRROR_${KEY}_KNOWN_HOSTS has no key for $host"
           echo "skip=false" >> "$GITHUB_OUTPUT"
 
-      - name: Fetch branches and tags of the public repository
+      - &fetch
+        name: Fetch branches and tags of the public repository
         if: steps.config.outputs.skip == 'false'
         run: |
           set -euo pipefail
@@ -104,8 +99,8 @@ jobs:
       - name: Push to the mirror
         if: steps.config.outputs.skip == 'false'
         env:
-          SSH_KEY: ${{ secrets[format('MIRROR_{0}_SSH_KEY', matrix.key)] }}
-        run: |
+          SSH_KEY: ${{ secrets.MIRROR_GITEE_SSH_KEY }}
+        run: &push |
           set -euo pipefail
           cd "$RUNNER_TEMP/src"
           eval "$(ssh-agent -s)" > /dev/null
@@ -125,6 +120,39 @@ jobs:
           fi
           echo "Mirrored $BRANCHES and the tags v* to the $KEY mirror at $(git rev-parse --short "refs/remotes/source/${BRANCHES%% *}")."
 
-      - name: Remove the work folder
+      - &cleanup
+        name: Remove the work folder
         if: always()
         run: rm -rf "$RUNNER_TEMP/src" "$RUNNER_TEMP/known_hosts"
+
+  atomgit:
+    name: Mirror to AtomGit
+    if: github.repository == 'DamienDrash/ferris-idea' && vars.MIRROR_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: mirror
+    env:
+      SOURCE: https://github.com/DamienDrash/ferris-idea.git
+      KEY: ATOMGIT
+      HOSTS: atomgit.com gitcode.com
+      URL: ${{ vars.MIRROR_ATOMGIT_URL }}
+      KNOWN_HOSTS: ${{ vars.MIRROR_ATOMGIT_KNOWN_HOSTS }}
+      BRANCHES: ${{ vars.MIRROR_BRANCHES || 'main' }}
+      ALLOW_FORCE: ${{ vars.MIRROR_ALLOW_FORCE }}
+      PRUNE: ${{ vars.MIRROR_PRUNE }}
+    steps:
+      - name: Check the configuration
+        id: config
+        env:
+          SSH_KEY: ${{ secrets.MIRROR_ATOMGIT_SSH_KEY }}
+        run: *check-config
+
+      - *fetch
+
+      - name: Push to the mirror
+        if: steps.config.outputs.skip == 'false'
+        env:
+          SSH_KEY: ${{ secrets.MIRROR_ATOMGIT_SSH_KEY }}
+        run: *push
+
+      - *cleanup

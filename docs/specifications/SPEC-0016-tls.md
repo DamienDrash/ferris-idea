@@ -1,6 +1,9 @@
 # SPEC-0016: TLS for PostgreSQL and MySQL sessions
 
-- **Version:** 6 · **Date:** 2026-12-01 (v6: a profile in `connections.toml` without an `ssl` key means
+- **Version:** 7 · **Date:** 2026-12-07 (v7: a connection saved with a mode weaker than `verify-full`
+  — in the dialog or through MCP — says what is not checked, with `verify-full` one click away; the MCP
+  result carries `ssl_warning`; the connection's details keep the marker; never a warning at connect —
+  behaviour 16, AK-18 to AK-20, code scanning findings on the modes that skip certificate checks); 2026-12-01 (v6: a profile in `connections.toml` without an `ssl` key means
   `verify-full`, not `prefer`, so a hand-written profile never gets unchecked TLS silently — behaviour 8,
   AK-17, CodeQL findings #19/#22/#23 of the public repository); 2026-11-17 (v5: a certificate the check refused gets a hint about the certificate
   and the CA file, never the hint for a server without TLS and never a weaker mode, behaviour 15,
@@ -22,7 +25,8 @@
   the TLS 1.2 handshake, RFC 5246), GEN, ADR-0011, ADR-0025, SPEC-0008 (SSL modes in profiles), SPEC-0009/0010
   (sessions), SPEC-0108 v4 (dialog), OBS-0026 (the reference's SSH/SSL tab with CA, client certificate
   and key files), IMP-0370, IMP-0374, IMP-0421, IMP-0426, IMP-0427, SPEC-0116 v7 (SQL Server),
-  SPEC-0142 v3 (Oracle), SPEC-0089 v12 (Database tool window), SPEC-0314 v2 (connector plugins)
+  SPEC-0142 v3 (Oracle), SPEC-0089 v12 (Database tool window), SPEC-0314 v2 (connector plugins);
+  v7: SPEC-0108 v14 (dialog, `save_connection`), SPEC-0089 v6 behaviour 13 (quick documentation), rule 12
 - **Feature matrix rows:** F-051, F-060
 
 ## Purpose
@@ -115,6 +119,32 @@ to less than requested.
     certificate. Up to v4 a server on this machine whose certificate was refused got the hint of
     behaviour 8: that it might have no TLS and that `disable` was the user's choice. [GEN, rule 12]
 
+16. **v7 – A weaker mode is visible:** the user may choose `disable`, `prefer`, `require` or `verify-ca`
+    for a server connection; Ferris IDEA keeps that choice and never lowers or raises it on its own, but
+    says what it gives up. For each mode the text names what is not checked:
+    - `disable`: no TLS — the traffic, the password included, crosses the network in plain text;
+      anyone on the way can read and change it;
+    - `prefer`: the server's certificate is not verified, and on this machine the connection may be
+      plain text — a man-in-the-middle can read and change the traffic;
+    - `require`: the server's certificate is not verified — a man-in-the-middle can read and change
+      the traffic;
+    - `verify-ca`: the server's host name is not checked — any server with a certificate from a
+      trusted authority can pose as this one.
+    The text names `verify-full` as the stronger choice. It applies to server connections only, never
+    to a SQLite or DuckDB file (SPEC-0108 v14 behaviour 24), and never to `verify-full`.
+    - **Dialog** (SPEC-0108): while a weaker mode is chosen, the line under the SSL button shows the
+      text with a button "Use verify-full" that switches the mode in one click; after Save the status
+      line names the saved connection and its mode with the same text. Save is not held back and asks
+      nothing more.
+    - **MCP:** `save_connection` (also in a dry run) and the import of a data source return
+      `ssl_warning`: `null` for `verify-full` and files, otherwise an object with `code`
+      (`weaker-ssl-mode`), `mode`, `not_checked` (the text above) and `stronger` (`verify-full`).
+      `list_connections` returns the same object for each connection it applies to.
+    - **Details:** the connection's quick documentation in the Database tool window (SPEC-0089 v6
+      behaviour 13) adds the text under its SSL line, as long as the mode stays weaker.
+    Connecting, testing and running SQL add no warning: the user decided once, at saving, and the
+    details keep showing it (no question at every connect). [GEN, STD, rule 12]
+
 ## Acceptance criteria
 Against the reference databases (local PostgreSQL without TLS; local MySQL 8.4 with its self-signed
 certificate):
@@ -169,6 +199,16 @@ certificate):
   stays as it is. Live headless against the reference MySQL 8.4 (OBS-0076 C1): the same text.
 - **AK-17** (v6, behaviour 8) `profile::tests::a_profile_without_ssl_checks_certificate_and_host`: a
   profile without `ssl` loads as `verify-full`.
+- **AK-18** (v7, behaviour 16) `profile::tests::weaker_modes_say_what_is_not_checked`: `disable`,
+  `prefer`, `require` and `verify-ca` give a warning naming what is not checked and `verify-full` as the
+  stronger mode; `verify-full`, SQLite and DuckDB give none.
+- **AK-19** (v7, behaviour 16) MCP protocol test `save_connection_warns_about_weaker_ssl`:
+  `save_connection` with `require` returns `ssl_warning` with `code`, `mode`, `not_checked` and
+  `stronger`; with `verify-full` it is `null`; `list_connections` carries it for the `require`
+  connection only.
+- **AK-20** (v7, behaviour 16) Window test `db_ssl_warning`: the dialog shows the warning with
+  "Use verify-full" for `require`, one click sets `verify-full` and the warning goes; after saving a
+  `require` connection the status line carries the text; `connection_doc` keeps the marker.
 
 ## Out of scope
 Certificate revocation lists, passphrase-protected keys, OS keychain identities, PEM client
@@ -183,4 +223,6 @@ reaches a plain connection only on the loopback, elsewhere it needs TLS (IMP-042
 treats `prefer` was not recorded. v4: a SQL Server CA file is the only trust anchor (IMP-0426), and
 connector plugins get TLS from Ferris IDEA under the same modes (IMP-0427); the reference has no
 sandboxed connector plugins. v5: a certificate the check refused gets a hint about the CA file and never
-a weaker mode (IMP-0497); the reference's message for it was not recorded.
+a weaker mode (IMP-0497); the reference's message for it was not recorded. v7: a weaker
+mode is kept but named with what it does not check, at saving and in the details; how the reference
+shows weaker modes was not recorded, so no improvement entry is claimed.

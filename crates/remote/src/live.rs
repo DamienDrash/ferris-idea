@@ -898,6 +898,17 @@ impl LiveProject {
             })
     }
 
+    /// The workspaces of the host's set this session may open (`workspace.list`, `SPEC-0364`
+    /// behaviour 8). `None` when the backend serves no set (`serve --stdio` without folders
+    /// answers the method as unknown): one folder, nothing to show.
+    pub fn workspaces(&self) -> Result<Option<Vec<Workspace>>, RpcError> {
+        match self.host_call("workspace.list", json!({}), Duration::from_secs(10)) {
+            Ok(v) => Ok(Some(parse_workspaces(&v))),
+            Err(e) if e.code == ErrorCode::NotFound => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
     /// Backend info for the widget's menu: version, platform, folder, session id. Never the
     /// resume token.
     pub fn backend_info(&self) -> Vec<String> {
@@ -911,6 +922,39 @@ impl LiveProject {
             ]
         })
     }
+}
+
+/// The notification of a changed workspace set (`SPEC-0364` v2 behaviour 24): no parameters, the
+/// session calls `workspace.list` again.
+pub const WORKSPACE_CHANGED: &str = "workspace.changed";
+
+/// A workspace of the host's set as `workspace.list` names it: never a path (`SPEC-0364`
+/// behaviour 8).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Workspace {
+    /// The routing id (`alpha`, `alpha-2`).
+    pub id: String,
+    /// The folder's base name.
+    pub name: String,
+    /// The workspace of this session.
+    pub current: bool,
+}
+
+/// The workspaces of a `workspace.list` answer; entries without an id are left out.
+pub fn parse_workspaces(answer: &Value) -> Vec<Workspace> {
+    answer["workspaces"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|w| {
+            let id = w["id"].as_str().filter(|id| !id.is_empty())?;
+            Some(Workspace {
+                id: id.to_owned(),
+                name: w["name"].as_str().unwrap_or(id).to_owned(),
+                current: w["current"].as_bool().unwrap_or(false),
+            })
+        })
+        .collect()
 }
 
 /// The diamond of `SPEC-0317` v3 behaviour 9: `a` is the editor's change since `sync`, `b` the
@@ -1112,6 +1156,37 @@ fn supervise(s: &Shared) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `SPEC-0364` v2 behaviour 8: the window reads ids, names and its own workspace from
+    /// `workspace.list`; a backend without a set has nothing to list.
+    #[test]
+    fn the_workspace_list_is_read_and_absent_without_a_set() {
+        let listed = parse_workspaces(&json!({"workspaces": [
+            {"id": "alpha", "name": "Alpha", "current": true},
+            {"id": "beta"},
+            {"name": "no id"},
+        ]}));
+        assert_eq!(
+            listed,
+            [
+                Workspace {
+                    id: "alpha".into(),
+                    name: "Alpha".into(),
+                    current: true
+                },
+                Workspace {
+                    id: "beta".into(),
+                    name: "beta".into(),
+                    current: false
+                },
+            ]
+        );
+        assert!(parse_workspaces(&json!({})).is_empty());
+        let (live, dir) = idle_project("ws-list");
+        assert_eq!(live.workspaces().unwrap(), None);
+        let _ = live.close(Unsaved::Discard);
+        let _ = std::fs::remove_dir_all(dir);
+    }
 
     /// A project open in a window whose supervisor never runs by itself (the test plays it).
     fn idle_project(tag: &str) -> (LiveProject, std::path::PathBuf) {

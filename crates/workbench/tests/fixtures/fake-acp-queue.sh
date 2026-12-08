@@ -34,10 +34,10 @@ while IFS= read -r line; do
       case "$text" in
         hold)
           update '{"sessionUpdate":"tool_call","toolCallId":"h1","title":"build","kind":"execute","status":"in_progress","rawInput":{"command":"cargo build"}}'
-          # Never outlives the test: ends when the test process is gone, and after 60 s at most.
+          # Never outlives the test by more than 60 s; the host kills it when it stops the agent.
+          # (No signal to the parent to see whether it is gone: the sandbox allows none outside.)
           deadline=$(($(date +%s) + 60))
           while :; do
-            kill -0 "$PPID" 2>/dev/null || exit 0
             [ "$(date +%s)" -lt "$deadline" ] || exit 0
             if [ -f release ]; then
               rm -f release

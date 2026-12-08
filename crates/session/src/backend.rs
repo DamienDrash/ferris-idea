@@ -901,6 +901,32 @@ impl Backend {
         }
     }
 
+    /// Sends `method` to the sessions whose device name passes `pick` (`None`: the user's own
+    /// session), as `workspace.changed` (`SPEC-0364` v2 behaviour 24).
+    pub fn notify_where(&self, method: &str, params: Value, pick: impl Fn(Option<&str>) -> bool) {
+        let mut st = self.state();
+        let ids: Vec<String> = st
+            .sessions
+            .iter()
+            .filter(|(_, s)| pick(s.peer.as_deref()))
+            .map(|(id, _)| id.clone())
+            .collect();
+        for sid in ids {
+            st.notify(&sid, method, params.clone(), Priority::Bulk);
+        }
+    }
+
+    /// Ends every session with `why` and lets go of the folder: its documents and its file
+    /// watcher (a workspace removed from its set, `SPEC-0364` v2 behaviour 21).
+    pub fn retire(&self, why: &str) {
+        let mut st = self.state();
+        let ids: Vec<String> = st.sessions.keys().cloned().collect();
+        for id in ids {
+            self.end_session(&mut st, &id, why);
+        }
+        st.ws = None;
+    }
+
     /// Sends `method` to every session.
     pub fn broadcast(&self, method: &str, params: Value) {
         let mut st = self.state();

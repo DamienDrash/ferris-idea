@@ -15,11 +15,14 @@ use std::process::{Child, Command, Stdio};
 
 use serde::Serialize;
 
+pub mod layers;
 #[cfg(target_os = "linux")]
 pub mod linux;
 pub mod policy;
 pub mod proxy;
 pub mod seatbelt;
+#[cfg(target_os = "linux")]
+pub mod seccomp;
 
 pub use policy::{HostName, HostRule, Policy, Problem, ValidPolicy};
 pub use proxy::{AllowlistProxy, Decision};
@@ -92,12 +95,73 @@ pub fn availability() -> Availability {
 
 #[cfg(target_os = "linux")]
 fn linux_available() -> (bool, String) {
-    match linux::landlock_available() {
-        Ok(()) => (
+    let Some(launcher) = default_launcher().filter(|l| l.is_file()) else {
+        return (
+            false,
+            format!("{LAUNCHER} is not beside the running executable"),
+        );
+    };
+    match offered_by(&launcher).map(|o| layers::check(o, false)) {
+        Ok(Ok(c)) => (
             true,
-            "the kernel enforces Landlock ABI 9; the user namespace is checked at launch".into(),
+            format!(
+                "the layers give every protection: {}",
+                offered_line(c.offered)
+            ),
         ),
+        Ok(Err(r)) => (false, r.reason),
         Err(e) => (false, e),
+    }
+}
+
+/// The line the launcher's `--offered` prints for `o`.
+pub fn offered_line(o: layers::Offered) -> String {
+    format!(
+        "user_namespaces={} landlock_abi={} seccomp={}",
+        u8::from(o.user_namespaces),
+        o.landlock_abi,
+        u8::from(o.seccomp)
+    )
+}
+
+/// Reads a line of [`offered_line`].
+pub fn parse_offered(line: &str) -> Option<layers::Offered> {
+    let mut o = layers::Offered {
+        user_namespaces: false,
+        landlock_abi: 0,
+        seccomp: false,
+    };
+    let mut seen = 0;
+    for part in line.split_whitespace() {
+        let (k, v) = part.split_once('=')?;
+        match k {
+            "user_namespaces" => o.user_namespaces = v == "1",
+            "landlock_abi" => o.landlock_abi = v.parse().ok()?,
+            "seccomp" => o.seccomp = v == "1",
+            _ => return None,
+        }
+        seen += 1;
+    }
+    (seen == 3).then_some(o)
+}
+
+/// What the kernel offers, asked of the launcher at `launcher` (`--offered`), which tries the
+/// user namespace in a process of its own.
+pub fn offered_by(launcher: &Path) -> Result<layers::Offered, String> {
+    let out = Command::new(launcher)
+        .arg("--offered")
+        .env_clear()
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .map_err(|e| format!("cannot ask the launcher what the kernel offers: {e}"))?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    match (out.status.success(), parse_offered(text.trim())) {
+        (true, Some(o)) => Ok(o),
+        _ => Err(format!(
+            "the launcher did not say what the kernel offers ({})",
+            out.status
+        )),
     }
 }
 
@@ -159,6 +223,10 @@ pub struct Summary {
     pub proxy_port: Option<u16>,
     /// The proxy's decisions so far.
     pub decisions: Vec<Decision>,
+    /// On Linux the layers the launcher applied and the protections each gives (v3 behaviour
+    /// 12), as its probe reported them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub layers: Option<serde_json::Value>,
 }
 
 /// A program to start inside the sandbox.
@@ -258,12 +326,14 @@ impl SandboxCommand {
             }
             (Mechanism::Unsupported, false) => None,
         };
+        let layers: Option<serde_json::Value>;
         let mut cmd = match mechanism {
             Mechanism::MacosSeatbelt => {
                 if !Path::new(SANDBOX_EXEC).exists() {
                     return Err(SandboxError::Refused(format!("{SANDBOX_EXEC} is missing")));
                 }
                 let profile = seatbelt::profile(&self.policy, proxy.as_ref().map(|p| p.port()));
+                layers = None;
                 probe(
                     Command::new(SANDBOX_EXEC)
                         .arg("-p")
@@ -292,7 +362,12 @@ impl SandboxCommand {
                 }
                 let json = serde_json::to_string(&self.policy.to_policy())
                     .map_err(|e| SandboxError::Refused(e.to_string()))?;
-                probe(Command::new(&launcher).arg(&json).arg("--probe"))?;
+                let mut p = Command::new(&launcher);
+                p.arg(&json).arg("--probe");
+                if let Some(d) = &self.cwd {
+                    p.current_dir(d);
+                }
+                layers = serde_json::from_str(probe(&mut p)?.trim()).ok();
                 let mut c = Command::new(&launcher);
                 c.arg(&json).arg("--").arg(&self.program);
                 c
@@ -328,21 +403,22 @@ impl SandboxCommand {
             mechanism,
             policy: self.policy,
             proxy,
+            layers,
         })
     }
 }
 
 /// Runs the probe with an empty environment; a failure refuses the launch.
-fn probe(cmd: &mut Command) -> Result<(), SandboxError> {
+fn probe(cmd: &mut Command) -> Result<String, SandboxError> {
     let out = cmd
         .env_clear()
         .stdin(Stdio::null())
-        .stdout(Stdio::null())
+        .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .output()
         .map_err(|e| SandboxError::Refused(format!("the sandbox probe did not start: {e}")))?;
     if out.status.success() {
-        return Ok(());
+        return Ok(String::from_utf8_lossy(&out.stdout).into_owned());
     }
     let err = String::from_utf8_lossy(&out.stderr);
     let line = err
@@ -373,6 +449,7 @@ pub struct SandboxedChild {
     mechanism: Mechanism,
     policy: ValidPolicy,
     proxy: Option<AllowlistProxy>,
+    layers: Option<serde_json::Value>,
 }
 
 impl SandboxedChild {
@@ -394,6 +471,7 @@ impl SandboxedChild {
                 .as_ref()
                 .map(AllowlistProxy::decisions)
                 .unwrap_or_default(),
+            layers: self.layers.clone(),
         }
     }
 }

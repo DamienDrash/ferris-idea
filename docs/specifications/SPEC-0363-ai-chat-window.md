@@ -1,6 +1,7 @@
 # SPEC-0363: AI Chat window — sessions, needs-you dock, queue and agent inbox
 
-- **Version:** 1.1 · **Date:** 2026-12-04 (v1.1: plan sessions of SPEC-0368 — the + item "Claude
+- **Version:** 1.2 · **Date:** 2026-12-07 (v1.2: behaviour 20 reads the macOS permission again
+  when a notification is due, after hand test 221) · 2026-12-04 (v1.1: plan sessions of SPEC-0368 — the + item "Claude
   Agent (your plan)", the kind `claude_plan`, `ai_queue` `add` refuses them; behaviours 3, 73,
   75) · 2026-12-01 (v1: the redesign of the AI Chat tool window after hand
   test 220; base design "Atlas" with the grafts of the arena verdict, plus an agent inbox linked to
@@ -219,7 +220,11 @@ sessions and tickets is gathered in an agent inbox, without making the tool wind
     withdrawn once answered. On by default; Settings › Tools › AI Assistant › Notifications has
     "Notify when a session needs me" (on) and "Notify when a turn ends" (off). When the window is
     focused, only the banner and the count tell. Notifications never contain a diff, never offer
-    Allow and never answer anything. [Q2, BP-06, AP-13, rule 12]
+    Allow and never answer anything. **v1.2:** The operating system asks the person at most once
+    whether Ferris IDEA may notify, when the first notification is due; after an answer Ferris
+    IDEA never asks again, but reads the permission again (without a dialog) whenever a
+    notification is due while it is not allowed, so turning notifications on in the system's
+    settings takes effect with the next one, without a restart. [Q2, BP-06, AP-13, rule 12]
 21. **Focus stays with the person.** No agent event moves the keyboard focus: a new request is
     drawn in its dock and announced (behaviour 68), but the focus moves only on the person's key,
     click, F2 or Go to. [AP-12, P2]

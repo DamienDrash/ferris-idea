@@ -9,6 +9,7 @@ use ferris_idea_core::tickets::cfd::{self, Cfd};
 use ferris_idea_core::tickets::export::{self, Export};
 use ferris_idea_core::tickets::plan_boards::{self, Quadrant, Schedule, Scrum};
 use ferris_idea_core::tickets::planning::{Day, Iteration};
+use ferris_idea_core::tickets::todo::{self, Row as TodoRow};
 use ferris_idea_core::tickets::{
     Filter, ItemChange, Loaded, Priority, State, StoreKind, Ticket, rfc3339, search,
 };
@@ -227,12 +228,19 @@ impl TicketsModel {
             View::Gantt => export::gantt_tables(&self.schedule()?, |_| true),
             View::Eisenhower => export::matrix_tables(&self.matrix()?),
             View::Flow => export::flow_tables(&self.flow()?),
+            View::Todo => export::todo_tables(&self.todo()?, &self.schedule()?),
         };
         Some(Export {
             title: format!("Tickets — {}", view.label()),
             context,
             tables,
         })
+    }
+
+    /// The to-do list of the rows shown (v7 behaviours 104, 105).
+    pub fn todo(&self) -> Option<Vec<TodoRow<'_>>> {
+        let (_, shown) = self.shown()?;
+        Some(todo::todo(&shown, self.today(), self.show_closed))
     }
 
     /// The Eisenhower matrix of the rows shown (v4 behaviour 70).

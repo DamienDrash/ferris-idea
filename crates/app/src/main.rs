@@ -10,6 +10,7 @@ mod app_icon;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod claude_link;
 /// `ferris-idea <domain> <verb>` (SPEC-0366).
+mod cli_completions;
 mod cli_verbs;
 mod drive;
 #[cfg(all(test, target_os = "macos"))]
@@ -103,6 +104,7 @@ const USAGES: &[(&str, &str)] = &[
         "<domain>",
         "ferris-idea <domain> <verb> [--<option> <value>]… [--project <directory>] [--json] [--input <json>]",
     ),
+    ("completions", "ferris-idea completions bash|zsh|fish"),
     (
         "agent-bench",
         "ferris-idea agent-bench [<tasks folder>] [--out <file>]",
@@ -260,6 +262,17 @@ fn main() -> ExitCode {
     match args.as_slice() {
         // Every capability as `ferris-idea <domain> <verb>` (SPEC-0366).
         [cmd, rest @ ..] if cli_verbs::claims(cmd, rest) => cli_verbs::run(cmd, rest),
+        // A completion script generated from the registry (SPEC-0366 v2 behaviour 18).
+        [cmd, rest @ ..]
+            if cmd == "completions" && !rest.iter().any(|a| ferris_idea_serve::is_help(a)) =>
+        {
+            let commands: Vec<&str> = USAGES
+                .iter()
+                .map(|(name, _)| *name)
+                .filter(|name| !name.starts_with(['<', '-']))
+                .collect();
+            cli_completions::run(rest, &commands)
+        }
         // `--help` and `-h` (`SPEC-0321` v6 behaviour 1a); `serve`, `device`, `drive`, `trust`
         // and `quit` answer it themselves.
         [flag] if ferris_idea_serve::is_help(flag) => {
@@ -290,6 +303,47 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
+        // The session bridge of a Claude plan session, started by Claude Code from the session's
+        // MCP configuration (SPEC-0368 behaviour 20); not a command for people.
+        #[cfg(unix)]
+        [cmd, socket] if cmd == "claude-bridge" => {
+            match ferris_idea_mcp::session_bridge::run_client(Path::new(socket)) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(e) => {
+                    eprintln!("error: {e}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        // A Claude plan session as an agent of the agent host, and its MCP pipe (SPEC-0368
+        // behaviours 14, 20); started by Ferris IDEA itself, not a command for people.
+        #[cfg(unix)]
+        [cmd, flag, socket] if cmd == "claude-acp" && flag == "--pipe" => {
+            match ferris_idea_ai::claude_acp::pipe(Path::new(socket)) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(e) => {
+                    eprintln!("error: {e}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        [cmd, rest @ ..] if cmd == "claude-acp" => {
+            let me = std::env::current_exe().unwrap_or_default();
+            match ferris_idea_ai::claude_acp::options_from(rest, me) {
+                Ok(options) => {
+                    let adapter = ferris_idea_ai::claude_acp::Adapter::new(
+                        options,
+                        Box::new(std::io::stdout()),
+                    );
+                    adapter.run(std::io::stdin());
+                    ExitCode::SUCCESS
+                }
+                Err(e) => {
+                    eprintln!("error: {e}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
         [cmd, path] if cmd == "mcp" => {
             match mcp(Path::new(path), ferris_idea_mcp::groups::Offer::default()) {
                 Ok(()) => ExitCode::SUCCESS,
@@ -889,6 +943,8 @@ pub(crate) fn quit_with(args: &[String], config: Option<&Path>, console: &mut Co
     let Some(config) = config else {
         return fail("no settings folder (HOME unset)".into(), console.err);
     };
+    // Connecting, the calls and the withdrawal of an unanswered one all end by this moment.
+    let deadline = std::time::Instant::now() + QUIT_CONNECT + QUIT_ANSWER;
     let windows = ferris_idea_mcp::client::running_windows(config);
     let window = match (pid, windows.as_slice()) {
         (Some(p), _) => match windows.iter().find(|w| w.pid == p) {
@@ -930,6 +986,7 @@ pub(crate) fn quit_with(args: &[String], config: Option<&Path>, console: &mut Co
         Ok(c) => c,
         Err(e) => return fail(e, console.err),
     };
+    client.set_deadline(Some(deadline));
     loop {
         let reply = match client.call_within(
             "quit_ide",
@@ -1151,6 +1208,15 @@ mod tests {
         )
         .with_window(w);
         server.add_workspace(ide).unwrap();
+        // The window has served a client before, as a running window has: the measured part is
+        // the command against a window that is up, not the first start of the test's own server
+        // (on the loaded build server that cold first contact alone took seconds, 2026-12-04).
+        let windows = ferris_idea_mcp::client::running_windows(&config);
+        let me = windows
+            .iter()
+            .find(|w| w.pid == std::process::id())
+            .expect("the test's window is discoverable");
+        drop(ferris_idea_mcp::client::Client::connect(me, "warm-up").unwrap());
         let pid = std::process::id().to_string();
         let args: Vec<String> = ["--discard", "--pid", pid.as_str()]
             .map(str::to_owned)
@@ -1170,8 +1236,14 @@ mod tests {
         let took = start.elapsed();
         let err = String::from_utf8_lossy(&err).into_owned();
         assert_eq!(code, 1, "{err}");
-        assert!(took < std::time::Duration::from_secs(10), "took {took:?}");
-        assert!(took >= QUIT_ANSWER, "gave up before its limit: {took:?}");
+        assert!(
+            took < std::time::Duration::from_secs(10),
+            "took {took:?}: {err}"
+        );
+        assert!(
+            took >= QUIT_ANSWER,
+            "gave up before its limit: {took:?}: {err}"
+        );
         assert!(err.contains("did not answer within 8 s"), "{err}");
         assert!(err.contains("right to quit"), "{err}");
         assert!(err.contains("withdrawn"), "{err}");

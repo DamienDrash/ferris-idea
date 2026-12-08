@@ -1,6 +1,7 @@
 # SPEC-0368: Claude with the person's own plan through their installed Claude Code
 
-- **Version:** 2 · **Date:** 2026-12-04 (v2: OBS-0131, Claude Code 2.1.334 observed in print mode
+- **Version:** 2.1 · **Date:** 2026-12-07 (v2.1: the process sandbox of SPEC-0347 wraps
+  Claude Code, S9; open point 8) · 2026-12-04 (v2: OBS-0131, Claude Code 2.1.334 observed in print mode
   with `stream-json` and the Project Owner's own sign-in, closes open point 1 — environment with
   `USER` and without a `CLAUDE_CONFIG_DIR` of Ferris IDEA's own, `init` before every turn, sign-in
   checked through `init.apiKeySource` and the error fields, interrupt without a restart, model and
@@ -587,6 +588,12 @@ plan through Claude Code (behaviour 14).
       answers are never written to logs.
     - **S9** When the process sandbox of SPEC-0347 exists, it wraps Claude Code; until then Claude
       Code runs with the person's rights, and the start card says so.
+      **v2.1:** It exists, so a Claude Agent starts only inside it, like every hosted agent: it may
+      change the workspace, its own session folder (created 0700 before the start) and Claude
+      Code's own settings `~/.claude` and `~/.claude.json` (those that exist), and reach only
+      `api.anthropic.com` through the allowlist proxy; no other part of the home folder, no
+      telemetry hosts. When the sandbox cannot be applied, the start is refused with its reason
+      (SPEC-0347); there is no start without it. See open point 8.
 
 ## Changes to other specifications
 - **SPEC-0160 → v3** (applied with this spec): for Claude, behaviours 1, 2, 5 and 6 are replaced by
@@ -766,3 +773,9 @@ servers, slash commands and Remote Control in plan sessions; Codex and Gemini CL
    and `""`. AK-21 confirms it; if `Bash` is removed anyway, a session with the run right but
    without an allowed configuration says "Shell commands need Claude Code's configuration; use
    Ferris IDEA's run tools" and `Bash` stays off — the run tools of the bridge remain.
+8. **v2.1: Claude Code inside the macOS sandbox.** The Seatbelt profile of SPEC-0347 v3 allows
+   neither the adapter's own Unix socket in its session folder nor the keychain, where Claude Code
+   keeps the plan sign-in (checked 2026-12-07 with `sandbox-exec`: binding a socket in a writable
+   root is refused, the sign-in item is not found). Until the Project Owner decides whether the
+   profile may allow Unix sockets below the write roots and which keychain access, if any, a
+   Claude Agent session on macOS ends with the sandbox's error; the API key path is unaffected.

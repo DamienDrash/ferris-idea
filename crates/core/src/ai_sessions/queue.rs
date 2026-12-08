@@ -12,7 +12,7 @@ use std::time::Duration;
 use serde::Serialize;
 
 use super::{Inner, Registry, Status, host_status, lock};
-use crate::agent_host::PROMPT_MAX_CHARS;
+use crate::agent_host::{AgentState, PROMPT_MAX_CHARS};
 
 /// Most items of one queue (behaviour 54).
 pub const QUEUE_MAX: usize = 20;
@@ -108,6 +108,9 @@ pub struct Queue {
     removed: Option<(usize, Item)>,
     /// The session's turns at the last look, to see a turn that ended stopped.
     turns: Option<u64>,
+    /// The session's status at the last look: Stop pauses once, when the session becomes
+    /// Stopped, so Resume holds while it stays Stopped (hand test 221 finding b).
+    last: Option<Status>,
 }
 
 /// Checks the text and chips of an item (behaviour 54): within the bounds, no control characters
@@ -318,11 +321,13 @@ impl Queue {
     pub fn observe(&mut self, status: Status, turns: u64, stopped: bool, ended: bool) {
         let new_turn = self.turns.is_some_and(|t| turns > t);
         self.turns = Some(turns);
+        let became_stopped = status == Status::Stopped && self.last != Some(Status::Stopped);
+        self.last = Some(status);
         if ended {
             if self.paused.is_none() {
                 self.paused = Some(Pause::Ended);
             }
-        } else if status == Status::Stopped || (new_turn && stopped) {
+        } else if became_stopped || (new_turn && stopped) {
             self.paused = Some(Pause::Stopped);
         }
     }
@@ -337,9 +342,9 @@ impl Queue {
     }
 
     /// Takes the item that goes now: the first one not being edited, only while the session is
-    /// Ready and the queue not paused (behaviour 52).
+    /// Ready (or Stopped and resumed) and the queue not paused (behaviour 52).
     pub fn due(&mut self, status: Status) -> Option<Item> {
-        if status != Status::Ready || self.paused.is_some() {
+        if !matches!(status, Status::Ready | Status::Stopped) || self.paused.is_some() {
             return None;
         }
         let at = self.items.iter().position(|i| !i.editing)?;
@@ -635,7 +640,9 @@ impl Registry {
                     snap.last_stop_reason.as_deref() == Some("cancelled"),
                     snap.state.ended(),
                 );
-                q.due(status)
+                // Stopped while the agent has not confirmed yet: nothing goes.
+                let waits = matches!(snap.state, AgentState::Idle | AgentState::WaitingForInput);
+                q.due(if waits { status } else { Status::Working })
             };
             let Some(item) = item else {
                 continue;
@@ -774,6 +781,21 @@ mod tests {
         assert_eq!(q.len(), 2);
     }
 
+    /// Hand test 221 finding b: a stopped turn stays Stopped; Resume holds while it does and
+    /// the queue sends.
+    #[test]
+    fn resumed_while_stopped_sends() {
+        let (mut q, _) = three();
+        q.observe(Status::Working, 1, false, false);
+        q.observe(Status::Stopped, 2, true, false);
+        assert_eq!(q.paused(), Some(&Pause::Stopped));
+        q.resume();
+        q.observe(Status::Stopped, 2, true, false);
+        assert_eq!(q.paused(), None, "the same Stop pauses once");
+        assert_eq!(q.due(Status::Stopped).unwrap().text, "one");
+        assert_eq!(q.due(Status::Working), None);
+    }
+
     #[test]
     fn paused_after_stop_until_resumed() {
         let (mut q, _) = three();
@@ -891,7 +913,7 @@ mod tests {
     }
 
     fn fake(r: &Registry, root: &std::path::Path) -> String {
-        use crate::agent_host::{AgentDef, AgentState, plan};
+        use crate::agent_host::{AgentDef, plan};
         let def = AgentDef {
             id: "fake".into(),
             name: None,
@@ -901,8 +923,12 @@ mod tests {
                 env!("CARGO_MANIFEST_DIR")
             )],
             env: vec![],
+            sandbox: Default::default(),
         };
         let p = plan(&def, root, |n| std::env::var_os(n)).unwrap();
+        // The queue's rules are tested on every machine: where the sandbox cannot be applied,
+        // the host's test seam starts the fake agent unconfined (SPEC-0347 v3.2 behaviour 14a).
+        r.host().unconfined_where_no_sandbox();
         let id = r.host().start(&def, p, 4).unwrap();
         r.host()
             .wait(&id, Duration::from_secs(10), |s| {

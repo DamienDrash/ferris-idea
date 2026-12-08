@@ -19,7 +19,7 @@ toml.workspace = true
 
 
 [target."cfg(unix)".dependencies]
-nix = { version = "0.31", default-features = false, features = ["signal", "user"] }
+nix = { version = "0.32", default-features = false, features = ["signal", "user"] }
 
 [lints]
 workspace = true

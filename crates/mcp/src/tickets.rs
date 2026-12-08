@@ -238,6 +238,10 @@ pub struct TicketUpdateArgs {
     pub duration: Option<u32>,
     /// Urgent for the Eisenhower matrix; needs a person's confirmation.
     pub urgent: Option<bool>,
+    /// Rank it just before this item (key or id); needs a person's confirmation.
+    pub rank_before: Option<String>,
+    /// Rank it just after this item (key or id); needs a person's confirmation.
+    pub rank_after: Option<String>,
     /// Only show what would be written (default true); false writes and needs `ticket-write`.
     pub dry_run: Option<bool>,
 }
@@ -266,15 +270,30 @@ pub struct TicketBoardArgs {
     pub set_wip: Option<std::collections::BTreeMap<String, u32>>,
     /// Set the swimlanes: none, assignee or kind.
     pub set_swimlanes: Option<String>,
-    /// Set the board of the workspace: list, board (Kanban), scrum, gantt, eisenhower or flow.
+    /// Set the board of the workspace: list, board (Kanban), scrum, gantt, eisenhower, flow, todo.
     pub set_view: Option<String>,
     /// Set the unit of estimates: points or hours (only a label).
     pub set_estimate_unit: Option<String>,
     /// Set the days ahead of a due date that make an item urgent, 0 to 90.
     pub set_urgent_days: Option<u32>,
+    /// Set the stages (SPEC-0352 v7): adjacent states proposed..blocked under a name with one
+    /// WIP limit; an empty list removes them.
+    pub set_stages: Option<Vec<StageArg>>,
     /// With a set_ argument: only show what would change (default true); false needs the
     /// `settings` right.
     pub dry_run: Option<bool>,
+}
+
+/// A stage of `ticket_board`'s `set_stages`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct StageArg {
+    /// Its name, a label.
+    pub name: String,
+    /// Its states, adjacent in column order.
+    pub states: Vec<String>,
+    /// WIP limit over its states, 1 to 99.
+    pub wip: Option<u32>,
 }
 
 /// Arguments of `ticket_store`.
@@ -541,7 +560,22 @@ impl IdeServer {
         &self,
         store: &Store,
         loaded: &Loaded,
+        plan: Plan,
+        dry_run: Option<bool>,
+        extra: Value,
+    ) -> Result<CallToolResult, McpError> {
+        self.write_ticket_plans(store, loaded, plan, Vec::new(), dry_run, extra)
+            .await
+    }
+
+    /// [`IdeServer::write_ticket_plan_with`] that also writes the rank changes `also` of other
+    /// items under the same confirmation (`SPEC-0352` v7 behaviours 96, 97).
+    async fn write_ticket_plans(
+        &self,
+        store: &Store,
+        loaded: &Loaded,
         mut plan: Plan,
+        mut also: Vec<Plan>,
         dry_run: Option<bool>,
         extra: Value,
     ) -> Result<CallToolResult, McpError> {
@@ -559,7 +593,17 @@ impl IdeServer {
         let dry_run = dry_run.unwrap_or(true);
         let origin = caller_origin(store);
         plan.stamp(&origin);
+        also.iter_mut().for_each(|p| p.stamp(&origin));
         let mut answer = plan_json(&plan, loaded);
+        if !also.is_empty() {
+            answer["also_ranks"] = also
+                .iter()
+                .map(|p| {
+                    let key = loaded.resolve(&p.item.id).ok().map(|t| t.key.clone());
+                    json!({"key": key, "rank": p.item.planning.rank})
+                })
+                .collect();
+        }
         if let Value::Object(extra) = extra {
             for (k, v) in extra {
                 answer[k] = v;
@@ -582,9 +626,11 @@ impl IdeServer {
                 .await?;
             answer["approved_by"] = json!(tk::APPROVER);
         }
-        store
-            .apply(&plan, approved)
-            .map_err(|e| McpError::internal_error(e, None))?;
+        for p in also.iter().chain(std::iter::once(&plan)) {
+            store
+                .apply(p, approved)
+                .map_err(|e| McpError::internal_error(e, None))?;
+        }
         let after = store.load();
         if let Some(t) = after.tickets.iter().find(|t| t.item.id == plan.item.id) {
             answer["key"] = json!(t.key);
@@ -766,7 +812,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Change a ticket in this workspace's store by `key` (or id); empty `assignee` or `parent` clears it. Planning fields (SPEC-0352 v4): `estimate`, `iteration`, `start`, `due` (YYYY-MM-DD), `duration` (days), `urgent`; \"\" or 0 clears; an agent's planning change needs a person's confirmation. States: proposed → ready → assigned → in_progress → in_review → done, plus blocked, failed, cancelled; `assigned` needs an assignee, `done` every criterion met. Dry run by default: returns the changes and `approval_needed`; dry_run=false needs the `ticket-write` right, plus a person's confirmation in the window to finish or cancel, change priority, assign someone else, or edit another's title or description, or change the kind to one other than task, bug, finding or question. Each change is logged in the item's history."
+        description = "Change a ticket in this workspace's store by `key` (or id); empty `assignee` or `parent` clears it. Planning fields (SPEC-0352 v4): `estimate`, `iteration`, `start`, `due` (YYYY-MM-DD), `duration` (days), `urgent`, `rank_before`/`rank_after` (a key); \"\" or 0 clears; an agent's planning change needs a person's confirmation. States: proposed → ready → assigned → in_progress → in_review → done, plus blocked, failed, cancelled; `assigned` needs an assignee, `done` every criterion met. Dry run by default: returns the changes and `approval_needed`; dry_run=false needs the `ticket-write` right, plus a person's confirmation in the window to finish or cancel, change priority, assign someone else, or edit another's title or description, or change the kind to one other than task, bug, finding or question. Each change is logged in the item's history."
     )]
     async fn ticket_update(
         &self,
@@ -823,18 +869,31 @@ impl IdeServer {
             }),
             planning: plan::planning_change(&args)?,
         };
-        let plan = store
+        let (rank, also) = plan::rank_plans(&store, &loaded, &args, unix_time())?;
+        let mut change = change;
+        if rank.is_some() {
+            change.planning.rank = rank;
+        }
+        let mut plan = store
             .plan_update(&loaded, &args.key, change, &caller(), unix_time())
             .map_err(invalid)?;
         if plan.events.is_empty() {
             return Err(invalid("nothing would change"));
         }
-        self.write_ticket_plan(&store, &loaded, plan, args.dry_run)
+        if also.iter().any(|p| !p.approval_needed.is_empty()) {
+            let keys: Vec<String> = also
+                .iter()
+                .filter_map(|p| loaded.resolve(&p.item.id).ok().map(|t| t.key.clone()))
+                .collect();
+            plan.approval_needed
+                .push(format!("ranking {} above it", keys.join(", ")));
+        }
+        self.write_ticket_plans(&store, &loaded, plan, also, args.dry_run, Value::Null)
             .await
     }
 
     #[tool(
-        description = "Kanban board of this workspace's tickets (SPEC-0352 v3): a column per state in table order with `total` (whatever the filter hides), `wip_limit`, `over_limit`, `hidden` (closed cards without show_closed) and cards (key, id, kind, title, priority, assignee, state_verified, lane), at most `limit` each; `lanes` by the user's swimlanes. Filters as ticket_list plus `query` and `show_closed`. Move a card with ticket_update `state`. `set_wip`, `set_swimlanes`, `set_view` (list, board, scrum, gantt, eisenhower, flow), `set_estimate_unit`, `set_urgent_days` change the user's board settings: dry run unless dry_run=false (needs `settings`). Reading needs no right."
+        description = "Kanban board of this workspace's tickets (SPEC-0352 v3): a column per state in table order with `total` (whatever the filter hides), `wip_limit`, `over_limit`, `hidden` (closed cards without show_closed) and cards (key, id, kind, title, priority, assignee, state_verified, lane), at most `limit` each; `lanes` by the user's swimlanes. Filters as ticket_list plus `query` and `show_closed`. Move a card with ticket_update `state`. A stage (v7) is one column over several states; a card dropped there takes the first state the table allows. `set_wip`, `set_stages`, `set_swimlanes`, `set_view` (list, board, scrum, gantt, eisenhower, flow, todo), `set_estimate_unit`, `set_urgent_days` change the user's board settings: dry run unless dry_run=false (needs `settings`). Reading needs no right."
     )]
     async fn ticket_board(
         &self,
@@ -856,7 +915,7 @@ impl IdeServer {
         if let Some(v) = &args.set_view {
             settings.view = board::View::from_name(v).ok_or_else(|| {
                 invalid(format!(
-                    "`{v}` is no board; list, board, scrum, gantt, eisenhower or flow"
+                    "`{v}` is no board; list, board, scrum, gantt, eisenhower, flow or todo"
                 ))
             })?;
             changed = true;
@@ -868,6 +927,24 @@ impl IdeServer {
         }
         if let Some(d) = args.set_urgent_days {
             settings.set_urgent_days(d).map_err(invalid)?;
+            changed = true;
+        }
+        if let Some(stages) = &args.set_stages {
+            let stages = stages
+                .iter()
+                .map(|a| {
+                    Ok(tk::stages::Stage {
+                        name: a.name.trim().to_owned(),
+                        states: a
+                            .states
+                            .iter()
+                            .map(|s| state_named(s))
+                            .collect::<Result<_, McpError>>()?,
+                        wip: a.wip,
+                    })
+                })
+                .collect::<Result<Vec<_>, McpError>>()?;
+            settings.set_stages(stages).map_err(invalid)?;
             changed = true;
         }
         if let Some(l) = &args.set_swimlanes {
@@ -917,6 +994,8 @@ impl IdeServer {
             .map(|c| {
                 json!({
                     "state": c.state,
+                    "stage": c.stage,
+                    "states": c.states,
                     "total": c.total,
                     "shown": c.cards.len(),
                     "wip_limit": c.wip,
@@ -944,6 +1023,7 @@ impl IdeServer {
             "view": settings.view.name(),
             "estimate_unit": settings.estimate_unit.name(),
             "urgent_days": settings.urgent_days,
+            "stages": settings.stages,
             "lanes": b.lanes,
             "settings_file": file,
             "store": self.ticket_store_json(&store),
@@ -1063,9 +1143,12 @@ pub(crate) const TOOL_CONTENT: &[(&str, &[crate::untrusted::Source])] = &[
     ("ticket_update", &[crate::untrusted::Source::Records]),
 ];
 
+pub(crate) mod baseline;
 pub(crate) mod boards;
 pub(crate) mod export;
 pub(crate) mod graph;
+pub(crate) mod lean;
 pub(crate) mod messages;
 pub(crate) mod plan;
+pub(crate) mod roadmap;
 pub(crate) mod team;

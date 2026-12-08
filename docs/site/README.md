@@ -33,7 +33,8 @@ The scripts set `ASTRO_TELEMETRY_DISABLED=1`: the site's build sends nothing to 
 | Path | What it is |
 |---|---|
 | `src/content/docs/` | the pages (`.mdx`), one folder per section; a page with `draft: true` is not published |
-| `src/content/docs/zh-cn/` | pages translated into Simplified Chinese, each marked with its English source (`docs/TRANSLATIONS.md`); a page without a translation is shown in English |
+| `src/content/docs/<locale>/` | translated pages (`zh-cn`, `de`, `bg`), each marked with its English source (`docs/TRANSLATIONS.md`); a page without a translation is shown in English |
+| `src/locales/<locale>.json` | one translated language: its name, tag, direction, review state, footer notice and sidebar labels; `src/content/i18n/<lang>.json` holds Starlight's interface strings for a language Starlight does not ship |
 | `src/sidebar.mjs` | the information architecture: sections and guide groups |
 | `src/components/` | the building blocks below; `overrides/` replaces parts of Starlight (the footer) |
 | `src/content/tours/<id>/` | a tour: `script.json` (what to record), `tour.json` (what was recorded) and its frames |

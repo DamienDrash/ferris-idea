@@ -11,13 +11,7 @@ use crate::{ConnectionProfile, Credentials, Dialect, SslMode};
 
 /// Name of an SSL mode as written in profiles.
 pub(crate) fn mode_name(mode: SslMode) -> &'static str {
-    match mode {
-        SslMode::Disable => "disable",
-        SslMode::Prefer => "prefer",
-        SslMode::Require => "require",
-        SslMode::VerifyCa => "verify-ca",
-        SslMode::VerifyFull => "verify-full",
-    }
+    mode.name()
 }
 
 /// Whether `host` reaches its server through this machine's loopback (`SPEC-0016` v3 behaviour 3):

@@ -1,0 +1,58 @@
+---
+# translation-of: docs/site/src/content/docs/index.mdx blob: b83569916c0e405754ea1bc1c872ecfb77cdd3d7 review: needed
+title: Ferris-IDEA-Dokumentation
+description: Ferris IDEA ist eine Rust-native IDE mit eingebautem SQL-Client, in der du und die KI deiner Wahl gemeinsam Software baut. Installiere sie, lerne sie kennen und schlag jedes Werkzeug und jedes Tastenkürzel nach.
+template: splash
+editUrl: false
+hero:
+  title: Deine IDE. Deine Datenbank. Dein Modell.
+  tagline: Eine Rust-native IDE mit eingebautem SQL-Client, in der du und die KI deiner Wahl gemeinsam Software baut.
+  actions:
+    - text: Ferris IDEA installieren
+      link: start/install/
+      icon: right-arrow
+    - text: MCP-Werkzeuge durchsuchen
+      link: reference/mcp-tools/
+      variant: minimal
+    - text: Quellcode auf GitHub
+      link: https://github.com/DamienDrash/ferris-idea
+      icon: external
+      variant: minimal
+---
+import { CardGrid, LinkCard } from '@astrojs/starlight/components';
+import Screenshot from '../../../components/Screenshot.astro';
+import hero from '../../../../../images/shot-1-hero-dark.png';
+import tools from '../../../generated/mcp-tools.json';
+
+<Screenshot
+  src={hero}
+  wide
+  alt="Ferris-IDEA-Fenster mit einem kleinen Java-Projekt: links der Project-Baum, im Editor hält das Programm an einem Breakpoint in Warehouse.java mit den Variablenwerten neben dem Code, darunter das Debug-Toolfenster mit zwei Stack-Frames und den Variablen batch, ordered, item, fresh, this und items"
+  what="Ein Java-Programm, angehalten an einem Breakpoint, mit Inline-Werten und dem Debug-Toolfenster"
+  how="Demo-Projekt, Theme Ferris IDEA Dark"
+  build="Debug-Build von Commit 970f18e3"
+  date="2026-11-14"
+/>
+
+{/* Links in component props and in the hero are not rewritten for the base path: on this page
+    they are written relative to /de/ (CONTRIBUTING-CONTENT.md). */}
+
+Ferris IDEA ist eine quelloffene Desktop-IDE, geschrieben in Rust: Editor, Code-Intelligenz über
+Language Server, Debugger, Git, Datenbankwerkzeuge (SQL-Client), HTTP-Client und Terminal in einem
+Fenster. Dieselben Funktionen stehen den KI-Agenten, die du verbindest, als MCP-Werkzeuge zur
+Verfügung, und jedes Werkzeug, das etwas ändert, prüft vorher die Rechte, die du vergeben hast.
+Die deutschen Seiten sind Übersetzungen der englischen Dokumentation; wo sie abweichen, gilt die
+englische Fassung. Seiten ohne Übersetzung erscheinen auf Englisch.
+
+## Wo du anfängst
+
+<CardGrid>
+  <LinkCard title="Erste Schritte" href="start/install/" description="Installation auf macOS oder Linux, oder der Headless-Server im Container." />
+  <LinkCard title="KI-Agenten verbinden" href="start/connect-an-agent/" description="Claude Code, Cursor oder einen anderen MCP-Client mit einem Projekt verbinden und das erste Recht vergeben." />
+  <LinkCard title="Arbeit auf Boards planen" href="guides/planning/boards/" description="Dieselben Tickets als Liste, Kanban, Scrum, Gantt oder Eisenhower-Matrix (Englisch)." />
+  <LinkCard title="MCP-Werkzeuge" href="reference/mcp-tools/" description={`Alle ${tools.count || ''} Werkzeuge, die ein Agent aufrufen kann, mit ihren Argumenten und den Rechten, die sie brauchen (Englisch).`} />
+  <LinkCard title="Tastenkürzel" href="reference/keyboard-shortcuts/" description="Finde ein Tastenkürzel über seinen Namen, oder drück die Tasten, um die Aktion zu finden (Englisch)." />
+  <LinkCard title="Wie der Aufruf eines Agenten geprüft wird" href="explanation/agent-calls/" description="Rechte, Probeläufe (dry run), Projektvertrauen und das Protokoll ändernder Aufrufe (Englisch)." />
+  <LinkCard title="Kosten und Vergleich" href="explanation/comparison/" description="Was die Lizenz jeder IDE für dein Team kostet, nebeneinander (Englisch)." />
+  <LinkCard title="Fragen und Antworten" href="faq/" description="Sicherheit, Agenten und Modelle, Offline-Betrieb, Kosten und Lizenz." />
+</CardGrid>

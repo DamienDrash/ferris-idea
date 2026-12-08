@@ -21,11 +21,17 @@ use sha2::{Digest, Sha256};
 
 use crate::lifecycle::write_atomic;
 
+pub mod baseline;
 pub mod board;
 pub mod cfd;
 pub mod export;
+pub mod lean;
 pub mod plan_boards;
 pub mod planning;
+pub mod rank;
+pub mod roadmap;
+pub mod stages;
+pub mod todo;
 
 use crate::permissions::{GRANT_FILE, inside_workspace};
 use planning::{Iteration, Planning, PlanningChange};
@@ -710,6 +716,7 @@ struct RawItem {
     duration: Option<u32>,
     #[serde(default)]
     urgent: bool,
+    rank: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -778,6 +785,7 @@ pub fn parse_item(text: &str) -> Result<Item, String> {
             due: r.due,
             duration: r.duration,
             urgent: r.urgent,
+            rank: r.rank,
         },
     })
 }

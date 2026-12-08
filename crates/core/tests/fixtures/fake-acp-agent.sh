@@ -3,6 +3,7 @@
 # credentials. It answers the host's requests line by line and acts on the prompt text:
 #   needs-approval  asks a permission request and reports the answer
 #   max-tokens      ends the turn with stop reason max_tokens
+#   ask-question    asks through its own question tool, as Antigravity does, and ends the turn
 #   fs              asks the host for fs/read_text_file and reports whether it was refused
 #   env             reports whether variables of the test process reached it
 #   garbage         writes a line that is no JSON-RPC and leaves the turn open
@@ -64,6 +65,11 @@ while IFS= read -r line; do
           say "asked twice"; answer "$id" end_turn
           ;;
         max-tokens) say "partial"; answer "$id" max_tokens ;;
+        ask-question)
+          printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"tool_call","toolCallId":"q1","title":"Run ask_question","kind":"other","status":"pending","rawInput":{"questions":[{"options":["a.txt","b.txt"],"question":"Which file name?"}]}}}}\n'
+          say "Which file name do you want?\\n- [1] a.txt\\n- [2] b.txt\\n"
+          answer "$id" end_turn
+          ;;
         fs)
           printf '{"jsonrpc":"2.0","id":901,"method":"fs/read_text_file","params":{"sessionId":"s1","path":"/etc/hosts"}}\n'
           await 901

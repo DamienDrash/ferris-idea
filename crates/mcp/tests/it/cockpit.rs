@@ -1018,6 +1018,10 @@ async fn waiting_approvals_counts_the_sessions() {
     );
     assert_eq!(agents(&none), json!(0), "{none}");
     assert_eq!(cockpit::waiting_approvals(&root), 0);
+    // The rest starts a hosted agent, which needs the SPEC-0347 sandbox (SPEC-0348 v4 behaviour 40).
+    if !super::agent_host::hostable() {
+        return;
+    }
 
     std::fs::write(
         host_file(&root.with_extension("agent-permissions.toml")),

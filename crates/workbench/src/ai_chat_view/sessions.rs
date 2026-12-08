@@ -443,6 +443,56 @@ impl AiChatView {
             })
     }
 
+    /// "Claude via: API key · My plan" beside a Claude chat's model (`SPEC-0368` behaviour 1):
+    /// one click switches; the first switch to the plan asks in the settings (behaviour 3). Only
+    /// the person switches (`Effect::Trust`).
+    fn claude_via(cx: &mut Context<Self>) -> Option<AnyElement> {
+        let ai = crate::appearance::ide_settings(cx).ai;
+        if ferris_idea_ai::subscription::Cli::from_id(&ai.subscription)
+            != Some(ferris_idea_ai::subscription::Cli::Claude)
+        {
+            return None;
+        }
+        let p = Palette::current();
+        let plan = ai.claude_backend() == ferris_idea_core::ClaudeBackend::Plan;
+        let label = if plan { "via My plan" } else { "via API key" };
+        Some(
+            div()
+                .id("ai-claude-via")
+                .flex_none()
+                .px_1()
+                .rounded(px(4.))
+                .text_xs()
+                .text_color(c(p.ui_dim))
+                .hover(|s| s.bg(c(p.tree_hover)))
+                .relative()
+                .semantics(
+                    Semantics::new(Role::Button)
+                        .name("Claude via: API key · My plan")
+                        .value(if plan { "My plan" } else { "API key" })
+                        .test_id("ai-claude-via")
+                        .action(AxAction::Click)
+                        .effects(&[Effect::Trust]),
+                )
+                .child(label)
+                .on_click(cx.listener(move |_, _: &gpui::ClickEvent, _, cx| {
+                    cx.stop_propagation();
+                    let mut s = crate::appearance::ide_settings(cx);
+                    if plan {
+                        s.ai.claude_backend = Some(ferris_idea_core::ClaudeBackend::ApiKey);
+                    } else if s.ai.claude_plan_confirmed {
+                        s.ai.claude_backend = Some(ferris_idea_core::ClaudeBackend::Plan);
+                    } else {
+                        cx.emit(super::AiChatEvent::SwitchClaudeToPlan);
+                        return;
+                    }
+                    let _ = crate::appearance::set_ide_settings(s, cx);
+                    cx.notify();
+                }))
+                .into_any_element(),
+        )
+    }
+
     /// The header's switcher: the shown session's icon, name, title and status word; the title
     /// is shortened first (behaviour 2).
     pub(super) fn switcher_button(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -462,6 +512,8 @@ impl AiChatView {
             .id("ai-session-switcher")
             .flex_1()
             .min_w_0()
+            // Nothing of the switcher draws over the needs-you count (hand test 221 finding h).
+            .overflow_hidden()
             .h(px(22.))
             .px_1()
             .flex()
@@ -483,29 +535,31 @@ impl AiChatView {
             )
             .when_some(shown.clone(), |d, s| d.child(Self::status_icon(&s)))
             .when(chat, |d| {
-                d.child(div().flex_none().child("Chat ·")).child(
-                    div()
-                        .id("ai-model")
-                        .min_w_0()
-                        .truncate()
-                        .text_color(c(p.ui_muted))
-                        .relative()
-                        .semantics(
-                            Semantics::new(Role::Label)
-                                .name(model.clone())
-                                .description(details.join("\n"))
-                                .test_id("ai-model"),
-                        )
-                        .child(model.clone())
-                        .tip_text(
-                            "ai-model-tip",
-                            ferris_idea_ui::tooltip::Tip {
-                                title: model.clone(),
-                                shortcut: String::new(),
-                                details,
-                            },
-                        ),
-                )
+                d.child(div().flex_none().child("Chat ·"))
+                    .child(
+                        div()
+                            .id("ai-model")
+                            .min_w_0()
+                            .truncate()
+                            .text_color(c(p.ui_muted))
+                            .relative()
+                            .semantics(
+                                Semantics::new(Role::Label)
+                                    .name(model.clone())
+                                    .description(details.join("\n"))
+                                    .test_id("ai-model"),
+                            )
+                            .child(model.clone())
+                            .tip_text(
+                                "ai-model-tip",
+                                ferris_idea_ui::tooltip::Tip {
+                                    title: model.clone(),
+                                    shortcut: String::new(),
+                                    details,
+                                },
+                            ),
+                    )
+                    .when_some(Self::claude_via(cx), |d, via| d.child(via))
             })
             .when(!chat, |d| {
                 let text = match &shown {
@@ -514,7 +568,8 @@ impl AiChatView {
                 };
                 d.child(
                     div()
-                        .flex_none()
+                        .min_w_0()
+                        .truncate()
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(text),
                 )
@@ -911,6 +966,24 @@ impl AiChatView {
                     },
                 ))
             }))
+            // SPEC-0368 behaviour 5: only with the plan chosen.
+            .when(ferris_idea_ai::claude_on_plan(&ai), |d| {
+                d.child(
+                    item(
+                        "ai-new-claude-plan".into(),
+                        "Claude Agent (your plan)".into(),
+                        Effect::Run,
+                    )
+                    .on_click(cx.listener(
+                        |this, _: &gpui::ClickEvent, _, cx| {
+                            this.popup = None;
+                            if let Some(agents) = this.agents.clone() {
+                                agents.update(cx, |a, cx| a.start_claude_plan(false, cx));
+                            }
+                        },
+                    )),
+                )
+            })
             .when(claude, |d| {
                 d.child(
                     item(

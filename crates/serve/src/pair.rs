@@ -194,6 +194,8 @@ pub struct PairOptions {
     pub qr: bool,
     /// A `<folder>` was given.
     pub has_folder: bool,
+    /// The run folder of the control socket (`SPEC-0364` v2 behaviour 19).
+    pub run_dir: Option<PathBuf>,
 }
 
 /// `link` as a QR code in block characters (`ADR-0025` §2); the link is printed beside it.
@@ -342,19 +344,18 @@ pub fn run(set: Option<WorkspaceSet>, state: &Path, o: PairOptions) -> ExitCode 
         );
         return ExitCode::from(2);
     };
+    let served = set.workspaces();
     if let Some(ids) = &o.grant_workspaces
-        && let Some(unknown) = ids
-            .iter()
-            .find(|id| set.workspaces().iter().all(|w| &w.id != *id))
+        && let Some(unknown) = ids.iter().find(|id| served.iter().all(|w| &w.id != *id))
     {
-        let known: Vec<&str> = set.workspaces().iter().map(|w| w.id.as_str()).collect();
+        let known: Vec<&str> = served.iter().map(|w| w.id.as_str()).collect();
         eprintln!(
             "error: --grant-workspaces names {unknown}, which is not served; the workspaces are {}",
             known.join(", ")
         );
         return ExitCode::from(2);
     }
-    for w in set.workspaces() {
+    for w in &served {
         if let Some(root) = &w.root {
             eprintln!("workspace {}: {}", w.id, root.display());
         }
@@ -371,8 +372,11 @@ pub fn run(set: Option<WorkspaceSet>, state: &Path, o: PairOptions) -> ExitCode 
         grant: o.grant,
         workspaces: o.grant_workspaces,
     });
+    let control_set = set.clone();
     match listen(options, store, set, console) {
         Ok(running) => {
+            let _control =
+                crate::control_socket(o.run_dir.as_deref(), running.addr.port(), control_set);
             while !running.stopped() {
                 std::thread::sleep(std::time::Duration::from_millis(200));
             }

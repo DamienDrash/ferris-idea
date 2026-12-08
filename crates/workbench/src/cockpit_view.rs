@@ -7,6 +7,9 @@
 //! background (`workbench_cockpit.rs`).
 
 use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use ferris_idea_core::tickets::export::Format;
 
 use ferris_idea_core::cockpit_settings::{CockpitSettings, THRESHOLD_VALUES};
 use ferris_idea_ui::tooltip::Control;
@@ -24,6 +27,8 @@ use crate::workbench_view::c;
 
 static REFRESH: Control = Control::new("cockpit-refresh", "Refresh")
     .detail("Computes the cockpit again; fetches connected pull requests");
+static EXPORT: Control = Control::new("cockpit-export", "Export")
+    .detail("Copies or saves the cockpit as CSV or Markdown");
 static CUSTOMIZE: Control = Control::new("cockpit-customize", "Customize")
     .detail("Chooses the tiles, their order, the period and the thresholds");
 
@@ -44,6 +49,10 @@ pub struct CockpitToolView {
     fields: BTreeMap<String, Entity<EditorView>>,
     /// Why Apply Thresholds saved nothing.
     problem: Option<String>,
+    /// Export ▾ is open (v4 behaviour 27).
+    exporting: bool,
+    /// What the last export did.
+    info: Option<String>,
 }
 
 impl EventEmitter<CockpitEvent> for CockpitToolView {}
@@ -58,6 +67,8 @@ impl CockpitToolView {
             focus: cx.focus_handle(),
             fields: BTreeMap::new(),
             problem: None,
+            exporting: false,
+            info: None,
         }
     }
 
@@ -128,6 +139,61 @@ impl CockpitToolView {
         if let Some(f) = self.fields.get(name).cloned() {
             f.update(cx, |f, cx| f.set_text(text, cx));
         }
+        cx.notify();
+    }
+
+    /// The cockpit as text in `format`; `None` before a computation (v4 behaviour 27).
+    pub fn export_text(&self, format: Format) -> Option<String> {
+        Some(self.model.export()?.text(format))
+    }
+
+    /// What the last export did.
+    pub fn export_info(&self) -> Option<&str> {
+        self.info.as_deref()
+    }
+
+    /// Copy as CSV or Markdown: the cockpit on the clipboard.
+    pub fn copy_export(&mut self, format: Format, cx: &mut Context<Self>) {
+        self.info = Some(match self.export_text(format) {
+            Some(text) => {
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+                format!("Copied the cockpit as {}", format_label(format))
+            }
+            None => "Nothing to export yet".into(),
+        });
+        self.exporting = false;
+        cx.notify();
+    }
+
+    /// Save as CSV or Markdown…: asks for the file in the system's save dialog, then writes it.
+    pub fn save_export(&mut self, format: Format, window: &mut Window, cx: &mut Context<Self>) {
+        let home = std::env::var_os("HOME").map_or_else(|| PathBuf::from("/"), PathBuf::from);
+        let name = format!("cockpit.{}", format.extension());
+        let chosen = cx.prompt_for_new_path(&home, Some(&name));
+        self.exporting = false;
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(target))) = chosen.await else {
+                return;
+            };
+            let _ = this.update(cx, |this, cx| this.save_export_to(format, &target, cx));
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Writes the cockpit to `target` through a rename and says so.
+    pub fn save_export_to(&mut self, format: Format, target: &Path, cx: &mut Context<Self>) {
+        self.info = Some(match self.export_text(format) {
+            Some(text) => match ferris_idea_core::write_atomic(target, text) {
+                Ok(()) => format!(
+                    "Saved the cockpit as {} to {}",
+                    format_label(format),
+                    target.display()
+                ),
+                Err(e) => format!("Could not write {}: {e}", target.display()),
+            },
+            None => "Nothing to export yet".into(),
+        });
         cx.notify();
     }
 
@@ -315,6 +381,49 @@ impl CockpitToolView {
                     .name(t.title.clone())
                     .test_id("cockpit-detail"),
             )
+    }
+
+    /// The row of Export ▾: Copy and Save as CSV or Markdown (v4 behaviour 27).
+    fn export_row(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let entries: Vec<_> = [
+            ("cockpit-export-copy-csv", "Copy as CSV", Format::Csv, false),
+            (
+                "cockpit-export-copy-markdown",
+                "Copy as Markdown",
+                Format::Markdown,
+                false,
+            ),
+            ("cockpit-export-save-csv", "Save as CSV…", Format::Csv, true),
+            (
+                "cockpit-export-save-markdown",
+                "Save as Markdown…",
+                Format::Markdown,
+                true,
+            ),
+        ]
+        .into_iter()
+        .map(|(id, title, format, save)| {
+            let b = self.button(id.into(), title.into(), false, cx, move |this, cx| {
+                if !save {
+                    this.copy_export(format, cx);
+                }
+            });
+            if save {
+                b.on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
+                    this.save_export(format, window, cx);
+                }))
+            } else {
+                b
+            }
+        })
+        .collect();
+        div()
+            .flex_none()
+            .px_2()
+            .pb_1()
+            .flex()
+            .gap_1()
+            .children(entries)
     }
 
     /// The order of the chosen tiles with ↑ and ↓ (v4 behaviour 25).
@@ -545,6 +654,19 @@ impl Render for CockpitToolView {
                 move |this, cx| this.set_customizing(!customizing, cx),
             )
             .tip(&CUSTOMIZE);
+        let exporting = self.exporting;
+        let export = self
+            .button(
+                EXPORT.name.into(),
+                EXPORT.title.into(),
+                exporting,
+                cx,
+                move |this, cx| {
+                    this.exporting = !exporting;
+                    cx.notify();
+                },
+            )
+            .tip(&EXPORT);
         let message = if !self.model.computed() {
             Some(COMPUTING.to_owned())
         } else {
@@ -572,8 +694,20 @@ impl Render for CockpitToolView {
                     .gap_1()
                     .items_center()
                     .child(refresh)
-                    .child(customize),
+                    .child(customize)
+                    .child(export),
             )
+            .when(self.exporting, |d| d.child(self.export_row(cx)))
+            .when_some(self.info.clone(), |d, line| {
+                d.child(
+                    div()
+                        .id("cockpit-export-info")
+                        .flex_none()
+                        .px_3()
+                        .text_color(c(p.ui_dim))
+                        .child(line),
+                )
+            })
             .when(customizing, |d| d.child(self.customize(cx)))
             .when_some(message, |d, text| {
                 d.child(
@@ -611,5 +745,12 @@ impl Render for CockpitToolView {
                     )
                     .child(self.detail()),
             )
+    }
+}
+
+fn format_label(format: Format) -> &'static str {
+    match format {
+        Format::Csv => "CSV",
+        Format::Markdown => "Markdown",
     }
 }

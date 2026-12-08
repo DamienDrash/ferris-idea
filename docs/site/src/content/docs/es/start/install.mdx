@@ -1,0 +1,82 @@
+---
+# translation-of: docs/site/src/content/docs/start/install.mdx blob: b2327226d12ddbd7bdb622658c6d1ae160cfa585 review: needed
+title: Instalar Ferris IDEA
+description: Instala la app firmada de macOS, los paquetes de Linux o el servidor MCP headless como contenedor, y comprueba lo que has descargado.
+sidebar:
+  order: 1
+---
+import Command from '../../../../components/Command.astro';
+import Status from '../../../../components/Status.astro';
+
+Ferris IDEA no necesita cuenta, clave de licencia ni inicio de sesión. Elige tu plataforma abajo; la
+elección se aplica a todos los comandos de este sitio. Las palabras de estado se mantienen en inglés:
+**Works** (funciona), **Experimental** (experimental), **In progress** (en curso), **Planned**
+(previsto), **Not planned** (no previsto).
+
+| Plataforma | Qué obtienes | Estado |
+|---|---|---|
+| macOS en Apple Silicon | la ventana y el comando `ferris-idea`, firmados y notarizados | <Status is="works" /> |
+| Linux x86_64 y aarch64 | AppImage, paquete Debian o archivo portátil; la ventana solo está verificada en macOS | <Status is="works" /> |
+| Contenedor (Linux x86_64 y aarch64) | el servidor MCP headless para una carpeta montada, sin ventana | <Status is="works" /> |
+| Windows | todavía no hay compilación para Windows que empaquetar | <Status is="planned" /> |
+
+## Instalar
+
+<Command
+  macos="brew install --cask damiendrash/tap/ferris-idea"
+  linux={'# Debian 13, Ubuntu 24.04 or later; download the .deb for your architecture first\nsudo apt install ./ferris-idea_*_amd64-unsigned.deb\n\n# or the AppImage, on any distribution with glibc 2.39 or later\nchmod +x ferris-idea-*-x86_64-unsigned.AppImage\n./ferris-idea-*-x86_64-unsigned.AppImage'}
+  container={'docker run -i --rm -v "$PWD:/workspace" ghcr.io/damiendrash/ferris-idea'}
+/>
+
+- **macOS sin Homebrew:** descarga `FerrisIDEA-<version>-macos-arm64.dmg` de la
+  [última versión publicada](https://github.com/DamienDrash/ferris-idea/releases/latest), ábrelo y
+  arrastra Ferris IDEA a la carpeta Aplicaciones. El programa de línea de comandos está dentro de la
+  app: `/Applications/FerrisIDEA.app/Contents/MacOS/ferris-idea`.
+- **Los archivos de Linux** están en la [última versión publicada](https://github.com/DamienDrash/ferris-idea/releases/latest):
+  `ferris-idea_<version>_amd64-unsigned.deb` y `…_arm64-unsigned.deb`,
+  `ferris-idea-<version>-x86_64-unsigned.AppImage` y `…-aarch64-unsigned.AppImage`, y los archivos
+  portátiles `ferris-idea-<version>-linux-x86_64-unsigned.tar.gz` y `…-aarch64-unsigned.tar.gz`.
+  El paquete Debian necesita Debian 13 o Ubuntu 24.04 o posterior; la AppImage, glibc 2.39 o posterior.
+- **El contenedor** inicia el servidor MCP por la entrada y salida estándar para la carpeta montada en
+  `/workspace`. No tiene ventana ni ninguno de los programas que inician las herramientas (Git,
+  compiladores, servidores de lenguaje, depuradores); esas herramientas informan de que falta el
+  programa. Los archivos que escribe en la carpeta montada pertenecen al usuario 65532, salvo que
+  añadas `--user "$(id -u):$(id -g)"`.
+
+## Comprobar lo que has descargado
+
+La app de macOS está firmada con un Developer ID, notarizada y con el ticket grapado (stapled); macOS
+la comprueba al abrirla. Los archivos de Linux llevan `-unsigned` en el nombre: lo que los respalda es
+la procedencia de compilación (build provenance) que GitHub registra para el flujo de trabajo de
+release, y las sumas de comprobación del release.
+
+<Command
+  linux={'sha256sum -c --ignore-missing SHA256SUMS\ngh attestation verify ferris-idea_*_amd64-unsigned.deb --repo DamienDrash/ferris-idea'}
+  container="gh attestation verify oci://ghcr.io/damiendrash/ferris-idea:latest --repo DamienDrash/ferris-idea"
+/>
+
+## Comprobar que funciona
+
+<Command
+  macos="/Applications/FerrisIDEA.app/Contents/MacOS/ferris-idea --version"
+  linux="ferris-idea --version"
+  container="docker run --rm ghcr.io/damiendrash/ferris-idea --version"
+/>
+
+La respuesta indica la versión y la etapa, por ejemplo `ferris-idea 1.6.0 (stable)`.
+
+## Compilar desde el código fuente
+
+Para compilar necesitas Git, la toolchain stable de Rust con `rustfmt` y `clippy` (Rust 1.89 o
+posterior, mediante [rustup](https://rustup.rs)), en macOS las Xcode Command Line Tools y en Linux un
+compilador de C y C++, `pkg-config`, las cabeceras de OpenSSL y las bibliotecas del toolkit de
+ventanas. La lista completa y los pasos están en la sección del README
+[Build from Source](https://github.com/DamienDrash/ferris-idea#build-from-source) (en inglés).
+
+## Siguientes pasos
+
+- Abrir el primer proyecto: [Tu primer proyecto](/es/start/first-project/) (en inglés).
+- Conectar un agente: [Conectar un agente de IA](/es/start/connect-an-agent/).
+- Todos los comandos del programa: [Línea de comandos](/es/reference/cli/) (en inglés).
+- Qué puede hacer un agente en tus proyectos y cómo se lo permites:
+  [Cómo se comprueba la llamada de un agente](/es/explanation/agent-calls/) (en inglés).

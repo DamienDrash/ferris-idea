@@ -1,0 +1,118 @@
+//! The window's language (`SPEC-0369` AK-6, AK-7, AK-12, AK-14): a process that chose nothing
+//! speaks English; a newly chosen language shows in the Welcome window and the settings at the
+//! next frame, without a restart; Settings › Appearance › Language saves the choice, and
+//! `FERRIS_IDEA_LANG` beats it. The language is one value for the whole process, so this test has
+//! a process of its own; the user's settings are never read or written.
+//!
+//! Window tests need gpui's test support, which the workspace enables on macOS only.
+
+#![cfg(target_os = "macos")]
+
+use std::path::PathBuf;
+
+use ferris_idea_workbench::appearance::{IdeSettingsFile, ThemeFile, ide_settings};
+use ferris_idea_workbench::keymaps::UserKeymapFile;
+use ferris_idea_workbench::language;
+use ferris_idea_workbench::project_windows::{QuitsInHarness, RecentProjectsFile};
+use ferris_idea_workbench::settings_model::Page;
+use ferris_idea_workbench::welcome_view::{WelcomePluginsDir, WelcomeView, show, welcome_window};
+use gpui::{AppContext, TestAppContext, WindowHandle};
+
+fn folder() -> PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "ferris-idea-language-switch-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("plugins")).unwrap();
+    dir.canonicalize().unwrap()
+}
+
+/// Draws the window and returns its title as drawn.
+fn drawn(handle: WindowHandle<WelcomeView>, cx: &mut TestAppContext) -> String {
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| window.draw(cx).clear())
+        .unwrap();
+    handle
+        .read_with(cx, |view, _| view.shown_title().to_owned())
+        .unwrap()
+}
+
+/// SPEC-0369 AK-6, AK-7, AK-12, AK-14.
+#[gpui::test]
+fn a_chosen_language_shows_at_the_next_frame(cx: &mut TestAppContext) {
+    let dir = folder();
+    let file = dir.join("settings.toml");
+    {
+        let dir = dir.clone();
+        let file = file.clone();
+        cx.update(move |cx| {
+            cx.set_global(RecentProjectsFile(dir.join("recent-projects")));
+            cx.set_global(IdeSettingsFile(file));
+            cx.set_global(ThemeFile(dir.join("theme")));
+            cx.set_global(UserKeymapFile(dir.join("keymap.toml")));
+            cx.set_global(WelcomePluginsDir(dir.join("plugins")));
+            cx.set_global(QuitsInHarness::default());
+        });
+    }
+    cx.update(show);
+    let handle = cx
+        .update(|cx| welcome_window(cx))
+        .expect("the Welcome window");
+
+    // AK-14: nothing chose a language, whatever the machine's.
+    assert_eq!(ferris_idea_i18n::current_language(), "en");
+    assert_eq!(drawn(handle, cx), "Welcome to Ferris IDEA");
+
+    // AK-6, AK-12: each first language at the next frame, in the same window.
+    for (tag, title) in [
+        ("de", "Willkommen bei Ferris IDEA"),
+        ("bg", "Добре дошли в Ferris IDEA"),
+        ("zh-CN", "欢迎使用 Ferris IDEA"),
+        ("en", "Welcome to Ferris IDEA"),
+    ] {
+        assert_eq!(ferris_idea_i18n::set_language(tag), tag);
+        cx.update(|cx| cx.refresh_windows());
+        assert_eq!(drawn(handle, cx), title, "{tag}");
+    }
+
+    // Settings › Appearance › Language: System first; a step saves the next choice.
+    handle
+        .update(cx, |view, window, cx| {
+            view.open_settings(Page::Appearance, window, cx)
+        })
+        .unwrap();
+    drawn(handle, cx);
+    let row = cx.update(|cx| language::shown(&ide_settings(cx).appearance.language));
+    assert!(row.starts_with("System ("), "{row}");
+    let dialog = handle
+        .read_with(cx, |view, _| view.settings_dialog())
+        .unwrap()
+        .expect("the settings dialog");
+    dialog.update(cx, |v, cx| {
+        v.step_language(1, cx);
+        v.step_language(1, cx);
+    });
+    let chosen = cx.update(|cx| ide_settings(cx)).appearance.language;
+    let saved = ferris_idea_core::load_ide_settings(&file)
+        .appearance
+        .language;
+    assert_eq!(chosen, saved, "the choice is saved");
+    assert_ne!(chosen, "system");
+
+    // AK-7: FERRIS_IDEA_LANG, set for every program Cargo runs, beats the setting; without it the
+    // chosen language shows.
+    let pinned = std::env::var(ferris_idea_i18n::ENV)
+        .ok()
+        .filter(|v| !v.trim().is_empty());
+    let title = drawn(handle, cx);
+    match pinned.as_deref() {
+        Some("en") => {
+            assert_eq!(ferris_idea_i18n::current_language(), "en");
+            assert_eq!(title, "Welcome to Ferris IDEA");
+        }
+        Some(_) => {}
+        None => assert_eq!(ferris_idea_i18n::current_language(), chosen),
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

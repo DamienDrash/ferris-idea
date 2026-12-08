@@ -6,6 +6,7 @@
 //! nothing listens on the network. `--wss` (`SPEC-0325`) starts the secure WebSocket endpoint for
 //! browsers: TLS only, authenticated, on loopback unless the network is explicitly allowed.
 
+pub mod control;
 pub mod device;
 pub mod pair;
 pub mod wss;
@@ -15,7 +16,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
-use ferris_idea_session::{Backend, BackendConfig, Transport};
+use ferris_idea_session::{Backend, BackendConfig, Transport, WorkspaceSet};
 
 /// Whether `arg` asks for the usage: `--help` or `-h` (`SPEC-0321` v6 behaviour 1a).
 pub fn is_help(arg: &str) -> bool {
@@ -25,13 +26,15 @@ pub fn is_help(arg: &str) -> bool {
 /// The usage of `ferris-idea serve` (and `ferris-idea-serve serve`), printed by `--help`
 /// (`SPEC-0321` v6 behaviour 1a): every option the parser accepts.
 pub const SERVE_USAGE: &str = "\
-usage: ferris-idea serve [<folder>] --stdio [--state-dir <dir>] [--run-dir <dir>] [--reattach-minutes <n>]
+usage: ferris-idea serve [<folder>…] --stdio [--state-dir <dir>] [--run-dir <dir>] [--reattach-minutes <n>]
        ferris-idea serve <folder>… --pair [--listen <addr>:<port>] [--allow-network] [--new-device]
                       [--grant <rights>] [--grant-workspaces <ids>] [--key-file] [--qr]
-       ferris-idea serve [<folder>] --wss --wss-cert <file> --wss-key <file> --wss-origin <origin>…
+       ferris-idea serve <folder>… --wss --wss-cert <file> --wss-key <file> --wss-origin <origin>…
                       [--wss-rights <rights>] [--wss-secret-file <file>] [--listen <addr>:<port>]
                       [--allow-network]
        ferris-idea serve --attach <session> [--run-dir <dir>]
+       ferris-idea serve --add-workspace <folder> | --remove-workspace <id or folder>
+                      [--listen <addr>:<port>] [--run-dir <dir>]
        ferris-idea serve --devices | --revoke <fingerprint> | --rights <fingerprint> <rights>
                       | --device-log | --device-log-of <fingerprint> | --access-off  [--key-file]
        ferris-idea serve --grant-workspace <fingerprint> <folder> <rights>
@@ -42,10 +45,13 @@ usage: ferris-idea serve [<folder>] --stdio [--state-dir <dir>] [--run-dir <dir>
 The headless backend of a remote project.
 modes:
   --stdio                     speak the session protocol on standard input and output (SSH)
-  --pair                      listen for paired devices, encrypted; loopback unless allowed;
-                              several folders are served as separate workspaces (at most 16)
+  --pair                      listen for paired devices, encrypted; loopback unless allowed
   --wss                       serve browsers over secure WebSocket; TLS only, authenticated
   --attach <session>          bridge standard input and output to a waiting session
+several folders are served as separate workspaces (at most 16); a session opens one of them
+workspaces of a running --pair or --wss process:
+  --add-workspace <folder>    serve one more folder (the process of --listen, or the only one)
+  --remove-workspace <id>     stop serving a workspace (its id or folder); its sessions end
 options:
   --state-dir <dir>           folder of the key store and the audit log (default: settings folder)
   --run-dir <dir>             folder of the reattach sockets
@@ -79,6 +85,8 @@ struct Options {
     help: bool,
     folders: Vec<PathBuf>,
     stdio: bool,
+    add_workspace: Option<PathBuf>,
+    remove_workspace: Option<String>,
     attach: Option<String>,
     state_dir: Option<PathBuf>,
     run_dir: Option<PathBuf>,
@@ -111,6 +119,8 @@ fn parse(args: &[String]) -> Result<Options, String> {
         help: false,
         folders: Vec::new(),
         stdio: false,
+        add_workspace: None,
+        remove_workspace: None,
         attach: None,
         state_dir: None,
         run_dir: None,
@@ -206,6 +216,10 @@ fn parse(args: &[String]) -> Result<Options, String> {
                 );
             }
             "--attach" => o.attach = Some(value("--attach")?),
+            "--add-workspace" => {
+                o.add_workspace = Some(PathBuf::from(value("--add-workspace")?));
+            }
+            "--remove-workspace" => o.remove_workspace = Some(value("--remove-workspace")?),
             "--state-dir" => o.state_dir = Some(PathBuf::from(value("--state-dir")?)),
             "--run-dir" => o.run_dir = Some(PathBuf::from(value("--run-dir")?)),
             "--reattach-minutes" => {
@@ -276,6 +290,9 @@ pub fn serve_cli(args: &[String]) -> ExitCode {
             return ExitCode::FAILURE;
         }
     }
+    if o.add_workspace.is_some() || o.remove_workspace.is_some() {
+        return change_workspaces(&o, run_dir.as_deref());
+    }
     let Some(state) = o
         .state_dir
         .clone()
@@ -313,13 +330,6 @@ pub fn serve_cli(args: &[String]) -> ExitCode {
         eprintln!("error: --stdio, --pair and --wss exclude each other");
         return ExitCode::from(2);
     }
-    // Several folders are a workspace set behind the pairing listener (SPEC-0364 behaviour 17).
-    if o.folders.len() > 1 && !o.pair {
-        eprintln!(
-            "error: several folders are served only with --pair; --stdio and --wss serve one folder"
-        );
-        return ExitCode::from(2);
-    }
     let mut config = BackendConfig {
         build: ferris_idea_core::release::version_line(),
         folder: o.folders.first().cloned(),
@@ -327,7 +337,7 @@ pub fn serve_cli(args: &[String]) -> ExitCode {
             .state_dir
             .clone()
             .or_else(ferris_idea_core::user_config_dir),
-        run_dir,
+        run_dir: run_dir.clone(),
         peer: peer(),
         registry: ferris_idea_editor::documents::DocumentRegistry::global().clone(),
         ..BackendConfig::default()
@@ -353,26 +363,30 @@ pub fn serve_cli(args: &[String]) -> ExitCode {
             key_file: o.key_file,
             qr: o.qr,
             has_folder: !o.folders.is_empty(),
+            run_dir: run_dir.clone(),
         };
         if !options.has_folder {
             return pair::run(None, &state, options);
         }
-        // Each folder is a workspace of its own: its host families and its room (SPEC-0364
-        // behaviour 1).
-        let set = match ferris_idea_session::WorkspaceSet::build(&o.folders, &config, bind_host) {
+        let set = match workspace_set(&o.folders, &config) {
             Ok(set) => set,
-            Err(e) => {
-                eprintln!("error: {e}");
-                return ExitCode::from(2);
-            }
+            Err(code) => return code,
         };
         return pair::run(Some(set), &state, options);
     }
-    let backend = Backend::new(config);
-    bind_host(&backend);
     if o.wss {
+        let set = if o.folders.is_empty() {
+            let backend = Backend::new(config);
+            bind_host(&backend);
+            WorkspaceSet::from(backend)
+        } else {
+            match workspace_set(&o.folders, &config) {
+                Ok(set) => set,
+                Err(code) => return code,
+            }
+        };
         return wss::run(
-            backend,
+            set,
             wss::WssOptions {
                 addr: o.listen,
                 allow_network: o.allow_network,
@@ -382,9 +396,32 @@ pub fn serve_cli(args: &[String]) -> ExitCode {
                 rights: o.wss_rights.clone(),
                 secret_file: o.wss_secret_file.clone(),
                 has_folder: !o.folders.is_empty(),
+                run_dir: run_dir.clone(),
             },
         );
     }
+    // Several folders: the owner's hello chooses one of them (SPEC-0364 v2 behaviour 17).
+    if o.folders.len() > 1 {
+        let set = match workspace_set(&o.folders, &config) {
+            Ok(set) => set,
+            Err(code) => return code,
+        };
+        let watcher = set.clone();
+        set.serve_owner(Transport {
+            reader: Box::new(std::io::stdin()),
+            writer: Box::new(std::io::stdout()),
+            closer: Arc::new(move || {
+                if watcher.sessions() == 0 {
+                    std::process::exit(0);
+                }
+            }),
+        });
+        set.wait_idle(Duration::from_secs(u64::MAX / 4));
+        ferris_idea_languages::pool::shutdown();
+        return ExitCode::SUCCESS;
+    }
+    let backend = Backend::new(config);
+    bind_host(&backend);
     let watcher = backend.clone();
     let transport = Transport {
         reader: Box::new(std::io::stdin()),
@@ -401,6 +438,92 @@ pub fn serve_cli(args: &[String]) -> ExitCode {
     backend.wait_idle(Duration::from_secs(u64::MAX / 4));
     ferris_idea_languages::pool::shutdown();
     ExitCode::SUCCESS
+}
+
+/// Opens the control socket of a listener on `port` (`SPEC-0364` v2 behaviour 19); without one
+/// the process serves its folders as given, and says why.
+fn control_socket(
+    run_dir: Option<&std::path::Path>,
+    port: u16,
+    set: WorkspaceSet,
+) -> Option<impl Drop> {
+    #[cfg(unix)]
+    {
+        let opened = run_dir
+            .ok_or_else(|| "no run folder (HOME unset)".to_owned())
+            .and_then(|dir| control::open(dir, port, set));
+        match opened {
+            Ok(guard) => Some(guard),
+            Err(e) => {
+                eprintln!("ferris-idea serve: workspaces cannot be added while running: {e}");
+                None
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (run_dir, port, set);
+        None::<std::fs::File>
+    }
+}
+
+/// `--add-workspace` and `--remove-workspace`: one command to the running process.
+fn change_workspaces(o: &Options, run_dir: Option<&std::path::Path>) -> ExitCode {
+    let line = if let Some(folder) = &o.add_workspace {
+        match std::fs::canonicalize(folder) {
+            Ok(root) => serde_json::json!({ "add": root.display().to_string() }),
+            Err(e) => {
+                eprintln!("error: {}: {e}", folder.display());
+                return ExitCode::from(2);
+            }
+        }
+    } else {
+        serde_json::json!({ "remove": o.remove_workspace.clone().unwrap_or_default() })
+    };
+    #[cfg(unix)]
+    {
+        let Some(dir) = run_dir else {
+            eprintln!("error: no run folder (HOME unset)");
+            return ExitCode::from(2);
+        };
+        match control::send(dir, o.listen.map(|a| a.port()), &line.to_string()) {
+            Ok(answer) if answer["ok"] == true => {
+                let id = answer["workspace"].as_str().unwrap_or_default();
+                if o.add_workspace.is_some() {
+                    println!("workspace {id} added");
+                } else {
+                    println!("workspace {id} removed");
+                }
+                ExitCode::SUCCESS
+            }
+            Ok(answer) => {
+                eprintln!("error: {}", answer["error"].as_str().unwrap_or("refused"));
+                ExitCode::from(2)
+            }
+            Err(e) => {
+                eprintln!("error: {e}");
+                ExitCode::from(3)
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (line, run_dir);
+        eprintln!(
+            "error: this host has no control socket; restart ferris-idea serve with the new \
+             folder list"
+        );
+        ExitCode::from(2)
+    }
+}
+
+/// The workspace set of `folders`, each folder a workspace with its host families and its room
+/// (SPEC-0364 behaviour 1); a refused list is reported and ends the start.
+fn workspace_set(folders: &[PathBuf], config: &BackendConfig) -> Result<WorkspaceSet, ExitCode> {
+    WorkspaceSet::build(folders, config, bind_host).map_err(|e| {
+        eprintln!("error: {e}");
+        ExitCode::from(2)
+    })
 }
 
 /// Binds the host's method families and the project room to `backend` (SPEC-0318, SPEC-0323).

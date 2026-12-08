@@ -192,10 +192,48 @@ pub struct AgentsView {
     /// (`SPEC-0363` behaviours 36–38).
     picker: Option<pickers::Picker>,
     confirm_mode: Option<String>,
+    /// A plan session waiting for the configuration question.
+    claude_question: Option<ClaudeQuestion>,
     _poll: gpui::Task<()>,
 }
 
 impl EventEmitter<AgentsEvent> for AgentsView {}
+
+/// Debug builds only: the program run in place of `ferris-idea claude-acp` (window tests have no
+/// `ferris-idea` binary); its arguments follow the given ones.
+#[cfg(debug_assertions)]
+static CLAUDE_ACP_PROGRAM: std::sync::OnceLock<(PathBuf, Vec<String>)> = std::sync::OnceLock::new();
+
+/// Debug builds only: runs `program` with `args` before the `claude-acp` arguments for plan
+/// sessions of this process (the first call wins).
+#[cfg(debug_assertions)]
+pub fn use_claude_acp_program(program: PathBuf, args: Vec<String>) {
+    let _ = CLAUDE_ACP_PROGRAM.set((program, args));
+}
+
+/// A Claude plan session waiting for the configuration question (`SPEC-0368` behaviour 23).
+struct ClaudeQuestion {
+    program: PathBuf,
+    chat: bool,
+    safe: bool,
+    mine: ferris_idea_ai::claude_config::Found,
+    project: ferris_idea_ai::claude_config::Found,
+}
+
+/// The agent id of plan sessions in the host (`SPEC-0368`; `ai_sessions` kind `claude_plan`).
+pub const CLAUDE_PLAN_AGENT: &str = "claude-plan";
+
+/// A Claude Agent's session folder, created private (0700) because it is a sandbox root.
+fn private_folder(folder: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(folder).map_err(|e| format!("its session folder: {e}"))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o700))
+            .map_err(|e| format!("its session folder: {e}"))?;
+    }
+    Ok(())
+}
 
 fn state_words(s: AgentState) -> &'static str {
     match s {
@@ -305,6 +343,7 @@ impl AgentsView {
             model_help: false,
             picker: None,
             confirm_mode: None,
+            claude_question: None,
             _poll: poll,
         };
         v.reload();
@@ -507,6 +546,287 @@ impl AgentsView {
             Err(e) => self.note = Some(format!("Starting {} failed: {e}", def.id)),
         }
         cx.notify();
+    }
+
+    /// The settings folder's file beside the grant file with `name` (the same prefix, as tests
+    /// name their files).
+    fn settings_file(&self, name: &str) -> Option<PathBuf> {
+        let f = self.file.as_ref()?;
+        let own = f.file_name()?.to_string_lossy().into_owned();
+        let prefix = own.strip_suffix(host::HOST_FILE).unwrap_or("");
+        Some(f.with_file_name(format!("{prefix}{name}")))
+    }
+
+    /// Claude Agent (your plan) (`SPEC-0368` behaviours 5, 14–19, 23, 24, 32): the person's own
+    /// Claude Code, found and checked, run by `ferris-idea claude-acp` as an agent of the host, so
+    /// the window draws it as every hosted agent. Tools by the rights the person granted agents;
+    /// the project's and the person's Claude Code configuration only after the question; an
+    /// untrusted project runs with Ferris IDEA's tools only; at most `claude_plan_max_sessions`.
+    pub fn start_claude_plan(&mut self, chat: bool, cx: &mut Context<Self>) {
+        let ai = crate::appearance::ide_settings(cx).ai;
+        let configured = ai.claude_program.clone();
+        let max = ai.claude_plan_max_sessions();
+        let running: Vec<String> = self
+            .host
+            .list()
+            .into_iter()
+            .filter(|a| a.agent == CLAUDE_PLAN_AGENT && !a.state.ended())
+            .map(|a| a.id)
+            .collect();
+        if running.len() >= max {
+            self.note = Some(format!(
+                "{} {}",
+                ferris_idea_ai::claude_plan::Reason::SessionLimit(running.len()).sentence(),
+                running.join(", ")
+            ));
+            cx.notify();
+            return;
+        }
+        let safe = !ferris_idea_core::trust::allows_project_code(&self.root);
+        let root = self.root.clone();
+        self.note = Some("Checking Claude Code…".into());
+        cx.notify();
+        let task = cx.background_executor().spawn(async move {
+            use ferris_idea_ai::claude_config::{Level, read};
+            let status = ferris_idea_ai::claude_plan::check_now(&configured);
+            (
+                status,
+                read(Level::Mine, &root),
+                read(Level::Project, &root),
+            )
+        });
+        cx.spawn(async move |this, cx| {
+            let (status, mine, project) = task.await;
+            let _ = this.update(cx, |this, cx| {
+                if let Some(r) = status.check.reason() {
+                    this.note = Some(format!("{} {}", r.sentence(), r.fix()));
+                    cx.notify();
+                    return;
+                }
+                let Ok(program) = status.check.program.map(|p| p.path) else {
+                    return;
+                };
+                let answers = this
+                    .settings_file(ferris_idea_ai::claude_config::ANSWERS_FILE)
+                    .map(|f| ferris_idea_ai::claude_config::Answers::load(&f))
+                    .unwrap_or_default();
+                let question = ClaudeQuestion {
+                    program,
+                    chat,
+                    safe,
+                    mine,
+                    project,
+                };
+                match ferris_idea_ai::claude_config::decide(
+                    &question.mine,
+                    &question.project,
+                    &answers,
+                    &this.root,
+                    safe,
+                ) {
+                    Some(use_) => this.launch_claude_plan(&question, use_, cx),
+                    None => {
+                        this.note = None;
+                        this.claude_question = Some(question);
+                        cx.notify();
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// The answer to the configuration question (`SPEC-0368` behaviour 23): 0 Run without it,
+    /// 1 Use mine, 2 Use mine and the project's, anything else Cancel. Remembered per level and
+    /// contents in the person's settings folder; only the person answers (`Effect::Trust`).
+    pub fn answer_claude_question(&mut self, choice: usize, cx: &mut Context<Self>) {
+        use ferris_idea_ai::claude_config::{ANSWERS_FILE, Answers, Level};
+        use ferris_idea_ai::claude_session::ConfigUse;
+        let Some(q) = self.claude_question.take() else {
+            return;
+        };
+        let (mine, project, use_) = match choice {
+            0 => (false, false, ConfigUse::Nothing),
+            1 => (true, false, ConfigUse::Mine),
+            2 => (true, true, ConfigUse::MineAndProject),
+            _ => {
+                cx.notify();
+                return;
+            }
+        };
+        if let Some(file) = self.settings_file(ANSWERS_FILE) {
+            let mut answers = Answers::load(&file);
+            if !q.mine.entries.is_empty() {
+                answers.set(Level::Mine, &self.root, &q.mine, mine);
+            }
+            if !q.project.entries.is_empty() {
+                answers.set(Level::Project, &self.root, &q.project, project);
+            }
+            if let Err(e) = answers.save(&file) {
+                self.note = Some(format!("The answer was not saved: {e}"));
+            }
+        }
+        self.launch_claude_plan(&q, use_, cx);
+    }
+
+    /// The configuration question waiting for the person (tests).
+    pub fn claude_question(&self) -> Option<(Vec<String>, Vec<String>)> {
+        self.claude_question
+            .as_ref()
+            .map(|q| (q.mine.entries.clone(), q.project.entries.clone()))
+    }
+
+    fn launch_claude_plan(
+        &mut self,
+        q: &ClaudeQuestion,
+        use_: ferris_idea_ai::claude_session::ConfigUse,
+        cx: &mut Context<Self>,
+    ) {
+        use ferris_idea_ai::claude_session::ConfigUse;
+        use ferris_idea_core::Grant;
+        let grants = self
+            .settings_file(ferris_idea_core::GRANT_FILE)
+            .map(|f| ferris_idea_core::load_agent_permissions(&f, &self.root));
+        let has = |g: Grant| grants.as_ref().is_some_and(|p| p.allows(g));
+        let mut rights = Vec::new();
+        if has(Grant::Write) {
+            rights.push("edit");
+        }
+        if has(Grant::Run) {
+            rights.push("run");
+        }
+        if has(Grant::Http) {
+            rights.push("network");
+        }
+        let me = std::env::current_exe().unwrap_or_default();
+        let folder = std::env::temp_dir().join(format!(
+            "ferris-idea-claude-plan-{}",
+            ferris_idea_core::random::uuid_v4()
+        ));
+        let mut args = vec![
+            "claude-acp".to_owned(),
+            "--program".into(),
+            q.program.display().to_string(),
+            "--folder".into(),
+            folder.display().to_string(),
+            "--mode".into(),
+            "manual".into(),
+            "--tools".into(),
+            if q.chat { "chat" } else { "agent" }.into(),
+            "--rights".into(),
+            rights.join(","),
+            "--config".into(),
+            match use_ {
+                ConfigUse::Nothing => "nothing",
+                ConfigUse::Mine => "mine",
+                ConfigUse::MineAndProject => "both",
+            }
+            .into(),
+        ];
+        if q.safe {
+            args.push("--safe".into());
+        }
+        #[cfg(debug_assertions)]
+        let (me, args) = match CLAUDE_ACP_PROGRAM.get() {
+            Some((p, first)) => (p.clone(), first.iter().cloned().chain(args).collect()),
+            None => (me, args),
+        };
+        // Claude Code runs in the process sandbox like every hosted agent (SPEC-0368 S9): its
+        // session folder is a sandbox root, so it exists (0700) before the start.
+        let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+        let def = host::AgentDef {
+            id: CLAUDE_PLAN_AGENT.into(),
+            name: Some("Claude Agent".into()),
+            command: me,
+            args,
+            env: Vec::new(),
+            sandbox: ferris_idea_ai::claude_plan::sandbox(&folder, home.as_deref()),
+        };
+        let max = (crate::appearance::ide_settings(cx)
+            .ai
+            .claude_plan_max_sessions() as u32)
+            + 8;
+        let started = private_folder(&folder)
+            .and_then(|()| host::plan(&def, &self.root, |n| std::env::var_os(n)))
+            .and_then(|plan| self.host.start(&def, plan, max));
+        if started.is_err() {
+            let _ = std::fs::remove_dir_all(&folder);
+        }
+        match started {
+            Ok(id) => {
+                self.note = if q.safe {
+                    Some("Claude Agent runs with Ferris IDEA's tools only: the project is not trusted".into())
+                } else {
+                    None
+                };
+                self.select(&id, cx);
+                cx.emit(AgentsEvent::Started(id));
+            }
+            Err(e) => self.note = Some(format!("Starting Claude Agent failed: {e}")),
+        }
+        cx.notify();
+    }
+
+    /// The configuration question as a card (`SPEC-0368` behaviour 23).
+    pub fn claude_question_card(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let q = self.claude_question.as_ref()?;
+        let pal = Palette::current();
+        let mut card = div()
+            .mx_3()
+            .p_2()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .border_1()
+            .border_color(c(pal.separator))
+            .rounded(px(4.))
+            .relative()
+            .semantics(
+                Semantics::new(Role::Dialog)
+                    .name("Claude Code would run this configuration in Ferris IDEA")
+                    .test_id("agents-claude-config"),
+            )
+            .child("Claude Code would run this configuration in Ferris IDEA:");
+        for (title, found) in [("Yours", &q.mine), ("This project's", &q.project)] {
+            if found.entries.is_empty() {
+                continue;
+            }
+            card = card.child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(title));
+            for e in &found.entries {
+                card = card.child(div().text_xs().text_color(c(pal.ui_muted)).child(e.clone()));
+            }
+        }
+        let mut buttons = div().flex().flex_wrap().gap_2();
+        let mut choices = vec![(0usize, "Run without it")];
+        if !q.mine.entries.is_empty() {
+            choices.push((1, "Use mine"));
+        }
+        if !q.project.entries.is_empty() {
+            choices.push((2, "Use mine and the project's"));
+        }
+        choices.push((3, "Cancel"));
+        for (n, label) in choices {
+            let id = format!("agents-claude-config-{n}");
+            buttons = buttons.child(
+                crate::metrics::button(gpui::SharedString::from(id.clone()), label, n == 0)
+                    .relative()
+                    .semantics(
+                        Semantics::new(Role::Button)
+                            .name(label)
+                            .test_id(id)
+                            .action(AxAction::Click)
+                            .effects(&[if n == 1 || n == 2 {
+                                Effect::Trust
+                            } else {
+                                Effect::None
+                            }]),
+                    )
+                    .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
+                        this.answer_claude_question(n, cx)
+                    })),
+            );
+        }
+        Some(card.child(buttons))
     }
 
     /// Adds a found program to `agent-host.toml` (behaviour 3).
@@ -938,6 +1258,7 @@ impl Render for AgentsView {
             .flex()
             .flex_col()
             .gap_1()
+            .when_some(self.claude_question_card(cx), |d, card| d.child(card))
             .when_some(self.note.clone(), |d, n| {
                 // Agent words in a note are summarised like all agent text (v4.1 behaviour 34).
                 let n = readable(&masked(&n)).summary;

@@ -1385,6 +1385,8 @@ impl WorkbenchView {
         crate::project_windows::register_workbench(cx.weak_entity(), cx);
         // Its terminals may start the Claude Code link from the first frame on (SPEC-0358).
         ferris_idea_claude_link::add_project(root);
+        // No `claude` inside an open project is used for the Claude plan (SPEC-0368 behaviour 8).
+        ferris_idea_ai::claude_plan::add_project_folder(root);
         // Detection follows the project's file types from now on (SPEC-0004 v5 behaviour 12).
         ferris_idea_languages::file_types::register(root);
         // A Python project shows its interpreter in the status bar from the start (SPEC-0117).
@@ -8451,6 +8453,14 @@ impl WorkbenchView {
                         // The program asks for the account in the terminal (SPEC-0160).
                         this.settings = None;
                         this.run_in_new_terminal(command, window, cx);
+                    }
+                    crate::SettingsEvent::TypeInTerminal(command) => {
+                        // Typed, not run: the person presses Return (SPEC-0368 behaviour 10).
+                        this.settings = None;
+                        this.new_terminal_tab(window, cx);
+                        if let Some(t) = this.terminal() {
+                            t.update(cx, |t, _| t.send_text(command));
+                        }
                     }
                     crate::SettingsEvent::OpenClaudeCode => {
                         this.settings = None;

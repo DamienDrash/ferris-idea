@@ -8,6 +8,7 @@
 //! (`trust::enforce`), and the other tests here run outside it.
 
 mod agent_watch;
+mod baseline;
 mod deptree;
 mod export;
 mod history;
@@ -15,6 +16,7 @@ mod ideaproject;
 mod java;
 mod java_build;
 mod jvm_resolve;
+mod lean;
 mod memory;
 mod node;
 mod permissions;
@@ -25,7 +27,9 @@ mod python;
 mod python_index;
 mod python_launch;
 mod quit_deadline;
+mod ranks;
 mod recent;
+mod roadmap;
 mod ruby;
 mod run;
 mod run_context;
@@ -37,10 +41,12 @@ mod scheduler;
 mod search;
 mod session_history;
 mod shell_env;
+mod stages;
 mod task_graph;
 mod test_runners;
 mod testreport;
 mod ticket_messages;
 mod ticket_team;
 mod tickets;
+mod todo;
 mod watch;

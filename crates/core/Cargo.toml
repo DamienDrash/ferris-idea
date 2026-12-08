@@ -35,7 +35,7 @@ toml_edit.workspace = true
 workspace = true
 
 [target."cfg(unix)".dependencies]
-nix = { version = "0.31", default-features = false, features = ["poll", "signal", "user"] }
+nix = { version = "0.32", default-features = false, features = ["poll", "signal", "user"] }
 
 # Owner-only files and folders on Windows (ADR-0036 D3).
 [target."cfg(windows)".dependencies]

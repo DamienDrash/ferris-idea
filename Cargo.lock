@@ -1612,7 +1612,6 @@ dependencies = [
  "iana-time-zone",
  "js-sys",
  "num-traits",
- "serde",
  "wasm-bindgen",
  "windows-link 0.2.1",
 ]
@@ -1812,7 +1811,7 @@ version = "0.3.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1b60b5124979fccd9addd89d8b97a1d6eebb4950694520c75ddd722535ea443f"
 dependencies = [
- "nix 0.31.3",
+ "nix 0.31.4",
  "thiserror 2.0.21",
 ]
 
@@ -2994,9 +2993,9 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea"
-version = "1.7.0"
+version = "1.8.0"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "block2",
  "ferris-idea-ai",
  "ferris-idea-claude-link",
@@ -3020,7 +3019,7 @@ dependencies = [
  "ferris-idea-workbench",
  "gpui",
  "image",
- "nix 0.31.3",
+ "nix 0.32.0",
  "objc2",
  "objc2-app-kit",
  "objc2-foundation",
@@ -3030,13 +3029,13 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
- "toml 0.9.12+spec-1.1.0",
+ "toml 1.1.8+spec-1.1.0",
  "x11rb",
 ]
 
 [[package]]
 name = "ferris-idea-ai"
-version = "1.7.0"
+version = "1.8.0"
 dependencies = [
  "ferris-idea-core",
  "ferris-idea-database",
@@ -3047,12 +3046,12 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "thiserror 2.0.21",
- "toml 0.9.12+spec-1.1.0",
+ "toml 1.1.8+spec-1.1.0",
 ]
 
 [[package]]
 name = "ferris-idea-bench"
-version = "1.7.0"
+version = "1.8.0"
 dependencies = [
  "ferris-idea-core",
  "ferris-idea-editor",
@@ -3060,12 +3059,12 @@ dependencies = [
  "ferris-idea-ui",
  "serde",
  "serde_json",
- "toml 0.9.12+spec-1.1.0",
+ "toml 1.1.8+spec-1.1.0",
 ]
 
 [[package]]
 name = "ferris-idea-claude-link"
-version = "1.7.0"
+version = "1.8.0"
 dependencies = [
  "getrandom 0.4.3",
  "serde",
@@ -3076,7 +3075,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-containers"
-version = "1.7.0"
+version = "1.8.0"
 dependencies = [
  "ferris-idea-core",
  "ferris-idea-remote",
@@ -3089,7 +3088,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-core"
-version = "1.7.0"
+version = "1.8.0"
 dependencies = [
  "ferris-idea-http",
  "ferris-idea-sandbox",
@@ -3098,20 +3097,20 @@ dependencies = [
  "getrandom 0.4.3",
  "gix-index 0.58.0",
  "ignore",
- "nix 0.31.3",
+ "nix 0.32.0",
  "quick-xml 0.42.0",
  "regex",
  "serde",
  "serde_json",
  "sha2 0.10.9",
  "thiserror 2.0.21",
- "toml 0.9.12+spec-1.1.0",
+ "toml 1.1.8+spec-1.1.0",
  "toml_edit 0.25.17+spec-1.1.0",
 ]
 
 [[package]]
 name = "ferris-idea-database"
-version = "1.7.0"
+version = "1.8.0"
 dependencies = [
  "chrono",
  "duckdb",
@@ -3141,26 +3140,26 @@ dependencies = [
  "tokio",
  "tokio-postgres",
  "tokio-util",
- "toml 0.9.12+spec-1.1.0",
+ "toml 1.1.8+spec-1.1.0",
  "toml_edit 0.25.17+spec-1.1.0",
 ]
 
 [[package]]
 name = "ferris-idea-debugger"
-version = "1.7.0"
+version = "1.8.0"
 dependencies = [
  "ferris-idea-core",
- "nix 0.31.3",
+ "nix 0.32.0",
  "serde",
  "serde_json",
  "sha2 0.10.9",
  "thiserror 2.0.21",
- "toml 0.9.12+spec-1.1.0",
+ "toml 1.1.8+spec-1.1.0",
 ]
 
 [[package]]
 name = "ferris-idea-editor"
-version = "1.7.0"
+version = "1.8.0"
 dependencies = [
  "ropey",
  "thiserror 2.0.21",
@@ -3168,18 +3167,18 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-formats"
-version = "1.7.0"
+version = "1.8.0"
 dependencies = [
  "ferris-idea-core",
  "ferris-idea-database",
  "ferris-idea-ui",
  "serde",
- "toml 0.9.12+spec-1.1.0",
+ "toml 1.1.8+spec-1.1.0",
 ]
 
 [[package]]
 name = "ferris-idea-hardening"
-version = "1.7.0"
+version = "1.8.0"
 dependencies = [
  "ferris-idea-ai",
  "ferris-idea-core",
@@ -3203,7 +3202,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-host"
-version = "1.7.0"
+version = "1.8.0"
 dependencies = [
  "ferris-idea-core",
  "ferris-idea-debugger",
@@ -3212,7 +3211,7 @@ dependencies = [
  "ferris-idea-session",
  "ferris-idea-ui",
  "ferris-idea-vcs",
- "nix 0.31.3",
+ "nix 0.32.0",
  "portable-pty",
  "serde",
  "serde_json",
@@ -3221,7 +3220,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-http"
-version = "1.7.0"
+version = "1.8.0"
 dependencies = [
  "flate2",
  "native-tls",
@@ -3233,11 +3232,11 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-http-script"
-version = "1.7.0"
+version = "1.8.0"
 dependencies = [
  "boa_engine",
  "ferris-idea-sandbox",
- "nix 0.31.3",
+ "nix 0.32.0",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -3246,8 +3245,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "ferris-idea-i18n"
+version = "1.8.0"
+dependencies = [
+ "fluent-bundle",
+ "fluent-syntax",
+ "sys-locale",
+ "unic-langid",
+]
+
+[[package]]
 name = "ferris-idea-languages"
-version = "1.7.0"
+version = "1.8.0"
 dependencies = [
  "ferris-idea-core",
  "ferris-idea-debugger",
@@ -3259,7 +3268,7 @@ dependencies = [
  "sha2 0.10.9",
  "thiserror 2.0.21",
  "tokio",
- "toml 0.9.12+spec-1.1.0",
+ "toml 1.1.8+spec-1.1.0",
  "tree-sitter",
  "tree-sitter-bash",
  "tree-sitter-c",
@@ -3293,7 +3302,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-mcp"
-version = "1.7.0"
+version = "1.8.0"
 dependencies = [
  "bytes",
  "duckdb",
@@ -3332,7 +3341,7 @@ dependencies = [
  "sha2 0.10.9",
  "tokio",
  "tokio-util",
- "toml 0.9.12+spec-1.1.0",
+ "toml 1.1.8+spec-1.1.0",
  "tower-service",
  "wat",
  "zeroize",
@@ -3340,7 +3349,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-mobile"
-version = "1.7.0"
+version = "1.8.0"
 dependencies = [
  "ferris-idea-host",
  "ferris-idea-pairing",
@@ -3355,9 +3364,9 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-nosql"
-version = "1.7.0"
+version = "1.8.0"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "ferris-idea-core",
  "ferris-idea-database",
  "futures-util",
@@ -3367,12 +3376,12 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "tokio",
- "toml 0.9.12+spec-1.1.0",
+ "toml 1.1.8+spec-1.1.0",
 ]
 
 [[package]]
 name = "ferris-idea-pairing"
-version = "1.7.0"
+version = "1.8.0"
 dependencies = [
  "curve25519-dalek",
  "ferris-idea-core",
@@ -3384,7 +3393,7 @@ dependencies = [
  "libc",
  "libcrux-ml-kem",
  "ml-kem",
- "nix 0.31.3",
+ "nix 0.32.0",
  "oo7",
  "serde",
  "serde_json",
@@ -3392,13 +3401,13 @@ dependencies = [
  "snow",
  "tempfile",
  "thiserror 2.0.21",
- "toml 0.9.12+spec-1.1.0",
+ "toml 1.1.8+spec-1.1.0",
  "zeroize",
 ]
 
 [[package]]
 name = "ferris-idea-plugins"
-version = "1.7.0"
+version = "1.8.0"
 dependencies = [
  "ferris-idea-core",
  "native-tls",
@@ -3407,14 +3416,14 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
- "toml 0.9.12+spec-1.1.0",
+ "toml 1.1.8+spec-1.1.0",
  "wasmi",
  "wat",
 ]
 
 [[package]]
 name = "ferris-idea-profiler"
-version = "1.7.0"
+version = "1.8.0"
 dependencies = [
  "ferris-idea-core",
  "serde",
@@ -3423,13 +3432,13 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-refactoring"
-version = "1.7.0"
+version = "1.8.0"
 
 [[package]]
 name = "ferris-idea-remote"
-version = "1.7.0"
+version = "1.8.0"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "ferris-idea-core",
  "ferris-idea-debugger",
  "ferris-idea-host",
@@ -3438,7 +3447,7 @@ dependencies = [
  "ferris-idea-remote",
  "ferris-idea-session",
  "hmac 0.13.0",
- "nix 0.31.3",
+ "nix 0.32.0",
  "portable-pty",
  "russh",
  "serde",
@@ -3452,10 +3461,11 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-sandbox"
-version = "1.7.0"
+version = "1.8.0"
 dependencies = [
  "landlock",
- "nix 0.31.3",
+ "nix 0.32.0",
+ "seccompiler",
  "serde",
  "serde_json",
  "tempfile",
@@ -3463,7 +3473,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-sdk"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -3471,7 +3481,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-serve"
-version = "1.7.0"
+version = "1.8.0"
 dependencies = [
  "ferris-idea-core",
  "ferris-idea-editor",
@@ -3492,12 +3502,12 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-session"
-version = "1.7.0"
+version = "1.8.0"
 dependencies = [
  "ferris-idea-core",
  "ferris-idea-editor",
  "getrandom 0.4.3",
- "nix 0.31.3",
+ "nix 0.32.0",
  "ropey",
  "serde",
  "serde_json",
@@ -3507,9 +3517,9 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-terminal"
-version = "1.7.0"
+version = "1.8.0"
 dependencies = [
- "nix 0.31.3",
+ "nix 0.32.0",
  "portable-pty",
  "serde",
  "serde_json",
@@ -3521,7 +3531,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-ui"
-version = "1.7.0"
+version = "1.8.0"
 dependencies = [
  "ferris-idea-core",
  "gpui",
@@ -3529,12 +3539,12 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
- "toml 0.9.12+spec-1.1.0",
+ "toml 1.1.8+spec-1.1.0",
 ]
 
 [[package]]
 name = "ferris-idea-uidriver"
-version = "1.7.0"
+version = "1.8.0"
 dependencies = [
  "accesskit",
  "futures",
@@ -3545,7 +3555,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-vault"
-version = "1.7.0"
+version = "1.8.0"
 dependencies = [
  "chacha20poly1305",
  "data-encoding",
@@ -3562,12 +3572,12 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-vcs"
-version = "1.7.0"
+version = "1.8.0"
 dependencies = [
  "ferris-idea-core",
  "ferris-idea-remote",
  "gix",
- "nix 0.31.3",
+ "nix 0.32.0",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -3577,7 +3587,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-web"
-version = "1.7.0"
+version = "1.8.0"
 dependencies = [
  "ferris-idea-session",
  "ferris-idea-win-acl",
@@ -3599,7 +3609,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-win-acl"
-version = "1.7.0"
+version = "1.8.0"
 dependencies = [
  "tempfile",
  "windows-sys 0.61.2",
@@ -3607,10 +3617,10 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-workbench"
-version = "1.7.0"
+version = "1.8.0"
 dependencies = [
  "async-channel 2.5.0",
- "base64 0.22.1",
+ "base64 0.23.1",
  "duckdb",
  "ferris-idea-ai",
  "ferris-idea-claude-link",
@@ -3623,6 +3633,7 @@ dependencies = [
  "ferris-idea-host",
  "ferris-idea-http",
  "ferris-idea-http-script",
+ "ferris-idea-i18n",
  "ferris-idea-languages",
  "ferris-idea-nosql",
  "ferris-idea-plugins",
@@ -3634,7 +3645,7 @@ dependencies = [
  "ferris-idea-uidriver",
  "ferris-idea-vcs",
  "gpui",
- "jiff",
+ "jiff 0.2.38",
  "regex",
  "serde",
  "serde_json",
@@ -3720,6 +3731,41 @@ name = "float_next_after"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8bf7cc16383c4b8d58b9905a8509f02926ce3058053c056376248d958c9df1e8"
+
+[[package]]
+name = "fluent-bundle"
+version = "0.16.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "01203cb8918f5711e73891b347816d932046f95f54207710bda99beaeb423bf4"
+dependencies = [
+ "fluent-langneg",
+ "fluent-syntax",
+ "intl-memoizer",
+ "intl_pluralrules",
+ "rustc-hash 2.1.3",
+ "self_cell",
+ "smallvec",
+ "unic-langid",
+]
+
+[[package]]
+name = "fluent-langneg"
+version = "0.13.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7eebbe59450baee8282d71676f3bfed5689aeab00b27545e83e5f14b1195e8b0"
+dependencies = [
+ "unic-langid",
+]
+
+[[package]]
+name = "fluent-syntax"
+version = "0.12.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "54f0d287c53ffd184d04d8677f590f4ac5379785529e5e08b1c8083acdd5c198"
+dependencies = [
+ "memchr",
+ "thiserror 2.0.21",
+]
 
 [[package]]
 name = "flume"
@@ -4365,7 +4411,7 @@ dependencies = [
  "bstr",
  "gix-error 0.3.2",
  "itoa",
- "jiff",
+ "jiff 0.2.38",
 ]
 
 [[package]]
@@ -4377,7 +4423,7 @@ dependencies = [
  "bstr",
  "gix-error 0.5.3",
  "itoa",
- "jiff",
+ "jiff 0.2.38",
 ]
 
 [[package]]
@@ -4602,7 +4648,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1c91d8cffac8849493a82233811bd02b2b183b8cf39bf704de0fa0841b737595"
 dependencies = [
  "bstr",
- "hashbrown 0.17.1",
+ "hashbrown 0.15.5",
 ]
 
 [[package]]
@@ -6333,6 +6379,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "intl-memoizer"
+version = "0.5.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "310da2e345f5eb861e7a07ee182262e94975051db9e4223e909ba90f392f163f"
+dependencies = [
+ "type-map",
+ "unic-langid",
+]
+
+[[package]]
+name = "intl_pluralrules"
+version = "7.0.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "078ea7b7c29a2b4df841a7f6ac8775ff6074020c6776d48491ce2268e068f972"
+dependencies = [
+ "unic-langid",
+]
+
+[[package]]
 name = "intrusive-collections"
 version = "0.10.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6440,14 +6505,28 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b2b005715dcbeb0089a3c0dab99f2ff1cc3b2525323552703d648585d342a383"
 dependencies = [
  "defmt 1.2.0",
- "jiff-core",
- "jiff-static",
+ "jiff-core 0.1.1",
+ "jiff-static 0.2.38",
  "jiff-tzdb-platform",
  "log",
  "portable-atomic",
  "portable-atomic-util",
  "serde_core",
  "windows-link 0.2.1",
+]
+
+[[package]]
+name = "jiff"
+version = "1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "379ed44bd4e16d3926160e2b3a78b79ca0952ef5c037f124f554842ba272ef92"
+dependencies = [
+ "jiff-core 1.1.0",
+ "jiff-static 1.1.0",
+ "log",
+ "portable-atomic",
+ "portable-atomic-util",
+ "serde_core",
 ]
 
 [[package]]
@@ -6461,15 +6540,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "jiff-core"
+version = "1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0df46fc314b4f458aee614afcd8676ed6cb3637413aa359d47d2646cbc038b79"
+dependencies = [
+ "log",
+]
+
+[[package]]
 name = "jiff-static"
 version = "0.2.38"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2cc9817253cf7c7ee4684451bd327e88d6f3658014e54a29198625590650695c"
 dependencies = [
- "jiff-core",
+ "jiff-core 0.1.1",
  "proc-macro2",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "jiff-static"
+version = "1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "27b729c549d3efb5855b3c80b0ee8ee1850d56330a127382fe2760965741c1f3"
+dependencies = [
+ "jiff-core 1.1.0",
+ "proc-macro2",
+ "quote",
+ "syn 3.0.9",
 ]
 
 [[package]]
@@ -7496,9 +7596,21 @@ dependencies = [
 
 [[package]]
 name = "nix"
-version = "0.31.3"
+version = "0.31.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cf20d2fde8ff38632c426f1165ed7436270b44f199fc55284c38276f9db47c3d"
+checksum = "2bc81ce8148d3b4f3274da811f11cdd824ae661ee4ef732cdb229825cf5be7f7"
+dependencies = [
+ "bitflags 2.13.2",
+ "cfg-if",
+ "cfg_aliases 0.2.2",
+ "libc",
+]
+
+[[package]]
+name = "nix"
+version = "0.32.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "77730ed34f01f4990cb2ea67fec715ecebc6fab9a6396cf83c5529b13f581bdc"
 dependencies = [
  "bitflags 2.13.2",
  "cfg-if",
@@ -9315,9 +9427,9 @@ dependencies = [
 
 [[package]]
 name = "rmcp"
-version = "3.11.0"
+version = "3.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "391f153431ab68664d946513ea0cb3edbca78eaf99c5a983036cacab6220d85b"
+checksum = "fc4fa9a7558c480e1817c0f02e9a73782001ac1f47fb9d26cc073915963282ea"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -9328,6 +9440,7 @@ dependencies = [
  "http-body",
  "http-body-util",
  "indexmap",
+ "jiff 1.1.0",
  "libc",
  "pastey 0.2.3",
  "percent-encoding",
@@ -9486,7 +9599,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3aec6cb630dbe85d72ffd7bcd95f07e1bd69f9f270ee8adfa1afe443a6331438"
 dependencies = [
  "log",
- "nix 0.31.3",
+ "nix 0.31.4",
  "ssh-encoding",
  "windows-sys 0.61.2",
 ]
@@ -9867,6 +9980,15 @@ dependencies = [
  "hybrid-array",
  "subtle",
  "zeroize",
+]
+
+[[package]]
+name = "seccompiler"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a4ae55de56877481d112a559bbc12667635fdaf5e005712fd4e2b2fa50ffc884"
+dependencies = [
+ "libc",
 ]
 
 [[package]]
@@ -11233,6 +11355,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "abc840c238154d58f9e86b2792261edfde565a17696e1cda1a449de27979801a"
 dependencies = [
  "displaydoc",
+ "serde_core",
  "zerovec",
 ]
 
@@ -11380,21 +11503,6 @@ dependencies = [
 
 [[package]]
 name = "toml"
-version = "0.9.12+spec-1.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cf92845e79fc2e2def6a5d828f0801e29a2f8acc037becc5ab08595c7d5e9863"
-dependencies = [
- "indexmap",
- "serde_core",
- "serde_spanned 1.1.2",
- "toml_datetime 0.7.5+spec-1.1.0",
- "toml_parser",
- "toml_writer",
- "winnow 0.7.15",
-]
-
-[[package]]
-name = "toml"
 version = "1.1.8+spec-1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "20489e00e4d8741d6be680764cc12e270655e375a20d1011e844a9c3379e678d"
@@ -11415,15 +11523,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "22cddaf88f4fbc13c51aebbf5f8eceb5c7c5a9da2ac40a13519eb5b0a0e8f11c"
 dependencies = [
  "serde",
-]
-
-[[package]]
-name = "toml_datetime"
-version = "0.7.5+spec-1.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "92e1cfed4a3038bc5a127e35a2d360f145e1f4b971b551a2ba5fd7aedf7e1347"
-dependencies = [
- "serde_core",
 ]
 
 [[package]]
@@ -11764,9 +11863,9 @@ dependencies = [
 
 [[package]]
 name = "tree-sitter-scala"
-version = "0.26.13"
+version = "0.26.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3a50564a8d499f956174da3bdff36b32d99c3cf713cd8e44337a61f8fc46b60d"
+checksum = "1221e084be69d1a111bdfbe272395fb980d94703334ef0aafb178477a0f040a3"
 dependencies = [
  "cc",
  "tree-sitter-language",
@@ -11892,6 +11991,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "86a801b3cea342a06d468c8710662aa29e5e05e4f5c0d62f00bbb7f2ad7941c2"
 
 [[package]]
+name = "type-map"
+version = "0.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cb30dbbd9036155e74adad6812e9898d03ec374946234fbcebd5dfc7b9187b90"
+dependencies = [
+ "rustc-hash 2.1.3",
+]
+
+[[package]]
 name = "typed-builder"
 version = "0.22.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -11932,6 +12040,24 @@ dependencies = [
  "memoffset",
  "tempfile",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "unic-langid"
+version = "0.9.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a28ba52c9b05311f4f6e62d5d9d46f094bd6e84cb8df7b3ef952748d752a7d05"
+dependencies = [
+ "unic-langid-impl",
+]
+
+[[package]]
+name = "unic-langid-impl"
+version = "0.9.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dce1bf08044d4b7a94028c93786f8566047edc11110595914de93362559bc658"
+dependencies = [
+ "tinystr",
 ]
 
 [[package]]
@@ -12507,9 +12633,9 @@ dependencies = [
 
 [[package]]
 name = "wasmi"
-version = "2.0.3"
+version = "2.0.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "36dcb6cbd722c1575daf8c3063dd7ba1883fcd35b51fcbd377ae4f3371ac4dba"
+checksum = "b06ee7447f036b62e13390af6fb5499cf5f21512b13d4b7a352790f5012d845f"
 dependencies = [
  "spin",
  "wasmi_collections",
@@ -12521,27 +12647,27 @@ dependencies = [
 
 [[package]]
 name = "wasmi_collections"
-version = "2.0.3"
+version = "2.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b62dc4c1a17f3294aa2b23ac39979e3b38f3ee6afe5673eea76b76902d11103b"
+checksum = "11dbb1e7017984d2592ffd5f9b2f9bf8ed7b7b23ec156d3642600d69bd5e92c2"
 dependencies = [
  "string-interner",
 ]
 
 [[package]]
 name = "wasmi_core"
-version = "2.0.3"
+version = "2.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c19f6f7fcf32b9e12cebc8fec606fefac71af3d386bae1472e35d620b5471754"
+checksum = "dff91fd40890cd8320b85e33c8fcb0568da7c50faef718d193aa4415c68e4e91"
 dependencies = [
  "libm",
 ]
 
 [[package]]
 name = "wasmi_ir"
-version = "2.0.3"
+version = "2.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "14f9c115dfd2397700880a64d14161db3a4da0a11059fac39c6a7935eb8f6b36"
+checksum = "98aba37942d3cdf12c2abfa986dd4f7f7c47bec56c6d2e550cff86b5c27e0d5a"
 dependencies = [
  "wasmi_core",
 ]
@@ -13890,6 +14016,7 @@ version = "0.11.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f58a2799cfe9a1670c7ea8edbd52ef8edb93cb37a7f83bf31ba9e35d9dae6a40"
 dependencies = [
+ "serde",
  "yoke",
  "zerofrom",
  "zerovec-derive",

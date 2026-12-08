@@ -41,7 +41,7 @@ pub(crate) fn domains() -> Vec<&'static str> {
 }
 
 /// The capabilities of `domain`, sorted by id.
-fn of_domain(domain: &str) -> Vec<&'static Capability> {
+pub(crate) fn of_domain(domain: &str) -> Vec<&'static Capability> {
     ferris_idea_mcp::capabilities::registry()
         .iter()
         .filter(|c| c.id.split_once('.').is_some_and(|(d, _)| d == domain))
@@ -49,7 +49,7 @@ fn of_domain(domain: &str) -> Vec<&'static Capability> {
 }
 
 /// The verb of a capability on the command line: the name after the domain, `-` for `_`.
-fn verb(c: &Capability) -> String {
+pub(crate) fn verb(c: &Capability) -> String {
     c.id.split_once('.')
         .map_or(c.id.as_str(), |(_, v)| v)
         .replace('_', "-")
@@ -206,6 +206,23 @@ fn kind(schema: &Value) -> Kind {
         }),
         _ => Kind::Json,
     }
+}
+
+/// The options of a verb as typed, `--no-<name>` beside each flag; reserved properties are given
+/// only through `--input` and are left out (`SPEC-0366` v2 behaviour 18).
+pub(crate) fn options(c: &Capability) -> Vec<String> {
+    let mut out = Vec::new();
+    for (name, schema) in c.input["properties"].as_object().into_iter().flatten() {
+        let option = option_name(name);
+        if RESERVED.contains(&option.as_str()) {
+            continue;
+        }
+        out.push(format!("--{option}"));
+        if kind(schema) == Kind::Flag {
+            out.push(format!("--no-{option}"));
+        }
+    }
+    out
 }
 
 /// The option of a property: `start_line` → `start-line`.

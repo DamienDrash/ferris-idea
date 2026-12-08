@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use ferris_idea_session::workspaces::{GRANT_REMOVED, MAX_WORKSPACES, workspace_ids};
+use ferris_idea_session::workspaces::{GRANT_REMOVED, MAX_WORKSPACES, REMOVED, workspace_ids};
 use ferris_idea_session::{
     BackendConfig, Connection, ErrorCode, Grants, Peer, Right, RpcError, WorkspaceSet, in_process,
 };
@@ -394,11 +394,190 @@ fn a_set_refuses_bad_folder_lists_and_names_ids() {
     assert!(refused(&many).contains("at most 16"));
     let s =
         WorkspaceSet::build(&[dir.join("alpha"), dir.join("other/Alpha")], &base, |_| {}).unwrap();
-    let ids: Vec<&str> = s.workspaces().iter().map(|w| w.id.as_str()).collect();
+    let ids: Vec<String> = s.workspaces().into_iter().map(|w| w.id).collect();
     assert_eq!(ids, ["alpha", "alpha-2"]);
     assert_eq!(
         workspace_ids(&[Path::new("/x/My Project!"), Path::new("/")]),
         ["my-project-", "workspace"]
     );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// SPEC-0364 v2 AK-9: the owner's connection (`serve --stdio` with several folders) chooses any
+/// workspace of the set by id or path and has every right there; a folder outside the set is not
+/// served, and a hello naming none is ambiguous.
+#[test]
+fn the_owner_opens_any_workspace_of_the_set_and_nothing_else() {
+    let dir = scratch("owner");
+    let s = set(&dir);
+    let owner = |s: &WorkspaceSet| {
+        let (window, server) = in_process();
+        let s = s.clone();
+        std::thread::spawn(move || s.serve_owner(server));
+        Connection::start(window).0
+    };
+    let a = owner(&s);
+    assert_eq!(
+        hello(&a, json!({"workspace": "alpha"})).unwrap()["workspace"],
+        "alpha"
+    );
+    call(&a, "fs.write", json!({"path": "w.txt", "text": "x"})).unwrap();
+    let b = owner(&s);
+    let path = dir.join("beta").display().to_string();
+    assert_eq!(
+        hello(&b, json!({"project": path})).unwrap()["workspace"],
+        "beta"
+    );
+    let listed = call(&b, "workspace.list", json!({})).unwrap();
+    assert_eq!(
+        listed["workspaces"].as_array().unwrap().len(),
+        2,
+        "{listed}"
+    );
+    std::fs::create_dir_all(dir.join("outside")).unwrap();
+    let outside = dir.join("outside").display().to_string();
+    let e = hello(&owner(&s), json!({"project": outside})).unwrap_err();
+    assert_eq!(e.code, ErrorCode::Denied, "{e}");
+    assert!(e.message.contains("workspace-not-served"), "{e}");
+    let e = hello(&owner(&s), json!({})).unwrap_err();
+    assert_eq!(e.code, ErrorCode::Invalid, "{e}");
+    assert!(e.message.contains("workspace-ambiguous"), "{e}");
+    assert_eq!(s.sessions(), 2);
+}
+
+/// A connection that keeps its notifications.
+fn connect_inbox(
+    set: &WorkspaceSet,
+    peer: Peer,
+    grants: Grants,
+) -> (
+    Connection,
+    std::sync::mpsc::Receiver<ferris_idea_session::Inbound>,
+) {
+    let (window, server) = in_process();
+    let set = set.clone();
+    std::thread::spawn(move || set.serve_device(server, peer, grants));
+    Connection::start(window)
+}
+
+fn told_changed(inbox: &std::sync::mpsc::Receiver<ferris_idea_session::Inbound>) -> bool {
+    let t0 = Instant::now();
+    while t0.elapsed() < Duration::from_secs(2) {
+        match inbox.recv_timeout(Duration::from_millis(50)) {
+            Ok(ferris_idea_session::Inbound::Notification { method, .. })
+                if method == "workspace.changed" =>
+            {
+                return true;
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+/// SPEC-0364 v2 AK-11, AK-12: workspaces added and removed while the set is served; grants apply
+/// at once, devices without a grant list fail closed, `workspace.changed` reaches only the
+/// sessions whose list changes, and no session method changes the set.
+#[test]
+fn workspaces_are_added_and_removed_while_served() {
+    let dir = scratch("runtime");
+    let base = BackendConfig {
+        state_dir: Some(dir.join("state")),
+        peer: "test:host".into(),
+        ..BackendConfig::default()
+    };
+    let s = WorkspaceSet::build(&[dir.join("alpha")], &base, |_| {}).unwrap();
+    // A device granted both, one granted alpha only, one paired before grants existed.
+    let (both, both_inbox) = connect_inbox(&s, device("aa", &Right::ALL), all(&dir, &Right::ALL));
+    hello(&both, json!({})).unwrap();
+    let alpha_only = Grants::Only(vec![(dir.join("alpha"), vec![Right::View])]);
+    let (only, only_inbox) = connect_inbox(&s, device("bb", &[Right::View]), alpha_only);
+    hello(&only, json!({})).unwrap();
+    let legacy = connect(&s, device("cc", &Right::ALL), Grants::Legacy);
+    hello(&legacy, json!({})).unwrap();
+    call(&legacy, "fs.read", json!({"path": "secret.txt"})).unwrap();
+    // No session changes the set.
+    for method in ["workspace.add", "workspace.remove"] {
+        let e = call(&both, method, json!({"path": dir.join("beta")})).unwrap_err();
+        assert_eq!(e.code, ErrorCode::NotFound, "{method}: {e}");
+    }
+
+    assert_eq!(s.add(&dir.join("beta")).unwrap(), "beta");
+    assert!(told_changed(&both_inbox), "the device granted beta is told");
+    assert!(
+        !told_changed(&only_inbox),
+        "a device without beta hears nothing"
+    );
+    assert!(
+        wait_until(Duration::from_secs(1), || call(
+            &legacy,
+            "fs.list",
+            json!({"path": ""})
+        )
+        .is_err()),
+        "a device without a grant list loses its workspace when a set of one grows"
+    );
+    call(&both, "fs.read", json!({"path": "secret.txt"})).unwrap();
+    let in_beta = connect(&s, device("aa", &Right::ALL), all(&dir, &Right::ALL));
+    assert_eq!(
+        hello(&in_beta, json!({"workspace": "beta"})).unwrap()["workspace"],
+        "beta"
+    );
+
+    // Refused, naming the folder: missing, a file, served already, nested either way, a 17th.
+    std::fs::create_dir_all(dir.join("alpha/inner")).unwrap();
+    for (folder, words) in [
+        (dir.join("missing"), "missing"),
+        (dir.join("alpha/secret.txt"), "not a folder"),
+        (dir.join("alpha"), "served already"),
+        (dir.join("alpha/inner"), "nested"),
+        (dir.clone(), "nested"),
+    ] {
+        let e = s.add(&folder).unwrap_err();
+        assert!(
+            e.contains(&folder.display().to_string()) && (words == "missing" || e.contains(words)),
+            "{e}"
+        );
+    }
+    for i in 2..MAX_WORKSPACES {
+        std::fs::create_dir_all(dir.join(format!("more/w{i}"))).unwrap();
+        s.add(&dir.join(format!("more/w{i}"))).unwrap();
+    }
+    std::fs::create_dir_all(dir.join("more/last")).unwrap();
+    assert!(
+        s.add(&dir.join("more/last"))
+            .unwrap_err()
+            .contains("at most")
+    );
+    for i in 2..MAX_WORKSPACES {
+        s.remove(&format!("w{i}")).unwrap();
+    }
+    let _ = (both_inbox.try_iter().count(), only_inbox.try_iter().count());
+
+    call(&in_beta, "fs.read", json!({"path": "b.txt"})).unwrap();
+    // Removing beta ends its sessions; alpha's go on and the granted device is told.
+    assert_eq!(
+        s.remove(&dir.join("beta").display().to_string()).unwrap(),
+        "beta"
+    );
+    assert!(wait_until(Duration::from_secs(1), || call(
+        &in_beta,
+        "fs.list",
+        json!({"path": ""})
+    )
+    .is_err()));
+    assert!(told_changed(&both_inbox));
+    call(&both, "fs.read", json!({"path": "secret.txt"})).unwrap();
+    assert!(s.remove("alpha").unwrap_err().contains("last workspace"));
+    let audit = std::fs::read_to_string(dir.join("state/remote/audit.jsonl")).unwrap();
+    assert!(
+        audit.contains("workspace.remove") && audit.contains(REMOVED),
+        "{audit}"
+    );
+    assert!(audit.contains(GRANT_REMOVED), "{audit}");
+    // Adding beta again opens it to the device whose grant stayed.
+    s.add(&dir.join("beta")).unwrap();
+    let again = connect(&s, device("aa", &Right::ALL), all(&dir, &Right::ALL));
+    hello(&again, json!({"workspace": "beta"})).unwrap();
     let _ = std::fs::remove_dir_all(dir);
 }

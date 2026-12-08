@@ -10,7 +10,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use ferris_idea_core::tickets::export::{self as ex, Export, Format};
-use ferris_idea_core::tickets::{UNTRUSTED, board, cfd, plan_boards as pb};
+use ferris_idea_core::tickets::{UNTRUSTED, board, cfd, plan_boards as pb, todo};
 
 use super::boards::PlanBoardArgs;
 use super::invalid;
@@ -32,7 +32,7 @@ pub(crate) const TOOL_CONTENT: &[(&str, &[crate::untrusted::Source])] =
     &[("board_export", &[crate::untrusted::Source::Records])];
 
 /// The boards `board_export` knows.
-const BOARDS: [&str; 7] = [
+const BOARDS: [&str; 8] = [
     "list",
     "kanban",
     "scrum",
@@ -40,6 +40,7 @@ const BOARDS: [&str; 7] = [
     "eisenhower",
     "flow",
     "cockpit",
+    "todo",
 ];
 
 /// Arguments of `board_export`.
@@ -71,7 +72,7 @@ fn answer_of(r: &CallToolResult) -> Value {
 #[tool_router(router = board_export_router, vis = "pub(crate)")]
 impl IdeServer {
     #[tool(
-        description = "A board of this workspace's tickets or the project cockpit as text (SPEC-0352 v6): `board` list, kanban, scrum, gantt, eisenhower, flow or cockpit; `format` csv (RFC 4180, formulas guarded with ') or markdown (text escaped). Filters, `today`, `iteration`, `days` as the board tools. Answers `text`, `rows`; writes nothing. Needs no right."
+        description = "A board of this workspace's tickets or the project cockpit as text (SPEC-0352 v6): `board` list, kanban, scrum, gantt, eisenhower, flow, todo or cockpit; `format` csv (RFC 4180, formulas guarded with ') or markdown (text escaped). Filters, `today`, `iteration`, `days` as the board tools. Answers `text`, `rows`; writes nothing. Needs no right."
     )]
     async fn board_export(
         &self,
@@ -149,6 +150,10 @@ impl IdeServer {
                     })
                 }
                 "eisenhower" => ex::matrix_tables(&pb::matrix(&shown, today, settings.urgent_days)),
+                "todo" => ex::todo_tables(
+                    &todo::todo(&all, today, show_closed),
+                    &pb::schedule(&loaded, today),
+                ),
                 _ => {
                     let (lo, hi) = cfd::DAYS_BOUNDS;
                     let days = args.days.unwrap_or(settings.flow_days);

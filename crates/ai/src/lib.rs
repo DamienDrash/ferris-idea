@@ -4,6 +4,11 @@
 //! The API key stays in the system keychain and is sent only to that endpoint (no redirects).
 
 pub mod agent_config;
+pub mod claude_acp;
+pub mod claude_config;
+pub mod claude_plan;
+pub mod claude_run;
+pub mod claude_session;
 pub mod context;
 pub mod inline_parts;
 pub mod live;
@@ -159,10 +164,14 @@ pub enum AiError {
     /// The subscription's program failed or is missing (`SPEC-0160`).
     #[error("{0}")]
     Subscription(String),
-    /// Claude with the plan is set to run in the Terminal and no Anthropic API key is set up;
-    /// nothing was sent (`SPEC-0160` v2 behaviour 6).
+    /// Claude is set to use the API key and no Anthropic API key is set up; nothing was sent
+    /// (`SPEC-0160` v2 behaviour 6, `SPEC-0368` behaviour 2).
     #[error("{} Nothing was sent.", subscription::CLAUDE_PLAN_MESSAGE)]
     ClaudePlan,
+    /// Claude runs on the plan and inline completion has no endpoint of its own; nothing was sent
+    /// (`SPEC-0368` behaviour 6).
+    #[error("{}", claude_plan::COMPLETION_NOTE)]
+    ClaudePlanCompletion,
 }
 
 /// The keychain entry of the endpoint's API key.
@@ -278,11 +287,17 @@ fn body_with(model: &str, system: &str, messages: &[Message], stream: bool) -> S
 /// How long a subscription's program may take for a chat answer.
 pub const SUBSCRIPTION_TIMEOUT: Duration = Duration::from_secs(300);
 
-/// Whether the settings choose Claude with the plan while the plan is to be used only in the
-/// Terminal (`SPEC-0160` v2 behaviour 6).
+/// Whether the settings choose Claude while Claude runs through the API key, not the plan
+/// (`SPEC-0368` behaviours 1 and 4; SPEC-0160 v2's Terminal mode is taken over as the API key).
 pub fn claude_in_terminal(settings: &AiSettings) -> bool {
     subscription::Cli::from_id(&settings.subscription) == Some(subscription::Cli::Claude)
-        && settings.claude_plan_mode == ferris_idea_core::ClaudePlanMode::Terminal
+        && settings.claude_backend() == ferris_idea_core::ClaudeBackend::ApiKey
+}
+
+/// Whether the settings choose Claude on the person's own plan (`SPEC-0368` behaviour 1).
+pub fn claude_on_plan(settings: &AiSettings) -> bool {
+    subscription::Cli::from_id(&settings.subscription) == Some(subscription::Cli::Claude)
+        && settings.claude_backend() == ferris_idea_core::ClaudeBackend::Plan
 }
 
 /// Whether Claude in the chat can go through the user's own Anthropic API key: the endpoint is the
@@ -316,7 +331,7 @@ pub fn subscribed(
 
 /// Name of the connection while Claude's plan runs in the Terminal and the chat has no Anthropic
 /// API template (`SPEC-0160` v2 behaviour 6).
-pub const CLAUDE_TERMINAL_NAME: &str = "Claude plan in the Terminal";
+pub const CLAUDE_TERMINAL_NAME: &str = "Claude via the API key, not set up";
 
 /// What the assistant uses, for the settings and the chat: the subscription's name or the
 /// endpoint.
@@ -361,8 +376,14 @@ pub fn completion_settings(settings: &AiSettings) -> AiSettings {
     if !settings.completion_model.trim().is_empty() {
         s.model = settings.completion_model.trim().to_owned();
     }
-    if settings.subscription.is_empty() && !settings.completion_endpoint.trim().is_empty() {
+    let plan = claude_on_plan(settings);
+    if (settings.subscription.is_empty() || plan) && !settings.completion_endpoint.trim().is_empty()
+    {
         s.endpoint = settings.completion_endpoint.trim().to_owned();
+    }
+    // Inline completion never uses the plan (`SPEC-0368` behaviour 6): an endpoint or nothing.
+    if plan {
+        s.subscription.clear();
     }
     s
 }
@@ -486,8 +507,9 @@ pub fn chat(
     messages: &[Message],
 ) -> Result<String, AiError> {
     if let Some(cli) = subscribed(settings, key)? {
-        return subscription::ask(
+        return subscription::ask_configured(
             cli,
+            &settings.claude_program,
             &settings.model,
             SYSTEM_PROMPT,
             messages,
@@ -540,8 +562,9 @@ pub fn chat_stream(
     on_piece: &mut dyn FnMut(&str) -> bool,
 ) -> Result<String, AiError> {
     if let Some(cli) = subscribed(settings, key)? {
-        return subscription::ask(
+        return subscription::ask_configured(
             cli,
+            &settings.claude_program,
             &settings.model,
             SYSTEM_PROMPT,
             messages,
@@ -653,6 +676,12 @@ pub fn inline_alternative(
     shown: &[String],
 ) -> Result<String, AiError> {
     // Its own model and endpoint where set (SPEC-0157 v3 behaviour 6).
+    if claude_on_plan(settings)
+        && settings.completion_endpoint.trim().is_empty()
+        && !claude_through_api(settings, key)
+    {
+        return Err(AiError::ClaudePlanCompletion);
+    }
     let settings = &completion_settings(settings);
     let start = before.chars().count().saturating_sub(INLINE_CONTEXT);
     let before_part: String = before.chars().skip(start).collect();
@@ -744,8 +773,9 @@ fn inline_answer(
     let prompt = prompt.to_owned();
     let before_part = before_part.to_owned();
     if let Some(cli) = subscribed(settings, key)? {
-        let answer = subscription::ask(
+        let answer = subscription::ask_configured(
             cli,
+            &settings.claude_program,
             &settings.model,
             INLINE_PROMPT,
             &[Message::new("user", prompt)],
@@ -1024,9 +1054,16 @@ mod tests {
         assert_eq!(completion_key_source(&same, false), "chat");
         // A subscription keeps the program; only the model is taken.
         let mut sub = s.clone();
-        sub.subscription = "claude".into();
+        sub.subscription = "codex".into();
         assert_eq!(completion_settings(&sub).endpoint, chat.endpoint);
         assert_eq!(completion_settings(&sub).model, "small-coder");
+        // Claude on the plan never: its own endpoint (SPEC-0368 behaviour 6).
+        sub.subscription = "claude".into();
+        let c = completion_settings(&sub);
+        assert_eq!(
+            (c.endpoint.as_str(), c.subscription.as_str()),
+            (own.endpoint.as_str(), "")
+        );
     }
 
     /// SPEC-0157 v3 AK-6: fill in the middle sends `prompt` and `suffix` to `/completions`,
@@ -1158,6 +1195,44 @@ mod tests {
         // Off stays off first.
         s.enabled = false;
         assert_eq!(chat(&s, None, &question), Err(AiError::Disabled));
+    }
+
+    /// `SPEC-0368` AK-4: with Claude on the plan, inline completion starts no Claude Code: without
+    /// an endpoint of its own nothing is sent and it says why; with one it asks that endpoint.
+    /// AK-1: with the API key switch, Claude in the chat never runs Claude Code.
+    #[test]
+    fn inline_completion_never_uses_the_claude_plan() {
+        let server = fake::start("x", 200).unwrap();
+        let mut s = on("");
+        s.subscription = "claude".into();
+        s.claude_backend = Some(ferris_idea_core::ClaudeBackend::Plan);
+        assert!(claude_on_plan(&s) && !claude_in_terminal(&s));
+        assert_eq!(
+            inline_completion(&s, None, "rust", "let a = ", ";"),
+            Err(AiError::ClaudePlanCompletion)
+        );
+        assert!(
+            AiError::ClaudePlanCompletion
+                .to_string()
+                .contains("never uses your Claude plan")
+        );
+        s.completion_endpoint = server.endpoint.clone();
+        let c = completion_settings(&s);
+        assert!(c.subscription.is_empty() && c.endpoint == server.endpoint);
+        assert_eq!(subscribed(&c, None), Ok(None));
+        let _ = inline_completion(&s, None, "rust", "let a = ", ";");
+        assert!(
+            !server.seen.lock().unwrap().is_empty(),
+            "the endpoint was asked"
+        );
+        s.claude_backend = Some(ferris_idea_core::ClaudeBackend::ApiKey);
+        s.endpoint = "https://api.anthropic.com/v1".into();
+        assert!(claude_in_terminal(&s) && !claude_on_plan(&s));
+        assert_eq!(
+            subscribed(&s, Some("k")),
+            Ok(None),
+            "the API, never Claude Code"
+        );
     }
 
     #[test]

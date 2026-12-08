@@ -522,6 +522,11 @@ pub const SETTINGS: Shape = Shape::Table(&[
                 INT,
                 "The zoom of every window in percent, 50 to 200 (SPEC-0061).",
             ),
+            opt(
+                "language",
+                Shape::Str,
+                "The window's language: `system` or a tag such as `de` (SPEC-0369).",
+            ),
         ]),
         "Appearance settings.",
     ),

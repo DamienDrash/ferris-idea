@@ -34,13 +34,13 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Add or change a workspace database connection as the connection dialog does: server or SQLite/DuckDB file, user, SSL (new default verify-full), read-only, SSH tunnel (strict host keys, local end on 127.0.0.1), TLS files and options; omitted fields of a changed connection are kept. New connections get read-only agent permissions. Passwords are never taken here: the user types them in the dialog, or `vault` names a vault handle the person approves in the window. Dry run unless `dry_run` false. `create_file` creates an empty database file in the workspace, never over an existing one."
+        description = "Add or change a workspace database connection as the connection dialog does: server or SQLite/DuckDB file, user, SSL (new default verify-full; a weaker mode returns `ssl_warning` saying what is not checked — tell the user), read-only, SSH tunnel (strict host keys, local end on 127.0.0.1), TLS files and options; omitted fields of a changed connection are kept. New connections get read-only agent permissions. Passwords are never taken here: the user types them in the dialog, or `vault` names a vault handle the person approves in the window. Dry run unless `dry_run` false. `create_file` creates an empty database file in the workspace, never over an existing one."
     )]
     pub(crate) async fn save_connection(
         &self,
         Parameters(args): Parameters<SaveConnectionArgs>,
     ) -> Result<CallToolResult, McpError> {
-        use ferris_idea_database::{ConnectionForm, Dialect, SslMode};
+        use ferris_idea_database::{ConnectionForm, Dialect, SslMode, SslWarning};
         let invalid = |m: String| McpError::invalid_params(m, None);
         let catalogue = ferris_idea_database::catalogue();
         let family: Option<Dialect> = serde_json::from_value(serde_json::json!(args.dialect)).ok();
@@ -199,6 +199,8 @@ impl IdeServer {
             "ssl": profile.ssl, "ssh": profile.ssh, "tls": profile.tls, "options": profile.options,
             "color": profile.color, "comment": profile.comment,
             "created_file": created.map(|f| f.display().to_string()),
+            // SPEC-0016 v7 behaviour 16: what a weaker mode does not check, `null` otherwise.
+            "ssl_warning": SslWarning::of(profile.dialect, profile.ssl),
         }))
     }
 
@@ -901,6 +903,7 @@ impl IdeServer {
                     Default::default()
                 };
                 ConnectionOut {
+                    ssl_warning: ferris_idea_database::SslWarning::of(p.dialect, p.ssl),
                     url: p.to_url(),
                     has_secret: p.secret.is_some(),
                     ai: granted.into_iter().collect(),

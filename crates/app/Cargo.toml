@@ -40,7 +40,7 @@ ferris-idea-uidriver.workspace = true
 # Screenshots of the window's own frame as PNG, base64 for MCP image content (SPEC-0319 v7
 # behaviour 53); the version gpui renders into.
 image = { version = "0.25", default-features = false, features = ["png"] }
-base64 = "0.22"
+base64 = "0.23"
 tokio = { version = "1", features = ["rt-multi-thread", "signal", "macros", "sync"] }
 # `ferris-idea call` reads the arguments and prints the result (SPEC-0281).
 serde_json = "1"
@@ -50,7 +50,7 @@ toml.workspace = true
 
 # The login shell asked for its environment gets a session of its own (SPEC-0328 behaviour 4).
 [target."cfg(unix)".dependencies]
-nix = { version = "0.31", default-features = false, features = ["process"] }
+nix = { version = "0.32", default-features = false, features = ["process"] }
 
 # Functional tests per feature-matrix row (M7.4), black-box through the binary and MCP.
 [[test]]

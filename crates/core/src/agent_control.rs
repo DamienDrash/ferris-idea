@@ -620,6 +620,7 @@ mod tests {
             signing: None,
             sign_in_failure: None,
             pending_reason: None,
+            sandbox: None,
         }
     }
 

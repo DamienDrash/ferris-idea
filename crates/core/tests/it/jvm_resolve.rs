@@ -86,6 +86,8 @@ fn gradle_resolves_classpaths() {
                 "build.gradle.kts",
                 "plugins { java }\nrepositories { mavenCentral() }\ndependencies {\n    testImplementation(\"junit:junit:4.13.2\")\n}\n",
             ),
+            // No Gradle daemon outlives the test.
+            ("gradle.properties", "org.gradle.daemon=false\n"),
         ],
     );
     let m = module(&root);

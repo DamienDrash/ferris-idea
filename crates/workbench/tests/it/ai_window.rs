@@ -252,16 +252,27 @@ fn one_window_with_a_switcher_starts_agents_from_new(cx: &mut TestAppContext) {
         "no protocol names: {all:?}"
     );
 
-    // ⌘F2 in the window stops the running turn; the session stays and gets ready again.
+    // ⌘F2 in the window stops the running turn; the session stays and shows Stopped until the
+    // next message (hand test 221 finding b).
     prompt(cx, "wait");
     until(cx, 10, "the agent runs the command", |cx| {
         status(cx).contains("is running sleep 600")
     });
     assert!(node(cx, "ai-stop").is_some(), "Stop while it runs");
     cx.simulate_keystrokes("cmd-f2");
-    until(cx, 10, "the turn is stopped and the agent ready", |cx| {
-        status(cx).contains("is ready for your next message")
+    until(cx, 10, "the turn is stopped", |cx| {
+        status(cx).starts_with("You stopped ")
     });
+    let host = ferris_idea_core::agent_host::shared(&root);
+    until(cx, 10, "the agent confirms the stop", |_| {
+        host.snapshot(&codex)
+            .is_ok_and(|s| s.state == ferris_idea_core::agent_host::AgentState::Idle)
+    });
+    assert!(
+        status(cx).starts_with("You stopped "),
+        "Stopped lasts after the agent confirmed: {}",
+        status(cx)
+    );
     assert!(node(cx, "ai-stop").is_none(), "no Stop while nothing runs");
     assert!(
         named(cx, "agents-entry-")

@@ -9,7 +9,7 @@
 //! use ferris_idea_sdk::{Client, ErrorCode, Error};
 //! use serde_json::json;
 //!
-//! let mut ide = Client::connect("path/to/project")?;
+//! let ide = Client::connect("path/to/project")?;
 //! // By capability id (`ferris-idea capabilities` lists them) or by tool name.
 //! let text = ide.call("workspace.read_file", json!({ "path": "README.md" }))?;
 //! println!("{text}");
@@ -20,14 +20,25 @@
 //! # Ok::<(), ferris_idea_sdk::Error>(())
 //! ```
 //!
-//! The program is `ferris-idea` from `PATH`; [`Client::connect_with`] names another one. Calls block
-//! until the answer arrives.
+//! The program is `ferris-idea` from `PATH`; [`Client::connect_with`] names another one. A call
+//! blocks until its answer arrives ([`Client::call`]), is awaited on any executor
+//! ([`Client::call_async`]), or is started and cancelled ([`Client::start`], [`Call`]);
+//! [`Client::set_timeout`] limits how long a call may take. The main capabilities have typed
+//! calls in [`verbs`], made with [`Client::run`].
 
 use std::collections::HashMap;
 use std::ffi::OsStr;
-use std::io::{BufRead, BufReader, Write};
+use std::future::Future;
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
-use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::pin::Pin;
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::task::{Context, Poll, Waker};
+use std::time::{Duration, Instant};
+
+pub mod verbs;
 
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -153,6 +164,8 @@ pub enum Error {
     },
     /// The answer did not have the shape the caller asked for.
     Decode(serde_json::Error),
+    /// No answer came within the time; the call was cancelled (`SPEC-0366` v2 behaviour 14).
+    TimedOut(Duration),
 }
 
 impl Error {
@@ -172,6 +185,7 @@ impl std::fmt::Display for Error {
             Error::Protocol(m) => write!(f, "ferris-idea: {m}"),
             Error::Call { code, message, .. } => write!(f, "{code}: {message}"),
             Error::Decode(e) => write!(f, "unexpected answer: {e}"),
+            Error::TimedOut(t) => write!(f, "no answer within {t:?}; the call was cancelled"),
         }
     }
 }
@@ -226,18 +240,20 @@ pub struct Capability {
 
 /// A running `ferris-idea mcp` for one project. Dropping it closes the program's input and ends
 /// the program.
+///
+/// A client is `Send` and `Sync`: several threads or tasks may call over one program at once, and
+/// each answer reaches the call of its request (`SPEC-0366` v2 behaviour 16).
 pub struct Client {
-    child: Child,
-    input: Option<ChildStdin>,
-    output: BufReader<ChildStdout>,
-    next_id: u64,
-    tools: Option<HashMap<String, String>>,
+    shared: Arc<Shared>,
+    child: Option<Child>,
+    tools: Mutex<Option<HashMap<String, String>>>,
+    timeout: Mutex<Option<Duration>>,
 }
 
 impl std::fmt::Debug for Client {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Client")
-            .field("pid", &self.child.id())
+            .field("pid", &self.child.as_ref().map(Child::id))
             .finish_non_exhaustive()
     }
 }
@@ -272,38 +288,94 @@ impl Client {
             .spawn()?;
         let (Some(input), Some(output)) = (child.stdin.take(), child.stdout.take()) else {
             let _ = child.kill();
+            let _ = child.wait();
             return Err(Error::Protocol("no standard streams".into()));
         };
-        let mut client = Client {
+        Client::over(output, input, Some(child))
+    }
+
+    /// A client over a server's output and input; `child` is ended with the client.
+    fn over(
+        output: impl Read + Send + 'static,
+        input: impl Write + Send + 'static,
+        child: Option<Child>,
+    ) -> Result<Client, Error> {
+        let shared = Arc::new(Shared {
+            input: Mutex::new(Some(Box::new(input))),
+            pending: Mutex::new(Pending::default()),
+            next_id: AtomicU64::new(0),
+        });
+        let reader = shared.clone();
+        std::thread::Builder::new()
+            .name("ferris-idea-sdk reader".into())
+            .spawn(move || read_answers(&reader, BufReader::new(output)))?;
+        let client = Client {
+            shared,
             child,
-            input: Some(input),
-            output: BufReader::new(output),
-            next_id: 0,
-            tools: None,
+            tools: Mutex::new(None),
+            timeout: Mutex::new(None),
         };
-        client.request(
-            "initialize",
-            json!({
-                "protocolVersion": PROTOCOL_VERSION,
-                "capabilities": {},
-                "clientInfo": {"name": "ferris-idea-sdk", "version": env!("CARGO_PKG_VERSION")},
-            }),
-        )?;
-        client.send(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"}))?;
+        client
+            .begin(
+                "initialize",
+                json!({
+                    "protocolVersion": PROTOCOL_VERSION,
+                    "capabilities": {},
+                    "clientInfo": {"name": "ferris-idea-sdk", "version": env!("CARGO_PKG_VERSION")},
+                }),
+                checked,
+            )?
+            .wait()?;
+        client
+            .shared
+            .send(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"}))?;
         Ok(client)
+    }
+
+    /// Limits every call made after it to `timeout`; `None` (the default) waits as long as the
+    /// call takes. A call over its time is cancelled and answers [`Error::TimedOut`].
+    pub fn set_timeout(&self, timeout: Option<Duration>) {
+        *lock(&self.timeout) = timeout;
     }
 
     /// Calls the capability `capability` (an id like `workspace.read_file`, or a tool name) with
     /// `arguments` (a JSON object) and returns its answer: the JSON it returned, or its text.
-    pub fn call(&mut self, capability: &str, arguments: Value) -> Result<Value, Error> {
+    pub fn call(&self, capability: &str, arguments: Value) -> Result<Value, Error> {
+        self.start(capability, arguments)?.wait()
+    }
+
+    /// [`Client::call`] as a future, for any executor. Dropping it before the answer cancels the
+    /// call.
+    pub async fn call_async(&self, capability: &str, arguments: Value) -> Result<Value, Error> {
+        let tool = self.tool_of_async(capability).await?;
+        self.begin_tool(&tool, arguments, answer)?.await
+    }
+
+    /// Makes the typed call `verb` ([`verbs`]): the call [`Client::call`] makes, with the same
+    /// rights, and its answer as the verb's type.
+    pub fn run<V: verbs::Verb>(&self, verb: &V) -> Result<V::Answer, Error> {
+        let tool = self.tool_of(V::CAPABILITY)?;
+        let arguments = serde_json::to_value(verb).map_err(Error::Decode)?;
+        self.begin_tool(&tool, arguments, V::decode)?.wait()
+    }
+
+    /// [`Client::run`] as a future, for any executor.
+    pub async fn run_async<V: verbs::Verb>(&self, verb: &V) -> Result<V::Answer, Error> {
+        let tool = self.tool_of_async(V::CAPABILITY).await?;
+        let arguments = serde_json::to_value(verb).map_err(Error::Decode)?;
+        self.begin_tool(&tool, arguments, V::decode)?.await
+    }
+
+    /// Sends the call and returns it at once, to wait for, await or cancel. An id is resolved
+    /// through the registry first (once per client, blocking).
+    pub fn start(&self, capability: &str, arguments: Value) -> Result<Call, Error> {
         let tool = self.tool_of(capability)?;
-        let response = self.request("tools/call", json!({"name": tool, "arguments": arguments}))?;
-        answer(&response)
+        self.begin_tool(&tool, arguments, answer)
     }
 
     /// [`Client::call`] with typed arguments and a typed answer.
     pub fn call_as<A: serde::Serialize, R: DeserializeOwned>(
-        &mut self,
+        &self,
         capability: &str,
         arguments: &A,
     ) -> Result<R, Error> {
@@ -312,50 +384,324 @@ impl Client {
     }
 
     /// Every capability of the registry, sorted by id, without schemas.
-    pub fn capabilities(&mut self) -> Result<Vec<Capability>, Error> {
+    pub fn capabilities(&self) -> Result<Vec<Capability>, Error> {
         let listed = self.call("capabilities", json!({}))?;
         serde_json::from_value(listed["capabilities"].clone()).map_err(Error::Decode)
     }
 
     /// One capability, found by id or tool name, with its input and output schemas.
-    pub fn capability(&mut self, id: &str) -> Result<Capability, Error> {
+    pub fn capability(&self, id: &str) -> Result<Capability, Error> {
         let listed = self.call("capabilities", json!({"id": id}))?;
         serde_json::from_value(listed).map_err(Error::Decode)
     }
 
     /// Closes the program's input and waits for it to end.
     pub fn close(mut self) -> Result<std::process::ExitStatus, Error> {
-        self.input = None;
-        Ok(self.child.wait()?)
+        self.shared.close();
+        match self.child.take() {
+            Some(mut child) => Ok(child.wait()?),
+            None => Err(Error::Protocol("no program to wait for".into())),
+        }
     }
 
-    /// The tool that carries `capability`: a name without a dot is a tool name; an id is looked up
-    /// in the registry once.
-    fn tool_of(&mut self, capability: &str) -> Result<String, Error> {
+    /// The tool of `capability` when it is known without asking: a name without a dot is a tool
+    /// name; an id is looked up in the registry once learnt.
+    fn known_tool(&self, capability: &str) -> Option<String> {
         if !capability.contains('.') {
-            return Ok(capability.to_owned());
+            return Some(capability.to_owned());
         }
-        if self.tools.is_none() {
-            let tools = self
-                .capabilities()?
-                .into_iter()
-                .map(|c| (c.id, c.tool))
-                .collect();
-            self.tools = Some(tools);
-        }
-        self.tools
+        lock(&self.tools)
             .as_ref()
             .and_then(|t| t.get(capability).cloned())
-            .ok_or_else(|| Error::Call {
-                code: ErrorCode::UnknownTool,
-                message: format!("no capability `{capability}`"),
-                data: Value::Null,
-            })
     }
 
-    fn send(&mut self, message: &Value) -> Result<(), Error> {
-        let input = self
-            .input
+    /// The tool that carries `capability`; the registry is asked once.
+    fn tool_of(&self, capability: &str) -> Result<String, Error> {
+        if let Some(tool) = self.known_tool(capability) {
+            return Ok(tool);
+        }
+        if lock(&self.tools).is_none() {
+            let listed = self.begin_tool("capabilities", json!({}), answer)?.wait()?;
+            self.learn(&listed)?;
+        }
+        self.known_tool(capability).ok_or_else(|| Error::Call {
+            code: ErrorCode::UnknownTool,
+            message: format!("no capability `{capability}`"),
+            data: Value::Null,
+        })
+    }
+
+    /// [`Client::tool_of`] without blocking.
+    async fn tool_of_async(&self, capability: &str) -> Result<String, Error> {
+        if let Some(tool) = self.known_tool(capability) {
+            return Ok(tool);
+        }
+        let listed = self.begin_tool("capabilities", json!({}), answer)?.await?;
+        self.learn(&listed)?;
+        self.tool_of(capability)
+    }
+
+    /// Keeps the id → tool table of a `capabilities` answer.
+    fn learn(&self, listed: &Value) -> Result<(), Error> {
+        let all: Vec<Capability> =
+            serde_json::from_value(listed["capabilities"].clone()).map_err(Error::Decode)?;
+        *lock(&self.tools) = Some(all.into_iter().map(|c| (c.id, c.tool)).collect());
+        Ok(())
+    }
+
+    fn begin_tool<T>(
+        &self,
+        tool: &str,
+        arguments: Value,
+        decode: fn(&Value) -> Result<T, Error>,
+    ) -> Result<Call<T>, Error> {
+        self.begin(
+            "tools/call",
+            json!({"name": tool, "arguments": arguments}),
+            decode,
+        )
+    }
+
+    /// Sends a request; its answer reaches the returned call.
+    fn begin<T>(
+        &self,
+        method: &str,
+        params: Value,
+        decode: fn(&Value) -> Result<T, Error>,
+    ) -> Result<Call<T>, Error> {
+        let id = self.shared.next_id.fetch_add(1, Ordering::SeqCst) + 1;
+        let slot = Arc::new(Slot::default());
+        {
+            let mut pending = lock(&self.shared.pending);
+            if let Some(reason) = &pending.ended {
+                return Err(Error::Protocol(reason.clone()));
+            }
+            pending.waiting.insert(id, slot.clone());
+        }
+        let sent = self
+            .shared
+            .send(&json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}));
+        if let Err(e) = sent {
+            lock(&self.shared.pending).waiting.remove(&id);
+            return Err(e);
+        }
+        Ok(Call {
+            canceller: Canceller {
+                shared: self.shared.clone(),
+                id,
+                slot,
+            },
+            decode,
+            timeout: *lock(&self.timeout),
+            timer: false,
+            done: false,
+        })
+    }
+}
+
+impl Drop for Client {
+    fn drop(&mut self) {
+        self.shared.close();
+        let Some(child) = self.child.as_mut() else {
+            return;
+        };
+        // A program still busy after its input closed is ended.
+        for _ in 0..20 {
+            if !matches!(child.try_wait(), Ok(None)) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+}
+
+/// A call that was sent: wait for it ([`Call::wait`], [`Call::wait_timeout`]), await it (it is a
+/// [`Future`]) or cancel it. Dropping it before its answer cancels it (`SPEC-0366` v2
+/// behaviour 15).
+#[must_use = "a call dropped before its answer is cancelled"]
+pub struct Call<T = Value> {
+    canceller: Canceller,
+    decode: fn(&Value) -> Result<T, Error>,
+    timeout: Option<Duration>,
+    /// Whether the timer of an awaited call runs.
+    timer: bool,
+    done: bool,
+}
+
+impl<T> std::fmt::Debug for Call<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Call")
+            .field("id", &self.canceller.id)
+            .field("timeout", &self.timeout)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<T> Call<T> {
+    /// Waits for the answer, at most the client's timeout.
+    pub fn wait(self) -> Result<T, Error> {
+        let timeout = self.timeout;
+        self.wait_until(timeout)
+    }
+
+    /// Waits for the answer at most `timeout`; then the call is cancelled and answers
+    /// [`Error::TimedOut`].
+    pub fn wait_timeout(self, timeout: Duration) -> Result<T, Error> {
+        self.wait_until(Some(timeout))
+    }
+
+    /// A handle that cancels this call, also from another thread.
+    pub fn canceller(&self) -> Canceller {
+        self.canceller.clone()
+    }
+
+    /// Cancels the call: Ferris IDEA is told to stop it, and the call answers
+    /// [`ErrorCode::Cancelled`] unless its answer had arrived.
+    pub fn cancel(self) -> Result<T, Error> {
+        self.canceller.cancel();
+        self.wait_until(None)
+    }
+
+    fn wait_until(mut self, timeout: Option<Duration>) -> Result<T, Error> {
+        let slot = &self.canceller.slot;
+        let deadline = timeout.map(|t| Instant::now() + t);
+        let mut state = lock(&slot.state);
+        loop {
+            if let Some(answer) = state.answer.take() {
+                drop(state);
+                self.done = true;
+                return answer.and_then(|v| (self.decode)(&v));
+            }
+            match (deadline, timeout) {
+                (Some(deadline), Some(timeout)) => {
+                    let left = deadline.saturating_duration_since(Instant::now());
+                    if left.is_zero() {
+                        drop(state);
+                        self.canceller.give_up(Error::TimedOut(timeout));
+                        state = lock(&slot.state);
+                        continue;
+                    }
+                    state = slot
+                        .ready
+                        .wait_timeout(state, left)
+                        .map_or_else(|e| e.into_inner().0, |(s, _)| s);
+                }
+                _ => {
+                    state = slot
+                        .ready
+                        .wait(state)
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                }
+            }
+        }
+    }
+}
+
+impl<T> Future for Call<T> {
+    type Output = Result<T, Error>;
+
+    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        let this = &mut *self;
+        let mut state = lock(&this.canceller.slot.state);
+        if let Some(answer) = state.answer.take() {
+            drop(state);
+            this.done = true;
+            return Poll::Ready(answer.and_then(|v| (this.decode)(&v)));
+        }
+        state.waker = Some(cx.waker().clone());
+        drop(state);
+        // The time of an awaited call is kept by a thread of its own: the SDK names no executor.
+        if let (Some(timeout), false) = (this.timeout, this.timer) {
+            this.timer = true;
+            let canceller = this.canceller.clone();
+            let _ = std::thread::Builder::new()
+                .name("ferris-idea-sdk timeout".into())
+                .spawn(move || {
+                    let slot = &canceller.slot;
+                    let state = lock(&slot.state);
+                    let (state, waited) = slot
+                        .ready
+                        .wait_timeout_while(state, timeout, |s| !s.answered)
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    drop(state);
+                    if waited.timed_out() {
+                        canceller.give_up(Error::TimedOut(timeout));
+                    }
+                });
+        }
+        Poll::Pending
+    }
+}
+
+impl<T> Drop for Call<T> {
+    fn drop(&mut self) {
+        if !self.done {
+            self.canceller.cancel();
+        }
+    }
+}
+
+/// Cancels one call, from any thread; clone it freely.
+#[derive(Clone)]
+pub struct Canceller {
+    shared: Arc<Shared>,
+    id: u64,
+    slot: Arc<Slot>,
+}
+
+impl std::fmt::Debug for Canceller {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Canceller").field("id", &self.id).finish()
+    }
+}
+
+impl Canceller {
+    /// Cancels the call unless its answer arrived: Ferris IDEA is told to stop it
+    /// (`notifications/cancelled`), and it answers [`ErrorCode::Cancelled`].
+    pub fn cancel(&self) {
+        self.give_up(Error::Call {
+            code: ErrorCode::Cancelled,
+            message: "cancelled by the caller".into(),
+            data: Value::Null,
+        });
+    }
+
+    /// Ends a call that has no answer yet with `error` and tells the server to stop it; an
+    /// answered call is left alone.
+    fn give_up(&self, error: Error) {
+        let removed = lock(&self.shared.pending).waiting.remove(&self.id);
+        if removed.is_none() {
+            return;
+        }
+        let reason = error.to_string();
+        self.slot.fill(Err(error));
+        let _ = self.shared.send(&json!({
+            "jsonrpc": "2.0", "method": "notifications/cancelled",
+            "params": {"requestId": self.id, "reason": reason},
+        }));
+    }
+}
+
+/// What the client and the reader thread share.
+struct Shared {
+    input: Mutex<Option<Box<dyn Write + Send>>>,
+    pending: Mutex<Pending>,
+    next_id: AtomicU64,
+}
+
+#[derive(Default)]
+struct Pending {
+    waiting: HashMap<u64, Arc<Slot>>,
+    /// Why no answer comes any more, once the program's output ended.
+    ended: Option<String>,
+}
+
+impl Shared {
+    fn send(&self, message: &Value) -> Result<(), Error> {
+        let mut input = lock(&self.input);
+        let input = input
             .as_mut()
             .ok_or_else(|| Error::Protocol("the client is closed".into()))?;
         let mut line = message.to_string();
@@ -365,55 +711,94 @@ impl Client {
         Ok(())
     }
 
-    /// Sends a request and reads until its response; requests of the server are answered as not
-    /// supported, notifications are skipped.
-    fn request(&mut self, method: &str, params: Value) -> Result<Value, Error> {
-        self.next_id += 1;
-        let id = self.next_id;
-        self.send(&json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}))?;
-        loop {
-            let mut line = String::new();
-            if self.output.read_line(&mut line)? == 0 {
-                return Err(Error::Protocol(format!(
-                    "the program ended before answering `{method}`"
-                )));
-            }
-            let Ok(message) = serde_json::from_str::<Value>(&line) else {
-                continue;
-            };
-            if message.get("method").is_some() {
-                if let Some(their_id) = message.get("id") {
-                    self.send(&json!({
-                        "jsonrpc": "2.0", "id": their_id,
-                        "error": {"code": -32601, "message": "not supported by ferris-idea-sdk"},
-                    }))?;
-                }
-                continue;
-            }
-            if message["id"] == json!(id) {
-                if method != "tools/call"
-                    && let Some(e) = message.get("error")
-                {
-                    return Err(call_error(e));
-                }
-                return Ok(message);
-            }
+    /// Closes the program's input, which ends it.
+    fn close(&self) {
+        *lock(&self.input) = None;
+    }
+}
+
+/// Where the answer of one request arrives.
+#[derive(Default)]
+struct Slot {
+    state: Mutex<SlotState>,
+    ready: Condvar,
+}
+
+#[derive(Default)]
+struct SlotState {
+    answer: Option<Result<Value, Error>>,
+    answered: bool,
+    waker: Option<Waker>,
+}
+
+impl Slot {
+    fn fill(&self, answer: Result<Value, Error>) {
+        let mut state = lock(&self.state);
+        state.answer = Some(answer);
+        state.answered = true;
+        let waker = state.waker.take();
+        drop(state);
+        self.ready.notify_all();
+        if let Some(waker) = waker {
+            waker.wake();
         }
     }
 }
 
-impl Drop for Client {
-    fn drop(&mut self) {
-        self.input = None;
-        // A program still busy after its input closed is ended.
-        for _ in 0..20 {
-            if !matches!(self.child.try_wait(), Ok(None)) {
-                return;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(50));
+/// The reader thread: hands each answer to the call of its id; requests of the server are
+/// answered as not supported, notifications are skipped. When the output ends, every waiting call
+/// fails.
+fn read_answers(shared: &Shared, mut output: impl BufRead) {
+    let mut line = String::new();
+    loop {
+        line.clear();
+        match output.read_line(&mut line) {
+            Ok(0) | Err(_) => break,
+            Ok(_) => {}
         }
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        let Ok(message) = serde_json::from_str::<Value>(&line) else {
+            continue;
+        };
+        if message.get("method").is_some() {
+            if let Some(their_id) = message.get("id") {
+                let _ = shared.send(&json!({
+                    "jsonrpc": "2.0", "id": their_id,
+                    "error": {"code": -32601, "message": "not supported by ferris-idea-sdk"},
+                }));
+            }
+            continue;
+        }
+        let Some(id) = message.get("id").and_then(Value::as_u64) else {
+            continue;
+        };
+        // An answer to a call that was cancelled or timed out is dropped.
+        let slot = lock(&shared.pending).waiting.remove(&id);
+        if let Some(slot) = slot {
+            slot.fill(Ok(message));
+        }
+    }
+    let waiting = {
+        let mut pending = lock(&shared.pending);
+        pending.ended = Some("the program ended".into());
+        std::mem::take(&mut pending.waiting)
+    };
+    for slot in waiting.into_values() {
+        slot.fill(Err(Error::Protocol(
+            "the program ended before answering".into(),
+        )));
+    }
+}
+
+/// A lock that a panicked holder did not spoil: every value behind these locks stays whole.
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// The answer of a request that is not a tool call: the whole response, or its error.
+fn checked(response: &Value) -> Result<Value, Error> {
+    match response.get("error") {
+        Some(e) => Err(call_error(e)),
+        None => Ok(response.clone()),
     }
 }
 
@@ -520,6 +905,9 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod client_tests;
 
 #[cfg(test)]
 mod package {

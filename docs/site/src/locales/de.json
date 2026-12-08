@@ -1,0 +1,31 @@
+{
+  "label": "Deutsch",
+  "lang": "de",
+  "dir": "ltr",
+  "review": "needed",
+  "notice": "Ferris IDEA ist ein unabhängiges Forschungsprojekt. Es ist nicht mit JetBrains oder dem ArtCraft-Team verbunden und wird von ihnen weder unterstützt noch gesponsert. JetBrains, IntelliJ IDEA und DataGrip sind Marken der JetBrains s.r.o.; ArtCraft ist eine Marke des ArtCraft Team. Die deutschen Seiten sind eine Übersetzung der englischen Dokumentation; es gilt die englische Fassung.",
+  "reviewNotice": "Diese Seite wurde mit KI-Unterstützung übersetzt und noch nicht von Muttersprachlern geprüft; es gilt die englische Fassung. Korrekturen sind willkommen.",
+  "sidebar": {
+    "Work in a project": "Im Projekt arbeiten",
+    "Languages": "Sprachen",
+    "Databases": "Datenbanken",
+    "Run, test and debug": "Ausführen, testen und debuggen",
+    "Profiling": "Profiling",
+    "Version control": "Versionskontrolle",
+    "HTTP client": "HTTP-Client",
+    "Terminal": "Terminal",
+    "Remote, containers and WSL": "Remote, Container und WSL",
+    "Team and pairing": "Team und Pairing",
+    "AI chat and agents": "KI-Chat und Agenten",
+    "Project management": "Projektmanagement",
+    "Plugins": "Plugins",
+    "Settings and keymaps": "Einstellungen und Tastenbelegungen",
+    "Get started": "Erste Schritte",
+    "Guides": "Anleitungen",
+    "Reference": "Referenz",
+    "Explanation": "Hintergründe",
+    "Questions and answers": "Fragen und Antworten",
+    "Changelog": "Änderungsprotokoll",
+    "Translate Ferris IDEA": "Ferris IDEA übersetzen"
+  }
+}

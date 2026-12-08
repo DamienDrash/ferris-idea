@@ -1,0 +1,78 @@
+---
+# translation-of: docs/site/src/content/docs/faq.mdx blob: 238364338d40d7da83710240b3002af6a6fd3d5a review: needed
+title: Questions et réponses
+description: Des réponses courtes sur la sécurité, les agents et les modèles, le fonctionnement hors ligne, le coût, la licence et l'état d'avancement de Ferris IDEA.
+---
+
+## Est-il sûr de laisser un agent utiliser mon IDE ?
+
+Ferris IDEA ajoute des vérifications qu'un shell n'a pas, mais ce n'est pas sans risque. Un agent peut
+lire votre projet sans demander, sauf les fichiers dont le nom contient habituellement des secrets. Il
+n'atteint une base de données qu'après que vous lui avez accordé cette connexion. Chaque outil qui
+modifie quelque chose vérifie un droit que vous accordez par espace de travail, une partie d'entre eux
+montre d'abord la modification en aperçu, et un projet non approuvé est conçu pour n'exécuter aucun
+code et refuser ses connexions de base de données. Ce qu'un agent exécute n'est pas isolé dans un bac à
+sable : avec le droit `run`, un agent lance des programmes en votre nom.
+[Comment l'appel d'un agent est vérifié](/fr/explanation/agent-calls/) (en anglais) décrit les détails
+et les limites.
+
+## Quels agents et clients fonctionnent ?
+
+Tout client qui parle MCP via l'entrée et la sortie standard, ou via HTTP avec un jeton bearer. Le
+projet est testé avec Claude Code. Les autres clients devraient fonctionner, mais ne sont pas encore
+testés. La configuration est décrite dans [Connecter un agent IA](/fr/start/connect-an-agent/).
+
+## Ferris IDEA inclut-il un agent ou un modèle ?
+
+Ni modèle ni agent propre. Ferris IDEA fournit des outils, des droits et des vérifications ; la boucle
+de l'agent appartient à l'agent que vous connectez. L'onglet **Agents** d'AI Chat démarre des agents
+que vous avez installés vous-même, comme Claude Code ou un agent qui parle l'Agent Client Protocol, et
+affiche leur état, leurs validations et leurs modifications (**Experimental**). L'AI Assistant intégré
+est un chat facultatif avec votre propre point d'accès.
+
+## Fonctionne-t-il hors ligne ?
+
+L'IDE, le serveur MCP et les outils locaux n'ont besoin ni de réseau ni de compte. Le réseau est utilisé
+par ce que vous demandez (dépôts Git distants, requêtes HTTP, index de paquets, hôtes distants, l'AI
+Assistant si vous l'activez) et par les outils que Ferris IDEA lance pour vous dans un projet de
+confiance.
+
+## Ce site me piste-t-il ?
+
+Non. Il ne dépose aucun cookie, ne fait aucune mesure d'audience et ne charge rien depuis d'autres
+serveurs : les polices, la recherche et les scripts viennent du site lui-même, et une
+Content-Security-Policy sur chaque page n'autorise rien d'autre. Votre choix de système d'exploitation
+pour les commandes est conservé uniquement dans le stockage local de votre navigateur.
+
+## Combien cela coûte-t-il ?
+
+Ferris IDEA n'a ni prix, ni version d'essai, ni offre payante. L'agent ou le modèle que vous apportez a
+ses propres coûts. [Coûts et comparaison](/fr/explanation/comparison/) (en anglais) met en regard les
+coûts de licence d'autres IDE.
+
+## Est-ce open source ?
+
+Oui. Depuis le 2026-11-25, Ferris IDEA est sous Apache License 2.0 : vous pouvez l'utiliser, le
+modifier et le redistribuer à toutes fins, y compris pour un produit concurrent. Ce résumé n'est pas
+contraignant ; seul le texte anglais de la licence fait foi. Le nom et le logo ne sont pas couverts
+([TRADEMARKS.md](https://github.com/DamienDrash/ferris-idea/blob/main/TRADEMARKS.md)).
+
+## Remplace-t-il l'IDE de référence ?
+
+Non. La référence définit l'objectif fonctionnel. Ferris IDEA est utilisable au quotidien pour ses deux
+flux de travail prioritaires : un projet dans un langage prioritaire et le travail SQL sur PostgreSQL
+ou MySQL. Beaucoup d'autres fonctionnalités sont moins complètes que dans la référence.
+
+## Pourquoi devrais-je faire confiance à une IDE écrite par des agents IA ?
+
+Ne lui faites pas confiance ; vérifiez-la. Chaque fonctionnalité a un mot de statut, les lacunes sont
+listées dans le README, les spécifications et les tests sont dans le dépôt, et les règles que suivent
+les agents sont dans
+[AGENTS.md](https://github.com/DamienDrash/ferris-idea/blob/main/AGENTS.md).
+
+## Ferris IDEA est-il disponible en français ?
+
+Pas encore. L'interface utilisateur de l'application n'existe aujourd'hui qu'en anglais. Le README et
+certaines pages de ce site sont traduits en français ; la version anglaise fait foi. Ces traductions
+ont été rédigées par une machine, avec l'aide d'une IA, et doivent encore être relues par une personne
+de langue maternelle française.

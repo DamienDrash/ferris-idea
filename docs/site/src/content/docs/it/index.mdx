@@ -1,0 +1,59 @@
+---
+# translation-of: docs/site/src/content/docs/index.mdx blob: b83569916c0e405754ea1bc1c872ecfb77cdd3d7 review: needed
+title: Documentazione di Ferris IDEA
+description: Ferris IDEA è un IDE nativo in Rust con client SQL integrato, in cui tu e l'IA che scegli costruite software insieme. Installalo, imparalo e consulta ogni strumento e ogni scorciatoia.
+template: splash
+editUrl: false
+hero:
+  title: Il tuo IDE. Il tuo database. Il tuo modello.
+  tagline: Un IDE nativo in Rust con client SQL integrato, in cui tu e l'IA che scegli costruite software insieme.
+  actions:
+    - text: Installa Ferris IDEA
+      link: start/install/
+      icon: right-arrow
+    - text: Sfoglia gli strumenti MCP
+      link: reference/mcp-tools/
+      variant: minimal
+    - text: Sorgenti su GitHub
+      link: https://github.com/DamienDrash/ferris-idea
+      icon: external
+      variant: minimal
+---
+import { CardGrid, LinkCard } from '@astrojs/starlight/components';
+import Screenshot from '../../../components/Screenshot.astro';
+import hero from '../../../../../images/shot-1-hero-dark.png';
+import tools from '../../../generated/mcp-tools.json';
+
+<Screenshot
+  src={hero}
+  wide
+  alt="Finestra di Ferris IDEA su un piccolo progetto Java: a sinistra l'albero Project, l'editor fermo su un breakpoint in Warehouse.java con i valori delle variabili accanto al codice e sotto la tool window Debug con due stack frame e le variabili batch, ordered, item, fresh, this e items"
+  what="Un programma Java fermo su un breakpoint, con i valori inline e la tool window Debug"
+  how="progetto demo, tema Ferris IDEA Dark"
+  build="build di debug del commit 970f18e3"
+  date="2026-11-14"
+/>
+
+{/* Links in component props and in the hero are not rewritten for the base path: on this page
+    they are written relative to /it/ (CONTRIBUTING-CONTENT.md). */}
+
+Ferris IDEA è un IDE desktop open source scritto in Rust: editor, code insight tramite language
+server, debugger, Git, strumenti per database (client SQL), client HTTP e terminale in un'unica
+finestra. Le stesse funzionalità sono a disposizione degli agenti IA che colleghi, come strumenti MCP,
+e ogni strumento che modifica qualcosa verifica prima i diritti che hai concesso. Le pagine in
+italiano sono traduzioni della documentazione inglese, redatte con l'aiuto dell'IA e non ancora
+revisionate da una persona madrelingua; dove differiscono, vale la versione inglese. Le pagine non
+tradotte compaiono in inglese.
+
+## Da dove iniziare
+
+<CardGrid>
+  <LinkCard title="Primi passi" href="start/install/" description="Installazione su macOS o Linux, oppure il server headless in un container." />
+  <LinkCard title="Collegare un agente IA" href="start/connect-an-agent/" description="Collega Claude Code, Cursor o un altro client MCP a un progetto e concedi il primo diritto." />
+  <LinkCard title="Pianificare il lavoro sulle board" href="guides/planning/boards/" description="Gli stessi ticket come elenco, Kanban, Scrum, Gantt o matrice di Eisenhower (in inglese)." />
+  <LinkCard title="Strumenti MCP" href="reference/mcp-tools/" description={`Tutti i ${tools.count || ''} strumenti che un agente può chiamare, con i loro argomenti e i diritti che richiedono (in inglese).`} />
+  <LinkCard title="Scorciatoie da tastiera" href="reference/keyboard-shortcuts/" description="Trova una scorciatoia per nome, oppure premi i tasti per trovare l'azione (in inglese)." />
+  <LinkCard title="Come viene verificata la chiamata di un agente" href="explanation/agent-calls/" description="Diritti, dry run (esecuzioni di prova), fiducia nel progetto e il log delle chiamate che modificano (in inglese)." />
+  <LinkCard title="Costi e confronto" href="explanation/comparison/" description="Quanto costa al tuo team la licenza di ogni IDE, fianco a fianco (in inglese)." />
+  <LinkCard title="Domande e risposte" href="faq/" description="Sicurezza, agenti e modelli, uso offline, costi e licenza." />
+</CardGrid>

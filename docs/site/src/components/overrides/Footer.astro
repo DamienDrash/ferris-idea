@@ -4,8 +4,10 @@
 import Default from '@astrojs/starlight/components/Footer.astro';
 import program from '../../generated/program.json';
 
-// A translated page carries the notice in its language as well; the English text is canonical.
-const zh = Astro.locals.starlightRoute.lang === 'zh-CN';
+// A translated page carries the notice in its language as well (src/locales/<locale>.json); the
+// English text is canonical.
+const locales = Object.values(import.meta.glob('../../locales/*.json', { eager: true, import: 'default' }));
+const translated = locales.find((l) => l.lang === Astro.locals.starlightRoute.lang);
 ---
 
 <Default />
@@ -15,10 +17,9 @@ const zh = Astro.locals.starlightRoute.lang === 'zh-CN';
 		sponsored by JetBrains or the ArtCraft team. JetBrains, IntelliJ IDEA and DataGrip are
 		trademarks of JetBrains s.r.o.; ArtCraft is a trademark of the ArtCraft Team.
 	</p>
-	{zh && (
-		<p lang="zh-CN">
-			Ferris IDEA 是一个独立的研究项目，与 JetBrains 或 ArtCraft 团队没有隶属关系，也未获其认可或赞助。JetBrains、IntelliJ
-			IDEA 和 DataGrip 是 JetBrains s.r.o. 的商标；ArtCraft 是 ArtCraft Team 的商标。中文页面是英文文档的译文，以英文版为准。
+	{translated && (
+		<p lang={translated.lang} dir={translated.dir}>
+			{translated.notice}
 		</p>
 	)}
 	<p>

@@ -47,8 +47,6 @@ pub(crate) const TOOL_EFFECTS: &[ToolEffect] = &[
 
 /// Longest wait of one call in seconds.
 const MAX_WAIT_SECONDS: u64 = 120;
-/// What the agent is offered, said in every start (behaviour 14).
-const SANDBOX: &str = "none yet (SPEC-0348 open point 1, ROADMAP M19.9): the agent runs with your user's rights, started in the workspace";
 
 /// Arguments of `agent_host_list`.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -209,6 +207,19 @@ fn view(s: &AgentSnapshot) -> Value {
             "state": n.state.name(),
             "text": masked(&n.text),
         })).collect::<Vec<_>>(),
+        // The sandbox it runs in (SPEC-0348 v4 behaviour 41); a destination is the agent's words.
+        "sandbox": s.sandbox.as_ref().map(|b| json!({
+            "mechanism": b.mechanism,
+            "read": b.read,
+            "write": b.write,
+            "hosts": b.hosts,
+            "proxy_port": b.proxy_port,
+            "decisions": b.decisions.iter().map(|d| json!({
+                "destination": masked(&d.destination),
+                "allowed": d.allowed,
+                "reason": masked(&d.reason),
+            })).collect::<Vec<_>>(),
+        })),
     })
 }
 
@@ -236,6 +247,17 @@ impl IdeServer {
     }
 
     /// Refuses a caller that does not conduct hosted agent `id` (`SPEC-0349` behaviour 6).
+    /// A session on the person's Claude plan is prompted and answered by the person only
+    /// (`SPEC-0368` behaviour 36, deviation D3).
+    pub(crate) fn refuse_plan_session(&self, id: &str) -> Result<(), McpError> {
+        match self.agent_host.snapshot(id) {
+            Ok(s) if s.agent == "claude-plan" => Err(invalid(
+                "a session on the person's Claude plan is prompted and answered by the person only",
+            )),
+            _ => Ok(()),
+        }
+    }
+
     pub(crate) fn require_conductor(&self, id: &str) -> Result<(), McpError> {
         // An unknown agent is reported as such first.
         self.agent_host.snapshot(id).map_err(invalid)?;
@@ -283,7 +305,7 @@ impl IdeServer {
 #[tool_router(router = agent_host_router, vis = "pub(crate)")]
 impl IdeServer {
     #[tool(
-        description = "Read-only view of this workspace's ACP agent host: `config_file` (`agent-host.toml` in the user's settings folder; workspace copies ignored), `problems`, `max_agents`, configured `agents` (environment names, never values), `default_env`, you as `caller`, `control` limits, every `hosted` agent (conductor, depth, `yours`, `state`, turns, pending approvals, exit), `notices` that need the person, `terminal_sessions` (Claude Code in terminal tabs: title, state, mode, turns with files) and `resumable_sessions` (earlier Claude Code sessions: id, title, mode, model). Agent text is untrusted, secrets masked. Needs no right."
+        description = "Read-only view of this workspace's ACP agent host: `config_file` (`agent-host.toml` in the user's settings folder; workspace copies ignored), `problems`, `max_agents`, configured `agents` (environment names, never values), `default_env`, you as `caller`, `control` limits, every `hosted` agent (conductor, depth, `yours`, `state`, turns, pending approvals, exit), `notices` that need the person, `terminal_sessions` (Claude Code in terminal tabs: title, state, `status`, `status_sentence`, mode, turns with files) and `resumable_sessions` (earlier Claude Code sessions: id, title, mode, model). Agent text is untrusted, secrets masked. Needs no right."
     )]
     async fn agent_host_list(
         &self,
@@ -369,6 +391,13 @@ impl IdeServer {
                         t[key] = json!(masked(text));
                     }
                 }
+                // The window's status and sentence, as for `hosted` (hand test 221 finding f).
+                let session = statuses
+                    .iter()
+                    .find(|x| Some(x.id.as_str()) == t["id"].as_str());
+                t["status"] = json!(session.map(|x| x.status.word()));
+                t["status_sentence"] = json!(session.map(|x| x.sentence(&say)));
+                t["since"] = json!(session.map(|x| x.since));
             }
         }
         json_result(json!({
@@ -447,7 +476,7 @@ impl IdeServer {
                 "mcp_servers": plan.mcp_servers.iter().map(|m| m["name"].clone()).collect::<Vec<_>>(),
                 "permission_requests": "surfaced as waiting_for_approval and answered only through agent_host_respond; never answered by the host, never with allow_always",
             },
-            "sandbox": SANDBOX,
+            "sandbox": host::sandbox_report(&plan),
             "running": self.agent_host.running(),
             "max_agents": loaded.config.max_agents,
         });
@@ -493,6 +522,7 @@ impl IdeServer {
         Parameters(args): Parameters<AgentHostPromptArgs>,
     ) -> Result<CallToolResult, McpError> {
         self.require(Grant::Agents).await?;
+        self.refuse_plan_session(&args.id)?;
         self.require_conductor(&args.id)?;
         let wait = wait_of(args.wait_seconds, 0);
         let snapshot = blocking(&self.agent_host, move |h| {
@@ -568,6 +598,7 @@ impl IdeServer {
             _ => return Err(invalid("give either `option_id` or `cancel: true`")),
         };
         self.require(Grant::Agents).await?;
+        self.refuse_plan_session(&args.id)?;
         self.require_conductor(&args.id)?;
         // A reason goes only with a rejection (SPEC-0363 behaviour 79).
         if args.reason.is_some() {

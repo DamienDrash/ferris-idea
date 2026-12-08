@@ -707,3 +707,67 @@ fn export_copies_and_saves_the_board_shown(cx: &mut TestAppContext) {
     let _ = std::fs::remove_dir_all(&root);
     let _ = std::fs::remove_dir_all(&settings);
 }
+
+/// SPEC-0352 v7 AK-36 and AK-39, To do: the open items as a checklist with a box per row, the add
+/// line writes a task ranked first, ticking walks the bug to `done` one step at a time as the
+/// person, and Show timeline is kept for the workspace.
+#[gpui::test]
+fn the_to_do_list_adds_and_ticks(cx: &mut TestAppContext) {
+    use ferris_idea_core::tickets::board::{self, View};
+    ferris_idea_workbench::semantics::set_consumer(
+        ferris_idea_workbench::semantics::Consumer::SelfTest,
+        true,
+    );
+    let (cx, tool, root, settings, store, bug) = open(cx, "todo", View::Todo, |_, _| {});
+    let titles = |t: &TicketsToolView| -> Vec<String> {
+        t.model()
+            .todo()
+            .unwrap_or_default()
+            .iter()
+            .map(|r| r.ticket.item.title.clone())
+            .collect()
+    };
+    assert_eq!(
+        tool.read_with(cx, |t, _| titles(t)),
+        ["Login fails on Safari"]
+    );
+    let key = store.load().resolve(&bug).unwrap().key.clone();
+    let ids = semantic(cx);
+    assert!(ids.iter().any(|(id, ..)| id == "tickets-todo-add"));
+    assert!(ids.iter().any(
+        |(id, name, _)| *id == format!("tickets-todo-tick-{key}") && name.starts_with("Done: ")
+    ));
+
+    tool.update(cx, |t, cx| {
+        t.set_todo_input("Buy milk", cx);
+        t.add_todo(cx);
+    });
+    until(&tool, cx, |t| titles(t).len() == 2);
+    assert_eq!(tool.read_with(cx, |t, _| titles(t))[0], "Buy milk");
+    let loaded = store.load();
+    let milk = loaded
+        .tickets
+        .iter()
+        .find(|t| t.item.title == "Buy milk")
+        .unwrap();
+    assert_eq!(milk.item.kind, Kind::Task);
+    assert!(milk.item.planning.rank.is_some());
+
+    let before = store.load().resolve(&bug).unwrap().events.len();
+    tool.update(cx, |t, cx| t.tick_todo(&bug, cx));
+    until(&tool, cx, |t| titles(t) == ["Buy milk"]);
+    let ticked = store.load().resolve(&bug).unwrap().clone();
+    assert_eq!(ticked.item.state, State::Done);
+    let steps = &ticked.events[before..];
+    assert_eq!(steps.len(), 4, "ready, in progress, in review, done");
+    assert!(steps.iter().all(|e| e.actor.starts_with("person:")));
+
+    tool.update(cx, |t, cx| t.set_todo_timeline(false, cx));
+    let file = board::boards_file(&settings.join(ferris_idea_core::GRANT_FILE));
+    until(&tool, cx, |_| {
+        let s = board::load_board_settings(&file, &root).0;
+        s.view == View::Todo && !s.todo_timeline
+    });
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&settings);
+}

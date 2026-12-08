@@ -1,0 +1,62 @@
+---
+# translation-of: docs/site/src/content/docs/index.mdx blob: b83569916c0e405754ea1bc1c872ecfb77cdd3d7 review: needed
+title: Документация Ferris IDEA
+description: Ferris IDEA — Rust-нативная IDE со встроенным SQL-клиентом, в которой ты и выбранный тобой ИИ вместе создаёте программы. Установи её, освой и найди любой инструмент и любое сочетание клавиш.
+template: splash
+editUrl: false
+hero:
+  title: Твоя IDE. Твоя база данных. Твоя модель.
+  tagline: Rust-нативная IDE со встроенным SQL-клиентом, в которой ты и выбранный тобой ИИ вместе создаёте программы.
+  actions:
+    - text: Установить Ferris IDEA
+      link: start/install/
+      icon: right-arrow
+    - text: Обзор MCP-инструментов
+      link: reference/mcp-tools/
+      variant: minimal
+    - text: Исходный код на GitHub
+      link: https://github.com/DamienDrash/ferris-idea
+      icon: external
+      variant: minimal
+---
+import { CardGrid, LinkCard } from '@astrojs/starlight/components';
+import Screenshot from '../../../components/Screenshot.astro';
+import hero from '../../../../../images/shot-1-hero-dark.png';
+import tools from '../../../generated/mcp-tools.json';
+
+<Screenshot
+  src={hero}
+  wide
+  alt="Окно Ferris IDEA с небольшим Java-проектом: слева дерево Project, редактор остановлен на точке останова в Warehouse.java, рядом с кодом показаны значения переменных, ниже окно инструментов Debug с двумя кадрами стека и переменными batch, ordered, item, fresh, this и items"
+  what="Java-программа, остановленная на точке останова, со значениями переменных в строке и окном инструментов Debug"
+  how="демо-проект, тема Ferris IDEA Dark"
+  build="отладочная сборка коммита 970f18e3"
+  date="2026-11-14"
+/>
+
+{/* Links in component props and in the hero are not rewritten for the base path: on this page
+    they are written relative to /ru/ (CONTRIBUTING-CONTENT.md). */}
+
+Ferris IDEA — десктопная IDE с открытым исходным кодом, написанная на Rust: редактор, анализ кода
+через языковые серверы, отладчик, Git, инструменты для баз данных (SQL-клиент), HTTP-клиент и
+терминал в одном окне. Те же возможности доступны подключённым тобой ИИ-агентам как MCP-инструменты,
+и каждый инструмент, который что-то меняет, сначала проверяет выданные тобой права.
+
+:::note
+Русские страницы — перевод английской документации; если они расходятся, действует английская
+версия. Перевод подготовлен с помощью ИИ и ещё не проверен носителем языка. Страницы без перевода
+показываются на английском.
+:::
+
+## С чего начать
+
+<CardGrid>
+  <LinkCard title="Первые шаги" href="start/install/" description="Установка на macOS или Linux или сервер без окна в контейнере." />
+  <LinkCard title="Подключить ИИ-агента" href="start/connect-an-agent/" description="Подключи Claude Code, Cursor или другой MCP-клиент к проекту и выдай первое право." />
+  <LinkCard title="Планирование на досках" href="guides/planning/boards/" description="Одни и те же тикеты списком, на Kanban, Scrum, Gantt или в матрице Эйзенхауэра (на английском)." />
+  <LinkCard title="MCP-инструменты" href="reference/mcp-tools/" description={`Все ${tools.count || ''} инструменты, которые может вызвать агент, с их аргументами и нужными им правами (на английском).`} />
+  <LinkCard title="Сочетания клавиш" href="reference/keyboard-shortcuts/" description="Найди сочетание по названию действия или нажми клавиши, чтобы найти действие (на английском)." />
+  <LinkCard title="Как проверяется вызов агента" href="explanation/agent-calls/" description="Права, пробные запуски (dry run), доверие к проекту и журнал изменяющих вызовов (на английском)." />
+  <LinkCard title="Стоимость и сравнение" href="explanation/comparison/" description="Сколько стоит лицензия каждой IDE для твоей команды, бок о бок (на английском)." />
+  <LinkCard title="Вопросы и ответы" href="faq/" description="Безопасность, агенты и модели, работа без сети, стоимость и лицензия." />
+</CardGrid>

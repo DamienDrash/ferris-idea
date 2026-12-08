@@ -187,6 +187,9 @@ fn project(name: &str, files: &[(&str, &str)]) -> Option<(Vec<String>, PathBuf)>
     )
     .unwrap();
     std::fs::write(dir.join("build.gradle.kts"), BUILD).unwrap();
+    // No Gradle daemon outlives the test: the build below and the adapter's own Gradle run read
+    // this (2026-12-07: a daemon of this test ran on for 50 minutes at up to 83 % CPU).
+    std::fs::write(dir.join("gradle.properties"), "org.gradle.daemon=false\n").unwrap();
     for (file, text) in files {
         let path = dir.join("src/main/kotlin").join(file);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();

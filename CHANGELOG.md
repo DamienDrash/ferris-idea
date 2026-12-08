@@ -11,6 +11,64 @@ are pull requests; a short hash marks a commit made without one.
 
 ## Unreleased
 
+## Ferris IDEA v1.8.0 — 2026-12-07
+
+Stage: stable
+
+### Added
+- Tickets: a To do board lists the open tickets as a checklist in rank, due and backlog order with each ticket's Gantt bar beside it; ticking walks the ticket to done one legal step at a time, and the line on top adds a task ranked first; `board_export` and `ticket_board` take `todo` (SPEC-0352) (#1533)
+- The crate `ferris-idea`: the Rust library under the program's name, re-exporting `ferris-idea-sdk` of the same version; it has no binary, so it never stands before the program on `PATH` (SPEC-0366) (#1532)
+- The documentation website's page Commands and the Rust SDK: `ferris-idea <domain> <verb>`, its options and exit statuses, shell completion and the SDK (#1532)
+- `ferris-idea serve --add-workspace <folder>` and `--remove-workspace <id>` change the folders a running `--pair` or `--wss` process serves, without a restart; only the user who started it can, through an owner-only control socket. Sessions of a removed workspace end, paired devices keep their grants, and sessions that may see the change get `workspace.changed` (SPEC-0364 v2) (#1527)
+- Tickets: the roadmap over MCP `ticket_roadmap` — epics with their span from their own dates or their children in the Gantt schedule, progress with points, lateness, milestones and unscheduled epics (SPEC-0352) (#1526)
+- Claude Agent (your plan) asks before it runs your own or the project's Claude Code configuration (hooks, plugins, MCP servers, settings) and remembers the answer until that configuration changes; other agents cannot prompt, answer or queue into a plan session (SPEC-0368) (#1525)
+- MCP: `claude_plan` reads how Claude is used (backend, program, sign-in without account details, plan sessions), `claude_plan_check` checks the program and sign-in now, `claude_plan_stop` stops a plan session's running turn (SPEC-0368) (#1525)
+- Tickets: baselines of the Gantt schedule — MCP `gantt_baseline` saves today's schedule under a name that is never reused, and `gantt_schedule` with `baseline` answers how many days each item and the finish moved since (SPEC-0352) (#1523)
+- Tickets: the Lean numbers over MCP `ticket_lean` — throughput, lead and cycle time with 85th percentiles as the cockpit counts them, the value stream per state with its share of work, cycle times and a Kaizen board of the improvement items (SPEC-0352) (#1522)
+- Tickets: stages join adjacent Kanban columns under one name and one WIP limit; a card dropped on a stage takes the first state the transition table allows; over MCP `ticket_board` takes `set_stages` (SPEC-0352) (#1521)
+- Tickets: ranks order items by hand — Kanban columns and the Scrum backlog show ranked items first; over MCP `ticket_update` takes `rank_before` or `rank_after`, which an agent may use only with a person's confirmation (SPEC-0352) (#1511)
+- `ferris-idea-sdk` has typed calls for the main capabilities (workspace info, list, read and search files, replace text, diagnostics, Git status, log and diff); reading a JSON file gives its text unchanged (SPEC-0366) (#1510)
+- `ferris-idea serve --stdio` and `--wss` serve several folders as separate workspaces, as `--pair` does: a session opens one of them, and a guest of a shared link reaches only its own workspace (SPEC-0364 v2) (#1509)
+- `ferris-idea completions bash|zsh|fish` prints a completion script generated from the capability registry: the domains, a domain's verbs and a verb's options; completing a word starts no program (SPEC-0366) (#1508)
+- Cockpit: Export in the toolbar copies or saves the cockpit as CSV or Markdown — values, hints, tiles without enough data and the weekly series, without the folders the values were read from (SPEC-0351) (#1505)
+- `ferris-idea-sdk` limits how long a call may take, cancels a call from another thread or when it is dropped, and makes calls from several threads at once or as futures on any async executor; a cancelled or timed-out call is stopped in Ferris IDEA too (SPEC-0366) (#1504)
+- The README and the documentation website (home page, Install, Connect an AI agent, questions and answers) in Arabic, drafted with AI and marked as waiting for a native speaker's review (#1498)
+- The README and the documentation website (home page, Install, Connect an AI agent, questions and answers) in Turkish, drafted with AI and marked as waiting for a native speaker's review (#1497)
+- AI Chat › + › Claude Agent (your plan) runs a session on your Claude plan through your installed Claude Code, drawn like every agent: streamed text, the thinking line, tool calls with their kinds, approvals with the diff of the file on disk, Stop without a restart, mode and model, and the plan's limit as Claude Code reports it (SPEC-0368) (#1496)
+- The README and the documentation website (home page, Install, Connect an AI agent, questions and answers) in French, drafted with AI and marked as waiting for a native speaker's review (#1495)
+- The README and the documentation website (home page, Install, Connect an AI agent, questions and answers) in Russian, drafted with AI and marked as waiting for a native speaker's review (#1494)
+- The README and the documentation website (home page, Install, Connect an AI agent, questions and answers) in Spanish, drafted with AI and marked as waiting for a native speaker's review (#1492)
+- The README and the documentation website (home page, Install, Connect an AI agent, questions and answers) in Italian, drafted with AI and marked as waiting for a native speaker's review (#1491)
+- The README in Bulgarian (`README.bg.md`); the German README shows the Awesome GPUI listing too (#1490)
+- The window speaks German, Bulgarian and Simplified Chinese besides English: the Welcome window and Settings › Appearance come first, the rest follows area by area; the language follows the system and is chosen in Settings › Appearance › Language, and every window switches at once, without a restart; translations are plain-text files in `crates/i18n/locales/` that anyone can improve in a pull request (SPEC-0369) (#1489)
+- Settings › Tools › AI Assistant has a Claude switch, API key or My Claude plan, with a status block for your installed Claude Code (version, sign-in, plan), guided install (Anthropic's command typed into a terminal, not run) and Sign in… in a terminal; a Claude chat shows the same switch beside its model (SPEC-0368) (#1485)
+- Translate Ferris IDEA, a page of the documentation website and a section of CONTRIBUTING.md on adding or improving a language; `scripts/new-locale.sh` creates the files of a new language, and docs/TRANSLATIONS.md has a generated status table of the languages (#1481)
+- The documentation website in German and Bulgarian for its home page, Install, Connect an AI agent and the questions and answers; every translated page says while no native speaker has reviewed its language yet (#1474)
+- The README in German (`README.de.md`); the Simplified Chinese README follows v1.7.0 again; the translated READMEs say that the application's interface is English only today (#1473)
+- The README shows that Ferris IDEA is listed in Awesome GPUI, under developer tools (#1467)
+
+### Changed
+- The Claude plan setting Chat/Terminal is replaced by the switch; Chat becomes My Claude plan, Terminal the API key (SPEC-0368) (#1485)
+- The MCP tool list with every tool is 7 % smaller (485 KB instead of 524 KB). Annotations leave out MCP's default hints. Schemas leave out `minimum: 0`, `default: null` and the `null` type of optional parameters. Listed descriptions leave out references to specifications, and the untrusted sentence is shorter. New tools have room again under the 512 KiB budget (SPEC-0006) (#1482)
+- Claude Code for your Claude plan is only used from a folder no project controls, owned by you and not writable by others, and at least version 2.1.334; it starts with an allowlisted environment, so an API key in Ferris IDEA's environment can no longer displace your plan's sign-in (SPEC-0368) (#1479)
+- Inline completion never uses your Claude plan; it asks its own completion endpoint or the Anthropic API key, and otherwise says why (SPEC-0368) (#1479)
+
+### Fixed
+- AI Chat: a Claude Code (Terminal) session whose request you decline in its terminal leaves Needs approval and shows Ready, with the turn closed as declined; Claude Code reports a refusal by no hook, so Ferris IDEA reads the end of its transcript (SPEC-0357) (#1541)
+- AI Chat: a question an agent asks through its own question tool (Antigravity's `ask_question`) shows Needs input, its row reads "Asked you a question" and its numbered options keep their numbers instead of "data from the agent (1 items)" (SPEC-0363) (#1540)
+- AI Chat: Stop leaves the session Stopped ("You stopped …") until the next message, and Resume of its queue holds while it stays Stopped (SPEC-0363) (#1540)
+- AI Chat: a tool row reads "Running sleep 45" while the call waits for approval or runs, and the header's state word no longer runs over the needs-you count (SPEC-0363) (#1540)
+- MCP `agent_host_list`: `terminal_sessions` entries carry `status`, `status_sentence` and `since`, the same as the window (SPEC-0363) (#1540)
+- macOS: turning on notifications for Ferris IDEA in System Settings while it runs takes effect with the next session that needs you, without a restart; Ferris IDEA reads the permission again whenever a notification is due and never asks with the system's dialog again after an answer (SPEC-0363) (#1539)
+- `ferris-idea quit` ends within 10 s also when connecting is slow: connecting, the call and withdrawing an unanswered call share one deadline (SPEC-0261) (#1506)
+- Saving the cockpit settings of two projects at the same time keeps both: one save no longer drops the other or fails on a shared temporary file (SPEC-0351) (#1477)
+
+### Security
+- A database connection saved with an SSL mode weaker than verify-full now says what is not checked, in the connection dialog with a one-click "Use verify-full", in the status line after saving and in the connection's details; agents get the same as `ssl_warning` from `save_connection` and `list_connections` (SPEC-0016) (#1517)
+- Agents started by the agent host run inside the sandbox: they write only the workspace and a temporary folder of their own, read only their own program files and what you list under `[agent.sandbox]` in `agent-host.toml`, and reach only the hosts listed there; when the sandbox cannot be applied the agent is not started and the reason is named. On Linux the sandbox uses user, mount, PID and network namespaces with a root of its own where the system allows them, Landlock at the newest version the kernel offers and a seccomp filter, and an agent is not started when these together would protect less than on macOS; an agent that needs the network is not started on Linux yet (SPEC-0348, SPEC-0347) (#1499)
+- A Claude Agent with your plan also runs inside the sandbox: it changes only the workspace, its own session folder and Claude Code's settings, and reaches only Anthropic's API. On macOS it cannot start yet, because the sandbox does not reach the sign-in that Claude Code keeps in the keychain (SPEC-0368) (#1499)
+- `ferris-idea serve --wss` writes the web access secret to the controlling terminal itself instead of standard error, so a wrapper that copies standard error never gets it; without a controlling terminal the start is refused and names `--wss-secret-file` (SPEC-0325) (#1478)
+
 ## Ferris IDEA v1.7.0 — 2026-12-04
 
 Stage: stable

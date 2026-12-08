@@ -1,0 +1,51 @@
+---
+# translation-of: docs/site/src/content/docs/index.mdx blob: b83569916c0e405754ea1bc1c872ecfb77cdd3d7 review: needed
+title: Документация на Ferris IDEA
+description: Ferris IDEA е IDE, написана изцяло на Rust, с вграден SQL клиент, в която ти и избраният от теб AI създавате софтуер заедно. Инсталирай я, научи я и намери всеки инструмент и клавишна комбинация.
+template: splash
+editUrl: false
+hero:
+  title: Твоята IDE. Твоята база данни. Твоят модел.
+  tagline: IDE, написана изцяло на Rust, с вграден SQL клиент, в която ти и избраният от теб AI създавате софтуер заедно.
+  actions:
+    - text: Инсталирай Ferris IDEA
+      link: start/install/
+      icon: right-arrow
+    - text: Разгледай MCP инструментите
+      link: reference/mcp-tools/
+      variant: minimal
+    - text: Изходен код в GitHub
+      link: https://github.com/DamienDrash/ferris-idea
+      icon: external
+      variant: minimal
+---
+import { CardGrid, LinkCard } from '@astrojs/starlight/components';
+import Screenshot from '../../../components/Screenshot.astro';
+import hero from '../../../../../images/shot-1-hero-dark.png';
+import tools from '../../../generated/mcp-tools.json';
+
+<Screenshot
+  src={hero}
+  wide
+  alt="Прозорец на Ferris IDEA с малък Java проект: дървото Project вляво, редакторът е спрял на точка на прекъсване в Warehouse.java и до кода се виждат стойностите на променливите, а отдолу е инструменталният прозорец Debug с два стекови кадъра и променливите batch, ordered, item, fresh, this и items"
+  what="Java програма, спряла на точка на прекъсване, със стойности в кода и инструменталния прозорец Debug"
+  how="демонстрационен проект, тема Ferris IDEA Dark"
+  build="debug build на commit 970f18e3"
+  date="2026-11-14"
+/>
+
+{/* Links in component props and in the hero are not rewritten for the base path: on this page
+    they are written relative to /bg/ (CONTRIBUTING-CONTENT.md). */}
+
+Българските страници на този сайт са превод на английската документация; при разлика важи английският текст. Страниците, които още не са преведени, се показват на английски.
+
+## Откъде да започнеш
+
+<CardGrid>
+  <LinkCard title="Първи стъпки" href="start/install/" description="Инсталиране на macOS или Linux или стартиране на сървъра без интерфейс в контейнер." />
+  <LinkCard title="Планиране на работата с табла" href="guides/planning/boards/" description="Едни и същи задачи като списък, Kanban, Scrum, Gantt или матрица на Айзенхауер (на английски)." />
+  <LinkCard title="MCP инструменти" href="reference/mcp-tools/" description={`Всички ${tools.count || ''} инструмента, които агентът може да извика, с аргументите им и нужните права (на английски).`} />
+  <LinkCard title="Клавишни комбинации" href="reference/keyboard-shortcuts/" description="Намери всяка комбинация по име или натисни клавишите, за да намериш действието (на английски)." />
+  <LinkCard title="Как се проверява извикване от агент" href="explanation/agent-calls/" description="Права, пробни изпълнения (dry run), доверие към проекта и журнал на променящите извиквания (на английски)." />
+  <LinkCard title="Разходи и сравнение" href="explanation/comparison/" description="Колко струва лицензът на всяка IDE за твоя екип, една до друга (на английски)." />
+</CardGrid>

@@ -8,9 +8,20 @@
 
 <h1 align="center">Ferris IDEA</h1>
 
+<!-- language-switcher -->
 <p align="center">
-  <b>English</b> · <a href="README.zh-CN.md">简体中文</a>
+  <b>English</b> ·
+  <a href="README.ar.md" lang="ar">العربية</a> ·
+  <a href="README.bg.md" lang="bg">Български</a> ·
+  <a href="README.de.md" lang="de">Deutsch</a> ·
+  <a href="README.es.md" lang="es">Español</a> ·
+  <a href="README.fr.md" lang="fr">Français</a> ·
+  <a href="README.it.md" lang="it">Italiano</a> ·
+  <a href="README.ru.md" lang="ru">Русский</a> ·
+  <a href="README.tr.md" lang="tr">Türkçe</a> ·
+  <a href="README.zh-CN.md" lang="zh-CN">简体中文</a>
 </p>
+<!-- /language-switcher -->
 
 <p align="center">
   A Rust-native IDE with a built-in SQL client, where you and the AI you choose build software together.
@@ -30,6 +41,7 @@
   <a href="https://glama.ai/mcp/servers/DamienDrash/ferris-idea"><img alt="DamienDrash/ferris-idea MCP server on Glama" src="https://glama.ai/mcp/servers/DamienDrash/ferris-idea/badges/score.svg"></a>
   <a href="https://mcpservers.org/servers/damiendrash/ferris-idea"><img alt="Listed on mcpservers.org" src="https://mcpservers.org/badge.svg"></a>
   <a href="https://github.com/jaywcjlove/awesome-mac#ide"><img alt="Listed in Awesome Mac, IDEs" src="https://img.shields.io/badge/Awesome%20Mac-listed-4C566A?style=flat-square"></a>
+  <a href="https://github.com/zed-industries/awesome-gpui#developer-tools"><img alt="Listed in Awesome GPUI, developer tools" src="https://img.shields.io/badge/Awesome%20GPUI-listed-4C566A?style=flat-square"></a>
   <a href="https://scorecard.dev/viewer/?uri=github.com/DamienDrash/ferris-idea"><img alt="OpenSSF Scorecard" src="https://api.scorecard.dev/projects/github.com/DamienDrash/ferris-idea/badge"></a>
   <a href="https://www.bestpractices.dev/projects/17348"><img alt="OpenSSF Best Practices" src="https://www.bestpractices.dev/projects/17348/badge"></a>
   <a href="https://github.com/DamienDrash/ferris-idea/actions/workflows/reuse.yml"><img alt="REUSE compliance check" src="https://github.com/DamienDrash/ferris-idea/actions/workflows/reuse.yml/badge.svg?branch=main"></a>
@@ -71,12 +83,12 @@ database tooling.
 <sub>Independent project: not affiliated with, endorsed by, or sponsored by JetBrains. Full notice: <a href="#independent-project-notice">Independent Project Notice</a>.</sub>
 
 > [!WARNING]
-> **Stage stable (the 1.0 stage, since v1.0.0), for two workflows; current release v1.7.0.** A
+> **Stage stable (the 1.0 stage, since v1.0.0), for two workflows; current release v1.8.0.** A
 > signed and notarized download for macOS on Apple Silicon is on the
 > [latest release](https://github.com/DamienDrash/ferris-idea/releases/latest); unsigned Linux
 > packages are there too; there is no Windows build. The window is verified on macOS on Apple
 > Silicon only. Of 57 feature rows, 53 are checked side by side against the reference; many newer
-> features, among them everything new in 1.5 to 1.7, have only automated tests. No external security
+> features, among them everything new in 1.5 to 1.8, have only automated tests. No external security
 > review. Every known gap: [Development Status](#development-status).
 
 > [!TIP]
@@ -132,7 +144,7 @@ Each line carries a status word; the words are defined under [Features](#feature
 | Open source | **Apache-2.0** | no | no | source MIT, product under a Microsoft license; Copilot no | no | GPL-3.0-or-later |
 | Account | **none** | for the subscription | for the subscription | for Copilot | yes | for hosted AI |
 | Telemetry | **none found** in the code | off by default except error reports | collected under the non-commercial license | on until switched off | *unknown* | can be switched off |
-| AI | the agent or model you bring, over 441 MCP tools or your own endpoint | JetBrains AI (AI Pro €100 a year), own keys, agents | as IntelliJ IDEA | Copilot, hosted | hosted | hosted or own keys |
+| AI | the agent or model you bring, over 447 MCP tools or your own endpoint | JetBrains AI (AI Pro €100 a year), own keys, agents | as IntelliJ IDEA | Copilot, hosted | hosted | hosted or own keys |
 | Database tools | built in; SQL on PostgreSQL and MySQL **Works** | built in | the product's purpose | *not checked* | *not checked* | *not checked* |
 
 Prices, plans and terms as the vendors published them on 3 December 2026: JetBrains in euros without
@@ -523,7 +535,7 @@ commands, screenshots, and clicks and keys on the elements that declare their ef
 
 Grouped by the domains of the capability registry: `ferris-idea capabilities <domain>` lists them
 with their schemas, effects and rights. Each tool is in one domain, and the domains add up to the
-tools counted in [Development Status](#development-status). Counted with v1.7.0 on 2026-12-04. A
+tools counted in [Development Status](#development-status). Counted with v1.8.0 on 2026-12-07. A
 count says nothing about depth.
 
 | Domain | What it holds | Tools |
@@ -537,7 +549,7 @@ count says nothing about depth.
 | `web` | HTTP client, endpoints | 7 |
 | `containers` | Docker and Kubernetes | 15 |
 | `remote` | SSH hosts, remote projects, pairing, project rooms | 54 |
-| `ui` | the window and its tool windows, tickets and planning, the cockpit, the Agents tab and the AI assistant, settings, plugins, the UI driver (`ui_*`) | 119 |
+| `ui` | the window and its tool windows, tickets and planning, the cockpit, the Agents tab and the AI assistant, settings, plugins, the UI driver (`ui_*`) | 125 |
 
 When an MCP client starts, `tools/list` shows a core set of nine tools, among them `find_tools`,
 which finds the others by task; `?tools=all` in the HTTP address or `--tools all` on the command line lists every
@@ -968,7 +980,7 @@ which the repository records as reached on 2026-11-16, with named limits
 
 ### Timeline
 
-30 tagged versions from 2026-10-30 to 2026-12-04; v0.1.0 to v0.7.0 were cut retroactively on 2026-11-06.
+31 tagged versions from 2026-10-30 to 2026-12-07; v0.1.0 to v0.7.0 were cut retroactively on 2026-11-06.
 
 <details>
 <summary><b>Version by version</b></summary>
@@ -994,6 +1006,7 @@ which the repository records as reached on 2026-11-16, with named limits
 | 2026-12-01 | v1.5.0, v1.5.1 | Kanban, Scrum, Gantt and Eisenhower boards, the cockpit, inline completion word by word, Run Anything, Zoom IDE; Linux packages and a Homebrew cask on every release |
 | 2026-12-03 | v1.6.0 | AI Chat sessions with a prompt queue, an agent inbox and notifications when a session needs you; Java profiles with allocations, event types and a zoomable timeline; an MCP Bundle on every release; immutable releases |
 | 2026-12-04 | v1.7.0 | The phone debugs, runs a terminal, shows test results and works with branches on the paired host; one listener serves several workspaces; every capability as a command and an early Rust SDK; Flow board and board export as CSV or Markdown; documentation website; a container image on every release |
+| 2026-12-07 | v1.8.0 | Claude Agent on your own Claude plan through your installed Claude Code; agents run inside a sandbox; To do board, ranks, stages, baselines, roadmap and Lean numbers for tickets; cockpit export; serve adds and removes workspaces while running; a typed and cancellable Rust SDK and shell completion; the window in German, Bulgarian and Simplified Chinese; README and website in more languages |
 
 Sources: [CHANGELOG.md](CHANGELOG.md), `scripts/parity.sh`. The score is the project's own
 weighted measure at each date.
@@ -1110,7 +1123,7 @@ comparison. Ferris IDEA is not a substitute for the reference.
 
 ## Development Status
 
-**Stage: stable, the 1.0 stage, since v1.0.0 (2026-11-17); current version v1.7.0 (2026-12-04). The
+**Stage: stable, the 1.0 stage, since v1.0.0 (2026-11-17); current version v1.8.0 (2026-12-07). The
 stage holds for both priority workflows:** a project in a priority
 language (open, edit, navigate, run or debug, commit with Git) and SQL against PostgreSQL or MySQL.
 Every hand test of both workflows passed in an agent run, the window self-test is green on the
@@ -1123,10 +1136,10 @@ named in the [gate report](docs/quality/QG-1-REPORT.md). The gate is not a stage
 
 | | |
 |---|---|
-| Version and stage | v1.7.0, `stable` (the 1.0 stage, since v1.0.0) |
-| Age | first commit 2026-10-30; 30 tagged versions up to 2026-12-04 |
+| Version and stage | v1.8.0, `stable` (the 1.0 stage, since v1.0.0) |
+| Age | first commit 2026-10-30; 31 tagged versions up to 2026-12-07 |
 | Size | 34 crates, about 790,000 lines of Rust in 1,327 files |
-| For agents | 441 MCP tools, 18 workspace rights, 4 permissions per database connection |
+| For agents | 447 MCP tools, 18 workspace rights, 4 permissions per database connection |
 | Tests | 3,703 passed and 32 skipped in the Linux run of the workspace on 2026-11-15, including tests that return early without their external tool |
 | Feature rows compared side by side | 53 of 57; the other 4 usable in the window or over MCP |
 | Feature-presence score (own weighted measure, not a quality claim) | 98.5 %; 94.9 % of the weight compared side by side (the quality gate asks for 85 % and 50 %) |

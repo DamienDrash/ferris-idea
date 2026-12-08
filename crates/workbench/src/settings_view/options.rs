@@ -42,10 +42,11 @@ impl SettingsView {
         id: (&'static str, usize),
         test_id: String,
         mark: Mark,
-        label: &'static str,
+        label: impl Into<gpui::SharedString>,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let p = Palette::current();
+        let label: gpui::SharedString = label.into();
         let i = id.1;
         let on = i == self.selected;
         let effect = if user_only(self.page, i) {
@@ -54,7 +55,7 @@ impl SettingsView {
             Effect::Write
         };
         let semantics = Semantics::new(Role::CheckBox)
-            .name(label)
+            .name(label.to_string())
             .test_id(test_id.clone())
             .selected(on)
             .action(AxAction::Click)
@@ -81,10 +82,10 @@ impl SettingsView {
             .child(
                 div()
                     .relative()
-                    .child(hit_label(label, &self.query, p))
+                    .child(hit_label(label.clone(), &self.query, p))
                     .semantics(
                         Semantics::new(Role::Label)
-                            .name(label)
+                            .name(label.to_string())
                             .test_id(format!("{test_id}-label")),
                     ),
             )
@@ -124,6 +125,7 @@ impl SettingsView {
             Page::Appearance if row == themes + 1 => self.toggle_sync(cx),
             Page::Appearance if row == themes + 2 => self.toggle_compact(cx),
             Page::Appearance if row == themes + 3 => self.toggle_startup_animation(cx),
+            Page::Appearance if row == themes + 4 => self.step_language(1, cx),
             Page::SystemSettings | Page::Notifications => self.toggle_general(row, cx),
             Page::Editor | Page::EditorTabs => self.adjust(0.0, cx),
             Page::Font if row == 3 => self.adjust(0.0, cx),

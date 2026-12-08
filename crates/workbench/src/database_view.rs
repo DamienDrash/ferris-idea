@@ -244,16 +244,11 @@ pub fn connection_doc(p: &ConnectionProfile) -> Vec<String> {
         lines.push(format!("SSH tunnel through {}", ssh.host));
     }
     if !p.dialect.file_based() {
-        lines.push(format!(
-            "SSL: {}",
-            match p.ssl {
-                ferris_idea_database::SslMode::Disable => "disable",
-                ferris_idea_database::SslMode::Prefer => "prefer",
-                ferris_idea_database::SslMode::Require => "require",
-                ferris_idea_database::SslMode::VerifyCa => "verify-ca",
-                ferris_idea_database::SslMode::VerifyFull => "verify-full",
-            }
-        ));
+        lines.push(format!("SSL: {}", p.ssl.name()));
+        // SPEC-0016 v7 behaviour 16: the marker stays while the mode is weaker.
+        if let Some(w) = ferris_idea_database::SslWarning::of(p.dialect, p.ssl) {
+            lines.push(format!("Not checked: {}", w.not_checked));
+        }
     }
     if p.read_only {
         lines.push("Read-only".into());
@@ -1755,5 +1750,34 @@ impl Render for DatabaseView {
                         })),
                 )
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// SPEC-0016 v7 AK-20: the details keep the marker while the mode is weaker.
+    #[test]
+    fn the_details_name_what_a_weaker_mode_does_not_check() {
+        let weak =
+            ConnectionProfile::from_url("p", "postgresql://u@db.example/shop?sslmode=require")
+                .unwrap();
+        let lines = connection_doc(&weak);
+        assert!(lines.contains(&"SSL: require".to_owned()), "{lines:?}");
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.starts_with("Not checked: the server's certificate is not verified")),
+            "{lines:?}"
+        );
+        let strong =
+            ConnectionProfile::from_url("p", "postgresql://u@db.example/shop?sslmode=verify-full")
+                .unwrap();
+        assert!(
+            !connection_doc(&strong)
+                .iter()
+                .any(|l| l.starts_with("Not checked")),
+        );
     }
 }

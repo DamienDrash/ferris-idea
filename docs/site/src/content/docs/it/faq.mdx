@@ -1,0 +1,75 @@
+---
+# translation-of: docs/site/src/content/docs/faq.mdx blob: 238364338d40d7da83710240b3002af6a6fd3d5a review: needed
+title: Domande e risposte
+description: Risposte brevi su sicurezza, agenti e modelli, uso offline, costi, licenza e su quanto è avanti Ferris IDEA.
+---
+
+## È sicuro lasciare che un agente usi il mio IDE?
+
+Ferris IDEA aggiunge controlli che una shell non ha, ma non è privo di rischi. Un agente può leggere
+il tuo progetto senza chiedere, tranne i file i cui nomi di solito contengono segreti. Raggiunge un
+database solo dopo che hai concesso quella connessione. Ogni strumento che modifica qualcosa verifica
+un diritto che concedi per workspace, una parte di essi mostra prima la modifica in anteprima, e un
+progetto non attendibile è costruito per non eseguire codice e per rifiutare le sue connessioni ai
+database. Ciò che un agente esegue non gira in una sandbox: con il diritto `run` un agente avvia
+programmi come se fossi tu.
+[Come viene verificata la chiamata di un agente](/it/explanation/agent-calls/) (in inglese) descrive i
+dettagli e i limiti.
+
+## Quali agenti e client funzionano?
+
+Qualsiasi client che parli MCP tramite standard input e output, oppure su HTTP con un token bearer. Il
+progetto è testato con Claude Code. Gli altri client dovrebbero funzionare, ma non sono ancora stati
+testati. La configurazione è descritta in [Collegare un agente IA](/it/start/connect-an-agent/).
+
+## Ferris IDEA include un agente o un modello?
+
+Nessun modello e nessun agente propri. Ferris IDEA fornisce strumenti, diritti e controlli; il ciclo
+dell'agente appartiene all'agente che colleghi. La scheda **Agents** di AI Chat avvia agenti che hai
+installato tu, come Claude Code o un agente che parla l'Agent Client Protocol, e ne mostra lo stato,
+le approvazioni e le modifiche (**Experimental**, sperimentale). L'AI Assistant integrato è una chat
+facoltativa con il tuo endpoint.
+
+## Funziona offline?
+
+L'IDE, il server MCP e gli strumenti locali non hanno bisogno né della rete né di un account. La rete
+è usata da ciò che richiedi tu (remote Git, richieste HTTP, indici dei pacchetti, host remoti, l'AI
+Assistant se lo attivi) e dagli strumenti che Ferris IDEA avvia per te in un progetto attendibile.
+
+## Questo sito mi traccia?
+
+No. Non imposta cookie, non esegue analisi statistiche e non carica nulla da altri server: font,
+ricerca e script provengono dal sito stesso, e una Content-Security-Policy su ogni pagina non consente
+nient'altro. La tua scelta del sistema operativo per i comandi viene salvata solo nella memoria locale
+del tuo browser.
+
+## Quanto costa?
+
+Ferris IDEA non ha prezzo, né periodo di prova, né livelli a pagamento. L'agente o il modello che porti
+tu ha i suoi costi. [Costi e confronto](/it/explanation/comparison/) (in inglese) mette accanto i costi
+di licenza degli altri IDE.
+
+## È open source?
+
+Sì. Dal 2026-11-25 Ferris IDEA è distribuito con la Apache License 2.0: puoi usarlo, modificarlo e
+redistribuirlo per qualsiasi scopo, anche per un prodotto concorrente. Questa sintesi non è vincolante;
+vale il testo inglese della licenza. Il nome e il logo non sono coperti
+([TRADEMARKS.md](https://github.com/DamienDrash/ferris-idea/blob/main/TRADEMARKS.md)).
+
+## Sostituisce l'IDE di riferimento?
+
+No. Il riferimento definisce l'obiettivo funzionale. Ferris IDEA è utilizzabile tutti i giorni per i
+suoi due flussi di lavoro prioritari: un progetto in un linguaggio prioritario e il lavoro in SQL su
+PostgreSQL o MySQL. Molte altre funzionalità sono meno complete che nel riferimento.
+
+## Perché dovrei fidarmi di un IDE scritto da agenti IA?
+
+Non fidarti; verificalo. Ogni funzionalità ha una parola di stato, le lacune sono elencate nel README,
+le specifiche e i test sono nel repository, e le regole che gli agenti seguono sono in
+[AGENTS.md](https://github.com/DamienDrash/ferris-idea/blob/main/AGENTS.md).
+
+## Ferris IDEA è disponibile in italiano?
+
+Non ancora. L'interfaccia utente dell'applicazione oggi è solo in inglese. Il README e alcune pagine di
+questo sito sono tradotti in italiano; la versione di riferimento è quella inglese. Queste traduzioni
+sono state redatte con l'aiuto dell'IA e devono ancora essere revisionate da una persona madrelingua.

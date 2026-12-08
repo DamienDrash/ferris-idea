@@ -102,6 +102,10 @@ scripts/spec-number.sh selftest >/dev/null || { scripts/spec-number.sh selftest;
 # since it was translated is a WARNING line, never a failure, so English changes are not blocked.
 python3 -I scripts/check-translations.py selftest >/dev/null 2>&1 || { python3 -I scripts/check-translations.py selftest; exit 1; }
 python3 -I scripts/check-translations.py check
+# The window's message files (SPEC-0369 behaviour 19): ids the code asks for exist in English, English
+# ids are used, translations name no unknown id and no unknown variable.
+python3 -I scripts/check-locales.py selftest >/dev/null 2>&1 || { python3 -I scripts/check-locales.py selftest; exit 1; }
+python3 -I scripts/check-locales.py check
 # The version and the tool counts that server.json, the README, llms-install.md and the MCP bundle
 # repeat follow Cargo.toml and the source (AGENTS.md rule 11: `scripts/version.py set` at the cut).
 python3 -I scripts/version.py selftest >/dev/null || { python3 -I scripts/version.py selftest; exit 1; }

@@ -83,6 +83,9 @@ fn project_with(
     )
     .unwrap();
     std::fs::write(dir.join("build.gradle.kts"), BUILD).unwrap();
+    // No Gradle daemon outlives the test: the build below and the adapter's own Gradle run read
+    // this (2026-12-07: daemons of these tests ran on for up to 50 minutes at 83 % CPU).
+    std::fs::write(dir.join("gradle.properties"), "org.gradle.daemon=false\n").unwrap();
     let source = dir.join("src/main/kotlin/demo/Main.kt");
     std::fs::write(&source, main).unwrap();
     for (file, text) in others {

@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use super::stages::{self, Stage};
 use super::{Kind, State, Ticket, beside_grant_file, canonical, inside_workspace, write_atomic};
 
 /// The file of the person's board settings beside the grant file (behaviour 52).
@@ -91,17 +92,20 @@ pub enum View {
     Eisenhower,
     /// The cumulative flow diagram (v6 behaviour 82).
     Flow,
+    /// The to-do list with Gantt bars (v7 behaviour 104).
+    Todo,
 }
 
 impl View {
     /// Every choice, in the toolbar's order (v4 behaviour 59).
-    pub const ALL: [View; 6] = [
+    pub const ALL: [View; 7] = [
         View::List,
         View::Board,
         View::Scrum,
         View::Gantt,
         View::Eisenhower,
         View::Flow,
+        View::Todo,
     ];
 
     /// The name as in the settings file and the tools.
@@ -113,6 +117,7 @@ impl View {
             View::Gantt => "gantt",
             View::Eisenhower => "eisenhower",
             View::Flow => "flow",
+            View::Todo => "todo",
         }
     }
 
@@ -125,6 +130,7 @@ impl View {
             View::Gantt => "Gantt",
             View::Eisenhower => "Eisenhower",
             View::Flow => "Flow",
+            View::Todo => "To do",
         }
     }
 
@@ -207,6 +213,10 @@ pub struct BoardSettings {
     pub urgent_days: u32,
     /// The Flow board's period, one of [`FLOW_DAYS`] (v6 behaviour 82).
     pub flow_days: u32,
+    /// Stages over adjacent columns (v7 behaviour 91).
+    pub stages: Vec<Stage>,
+    /// The to-do list shows its Gantt bars (v7 behaviour 108).
+    pub todo_timeline: bool,
 }
 
 impl Default for BoardSettings {
@@ -218,6 +228,8 @@ impl Default for BoardSettings {
             estimate_unit: EstimateUnit::default(),
             urgent_days: URGENT_DAYS,
             flow_days: FLOW_DAYS_DEFAULT,
+            stages: Vec::new(),
+            todo_timeline: true,
         }
     }
 }
@@ -243,11 +255,33 @@ impl BoardSettings {
         Ok(())
     }
 
+    /// Sets the stages after [`stages::check`]; the WIP limits of their states are removed
+    /// (v7 behaviours 91, 92).
+    pub fn set_stages(&mut self, stages: Vec<Stage>) -> Result<(), String> {
+        stages::check(&stages)?;
+        for st in stages.iter().flat_map(|s| &s.states) {
+            self.wip.remove(st);
+        }
+        self.stages = stages;
+        Ok(())
+    }
+
+    /// The stage that holds `state`.
+    pub fn stage_of(&self, state: State) -> Option<&Stage> {
+        self.stages.iter().find(|s| s.states.contains(&state))
+    }
+
     /// Sets the WIP limit of `state`; 0 removes it. Refused for a closed state and above
     /// [`WIP_MAX`] (behaviour 50).
     pub fn set_wip(&mut self, state: State, limit: u32) -> Result<(), String> {
         if !state.is_open() {
             return Err(format!("`{state}` is closed and has no WIP limit"));
+        }
+        if let Some(stage) = self.stage_of(state).filter(|_| limit > 0) {
+            return Err(format!(
+                "`{state}` is in the stage `{}`; set the stage's limit",
+                stage.name
+            ));
         }
         if limit > WIP_MAX {
             return Err(format!("a WIP limit is 1 to {WIP_MAX}, or 0 to remove it"));
@@ -291,6 +325,18 @@ struct BoardsEntry {
         skip_serializing_if = "is_default_flow_days"
     )]
     flow_days: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    stage: Vec<Stage>,
+    #[serde(default = "yes", skip_serializing_if = "is_yes")]
+    todo_timeline: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+fn is_yes(b: &bool) -> bool {
+    *b
 }
 
 /// The board settings file beside `grant_file` (behaviour 52).
@@ -326,6 +372,7 @@ pub fn load_board_settings(file: &Path, root: &Path) -> (BoardSettings, Option<S
         view: w.view,
         lanes: w.swimlanes,
         estimate_unit: w.estimate_unit,
+        todo_timeline: w.todo_timeline,
         ..BoardSettings::default()
     };
     let mut problem = None;
@@ -333,6 +380,9 @@ pub fn load_board_settings(file: &Path, root: &Path) -> (BoardSettings, Option<S
         problem = Some(format!("{}: {e}", file.display()));
     }
     if let Err(e) = out.set_flow_days(w.flow_days) {
+        problem = Some(format!("{}: {e}", file.display()));
+    }
+    if let Err(e) = out.set_stages(w.stage.clone()) {
         problem = Some(format!("{}: {e}", file.display()));
     }
     for (name, &limit) in &w.wip {
@@ -382,6 +432,8 @@ pub fn save_board_settings(
         estimate_unit: settings.estimate_unit,
         urgent_days: settings.urgent_days,
         flow_days: settings.flow_days,
+        stage: settings.stages.clone(),
+        todo_timeline: settings.todo_timeline,
     });
     parsed.workspace.sort_by(|a, b| a.path.cmp(&b.path));
     let text = toml::to_string(&parsed).map_err(|e| e.to_string())?;
@@ -391,13 +443,17 @@ pub fn save_board_settings(
 /// One column of the board (behaviour 47).
 #[derive(Debug, Clone)]
 pub struct Column<'a> {
-    /// Its state.
+    /// Its state; a stage's first state (v7 behaviour 92).
     pub state: State,
+    /// The stage's name when the column is a stage.
+    pub stage: Option<String>,
+    /// Its states: one, or a stage's.
+    pub states: Vec<State>,
     /// The store's items in that state, whatever the filter hides (behaviour 50).
     pub total: usize,
     /// Its WIP limit.
     pub wip: Option<u32>,
-    /// The cards shown, in the list's order.
+    /// The cards shown: ranked ones by rank, then the others in the list's order.
     pub cards: Vec<&'a Ticket>,
     /// Cards of a closed state hidden without Show Closed.
     pub hidden: usize,
@@ -440,25 +496,38 @@ pub fn board<'a>(
 ) -> Board<'a> {
     let columns = COLUMNS
         .iter()
-        .map(|&state| {
-            let total = all.iter().filter(|t| t.item.state == state).count();
+        .filter_map(|&state| {
+            let stage = settings.stage_of(state);
+            if stage.is_some_and(|s| s.states[0] != state) {
+                return None;
+            }
+            let states = stage.map_or_else(|| vec![state], |s| s.states.clone());
+            let total = all
+                .iter()
+                .filter(|t| states.contains(&t.item.state))
+                .count();
             let closed = !state.is_open() && !show_closed;
             let cards: Vec<&Ticket> = if closed {
                 Vec::new()
             } else {
-                shown
+                let mut cards: Vec<&Ticket> = shown
                     .iter()
                     .copied()
-                    .filter(|t| t.item.state == state)
-                    .collect()
+                    .filter(|t| states.contains(&t.item.state))
+                    .collect();
+                // Ranked cards first (v7 behaviour 95); the sort is stable.
+                cards.sort_by(|a, b| super::rank::order(a, b));
+                cards
             };
-            Column {
+            Some(Column {
                 state,
+                stage: stage.map(|s| s.name.clone()),
                 total,
-                wip: settings.wip.get(&state).copied(),
+                wip: stage.map_or_else(|| settings.wip.get(&state).copied(), |s| s.wip),
                 cards,
                 hidden: if closed { total } else { 0 },
-            }
+                states,
+            })
         })
         .collect::<Vec<_>>();
     let grouping = settings.lanes;

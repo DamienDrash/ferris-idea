@@ -1,0 +1,31 @@
+{
+  "label": "العربية",
+  "lang": "ar",
+  "dir": "rtl",
+  "review": "needed",
+  "notice": "Ferris IDEA مشروع بحثي مستقل، ولا يرتبط بشركة JetBrains أو فريق ArtCraft، ولا يحظى بتأييدهما أو رعايتهما. JetBrains وIntelliJ IDEA وDataGrip علامات تجارية لشركة JetBrains s.r.o.؛ وArtCraft علامة تجارية لـ ArtCraft Team. الصفحات العربية ترجمة للوثائق الإنجليزية، والنص الإنجليزي هو المعتمد.",
+  "reviewNotice": "تُرجمت هذه الصفحة بمساعدة الذكاء الاصطناعي ولم يراجعها بعدُ متحدث أصلي باللغة العربية؛ والنص الإنجليزي هو المعتمد. نرحب بالتصحيحات.",
+  "sidebar": {
+    "Work in a project": "العمل في مشروع",
+    "Languages": "لغات البرمجة",
+    "Databases": "قواعد البيانات",
+    "Run, test and debug": "التشغيل والاختبار وتصحيح الأخطاء",
+    "Profiling": "تحليل الأداء",
+    "Version control": "التحكم في الإصدارات",
+    "HTTP client": "عميل HTTP",
+    "Terminal": "الطرفية",
+    "Remote, containers and WSL": "العمل عن بُعد والحاويات وWSL",
+    "Team and pairing": "الفريق والعمل الثنائي",
+    "AI chat and agents": "دردشة الذكاء الاصطناعي والوكلاء",
+    "Project management": "إدارة المشاريع",
+    "Plugins": "الإضافات",
+    "Settings and keymaps": "الإعدادات واختصارات لوحة المفاتيح",
+    "Get started": "البدء",
+    "Guides": "الأدلة",
+    "Reference": "المرجع",
+    "Explanation": "الشروح",
+    "Questions and answers": "أسئلة وأجوبة",
+    "Translate Ferris IDEA": "ترجمة Ferris IDEA",
+    "Changelog": "سجل التغييرات"
+  }
+}

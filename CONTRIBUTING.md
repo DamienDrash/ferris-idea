@@ -13,6 +13,8 @@ Everyone taking part follows the [Code of Conduct](CODE_OF_CONDUCT.md).
 - **Report a hand-test result:** say which feature row or hand test you ran, on which system and
   commit, and what happened.
 - **Report a security problem privately:** [SECURITY.md](SECURITY.md). Never in a public issue.
+- **Translate the documentation** into your language, or improve a translation:
+  [Translations](#translations).
 
 Do not attach code, help texts, icons or screenshots of other products to an issue.
 
@@ -97,6 +99,32 @@ export of each version, a Dependabot pull request there is **not merged there**:
 Advisories that do not apply to the program are listed with their reason in
 `osv-scanner.toml` and [`deny.toml`](deny.toml); an advisory with a fixed
 release is fixed by updating, never by an entry there.
+
+## Translations
+
+English is the canonical language of the documentation; translations follow it. You can add a
+language or improve one without touching code. The website's page
+[Translate Ferris IDEA](docs/site/src/content/docs/translate.mdx) walks through it; the rules and the
+status of every language are in [docs/TRANSLATIONS.md](docs/TRANSLATIONS.md).
+
+- **Add a language:** `scripts/new-locale.sh <language tag> --label "<its name in itself>"`
+  (`--rtl` for a right-to-left script) creates the README, the website's locale file and its key
+  pages, still in English and marked with their English source. Translate them and run
+  `python3 -I scripts/check-translations.py status --write`.
+- **Improve a language:** fix the text in place. `python3 -I scripts/check-translations.py list`
+  names every file behind its English source and the command that shows what changed; translate
+  the change, then update the marker on the file's first line, never the marker alone.
+- **Style:** natural technical language for developers, not word for word; commands, code, paths,
+  tool names, numbers and URLs unchanged; the status words and the interface's labels in English;
+  no fact the English text does not have.
+- **Test locally:** `python3 -I scripts/check-translations.py check`, `scripts/check-docs.sh`, and
+  for the website `npm ci && sh scripts/check.sh` in `docs/site/` (`npm run dev` to read it).
+- **Pull request:** one language at a time, with a `changelog.d/` line; say whether you are a native
+  speaker and whether you used machine translation.
+- **Review:** a translation not yet read by a native speaker carries `review: needed` and says so
+  to its readers. A native speaker's review removes those marks in a pull request of its own.
+- **The application's interface** is English only today; its localisation is specified in
+  [SPEC-0369](docs/specifications/SPEC-0369-localised-user-interface.md) and not built yet.
 
 ## Licensing of contributions
 

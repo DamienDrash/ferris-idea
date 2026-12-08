@@ -411,3 +411,176 @@ async fn board_export_answers_text_without_a_right() {
         .collect();
     assert_eq!(before, after, "nothing is written in the workspace");
 }
+
+/// SPEC-0352 v7 AK-37 (MCP part): `ticket_roadmap` answers epics, milestones and unscheduled
+/// epics without a right.
+#[tokio::test]
+async fn the_roadmap_reads_without_a_right() {
+    let (mut client, root) = connect_exact(&[], |s, _| s).await;
+    let store = store_of(&root);
+    let loaded = store.load();
+    for (kind, title) in [(Kind::Epic, "Login"), (Kind::Milestone, "Beta")] {
+        let plan = store
+            .plan_create(
+                &loaded,
+                NewItem::new(kind, title),
+                &Actor::person("ada"),
+                NOW,
+            )
+            .unwrap();
+        store.apply(&plan, false).unwrap();
+    }
+    let r = json_text(
+        &client
+            .call("ticket_roadmap", json!({"today": "2026-11-20"}))
+            .await,
+    );
+    assert_eq!(r["unscheduled"][0]["title"], "Login", "{r}");
+    assert_eq!(r["milestones"][0]["title"], "Beta", "{r}");
+    assert_eq!(r["milestones"][0]["day"], "2026-11-20", "{r}");
+    assert!(r["epics"].as_array().unwrap().is_empty(), "{r}");
+}
+
+/// SPEC-0352 v7 AK-38 (MCP part): `gantt_baseline` lists, saves only with `dry_run: false` and
+/// `ticket-write`, refuses a used name, and `gantt_schedule` answers the variance.
+#[tokio::test]
+async fn baselines_need_the_right_and_never_change() {
+    let (mut client, root) = connect_exact(&[], |s, _| s).await;
+    let store = store_of(&root);
+    create(&store, "Plan login");
+    let dry = json_text(
+        &client
+            .call("gantt_baseline", json!({"name": "", "today": "2026-11-20"}))
+            .await,
+    );
+    assert_eq!(
+        (&dry["name"], &dry["dry_run"]),
+        (&json!("baseline-2026-11-20"), &json!(true)),
+        "{dry}"
+    );
+    let r = client
+        .call("gantt_baseline", json!({"name": "v1", "dry_run": false}))
+        .await;
+    assert!(error_message(&r).contains("ticket-write"), "{r}");
+
+    let (mut client, root) = connect_exact(&[Grant::TicketWrite], |s, _| s).await;
+    let store = store_of(&root);
+    create(&store, "Plan login");
+    let save = json!({"name": "v1", "today": "2026-11-20", "dry_run": false});
+    let saved = json_text(&client.call("gantt_baseline", save.clone()).await);
+    assert_eq!(saved["items"], 1, "{saved}");
+    let r = client.call("gantt_baseline", save).await;
+    assert!(error_message(&r).contains("exists already"), "{r}");
+    let list = json_text(&client.call("gantt_baseline", json!({})).await);
+    assert_eq!(list["baselines"][0]["name"], "v1", "{list}");
+    let g = json_text(
+        &client
+            .call(
+                "gantt_schedule",
+                json!({"today": "2026-11-22", "baseline": "v1"}),
+            )
+            .await,
+    );
+    assert_eq!(g["items"][0]["variance_days"], 2, "{g}");
+    assert_eq!(g["finish_variance_days"], 2, "{g}");
+    let r = client
+        .call("gantt_schedule", json!({"baseline": "nope"}))
+        .await;
+    assert!(error_message(&r).contains("no baseline"), "{r}");
+}
+
+/// SPEC-0352 v7 AK-35 (MCP part): `ticket_lean` answers without a right and refuses `days` out of
+/// bounds.
+#[tokio::test]
+async fn the_lean_board_reads_without_a_right() {
+    let (mut client, root) = connect_exact(&[], |s, _| s).await;
+    let store = store_of(&root);
+    let loaded = store.load();
+    let plan = store
+        .plan_create(
+            &loaded,
+            NewItem::new(Kind::Improvement, "Shorter builds"),
+            &Actor::person("ada"),
+            NOW,
+        )
+        .unwrap();
+    store.apply(&plan, false).unwrap();
+    let l = json_text(
+        &client
+            .call("ticket_lean", json!({"today": "2026-11-25", "days": 14}))
+            .await,
+    );
+    assert_eq!(l["period_days"], 14, "{l}");
+    assert_eq!(l["value_stream"].as_array().unwrap().len(), 6, "{l}");
+    assert_eq!(l["kaizen"]["to_do"][0]["title"], "Shorter builds", "{l}");
+    assert!(
+        l["cycle_p50"].is_null() && l["flow"]["throughput"] == 0,
+        "{l}"
+    );
+    for days in [6, 366] {
+        let r = client.call("ticket_lean", json!({"days": days})).await;
+        assert!(error_message(&r).contains("`days`"), "{r}");
+    }
+}
+
+/// SPEC-0352 v7 AK-33 (MCP part): `rank_before` and `rank_after` place an item next to another;
+/// a dry run names the confirmation, writing asks a person once.
+#[tokio::test]
+async fn ranking_needs_a_person() {
+    use ferris_idea_core::tickets::plan_boards::backlog_order;
+    let allow = Arc::new(Answering {
+        answer: PermissionAnswer::Always,
+        asked: Mutex::new(Vec::new()),
+    });
+    let w: Arc<dyn Window> = allow.clone();
+    let (mut client, root) =
+        connect_exact(&[Grant::TicketWrite], move |s, _| s.with_window(w)).await;
+    let store = store_of(&root);
+    let keys: Vec<String> = ["a", "b", "c"].iter().map(|t| create(&store, t)).collect();
+    let order = |store: &Store| {
+        let loaded = store.load();
+        let mut v: Vec<_> = loaded.tickets.iter().collect();
+        v.sort_by(|a, b| backlog_order(a, b));
+        v.iter().map(|t| t.key.clone()).collect::<Vec<_>>()
+    };
+    let dry = json_text(
+        &client
+            .call(
+                "ticket_update",
+                json!({"key": keys[2], "rank_before": keys[0]}),
+            )
+            .await,
+    );
+    assert!(
+        dry["approval_needed"][0].as_str().unwrap().contains("rank"),
+        "{dry}"
+    );
+    let r = client
+        .call(
+            "ticket_update",
+            json!({"key": keys[2], "rank_before": keys[0], "rank_after": keys[1]}),
+        )
+        .await;
+    assert!(error_message(&r).contains("not both"), "{r}");
+    for (key, arg, next) in [
+        (&keys[2], "rank_before", &keys[0]),
+        (&keys[1], "rank_after", &keys[0]),
+    ] {
+        let done = json_text(
+            &client
+                .call(
+                    "ticket_update",
+                    json!({"key": key, arg: next, "dry_run": false}),
+                )
+                .await,
+        );
+        assert_eq!(done["approved_by"], "person:window", "{done}");
+        let o = order(&store);
+        let (i, j) = (
+            o.iter().position(|k| k == key).unwrap(),
+            o.iter().position(|k| k == next).unwrap(),
+        );
+        assert_eq!(if arg == "rank_before" { j - 1 } else { j + 1 }, i, "{o:?}");
+    }
+    assert_eq!(allow.asked.lock().unwrap().len(), 2);
+}

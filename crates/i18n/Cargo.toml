@@ -1,0 +1,21 @@
+[package]
+name = "ferris-idea-i18n"
+description = "Localised user interface: message catalogue, language choice, fallback to English (SPEC-0369, ADR-0042)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "Apache-2.0"
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+# Fluent messages, plural rules and language matching (ADR-0042).
+fluent-bundle = "0.16"
+# Reading the message files' syntax for the checks (already in the tree through fluent-bundle).
+fluent-syntax = "0.12"
+unic-langid = "0.9"
+# The system's preferred languages; already in the tree through GPUI.
+sys-locale = "0.3"
+
+[lints]
+workspace = true

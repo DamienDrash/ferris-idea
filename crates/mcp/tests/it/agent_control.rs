@@ -55,6 +55,9 @@ fn log_lines(root: &std::path::Path) -> Vec<Value> {
 
 #[tokio::test]
 async fn conducting_is_bounded_owned_by_the_conductor_and_logged() {
+    if !super::agent_host::hostable() {
+        return;
+    }
     let (mut a, root, server) = conductor(&[Grant::Agents]).await;
     configure(&root, "max_per_conductor = 1");
     let started = json_text(

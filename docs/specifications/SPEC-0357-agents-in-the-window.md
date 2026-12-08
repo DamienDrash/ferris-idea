@@ -1,6 +1,8 @@
 # SPEC-0357: Agents in the window
 
-- **Version:** 5.1 · **Date:** 2026-12-04 (v5.1: behaviour 23's labels of the Claude ACP
+- **Version:** 5.2 · **Date:** 2026-12-07 (v5.2: hand test 221 finding e — a request declined in
+  Claude Code's terminal leaves Needs approval; Claude Code reports a refusal by no hook, so the
+  answer is read from the end of its transcript, behaviour 16) · 2026-12-04 (v5.1: behaviour 23's labels of the Claude ACP
   adapter are replaced by SPEC-0368 behaviour 37) · 2026-12-01 (v5: the Agents tab is replaced by the session window of
   SPEC-0363; behaviours 2 and 3 move into its + menu with unchanged content, behaviours 1, 5–8,
   10, 11, 16 (state word), 20 (prompt field), 21, 26–28 and 31–33 are replaced as marked, behaviour
@@ -190,6 +192,24 @@ window could show, so a hosted agent could never change anything (OBS-0121 F4).
     (or, without a type, a message saying Claude is waiting for your input) while the turn is
     open ends the turn as if `Stop` had come — the turn is closed with what it changed and the
     row says Needs input — so a missing or late `Stop` never leaves the row Working. [GEN]
+    **v5.2 (hand test 221 finding e):** Claude Code runs no hook when the person refuses a
+    permission request in its terminal ("No" or Escape; seen with Claude Code 2.1.337: after
+    `PreToolUse`, `PermissionRequest` and the `Notification` of type `permission_prompt` nothing
+    follows, not even `idle_prompt`), so the row would stay Needs approval until Claude Code ends.
+    From a `PreToolUse` without `agent_id` until the next event of the main agent but a
+    `Notification` (the row Working
+    or Needs approval; the person may answer before the `permission_prompt` arrives, which
+    Claude Code sends some seconds late), Ferris IDEA reads,
+    whenever its length changed, the last 64 KiB of the session's transcript, the file named by
+    `transcript_path` in its events, only when it is a regular `.jsonl` file inside the `projects`
+    folder of Claude Code's settings folder (`$CLAUDE_CONFIG_DIR`, else `~/.claude`) after links
+    are resolved; nothing else of it is kept or shown. When the transcript holds the request's
+    `tool_result` (by its `tool_use_id`) followed by Claude Code's note that the person
+    interrupted the tool use, the request was refused: the turn is closed as "Turn N declined"
+    with what it changed and the row becomes Idle ("you declined Claude Code's request; waits for
+    your next prompt"), shown as Ready. A `tool_result` without that note means the tool ran: the
+    row is Working until the next event. A missing or unreadable transcript changes nothing.
+    [GEN, hand test 221]
 17. **Mode in force (IMP-0550):** the row shows the mode Claude Code reports in its newest event
     (`permission_mode`), not the one chosen; until the first event it says "asked for: <mode>, not
     yet confirmed". When the reported mode differs from the chosen one, the row says so in the

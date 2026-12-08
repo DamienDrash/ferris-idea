@@ -143,6 +143,7 @@ graph TD
   workbench --> containers
   workbench --> formats
   workbench --> http-script
+  workbench --> i18n
   workbench --> languages
   workbench --> nosql
   workbench --> plugins

@@ -198,8 +198,8 @@ pub fn full_text(text: &str) -> String {
 /// behaviour 33), shared with the error sentences of `SPEC-0363` behaviour 33.
 pub use ferris_idea_core::ai_sessions::errors::plan_model_error;
 
-/// The first JSON object or array in `text` with at least one field or item, and the text
-/// around it.
+/// The first JSON object with at least one field, or array holding an object or array, in
+/// `text`, and the text around it.
 fn next_json(text: &str) -> Option<(&str, serde_json::Value, &str)> {
     let mut from = 0;
     while let Some(at) = text[from..].find(['{', '[']).map(|i| i + from) {
@@ -207,9 +207,11 @@ fn next_json(text: &str) -> Option<(&str, serde_json::Value, &str)> {
             serde_json::Deserializer::from_str(&text[at..]).into_iter::<serde_json::Value>();
         if let Some(Ok(value)) = stream.next() {
             let end = at + stream.byte_offset();
+            // A list of plain values ("[1]" of "- [1] a.txt", "[a, b]") stays as written: it is
+            // text, not data (hand test 221 finding a).
             let rich = match &value {
                 serde_json::Value::Object(m) => !m.is_empty(),
-                serde_json::Value::Array(a) => !a.is_empty(),
+                serde_json::Value::Array(a) => a.iter().any(|v| v.is_object() || v.is_array()),
                 _ => false,
             };
             if rich {
@@ -419,6 +421,19 @@ mod tests {
         assert_eq!(two.summary, "2 models: small, large");
         let other = readable(r#"got {"a":1,"b":[1,2]} None and more"#);
         assert_eq!(other.summary, "got data from the agent (2 fields) and more");
+    }
+
+    /// Hand test 221 finding a: the options of a question keep their numbers.
+    #[test]
+    fn numbered_options_stay_as_written() {
+        let r = readable("Which file name do you want?\n- [1] a.txt\n- [2] b.txt");
+        assert_eq!(
+            r.summary,
+            "Which file name do you want?\n- [1] a.txt\n- [2] b.txt"
+        );
+        assert!(!r.shortened);
+        assert_eq!(full_text("- [1] a.txt"), "- [1] a.txt");
+        assert_eq!(readable("[1, 2, 3]").summary, "[1, 2, 3]");
     }
 
     /// `SPEC-0357` v4 AK-14: plain text stays; long text is shortened with Details.

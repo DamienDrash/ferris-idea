@@ -333,6 +333,12 @@ fn run_started(root: Option<PathBuf>, file: Option<PathBuf>, selftest: bool, cx:
     }
     ferris_idea_workbench::appearance::apply_saved_theme(cx);
     ferris_idea_workbench::appearance::apply_saved_settings(cx);
+    // The window's language: the setting, the system's or FERRIS_IDEA_LANG; the self-test keeps
+    // English unless FERRIS_IDEA_LANG asks otherwise (SPEC-0369 behaviours 8-10, 13).
+    if !selftest || std::env::var_os(ferris_idea_workbench::language::ENV).is_some() {
+        let settings = ferris_idea_workbench::appearance::ide_settings(cx);
+        ferris_idea_workbench::language::apply_at_start(&settings);
+    }
     ferris_idea_workbench::keymaps::load(cx);
     // A key press hides the shown tooltip (SPEC-0294 behaviour 6).
     ferris_idea_workbench::tips::install(cx);

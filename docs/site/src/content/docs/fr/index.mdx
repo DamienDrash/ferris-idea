@@ -1,0 +1,59 @@
+---
+# translation-of: docs/site/src/content/docs/index.mdx blob: b83569916c0e405754ea1bc1c872ecfb77cdd3d7 review: needed
+title: Documentation de Ferris IDEA
+description: Ferris IDEA est une IDE native en Rust avec un client SQL intégré, dans laquelle vous et l'IA de votre choix construisez des logiciels ensemble. Installez-la, apprenez à vous en servir et retrouvez chaque outil et chaque raccourci.
+template: splash
+editUrl: false
+hero:
+  title: Votre IDE. Votre base de données. Votre modèle.
+  tagline: Une IDE native en Rust avec un client SQL intégré, dans laquelle vous et l'IA de votre choix construisez des logiciels ensemble.
+  actions:
+    - text: Installer Ferris IDEA
+      link: start/install/
+      icon: right-arrow
+    - text: Parcourir les outils MCP
+      link: reference/mcp-tools/
+      variant: minimal
+    - text: Code source sur GitHub
+      link: https://github.com/DamienDrash/ferris-idea
+      icon: external
+      variant: minimal
+---
+import { CardGrid, LinkCard } from '@astrojs/starlight/components';
+import Screenshot from '../../../components/Screenshot.astro';
+import hero from '../../../../../images/shot-1-hero-dark.png';
+import tools from '../../../generated/mcp-tools.json';
+
+<Screenshot
+  src={hero}
+  wide
+  alt="Fenêtre de Ferris IDEA sur un petit projet Java : l'arborescence Project à gauche, l'éditeur arrêté sur un point d'arrêt dans Warehouse.java avec les valeurs des variables affichées à côté du code, et en dessous la fenêtre d'outils Debug avec deux cadres de pile et les variables batch, ordered, item, fresh, this et items"
+  what="Un programme Java arrêté sur un point d'arrêt, avec les valeurs en ligne et la fenêtre d'outils Debug"
+  how="projet de démonstration, thème Ferris IDEA Dark"
+  build="build de débogage du commit 970f18e3"
+  date="2026-11-14"
+/>
+
+{/* Links in component props and in the hero are not rewritten for the base path: on this page
+    they are written relative to /fr/ (CONTRIBUTING-CONTENT.md). */}
+
+Ferris IDEA est une IDE de bureau open source écrite en Rust : éditeur, analyse de code via des
+serveurs de langage, débogueur, Git, outils de base de données (client SQL), client HTTP et terminal
+dans une seule fenêtre. Les mêmes fonctions sont offertes aux agents IA que vous connectez sous forme
+d'outils MCP, et chaque outil qui modifie quelque chose vérifie d'abord les droits que vous avez
+accordés. Les pages en français sont des traductions de la documentation anglaise, rédigées par une
+machine avec l'aide d'une IA et pas encore relues par une personne de langue maternelle française ; en
+cas de divergence, la version anglaise fait foi. Les pages non traduites s'affichent en anglais.
+
+## Par où commencer
+
+<CardGrid>
+  <LinkCard title="Premiers pas" href="start/install/" description="Installation sous macOS ou Linux, ou le serveur sans interface dans un conteneur." />
+  <LinkCard title="Connecter un agent IA" href="start/connect-an-agent/" description="Connecter Claude Code, Cursor ou un autre client MCP à un projet et accorder le premier droit." />
+  <LinkCard title="Planifier le travail sur des tableaux" href="guides/planning/boards/" description="Les mêmes tickets en liste, Kanban, Scrum, Gantt ou matrice d'Eisenhower (en anglais)." />
+  <LinkCard title="Outils MCP" href="reference/mcp-tools/" description={`Les ${tools.count || ''} outils qu'un agent peut appeler, avec leurs arguments et les droits dont ils ont besoin (en anglais).`} />
+  <LinkCard title="Raccourcis clavier" href="reference/keyboard-shortcuts/" description="Trouvez un raccourci par son nom, ou appuyez sur les touches pour trouver l'action (en anglais)." />
+  <LinkCard title="Comment l'appel d'un agent est vérifié" href="explanation/agent-calls/" description="Droits, simulations (dry run), confiance dans le projet et journal des appels modifiants (en anglais)." />
+  <LinkCard title="Coûts et comparaison" href="explanation/comparison/" description="Ce que coûte la licence de chaque IDE pour votre équipe, côte à côte (en anglais)." />
+  <LinkCard title="Questions et réponses" href="faq/" description="Sécurité, agents et modèles, fonctionnement hors ligne, coût et licence." />
+</CardGrid>

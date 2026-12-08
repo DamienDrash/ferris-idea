@@ -1,0 +1,136 @@
+---
+title: Commands and the Rust SDK
+description: Call every capability from a shell as ferris-idea <domain> <verb>, or from Rust with the ferris-idea-sdk crate, with the same rights as an agent.
+sidebar:
+  order: 5
+---
+import Status from '../../../components/Status.astro';
+
+Every capability an agent can call over MCP is also a command and a call from Rust. The commands
+<Status is="works" /> are generated from the capability registry, so a new capability is a
+command without extra work. The Rust library <Status is="experimental" /> is an early preview
+(version 0.0.x): its API will change.
+
+A command or an SDK call has exactly the rights of the same call from an agent: the rights you
+granted the workspace, safe mode for a project you have not trusted, and a line in the agent log.
+
+## Commands by domain and verb
+
+```sh
+ferris-idea <domain> <verb> [--<option> <value>]… [--project <directory>] [--json] [--input <json>]
+```
+
+The domain is the part of the capability id before the dot, the verb the part after it with `-`
+for `_`: the capability `workspace.read_file` is `ferris-idea workspace read-file`. The domains
+are `workspace`, `code`, `git`, `execution`, `debug`, `database`, `remote`, `containers`, `web` and
+`ui`; [MCP tools](/reference/mcp-tools/) lists every capability with its arguments.
+
+```sh
+ferris-idea workspace read-file --path README.md
+ferris-idea git git-log --limit 5 --json
+ferris-idea code search-in-files --pattern TODO --file-mask '*.rs' --project ~/Projects/shop
+```
+
+- **Options** come from the capability's arguments, with `-` for `_`. Text takes a word, numbers a
+  number, a yes/no argument is a flag (`--regex`, `--no-regex`), a list is repeated once per item
+  or given as one JSON list, anything else takes JSON.
+- **`--project <directory>`** names the project folder; without it, the current folder is the
+  project.
+- **`--json`** prints the answer as JSON on one line; without it, a text answer is printed as text
+  and anything else as indented JSON.
+- **`--input <json>`** gives all arguments as one JSON object; options given beside it win.
+- **`--help`**: `ferris-idea <domain> --help` lists the verbs of a domain, `ferris-idea <domain>
+  <verb> --help` the verb's options, what it changes, the rights it needs and its dry run.
+
+Wrong options are refused before anything runs. `ferris-idea ui` without a verb still opens the
+window.
+
+### Exit status
+
+A refused or failed call prints `error[<code>]: <message>` on standard error (with `--json`, one
+JSON line `{"error": {"code", "message", "exit"}}`). The exit status says why, so a script can
+branch on it:
+
+| Status | Code | Meaning |
+|---|---|---|
+| 0 | | done |
+| 1 | `internal`, or a code this version does not know | the call failed |
+| 2 | `invalid_argument`, `unknown_argument`, `unknown_tool` | wrong options, unknown verb or folder |
+| 3 | `not_found` | what the call names does not exist |
+| 4 | `not_granted` | a right you did not grant |
+| 5 | `denied` | you said no in the window |
+| 6 | `withheld` | a file that commonly holds secrets |
+| 7 | `refused` | a guarded action was refused |
+| 8 | `safe_mode` | the project is not trusted |
+| 9 | `cancelled` | the call was cancelled |
+
+## Shell completion
+
+<Status is="in-progress" /> The next version adds `ferris-idea completions bash|zsh|fish`. It
+prints a completion script generated from the registry: the domains, a domain's verbs and a
+verb's options. The script is plain text; completing a word starts no program. To use it:
+
+```sh
+# bash, in ~/.bashrc
+eval "$(ferris-idea completions bash)"
+# zsh, in ~/.zshrc after compinit
+eval "$(ferris-idea completions zsh)"
+# fish
+ferris-idea completions fish > ~/.config/fish/completions/ferris-idea.fish
+```
+
+## The Rust SDK
+
+The crate [`ferris-idea-sdk`](https://crates.io/crates/ferris-idea-sdk) starts
+`ferris-idea mcp <project> --tools all` and talks to it over its standard streams, like any MCP
+client. It needs the `ferris-idea` program on `PATH` (or its path given to `Client::connect_with`)
+and Rust 1.89 or later.
+
+```sh
+cargo add ferris-idea-sdk serde_json
+```
+
+```rust
+use ferris_idea_sdk::{Client, Error, ErrorCode};
+use serde_json::json;
+
+fn main() -> Result<(), Error> {
+    let ide = Client::connect("path/to/project")?;
+
+    // By capability id (`ferris-idea capabilities` lists them) or by tool name.
+    let text = ide.call("workspace.read_file", json!({ "path": "README.md" }))?;
+    println!("{text}");
+
+    match ide.call("workspace.read_file", json!({ "path": "no/such/file" })) {
+        Err(Error::Call { code: ErrorCode::NotFound, .. }) => println!("no such file"),
+        other => println!("{other:?}"),
+    }
+    Ok(())
+}
+```
+
+A failed call is `Error::Call` with a stable `ErrorCode`, the same codes as the exit statuses
+above (`ErrorCode::exit_status` gives the status). Branch on the code, not on the words of the
+message. `capabilities()` lists the registry and `capability(id)` gives one capability with its
+input schema.
+
+### Version 0.0.2
+
+<Status is="in-progress" /> Version 0.0.2 adds, with the same rights:
+
+- **Timeouts.** `Client::set_timeout` limits every call, `Call::wait_timeout` one call. A call over
+  its time is cancelled in Ferris IDEA and returns `Error::TimedOut`.
+- **Cancellation.** `Client::start` returns a `Call` at once; its `Canceller` cancels it from
+  another thread. Dropping a call before its answer cancels it, so no work keeps running for a
+  caller that gave up.
+- **Concurrent and async calls.** A client can be shared between threads; each call gets its own
+  answer. `Client::call_async` works with any async executor; the SDK depends on no async runtime.
+- **Typed calls** for the main capabilities in `ferris_idea_sdk::verbs`: `WorkspaceInfo`,
+  `ListFiles`, `ReadFile`, `SearchInFiles`, `ReplaceTextInFile`, `FileDiagnostics`, `GitStatus`,
+  `GitLog` and `GitDiff`, made with `Client::run`. `ReplaceTextInFile` only shows the change
+  unless `dry_run` is `Some(false)`.
+- **The crate `ferris-idea`**: the same library under the program's name
+  (`use ferris_idea::Client`). It has no binary, so `cargo install ferris-idea` never puts a second
+  `ferris-idea` before the program on `PATH`.
+
+Pin the exact version while the SDK is a preview: `ferris-idea-sdk = "=0.0.2"`.

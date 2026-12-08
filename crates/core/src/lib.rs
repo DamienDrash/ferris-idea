@@ -60,6 +60,7 @@ pub mod project_root;
 mod python;
 mod python_index;
 mod python_manage;
+pub mod random;
 mod recent;
 pub mod release;
 mod ruby;
@@ -101,15 +102,15 @@ pub use history::{
     MAX_REVISIONS_PER_FILE, Revision, RevisionKind,
 };
 pub use ide_settings::{
-    ActivateOnClose, AiSessionSettings, AiSettings, AppearanceSettings, CODE_STYLE_LANGUAGES,
-    ClaudePlanMode, CloseButtonPlace, CodeStyleSettings, CompletionApi, DEFAULT_FONT,
-    DatabaseSettings, EDITOR_SCHEMES, EditorSettings, EditorTabSettings, FONT_SIZES, FoldingArrows,
-    GitSettings, GitSshSettings, GrammarScope, GrammarSettings, IdeSettings, IndentStyle,
-    IntentionSettings, KeyboardApproval, LINE_SPACINGS, McpSettings, NO_SIGN_OF_LIFE_SECS,
-    NotificationSettings, ProjectViewSettings, SshSettings, SystemSettings, TAB_LIMITS,
-    TabLimitRule, TabPlacement, TabRows, TerminalSettings, UiDriverSettings, UiSettings,
-    UpdateMethod, VcsSettings, font_size_step, ide_settings_file, load_ide_settings, on_save,
-    save_edits, save_ide_settings,
+    ActivateOnClose, AiSessionSettings, AiSettings, AppearanceSettings, CLAUDE_PLAN_MAX_SESSIONS,
+    CODE_STYLE_LANGUAGES, ClaudeBackend, ClaudePlanMode, CloseButtonPlace, CodeStyleSettings,
+    CompletionApi, DEFAULT_FONT, DatabaseSettings, EDITOR_SCHEMES, EditorSettings,
+    EditorTabSettings, FONT_SIZES, FoldingArrows, GitSettings, GitSshSettings, GrammarScope,
+    GrammarSettings, IdeSettings, IndentStyle, IntentionSettings, KeyboardApproval, LINE_SPACINGS,
+    McpSettings, NO_SIGN_OF_LIFE_SECS, NotificationSettings, ProjectViewSettings, SshSettings,
+    SystemSettings, TAB_LIMITS, TabLimitRule, TabPlacement, TabRows, TerminalSettings,
+    UiDriverSettings, UiSettings, UpdateMethod, VcsSettings, font_size_step, ide_settings_file,
+    load_ide_settings, on_save, save_edits, save_ide_settings,
 };
 pub use ideadatasources::{IdeaDataSource, read_idea_data_sources};
 pub use ideaproject::{

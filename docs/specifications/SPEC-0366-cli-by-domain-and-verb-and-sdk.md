@@ -1,6 +1,8 @@
 # SPEC-0366: Command line by domain and verb, and the SDK
 
-- **Version:** 1 · **Date:** 2026-12-04 (v1: ROADMAP M11.4, wave 1 of M10–M20)
+- **Version:** 2 · **Date:** 2026-12-07 (v1: ROADMAP M11.4, wave 1 of M10–M20; v2: timeouts,
+  cancellation, concurrent and async calls, typed calls for the main verbs, shell completion, the
+  crate `ferris-idea` on crates.io, wave 2)
 - **Sources:** `GEN` (command lines generated from an API description, as cloud and container
   command-line tools build `<group> <verb> --option value` from their API schemas; `--json` for
   scripts; exit statuses a script can branch on; client libraries that start a tool's server
@@ -10,7 +12,10 @@
   SPEC-0281 behaviour 5 (`ferris-idea call`), SPEC-0278 behaviour 11 (safe mode), SPEC-0321 v6
   behaviour 1a (`--help`), ADR-0037 (capability registry), ADR-0008 (MCP first). Decision of
   2026-12-04 point 7 (a small functional 0.0.1 preview of the SDK on crates.io, published by
-  the project owner). No observation of the reference: the reference has no command line per
+  the project owner) and of 2026-12-04 ~17:00 (secure the name `ferris-idea` on crates.io with a
+  functional crate, no placeholder). v2: `STD` MCP 2025-06-18 `notifications/cancelled`;
+  `GEN` completion scripts of bash, zsh and fish generated from a command description; Rust
+  `std::future::Future` and `Waker` (no executor named). No observation of the reference: the reference has no command line per
   operation and no SDK.
 - **Feature matrix rows:** none (ROADMAP M11.4; AI-native phase after GO-5 of 2026-11-24).
 
@@ -95,8 +100,60 @@ call from the shell has exactly the rights of the same call from an agent.
     change." It is published only with the project owner's approval and their own crates.io token,
     which they created and which lives in the macOS keychain (cargo's credential provider), limited
     to publishing crates named `ferris-idea*`; the token is never in a file, log, commit or answer.
-    Every other crate of the workspace keeps `publish = false`. [Decision of 2026-12-04 point 7,
-    AGENTS.md rule 5]
+    Every other crate of the workspace keeps `publish = false`; the crate `ferris-idea` of
+    behaviour 19 lives outside the workspace and follows the same rules. [Decision of 2026-12-04
+    point 7, AGENTS.md rule 5]
+
+### SDK (v2)
+14. **Timeouts.** `Client::set_timeout(Some(duration))` limits every call of the client that is
+    made after it; there is none by default (a build or a test run may take long, and v1 waited).
+    `Call::wait_timeout(duration)` limits one call. When the time is over, the client sends
+    `notifications/cancelled` with the request's id and the reason, forgets the request and
+    answers `Error::TimedOut` with the time; the server stops the call as for any cancellation
+    (SPEC-0006 v57 behaviour 15). An answer that arrives later is dropped. A timeout does not end
+    the program: the next call works. [STD]
+15. **Cancellation.** `Client::start(capability, arguments)` sends the request and returns a
+    `Call` at once. `Call::canceller()` gives a `Canceller` (clonable, for another thread or
+    task); `Canceller::cancel()` or `Call::cancel()` sends `notifications/cancelled` and the call
+    answers `Error::Call` with `ErrorCode::Cancelled`, the code the command line ends with 9 for.
+    A `Call` dropped before its answer cancels its request, so a caller that gives up never
+    leaves work running in Ferris IDEA. Cancelling a call that has its answer changes nothing.
+    [STD, SPEC-0006]
+16. **Concurrent and async calls.** A `Client` is `Send` and `Sync` and its calls take `&self`:
+    several threads or tasks call over one program at once, and each answer reaches the call of
+    its request id (one reader thread reads the program's output). A `Call` is a `Future` and
+    `Client::call_async` an `async fn`, so a call is awaited on any executor; the SDK depends on
+    no async runtime. Dropping the future of an unfinished call cancels it (behaviour 15). When
+    the program ends, every waiting call answers `Error::Protocol`. Connecting stays blocking.
+    [STD]
+17. **Typed calls for the main verbs.** The module `verbs` has one type per main capability:
+    `WorkspaceInfo`, `ListFiles`, `ReadFile`, `SearchInFiles`, `ReplaceTextInFile`,
+    `FileDiagnostics`, `GitStatus`, `GitLog` and `GitDiff`. Its fields are the capability's
+    arguments (required ones as plain fields, the others as `Option`, left out when `None`), it
+    names its capability id and the type of its answer, and `Client::run(&verb)` (or
+    `run_async`) makes the same call `call` makes, with the same rights. `ReadFile` answers the
+    file's text unchanged, also when the text is JSON; `ListFiles` answers the paths and, when the
+    listing stopped early, the offset to go on from; the others answer what `call` answers. Every
+    other capability stays reachable through `call` and `call_as`. [SPEC-0361]
+
+### Shell completion (v2)
+18. **`ferris-idea completions <shell>`.** For `bash`, `zsh` and `fish` it prints a completion
+    script generated from the registry: the domains after `ferris-idea`, a domain's verbs after
+    the domain, and after a verb its options and the common options. The script is static text:
+    completing a word starts no program and reads no project. Another shell, or no shell, is
+    refused with exit status 2 and the list of shells; `ferris-idea --help` names the command.
+    [GEN]
+
+### The crate `ferris-idea` (v2)
+19. **Library under the program's name.** The crate `ferris-idea` on crates.io is a library
+    (`ferris_idea`) that re-exports the SDK (`ferris_idea::Client`, `ferris_idea::verbs`, …) and
+    depends only on `ferris-idea-sdk` of exactly its own version; the two are published together,
+    the SDK first. It has no binary: a `ferris-idea` installed by `cargo install` would stand
+    before the program on `PATH`, and the SDK would start it instead of Ferris IDEA. Its README
+    says it is the early preview of the Rust library and how the program itself is installed.
+    It lives outside the workspace (`packaging/crates-io/ferris-idea`, a workspace of its own),
+    because the workspace's own package `ferris-idea` is the program and stays unpublished. The
+    rules of behaviour 13 hold for it. [Decision of 2026-12-04 ~17:00]
 
 ## Acceptance criteria
 - **AK-1** Given the registry, then every capability is exactly one verb of its domain, every
@@ -128,13 +185,33 @@ call from the shell has exactly the rights of the same call from an agent.
 - **AK-9** Given the SDK crate, when `cargo package -p ferris-idea-sdk` runs, then it packages
   without another workspace crate, with the README and licence, and the README says it is an
   early preview. (behaviour 13)
+- **AK-10** (v2) Given a server that does not answer, when a call has a timeout, then it answers
+  `TimedOut` after that time, the server received `notifications/cancelled` with the request id,
+  a late answer is dropped and the next call gets its own answer. (behaviour 14)
+- **AK-11** (v2) Given a server that does not answer, when a call is cancelled from another thread,
+  or a `Call` or the future of `call_async` is dropped, then the call answers `Cancelled` (when it
+  is still awaited) and the server received `notifications/cancelled` for each. (behaviour 15)
+- **AK-12** (v2) Given a server that answers two calls in the opposite order, when two threads call at
+  once, then each gets its own answer; a `Call` awaited by a plain executor answers; when the
+  server ends, a waiting call answers `Protocol`. (behaviour 16)
+- **AK-13** (v2) Given the registry, then every typed verb names a capability, sends only properties
+  of its input schema and every required one; given a workspace and the built program, `ReadFile`
+  of a JSON file answers its text unchanged, `ListFiles` with a limit answers the next offset and
+  `WorkspaceInfo` the counts. (behaviour 17)
+- **AK-14** (v2) Given the registry, when `ferris-idea completions bash|zsh|fish` runs, then each
+  script names every domain, the verbs of a domain and the options of a verb with the common
+  options; `completions` with another shell exits with 2. (behaviour 18)
+- **AK-15** (v2) Given `packaging/crates-io/ferris-idea`, then it is a library without a binary whose
+  only dependency is `ferris-idea-sdk` of its own version, which equals the SDK's version, with
+  the metadata of behaviour 13; its source builds against the SDK of the workspace and names the
+  SDK's client. (behaviour 19)
 
 ## Out of scope
-- Publishing the crate: a release step after the merge, with the project owner's token
-  (behaviour 13).
-- Typed wrappers generated per capability, timeouts and cancellation from the SDK, an async
-  client, a remote `ferris-idea serve` as the SDK's server (later versions).
-- Shell completion scripts generated from the registry (later version).
+- Publishing the crates: a release step after the merge, with the project owner's token
+  (behaviours 13 and 19).
+- Typed calls generated for every capability (the registry declares no answer schemas yet), an
+  async connect, a remote `ferris-idea serve` as the SDK's server (later versions).
+- Completion of option values (paths, branch names): it would have to run code on Tab.
 - Coarse tools split into several `domain.verb` capabilities (M10.2): the commands follow the
   registry as it is.
 

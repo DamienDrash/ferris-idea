@@ -1,6 +1,8 @@
 # SPEC-0325: Secure WebSocket endpoint of `ferris-idea serve` (first slice of M18)
 
-- **Version:** 2 · **Date:** 2026-12-01 (v2: the owner secret goes only to a terminal or to an owner-only
+- **Version:** 3 · **Date:** 2026-12-06 (v3: the secret is written to the controlling terminal itself,
+  never to the inherited standard error, and the start is refused when there is none — behaviour 12,
+  AK-15, CodeQL finding #69 of the public repository); 2026-12-01 (v2: the owner secret goes only to a terminal or to an owner-only
   file named by `--wss-secret-file`; without either the start is refused, so a service manager's log never
   keeps it — behaviour 12, AK-14, CodeQL finding #57 of the public repository); 2026-11-09 (v1)
 - **Sources:** [`REMOTE_AND_MOBILE.md`](../architecture/REMOTE_AND_MOBILE.md) section M18 and the
@@ -80,7 +82,11 @@ This slice has no web client; it ships a small connection check page (see behavi
     on Windows an owner-only access list; a file left by an earlier run is replaced), and the console
     names the file. When standard error is not a terminal and no file is named, the start is refused
     with a message naming `--wss-secret-file`, since a service manager or a redirect would keep the
-    secret in a log. Its session's peer is `web:owner`, a user of the server in
+    secret in a log. **v3:** the secret is written to the process's controlling terminal, opened by
+    itself (`/dev/tty`, on Windows the console `CONOUT$`), never to the inherited standard error, so a
+    wrapper that copies standard error (`script`, a multiplexer's pipe, a service runner's
+    pseudo-terminal) does not get it; standard error only names where it went. Without a controlling
+    terminal the start is refused the same way, naming `--wss-secret-file`. Its session's peer is `web:owner`, a user of the server in
     the sense of SPEC-0323 behaviour 18, with the rights of `--wss-rights` (deny by default: only
     `view` unless more are named; the names of ADR-0025 §4). [ADR-0025 §4]
 13. **Room link.** An `anonymous` link of the project's room (SPEC-0323 behaviour 19), given as the
@@ -149,6 +155,10 @@ This slice has no web client; it ships a small connection check page (see behavi
   the message names `--wss-secret-file`, no secret on standard error; the real-process tests read the
   secret from the file (mode 0600) and never see it on standard error; `wss::tests` cover the owner-only
   file and the replaced stale file.
+- **AK-15** (v3, behaviour 12) `wss::tests`: with standard error a terminal the secret goes only to
+  the controlling terminal; without a controlling terminal, or with standard error not a terminal, the
+  start is refused naming `--wss-secret-file` (and no terminal is opened for a redirected run); a named
+  file gets the secret and no terminal is opened.
 
 ## Out of scope (left for later slices)
 

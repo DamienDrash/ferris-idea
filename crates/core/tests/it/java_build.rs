@@ -160,6 +160,8 @@ fn gradle_build_and_junit_tests() {
         "plugins { java }\nrepositories { mavenCentral() }\ndependencies {\n    testImplementation(\"org.junit.jupiter:junit-jupiter:5.10.2\")\n    testRuntimeOnly(\"org.junit.platform:junit-platform-launcher\")\n}\ntasks.test { useJUnitPlatform(); ignoreFailures = true }\n",
     )
     .unwrap();
+    // No Gradle daemon outlives the test (the runs below start Gradle in this folder).
+    std::fs::write(root.join("gradle.properties"), "org.gradle.daemon=false\n").unwrap();
     let configs = detected(&root);
     let names: Vec<_> = configs.configs.iter().map(|c| c.name.as_str()).collect();
     assert_eq!(names, ["gradle build", "gradle test"]);

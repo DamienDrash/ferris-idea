@@ -68,6 +68,7 @@ pub mod intentions_model;
 pub mod key_diagnostics;
 pub mod keymap_actions;
 pub mod keymaps;
+pub mod language;
 pub mod layout;
 pub mod list_nav;
 #[cfg(any(target_os = "macos", target_os = "linux"))]

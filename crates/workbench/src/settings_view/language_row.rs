@@ -1,0 +1,70 @@
+//! The Language row of Settings › Appearance (`SPEC-0369` behaviour 8): `System (…)` and the
+//! shipped languages by their own names, stepped with ←/→, Enter or a click; the window switches
+//! at once (behaviour 11).
+
+use ferris_idea_i18n::t;
+use gpui::{Context, div, prelude::*, px};
+
+use super::SettingsView;
+use crate::palette::Palette;
+use crate::semantics::{Annotated, AxAction, Effect, Role, Semantics};
+use crate::workbench_view::c;
+
+impl SettingsView {
+    /// Moves the language `by` steps through System and the shipped languages and applies it.
+    pub fn step_language(&mut self, by: isize, cx: &mut Context<Self>) {
+        let next = crate::language::step(&self.ide.appearance.language, by);
+        self.change_ide(|s| s.appearance.language = next, cx);
+    }
+
+    /// The row at index `i` of the Appearance page.
+    pub(super) fn language_row(&self, i: usize, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let p = Palette::current();
+        let on = i == self.selected;
+        let shown = crate::language::shown(&self.ide.appearance.language);
+        let label = t!("settings-appearance-language");
+        div()
+            .pt_2()
+            .child(
+                div()
+                    .id(("settings-theme", i))
+                    .min_h(px(28.))
+                    .px_2()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .rounded(px(4.))
+                    .cursor_pointer()
+                    .when(on, |d| d.bg(c(p.tree_selection)))
+                    .when(!on, |d| d.hover(|s| s.bg(c(p.tree_hover))))
+                    .child(
+                        div()
+                            .w(px(150.))
+                            .child(super::hit_label(label.clone(), &self.query, p)),
+                    )
+                    .child(div().min_w(px(120.)).child(shown.clone()))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(c(p.ui_dim))
+                            .child(t!("settings-appearance-language-hint")),
+                    )
+                    .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
+                        this.click_option(i, window, cx);
+                    }))
+                    .semantics(
+                        Semantics::new(Role::ComboBox)
+                            .name(label)
+                            .value(shown)
+                            .test_id("settings-language")
+                            .selected(on)
+                            .action(AxAction::Click)
+                            .effects(&[Effect::Write]),
+                    ),
+            )
+            .when_some(crate::language::override_note(), |d, note| {
+                d.child(div().pl_2().text_xs().text_color(c(p.ui_muted)).child(note))
+            })
+            .into_any_element()
+    }
+}

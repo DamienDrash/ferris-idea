@@ -176,6 +176,9 @@ pub enum AiChatEvent {
     /// Open a terminal tab of the project running the user's own Claude Code (`SPEC-0160` v2
     /// behaviour 7).
     OpenClaudeCode,
+    /// Switch Claude to the person's plan where the first switch is asked: the settings
+    /// (`SPEC-0368` behaviours 1 and 3).
+    SwitchClaudeToPlan,
     /// What the Agents tab asks of the window (`SPEC-0357` v2): Claude Code sessions.
     Agents(crate::agents_view::AgentsEvent),
     /// Open the agent log of hosted agent `id` named `name` as a read-only tab (`SPEC-0363`
@@ -2317,6 +2320,12 @@ impl Render for AiChatView {
             .child(self.header(cx))
             .children(self.popup_layer(cx))
             .children(self.needs_you_banner(cx))
+            // A Claude plan session waiting for its configuration question (SPEC-0368 b. 23).
+            .children(
+                self.agents
+                    .clone()
+                    .and_then(|a| a.update(cx, |a, cx| a.claude_question_card(cx))),
+            )
             .child(
                 div()
                     .flex()

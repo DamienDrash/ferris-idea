@@ -1181,7 +1181,7 @@ pub fn waiting_approvals(root: &Path) -> usize {
         .sessions()
         .iter()
         .map(|s| match s.kind {
-            Kind::Agent => registry
+            Kind::Agent | Kind::ClaudePlan => registry
                 .host()
                 .snapshot(&s.id)
                 .map_or(0, |x| x.pending_approvals.len()),

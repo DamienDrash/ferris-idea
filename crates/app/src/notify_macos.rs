@@ -8,8 +8,12 @@
 //! macOS asks the person once whether Ferris IDEA may notify (alert and sound, no badge): when the
 //! first notification is due, never at start-up, so headless runs (`mcp`, tests) never ask. Only
 //! the person answers that dialog. Until then and after a refusal the setting shows the reason
-//! (`availability`). Nothing here blocks: every call returns at once and the system answers on
-//! its own queue, so the window's thread may post.
+//! (`availability`). After an answer Ferris IDEA never asks with the dialog again; instead the
+//! permission is read again (no dialog) whenever a notification is due while it is not allowed,
+//! so a person who turns notifications on in System Settings later gets the next one without a
+//! restart. The notification waits for that answer (one per session) and is shown if allowed,
+//! dropped if not. Nothing here blocks: every call returns at once and the system answers on its
+//! own queue, so the window's thread may post.
 //!
 //! `UNUserNotificationCenter` raises an Objective-C exception (which aborts) in a process without
 //! an app bundle, e.g. `cargo run` or a test binary; such a run reports itself unavailable and
@@ -75,8 +79,103 @@ struct Shared {
     asked: bool,
     /// A request is waiting for its answer.
     asking: bool,
-    /// Notifications due while the person is being asked, one per session.
+    /// A re-read of the settings, for notifications due while not allowed, is waiting for its
+    /// answer. Never at the same time as `asking`.
+    checking: bool,
+    /// Notifications due while the person is being asked or the settings are re-read, one per
+    /// session.
     waiting: Vec<Notification>,
+}
+
+impl Shared {
+    fn new() -> Self {
+        Shared {
+            permission: Permission::Unknown,
+            asked: false,
+            asking: false,
+            checking: false,
+            waiting: Vec::new(),
+        }
+    }
+
+    /// Keeps `n` as the waiting notification of its session.
+    fn keep(&mut self, n: &Notification) {
+        self.forget(&n.session);
+        self.waiting.push(n.clone());
+    }
+
+    /// Drops the waiting notification of `session`, if any.
+    fn forget(&mut self, session: &str) {
+        self.waiting.retain(|w| w.session != session);
+    }
+}
+
+/// What `post` does with a due notification.
+#[derive(Debug, PartialEq, Eq)]
+enum PostStep {
+    /// Show it now.
+    Add,
+    /// It waits for the answer already asked for.
+    Wait,
+    /// It waits; ask the person (the first time only).
+    Ask,
+    /// It waits; read the settings again (no dialog).
+    Recheck,
+}
+
+/// Decides what happens to `n` and records it in `shared`.
+fn post_step(shared: &mut Shared, n: &Notification) -> PostStep {
+    if shared.permission == Permission::Allowed {
+        return PostStep::Add;
+    }
+    shared.keep(n);
+    if shared.asking || shared.checking {
+        return PostStep::Wait;
+    }
+    // macOS answered (a refusal, or it could not tell) or was asked in this run already: the
+    // person may have changed System Settings since, which only the settings tell. Never the
+    // dialog again.
+    let answered = matches!(
+        shared.permission,
+        Permission::Denied | Permission::Failed(_)
+    );
+    if answered || shared.asked {
+        shared.checking = true;
+        PostStep::Recheck
+    } else {
+        shared.asked = true;
+        shared.asking = true;
+        PostStep::Ask
+    }
+}
+
+/// What the re-read settings mean for the notifications that wait.
+#[derive(Debug, PartialEq, Eq)]
+enum Settled {
+    /// Allowed now: show these.
+    Add(Vec<Notification>),
+    /// macOS has never been asked: ask the person; they keep waiting for that answer.
+    Ask,
+    /// Still not allowed: they were dropped.
+    Drop,
+}
+
+/// Records the permission a re-read found and decides on the notifications that wait.
+fn settle_check(shared: &mut Shared, permission: Permission) -> Settled {
+    shared.checking = false;
+    shared.permission = permission;
+    match shared.permission {
+        Permission::Allowed => Settled::Add(std::mem::take(&mut shared.waiting)),
+        Permission::NotDetermined if !shared.asked => {
+            shared.asked = true;
+            shared.asking = true;
+            Settled::Ask
+        }
+        _ => {
+            shared.waiting.clear();
+            Settled::Drop
+        }
+    }
 }
 
 type State = Arc<Mutex<Shared>>;
@@ -102,12 +201,7 @@ impl MacNotifier {
     fn new() -> Self {
         let notifier = MacNotifier {
             bundle: app_bundle(),
-            state: Arc::new(Mutex::new(Shared {
-                permission: Permission::Unknown,
-                asked: false,
-                asking: false,
-                waiting: Vec::new(),
-            })),
+            state: Arc::new(Mutex::new(Shared::new())),
         };
         notifier.refresh();
         notifier
@@ -118,61 +212,85 @@ impl MacNotifier {
         if self.bundle.is_err() {
             return;
         }
-        let state = Arc::clone(&self.state);
-        let reply = RcBlock::new(move |settings: NonNull<UNNotificationSettings>| {
-            // SAFETY: UserNotifications passes a valid settings object that lives at least for
-            // the duration of the reply; it is only read here.
-            let status = unsafe { settings.as_ref() }.authorizationStatus();
-            let mut shared = lock(&state);
+        read_settings(&self.state, |state, permission| {
+            let mut shared = lock(state);
             // The answer of a request in flight is newer than these settings.
             if !shared.asking {
-                shared.permission = permission_for(status);
+                shared.permission = permission;
             }
         });
-        autoreleasepool(|_| {
-            UNUserNotificationCenter::currentNotificationCenter()
-                .getNotificationSettingsWithCompletionHandler(&reply);
-        });
     }
+}
 
-    /// Asks the person once (alert and sound); the notifications that wait are shown if allowed.
-    fn request_authorization(&self) {
-        let state = Arc::clone(&self.state);
-        let reply = RcBlock::new(move |granted: Bool, error: *mut NSError| {
-            let permission = if granted.as_bool() {
-                Permission::Allowed
-            } else if error.is_null() {
-                Permission::Denied
-            } else {
-                // SAFETY: on failure UserNotifications passes a valid NSError that lives at least
-                // for the duration of the reply; it is only read here.
-                let error = unsafe { &*error };
-                permission_for_error(
-                    &error.domain().to_string(),
-                    error.code(),
-                    &error.localizedDescription().to_string(),
-                )
-            };
-            let waiting = {
-                let mut shared = lock(&state);
-                shared.asking = false;
-                shared.permission = permission.clone();
-                std::mem::take(&mut shared.waiting)
-            };
-            if permission == Permission::Allowed {
+/// Reads the current permission (no dialog) and hands it to `then` on the system's queue.
+fn read_settings(state: &State, then: fn(&State, Permission)) {
+    let state = Arc::clone(state);
+    let reply = RcBlock::new(move |settings: NonNull<UNNotificationSettings>| {
+        // SAFETY: UserNotifications passes a valid settings object that lives at least for the
+        // duration of the reply; it is only read here.
+        let status = unsafe { settings.as_ref() }.authorizationStatus();
+        then(&state, permission_for(status));
+    });
+    autoreleasepool(|_| {
+        UNUserNotificationCenter::currentNotificationCenter()
+            .getNotificationSettingsWithCompletionHandler(&reply);
+    });
+}
+
+/// Reads the permission again for the notifications that wait: shows them if allowed now, drops
+/// them if not.
+fn recheck(state: &State) {
+    read_settings(state, |state, permission| {
+        let settled = settle_check(&mut lock(state), permission);
+        match settled {
+            Settled::Add(waiting) => {
                 for n in &waiting {
-                    add(&state, n);
+                    add(state, n);
                 }
             }
-        });
-        autoreleasepool(|_| {
-            UNUserNotificationCenter::currentNotificationCenter()
-                .requestAuthorizationWithOptions_completionHandler(
-                    UNAuthorizationOptions::Alert | UNAuthorizationOptions::Sound,
-                    &reply,
-                );
-        });
-    }
+            Settled::Ask => request_authorization(state),
+            Settled::Drop => {}
+        }
+    });
+}
+
+/// Asks the person once (alert and sound); the notifications that wait are shown if allowed.
+fn request_authorization(state: &State) {
+    let state = Arc::clone(state);
+    let reply = RcBlock::new(move |granted: Bool, error: *mut NSError| {
+        let permission = if granted.as_bool() {
+            Permission::Allowed
+        } else if error.is_null() {
+            Permission::Denied
+        } else {
+            // SAFETY: on failure UserNotifications passes a valid NSError that lives at least
+            // for the duration of the reply; it is only read here.
+            let error = unsafe { &*error };
+            permission_for_error(
+                &error.domain().to_string(),
+                error.code(),
+                &error.localizedDescription().to_string(),
+            )
+        };
+        let waiting = {
+            let mut shared = lock(&state);
+            shared.asking = false;
+            shared.permission = permission.clone();
+            std::mem::take(&mut shared.waiting)
+        };
+        if permission == Permission::Allowed {
+            for n in &waiting {
+                add(&state, n);
+            }
+        }
+    });
+    autoreleasepool(|_| {
+        UNUserNotificationCenter::currentNotificationCenter()
+            .requestAuthorizationWithOptions_completionHandler(
+                UNAuthorizationOptions::Alert | UNAuthorizationOptions::Sound,
+                &reply,
+            );
+    });
 }
 
 impl Notifier for MacNotifier {
@@ -180,36 +298,20 @@ impl Notifier for MacNotifier {
         if self.bundle.is_err() {
             return;
         }
-        {
-            let mut shared = lock(&self.state);
-            match shared.permission {
-                Permission::Denied => return,
-                Permission::Allowed => {}
-                _ if shared.asking => {
-                    shared.waiting.retain(|w| w.session != n.session);
-                    shared.waiting.push(n.clone());
-                    return;
-                }
-                // Asked in this run and the system could not tell: nothing reaches the person.
-                _ if shared.asked => return,
-                _ => {
-                    shared.asked = true;
-                    shared.asking = true;
-                    shared.waiting.push(n.clone());
-                    drop(shared);
-                    self.request_authorization();
-                    return;
-                }
-            }
+        let step = post_step(&mut lock(&self.state), n);
+        match step {
+            PostStep::Add => add(&self.state, n),
+            PostStep::Wait => {}
+            PostStep::Ask => request_authorization(&self.state),
+            PostStep::Recheck => recheck(&self.state),
         }
-        add(&self.state, n);
     }
 
     fn withdraw(&self, session: &str) {
         if self.bundle.is_err() {
             return;
         }
-        lock(&self.state).waiting.retain(|w| w.session != session);
+        lock(&self.state).forget(session);
         autoreleasepool(|_| {
             let ids = NSArray::from_retained_slice(&[NSString::from_str(&identifier(session))]);
             let center = UNUserNotificationCenter::currentNotificationCenter();
@@ -383,6 +485,116 @@ mod tests {
             Availability::Unavailable(DENIED.into())
         );
         assert_eq!(identifier("codex-1"), "dev.ferrisidea.ai-session.codex-1");
+    }
+
+    fn note(session: &str, body: &str) -> Notification {
+        Notification {
+            session: session.into(),
+            title: format!("Codex · {session}"),
+            body: body.into(),
+        }
+    }
+
+    fn with(permission: Permission) -> Shared {
+        Shared {
+            permission,
+            ..Shared::new()
+        }
+    }
+
+    /// The first due notification asks once; while the answer is out, later ones wait (one per
+    /// session); once allowed, they are shown at once.
+    #[test]
+    fn the_first_notification_asks_once() {
+        let mut shared = Shared::new();
+        assert_eq!(post_step(&mut shared, &note("a", "1")), PostStep::Ask);
+        assert!(shared.asked && shared.asking && !shared.checking);
+        assert_eq!(post_step(&mut shared, &note("a", "2")), PostStep::Wait);
+        assert_eq!(shared.waiting, vec![note("a", "2")]);
+        shared.asking = false;
+        shared.permission = Permission::Allowed;
+        shared.waiting.clear();
+        assert_eq!(post_step(&mut shared, &note("b", "3")), PostStep::Add);
+        assert!(shared.waiting.is_empty());
+    }
+
+    /// Hand test 221: notifications turned off, then on in System Settings while the window
+    /// runs. The next due notification reads the settings again (no dialog) and is shown.
+    #[test]
+    fn a_refusal_is_read_again_when_a_notification_is_due() {
+        let mut shared = with(Permission::Denied);
+        assert_eq!(post_step(&mut shared, &note("a", "1")), PostStep::Recheck);
+        assert!(shared.checking && !shared.asking && !shared.asked);
+        // Due while the settings are read: they wait, one per session.
+        assert_eq!(post_step(&mut shared, &note("a", "2")), PostStep::Wait);
+        assert_eq!(post_step(&mut shared, &note("b", "3")), PostStep::Wait);
+        assert_eq!(
+            settle_check(&mut shared, Permission::Allowed),
+            Settled::Add(vec![note("a", "2"), note("b", "3")])
+        );
+        assert!(!shared.checking && shared.waiting.is_empty());
+        assert_eq!(post_step(&mut shared, &note("c", "4")), PostStep::Add);
+    }
+
+    /// Still turned off: the waiting ones are dropped, and the next due one reads again.
+    #[test]
+    fn a_kept_refusal_drops_and_reads_again_next_time() {
+        let mut shared = with(Permission::Denied);
+        assert_eq!(post_step(&mut shared, &note("a", "1")), PostStep::Recheck);
+        assert_eq!(settle_check(&mut shared, Permission::Denied), Settled::Drop);
+        assert!(!shared.checking && shared.waiting.is_empty());
+        assert_eq!(post_step(&mut shared, &note("a", "2")), PostStep::Recheck);
+        // A failure to tell drops too and never asks.
+        let failed = Permission::Failed("macOS could not show notifications.".into());
+        assert_eq!(settle_check(&mut shared, failed.clone()), Settled::Drop);
+        assert_eq!(shared.permission, failed);
+        assert_eq!(post_step(&mut shared, &note("a", "3")), PostStep::Recheck);
+        assert!(!shared.asked && !shared.asking);
+    }
+
+    /// macOS shows its dialog at most once: once asked in this run, a due notification only reads
+    /// the settings, even when they still say "not asked".
+    #[test]
+    fn after_asking_the_dialog_never_comes_again() {
+        let mut shared = Shared::new();
+        assert_eq!(post_step(&mut shared, &note("a", "1")), PostStep::Ask);
+        // The answer could not tell; the settings still say not determined.
+        shared.asking = false;
+        shared.waiting.clear();
+        shared.permission = Permission::NotDetermined;
+        assert_eq!(post_step(&mut shared, &note("a", "2")), PostStep::Recheck);
+        assert_eq!(
+            settle_check(&mut shared, Permission::NotDetermined),
+            Settled::Drop
+        );
+        assert!(!shared.asking && shared.waiting.is_empty());
+    }
+
+    /// A failure seen before anybody was asked reads the settings first; if they say never asked,
+    /// the person is asked, and the notification waits for that answer.
+    #[test]
+    fn a_failure_before_asking_reads_then_asks() {
+        let mut shared = with(Permission::Failed("Busy.".into()));
+        assert_eq!(post_step(&mut shared, &note("a", "1")), PostStep::Recheck);
+        assert_eq!(
+            settle_check(&mut shared, Permission::NotDetermined),
+            Settled::Ask
+        );
+        assert!(shared.asked && shared.asking && !shared.checking);
+        assert_eq!(shared.waiting, vec![note("a", "1")]);
+    }
+
+    /// An answered session's waiting notification goes, also while the settings are read.
+    #[test]
+    fn a_withdrawn_notification_no_longer_waits() {
+        let mut shared = with(Permission::Denied);
+        assert_eq!(post_step(&mut shared, &note("a", "1")), PostStep::Recheck);
+        assert_eq!(post_step(&mut shared, &note("b", "2")), PostStep::Wait);
+        shared.forget("a");
+        assert_eq!(
+            settle_check(&mut shared, Permission::Allowed),
+            Settled::Add(vec![note("b", "2")])
+        );
     }
 
     /// A test binary has no app bundle: the notifier says so and never touches the centre (which

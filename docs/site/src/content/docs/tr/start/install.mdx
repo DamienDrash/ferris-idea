@@ -1,0 +1,84 @@
+---
+# translation-of: docs/site/src/content/docs/start/install.mdx blob: b2327226d12ddbd7bdb622658c6d1ae160cfa585 review: needed
+title: Ferris IDEA'yı kur
+description: İmzalı macOS uygulamasını, Linux paketlerini ya da başsız MCP sunucusunu konteyner olarak kur, ve indirdiğin şeyi denetle.
+sidebar:
+  order: 1
+---
+import Command from '../../../../components/Command.astro';
+import Status from '../../../../components/Status.astro';
+
+Ferris IDEA hesap, lisans anahtarı veya oturum açma gerektirmez. Aşağıdan platformunu seç; seçimin
+bu sitedeki her komuta taşınır. Durum sözcükleri İngilizce kalır: **Works** (çalışıyor),
+**Experimental** (deneysel), **In progress** (geliştiriliyor), **Planned** (planlandı), **Not planned**
+(planlanmıyor).
+
+| Platform | Ne elde edersin | Durum |
+|---|---|---|
+| Apple Silicon üzerinde macOS | pencere ve `ferris-idea` komutu, imzalı ve noter onaylı (notarized) | <Status is="works" /> |
+| Linux x86_64 ve aarch64 | AppImage, Debian paketi veya taşınabilir arşiv; pencere yalnızca macOS'ta doğrulandı | <Status is="works" /> |
+| Konteyner (Linux x86_64 ve aarch64) | bağlanan (mount) bir klasör için başsız (headless) MCP sunucusu, pencere yok | <Status is="works" /> |
+| Windows | paketlenecek bir Windows derlemesi henüz yok | <Status is="planned" /> |
+
+## Kur
+
+<Command
+  macos="brew install --cask damiendrash/tap/ferris-idea"
+  linux={'# Debian 13, Ubuntu 24.04 or later; download the .deb for your architecture first\nsudo apt install ./ferris-idea_*_amd64-unsigned.deb\n\n# or the AppImage, on any distribution with glibc 2.39 or later\nchmod +x ferris-idea-*-x86_64-unsigned.AppImage\n./ferris-idea-*-x86_64-unsigned.AppImage'}
+  container={'docker run -i --rm -v "$PWD:/workspace" ghcr.io/damiendrash/ferris-idea'}
+/>
+
+- **Homebrew olmadan macOS:** `FerrisIDEA-<version>-macos-arm64.dmg` dosyasını
+  [en yeni sürümden](https://github.com/DamienDrash/ferris-idea/releases/latest) indir, aç ve Ferris
+  IDEA'yı Applications (Uygulamalar) klasörüne sürükle. Komut satırı programı uygulamanın içindedir:
+  `/Applications/FerrisIDEA.app/Contents/MacOS/ferris-idea`.
+- **Linux dosyaları** [en yeni sürümde](https://github.com/DamienDrash/ferris-idea/releases/latest):
+  `ferris-idea_<version>_amd64-unsigned.deb` ve `…_arm64-unsigned.deb`,
+  `ferris-idea-<version>-x86_64-unsigned.AppImage` ve `…-aarch64-unsigned.AppImage`, ve taşınabilir
+  arşivler `ferris-idea-<version>-linux-x86_64-unsigned.tar.gz` ve `…-aarch64-unsigned.tar.gz`.
+  Debian paketi Debian 13 veya Ubuntu 24.04 ve sonrasını, AppImage ise glibc 2.39 veya sonrasını
+  gerektirir.
+- **Konteyner**, `/workspace` altına bağlanan klasör için MCP sunucusunu standart girdi ve çıktı
+  üzerinden başlatır. Penceresi yoktur ve araçların başlattığı programların hiçbiri içinde yoktur
+  (Git, derleyiciler, dil sunucuları, hata ayıklayıcılar); bu araçlar programın eksik olduğunu
+  bildirir. Bağlanan klasöre yazdığı dosyalar, `--user "$(id -u):$(id -g)"` eklemedikçe 65532
+  kullanıcısına ait olur.
+
+## İndirdiğini denetle
+
+macOS uygulaması bir Developer ID ile imzalı, noter onaylı ve zımbalanmıştır (stapled); macOS onu
+açtığında denetler. Linux dosyalarının adında `-unsigned` bulunur: onlara kefil olan, GitHub'ın
+sürüm iş akışı için kaydettiği derleme kökeni (build provenance) ve sürümün sağlama toplamlarıdır
+(checksum).
+
+<Command
+  linux={'sha256sum -c --ignore-missing SHA256SUMS\ngh attestation verify ferris-idea_*_amd64-unsigned.deb --repo DamienDrash/ferris-idea'}
+  container="gh attestation verify oci://ghcr.io/damiendrash/ferris-idea:latest --repo DamienDrash/ferris-idea"
+/>
+
+## Çalıştığını denetle
+
+<Command
+  macos="/Applications/FerrisIDEA.app/Contents/MacOS/ferris-idea --version"
+  linux="ferris-idea --version"
+  container="docker run --rm ghcr.io/damiendrash/ferris-idea --version"
+/>
+
+Yanıt sürümü ve aşamayı söyler, örneğin `ferris-idea 1.6.0 (stable)`.
+
+## Kaynaktan derleme
+
+Derlemek için Git, `rustfmt` ve `clippy` içeren kararlı (stable) Rust araç zinciri (Rust 1.89 veya
+daha yeni, [rustup](https://rustup.rs) ile), macOS'ta Xcode komut satırı araçları, ve Linux'ta bir C ve
+C++ derleyicisi, `pkg-config`, OpenSSL başlık dosyaları ve pencere araç takımının kütüphaneleri
+gerekir. Tam liste ve adımlar README'nin
+[Build from Source](https://github.com/DamienDrash/ferris-idea#build-from-source) bölümünde
+(İngilizce).
+
+## Sonraki adımlar
+
+- İlk projeni aç: [İlk projen](/tr/start/first-project/) (İngilizce).
+- Bir ajan bağla: [Bir yapay zekâ ajanı bağla](/tr/start/connect-an-agent/).
+- Programın her komutu: [Komut satırı](/tr/reference/cli/) (İngilizce).
+- Bir ajanın projelerinde neler yapabileceği ve buna nasıl izin verdiğin:
+  [Bir ajanın çağrısı nasıl denetlenir](/tr/explanation/agent-calls/) (İngilizce).

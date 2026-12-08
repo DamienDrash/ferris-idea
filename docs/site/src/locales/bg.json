@@ -1,0 +1,31 @@
+{
+  "label": "Български",
+  "lang": "bg",
+  "dir": "ltr",
+  "review": "needed",
+  "notice": "Ferris IDEA е независим изследователски проект. Той не е свързан с JetBrains или екипа на ArtCraft и не е одобрен или спонсориран от тях. JetBrains, IntelliJ IDEA и DataGrip са търговски марки на JetBrains s.r.o.; ArtCraft е търговска марка на ArtCraft Team. Българските страници са превод на английската документация; при разлика важи английският текст.",
+  "reviewNotice": "Тази страница е преведена с помощта на AI и още не е проверена от човек с български като роден език; важи английският текст. Поправките са добре дошли.",
+  "sidebar": {
+    "Work in a project": "Работа в проект",
+    "Languages": "Езици",
+    "Databases": "Бази данни",
+    "Run, test and debug": "Стартиране, тестване и дебъгване",
+    "Profiling": "Профилиране",
+    "Version control": "Контрол на версиите",
+    "HTTP client": "HTTP клиент",
+    "Terminal": "Терминал",
+    "Remote, containers and WSL": "Отдалечена работа, контейнери и WSL",
+    "Team and pairing": "Екип и сдвояване",
+    "AI chat and agents": "AI чат и агенти",
+    "Project management": "Управление на проекти",
+    "Plugins": "Плъгини",
+    "Settings and keymaps": "Настройки и клавишни комбинации",
+    "Get started": "Първи стъпки",
+    "Guides": "Ръководства",
+    "Reference": "Справочник",
+    "Explanation": "Обяснения",
+    "Questions and answers": "Въпроси и отговори",
+    "Changelog": "Списък с промени",
+    "Translate Ferris IDEA": "Преведи Ferris IDEA"
+  }
+}

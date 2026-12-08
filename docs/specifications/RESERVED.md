@@ -54,3 +54,5 @@ decision 6).
 | SPEC-0367 | Budgets, rate limits and kill switch (M12.6) | | 2026-12-04 |
 | ADR-0040 | Optional self-hostable relay for remote access (M16.2) | | 2026-12-04 |
 | SPEC-0368 | Claude with the person's own plan through their installed Claude Code (M19.16) | claude-plan-spec | 2026-12-04 |
+| SPEC-0369 | Localised user interface: languages, message files, language setting, right-to-left | i18n-ui-spec, i18n-ui-crate, i18n-ui-slice1 | 2026-12-06 |
+| ADR-0042 | Message format and library for the localised user interface (Fluent) | i18n-ui-spec | 2026-12-06 |

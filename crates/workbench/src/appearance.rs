@@ -234,7 +234,10 @@ pub fn set_ide_settings(
     crate::palette::set_editor_scheme(&settings.appearance.editor_scheme);
     ferris_idea_remote::set_azure_classic_kex(settings.git.ssh.allow_classic_kex_for_azure_devops);
     ferris_idea_remote::set_own_proxy_command(settings.ssh.allow_own_proxy_command);
+    let before = ide_settings(cx);
     cx.set_global(CurrentIdeSettings(settings.clone()));
+    // A new language at once, in every window (SPEC-0369 behaviour 11).
+    crate::language::follow_setting(&before, &settings, cx);
     // The theme for the system's appearance, or without syncing the chosen one (behaviour 3a).
     // A theme chosen in an older version is still in its own file (SPEC-0303 behaviour 14).
     let older = || {

@@ -1,0 +1,296 @@
+---
+# translation-of: docs/site/src/content/docs/start/connect-an-agent.mdx blob: c0c44d3bba87efa981f24e5dd9eee0b77faa62e5 review: needed
+title: Подключить ИИ-агента
+description: Подключи Claude Code, Cursor или любой другой MCP-клиент к проекту, посмотри, как отклоняется его первый вызов, выдай право и найди вызов в журнале.
+sidebar:
+  order: 4
+---
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import Command from '../../../../components/Command.astro';
+import FlowDiagram from '../../../../components/FlowDiagram.astro';
+import ToolExplorer from '../../../../components/ToolExplorer.astro';
+import Status from '../../../../components/Status.astro';
+
+Ferris IDEA предлагает ИИ-агентам свои операции как инструменты по протоколу Model Context Protocol
+(MCP). Ты добавляешь одну запись в конфигурацию своего агента, и агент сразу может читать, искать и
+смотреть изменения в проекте в предпросмотре. Каждое изменение, которое он вносит, проверяет право,
+которое ты выдаёшь на проект.
+
+| Способ подключения | Статус |
+|---|---|
+| MCP через стандартный ввод и вывод (`ferris-idea mcp`), окно не нужно | <Status is="works" /> |
+| MCP через HTTP из запущенного окна, с несохранённым текстом твоих редакторов | <Status is="experimental" /> |
+| Claude Code, подключённый к окну как к своей IDE, с diff-ами в окне | <Status is="experimental" /> (macOS и Linux) |
+
+Проект разрабатывается и проверяется вручную с Claude Code. Другие клиенты используют ту же запись
+сервера и должны работать; проект их пока не тестировал.
+
+<FlowDiagram
+  label="Твоя первая сессия с агентом"
+  steps={[
+    { title: 'Добавь сервер', text: 'Одна запись в клиенте: программа ferris-idea, слово mcp и абсолютный путь к проекту.' },
+    { title: 'Агент читает', text: 'Сначала предлагаются девять базовых инструментов: workspace_info, list_files, read_file, search_in_files и другие. Для чтения права не нужны.' },
+    { title: 'Агент хочет что-то изменить', text: 'Вызову нужно право, например write.', no: 'Отказ: ответ называет недостающее право и точную запись, которую нужно добавить. Ничего не меняется.' },
+    { title: 'Ты выдаёшь право', text: 'Одна запись [[workspace]] в agent-permissions.toml в твоей папке настроек.' },
+    { title: 'Вызов проходит и записывается в журнал', text: 'Строка в .ferris-idea/agent-log.jsonl называет инструмент, проверенные права и результат.' },
+  ]}
+  caption="Права хранятся в твоей папке настроек. Файл внутри проекта никогда ничего не даёт агенту."
+/>
+
+## Прежде чем начать
+
+- Ferris IDEA установлена ([Установка](/ru/start/install/)). MCP-клиенты запускают серверы с
+  коротким `PATH`, поэтому в каждой записи ниже указан абсолютный путь к программе:
+  `/Applications/FerrisIDEA.app/Contents/MacOS/ferris-idea` на macOS, `/usr/bin/ferris-idea` из
+  Debian-пакета или то место, куда ты положил AppImage.
+- Папка проекта существует. Используй её абсолютный путь.
+- API-ключ, учётная запись или переменная окружения не нужны. Сервер работает на твоём компьютере и
+  общается только с клиентом, который его запустил.
+
+## Добавь сервер в клиент
+
+<Tabs syncKey="mcp-client">
+<TabItem label="Claude Code">
+
+Выполни это в папке проекта:
+
+<Command
+  macos='claude mcp add ferris-idea -- /Applications/FerrisIDEA.app/Contents/MacOS/ferris-idea mcp "$PWD"'
+  linux='claude mcp add ferris-idea -- /usr/bin/ferris-idea mcp "$PWD"'
+  container={'claude mcp add ferris-idea -- docker run -i --rm -v "$PWD:/workspace" ghcr.io/damiendrash/ferris-idea'}
+  note="Tested with v1.6.0 on 2026-12-04."
+/>
+
+С `--scope project` Claude Code вместо этого записывает запись в `.mcp.json` в папке, чтобы ею можно
+было делиться вместе с проектом. Тогда Claude Code один раз спросит, использовать ли сервер; ответь,
+когда в следующий раз запустишь там `claude`. `claude mcp list` показывает сервер и его состояние.
+
+</TabItem>
+<TabItem label="Cursor">
+
+Помести это в `.cursor/mcp.json` в проекте или в `~/.cursor/mcp.json` для всех проектов:
+
+```json
+{
+  "mcpServers": {
+    "ferris-idea": {
+      "command": "/Applications/FerrisIDEA.app/Contents/MacOS/ferris-idea",
+      "args": ["mcp", "/absolute/path/to/project"]
+    }
+  }
+}
+```
+
+На Linux `command` — это `/usr/bin/ferris-idea`. Это собственный формат Cursor; проект Cursor пока не
+тестировал.
+
+</TabItem>
+<TabItem label="Claude Desktop">
+
+Скачай `ferris-idea-mcp-<version>.mcpb` из
+[последнего релиза](https://github.com/DamienDrash/ferris-idea/releases/latest) и открой его. Claude
+Desktop установит расширение и спросит **Project folder** (папку проекта). В пакете нет копии Ferris
+IDEA; он запускает ту, которую ты установил. Если Ferris IDEA лежит в другом месте, укажи
+**Ferris IDEA program** в настройках расширения.
+
+Если тебе удобнее файл конфигурации, запись `mcpServers` со вкладки «Cursor» помещается в
+`claude_desktop_config.json` (на macOS в `~/Library/Application Support/Claude/`); после этого
+перезапусти Claude Desktop.
+
+</TabItem>
+<TabItem label="VS Code">
+
+VS Code читает `.vscode/mcp.json` в рабочем пространстве, с ключом `servers`:
+
+```json
+{
+  "servers": {
+    "ferris-idea": {
+      "type": "stdio",
+      "command": "/Applications/FerrisIDEA.app/Contents/MacOS/ferris-idea",
+      "args": ["mcp", "${workspaceFolder}"]
+    }
+  }
+}
+```
+
+Это собственный формат VS Code; проект VS Code пока не тестировал.
+
+</TabItem>
+<TabItem label="Другие клиенты">
+
+Любой MCP-клиент, который запускает сервер через стандартный ввод и вывод, работает с такой записью:
+
+```json
+{
+  "mcpServers": {
+    "ferris-idea": {
+      "command": "/absolute/path/to/ferris-idea",
+      "args": ["mcp", "/absolute/path/to/project"]
+    }
+  }
+}
+```
+
+Если Ferris IDEA не установлена, то же самое для подключённой папки делает контейнер (без окна и без
+программ Git, компиляторов или языковых серверов внутри):
+
+```json
+{
+  "mcpServers": {
+    "ferris-idea": {
+      "command": "docker",
+      "args": ["run", "-i", "--rm", "-v", "/absolute/path/to/project:/workspace", "ghcr.io/damiendrash/ferris-idea"]
+    }
+  }
+}
+```
+
+</TabItem>
+</Tabs>
+
+Перезапусти клиент или перезагрузи его серверы. Спроси агента что-нибудь вроде «What is this
+project? Use the ferris-idea tools.» («Что это за проект? Используй инструменты ferris-idea.»). Он
+ответит на основе `workspace_info` и `list_files`.
+
+:::caution[Не добавляй `--trust` по своей инициативе]
+`ferris-idea mcp <folder> --trust` доверяет папке на время этого запуска, так что скрипты сборки и
+конфигурации запуска проекта смогут выполняться. Доверяй проекту, только когда посмотрел на него:
+[довериться проекту](/ru/start/first-project/#trust-the-project-or-keep-safe-mode) (на английском).
+:::
+
+## Больше инструментов, чем первые девять
+
+Сначала агент видит девять базовых инструментов и `find_tools`, который ищет по всем инструментам
+программы и включает те, что нужны агенту. Чтобы предложить больше с самого начала, добавь в
+аргументы `--tools` с группами: `["mcp", "/path/to/project", "--tools", "vcs,run"]` или `all`.
+
+Группы: `core`, `files`, `navigation`, `editing`, `inspections`, `run`, `debug`, `vcs`, `database`,
+`web`, `containers`, `remote` и `ide`. Предложить инструмент не значит выдать право: инструменту,
+который что-то меняет, по-прежнему нужно своё право.
+
+## Первый отклонённый вызов и выдача права
+
+Попроси агента изменить файл. Вызов будет отклонён, а ответ скажет, что делать (вывод программы на
+английском):
+
+```text
+not granted: this workspace does not grant agents the `write` right (create, change, move or
+delete files of the workspace); nobody was asked. Only the user can grant it: answer "Always for
+This Workspace" when the Ferris IDEA window asks a client of its MCP server over HTTP, or add to
+~/.config/ferris-idea/agent-permissions.toml:
+
+[[workspace]]
+path = "/Users/you/Projects/demo-shop"
+allow = ["write"]
+
+Use dry_run to see what would happen.
+```
+
+1. Открой `agent-permissions.toml` в своей папке настроек: `~/.config/ferris-idea/` на macOS и Linux
+   (или `$XDG_CONFIG_HOME/ferris-idea/`, или папка из `FERRIS_IDEA_CONFIG_DIR`). Создай файл, если
+   его ещё нет.
+2. Добавь запись, которую называет сообщение. Выдавай только те права, которые нужны для задачи;
+   каждое из них объяснено в Grant rights to an agent{/* link: /guides/ai/rights/ */} (на английском).
+
+   ```toml
+   [[workspace]]
+   path = "/Users/you/Projects/demo-shop"
+   allow = ["write"]
+   ```
+
+3. Попроси агента ещё раз. Файл перечитывается для каждой сессии и каждого вызова; ничего
+   перезапускать не нужно.
+
+Агент может проверить, что ему выдано, инструментом `agent_permissions`: он отвечает списком прав,
+прочитанным файлом и возможной ошибкой `problem` в нём. Файл с ошибкой ничего не даёт, а файл с
+разрешениями внутри проекта игнорируется.
+
+Правам, которые запускают код, — `run`, `debug` и `trust` — дополнительно нужен доверенный проект. В
+безопасном режиме (safe mode) вызов отклоняется с `Safe mode: … is not trusted`, какие бы права ни
+были выданы.
+
+## Чтение журнала
+
+Каждый вызов инструмента, который что-то меняет, оставляет одну строку в
+`.ferris-idea/agent-log.jsonl` в проекте, включая отклонённые вызовы и пробные запуски (dry run):
+
+```json
+{"time":1796345464,"tool":"copy_file","caller":"mcp:claude-code","call":true,"changes":["files"],"dry_run":false,"rights":[{"right":"write","given":false}],"database":[],"targets":{"path":"src/main.rs","new_name":"copy.rs","dry_run":false},"lengths":{"target_dir":3},"result":"refused"}
+{"time":1796345470,"tool":"copy_file","caller":"mcp:claude-code","call":true,"changes":["files"],"dry_run":false,"rights":[{"right":"write","given":true}],"database":[],"targets":{"path":"src/main.rs","new_name":"copy.rs","dry_run":false},"lengths":{"target_dir":3},"result":"ok"}
+```
+
+`caller` — это `mcp:` и имя, которое назвал клиент, `result` — `ok`, `refused` или `error`. Журнал
+хранит имена и длины, но никогда не содержимое файлов, команды или значения. Как проверки работают
+вместе: [Как проверяется вызов агента](/ru/explanation/agent-calls/) (на английском).
+
+## Подключение через HTTP, с окном
+
+<Status is="experimental" /> Через стандартный ввод и вывод агент работает с файлами на диске.
+Чтобы он видел, что открыто в окне, включая текст, который ты ещё не сохранил, подключи его к окну
+через HTTP:
+
+1. В Ferris IDEA открой **Settings › Tools › AI Assistant** и включи **Serve MCP to local agents
+   over HTTP**. Сервер запускается сразу.
+2. Окно слушает только `127.0.0.1`, на порту, который выбирает система, и при каждом запуске
+   создаёт новый токен. Оба значения оно записывает в `mcp-http/<pid>.json` в твоей папке настроек:
+   `url`, `token` и готовую строку `header`, а также по одному `url` на каждый открытый проект.
+3. Передай клиенту URL и заголовок. Для Claude Code:
+
+   ```sh
+   claude mcp add --transport http ferris-idea "http://127.0.0.1:<port>/mcp?tools=all" \
+     --header "Authorization: Bearer <token>"
+   ```
+
+   Часть `?tools=` выбирает группы инструментов; через HTTP Claude Code не перезагружает список
+   инструментов после `find_tools`.
+
+Через HTTP недостающее право не сразу заканчивается отказом: окно спрашивает тебя
+**Allow "&lt;client&gt;" the right "write" in workspace "demo-shop"?** с кнопками **Deny** (по
+умолчанию), **Allow Once** и **Always for This Workspace**; последняя сама записывает запись в твой
+файл с разрешениями. Если никто не ответит в течение 2 минут, это считается отказом.
+
+Не вставляй токен в issue или чат. Поскольку порт и токен меняются при каждом запуске, обнови запись
+в клиенте после перезапуска Ferris IDEA.
+
+## Claude Code в терминале Ferris IDEA
+
+Запусти `claude` во вкладке терминала Ferris IDEA (**View › Tool Windows › Terminal**,
+<kbd>⌥</kbd><kbd>F12</kbd> на macOS, <kbd>Alt</kbd><kbd>F12</kbd> на Linux). Он сам подключится к
+окну, и строка состояния покажет **Claude Code connected**. С этого момента:
+
+- Изменение, которое предлагает Claude Code, открывается как diff, **Claude Code proposes a change
+  to …**, с кнопками **Accept** и **Reject**; Claude Code записывает файл только после **Accept**.
+- **Send to Claude Code** в контекстном меню редактора (и в **Tools › AI Assistant**) отправляет
+  выделенные строки.
+
+Если Claude Code запущен вне Ferris IDEA, он показывает окно в списке `/ide`. Эта связь отделена от
+MCP: для инструментов добавь MCP-сервер, как описано выше. На Windows она не запускается.
+
+## Если что-то не работает
+
+- **Клиент показывает сервер как неработающий.** Выполни команду из записи в терминале. Она должна
+  молча ждать; запущенная без клиента, она завершается с `error: connection closed: initialize
+  request`, и это значит, что программа и папка указаны верно. Обычная причина — относительный путь
+  или программа, которую клиент не находит в своём `PATH`.
+- **`… is a file, not a project folder`.** В записи указан файл. Укажи папку проекта.
+- **`unknown tool group "…"`.** Сообщение перечисляет известные группы.
+- **`not granted: …`.** Добавь запись, которую называет сообщение, как описано выше.
+- **`withheld: '.env' is on the list of files whose names commonly hold secrets`.** Для чтения
+  таких файлов нужно право `secret-read`.
+- **`Safe mode: … is not trusted`.** Доверься проекту; одних прав недостаточно, чтобы запускать его
+  код.
+- **`no window: this MCP server runs without the Ferris IDEA window`.** Инструмент работает с окном
+  (вкладки редактора, закрытие проектов), и ему нужно подключение через HTTP.
+- **HTTP отвечает 401.** Токен устарел: Ferris IDEA была перезапущена. Прочитай новый из
+  `mcp-http/<pid>.json`. Если подключение отклоняется, значит, настройка выключена, окно закрыто или
+  порт изменился.
+
+## Для агентов
+
+Базовый набор, инструменты, которые читают и меняют твои разрешения, и связь с окном (описания
+инструментов на английском):
+
+<ToolExplorer names={['workspace_info', 'list_files', 'read_file', 'search_in_files', 'find_symbol_locations', 'file_diagnostics', 'replace_text_in_file', 'find_tools', 'agent_permissions', 'project_trust', 'claude_code_link', 'claude_code_mention']} />
+
+Все инструменты с поиском: [MCP-инструменты](/ru/reference/mcp-tools/) (на английском).

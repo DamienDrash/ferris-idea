@@ -1,7 +1,9 @@
 # SPEC-0364: Several workspaces per process — one listener, isolated workspaces, rights per workspace
 
-- **Version:** 1 · **Date:** 2026-12-04 (v1: ROADMAP M10.4 and the M16.4 gap "several projects
-  behind one listener")
+- **Version:** 2 · **Date:** 2026-12-07 (v2: `--stdio` and `--wss` with several folders,
+  workspaces added and removed while the process runs through an owner-only control socket,
+  `workspace.changed` — behaviours 1, 16–25, AK-9–AK-13; ROADMAP M10.3); 2026-12-04 (v1: ROADMAP
+  M10.4 and the M16.4 gap "several projects behind one listener")
 - **Sources:** `GEN` (multi-tenant servers that keep one tenant's data unreachable from another:
   one isolated unit per tenant behind a router, the tenant chosen once per connection, refusals
   that do not tell a caller whether a resource it may not see exists, grants keyed by the
@@ -13,7 +15,9 @@
   of the reference: the reference has no headless backend that serves devices.
 - **Feature matrix rows:** none (ROADMAP M10.4, M16.4; AI-native phase after GO-5 of 2026-11-24).
 - **Amends:** SPEC-0324 behaviour 2 ("serving several projects means several listeners") — one
-  listener now serves several projects, each device only those it was granted (behaviours 11–14).
+  listener now serves several projects, each device only those it was granted (behaviours 11–14);
+  SPEC-0325 behaviour 1 ("a connection is bound to one project") — still true per connection, but
+  one `--wss` endpoint may now serve several (behaviour 18, v2).
 
 ## Purpose
 One `ferris-idea serve` process can serve several projects of the same user at once, so that a
@@ -25,8 +29,9 @@ workspace, not per process.
 ## Behaviour
 
 ### The workspace set
-1. A **workspace set** is the list of folders one process serves, fixed at its start
-   (`ferris-idea serve --pair <folder> <folder>…`). Each folder is one **workspace**: a backend of
+1. A **workspace set** is the list of folders one process serves, given at its start
+   (`ferris-idea serve --pair <folder> <folder>…`, also with `--wss` and `--stdio`, behaviours 17,
+   18) and changed while it runs only by its owner (behaviours 19–22). Each folder is one **workspace**: a backend of
    its own with exactly that folder, its documents, sessions, file watcher, host method families
    (SPEC-0318) and project room (SPEC-0323). Workspaces share no document store, no session, no
    stream, no terminal, run or forward; they share the process, the key store, the listener and
@@ -100,10 +105,64 @@ workspace, not per process.
     device, the session's start and end, and a refused hello with its reason. Refusals never log
     a token. [SPEC-0324 behaviour 10]
 16. At most 16 workspaces per process; the limits per session and per address (ADR-0025 §8) apply
-    per listener as before. The set is fixed while the process runs; adding or removing a folder
-    means restarting it.
-17. `serve --stdio` (one session per SSH channel) and `serve --wss` keep one folder in this
-    version.
+    per listener as before.
+
+### `--stdio` and `--wss` with several folders (v2)
+17. **`--stdio`** with several folders: the connection is the process owner's (the SSH user,
+    SPEC-0317); its `session.hello` chooses one workspace of the set as behaviours 4–6 say, with
+    every workspace open to it and all rights. A folder outside the set is refused with
+    `workspace-not-served`. Without a folder `--stdio` is unchanged: the hello names any folder of
+    the user (SPEC-0317 behaviour 4). One connection still carries one session; a second
+    workspace needs a second channel. [ADR-0026]
+18. **`--wss`** with several folders: the owner credential (SPEC-0325 behaviour 12) opens every
+    workspace of the set with the rights of `--wss-rights`. An anonymous link (SPEC-0325
+    behaviour 13) belongs to the project room of one workspace and opens only that one: a hello
+    without a workspace opens it, a hello for any other is refused with `workspace-not-served` in
+    the words of behaviour 6, and `workspace.list` of such a session lists only it. The checks of
+    behaviour 3 apply before anything listens. [SPEC-0325, GEN]
+
+### Changing the set while the process runs (v2)
+19. **Control socket.** A process with `--pair` or `--wss` opens a control socket
+    `serve-<port>.sock` (the port it listens on) in its run folder (`--run-dir`, SPEC-0317): the
+    folder is the owner's only (0700, refused otherwise), the socket 0600, and a connection whose
+    peer is another user id is closed without an answer and audited as `control_refused`. Only
+    the commands of behaviours 20 and 21 are understood, one JSON line each, answered by one JSON
+    line; nothing of the session protocol is reachable through it. A host without Unix domain
+    sockets has no control socket, and the commands say that the set changes by a restart there.
+    `--stdio` opens none: its one connection has already chosen its workspace. [ADR-0025 §4,
+    SPEC-0317 detail 6]
+20. **Adding.** `ferris-idea serve --add-workspace <folder> [--listen <addr>:<port>]` adds the
+    folder to the running process: the one control socket in the run folder, or the one of the
+    port named by `--listen` when there are several (without it the command lists the ports and
+    stops). The folder is checked as behaviour 3 says against the current set (missing, not a
+    folder, already served, nested in either direction, a 17th); its id is chosen as behaviour 2
+    says among the ids in use, and ids already in use never change. The command prints the id.
+    The new workspace gets its own backend, host families and room (behaviour 1).
+21. **Removing.** `ferris-idea serve --remove-workspace <id or folder> [--listen …]` removes a
+    workspace: each of its sessions ends with the reason `workspace-removed`, and its terminals,
+    runs and forwards end with them (SPEC-0318). The last workspace of a set is not removed
+    (`a set keeps one workspace`). The grants of devices stay in the key store, keyed by the
+    folder: adding the folder again opens it to them again.
+22. **Grants after a change.** A change applies the rule of behaviours 11 and 12 to every live
+    session within a second: a device with a grant for an added folder may open it at once; a
+    device without a grant list loses its workspace when a set of one grows to two (its sessions
+    end with `workspace-grant-removed`, fail closed) and opens the remaining one again when the
+    set shrinks back to one. Sessions in other workspaces go on untouched. [AGENTS.md rule 12]
+23. **Who may change the set.** Only the user who runs the process, through the control socket.
+    No session — of a device, a browser owner, a guest or the `--stdio` owner — can add or
+    remove a workspace, and no MCP tool does it: the change widens what a network listener
+    serves, so it stays a step of the user at the console (AGENTS.md rule 12). [ADR-0025 §4]
+
+### Events per workspace (v2)
+24. Every workspace keeps its own event stream (ADR-0026 §4): documents, files, notices,
+    terminals and runs of one workspace reach only its sessions, and a resumed session replays
+    only its own workspace's events. A change of the set sends `workspace.changed` (no parameters;
+    the session calls `workspace.list`) to the sessions whose `workspace.list` it changes: the
+    owner's, the browser owner's, and devices' sessions with a grant for the added or removed
+    folder. Guests never get it, and no session learns of a workspace it may not open. [GEN]
+25. **Audit.** Adding and removing are written to the audit log with the workspace's id, the
+    outcome (`added`, `removed`, or `refused` with the reason) and the peer `local:<user>`; a
+    session ended by a removal is written with `workspace-removed`. [SPEC-0324 behaviour 10]
 
 ## Acceptance criteria
 - **AK-1** Given a set with workspaces A and B and a session in B, when it asks for a file of A by
@@ -133,8 +192,32 @@ workspace, not per process.
   port, then both work; `--grant-workspace`, `--revoke-workspace` and `--devices` change and show
   the grants. (behaviours 1, 13, 14)
 
+- **AK-9** Given `serve --stdio` with folders A and B, when hellos name A, B by id or path, a
+  folder outside the set, and neither, then A and B open with all rights, the outside folder is
+  refused with `workspace-not-served`, and neither is refused with `workspace-ambiguous`; without
+  folders a hello for any folder opens it as before. (behaviour 17)
+- **AK-10** Given `serve --wss` with A and B, when the owner credential opens A and B, then both
+  open with the `--wss-rights` rights; when a guest of A's anonymous link says hello without a
+  workspace, for A, and for B, then it opens A, opens A, and is refused with the words of
+  `workspace-not-served`; its `workspace.list` lists A only, and it is not told
+  `workspace.changed` when B is removed while the owner's session is. (behaviours 18, 24)
+- **AK-11** Given a running set of A with a device session in A, a device with a grant for B and
+  one without a grant list, when B is added, then the answer names B's id, the granted device
+  opens B without a restart, the session of the device without a list ends with
+  `workspace-grant-removed` within a second, the granted device's session in A goes on and is told
+  `workspace.changed`; adding a missing folder, a file, A again, a folder
+  inside A, a folder that holds A and a 17th is refused naming the folder. (behaviours 20, 22, 24)
+- **AK-12** Given a set of A and B with sessions in both, when B is removed, then B's sessions end
+  with `workspace-removed`, A's go on and are told `workspace.changed`, and the audit names B;
+  removing A then is refused as the last workspace; adding B again opens it to the device whose
+  grant was kept. (behaviours 21, 22, 25)
+- **AK-13** Given a control socket, then its folder is 0700 and it is 0600, a peer of another user
+  id is refused, a line that is not a known command is answered with an error and changes
+  nothing; with two sockets in the run folder the command without `--listen` names both ports and
+  changes nothing; no session method adds or removes a workspace. (behaviours 19, 20, 23)
+
 ## Out of scope
-- Adding or removing workspaces while the process runs; `--wss` and `--stdio` with several folders.
+- Changing the set of a `--stdio` process while it runs (behaviour 19).
 - Several workspaces in the window process (the in-process path of M10.3) and MCP over HTTP, which
   already routes several projects of its own.
 - Tasks across workspaces (M13.2): an agent that needs two workspaces opens two sessions with two

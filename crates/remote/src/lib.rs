@@ -45,6 +45,7 @@ pub use host_term::{HostTerminal, TermOutput, TermPhase};
 pub use known_hosts::{HostKeyCheck, KnownHostsLookup, KnownKey};
 pub use live::{
     ConnState, DocState, DocSync, Follow, LiveProject, ProjectLink, Restored, Synced, Timing,
+    WORKSPACE_CHANGED, Workspace, parse_workspaces,
 };
 pub use paired::PairedProject;
 pub use recent::{

@@ -7,7 +7,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use ferris_idea_session::room::RoomConfig;
-use ferris_idea_session::{Backend, BackendConfig, ClientSession, ErrorCode, Right, Transport};
+use ferris_idea_session::{
+    Backend, BackendConfig, ClientSession, ErrorCode, Right, Transport, WorkspaceSet,
+};
 use ferris_idea_web::client::connect;
 use ferris_idea_web::http::SECURITY_HEADERS;
 use ferris_idea_web::tls::{client_config, client_config_with, load_server_config, provider};
@@ -592,4 +594,91 @@ fn ak12_the_check_tool_reports_the_real_endpoint() {
     assert!(report.foreign_origin_refused);
     assert!(report.headers_missing.is_empty(), "{report:?}");
     assert_eq!(backend.sessions(), 0);
+}
+
+/// `SPEC-0364` v2 AK-10: one endpoint serves two workspaces; the owner opens both with the
+/// `--wss-rights` rights (the cap itself: `ak8_the_owner_is_capped_to_the_granted_rights`), a guest of one workspace's link opens only that one, is refused for the
+/// other in the words of an unknown folder, and lists only its own.
+#[test]
+fn ak10_v2_one_endpoint_serves_two_workspaces_and_a_guest_only_its_own() {
+    let f = fixture();
+    let beta = f.project.parent().unwrap().join("beta");
+    std::fs::create_dir_all(&beta).unwrap();
+    std::fs::write(beta.join("b.txt"), "beta\n").unwrap();
+    let beta = beta.canonicalize().unwrap();
+    let set = WorkspaceSet::build(
+        &[f.project.clone(), beta.clone()],
+        &BackendConfig {
+            build: "test".into(),
+            state_dir: Some(f.state.clone()),
+            peer: "local:test".into(),
+            ..BackendConfig::default()
+        },
+        |b| {
+            ferris_idea_session::room::bind(b, RoomConfig::default());
+        },
+    )
+    .unwrap();
+    let running = listen(
+        WebConfig {
+            addr: SocketAddr::from(([127, 0, 0, 1], 0)),
+            allow_network: false,
+            origins: Vec::new(),
+            tls: load_server_config(&f.cert, &f.key).unwrap(),
+            owner_rights: Right::ALL.to_vec(),
+            limits: limits(),
+        },
+        set,
+    )
+    .unwrap();
+    let origin = origin_of(&running);
+    let secret = running.take_owner_secret().unwrap();
+    let path = |p: &Path| p.display().to_string();
+
+    // The owner: both workspaces.
+    let (transport, _) = connect(running.addr(), "localhost", &f.ca, &origin, &secret).unwrap();
+    let mut in_beta = ClientSession::open(transport, &path(&beta), "t", "h", None).unwrap();
+    assert_eq!(in_beta.open_doc("b.txt").unwrap().text(), "beta\n");
+    in_beta
+        .call("fs.write", json!({"path": "new.txt", "text": "x"}))
+        .unwrap();
+    let listed = in_beta.call("workspace.list", json!({})).unwrap();
+    assert_eq!(
+        listed["workspaces"].as_array().unwrap().len(),
+        2,
+        "{listed}"
+    );
+    let (owner, link, _) = anonymous_link(&f, &running, &secret);
+
+    // A guest of the project's link: a hello without a folder opens the project.
+    let (transport, answer) = connect(running.addr(), "localhost", &f.ca, &origin, &link).unwrap();
+    assert_eq!(answer["as"], "guest");
+    let guest = ClientSession::open(transport, "", "t", "h", None).unwrap();
+    guest.call("room.join", json!({"link": link})).unwrap();
+    let listed = guest.call("workspace.list", json!({})).unwrap();
+    let ids: Vec<&str> = listed["workspaces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|w| w["id"].as_str())
+        .collect();
+    assert_eq!(ids, ["project"], "{listed}");
+    // Beta and a folder the endpoint does not serve are refused in the same words.
+    let refusal = |folder: &str| {
+        let (transport, _) = connect(running.addr(), "localhost", &f.ca, &origin, &link).unwrap();
+        ClientSession::open(transport, folder, "t", "h", None)
+            .map(|_| ())
+            .unwrap_err()
+    };
+    let to_beta = refusal(&path(&beta));
+    let elsewhere = tempfile::tempdir().unwrap();
+    let to_other = refusal(&path(&elsewhere.path().canonicalize().unwrap()));
+    assert_eq!(to_beta.code, ErrorCode::Denied, "{to_beta}");
+    assert!(
+        to_beta.message.contains("workspace-not-served"),
+        "{to_beta}"
+    );
+    assert_eq!(to_beta.message, to_other.message);
+    assert!(!to_beta.to_string().contains("beta"), "{to_beta}");
+    drop(owner);
 }

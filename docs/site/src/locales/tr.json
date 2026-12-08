@@ -1,0 +1,31 @@
+{
+  "label": "Türkçe",
+  "lang": "tr",
+  "dir": "ltr",
+  "review": "needed",
+  "notice": "Ferris IDEA bağımsız bir araştırma projesidir. JetBrains veya ArtCraft ekibiyle bağlantılı değildir; onlar tarafından onaylanmamış ve desteklenmemektedir. JetBrains, IntelliJ IDEA ve DataGrip, JetBrains s.r.o. şirketinin ticari markalarıdır; ArtCraft, ArtCraft Team'in ticari markasıdır. Türkçe sayfalar İngilizce belgelerin çevirisidir; farklılık olduğunda İngilizce metin geçerlidir.",
+  "reviewNotice": "Bu sayfa yapay zekâ yardımıyla çevrildi ve henüz anadili Türkçe olan biri tarafından gözden geçirilmedi; İngilizce metin geçerlidir. Düzeltmeler memnuniyetle karşılanır.",
+  "sidebar": {
+    "Work in a project": "Projede çalışmak",
+    "Languages": "Diller",
+    "Databases": "Veritabanları",
+    "Run, test and debug": "Çalıştırma, test ve hata ayıklama",
+    "Profiling": "Profilleme",
+    "Version control": "Sürüm kontrolü",
+    "HTTP client": "HTTP istemcisi",
+    "Terminal": "Terminal",
+    "Remote, containers and WSL": "Uzak bağlantı, konteynerler ve WSL",
+    "Team and pairing": "Ekip ve eşli çalışma",
+    "AI chat and agents": "Yapay zekâ sohbeti ve ajanlar",
+    "Project management": "Proje yönetimi",
+    "Plugins": "Eklentiler",
+    "Settings and keymaps": "Ayarlar ve tuş haritaları",
+    "Get started": "Başlarken",
+    "Guides": "Kılavuzlar",
+    "Reference": "Başvuru",
+    "Explanation": "Açıklamalar",
+    "Questions and answers": "Sorular ve yanıtlar",
+    "Translate Ferris IDEA": "Ferris IDEA'yı çevir",
+    "Changelog": "Değişiklik günlüğü"
+  }
+}

@@ -6,6 +6,7 @@ import starlight from '@astrojs/starlight';
 import { satteri } from '@astrojs/markdown-satteri';
 import { baseLinks } from './src/lib/base-links.mjs';
 import { cspIntegration } from './src/lib/csp.mjs';
+import { starlightLocales } from './src/lib/locales.mjs';
 import { sidebar } from './src/sidebar.mjs';
 
 // GitHub Pages of the public repository serves the site under /ferris-idea/. A custom domain
@@ -43,13 +44,13 @@ export default defineConfig({
       ],
       social: [{ icon: 'github', label: 'Ferris IDEA on GitHub', href: 'https://github.com/DamienDrash/ferris-idea' }],
       editLink: { baseUrl: 'https://github.com/DamienDrash/ferris-idea/edit/main/docs/site/' },
-      // English is the root locale and canonical; a translation adds a folder and an entry here
-      // (docs/TRANSLATIONS.md). A page without a translation is shown in English with Starlight's
-      // notice that it is not translated yet.
+      // English is the root locale and canonical; a translation adds its folder under
+      // src/content/docs/ and its file under src/locales/ (docs/TRANSLATIONS.md). A page without a
+      // translation is shown in English with Starlight's notice that it is not translated yet.
       defaultLocale: 'root',
       locales: {
         root: { label: 'English', lang: 'en' },
-        'zh-cn': { label: '简体中文', lang: 'zh-CN' },
+        ...starlightLocales,
       },
       lastUpdated: false,
       credits: false,
@@ -61,6 +62,7 @@ export default defineConfig({
         './src/styles/motion.css',
       ],
       components: {
+        Banner: './src/components/overrides/Banner.astro',
         Footer: './src/components/overrides/Footer.astro',
       },
       expressiveCode: {

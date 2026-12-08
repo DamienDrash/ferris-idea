@@ -4,7 +4,7 @@ members = ["crates/*"]
 exclude = ["fuzz", "vendor/gpui"]
 
 [workspace.package]
-version = "1.7.0"
+version = "1.8.0"
 edition = "2024"
 rust-version = "1.89"
 license = "Apache-2.0"
@@ -41,8 +41,10 @@ ferris-idea-sandbox = { path = "crates/sandbox" }
 ferris-idea-vault = { path = "crates/vault" }
 ferris-idea-claude-link = { path = "crates/claude-link" }
 ferris-idea-win-acl = { path = "crates/win-acl" }
+# The localised user interface (SPEC-0369, ADR-0042).
+ferris-idea-i18n = { path = "crates/i18n" }
 # Published to crates.io as a 0.0.x preview (SPEC-0366): a version beside the path.
-ferris-idea-sdk = { path = "crates/sdk", version = "0.0.1" }
+ferris-idea-sdk = { path = "crates/sdk", version = "0.0.2" }
 mysql_async = { version = "0.37", default-features = false, features = ["minimal-rust", "native-tls-tls"] }
 native-tls = "0.2"
 postgres-native-tls = "0.5"
@@ -63,7 +65,7 @@ tokio = "1"
 tokio-postgres = "0.7"
 tiberius = { version = "0.13", default-features = false, features = ["tds80", "native-tls", "chrono"] }
 tokio-util = { version = "0.7", features = ["compat"] }
-toml = "0.9"
+toml = "1.1"
 toml_edit = "0.25"
 
 [workspace.lints.rust]

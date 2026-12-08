@@ -49,6 +49,18 @@ pub enum Edit {
     },
     /// New Iteration or Edit Iteration (v4 behaviour 62).
     Iteration(Iteration),
+    /// A ticked to-do row: the item walks to `done` one step at a time (v7 behaviour 106).
+    Tick {
+        /// The item's id.
+        id: String,
+    },
+    /// The to-do list's add line: a task with this title and rank (v7 behaviour 107).
+    Add {
+        /// The title, one line.
+        title: String,
+        /// The rank that puts it first.
+        rank: Option<String>,
+    },
 }
 
 /// The values of the New and Edit form (behaviours 39, 41).
@@ -152,6 +164,7 @@ impl Draft {
             due: day("due", &self.due)?,
             duration: num("duration", &self.duration)?,
             urgent: self.urgent,
+            rank: None,
         })
     }
 
@@ -297,6 +310,18 @@ pub fn write(store: &Store, edit: &Edit, actor: &Actor, now: u64) -> Result<Stri
             .ok_or_else(|| "the ticket is gone".to_owned())
     };
     let plan = match edit {
+        Edit::Tick { id } => {
+            // Every step is planned before the first is written, so a refused step writes nothing.
+            for plan in ferris_idea_core::tickets::todo::tick(store, &loaded, id, actor, now)? {
+                store.apply(&plan, false)?;
+            }
+            return Ok(id.clone());
+        }
+        Edit::Add { title, rank } => {
+            let mut new = NewItem::new(Kind::Task, title.trim());
+            new.planning.rank = rank.clone();
+            store.plan_create(&loaded, new, actor, now)?
+        }
         Edit::Create(d) => {
             let mut new = NewItem::new(d.kind, d.title.trim());
             new.priority = d.priority;

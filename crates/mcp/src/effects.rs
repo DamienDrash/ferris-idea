@@ -484,11 +484,14 @@ pub fn effect(tool: &str) -> Option<&'static ToolEffect> {
         .map(|i| &TOOLS[i])
 }
 
-/// The MCP annotations of a tool, from its row (`SPEC-0006` v57 behaviour 14): `readOnlyHint` when
-/// it changes nothing, `destructiveHint` for every tool that changes something (the table does not
-/// tell adding from overwriting, so a client is never told a change is harmless), and
+/// The MCP annotations of a tool, from its row (`SPEC-0006` v57 behaviour 14, v62): `readOnlyHint`
+/// when it changes nothing, `destructiveHint` for every tool that changes something (the table does
+/// not tell adding from overwriting, so a client is never told a change is harmless), and
 /// `openWorldHint` when it reaches or changes the network or a remote host. A client decides by
-/// these which calls it asks its user about; Ferris IDEA's own rights apply all the same.
+/// these which calls it asks its user about; Ferris IDEA's own rights apply all the same. Only the
+/// hints that differ from MCP's defaults are written (`readOnlyHint` false, `destructiveHint` true,
+/// `openWorldHint` true): a client reads a missing hint as its default, which is the cautious
+/// value, so a tool that changes something and reaches the network has none (`None`).
 pub fn annotations(tool: &str) -> Option<rmcp::model::ToolAnnotations> {
     let e = effect(tool)?;
     let read_only = e.changes.is_empty();
@@ -497,10 +500,14 @@ pub fn annotations(tool: &str) -> Option<rmcp::model::ToolAnnotations> {
         .iter()
         .any(|c| matches!(c, Change::Network | Change::Remote))
         || e.reaches.contains(&Reach::Network);
-    let a = rmcp::model::ToolAnnotations::new()
-        .read_only(read_only)
-        .open_world(open_world);
-    Some(if read_only { a } else { a.destructive(true) })
+    let mut a = rmcp::model::ToolAnnotations::new();
+    if read_only {
+        a = a.read_only(true);
+    }
+    if !open_world {
+        a = a.open_world(false);
+    }
+    (read_only || !open_world).then_some(a)
 }
 
 /// Whether the call with `args` only shows what it would do.

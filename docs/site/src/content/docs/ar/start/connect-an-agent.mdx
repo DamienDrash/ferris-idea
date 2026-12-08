@@ -1,0 +1,275 @@
+---
+# translation-of: docs/site/src/content/docs/start/connect-an-agent.mdx blob: c0c44d3bba87efa981f24e5dd9eee0b77faa62e5 review: needed
+title: ربط وكيل ذكاء اصطناعي
+description: اربط Claude Code أو Cursor أو أي عميل MCP آخر بمشروع، وشاهد رفض استدعائه الأول، وامنح الحق، وجد الاستدعاء في السجل.
+sidebar:
+  order: 4
+---
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import Command from '../../../../components/Command.astro';
+import FlowDiagram from '../../../../components/FlowDiagram.astro';
+import ToolExplorer from '../../../../components/ToolExplorer.astro';
+import Status from '../../../../components/Status.astro';
+
+يقدّم Ferris IDEA عملياته لوكلاء الذكاء الاصطناعي كأدوات عبر Model Context Protocol ‏(MCP). تضيف مدخلًا واحدًا إلى
+إعدادات وكيلك، فيستطيع الوكيل فورًا القراءة والبحث ومعاينة التغييرات في المشروع. كل تغيير يجريه يتحقق من حق تمنحه
+لكل مشروع.
+
+| طريقة الوصول | الحالة |
+|---|---|
+| MCP عبر الإدخال والإخراج القياسيين (`ferris-idea mcp`)، دون حاجة إلى نافذة | <Status is="works" /> |
+| MCP عبر HTTP من النافذة العاملة، مع نص محررك غير المحفوظ | <Status is="experimental" /> |
+| Claude Code متصل بالنافذة بوصفها بيئة تطويره، مع عرض الفروق (diffs) في النافذة | <Status is="experimental" /> (macOS وLinux) |
+
+يُطوَّر المشروع ويُختبر يدويًا باستخدام Claude Code. تستخدم العملاء الأخرى مدخل الخادم نفسه ويُتوقع أن تعمل؛ لكن
+المشروع لم يختبرها بعد.
+
+<FlowDiagram
+  label="جلستك الأولى مع وكيل"
+  steps={[
+    { title: 'أضف الخادم', text: 'مدخل واحد في العميل: البرنامج ferris-idea، والكلمة mcp، والمسار المطلق للمشروع.' },
+    { title: 'الوكيل يقرأ', text: 'تُعرض في البداية تسع أدوات أساسية: workspace_info وlist_files وread_file وsearch_in_files وغيرها. القراءة لا تحتاج إلى حق.' },
+    { title: 'الوكيل يطلب تغيير شيء', text: 'يحتاج الاستدعاء إلى حق، مثل write.', no: 'مرفوض: تذكر الإجابة الحق الناقص والمدخل الدقيق الذي عليك إضافته. لا يتغير شيء.' },
+    { title: 'تمنح الحق', text: 'مدخل [[workspace]] واحد في agent-permissions.toml داخل مجلد إعداداتك.' },
+    { title: 'يمر الاستدعاء ويُسجَّل', text: 'سطر في .ferris-idea/agent-log.jsonl يذكر الأداة والحقوق التي فُحصت والنتيجة.' },
+  ]}
+  caption="الحقوق موجودة في مجلد إعداداتك. الملف داخل المشروع لا يمنح الوكيل أي شيء أبدًا."
+/>
+
+## قبل أن تبدأ
+
+- Ferris IDEA مثبّت ([التثبيت](/ar/start/install/)). تشغّل عملاء MCP الخوادم مع `PATH` قصير، لذا يستخدم كل مدخل أدناه
+  المسار المطلق للبرنامج: `/Applications/FerrisIDEA.app/Contents/MacOS/ferris-idea` على macOS، أو
+  `/usr/bin/ferris-idea` من حزمة Debian، أو أي مكان وضعت فيه ملف AppImage.
+- مجلد المشروع موجود. استخدم مساره المطلق.
+- لا حاجة إلى مفتاح API ولا حساب ولا متغير بيئة. يعمل الخادم على جهازك ولا يتحدث إلا مع العميل الذي شغّله.
+
+## أضف الخادم إلى عميلك
+
+<Tabs syncKey="mcp-client">
+<TabItem label="Claude Code">
+
+نفّذ هذا داخل مجلد المشروع:
+
+<Command
+  macos='claude mcp add ferris-idea -- /Applications/FerrisIDEA.app/Contents/MacOS/ferris-idea mcp "$PWD"'
+  linux='claude mcp add ferris-idea -- /usr/bin/ferris-idea mcp "$PWD"'
+  container={'claude mcp add ferris-idea -- docker run -i --rm -v "$PWD:/workspace" ghcr.io/damiendrash/ferris-idea'}
+  note="Tested with v1.6.0 on 2026-12-04."
+/>
+
+مع `--scope project` يكتب Claude Code المدخل بدلًا من ذلك في `.mcp.json` داخل المجلد، لمشاركته مع المشروع. ثم يسأل
+مرة واحدة هل يستخدم الخادم؛ أجب عن ذلك حين تشغّل `claude` هناك في المرة القادمة. يعرض `claude mcp list` الخادم
+وحالته.
+
+</TabItem>
+<TabItem label="Cursor">
+
+ضع هذا في `.cursor/mcp.json` داخل المشروع، أو في `~/.cursor/mcp.json` لكل المشاريع:
+
+```json
+{
+  "mcpServers": {
+    "ferris-idea": {
+      "command": "/Applications/FerrisIDEA.app/Contents/MacOS/ferris-idea",
+      "args": ["mcp", "/absolute/path/to/project"]
+    }
+  }
+}
+```
+
+على Linux تكون قيمة `command` هي `/usr/bin/ferris-idea`. هذه صيغة Cursor الخاصة؛ لم يختبر المشروع Cursor بعد.
+
+</TabItem>
+<TabItem label="Claude Desktop">
+
+نزّل `ferris-idea-mcp-<version>.mcpb` من
+[أحدث إصدار](https://github.com/DamienDrash/ferris-idea/releases/latest) وافتحه. يثبّت Claude Desktop الامتداد
+ويطلب **Project folder** (مجلد المشروع). الحزمة لا تحتوي نسخة من Ferris IDEA؛ بل تشغّل النسخة التي ثبّتّها. إذا كان
+Ferris IDEA في مكان آخر، فاضبط **Ferris IDEA program** في إعدادات الامتداد.
+
+إذا فضّلت ملف إعدادات، فإن مدخل `mcpServers` من لسان Cursor يوضع في `claude_desktop_config.json` (على macOS في
+`~/Library/Application Support/Claude/`)؛ ثم أعد تشغيل Claude Desktop.
+
+</TabItem>
+<TabItem label="VS Code">
+
+يقرأ VS Code الملف `.vscode/mcp.json` في مساحة العمل، مع `servers` كمفتاح:
+
+```json
+{
+  "servers": {
+    "ferris-idea": {
+      "type": "stdio",
+      "command": "/Applications/FerrisIDEA.app/Contents/MacOS/ferris-idea",
+      "args": ["mcp", "${workspaceFolder}"]
+    }
+  }
+}
+```
+
+هذه صيغة VS Code الخاصة؛ لم يختبر المشروع VS Code بعد.
+
+</TabItem>
+<TabItem label="عملاء آخرون">
+
+أي عميل MCP يشغّل خادمًا عبر الإدخال والإخراج القياسيين يعمل مع هذا المدخل:
+
+```json
+{
+  "mcpServers": {
+    "ferris-idea": {
+      "command": "/absolute/path/to/ferris-idea",
+      "args": ["mcp", "/absolute/path/to/project"]
+    }
+  }
+}
+```
+
+ودون تثبيت Ferris IDEA، تؤدي الحاوية الشيء نفسه للمجلد المركّب (دون نافذة، ودون أي من البرامج Git أو المترجمات أو
+خوادم اللغات بداخلها):
+
+```json
+{
+  "mcpServers": {
+    "ferris-idea": {
+      "command": "docker",
+      "args": ["run", "-i", "--rm", "-v", "/absolute/path/to/project:/workspace", "ghcr.io/damiendrash/ferris-idea"]
+    }
+  }
+}
+```
+
+</TabItem>
+</Tabs>
+
+أعد تشغيل العميل أو أعد تحميل خوادمه. اسأل الوكيل شيئًا مثل "What is this project? Use the ferris-idea tools."
+("ما هذا المشروع؟ استخدم أدوات ferris-idea."). يجيب اعتمادًا على `workspace_info` و`list_files`.
+
+:::caution[لا تضف `--trust` من تلقاء نفسك]
+`ferris-idea mcp <folder> --trust` يثق بالمجلد طوال ذلك التشغيل، فيجوز أن تعمل سكربتات البناء وإعدادات التشغيل في
+المشروع. ثق بالمشروع بعد أن تطّلع عليه:
+[الثقة بالمشروع](/ar/start/first-project/#trust-the-project-or-keep-safe-mode) (بالإنجليزية).
+:::
+
+## أدوات أكثر من التسع الأولى
+
+في البداية يرى الوكيل تسع أدوات أساسية و`find_tools`، التي تبحث في كل أدوات البرنامج وتفعّل ما يحتاجه الوكيل منها.
+لتقديم المزيد من البداية، أضف `--tools` مع المجموعات إلى المعاملات:
+`["mcp", "/path/to/project", "--tools", "vcs,run"]`، أو `all`.
+
+المجموعات هي `core` و`files` و`navigation` و`editing` و`inspections` و`run` و`debug` و`vcs` و`database` و`web`
+و`containers` و`remote` و`ide`. تقديم أداة لا يمنح شيئًا: الأداة التي تغيّر شيئًا ما زالت تحتاج إلى حقها.
+
+## الاستدعاء الأول المرفوض، والمنح
+
+اطلب من الوكيل تغيير ملف. يُرفض الاستدعاء، وتقول الإجابة ما الذي عليك فعله (مخرجات البرنامج بالإنجليزية):
+
+```text
+not granted: this workspace does not grant agents the `write` right (create, change, move or
+delete files of the workspace); nobody was asked. Only the user can grant it: answer "Always for
+This Workspace" when the Ferris IDEA window asks a client of its MCP server over HTTP, or add to
+~/.config/ferris-idea/agent-permissions.toml:
+
+[[workspace]]
+path = "/Users/you/Projects/demo-shop"
+allow = ["write"]
+
+Use dry_run to see what would happen.
+```
+
+1. افتح `agent-permissions.toml` في مجلد إعداداتك: `~/.config/ferris-idea/` على macOS وLinux (أو
+   `$XDG_CONFIG_HOME/ferris-idea/`، أو المجلد المحدد في `FERRIS_IDEA_CONFIG_DIR`). أنشئه إن لم يكن موجودًا.
+2. أضف المدخل الذي تذكره الرسالة. لا تمنح إلا الحقوق التي تحتاجها المهمة؛ كل حق منها مشروح في Grant rights to an
+   agent{/* link: /guides/ai/rights/ */} (بالإنجليزية).
+
+   ```toml
+   [[workspace]]
+   path = "/Users/you/Projects/demo-shop"
+   allow = ["write"]
+   ```
+
+3. اطلب من الوكيل مرة أخرى. يُقرأ الملف من جديد لكل جلسة ولكل استدعاء؛ لا شيء يحتاج إلى إعادة تشغيل.
+
+يستطيع الوكيل التحقق مما مُنح له بالأداة `agent_permissions`: تجيب بالحقوق، والملف الذي قرأته، وأي `problem` فيه.
+الملف الذي يحتوي خطأً لا يمنح شيئًا، وملف المنح الموجود داخل المشروع يُتجاهل.
+
+الحقوق التي تنفّذ شيفرة، أي `run` و`debug` و`trust`، تحتاج أيضًا إلى مشروع موثوق. في الوضع الآمن (Safe mode) يُرفض
+الاستدعاء بالرسالة `Safe mode: … is not trusted` أيًّا كانت الحقوق.
+
+## اقرأ السجل
+
+كل استدعاء لأداة تغيّر شيئًا يترك سطرًا واحدًا في `.ferris-idea/agent-log.jsonl` داخل المشروع، بما في ذلك
+الاستدعاءات المرفوضة والتشغيلات التجريبية (dry runs):
+
+```json
+{"time":1796345464,"tool":"copy_file","caller":"mcp:claude-code","call":true,"changes":["files"],"dry_run":false,"rights":[{"right":"write","given":false}],"database":[],"targets":{"path":"src/main.rs","new_name":"copy.rs","dry_run":false},"lengths":{"target_dir":3},"result":"refused"}
+{"time":1796345470,"tool":"copy_file","caller":"mcp:claude-code","call":true,"changes":["files"],"dry_run":false,"rights":[{"right":"write","given":true}],"database":[],"targets":{"path":"src/main.rs","new_name":"copy.rs","dry_run":false},"lengths":{"target_dir":3},"result":"ok"}
+```
+
+قيمة `caller` هي `mcp:` متبوعة بالاسم الذي قدّمه العميل، وقيمة `result` هي `ok` أو `refused` أو `error`. يحتوي السجل
+على الأسماء والأطوال، ولا يحتوي أبدًا محتويات الملفات أو الأوامر أو القيم. كيف تتكامل الفحوص:
+[كيف يُفحص استدعاء الوكيل](/ar/explanation/agent-calls/) (بالإنجليزية).
+
+## الاتصال عبر HTTP، مع النافذة
+
+<Status is="experimental" /> عبر الإدخال والإخراج القياسيين يعمل الوكيل على الملفات المحفوظة على القرص. ولكي يرى ما
+هو مفتوح في النافذة، بما في ذلك النص الذي لم تحفظه بعد، اربطه بالنافذة عبر HTTP:
+
+1. في Ferris IDEA افتح **Settings › Tools › AI Assistant** وشغّل **Serve MCP to local agents over HTTP**. يبدأ
+   فورًا.
+2. تستمع النافذة على `127.0.0.1` فقط، على منفذ يختاره النظام، وتُنشئ رمزًا جديدًا عند كل تشغيل. وتكتب الاثنين في
+   `mcp-http/<pid>.json` داخل مجلد إعداداتك: `url` و`token` وسطر `header` الجاهز، إضافة إلى `url` لكل مشروع مفتوح.
+3. أعطِ العميل العنوان والترويسة. لـ Claude Code:
+
+   ```sh
+   claude mcp add --transport http ferris-idea "http://127.0.0.1:<port>/mcp?tools=all" \
+     --header "Authorization: Bearer <token>"
+   ```
+
+   الجزء `?tools=` يختار مجموعات الأدوات؛ لا يعيد Claude Code تحميل قائمة الأدوات عبر HTTP بعد `find_tools`.
+
+عبر HTTP، لا ينتهي الحق الناقص برفض مباشر: تسألك النافذة
+**Allow "&lt;client&gt;" the right "write" in workspace "demo-shop"?** مع **Deny** (الافتراضي)، و**Allow Once**،
+و**Always for This Workspace**، والأخير يكتب المدخل في ملف المنح نيابة عنك. إذا لم يُجب أحد خلال 2 دقائق، يُعدّ ذلك
+رفضًا.
+
+لا تلصق الرمز في بلاغ (issue) أو محادثة. ولأن المنفذ والرمز يتغيران مع كل تشغيل، حدّث مدخل العميل بعد إعادة تشغيل
+Ferris IDEA.
+
+## Claude Code في طرفية Ferris IDEA
+
+شغّل `claude` في لسان طرفية في Ferris IDEA (**View › Tool Windows › Terminal**،
+<kbd>⌥</kbd><kbd>F12</kbd> على macOS، و<kbd>Alt</kbd><kbd>F12</kbd> على Linux). يتصل بالنافذة تلقائيًا، ويعرض شريط
+الحالة **Claude Code connected**. ومن ثم:
+
+- التغيير الذي يقترحه Claude Code يُفتح كفرق (diff)، **Claude Code proposes a change to …**، مع **Accept**
+  و**Reject**؛ ولا يكتب Claude Code الملف إلا بعد **Accept**.
+- **Send to Claude Code** في قائمة السياق للمحرر (وفي **Tools › AI Assistant**) يرسل الأسطر المحددة.
+
+إذا شُغّل Claude Code خارج Ferris IDEA، فإنه يسرد النافذة تحت `/ide`. هذا الربط منفصل عن MCP: أضف خادم MCP كما سبق
+للحصول على الأدوات. ولا يعمل على Windows.
+
+## حين لا يعمل
+
+- **يعرض العميل الخادم على أنه فاشل.** نفّذ أمر المدخل في طرفية. يجب أن ينتظر بصمت؛ وإذا شُغّل دون عميل فإنه ينتهي
+  بالرسالة `error: connection closed: initialize request`، وهذا يعني أن البرنامج والمجلد صحيحان. السبب المعتاد مسار
+  نسبي، أو برنامج لا يجده العميل في `PATH` الخاص به.
+- **`… is a file, not a project folder`.** يذكر المدخل ملفًا. أعطه مجلد المشروع.
+- **`unknown tool group "…"`.** تسرد الرسالة المجموعات المعروفة.
+- **`not granted: …`.** أضف المدخل الذي تذكره الرسالة، كما سبق.
+- **`withheld: '.env' is on the list of files whose names commonly hold secrets`.** قراءة مثل هذه الملفات تحتاج إلى
+  الحق `secret-read`.
+- **`Safe mode: … is not trusted`.** ثق بالمشروع؛ الحقوق وحدها لا تكفي لتنفيذ شيفرته.
+- **`no window: this MCP server runs without the Ferris IDEA window`.** الأداة تعمل على النافذة (ألسنة المحرر، وإغلاق
+  المشاريع) وتحتاج إلى الاتصال عبر HTTP.
+- **يجيب HTTP بالرمز 401.** الرمز قديم: أُعيد تشغيل Ferris IDEA. اقرأ الرمز الجديد من `mcp-http/<pid>.json`. أما
+  رفض الاتصال فيعني أن الإعداد معطّل، أو أن النافذة مغلقة، أو أن المنفذ تغيّر.
+
+## للوكلاء
+
+المجموعة الأساسية، والأدوات التي تقرأ منحك وتغيّره، وربط النافذة (أوصاف الأدوات بالإنجليزية):
+
+<ToolExplorer names={['workspace_info', 'list_files', 'read_file', 'search_in_files', 'find_symbol_locations', 'file_diagnostics', 'replace_text_in_file', 'find_tools', 'agent_permissions', 'project_trust', 'claude_code_link', 'claude_code_mention']} />
+
+كل الأدوات، مع إمكانية البحث: [أدوات MCP](/ar/reference/mcp-tools/) (بالإنجليزية).

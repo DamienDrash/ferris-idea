@@ -13,6 +13,8 @@ mod export;
 mod flow;
 #[path = "tickets_plan_view.rs"]
 mod plan;
+#[path = "tickets_todo_view.rs"]
+mod todo;
 
 use std::ops::Range;
 
@@ -38,7 +40,7 @@ static REFRESH: Control =
 static SHOW_CLOSED: Control = Control::new("tickets-show-closed", "Show Closed")
     .detail("Lists done, cancelled and failed tickets too");
 /// The board choice in the toolbar's order of [`View::ALL`] (v4 behaviour 59).
-static VIEWS: [Control; 6] = [
+static VIEWS: [Control; 7] = [
     Control::new("tickets-view-list", "List").detail("Shows the tickets as a list"),
     Control::new("tickets-view-board", "Kanban")
         .detail("Shows the tickets as a Kanban board with a column per state"),
@@ -50,6 +52,8 @@ static VIEWS: [Control; 6] = [
         .detail("Shows the open tickets by importance and urgency"),
     Control::new("tickets-view-flow", "Flow")
         .detail("Shows the cumulative flow diagram: the tickets per state and day"),
+    Control::new("tickets-view-todo", "To do")
+        .detail("Shows the open tickets as a checklist beside their Gantt bars"),
 ];
 static EXPORT: Control = Control::new("tickets-export", "Export")
     .detail("Copies or saves the board shown as CSV or Markdown");
@@ -150,6 +154,8 @@ pub struct TicketsToolView {
     scroll: UniformListScrollHandle,
     form: Option<Form>,
     comment: Entity<EditorView>,
+    /// The To do board's add line (v7 behaviour 107).
+    todo_add: Entity<EditorView>,
     /// Why the last change was not written (behaviours 41, 43).
     note: Option<String>,
     /// A write runs (behaviour 44).
@@ -175,6 +181,7 @@ impl TicketsToolView {
             scroll: UniformListScrollHandle::new(),
             form: None,
             comment: cx.new(EditorView::field),
+            todo_add: cx.new(EditorView::field),
             note: None,
             busy: false,
             drag_from: None,
@@ -337,6 +344,7 @@ impl TicketsToolView {
                 self.iter_form = None;
                 self.note = None;
                 self.comment.update(cx, |f, cx| f.set_text("", cx));
+                self.todo_add.update(cx, |f, cx| f.set_text("", cx));
                 if !id.is_empty() {
                     self.model.select_id(id);
                 }
@@ -567,6 +575,15 @@ impl TicketsToolView {
             match k.key.as_str() {
                 "escape" => self.cancel_form(window, cx),
                 "enter" if command || (!in_description && !k.modifiers.shift) => self.save_form(cx),
+                _ => return,
+            }
+            cx.stop_propagation();
+            return;
+        }
+        if self.todo_add.read(cx).focus().is_focused(window) {
+            match k.key.as_str() {
+                "enter" => self.add_todo(cx),
+                "escape" => window.focus(&self.focus),
                 _ => return,
             }
             cx.stop_propagation();
@@ -1195,6 +1212,7 @@ impl Render for TicketsToolView {
             View::Gantt => self.gantt_view(cx),
             View::Eisenhower => self.matrix_view(cx),
             View::Flow => self.flow_view(cx),
+            View::Todo => self.todo_view(cx),
         };
         let on_list = view == View::List;
         let views: Vec<gpui::AnyElement> = VIEWS

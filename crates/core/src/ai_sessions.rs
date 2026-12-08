@@ -157,6 +157,8 @@ pub enum Kind {
     ClaudeCode,
     /// A Claude Code session of an earlier run that can be continued.
     ClaudeCodeEarlier,
+    /// A session on the person's own Claude plan (`SPEC-0368`), hosted like an agent.
+    ClaudePlan,
 }
 
 impl Kind {
@@ -167,6 +169,7 @@ impl Kind {
             Kind::Agent => "agent",
             Kind::ClaudeCode => "claude_code",
             Kind::ClaudeCodeEarlier => "claude_code_earlier",
+            Kind::ClaudePlan => "claude_plan",
         }
     }
 }
@@ -377,6 +380,8 @@ pub fn host_status(s: &AgentSnapshot) -> (Status, Option<Problem>) {
                 (Status::NeedsInput, None)
             }
         }
+        // The turn the person stopped stays Stopped until the next prompt (behaviour 56).
+        AgentState::Idle if s.detail.starts_with("you stopped") => (Status::Stopped, None),
         AgentState::Idle => (Status::Ready, None),
         AgentState::Done if s.detail.starts_with("stopped") => (Status::Stopped, None),
         AgentState::Done => (Status::Done, None),
@@ -843,7 +848,12 @@ impl Registry {
             };
             out.push(Session {
                 id: s.id.clone(),
-                kind: Kind::Agent,
+                // The host's id of plan sessions (`SPEC-0368` behaviour 36).
+                kind: if s.agent == "claude-plan" {
+                    Kind::ClaudePlan
+                } else {
+                    Kind::Agent
+                },
                 subject: name.clone(),
                 name,
                 title: s.title.clone(),
@@ -1109,6 +1119,7 @@ mod tests {
             signing: None,
             sign_in_failure: None,
             pending_reason: None,
+            sandbox: None,
         }
     }
 

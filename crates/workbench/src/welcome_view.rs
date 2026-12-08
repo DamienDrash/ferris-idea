@@ -7,6 +7,7 @@
 use std::path::{Path, PathBuf};
 
 use ferris_idea_core::RecentEntry;
+use ferris_idea_i18n::t;
 use ferris_idea_ui::theme::ThemeId;
 use gpui::{
     AnyWindowHandle, App, AppContext, Bounds, Context, Entity, FocusHandle, Global, KeyDownEvent,
@@ -19,7 +20,7 @@ use crate::palette::Palette;
 use crate::projects_view::Form;
 use crate::settings_model::Page;
 use crate::welcome_model::{
-    GearItem, LEARN, LearnTarget, MIN_SIZE, OpenRow, ProjectRow, Section, TITLE, WINDOW_SIZE,
+    GearItem, LEARN, LearnTarget, MIN_SIZE, OpenRow, ProjectRow, Section, WINDOW_SIZE,
     default_location, filter, import_refusal, keymap_name, open_row, project_rows, step,
 };
 use crate::welcome_ssh_view::{WelcomeSshEvent, WelcomeSshView};
@@ -63,7 +64,7 @@ pub fn show(cx: &mut App) {
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         titlebar: Some(gpui::TitlebarOptions {
-            title: Some(TITLE.into()),
+            title: Some(t!("welcome-title").into()),
             appears_transparent: false,
             traffic_light_position: None,
         }),
@@ -73,7 +74,7 @@ pub fn show(cx: &mut App) {
     };
     let opened = cx.open_window(options, |window, cx| {
         crate::x11_wake::until_first_frame(window);
-        window.set_window_title(TITLE);
+        window.set_window_title(&t!("welcome-title"));
         crate::appearance::watch_os_appearance(window);
         // Closing it while no project window is open quits (behaviour 4).
         window.on_window_should_close(cx, |_, cx| {
@@ -140,6 +141,8 @@ pub struct WelcomeView {
     ssh: Entity<WelcomeSshView>,
     /// The SSH section gave the keys back to the list: take the focus at the next frame.
     refocus: bool,
+    /// The window title as last set: it follows the language (`SPEC-0369` behaviour 11).
+    shown_title: String,
     focus: FocusHandle,
     _ssh_events: Subscription,
     _form_events: Option<Subscription>,
@@ -180,6 +183,7 @@ impl WelcomeView {
             plugins: Vec::new(),
             ssh,
             refocus: false,
+            shown_title: t!("welcome-title"),
             focus: cx.focus_handle(),
             _ssh_events: ssh_events,
             _form_events: None,
@@ -280,6 +284,11 @@ impl WelcomeView {
         self.form.clone()
     }
 
+    /// The window title as last drawn, in the window's language (`SPEC-0369` behaviour 11).
+    pub fn shown_title(&self) -> &str {
+        &self.shown_title
+    }
+
     /// The Settings dialog, if shown.
     pub fn settings_dialog(&self) -> Option<Entity<SettingsView>> {
         self.settings.clone()
@@ -323,7 +332,13 @@ impl WelcomeView {
                 self.note = None;
                 cx.defer(close);
             }
-            Err(e) => self.note = Some(format!("Cannot open {}: {e}", path.display())),
+            Err(e) => {
+                self.note = Some(t!(
+                    "welcome-note-cannot-open",
+                    path = path.display().to_string(),
+                    error = e.to_string()
+                ))
+            }
         }
         cx.notify();
     }
@@ -340,8 +355,8 @@ impl WelcomeView {
             .map(|f| ferris_idea_core::forget_project(&f, &path))
             .unwrap_or(Ok(false));
         self.note = Some(match removed {
-            Ok(_) => format!("Removed {name} from the list; the folder was not touched."),
-            Err(e) => format!("The list could not be written: {e}"),
+            Ok(_) => t!("welcome-note-removed", name = name),
+            Err(e) => t!("welcome-note-list-not-written", error = e.to_string()),
         });
         self.reload(cx);
     }
@@ -352,7 +367,7 @@ impl WelcomeView {
             files: false,
             directories: true,
             multiple: false,
-            prompt: Some("Open".into()),
+            prompt: Some(t!("welcome-open").into()),
         });
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(paths))) = chosen.await
@@ -405,7 +420,7 @@ impl WelcomeView {
                             crate::project_popup_model::new_project_trust_file().as_deref(),
                             target,
                         ) {
-                            self.note = Some(format!("Not trusted: {e}"));
+                            self.note = Some(t!("welcome-note-not-trusted", error = e.to_string()));
                         }
                         self.open_path(target, cx);
                     }
@@ -514,7 +529,7 @@ impl WelcomeView {
             }
             SettingsEvent::Shortcuts(action, shortcuts) => {
                 if let Err(e) = crate::keymaps::set_shortcuts(action, shortcuts.clone(), cx) {
-                    self.note = Some(format!("Keymap not saved: {e}"));
+                    self.note = Some(t!("welcome-note-keymap-not-saved", error = e.to_string()));
                 }
                 crate::menu_bar::install(cx);
                 view.update(cx, |v, cx| {
@@ -528,8 +543,10 @@ impl WelcomeView {
                 self.settings = None;
                 window.focus(&self.focus);
             }
-            SettingsEvent::RunInTerminal(_) | SettingsEvent::OpenClaudeCode => {
-                self.note = Some("Open a project to use its terminal.".into());
+            SettingsEvent::RunInTerminal(_)
+            | SettingsEvent::TypeInTerminal(_)
+            | SettingsEvent::OpenClaudeCode => {
+                self.note = Some(t!("welcome-note-terminal-needs-project"));
             }
             // Nothing of a project is open here.
             SettingsEvent::TrustChanged | SettingsEvent::InspectionsChanged => {}
@@ -545,7 +562,7 @@ impl WelcomeView {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("Import".into()),
+            prompt: Some(t!("welcome-prompt-import").into()),
         });
         let handle = cx.entity().downgrade();
         cx.spawn(async move |_, cx| {
@@ -610,14 +627,18 @@ impl WelcomeView {
                             crate::appearance::apply_saved_theme(cx);
                             crate::appearance::apply_saved_settings(cx);
                             cx.refresh_windows();
-                            format!("Imported {}: {} changed.", preview.file, written.join(", "))
+                            t!(
+                                "welcome-note-imported",
+                                file = &preview.file,
+                                changed = written.join(", ")
+                            )
                         }
-                        Err(e) => format!("Nothing imported: {e}"),
+                        Err(e) => t!("welcome-note-nothing-imported", error = e.to_string()),
                     },
                 );
             }
             ImportPreviewEvent::Close => {
-                self.note = Some("Import cancelled; nothing changed.".into());
+                self.note = Some(t!("welcome-note-import-cancelled"));
             }
         }
         self.import = None;
@@ -628,7 +649,7 @@ impl WelcomeView {
     /// Chooses `theme` for every window and saves it, as the theme popup does (behaviour 14).
     pub fn choose_theme(&mut self, theme: ThemeId, cx: &mut Context<Self>) {
         if let Err(e) = crate::appearance::choose_theme(theme, cx) {
-            self.note = Some(format!("Theme not saved: {e}"));
+            self.note = Some(t!("welcome-note-theme-not-saved", error = e.to_string()));
         }
         cx.notify();
     }
@@ -636,7 +657,7 @@ impl WelcomeView {
     /// Applies and saves `settings` as Settings does (behaviours 14 and 15).
     fn save_settings(&mut self, settings: ferris_idea_core::IdeSettings, cx: &mut Context<Self>) {
         if let Err(e) = crate::appearance::set_ide_settings(settings, cx) {
-            self.note = Some(format!("Settings not saved: {e}"));
+            self.note = Some(t!("welcome-note-settings-not-saved", error = e.to_string()));
         }
         cx.notify();
     }
@@ -793,7 +814,7 @@ impl WelcomeView {
 /// A plain button of the window.
 fn button(
     id: impl Into<gpui::ElementId>,
-    text: &'static str,
+    text: impl Into<gpui::SharedString>,
     primary: bool,
 ) -> gpui::Stateful<gpui::Div> {
     let p = Palette::current();
@@ -809,18 +830,57 @@ fn button(
                 .border_color(c(p.separator))
                 .hover(|s| s.bg(c(p.tree_hover)))
         })
-        .child(text)
+        .child(Into::<gpui::SharedString>::into(text))
 }
 
 /// A heading inside a section.
-fn heading(text: &'static str) -> gpui::Div {
+fn heading(text: impl Into<gpui::SharedString>) -> gpui::Div {
     let p = Palette::current();
     div()
         .pt_3()
         .pb_1()
         .text_color(c(p.ui_muted))
         .font_weight(gpui::FontWeight::SEMIBOLD)
-        .child(text)
+        .child(Into::<gpui::SharedString>::into(text))
+}
+
+/// The name of `section` in the column, in the window's language (`SPEC-0369`).
+fn section_label(section: Section) -> String {
+    match section {
+        Section::Projects => t!("welcome-section-projects"),
+        Section::Ssh => t!("welcome-section-ssh"),
+        Section::Customize => t!("welcome-section-customize"),
+        Section::Plugins => t!("welcome-section-plugins"),
+        Section::Learn => t!("welcome-section-learn"),
+    }
+}
+
+/// The heading of a group of sections: Remote Development is the only one.
+fn group_label(_group: &str) -> String {
+    t!("welcome-group-remote")
+}
+
+/// The text of the gear menu's `item`.
+fn gear_label(item: GearItem) -> String {
+    match item {
+        GearItem::AllSettings => t!("welcome-gear-all-settings"),
+        GearItem::ImportSettings => t!("welcome-gear-import-settings"),
+        GearItem::Keymap => t!("welcome-gear-keymap"),
+        GearItem::Plugins => t!("welcome-gear-plugins"),
+    }
+}
+
+/// The message of Learn's entry `i`, in the order of `LEARN`; its attributes `.description` and
+/// `.place` say what it is and where it leads.
+// i18n-id: welcome-learn-shortcuts welcome-learn-docs welcome-learn-release-notes welcome-learn-report
+fn learn_id(i: usize) -> &'static str {
+    const IDS: [&str; 4] = [
+        "welcome-learn-shortcuts",
+        "welcome-learn-docs",
+        "welcome-learn-release-notes",
+        "welcome-learn-report",
+    ];
+    IDS[i.min(IDS.len() - 1)]
 }
 
 /// A choice among several, the chosen one marked.
@@ -886,7 +946,7 @@ impl WelcomeView {
                         .pt_2()
                         .text_xs()
                         .text_color(c(p.ui_dim))
-                        .child(group),
+                        .child(group_label(group)),
                 );
             }
             let chosen = section == self.section;
@@ -906,7 +966,7 @@ impl WelcomeView {
                     .when(!chosen, |d| d.hover(|s| s.bg(c(p.tree_hover))))
                     .when(section.group().is_some(), |d| d.pl_5())
                     .child(icon(section.icon()))
-                    .child(div().flex_1().child(section.title()))
+                    .child(div().flex_1().child(section_label(section)))
                     .when_some(badge, |d, n| {
                         d.child(
                             div()
@@ -948,7 +1008,7 @@ impl WelcomeView {
                         .rounded(px(4.))
                         .when(i == selected, |d| d.bg(c(p.tree_selection)))
                         .hover(|s| s.bg(c(p.tree_hover)))
-                        .child(item.title())
+                        .child(gear_label(item))
                         .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
                             this.gear_choose(item, window, cx)
                         })),
@@ -1009,7 +1069,8 @@ impl WelcomeView {
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .when(self.query.is_empty(), |d| {
-                        d.text_color(c(p.ui_dim)).child("Search projects")
+                        d.text_color(c(p.ui_dim))
+                            .child(t!("welcome-search-placeholder"))
                     })
                     .when(!self.query.is_empty(), |d| d.child(self.query.clone())),
             )
@@ -1023,18 +1084,18 @@ impl WelcomeView {
             .gap_2()
             .child(search)
             .child(
-                button("welcome-new-project", "New Project", true).on_click(cx.listener(
-                    |this, _: &gpui::ClickEvent, window, cx| {
+                button("welcome-new-project", t!("welcome-new-project"), true).on_click(
+                    cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
                         this.show_form(Form::NewProject, window, cx)
-                    },
-                )),
+                    }),
+                ),
             )
             .child(
-                button("welcome-open", "Open", false)
+                button("welcome-open", t!("welcome-open"), false)
                     .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.browse(cx))),
             )
             .child(
-                button("welcome-clone", "Clone Repository", false).on_click(cx.listener(
+                button("welcome-clone", t!("welcome-clone"), false).on_click(cx.listener(
                     |this, _: &gpui::ClickEvent, window, cx| {
                         this.show_form(Form::Clone, window, cx)
                     },
@@ -1061,16 +1122,18 @@ impl WelcomeView {
             .flex()
             .flex_col();
         if self.rows.is_empty() {
-            list =
-                list.child(div().pt_4().text_color(c(p.ui_dim)).child(
-                    "No recent projects yet: create one, open a folder or clone a repository.",
-                ));
+            list = list.child(
+                div()
+                    .pt_4()
+                    .text_color(c(p.ui_dim))
+                    .child(t!("welcome-recent-empty")),
+            );
         } else if shown.is_empty() {
             list = list.child(
                 div()
                     .pt_4()
                     .text_color(c(p.ui_dim))
-                    .child("No matching projects."),
+                    .child(t!("welcome-recent-no-match")),
             );
         }
         for (n, &i) in shown.iter().enumerate() {
@@ -1120,7 +1183,7 @@ impl WelcomeView {
                                             div()
                                                 .text_xs()
                                                 .text_color(c(p.error_text))
-                                                .child("missing"),
+                                                .child(t!("welcome-recent-missing")),
                                         )
                                     })
                                     .when_some(r.branch.clone(), |d, b| {
@@ -1164,9 +1227,9 @@ impl WelcomeView {
                                 d.invisible().group_hover("welcome-row", |s| s.visible())
                             })
                             .child(if r.missing {
-                                "Remove"
+                                t!("welcome-remove")
                             } else {
-                                "Remove from list"
+                                t!("welcome-remove-from-list")
                             })
                             .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
                                 cx.stop_propagation();
@@ -1209,7 +1272,7 @@ impl WelcomeView {
         let mut schemes = div().flex().flex_wrap().gap_2().child(
             chip(
                 "welcome-scheme-own",
-                "Theme's own".to_owned(),
+                t!("welcome-scheme-theme-own"),
                 scheme.is_empty(),
             )
             .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.set_scheme("", cx))),
@@ -1221,7 +1284,7 @@ impl WelcomeView {
                 ),
             );
         }
-        let check = |id: &'static str, on: bool, text: &'static str| {
+        let check = |id: &'static str, on: bool, text: String| {
             div()
                 .id(id)
                 .flex()
@@ -1238,16 +1301,16 @@ impl WelcomeView {
             .p_4()
             .flex()
             .flex_col()
-            .child(heading("Theme"))
+            .child(heading(t!("welcome-theme")))
             .child(themes)
             .child(
-                check("welcome-sync", sync, "Sync with OS").on_click(
+                check("welcome-sync", sync, t!("welcome-sync-with-os")).on_click(
                     cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.toggle_sync(cx)),
                 ),
             )
-            .child(heading("Editor color scheme"))
+            .child(heading(t!("welcome-editor-scheme")))
             .child(schemes)
-            .child(heading("Editor font size"))
+            .child(heading(t!("welcome-font-size")))
             .child(
                 div()
                     .flex()
@@ -1258,13 +1321,10 @@ impl WelcomeView {
                             |this, _: &gpui::ClickEvent, _, cx| this.step_font_size(false, cx),
                         )),
                     )
-                    .child(
-                        div()
-                            .w(px(48.))
-                            .flex()
-                            .justify_center()
-                            .child(format!("{} pt", settings.editor.font_size)),
-                    )
+                    .child(div().w(px(48.)).flex().justify_center().child(t!(
+                        "welcome-font-size-points",
+                        size = settings.editor.font_size
+                    )))
                     .child(
                         button("welcome-font-larger", "+", false).on_click(cx.listener(
                             |this, _: &gpui::ClickEvent, _, cx| this.step_font_size(true, cx),
@@ -1272,11 +1332,11 @@ impl WelcomeView {
                     ),
             )
             .child(
-                check("welcome-compact", compact, "Compact mode").on_click(
+                check("welcome-compact", compact, t!("welcome-compact-mode")).on_click(
                     cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.toggle_compact(cx)),
                 ),
             )
-            .child(heading("Keymap"))
+            .child(heading(t!("welcome-keymap")))
             .child(
                 div()
                     .flex()
@@ -1284,11 +1344,11 @@ impl WelcomeView {
                     .gap_3()
                     .child(keymap_name())
                     .child(
-                        button("welcome-keymap", "Configure…", false).on_click(cx.listener(
-                            |this, _: &gpui::ClickEvent, window, cx| {
+                        button("welcome-keymap", t!("welcome-keymap-configure"), false).on_click(
+                            cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
                                 this.open_settings(Page::Keymap, window, cx)
-                            },
-                        )),
+                            }),
+                        ),
                     ),
             )
             .child(
@@ -1300,7 +1360,7 @@ impl WelcomeView {
                         div()
                             .id("welcome-import")
                             .text_color(c(p.link))
-                            .child("Import Settings…")
+                            .child(t!("welcome-import-settings"))
                             .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
                                 this.import_settings(cx)
                             })),
@@ -1309,7 +1369,7 @@ impl WelcomeView {
                         div()
                             .id("welcome-all-settings")
                             .text_color(c(p.link))
-                            .child("All Settings…")
+                            .child(t!("welcome-all-settings"))
                             .on_click(cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
                                 this.open_settings(Page::Appearance, window, cx)
                             })),
@@ -1325,10 +1385,11 @@ impl WelcomeView {
         let p = Palette::current();
         let mut list = div().flex().flex_col().gap_1();
         if self.plugins.is_empty() {
-            list =
-                list.child(div().text_color(c(p.ui_dim)).child(
-                    "No plugins installed. Plugins are WebAssembly files installed from disk.",
-                ));
+            list = list.child(
+                div()
+                    .text_color(c(p.ui_dim))
+                    .child(t!("welcome-plugins-none")),
+            );
         }
         for plugin in &self.plugins {
             let (name, version) = match &plugin.manifest {
@@ -1336,9 +1397,9 @@ impl WelcomeView {
                 None => (plugin.file.clone(), String::new()),
             };
             let state = match (&plugin.problem, plugin.enabled) {
-                (Some(_), _) => "cannot load",
-                (None, true) => "enabled",
-                (None, false) => "disabled",
+                (Some(_), _) => t!("welcome-plugin-cannot-load"),
+                (None, true) => t!("welcome-plugin-enabled"),
+                (None, false) => t!("welcome-plugin-disabled"),
             };
             list = list.child(
                 div()
@@ -1358,15 +1419,22 @@ impl WelcomeView {
             .flex()
             .flex_col()
             .gap_2()
-            .child(heading("Installed"))
+            .child(heading(t!("welcome-plugins-installed")))
             .child(list)
-            .child(div().pt_2().child(
-                button("welcome-manage-plugins", "Manage Plugins…", false).on_click(cx.listener(
-                    |this, _: &gpui::ClickEvent, window, cx| {
-                        this.open_settings(Page::Plugins, window, cx)
-                    },
-                )),
-            ))
+            .child(
+                div().pt_2().child(
+                    button(
+                        "welcome-manage-plugins",
+                        t!("welcome-plugins-manage"),
+                        false,
+                    )
+                    .on_click(cx.listener(
+                        |this, _: &gpui::ClickEvent, window, cx| {
+                            this.open_settings(Page::Plugins, window, cx)
+                        },
+                    )),
+                ),
+            )
             .into_any_element()
     }
 
@@ -1378,10 +1446,13 @@ impl WelcomeView {
             .flex()
             .flex_col()
             .gap_2()
-            .child(heading("Learn Ferris IDEA"));
-        for (i, (title, what, target)) in LEARN.into_iter().enumerate() {
+            .child(heading(t!("welcome-learn-title")));
+        for (i, (_, _, target)) in LEARN.into_iter().enumerate() {
+            let id = learn_id(i);
+            let title = ferris_idea_i18n::message(id);
+            let what = ferris_idea_i18n::message(&format!("{id}.description"));
             let place = match target {
-                LearnTarget::Keymap => "Settings › Keymap".to_owned(),
+                LearnTarget::Keymap => ferris_idea_i18n::message(&format!("{id}.place")),
                 LearnTarget::Address(a) => a.to_owned(),
             };
             list = list.child(
@@ -1413,6 +1484,11 @@ impl Render for WelcomeView {
         self.path_width = (f32::from(window.viewport_size().width) - PATH_CHROME).max(80.);
         if std::mem::take(&mut self.refocus) {
             window.focus(&self.focus);
+        }
+        let title = t!("welcome-title");
+        if title != self.shown_title {
+            window.set_window_title(&title);
+            self.shown_title = title;
         }
         let content = match self.section {
             Section::Projects => self.render_projects(cx),

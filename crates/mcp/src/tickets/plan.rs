@@ -11,9 +11,11 @@ use serde::Deserialize;
 use serde_json::json;
 
 use ferris_idea_core::Grant;
+use ferris_idea_core::tickets::plan_boards::backlog_order;
 use ferris_idea_core::tickets::planning::{
     Day, Iteration, PlanningChange, iteration_file, save_iteration,
 };
+use ferris_idea_core::tickets::rank::place;
 use ferris_idea_core::tickets::{self as tk, UNTRUSTED};
 
 use super::{TicketUpdateArgs, invalid};
@@ -81,7 +83,62 @@ pub(super) fn planning_change(args: &TicketUpdateArgs) -> Result<PlanningChange,
         due: day_arg("due", &args.due)?,
         duration: number(args.duration),
         urgent: args.urgent,
+        rank: None,
     })
+}
+
+/// The rank of `ticket_update`'s item for `rank_before` or `rank_after` (`SPEC-0352` v7
+/// behaviours 96, 97) and the plans of the other items that get a rank first; the order is the
+/// store's in backlog order with ranks.
+pub(super) fn rank_plans(
+    store: &tk::Store,
+    loaded: &tk::Loaded,
+    args: &TicketUpdateArgs,
+    now: u64,
+) -> Result<(Option<Option<String>>, Vec<tk::Plan>), McpError> {
+    let (key, after) = match (&args.rank_before, &args.rank_after) {
+        (None, None) => return Ok((None, Vec::new())),
+        (Some(k), None) => (k, false),
+        (None, Some(k)) => (k, true),
+        _ => return Err(invalid("give `rank_before` or `rank_after`, not both")),
+    };
+    let moved = loaded.resolve(&args.key).map_err(invalid)?;
+    let next = loaded.resolve(key).map_err(invalid)?;
+    if next.item.id == moved.item.id {
+        return Err(invalid("an item is not ranked against itself"));
+    }
+    let mut order: Vec<&tk::Ticket> = loaded
+        .tickets
+        .iter()
+        .filter(|t| t.item.id != moved.item.id)
+        .collect();
+    order.sort_by(|a, b| backlog_order(a, b));
+    let at = order
+        .iter()
+        .position(|t| t.item.id == next.item.id)
+        .unwrap_or(0)
+        + usize::from(after);
+    let mut rank = None;
+    let mut also = Vec::new();
+    for (id, r) in place(&order, moved, at) {
+        if id == moved.item.id {
+            rank = Some(Some(r));
+            continue;
+        }
+        let change = tk::ItemChange {
+            planning: PlanningChange {
+                rank: Some(Some(r)),
+                ..PlanningChange::default()
+            },
+            ..tk::ItemChange::default()
+        };
+        also.push(
+            store
+                .plan_update(loaded, &id, change, &super::caller(), now)
+                .map_err(invalid)?,
+        );
+    }
+    Ok((rank, also))
 }
 
 #[tool_router(router = ticket_plan_router, vis = "pub(crate)")]

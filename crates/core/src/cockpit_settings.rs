@@ -223,6 +223,12 @@ pub fn save(file: &Path, root: &Path, settings: &CockpitSettings) -> Result<(), 
             file.display()
         ));
     }
+    // One file holds every project's entry, so a save reads, changes and writes it as one step:
+    // two saves at once would share the temporary file of the write or write the file back
+    // without the other's entry. The mutex orders the windows and servers of this process, the
+    // file lock other processes.
+    let _in_process = SAVING.lock().unwrap_or_else(|e| e.into_inner());
+    let _across_processes = lock_beside(file)?;
     let mut parsed: File = match std::fs::read_to_string(file) {
         Ok(text) => toml::from_str(&text).map_err(|e| {
             format!(
@@ -249,6 +255,32 @@ pub fn save(file: &Path, root: &Path, settings: &CockpitSettings) -> Result<(), 
     parsed.workspace.sort_by(|a, b| a.path.cmp(&b.path));
     let text = toml::to_string(&parsed).map_err(|e| e.to_string())?;
     write_atomic(file, text).map_err(|e| format!("{}: {e}", file.display()))
+}
+
+/// Saves of this process, one at a time (see [`save`]).
+static SAVING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// The exclusive lock of `<file>.lock` beside `file`, held until the returned file is dropped.
+fn lock_beside(file: &Path) -> Result<std::fs::File, String> {
+    if let Some(dir) = file.parent().filter(|d| !d.as_os_str().is_empty()) {
+        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    let mut name = file.file_name().unwrap_or_default().to_os_string();
+    name.push(".lock");
+    let path = file.with_file_name(name);
+    let mut options = std::fs::OpenOptions::new();
+    options.create(true).truncate(false).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let lock = options
+        .open(&path)
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    lock.lock()
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(lock)
 }
 
 /// A crossed threshold (behaviour 18).
@@ -327,4 +359,57 @@ pub fn hints(tiles: &[Value], thresholds: &BTreeMap<String, Threshold>) -> Vec<H
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Saves of several projects at the same time keep every project's entry: the file holds all
+    /// of them, so a save that read it before another one wrote it must not drop that entry
+    /// (SPEC-0351 v2 behaviour 17; the public CI lost the thresholds of one test this way).
+    #[test]
+    fn saves_at_the_same_time_keep_every_project() {
+        let dir = std::env::temp_dir().join(format!(
+            "ferris-idea-cockpit-race-{}-{}",
+            std::process::id(),
+            now_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("settings").join(COCKPIT_FILE);
+        let projects: Vec<PathBuf> = (0..8).map(|n| dir.join(format!("p{n}"))).collect();
+        for p in &projects {
+            std::fs::create_dir_all(p).unwrap();
+        }
+        std::thread::scope(|s| {
+            for (n, root) in projects.iter().enumerate() {
+                let file = &file;
+                s.spawn(move || {
+                    for round in 1..=20 {
+                        let settings = CockpitSettings {
+                            period_days: Some(u32::try_from(n * 20 + round).unwrap()),
+                            ..CockpitSettings::default()
+                        };
+                        save(file, root, &settings).unwrap();
+                    }
+                });
+            }
+        });
+        for (n, root) in projects.iter().enumerate() {
+            let (settings, problem) = load(&file, root);
+            assert_eq!(problem, None);
+            assert_eq!(
+                settings.period_days,
+                Some(u32::try_from(n * 20 + 20).unwrap()),
+                "project {n}"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn now_nanos() -> u128 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos())
+    }
 }

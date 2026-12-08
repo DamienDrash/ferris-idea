@@ -1,0 +1,57 @@
+---
+# translation-of: docs/site/src/content/docs/index.mdx blob: b83569916c0e405754ea1bc1c872ecfb77cdd3d7 review: needed
+title: توثيق Ferris IDEA
+description: Ferris IDEA بيئة تطوير متكاملة مكتوبة بلغة Rust مع عميل SQL مدمج، تبني فيها البرمجيات أنت والذكاء الاصطناعي الذي تختاره معًا. ثبّته، وتعلّمه، وابحث عن كل أداة وكل اختصار.
+template: splash
+editUrl: false
+hero:
+  title: بيئتك البرمجية. قاعدة بياناتك. نموذجك.
+  tagline: بيئة تطوير متكاملة مكتوبة بلغة Rust مع عميل SQL مدمج، تبني فيها البرمجيات أنت والذكاء الاصطناعي الذي تختاره معًا.
+  actions:
+    - text: ثبّت Ferris IDEA
+      link: start/install/
+      icon: right-arrow
+    - text: تصفّح أدوات MCP
+      link: reference/mcp-tools/
+      variant: minimal
+    - text: الشيفرة المصدرية على GitHub
+      link: https://github.com/DamienDrash/ferris-idea
+      icon: external
+      variant: minimal
+---
+import { CardGrid, LinkCard } from '@astrojs/starlight/components';
+import Screenshot from '../../../components/Screenshot.astro';
+import hero from '../../../../../images/shot-1-hero-dark.png';
+import tools from '../../../generated/mcp-tools.json';
+
+<Screenshot
+  src={hero}
+  wide
+  alt="نافذة Ferris IDEA على مشروع Java صغير: شجرة Project على اليسار، والمحرر متوقف عند نقطة توقف في Warehouse.java مع قيم المتغيرات بجانب الشيفرة، وتحتها نافذة أداة Debug مع إطاري مكدس والمتغيرات batch وordered وitem وfresh وthis وitems"
+  what="برنامج Java متوقف عند نقطة توقف، مع القيم المضمّنة ونافذة أداة Debug"
+  how="مشروع تجريبي، السمة Ferris IDEA Dark"
+  build="بناء تصحيح من الإيداع 970f18e3"
+  date="2026-11-14"
+/>
+
+{/* Links in component props and in the hero are not rewritten for the base path: on this page
+    they are written relative to /ar/ (CONTRIBUTING-CONTENT.md). */}
+
+Ferris IDEA بيئة تطوير متكاملة لسطح المكتب، مفتوحة المصدر ومكتوبة بلغة Rust: محرر، وفهم للشيفرة عبر خوادم
+اللغات، ومنقّح أخطاء، وGit، وأدوات قواعد البيانات (عميل SQL)، وعميل HTTP، وطرفية، في نافذة واحدة. الوظائف نفسها
+متاحة لوكلاء الذكاء الاصطناعي الذين تربطهم كأدوات MCP، وكل أداة تغيّر شيئًا تتحقق أولًا من الحقوق التي منحتها.
+الصفحات العربية ترجمات للتوثيق الإنجليزي، صيغت بمساعدة الذكاء الاصطناعي وتحتاج إلى مراجعة متحدث أصلي؛ حيث تختلف،
+يُعتمد النص الإنجليزي. الصفحات غير المترجمة تظهر بالإنجليزية.
+
+## من أين تبدأ
+
+<CardGrid>
+  <LinkCard title="البدء" href="start/install/" description="التثبيت على macOS أو Linux، أو تشغيل الخادم دون واجهة في حاوية." />
+  <LinkCard title="ربط وكيل ذكاء اصطناعي" href="start/connect-an-agent/" description="اربط Claude Code أو Cursor أو أي عميل MCP آخر بمشروع، وامنح الحق الأول." />
+  <LinkCard title="خطّط العمل على اللوحات" href="guides/planning/boards/" description="التذاكر نفسها كقائمة، أو Kanban، أو Scrum، أو Gantt، أو مصفوفة Eisenhower (بالإنجليزية)." />
+  <LinkCard title="أدوات MCP" href="reference/mcp-tools/" description={`كل الأدوات الـ ${tools.count || ''} التي يستطيع الوكيل استدعاءها، مع معاملاتها والحقوق التي تحتاجها (بالإنجليزية).`} />
+  <LinkCard title="اختصارات لوحة المفاتيح" href="reference/keyboard-shortcuts/" description="ابحث عن أي اختصار باسمه، أو اضغط المفاتيح لتجد الإجراء (بالإنجليزية)." />
+  <LinkCard title="كيف يُفحص استدعاء الوكيل" href="explanation/agent-calls/" description="الحقوق، والتشغيل التجريبي (dry run)، والثقة بالمشروع، وسجل الاستدعاءات المغيِّرة (بالإنجليزية)." />
+  <LinkCard title="التكاليف والمقارنة" href="explanation/comparison/" description="كم يكلّف ترخيص كل بيئة تطوير لفريقك، جنبًا إلى جنب (بالإنجليزية)." />
+  <LinkCard title="أسئلة وأجوبة" href="faq/" description="الأمان، والوكلاء والنماذج، والعمل دون اتصال، والتكلفة، والترخيص." />
+</CardGrid>

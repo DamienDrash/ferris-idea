@@ -1185,6 +1185,13 @@ fn hand_test_201_the_package_follows_a_pasted_class(cx: &mut TestAppContext) {
         "201",
         &[
             ("build.gradle", "plugins { id 'java' }\n"),
+            // jdtls imports the build through Gradle's tooling API, which always starts a
+            // daemon: it ends a minute after its last build instead of three hours (2026-12-07:
+            // a daemon of this test still ran five hours later).
+            (
+                "gradle.properties",
+                "org.gradle.daemon=false\norg.gradle.daemon.idletimeout=60000\n",
+            ),
             ("src/main/java/com/acme/A.java", A_JAVA),
             ("src/main/java/com/acme/B.java", B_JAVA),
             ("src/main/kotlin/org/x/K.kt", K_KT),

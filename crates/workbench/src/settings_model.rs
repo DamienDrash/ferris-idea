@@ -208,7 +208,8 @@ impl Page {
                 "Serve MCP to local agents over HTTP",
                 "Terminal lines to attach",
                 "Allow agents and scripts to operate the window",
-                "Claude plan",
+                "Claude",
+                "My Claude plan",
             ],
             Page::Grammar => &[
                 "Commit messages",

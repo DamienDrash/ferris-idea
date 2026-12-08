@@ -1,0 +1,77 @@
+---
+# translation-of: docs/site/src/content/docs/start/install.mdx blob: b2327226d12ddbd7bdb622658c6d1ae160cfa585 review: needed
+title: Инсталиране на Ferris IDEA
+description: Инсталирай подписаното приложение за macOS, пакетите за Linux или MCP сървъра без интерфейс като контейнер и провери изтеглените файлове.
+sidebar:
+  order: 1
+---
+import Command from '../../../../components/Command.astro';
+import Status from '../../../../components/Status.astro';
+
+Ferris IDEA не изисква акаунт, лицензен ключ или вход. Избери платформата си по-долу; изборът важи за
+всяка команда в този сайт. Статусите (Works – работи, Experimental – експериментално, In progress – в
+процес, Planned – планирано, Not planned – не е планирано) остават на английски.
+
+| Платформа | Какво получаваш | Статус |
+|---|---|---|
+| macOS на Apple Silicon | прозореца и командата `ferris-idea`, подписани и нотаризирани | <Status is="works" /> |
+| Linux x86_64 и aarch64 | AppImage, Debian пакет или преносим архив; прозорецът е проверен само на macOS | <Status is="works" /> |
+| Контейнер (Linux x86_64 и aarch64) | MCP сървърът без интерфейс за монтирана папка, без прозорец | <Status is="works" /> |
+| Windows | все още няма Windows build, който да се пакетира | <Status is="planned" /> |
+
+## Инсталиране
+
+<Command
+  macos="brew install --cask damiendrash/tap/ferris-idea"
+  linux={'# Debian 13, Ubuntu 24.04 or later; download the .deb for your architecture first\nsudo apt install ./ferris-idea_*_amd64-unsigned.deb\n\n# or the AppImage, on any distribution with glibc 2.39 or later\nchmod +x ferris-idea-*-x86_64-unsigned.AppImage\n./ferris-idea-*-x86_64-unsigned.AppImage'}
+  container={'docker run -i --rm -v "$PWD:/workspace" ghcr.io/damiendrash/ferris-idea'}
+/>
+
+- **macOS без Homebrew:** изтегли `FerrisIDEA-<version>-macos-arm64.dmg` от
+  [последното издание](https://github.com/DamienDrash/ferris-idea/releases/latest), отвори го и
+  плъзни Ferris IDEA в Applications. Програмата за командния ред е вътре в приложението:
+  `/Applications/FerrisIDEA.app/Contents/MacOS/ferris-idea`.
+- **Файловете за Linux** са в [последното издание](https://github.com/DamienDrash/ferris-idea/releases/latest):
+  `ferris-idea_<version>_amd64-unsigned.deb` и `…_arm64-unsigned.deb`,
+  `ferris-idea-<version>-x86_64-unsigned.AppImage` и `…-aarch64-unsigned.AppImage`, както и
+  преносимите архиви `ferris-idea-<version>-linux-x86_64-unsigned.tar.gz` и `…-aarch64-unsigned.tar.gz`.
+- **Контейнерът** стартира MCP сървъра през стандартния вход и изход за папката, монтирана в
+  `/workspace`. Той няма прозорец и не съдържа нито една от програмите, които инструментите стартират
+  (Git, компилатори, езикови сървъри, дебъгери); тези инструменти съобщават, че програмата липсва.
+  Файловете, които записва в монтираната папка, принадлежат на потребител 65532, освен ако не добавиш
+  `--user "$(id -u):$(id -g)"`.
+
+## Провери изтегленото
+
+Приложението за macOS е подписано с Developer ID, нотаризирано и с прикрепен нотариален билет (stapled);
+macOS го проверява, когато го отвориш. Файловете за Linux носят `-unsigned` в имената си: за тях
+гарантират данните за произхода на build-а (build provenance), които GitHub записва за работния процес
+на изданието, и контролните суми на изданието.
+
+<Command
+  linux={'sha256sum -c --ignore-missing SHA256SUMS\ngh attestation verify ferris-idea_*_amd64-unsigned.deb --repo DamienDrash/ferris-idea'}
+  container="gh attestation verify oci://ghcr.io/damiendrash/ferris-idea:latest --repo DamienDrash/ferris-idea"
+/>
+
+## Провери, че работи
+
+<Command
+  macos="/Applications/FerrisIDEA.app/Contents/MacOS/ferris-idea --version"
+  linux="ferris-idea --version"
+  container="docker run --rm ghcr.io/damiendrash/ferris-idea --version"
+/>
+
+Отговорът посочва версията и етапа, например `ferris-idea 1.6.0 (stable)`.
+
+## Компилиране от изходния код
+
+За компилиране са нужни Git, стабилният Rust toolchain с `rustfmt` и `clippy` (Rust 1.89 или по-нов,
+чрез [rustup](https://rustup.rs)), на macOS инструментите за команден ред на Xcode, а на Linux
+компилатор за C и C++, `pkg-config`, заглавните файлове на OpenSSL и библиотеките на графичния
+инструментариум на прозореца. Пълният списък и стъпките са в раздела на README
+[Build from Source](https://github.com/DamienDrash/ferris-idea#build-from-source) (на английски).
+
+## Напред
+
+- Всички команди на програмата: [Команден ред](/bg/reference/cli/) (на английски).
+- Какво може да прави агент в проектите ти и как му даваш права: [Как се проверява извикване от агент](/bg/explanation/agent-calls/) (на английски).

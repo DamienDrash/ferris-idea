@@ -44,6 +44,22 @@ const MAX_OUTPUT: usize = 8 * 1024 * 1024;
 #[cfg(unix)]
 const EXIT_GRACE: Duration = Duration::from_millis(250);
 
+/// The process's user id and its account name from the password database, never from the
+/// environment or a file (`SPEC-0368` behaviour 13 sets `USER` and `LOGNAME` from it, and
+/// behaviour 8 compares a program's owner with the id). `None` off Unix or without an entry.
+pub fn own_account() -> Option<(u32, String)> {
+    #[cfg(unix)]
+    {
+        let uid = nix::unistd::Uid::current();
+        let user = nix::unistd::User::from_uid(uid).ok().flatten()?;
+        Some((uid.as_raw(), user.name))
+    }
+    #[cfg(not(unix))]
+    {
+        None
+    }
+}
+
 /// Where the process environment came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Source {

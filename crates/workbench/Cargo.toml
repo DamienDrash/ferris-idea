@@ -30,6 +30,8 @@ ferris-idea-editor.workspace = true
 ferris-idea-formats.workspace = true
 ferris-idea-http.workspace = true
 ferris-idea-http-script.workspace = true
+# The window's texts in the chosen language (SPEC-0369).
+ferris-idea-i18n.workspace = true
 ferris-idea-languages.workspace = true
 ferris-idea-plugins.workspace = true
 ferris-idea-profiler.workspace = true
@@ -61,7 +63,7 @@ ferris-idea-host.workspace = true
 duckdb.workspace = true
 wat = "1"
 # known_hosts lines of the room link window test (SPEC-0323 v7).
-base64 = "0.22"
+base64 = "0.23"
 # Approved response handler scripts run inside the test process (SPEC-0096 v8 AK-12).
 ferris-idea-http-script = { workspace = true, features = ["in-process"] }
 

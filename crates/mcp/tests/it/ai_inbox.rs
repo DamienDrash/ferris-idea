@@ -44,6 +44,9 @@ fn item_ids(list: &Value, group: &str) -> Vec<String> {
 
 #[tokio::test]
 async fn ai_inbox_lists_opens_and_refuses() {
+    if !super::agent_host::hostable() {
+        return;
+    }
     let (mut client, root) = connect_exact(&[Grant::Agents], |s, _| s).await;
     configure_fake(&root);
     let store = store_of(&root);
@@ -206,6 +209,9 @@ async fn ai_inbox_lists_opens_and_refuses() {
 
 #[tokio::test]
 async fn agent_host_start_links_a_ticket() {
+    if !super::agent_host::hostable() {
+        return;
+    }
     let (mut client, root) = connect_exact(&[Grant::Agents], |s, _| s).await;
     configure_fake(&root);
     let store = store_of(&root);

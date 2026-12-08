@@ -1,6 +1,15 @@
 # SPEC-0352: Tickets for people and agents — data model, storage, agent rights, search
 
-- **Version:** 6 · **Date:** 2026-12-04 (v6: the burnup as its own chart on the Scrum board,
+- **Version:** 7 · **Date:** 2026-12-07 (v7: the rest of M20.3 — stages over adjacent Kanban
+  columns with their own WIP limit, ranks as a planning field with reordering by dragging, and
+  four more boards over the same items: Scrumban (Kanban over an iteration with a backlog column
+  and a planning trigger), Lean (flow metrics as the cockpit counts them, value stream, cycle
+  times, Kaizen board), To do (a checklist in rank order with the Gantt bars beside it) and
+  Roadmap (epics and milestones on a time scale); baselines of the Gantt schedule with their
+  variance; MCP `ticket_lean`, `ticket_roadmap`, `gantt_baseline`, `rank_before`/`rank_after` in
+  `ticket_update`, `set_stages`/`set_ready_trigger` in `ticket_board`, `baseline` in
+  `gantt_schedule`; behaviours 91–116, AK-32 to AK-39);
+  2026-12-04 (v6: the burnup as its own chart on the Scrum board,
   dependency arrows on the Gantt board, the cumulative flow diagram as the sixth board Flow with
   MCP `ticket_flow`, and the export of every board as CSV or Markdown — Export in the window, MCP
   `board_export`, cells that cannot run as spreadsheet formulas, Markdown that cannot add links or
@@ -36,7 +45,11 @@
   documentation of hosted trackers describe them — a ranked backlog, time-boxed iterations,
   remaining and finished work per day, velocity as finished estimates per iteration, the
   critical path method with earliest and latest start and slack, milestones as zero-length
-  items, the four quadrants of importance and urgency); `STD` (UUID version 7 of RFC 9562,
+  items, the four quadrants of importance and urgency; v7: Kanban stages that span several
+  statuses, ranked backlogs ordered by hand, Scrumban's planning trigger (order point), Lean's
+  lead and cycle time, value stream and flow efficiency, percentiles of cycle times, Kaizen
+  boards for improvements, roadmaps of epics and baselines of a schedule as common practice and
+  the public documentation of hosted trackers describe them); `STD` (UUID version 7 of RFC 9562,
   Crockford Base32, JSON Lines, TOML 1.0, Git's built-in `union` merge driver); ADR-0034 (tickets,
   boards and the project cockpit, accepted with this spec), ADR-0014 rule 2 (task graph),
   ADR-0021 (envelope; amended by ADR-0034 decision 3), ADR-0023 rules 7 and 12 (untrusted content),
@@ -55,7 +68,8 @@ found. It covers the ticket model, its store, full-text search, the MCP tools an
 Tickets tool window, read-only in v2; v3 adds editing by a person in the window and the first
 board, Kanban (M20.3); v4 adds the planning fields, iterations and the Scrum, Gantt and
 Eisenhower boards (M20.3); v6 adds the burnup chart, the Gantt arrows, the cumulative flow
-diagram (M20.3) and the export of the boards as CSV and Markdown (first part of M20.6). The cockpit
+diagram (M20.3) and the export of the boards as CSV and Markdown (first part of M20.6); v7 completes
+M20.3 with stages, ranks, Scrumban, Lean, the to-do list with Gantt, the roadmap and baselines. The cockpit
 follows in M20.4 (SPEC-0351).
 
 ## Behaviour
@@ -579,6 +593,166 @@ follows in M20.4 (SPEC-0351).
     [ADR-0008]
 90. The export of 2,000 items is built in under 100 ms on the reference machine. [GEN]
 
+### Stages and ranks on the Kanban board (v7)
+91. **Stages:** a person may join adjacent columns of the Kanban board (behaviour 47) into a named
+    stage, for example "Doing" over `assigned`, `in_progress` and `in_review`. A stage has a name
+    (the rules of a label, behaviour 8), its states — one or more adjacent columns from `proposed`
+    to `blocked`, in the column order — and an optional WIP limit from 1 to 99 that counts
+    the store's items in all its states. A state belongs to at most one stage, at most 6 stages
+    exist, names are unique; a state of no stage keeps its own column. The states stay the fixed
+    states of behaviour 3: a stage only shows several of them together (ADR-0034 decision 1).
+    [GEN, ADR-0034 decision 7]
+92. **A stage on the board** is one column with its name, its states in the header ("assigned ·
+    in progress · in review"), its count and its limit with the warning of behaviour 50; each card
+    in it names its state. A state inside a stage has no limit of its own: saving the stages
+    removes those limits. Dropping a card on a stage moves it to the first state of the stage, in
+    column order, that the table and its guard allow from the card's state; when none does,
+    nothing is written and the note names the stage's states and where the item can go. A drop on
+    the card's own stage only reorders it (behaviour 96). [GEN]
+93. **Settings:** the stages are the person's board settings (behaviour 52), `[[workspace.stage]]`
+    with `name`, `states` (a list of state names) and `wip`, edited with **Stages…** in the
+    Kanban toolbar (a row per stage: name, first state, last state, limit; Add, Remove) and checked
+    before saving with the rules of behaviour 91, a refused row named. `ticket_board` gains
+    `set_stages` (a list of `{name, states, wip}`, an empty list removes them) under the `settings`
+    right as in behaviour 53, and answers a stage as one column with its `states`. [ADR-0008,
+    ADR-0034 decision 7]
+94. **Rank** is a planning field (behaviour 56): a string of 1 to 32 characters of `0`–`9` and
+    `a`–`z` that does not end in `0`, so another rank always fits between two. It is written in
+    `item.toml` after `urgent`; an item with a rank is written in format 2. Ranks compare as bytes.
+    [GEN, behaviour 56]
+95. **Rank order:** wherever a board shows items in an order of its own — the Kanban and Scrumban
+    columns and their lanes, the Scrum backlog, the to-do list — ranked items stand first by rank,
+    then the unranked ones in that board's previous order (the list's order for columns; priority,
+    age and key for the backlog, behaviour 61; due date for the to-do list, behaviour 105). The
+    List view (behaviour 32) and `ticket_list` stay newest first. Changing an item's state, lane or
+    iteration keeps its rank. [GEN]
+96. **Reordering:** dragging a card above or below another card of the same column, lane, backlog
+    or list gives the moved item a rank between its new neighbours as the person; only the moved
+    item changes. When an unranked item stands above the new place, those unranked items from the
+    top of the column down to the place get ranks first, in their shown order, so what is shown
+    stays as shown. When no rank of at most 32 characters fits between two neighbours, the ranked
+    items of that column get evenly spaced new ranks in their order. Each changed item writes one
+    `rank` event (behaviour 12). A drop on another column changes the state first (behaviours 49,
+    92) and ranks only when the state changed. [GEN]
+97. **Rights:** a person reorders without a question. An agent ranks with `ticket_update` and
+    `rank_before` or `rank_after` (the key of a neighbour item of the same store; one of the two),
+    with `ticket-write` and a person's confirmation in the window for that call, as for the other
+    planning fields (behaviour 57); ranks the agent's change gives to other items count as part of
+    that call. [ADR-0034 decision 5, rule 12]
+
+### The Scrumban board (v7)
+98. **Scrumban** is a seventh board (`view = "scrumban"`): the Kanban board with its stages, WIP
+    limits, swimlanes and ranks over the items of one iteration, chosen as on the Scrum board
+    (behaviour 62), or over all items with the choice "All items". On its left stands a **Backlog**
+    column with the open items of the filter that are not in the chosen iteration, other than epics
+    and milestones, in the backlog's order (behaviours 61, 95); with "All items" it is hidden.
+    [GEN, ADR-0034 decision 7]
+99. **Pulling:** dragging a backlog card onto a column or stage sets its `iteration` to the chosen
+    one and then its state as behaviours 49 and 92 do, both as the person; when the state is
+    refused, the iteration is set and the note names the refusal. Dragging a card onto the Backlog
+    clears its iteration and keeps its state. [GEN]
+100. **Planning trigger:** `ready_trigger` from 0 (off, default) to 99 in the board settings: when
+    fewer items of the shown iteration stand in `ready` — or in the stage that holds `ready` — the
+    header of that column says "below the planning trigger: n of m" in the warning colour, so the
+    team plans when work runs low instead of on a fixed day. The days left of the iteration stand
+    in the toolbar. `ticket_board` gains `set_ready_trigger` (settings right) and answers
+    `planning_due` and, with `view: scrumban` and `iteration`, the backlog column. [GEN, ADR-0008]
+
+### The Lean board (v7)
+101. **Lean** is an eighth board (`view = "lean"`) over the items of the filter for the last
+    `lean_days` days (14, 30 default, or 90; MCP 7 to 365), with four parts:
+    - **Flow:** throughput and throughput per week, lead time and cycle time as median and 85th
+      percentile in days, WIP now against the Kanban WIP limits, blocked items and flow efficiency
+      — counted exactly as the cockpit's flow tile (SPEC-0351 behaviour 13), so both answer the
+      same numbers for the same period;
+    - **Value stream:** for the items that reached `done` in the period, per state in the table's
+      order the mean days spent in it, marked *work* (`in_progress`, `in_review`) or *wait* (every
+      other state before `done`), the total and the share of work as the value stream's
+      efficiency; drawn as one line of segments as long as their days, work above, wait below;
+    - **Cycle times:** each item finished in the period as a dot over its day with its cycle time
+      in days, and the 50th and 85th percentile as lines; selecting a dot selects the item;
+    - **Kaizen:** the items of kind `improvement` in three columns To do (`proposed`, `ready`,
+      `assigned`, `blocked`), Doing (`in_progress`, `in_review`) and Done (reached `done` in the
+      period), with **New improvement**, which opens the form of behaviour 39 with the kind set.
+    [GEN (Lean metrics as common practice describes them), SPEC-0351 behaviour 13]
+102. **Percentiles** are by nearest rank over the sorted values; fewer than 3 finished items give
+    "not enough data" with the count. Items with an unverified state are left out and counted
+    (behaviour 65). Moving a Kaizen card works as on the Kanban board (behaviour 49). [GEN]
+103. **MCP `ticket_lean`** answers the four parts — `flow`, `value_stream` (per state `mean_days`,
+    `kind` work or wait), `efficiency`, `cycle_times` (key, finished day, days) with `p50` and
+    `p85`, `kaizen` columns with cards — under the filters of `ticket_scrum` and `days`, `today`
+    optional; reading needs no right. [ADR-0008]
+
+### The to-do list with Gantt (v7)
+104. **To do** is a ninth board (`view = "todo"`): the open items of the filter other than epics as
+    one checklist — a box, the key, the title, the due date with "due today" or "late by n days"
+    (behaviour 68) and the assignee — and, with Show Closed, the items that reached `done` in the
+    last 14 days ticked below them. [GEN, ADR-0034 decision 7]
+105. **Order:** rank first (behaviour 95), then due date (earliest first, items without one after),
+    then the backlog's order. Rows are reordered by dragging (behaviour 96). [GEN]
+106. **Ticking** a box moves the item to `done` as the person along the shortest path of the
+    transition table (for `proposed`: ready, in progress, in review, done), one event per step, so
+    the table is never skipped; when a guard refuses a step (an unmet criterion; `assigned` is never
+    on the way), nothing is written and the note names the reason. Unticking a done item reopens it
+    to `ready` (behaviour 3). An item ticked this way has a cycle time near zero, which the Lean
+    board shows as it is. [GEN, behaviour 3]
+107. **Adding:** a line on top takes a title; Return creates a `task` with that title as the person
+    (behaviour 39) and ranks it first. [GEN]
+108. **Timeline:** with **Show timeline** (setting `todo_timeline`, on by default) each row has its
+    bar of the Gantt schedule (behaviour 67) beside it on the Gantt board's day scale, in the row's
+    line, with the today line, critical bars and "late by n days" as on the Gantt board, so the list
+    and the plan read together. Items in a cycle show "in a cycle" instead of a bar. [GEN,
+    behaviour 69]
+
+### The roadmap timeline (v7)
+109. **Roadmap** is a tenth board (`view = "roadmap"`): a lane of milestones on top and one row per
+    epic of the filter (open ones; done and cancelled ones with Show Closed), ordered by start,
+    then key. An epic's span runs from its `start`, else the earliest start of its children (items
+    whose `parent` is the epic, behaviour 7) in the schedule of behaviour 67, to its `due`, else the
+    latest finish of its children; the answer names the source of each end (`own` or `children`).
+    An epic with neither stands under "Unscheduled". [GEN, ADR-0034 decision 7]
+110. **Progress and lateness:** an epic's bar is filled by the share of its children that are
+    `done`, with "n of m done" — and "x of y points" when a child has an estimate; an epic without
+    children counts as 0 or 1 by its own state. An epic whose children finish after its `due` says
+    "late by n days" (behaviour 68). Milestones are diamonds at their `due`, else their earliest
+    finish, late ones marked as on the Gantt board. Critical and late marks are words in the
+    accessible name, not only colour. [GEN, ADR-0009]
+111. **Scale:** months (default) or quarters in the toolbar (setting `roadmap_scale`), a line at
+    today; selecting a bar selects the epic, whose children the detail lists. [GEN]
+112. **MCP `ticket_roadmap`** answers the epics (key, title, state, start and finish with their
+    sources, children, done, points, `late_by`), the milestones (key, title, day, `late_by`) and the
+    unscheduled epics, under the filters of `ticket_scrum`, `today` optional; no right. [ADR-0008]
+
+### Baselines of the Gantt schedule (v7)
+113. **A baseline** is a saved copy of the schedule (behaviour 67):
+    `<store>/baselines/<name>.toml` with the ADR-0021 envelope `kind = "work-baseline"`,
+    `format = 1`, `name` (label rules), `saved` (the day), `finish` (the project's finish) and one
+    `[[item]]` per scheduled item with `id`, `start` and `finish` (earliest start and finish), at
+    most 5,000 items. **Save Baseline…** in the Gantt toolbar asks for the name (default
+    `baseline-YYYY-MM-DD`) and saves as the person; a name already used is refused, so a baseline
+    never changes. Baselines are never deleted by a tool. A file larger than 1 MiB, of another
+    kind or a newer format is refused with the ADR-0021 message; ids it names that the store does
+    not have are ignored. [GEN, ADR-0021, ADR-0034 decision 2]
+114. **Comparing:** the Gantt toolbar's **Baseline** choice (None or a saved name, setting
+    `baseline`) draws each item's baseline as a thin bar under its bar and names its variance by
+    finish: "n days later than baseline", "n days earlier" or "not in baseline"; the project
+    finish's variance stands in the toolbar. The variance is in the accessible name. The to-do
+    timeline (behaviour 108) shows the same thin bars when a baseline is chosen. [GEN, ADR-0009]
+115. **MCP `gantt_baseline`** lists the store's baselines (name, saved, finish, items) or saves one
+    (`name`): a dry run unless `dry_run: false`, which needs `ticket-write` and writes the line of
+    the agent log; no item changes, so no confirmation. `gantt_schedule` gains `baseline` (a name)
+    and then answers per item `baseline_start`, `baseline_finish` and `variance_days`, and
+    `finish_variance_days`. [ADR-0008, ADR-0034 decision 5]
+
+### All boards of v7
+116. The new boards follow behaviours 73–75: look and feel of ADR-0009 with text alternatives for
+    every chart, plain ticket text, only ids dragged, computed from the loaded store in under
+    100 ms for 2,000 items. `board_export` (behaviour 89) and Export in the window take
+    `scrumban` (the Kanban columns plus the backlog), `lean` (the four parts as tables), `todo`
+    (done, key, title, due, assignee, start, finish, late by) and `roadmap` (key, title, kind,
+    start, finish, children, done, late by). `ticket_board`'s `set_view` takes `scrumban`, `lean`,
+    `todo` and `roadmap`. [ADR-0009, ADR-0008]
+
 ## Acceptance criteria
 - **AK-1** Given a new store, when an item is created, updated and commented, then `item.toml`
   has the envelope, fixed key order, sorted one-per-line lists and no changing timestamp field,
@@ -705,18 +879,54 @@ follows in M20.4 (SPEC-0351).
   both formats, then it gets the text and rows of AK-30 without a right and nothing is written;
   given the window, Export › Copy as CSV and Copy as Markdown put the shown board on the
   clipboard (behaviours 86, 89).
+- **AK-32** Given stages over adjacent columns, when stages that overlap, skip a column, mix
+  closed states or repeat a name are saved, then each is refused naming the row; given valid
+  stages, the board shows one column per stage with its count over all its states and its limit,
+  the states' own limits are removed, and a drop on a stage moves the item to the first state the
+  table allows or writes nothing with the reason (behaviours 91–93; core and MCP `set_stages`).
+- **AK-33** Given ranked and unranked items, when cards are reordered, then only the moved item gets
+  a rank between its neighbours, unranked items above the place get ranks in their shown order,
+  an exhausted gap re-ranks the column evenly, columns and backlog stand in rank order, the item is
+  written in format 2, and an agent's `rank_before` needs the right and a person's confirmation
+  (behaviours 94–97).
+- **AK-34** Given iterations and items, when the Scrumban board is computed and a backlog card is
+  pulled onto a column, then the backlog holds the open items outside the iteration in rank order,
+  the pull sets the iteration and the state, a refused state still sets the iteration with the
+  reason, and the planning trigger reports `planning_due` below its count (behaviours 98–100).
+- **AK-35** Given items moved through their states on given days, when the Lean board is computed,
+  then its flow numbers equal the cockpit's flow tile for the period, the value stream's mean days
+  per state and efficiency are exact, the percentiles are by nearest rank with "not enough data"
+  below 3, and Kaizen holds the `improvement` items in its three columns; `ticket_lean` answers the
+  same without a right (behaviours 101–103).
+- **AK-36** Given open items, when the to-do list is computed, ticked and added to, then it stands
+  in rank, due and backlog order, a tick walks the shortest legal path to `done` with one event per
+  step or writes nothing for an unmet criterion, unticking reopens to `ready`, an added title
+  becomes a task ranked first, and each row has its schedule bar (behaviours 104–108).
+- **AK-37** Given epics with and without dates and children and milestones, when the roadmap is
+  computed, then each span and its sources, the progress with points, "late by" and the
+  unscheduled epics are exact; `ticket_roadmap` answers the same without a right (behaviours
+  109–112).
+- **AK-38** Given a schedule, when a baseline is saved, saved again under the same name, read with
+  a foreign kind, too large or naming unknown ids, then the first is written, the second refused,
+  the bad files refused with the ADR-0021 message and unknown ids ignored; after items move, the
+  variances per item and of the finish are exact; `gantt_baseline` saves only with `dry_run:
+  false` and `ticket-write` (behaviours 113–115).
+- **AK-39** Given the window in the workbench, when the person chooses Kanban with stages,
+  Scrumban, Lean, To do and Roadmap and a Gantt baseline, then each shows the parts of behaviours
+  91–114 with names and test ids, reordering by dragging ranks the card, ticking a to-do row moves
+  it to done, and Export offers the new boards (behaviour 116).
 
 ## Out of scope
-- The other boards (Scrumban, Lean, to-do list with Gantt, roadmap), stages inside a state,
-  ranks (reordering inside a column or the backlog): ROADMAP M20.3, next versions. Gantt: dependency types other than finish-to-start, lag, a working calendar,
-  baselines, summary bars for epics and dragging bars: next versions. Scrum: iteration membership
-  over time from the event log (D7), shared board definitions.
+- Gantt: dependency types other than finish-to-start, lag, a working calendar, summary bars for
+  epics and dragging bars: next versions. Scrum: iteration membership over time from the event log
+  (D7), shared board definitions. Lean: a value stream over custom steps other than the states,
+  Monte Carlo forecasts. Roadmap: lanes by label or team, dragging epics. Baselines: deleting or
+  renaming one in the window (a person removes the file).
 - The cockpit and its KPIs: ROADMAP M20.4, SPEC-0351. The event log is kept for them.
 - Editing parent, dependencies, links and acceptance criteria in the window, confirming a
   field-wise merge of a conflicting `item.toml`, and shared board definitions in the store's
   `boards/` folder: next versions; until then the MCP tools and the files.
-- **Next slices, in this order:** M20.3 further boards (stages and ranks on Kanban), then
-  Scrumban, Lean and the roadmap timeline; M20.4 the cockpit (SPEC-0351); M20.5 tracker import and
+- **Next slices, in this order:** M20.4 the cockpit (SPEC-0351); M20.5 tracker import and
   sync over official APIs; M20.6 PDF reports and the portfolio over several projects (with
   M13.2). Each
   extends format 1 without changing the fields above.
@@ -744,8 +954,10 @@ copied. Deviations from common trackers, on purpose:
   instead of refusing a move (behaviours 47, 50).
 - **D5** Saving an edit writes only the fields the person changed and refuses when one of them
   changed meanwhile, instead of overwriting the item with the form (behaviour 40).
-- **D6** The backlog is ordered by priority and age, not by a hand-made rank, until ranks come
-  (behaviour 61); two people never fight over a rank field.
+- **D6** A rank is a sortable string between its neighbours, so reordering changes only the moved
+  item and two branches that reorder different items merge without conflict, instead of a position
+  number that renumbers the whole column; unranked items keep the order by priority and age
+  (behaviours 61, 94–96).
 - **D7** Burndown and burnup count the iteration's members of today, not the membership of each
   day; a change of scope during the iteration shows as a changed scope line from the day it is
   read, not on the day it happened (behaviour 63).
@@ -755,3 +967,9 @@ copied. Deviations from common trackers, on purpose:
   confirmation for that call (behaviour 57).
 - **D10** Exports guard spreadsheet formulas and escape Markdown instead of writing ticket text
   as it is (behaviour 88): common trackers' CSV exports open as formulas in spreadsheet programs.
+- **D11** A stage only shows several fixed states together and a drop picks the first state the
+  table allows, instead of columns that are states of their own (behaviours 91–92, D4).
+- **D12** Ticking a to-do item walks the transition table one step at a time with every event
+  written, instead of jumping to done past the table (behaviour 106).
+- **D13** A baseline never changes once saved and a name is never reused, so a variance always
+  refers to the plan as it was (behaviour 113).

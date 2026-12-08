@@ -488,3 +488,43 @@ async fn the_board_reads_without_a_right_and_its_settings_need_settings() {
     );
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// SPEC-0352 v7 AK-32 (MCP part): `set_stages` is a dry run without `settings`, refuses bad
+/// stages naming them, and the board answers a stage as one column with its states.
+#[tokio::test]
+async fn stages_join_columns_under_the_settings_right() {
+    let (mut client, _) = connect_exact(&[Grant::Settings], |s, _| s).await;
+    let doing =
+        json!([{"name": "Doing", "states": ["assigned", "in_progress", "in_review"], "wip": 2}]);
+    let dry = json_text(
+        &client
+            .call("ticket_board", json!({"set_stages": doing}))
+            .await,
+    );
+    assert_eq!(dry["dry_run"], true, "{dry}");
+    let r = client
+        .call(
+            "ticket_board",
+            json!({"set_stages": [{"name": "x", "states": ["ready", "in_review"]}]}),
+        )
+        .await;
+    assert!(error_message(&r).contains("adjacent"), "{r}");
+    let set = json_text(
+        &client
+            .call(
+                "ticket_board",
+                json!({"set_stages": doing, "dry_run": false}),
+            )
+            .await,
+    );
+    assert_eq!(set["stages"][0]["name"], "Doing", "{set}");
+    let board = json_text(&client.call("ticket_board", json!({})).await);
+    let col = &board["columns"][2];
+    assert_eq!(col["stage"], "Doing", "{board}");
+    assert_eq!(
+        col["states"],
+        json!(["assigned", "in_progress", "in_review"])
+    );
+    assert_eq!(col["wip_limit"], 2);
+    assert_eq!(board["columns"].as_array().unwrap().len(), 7);
+}

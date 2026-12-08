@@ -1,4 +1,4 @@
-<!-- translation-of: README.md blob: df4ed6f03f5b76799b2cff2f185c0071c7cb7364 -->
+<!-- translation-of: README.md blob: 9aaaf267d51ca5b8f81f50021c4860d08433c3e3 review: needed -->
 <!-- 本文件是 README.md 的简体中文译文。两者不一致时以英文版为准。上一行记录了翻译所依据的英文版本（git blob）。 -->
 <p align="center">
   <picture>
@@ -9,9 +9,20 @@
 
 <h1 align="center">Ferris IDEA</h1>
 
+<!-- language-switcher -->
 <p align="center">
-  <a href="README.md">English</a> · <b>简体中文</b>
+  <a href="README.md" lang="en">English</a> ·
+  <a href="README.ar.md" lang="ar">العربية</a> ·
+  <a href="README.bg.md" lang="bg">Български</a> ·
+  <a href="README.de.md" lang="de">Deutsch</a> ·
+  <a href="README.es.md" lang="es">Español</a> ·
+  <a href="README.fr.md" lang="fr">Français</a> ·
+  <a href="README.it.md" lang="it">Italiano</a> ·
+  <a href="README.ru.md" lang="ru">Русский</a> ·
+  <a href="README.tr.md" lang="tr">Türkçe</a> ·
+  <b>简体中文</b>
 </p>
+<!-- /language-switcher -->
 
 <p align="center">
   一款用 Rust 原生编写、内置 SQL 客户端的 IDE：你和你选择的 AI 在这里一起写软件。
@@ -25,6 +36,7 @@
   <a href="#platforms-and-requirements"><img alt="桌面窗口已在 macOS（Apple Silicon）上验证" src="https://img.shields.io/badge/desktop-macOS%20(Apple%20Silicon)-4C566A?style=flat-square"></a>
   <a href="#what-an-agent-can-do-with-it"><img alt="MCP 服务器" src="https://img.shields.io/badge/MCP-server-4C566A?style=flat-square"></a>
   <a href="https://registry.modelcontextprotocol.io/v0/servers?search=io.github.DamienDrash/ferris-idea"><img alt="官方 MCP Registry：io.github.DamienDrash/ferris-idea" src="https://img.shields.io/badge/MCP%20Registry-io.github.DamienDrash%2Fferris--idea-4C566A?style=flat-square"></a>
+  <a href="https://github.com/zed-industries/awesome-gpui#developer-tools"><img alt="已收录于 Awesome GPUI（开发者工具）" src="https://img.shields.io/badge/Awesome%20GPUI-listed-4C566A?style=flat-square"></a>
   <a href="https://scorecard.dev/viewer/?uri=github.com/DamienDrash/ferris-idea"><img alt="OpenSSF Scorecard" src="https://api.scorecard.dev/projects/github.com/DamienDrash/ferris-idea/badge"></a>
 </p>
 
@@ -59,12 +71,13 @@ SQL；每个会修改内容的工具都会检查你按工作区授予的 18 项�
 
 > [!NOTE]
 > 这是英文 [README.md](README.md) 的简体中文译文，以英文版为准。译文可能落后于英文版；数字和版本号以英文版为准。
+> 本译文借助 AI 起草，尚未经过以中文为母语的审校者审阅；欢迎通过 pull request 提交修正（[CONTRIBUTING.md](CONTRIBUTING.md)）。
 
 > [!WARNING]
-> **阶段 stable（即 1.0 阶段，自 v1.0.0 起），仅针对两个工作流；翻译时的当前版本为 v1.6.0。**
+> **阶段 stable（即 1.0 阶段，自 v1.0.0 起），仅针对两个工作流；翻译时的当前版本为 v1.8.0。**
 > [最新发布](https://github.com/DamienDrash/ferris-idea/releases/latest)中有适用于 Apple Silicon 版 macOS
 > 的签名并经过公证（notarized）的安装包，也有未签名的 Linux 安装包；没有 Windows 版本。窗口界面只在 Apple Silicon
-> 版 macOS 上验证过。57 个功能条目中，53 个与参照 IDE 做过并排对比；许多较新的功能（其中包括 1.5 和 1.6 的全部新功能）
+> 版 macOS 上验证过。57 个功能条目中，53 个与参照 IDE 做过并排对比；许多较新的功能（其中包括 1.5 到 1.8 的全部新功能）
 > 只有自动化测试。没有经过外部安全审查。所有已知的不足见[开发状态](#development-status)。
 
 > [!TIP]
@@ -122,9 +135,9 @@ SQL；每个会修改内容的工具都会检查你按工作区授予的 18 项�
 **[docs/COMPARISON.md](docs/COMPARISON.md)**（英文）。
 
 <a id="whats-new"></a>
-## 1.5 和 1.6 的新功能
+## 1.5 到 1.7 的新功能
 
-1.3.0 到 1.6.0 版本（2026-11-24 到 2026-12-03）新增了以下功能。每项都有自动化测试，但都还没有纳入并排对比，所以都是
+1.3.0 到 1.7.0 版本（2026-11-24 到 2026-12-04）新增了以下功能。每项都有自动化测试，但都还没有纳入并排对比，所以都是
 **Experimental**。完整列表见 [CHANGELOG.md](CHANGELOG.md)（英文）。
 
 <p align="center">
@@ -142,8 +155,12 @@ SQL；每个会修改内容的工具都会检查你按工作区授予的 18 项�
 - **Agents 标签页**（AI Chat 中）：Claude Code 以及通过 ACP 接入的智能体在窗口中运行，显示状态、模式和模型；新会话默认使用修改前先询问的模式。
 - **AI Chat**：用 “+” 和 @ 附加文件、符号声明、提交或项目结构；1.6 起支持会话、提示队列、智能体收件箱，以及会话需要你时的通知。
 - **Run Anything**、**Search Everywhere 命令**（`/fi` 加 Tab 打开 Files）、**项目驾驶舱**（Cockpit）。
-- **能力注册表**：`ferris-idea capabilities` 和 MCP 工具 `capabilities` 列出每个操作的稳定 ID、模式（schema）、效果和权限。
+- **能力注册表**：`ferris-idea capabilities` 和 MCP 工具 `capabilities` 列出每个操作的稳定 ID、模式（schema）、效果和权限；1.7 起每个能力也可以作为命令调用：
+  `ferris-idea <domain> <verb> --<option> <value>`，带 `--json` 和按错误码区分的退出状态；Rust 库 `ferris-idea-sdk`
+  调用同样的能力（早期预览，库的 API 还会变化）。
 - **安装**：每个版本都提供 macOS 的 Homebrew cask 和 Linux 安装包（AppImage、Debian 包、压缩包）；1.6 起还有 MCP Bundle。
+- **1.7**：手机可以在配对的主机上调试、运行终端、查看测试结果和操作分支；一个监听端口可服务多个工作区；Flow 看板，
+  看板可导出为 CSV 或 Markdown；文档网站。
 
 <a id="what-an-agent-can-do-with-it"></a>
 ## AI 智能体能用它做什么
@@ -260,7 +277,7 @@ The grant holds while the connection keeps this target.
 
 智能体这条路径整体是 **Experimental**：可用，有协议测试，手动测试尚未完成。无论同一功能在窗口中的状态如何，这一点对每一行都成立。
 
-按能力注册表的领域分组（`ferris-idea capabilities <domain>` 列出各领域的工具及其模式、效果和权限）。以 v1.6.0 于 2026-12-04 计数；
+按能力注册表的领域分组（`ferris-idea capabilities <domain>` 列出各领域的工具及其模式、效果和权限）。以 v1.8.0 于 2026-12-07 计数；
 数量不代表深度。
 
 | 领域 | 内容 | 工具数 |
@@ -274,7 +291,7 @@ The grant holds while the connection keeps this target.
 | `web` | HTTP 客户端、端点 | 7 |
 | `containers` | Docker 和 Kubernetes | 15 |
 | `remote` | SSH 主机、远程项目、配对、项目房间 | 54 |
-| `ui` | 窗口及工具窗口、工单和计划、驾驶舱、Agents 标签页和 AI 助手、设置、插件、UI 驱动（`ui_*`） | 117 |
+| `ui` | 窗口及工具窗口、工单和计划、驾驶舱、Agents 标签页和 AI 助手、设置、插件、UI 驱动（`ui_*`） | 125 |
 
 MCP 客户端启动时，`tools/list` 只显示九个核心工具，其中包括按任务查找其他工具的 `find_tools`；在 HTTP 地址中加
 `?tools=all`，或在命令行中加 `--tools all`，即可一次列出全部工具。
@@ -521,15 +538,15 @@ MCP 服务器从第一天起就在计划中（[ADR-0008](docs/adr/0008-mcp-serve
 <a id="development-status"></a>
 ## 开发状态
 
-**阶段：stable，即 1.0 阶段，自 v1.0.0（2026-11-17）起；翻译时的当前版本为 v1.6.0（2026-12-03）。该阶段针对两个优先工作流：**
+**阶段：stable，即 1.0 阶段，自 v1.0.0（2026-11-17）起；翻译时的当前版本为 v1.8.0（2026-12-07）。该阶段针对两个优先工作流：**
 使用一种优先语言的项目（打开、编辑、导航、运行或调试、用 Git 提交），以及针对 PostgreSQL 或 MySQL 的 SQL 工作。这两个工作流的每个手动测试都在智能体运行中通过，
 窗口自检在打上标签的提交上为绿色，v1.0.0 是一个带签名并经过公证的 macOS 下载的 GitHub 发布版本。1.0 是关于这两个工作流的声明，而不是关于每个功能的声明：
 下面列出的不足依然存在。
 
 | | |
 |---|---|
-| 版本和阶段 | v1.6.0，`stable`（1.0 阶段，自 v1.0.0 起） |
-| 时间 | 首次提交 2026-10-30；到 2026-12-03 共 29 个带标签的版本 |
+| 版本和阶段 | v1.8.0，`stable`（1.0 阶段，自 v1.0.0 起） |
+| 时间 | 首次提交 2026-10-30；到 2026-12-07 共 31 个带标签的版本 |
 | 规模 | 34 个 crate，约 79 万行 Rust |
 | 面向智能体 | 400 多个 MCP 工具，18 项工作区权限，每个数据库连接 4 种权限 |
 | 并排对比过的功能条目 | 57 个中的 53 个；其余 4 个可在窗口中或通过 MCP 使用 |
@@ -611,7 +628,7 @@ MCP 工具 `language_servers` 会列出 Ferris IDEA 找到了什么，并为缺�
    brew install --cask damiendrash/tap/ferris-idea
    ```
 
-2. 检查是否可以运行（输出包含版本和阶段，例如 `ferris-idea 1.6.0 (stable)`）：
+2. 检查是否可以运行（输出包含版本和阶段，例如 `ferris-idea 1.8.0 (stable)`）：
 
    ```sh
    /Applications/FerrisIDEA.app/Contents/MacOS/ferris-idea --version
@@ -740,6 +757,13 @@ http = true
 它增加了 shell 没有的检查，但并非没有风险。智能体可以不经询问读取你的项目，名称上通常含有密钥的文件除外。只有在你授权某个连接之后，它才能访问该数据库。
 每个会修改内容的工具都会检查你按工作区授予的权限，其中一部分先预览，未信任的项目被设计为不运行任何代码并拒绝其数据库连接。智能体运行的程序没有沙箱：
 拥有 `run` 权限的智能体会以你的身份启动程序。请先阅读[安全模型未覆盖的内容](#what-the-model-does-not-cover)。
+
+</details>
+
+<details>
+<summary><b>应用程序有中文界面吗？</b></summary>
+
+目前没有。应用程序的用户界面目前只有英文。README 和文档网站的部分页面已有中文译文；两者不一致时以英文版为准。
 
 </details>
 

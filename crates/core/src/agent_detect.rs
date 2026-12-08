@@ -136,6 +136,7 @@ pub fn add(file: &Path, found: &Found) -> Result<String, String> {
         command: found.command.clone(),
         args: found.args.clone(),
         env: Vec::new(),
+        sandbox: Default::default(),
     };
     let mut checked = current.clone();
     checked.agent.push(def.clone());

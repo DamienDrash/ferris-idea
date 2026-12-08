@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use ferris_idea_session::{Backend, Peer, Right, Transport};
+use ferris_idea_session::{Grants, Peer, Right, Transport, WorkspaceSet};
 use futures_util::{SinkExt, StreamExt};
 use ring::digest;
 use ring::rand::{SecureRandom, SystemRandom};
@@ -127,7 +127,7 @@ struct Entry {
 }
 
 struct Inner {
-    backend: Backend,
+    backend: WorkspaceSet,
     allowed: Vec<String>,
     strict: bool,
     owner_hash: [u8; 32],
@@ -199,9 +199,11 @@ fn loopback_authorities(port: u16) -> Vec<String> {
     ]
 }
 
-/// Starts the endpoint (behaviours 1–3). The backend must have a fixed folder.
-pub fn listen(config: WebConfig, backend: Backend) -> Result<Running, WebError> {
-    if backend.config().folder.is_none() {
+/// Starts the endpoint (behaviours 1–3). Every workspace must have a fixed folder; a set of
+/// several is served behind the one endpoint (`SPEC-0364` v2 behaviour 18).
+pub fn listen(config: WebConfig, backend: impl Into<WorkspaceSet>) -> Result<Running, WebError> {
+    let backend = backend.into();
+    if backend.workspaces().iter().any(|w| w.root.is_none()) {
         return Err(WebError::NoFolder);
     }
     if !config.addr.ip().is_loopback() {
@@ -347,18 +349,20 @@ impl Inner {
             .is_some_and(|o| self.allowed.contains(&o))
     }
 
-    /// What a credential admits (behaviours 12, 13).
-    fn identify(&self, credential: &str) -> Option<(Peer, &'static str)> {
+    /// What a credential admits (behaviours 12, 13): the owner every workspace of the set, a
+    /// guest only the workspace whose room made its link (`SPEC-0364` v2 behaviour 18).
+    fn identify(&self, credential: &str) -> Option<(Peer, Grants, &'static str)> {
         if hash(credential) == self.owner_hash {
             return Some((
                 Peer {
                     name: "web:owner".into(),
                     rights: self.owner_rights.clone(),
                 },
+                Grants::All,
                 "owner",
             ));
         }
-        if self.backend.anonymous_link_live(credential) {
+        if let Some(root) = self.backend.anonymous_link_root(credential) {
             let mut random = [0u8; 8];
             SystemRandom::new().fill(&mut random).ok()?;
             return Some((
@@ -366,6 +370,7 @@ impl Inner {
                     name: format!("web-guest:{}", ferris_idea_session::hello::hex(&random)),
                     rights: vec![Right::View],
                 },
+                Grants::Only(vec![(root, vec![Right::View])]),
                 "guest",
             ));
         }
@@ -454,7 +459,7 @@ async fn handle(
             return;
         }
     };
-    let Some((session_peer, kind)) = inner.identify(&credential) else {
+    let Some((session_peer, grants, kind)) = inner.identify(&credential) else {
         inner.record_failure(peer.ip());
         inner.audit(peer.ip(), "credential_refused");
         let _ = close(&mut ws).await;
@@ -482,7 +487,7 @@ async fn handle(
     );
     let backend = inner.backend.clone();
     std::thread::spawn(move || {
-        backend.serve_as(transport, session_peer);
+        backend.serve_device(transport, session_peer, grants);
         drop(live);
     });
 }
@@ -570,7 +575,16 @@ async fn pump<S>(
     let mut heard = Instant::now();
     loop {
         tokio::select! {
-            () = stop.notified() => break,
+            () = stop.notified() => {
+                // What was written before the close still goes out: a refused hello's answer
+                // (`SPEC-0364` behaviour 6) is written and the connection closed right after.
+                while let Ok(bytes) = outgoing.try_recv() {
+                    if ws.send(Message::binary(bytes)).await.is_err() {
+                        break;
+                    }
+                }
+                break;
+            }
             _ = ticks.tick() => {
                 if heard.elapsed() > silence {
                     break;

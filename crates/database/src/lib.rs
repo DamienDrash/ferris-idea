@@ -111,8 +111,8 @@ pub use plan::{
 pub use postgres::PgSession;
 pub use profile::{
     ConnectionColor, ConnectionOptions, ConnectionProfile, PROFILE_FILE, ProfileError, SecretRef,
-    SshTunnel, SslMode, TlsFiles, expand_home, glob_match, is_pkcs12, load_profiles, save_profiles,
-    target_line, validate_all,
+    SshTunnel, SslMode, SslWarning, TlsFiles, expand_home, glob_match, is_pkcs12, load_profiles,
+    save_profiles, target_line, validate_all,
 };
 pub use refactor::{
     Ambiguity, DerivedRename, RefactorNote, RefactorRun, Refactoring, Rename, RenameError,

@@ -26,13 +26,14 @@ pub const GOAL_MAX: usize = 200;
 /// The folder of the iterations inside a store (behaviour 58).
 pub const ITERATIONS_DIR: &str = "iterations";
 /// The names of the planning fields, as in events and refusals (behaviour 56).
-pub const FIELDS: [&str; 6] = [
+pub const FIELDS: [&str; 7] = [
     "estimate",
     "iteration",
     "start",
     "due",
     "duration",
     "urgent",
+    "rank",
 ];
 
 /// A calendar date as days since 1970-01-01 (behaviour 56); written `YYYY-MM-DD`.
@@ -151,6 +152,9 @@ pub struct Planning {
     /// Urgent for the Eisenhower matrix.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub urgent: bool,
+    /// The hand-made order (v7 behaviour 94), see [`super::rank`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rank: Option<String>,
 }
 
 impl Planning {
@@ -179,6 +183,9 @@ impl Planning {
         {
             return Err(format!("`due` {d} lies before `start` {s}"));
         }
+        if let Some(r) = &self.rank {
+            super::rank::check(r)?;
+        }
         Ok(())
     }
 
@@ -203,6 +210,9 @@ impl Planning {
         if self.urgent {
             field("urgent", "true".into());
         }
+        if let Some(r) = &self.rank {
+            field("rank", toml_string(r));
+        }
     }
 
     /// The JSON value of planning field `field`, for events and answers.
@@ -214,6 +224,7 @@ impl Planning {
             "due" => json!(self.due.map(|d| d.to_string())),
             "duration" => json!(self.duration),
             "urgent" => json!(self.urgent),
+            "rank" => json!(self.rank),
             _ => Value::Null,
         }
     }
@@ -234,6 +245,8 @@ pub struct PlanningChange {
     pub duration: Option<Option<u32>>,
     /// New urgency.
     pub urgent: Option<bool>,
+    /// New rank (v7 behaviour 94).
+    pub rank: Option<Option<String>>,
 }
 
 impl PlanningChange {
@@ -256,6 +269,9 @@ impl PlanningChange {
         }
         if let Some(v) = self.urgent {
             p.urgent = v;
+        }
+        if let Some(v) = &self.rank {
+            p.rank.clone_from(v);
         }
     }
 }

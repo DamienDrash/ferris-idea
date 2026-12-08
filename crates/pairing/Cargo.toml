@@ -25,7 +25,7 @@ zeroize = "1"
 
 [target."cfg(unix)".dependencies]
 libc = "0.2"
-nix = { version = "0.31", default-features = false, features = ["user", "fs"] }
+nix = { version = "0.32", default-features = false, features = ["user", "fs"] }
 
 # Secret Service over D-Bus in pure Rust (zbus), `SPEC-0321` behaviour 20. The same release and
 # runtime feature as GPUI's Linux build (async-io, not tokio: oo7 refuses both at once), so the

@@ -352,6 +352,40 @@ pub fn gantt_tables(s: &Schedule<'_>, shown: impl Fn(&Ticket) -> bool) -> Vec<Ta
     vec![t]
 }
 
+/// The to-do list (v7 behaviour 116): done, key, title, due, assignee and the row's bar of the
+/// schedule.
+pub fn todo_tables(rows: &[super::todo::Row<'_>], s: &Schedule<'_>) -> Vec<Table> {
+    let mut t = Table::new(
+        "To do",
+        &[
+            "done", "key", "title", "due", "assignee", "start", "finish", "late by",
+        ],
+    );
+    for r in rows {
+        let x = r.ticket;
+        let bar = s.bars.iter().find(|b| b.ticket.item.id == x.item.id);
+        t.rows.push(vec![
+            if r.done { "yes" } else { "no" }.to_owned(),
+            x.key.clone(),
+            x.item.title.clone(),
+            x.item
+                .planning
+                .due
+                .map(|d| d.to_string())
+                .unwrap_or_default(),
+            x.item
+                .assignee
+                .as_ref()
+                .map(ToString::to_string)
+                .unwrap_or_default(),
+            bar.map(|b| b.start.to_string()).unwrap_or_default(),
+            bar.map(|b| b.finish.to_string()).unwrap_or_default(),
+            opt(bar.and_then(|b| b.late_by)),
+        ]);
+    }
+    vec![t]
+}
+
 /// Eisenhower: one row per card with its quadrant.
 pub fn matrix_tables(m: &[(Quadrant, Vec<&Ticket>)]) -> Vec<Table> {
     let mut t = Table::new(

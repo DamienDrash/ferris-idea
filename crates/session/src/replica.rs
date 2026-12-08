@@ -24,10 +24,19 @@ use crate::transport::Transport;
 /// Time limit of a request from the window.
 pub const CALL_LIMIT: Duration = Duration::from_secs(30);
 
-/// Notification prefixes of the families bound on the host (`SPEC-0318`); the window drains them
-/// from [`ClientSession::host_events`].
-pub const HOST_FAMILIES: [&str; 8] = [
-    "lsp.", "git.", "term.", "run.", "port.", "dap.", "search.", "room.",
+/// Notification prefixes of the families bound on the host (`SPEC-0318`) and of the workspace set
+/// (`workspace.changed`, `SPEC-0364` v2 behaviour 24); the window drains them from
+/// [`ClientSession::host_events`].
+pub const HOST_FAMILIES: [&str; 9] = [
+    "lsp.",
+    "git.",
+    "term.",
+    "run.",
+    "port.",
+    "dap.",
+    "search.",
+    "room.",
+    "workspace.",
 ];
 
 /// Host notifications kept until the window drains them.

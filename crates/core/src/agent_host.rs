@@ -11,15 +11,20 @@
 //! permission request is never answered by the host on its own, and never with a standing
 //! approval.
 //!
-//! Open integration points (`SPEC-0348` open points): the sandbox of M19.9 wraps a
-//! [`SpawnPlan`] before it is started; the shared agent configuration of M19.8 is not passed on,
-//! and no hook of it is ever run here.
+//! Every hosted agent runs inside the sandbox of `SPEC-0347` (`SPEC-0348` v4 behaviours 38–42):
+//! the workspace and a private temporary folder are its write roots, its own program files and
+//! what the person lists under `[agent.sandbox]` its read roots, and it reaches only the listed
+//! hosts, through the allowlist proxy. When the sandbox cannot be applied the agent is not
+//! started, and the answer names why; there is no setting that starts it without.
+//!
+//! Open integration points (`SPEC-0348` open points): the shared agent configuration of M19.8 is
+//! not passed on, and no hook of it is ever run here.
 
 use std::collections::VecDeque;
 use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{ChildStdin, Stdio};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -28,6 +33,7 @@ use serde_json::{Value, json};
 
 use crate::notifications::{Kind, NotificationRegistry};
 use crate::permissions::{GRANT_FILE, inside_workspace};
+use ferris_idea_sandbox::{Policy, SandboxCommand, SandboxError, SandboxedChild};
 
 /// The ACP version the host speaks (behaviour 3).
 pub const PROTOCOL_VERSION: u64 = 1;
@@ -109,7 +115,38 @@ pub struct AgentDef {
     /// credentials.
     #[serde(default)]
     pub env: Vec<String>,
+    /// What the agent's sandbox allows besides the workspace (`SPEC-0348` v4 behaviour 42).
+    #[serde(default, skip_serializing_if = "AgentSandbox::is_empty")]
+    pub sandbox: AgentSandbox,
 }
+
+/// The `[agent.sandbox]` table: folders and files the agent may read or change besides the
+/// workspace, and the hosts it may reach through the allowlist proxy (`SPEC-0348` v4 behaviour
+/// 42). Validated with the rules of `SPEC-0347` behaviours 2 and 3 when the agent starts.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AgentSandbox {
+    /// Absolute paths the agent may read.
+    #[serde(default)]
+    pub read: Vec<PathBuf>,
+    /// Absolute paths the agent may read and change.
+    #[serde(default)]
+    pub write: Vec<PathBuf>,
+    /// Hosts it may reach (`name`, `name:port`, `*.domain`, an IP literal; port 443 by default).
+    #[serde(default)]
+    pub hosts: Vec<String>,
+}
+
+impl AgentSandbox {
+    /// Nothing besides the workspace.
+    pub fn is_empty(&self) -> bool {
+        self.read.is_empty() && self.write.is_empty() && self.hosts.is_empty()
+    }
+}
+
+/// Most roots an agent's `[agent.sandbox]` may list; the workspace, the private temporary folder
+/// and the agent's program folders take the rest of `SPEC-0347`'s 32.
+pub const MAX_SANDBOX_ROOTS: usize = 24;
 
 /// The host's configuration: `max_agents` and `[[agent]]` tables.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -240,6 +277,27 @@ impl HostConfig {
                     ));
                 }
             }
+            let sb = &a.sandbox;
+            if sb.read.len() + sb.write.len() > MAX_SANDBOX_ROOTS {
+                return Err(format!(
+                    "agent `{}`: `sandbox` lists at most {MAX_SANDBOX_ROOTS} paths",
+                    a.id
+                ));
+            }
+            if let Some(p) = sb.read.iter().chain(&sb.write).find(|p| !p.is_absolute()) {
+                return Err(format!(
+                    "agent `{}`: sandbox path `{}` must be absolute",
+                    a.id,
+                    p.display()
+                ));
+            }
+            if sb.hosts.len() > ferris_idea_sandbox::policy::MAX_HOSTS {
+                return Err(format!(
+                    "agent `{}`: `sandbox.hosts` lists at most {} hosts",
+                    a.id,
+                    ferris_idea_sandbox::policy::MAX_HOSTS
+                ));
+            }
         }
         if let Some(id) = self.ide_tools.iter().find(|id| self.get(id).is_none()) {
             return Err(format!(
@@ -315,8 +373,8 @@ pub fn load_host_config(file: &Path, root: &Path) -> LoadedHostConfig {
 // Spawn plan
 // ---------------------------------------------------------------------------------------------
 
-/// How an agent is started (behaviours 13 and 14). The sandbox of M19.9 wraps a plan before it
-/// is started (open point 1); nothing else may change it.
+/// How an agent is started (behaviours 13 and 14, v4 behaviour 38): always inside the sandbox
+/// its `sandbox` policy describes; nothing else may change it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SpawnPlan {
     /// The program, an absolute path.
@@ -330,6 +388,10 @@ pub struct SpawnPlan {
     /// The MCP servers passed in `session/new` (`SPEC-0348` v3 behaviour 35); empty unless the
     /// person gave this agent Ferris IDEA's tools.
     pub mcp_servers: Vec<Value>,
+    /// The sandbox policy (v4 behaviour 38): the workspace and the agent's write paths as write
+    /// roots, its program folders and read paths as read roots, its hosts. The private temporary
+    /// folder is added when the agent starts (behaviour 39).
+    pub sandbox: Policy,
 }
 
 impl SpawnPlan {
@@ -373,13 +435,107 @@ pub fn plan(
             env.push((name, v));
         }
     }
+    let mut read = program_folders(&def.command, &def.args);
+    read.extend(def.sandbox.read.iter().cloned());
+    let mut write = vec![cwd.clone()];
+    write.extend(def.sandbox.write.iter().cloned());
     Ok(SpawnPlan {
         program: def.command.clone(),
         args: def.args.clone(),
         cwd,
         env,
         mcp_servers: Vec::new(),
+        sandbox: Policy {
+            read,
+            write,
+            hosts: def.sandbox.hosts.clone(),
+        },
     })
+}
+
+/// The folders of the agent's own program files (v4 behaviour 38): the program's and those of the
+/// arguments that name an existing file (a script the program runs), each as given and resolved,
+/// without the system locations every sandboxed process may read anyway.
+fn program_folders(program: &Path, args: &[String]) -> Vec<PathBuf> {
+    let fixed = ferris_idea_sandbox::fixed_locations();
+    let mut out: Vec<PathBuf> = Vec::new();
+    let files = std::iter::once(program.to_path_buf()).chain(
+        args.iter()
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute() && p.is_file()),
+    );
+    for file in files {
+        for f in [file.clone(), canon(&file)] {
+            let Some(dir) = f.parent() else { continue };
+            let system = fixed
+                .iter()
+                .any(|l| *l != "/" && dir.starts_with(l) && Path::new(l).is_dir());
+            if !system && dir.is_dir() && !out.iter().any(|d| d == dir) {
+                out.push(dir.to_path_buf());
+            }
+        }
+    }
+    out
+}
+
+/// Whether hosted agents can be started on this machine (v4 behaviour 40): the sandbox mechanism
+/// is available and, on Linux, its launcher lies beside the running program.
+pub fn sandbox_ready() -> Result<(), String> {
+    let a = ferris_idea_sandbox::availability();
+    if !a.available {
+        return Err(a.reason);
+    }
+    if a.mechanism == ferris_idea_sandbox::Mechanism::LinuxLandlock {
+        let beside = std::env::current_exe()
+            .ok()
+            .and_then(|e| e.parent().map(|d| d.join(ferris_idea_sandbox::LAUNCHER)));
+        if !beside.as_deref().is_some_and(Path::is_file) {
+            return Err(format!(
+                "the sandbox launcher `{}` is not beside the running program",
+                ferris_idea_sandbox::LAUNCHER
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// What a dry run shows about an agent's sandbox (v4 behaviour 40).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SandboxReport {
+    /// The mechanism of this machine.
+    pub mechanism: ferris_idea_sandbox::Mechanism,
+    /// Whether an agent can be started in it here.
+    pub ready: bool,
+    /// What was checked, or why not.
+    pub reason: String,
+    /// The policy, resolved when valid.
+    pub policy: Policy,
+    /// Its problems; any problem refuses the start.
+    pub problems: Vec<ferris_idea_sandbox::Problem>,
+    /// The private temporary folder added at the start (behaviour 39).
+    pub private_tmp: &'static str,
+}
+
+/// The sandbox `plan` would start in, checked without starting anything.
+pub fn sandbox_report(plan: &SpawnPlan) -> SandboxReport {
+    let a = ferris_idea_sandbox::availability();
+    let (ready, reason) = match sandbox_ready() {
+        Ok(()) => (true, a.reason),
+        Err(e) => (false, e),
+    };
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let (policy, problems) = match plan.sandbox.validate(home.as_deref()) {
+        Ok(v) => (v.to_policy(), Vec::new()),
+        Err(p) => (plan.sandbox.clone(), p),
+    };
+    SandboxReport {
+        mechanism: a.mechanism,
+        ready,
+        reason,
+        policy,
+        problems,
+        private_tmp: "a temporary folder of its own, created at the start, named by TMPDIR and removed when the agent ends",
+    }
 }
 
 /// The `ferris-idea` program that serves MCP for hosted agents, set once by the app; tests set a
@@ -413,6 +569,12 @@ pub fn with_ide_tools(
         "args": ["mcp", plan.cwd],
         "env": [],
     })];
+    // The server runs inside the agent's sandbox: it may read its own program (v4 behaviour 38).
+    for dir in program_folders(program, &[]) {
+        if !plan.sandbox.read.contains(&dir) {
+            plan.sandbox.read.push(dir);
+        }
+    }
     Ok(plan)
 }
 
@@ -727,6 +889,25 @@ pub struct ToolCall {
     pub lines: Option<(usize, usize)>,
 }
 
+/// A line that offers one answer of a question: "- [1] a.txt", "2. b.txt", "* yes", "(a) no".
+fn is_option_line(line: &str) -> bool {
+    let bullet = ["- ", "* ", "• "].iter().find_map(|b| line.strip_prefix(b));
+    let rest = bullet.map_or(line, str::trim_start);
+    let short = |m: &str| !m.is_empty() && m.chars().count() <= 3;
+    let marked = [('[', ']'), ('(', ')')].iter().any(|&(open, close)| {
+        rest.strip_prefix(open)
+            .and_then(|r| r.split_once(close))
+            .is_some_and(|(m, _)| short(m) && m.chars().all(char::is_alphanumeric))
+    });
+    let numbered = rest
+        .find(['.', ')'])
+        .map(|i| rest.split_at(i))
+        .is_some_and(|(m, after)| {
+            short(m) && m.chars().all(|c| c.is_ascii_digit()) && after[1..].starts_with(' ')
+        });
+    bullet.is_some() || marked || numbered
+}
+
 /// What a tool call of `update` works on (`SPEC-0363` behaviour 41): by its kind the command,
 /// address or query of its input, else its first location (relative to `root` inside it), else
 /// a path of its input, else its title.
@@ -866,6 +1047,8 @@ pub struct AgentSnapshot {
     /// A reason for Don't allow that waits to go to the agent as its next prompt (`SPEC-0363`
     /// behaviour 27).
     pub pending_reason: Option<String>,
+    /// The sandbox it runs in, with the proxy's decisions so far (`SPEC-0348` v4 behaviour 41).
+    pub sandbox: Option<ferris_idea_sandbox::Summary>,
 }
 
 /// One line of an agent's log (`SPEC-0363` behaviour 45): its standard error, control codes
@@ -897,6 +1080,9 @@ struct Facts {
     /// The person stopped the running turn; the agent has not confirmed yet (`SPEC-0363`
     /// behaviour 56).
     cancelling: bool,
+    /// The person stopped the last turn; it shows as Stopped until the next prompt
+    /// (`SPEC-0363` behaviour 56, hand test 221 finding b).
+    stopped_by_you: bool,
     exited: bool,
     exit_code: Option<i32>,
     stdout_closed: bool,
@@ -992,13 +1178,22 @@ impl Facts {
     }
 
     /// The running turn's newest message ends with a question mark.
+    /// The running turn ends with a question: its newest message ends with a question mark,
+    /// or with a question and the options it offers ("- [1] a.txt"), or a call of the agent's
+    /// own question tool still waits (`ask_question` of Antigravity, hand test 221 finding a).
     fn ends_with_question(&self) -> bool {
-        self.output
-            .iter()
-            .rev()
-            .take_while(|e| e.kind != "prompt")
-            .find(|e| e.kind == "message")
-            .is_some_and(|e| e.text.trim_end().ends_with('?'))
+        let turn = || self.output.iter().rev().take_while(|e| e.kind != "prompt");
+        let asks = turn().find(|e| e.kind == "message").is_some_and(|e| {
+            e.text
+                .lines()
+                .rev()
+                .map(str::trim)
+                .find(|l| !l.is_empty() && (l.ends_with('?') || !is_option_line(l)))
+                .is_some_and(|l| l.ends_with('?'))
+        });
+        asks || turn()
+            .filter_map(|e| e.tool.as_ref())
+            .any(|t| crate::ai_sessions::tool_rows::is_question(t) && t.status == "pending")
     }
 
     /// The paths the running turn's edit, delete and move calls name, relative to `root`.
@@ -1125,6 +1320,12 @@ impl Facts {
         if let Some(n) = &self.needs_input {
             return (AgentState::WaitingForInput, n.clone());
         }
+        if self.stopped_by_you {
+            return (
+                AgentState::Idle,
+                "you stopped the turn; waits for the next prompt".into(),
+            );
+        }
         if self.turns == 0 {
             return (
                 AgentState::WaitingForInput,
@@ -1149,7 +1350,10 @@ struct Hosted {
     root: PathBuf,
     started_at: u64,
     pid: u32,
-    child: Mutex<Child>,
+    /// The process in its sandbox; the allowlist proxy lives as long as it (v4 behaviour 38).
+    child: Mutex<Launched>,
+    /// The private temporary folder, removed when the process ended (v4 behaviour 39).
+    tmp: PathBuf,
     stdin: Mutex<Option<ChildStdin>>,
     facts: Mutex<Facts>,
     changed: Condvar,
@@ -1201,6 +1405,26 @@ fn record_turn(h: &Hosted) {
     f.recording = false;
     f.push("changes", summary);
     h.settle(&mut f);
+}
+
+/// A temporary folder of the agent's own below the system's, readable by the user only
+/// (v4 behaviour 39).
+fn private_tmp(agent: &str, n: u64) -> std::io::Result<PathBuf> {
+    static MADE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let made = MADE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.subsec_nanos())
+        .unwrap_or(0);
+    let dir = std::env::temp_dir().join(format!(
+        "ferris-idea-agent-{agent}-{}-{made}-{n}-{nanos}",
+        std::process::id()
+    ));
+    let mut b = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
+    b.create(&dir)?;
+    Ok(dir)
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -1271,6 +1495,7 @@ impl Hosted {
             needs_sign_in: f.needs_sign_in(),
             sign_in_retry: f.needs_sign_in() && f.sign_in_failed.is_some(),
             ide_tools: !self.mcp_servers.is_empty(),
+            sandbox: Some(lock(&self.child).summary()),
             signing: f.signing.clone(),
             sign_in_failure: f.sign_in_failure.clone(),
             pending_reason: f.reason.clone(),
@@ -1321,7 +1546,7 @@ impl Hosted {
     }
 
     fn kill(&self) {
-        let _ = lock(&self.child).kill();
+        let _ = lock(&self.child).child().kill();
     }
 
     /// Handles one line from the agent's stdout and answers what must be sent back.
@@ -1585,17 +1810,24 @@ impl Hosted {
             }
         } else if id.is_some() && id == f.prompt_id {
             f.prompt_id = None;
-            f.cancelling = false;
+            // The turn the person stopped stays Stopped, whatever reason the agent gives.
+            f.stopped_by_you = std::mem::take(&mut f.cancelling);
             f.turns += 1;
             if let Some(e) = error {
                 f.last_stop_reason = None;
-                f.needs_input = Some(format!("the agent answered the prompt with an error: {e}"));
+                // An agent that answers Stop with an error has still stopped.
+                if !f.stopped_by_you {
+                    f.needs_input =
+                        Some(format!("the agent answered the prompt with an error: {e}"));
+                }
                 return;
             }
             let reason = result["stopReason"].as_str().unwrap_or("").to_owned();
             f.needs_input = match reason.as_str() {
                 // A turn that ends with a question waits for the answer (`SPEC-0363` b. 32).
-                "end_turn" if f.ends_with_question() => Some("the agent asks you".into()),
+                "end_turn" if !f.stopped_by_you && f.ends_with_question() => {
+                    Some("the agent asks you".into())
+                }
                 "end_turn" | "cancelled" => None,
                 "max_tokens" => Some("the turn stopped at the token limit".into()),
                 "max_turn_requests" => {
@@ -1757,7 +1989,7 @@ fn read_stderr(h: Arc<Hosted>, stderr: impl Read) {
 
 fn watch_exit(h: Arc<Hosted>) {
     loop {
-        let status = lock(&h.child).try_wait();
+        let status = lock(&h.child).child().try_wait();
         match status {
             Ok(Some(status)) => {
                 // Let the reader take what the agent wrote before it ended.
@@ -1779,6 +2011,7 @@ fn watch_exit(h: Arc<Hosted>) {
                 lock(&h.stdin).take();
                 // A turn the process ended in the middle of still has its changes.
                 record_turn(&h);
+                let _ = std::fs::remove_dir_all(&h.tmp);
                 return;
             }
             Ok(None) => std::thread::sleep(Duration::from_millis(50)),
@@ -1812,6 +2045,72 @@ pub struct AgentHost {
     root: PathBuf,
     agents: Mutex<Vec<Arc<Hosted>>>,
     started: Mutex<u64>,
+    /// The test seam of `SPEC-0347` v3.2 behaviour 14a; only in this crate's unit tests.
+    #[cfg(test)]
+    unconfined: std::sync::atomic::AtomicBool,
+}
+
+/// An agent's process: inside the sandbox, or in this crate's unit tests on a machine without
+/// it, unconfined (`SPEC-0347` v3.2 behaviour 14a).
+enum Launched {
+    Sandboxed(SandboxedChild),
+    #[cfg(test)]
+    Unconfined(std::process::Child, ferris_idea_sandbox::Summary),
+}
+
+impl Launched {
+    fn child(&mut self) -> &mut std::process::Child {
+        match self {
+            Self::Sandboxed(s) => &mut s.child,
+            #[cfg(test)]
+            Self::Unconfined(c, _) => c,
+        }
+    }
+
+    fn summary(&self) -> ferris_idea_sandbox::Summary {
+        match self {
+            Self::Sandboxed(s) => s.summary(),
+            #[cfg(test)]
+            Self::Unconfined(_, s) => s.clone(),
+        }
+    }
+}
+
+/// Starts `plan` without the sandbox: the test seam of `SPEC-0347` v3.2 behaviour 14a, compiled
+/// into this crate's unit tests only.
+#[cfg(test)]
+fn unconfined_for_tests(plan: &SpawnPlan, tmp: &Path) -> std::io::Result<Launched> {
+    let mut cmd = std::process::Command::new(&plan.program);
+    cmd.args(&plan.args)
+        .current_dir(&plan.cwd)
+        .env_clear()
+        .envs(
+            plan.env
+                .iter()
+                .filter(|(k, _)| k != "TMPDIR")
+                .map(|(k, v)| (k, v)),
+        )
+        .env("TMPDIR", tmp)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let summary = ferris_idea_sandbox::Summary {
+        mechanism: ferris_idea_sandbox::Mechanism::Unsupported,
+        read: plan.sandbox.read.clone(),
+        write: plan.sandbox.write.clone(),
+        hosts: plan.sandbox.hosts.clone(),
+        proxy_port: None,
+        decisions: Vec::new(),
+        layers: None,
+    };
+    Ok(Launched::Unconfined(cmd.spawn()?, summary))
+}
+
+#[cfg(not(test))]
+fn unconfined_for_tests(_: &SpawnPlan, _: &Path) -> std::io::Result<Launched> {
+    Err(std::io::Error::other(
+        "agents never run without the sandbox",
+    ))
 }
 
 impl std::fmt::Debug for AgentHost {
@@ -1830,7 +2129,28 @@ impl AgentHost {
             root: canon(root),
             agents: Mutex::new(Vec::new()),
             started: Mutex::new(0),
+            #[cfg(test)]
+            unconfined: std::sync::atomic::AtomicBool::new(false),
         }
+    }
+
+    /// Test seam (`SPEC-0347` v3.2 behaviour 14a): where this machine cannot apply the sandbox,
+    /// this host starts agents unconfined, so the logic around them is tested everywhere.
+    /// Where the sandbox can be applied it is used as always.
+    #[cfg(test)]
+    pub(crate) fn unconfined_where_no_sandbox(&self) {
+        self.unconfined
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    #[cfg(test)]
+    fn unconfined_in_tests(&self) -> bool {
+        self.unconfined.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    #[cfg(not(test))]
+    fn unconfined_in_tests(&self) -> bool {
+        false
     }
 
     fn find(&self, id: &str) -> Result<Arc<Hosted>, String> {
@@ -1866,31 +2186,85 @@ impl AgentHost {
                 "{max_agents} agent(s) run already, the most the configuration allows (max_agents); stop one first"
             ));
         }
-        let mut cmd = Command::new(&plan.program);
-        cmd.args(&plan.args)
-            .current_dir(&plan.cwd)
-            .env_clear()
-            .envs(plan.env.iter().map(|(k, v)| (k, v)))
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        let mut child = crate::spawn::spawn(&mut cmd)
-            .map_err(|e| format!("starting `{}` failed: {e}", plan.program.display()))?;
-        let stdin = child.stdin.take();
-        let stdout = child.stdout.take();
-        let stderr = child.stderr.take();
+        let ready = sandbox_ready();
+        // Only this crate's unit tests, on a machine without the sandbox, start the agent
+        // unconfined (`SPEC-0347` v3.2 behaviour 14a); the product never does.
+        let unconfined = ready.is_err() && self.unconfined_in_tests();
+        if !unconfined {
+            ready.map_err(|why| {
+                format!(
+                    "agent `{}` is not started: its sandbox cannot be applied here ({why}); agents never run without it (SPEC-0347)",
+                    def.id
+                )
+            })?;
+        }
         let n = {
             let mut s = lock(&self.started);
             *s += 1;
             *s
         };
+        let tmp = private_tmp(&def.id, n).map_err(|e| {
+            format!(
+                "agent `{}` is not started: its temporary folder: {e}",
+                def.id
+            )
+        })?;
+        let refused = |why: String| {
+            let _ = std::fs::remove_dir_all(&tmp);
+            why
+        };
+        let mut policy = plan.sandbox.clone();
+        policy.write.push(tmp.clone());
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        let valid = policy.validate(home.as_deref()).map_err(|problems| {
+            refused(format!(
+                "agent `{}` is not started: its sandbox policy has problems: {}",
+                def.id,
+                problems
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            ))
+        })?;
+        let mut cmd = SandboxCommand::new(valid, &plan.program)
+            .args(&plan.args)
+            .current_dir(&plan.cwd)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        for (k, v) in plan.env.iter().filter(|(k, _)| k != "TMPDIR") {
+            cmd = cmd.env(k, v);
+        }
+        let cmd = cmd.env("TMPDIR", &tmp);
+        let launched = if unconfined {
+            unconfined_for_tests(&plan, &tmp).map_err(SandboxError::Io)
+        } else {
+            cmd.spawn().map(Launched::Sandboxed)
+        };
+        let mut launched = launched.map_err(|e| {
+            refused(match e {
+                SandboxError::Refused(m) => format!(
+                    "agent `{}` is not started: the sandbox refused it: {m}",
+                    def.id
+                ),
+                SandboxError::Io(e) => {
+                    format!("starting `{}` failed: {e}", plan.program.display())
+                }
+            })
+        })?;
+        let stdin = launched.child().stdin.take();
+        let stdout = launched.child().stdout.take();
+        let stderr = launched.child().stderr.take();
+        let summary = launched.summary();
         let h = Arc::new(Hosted {
             id: format!("{}-{n}", def.id),
             agent: def.id.clone(),
             root: self.root.clone(),
             started_at: unix_now(),
-            pid: child.id(),
-            child: Mutex::new(child),
+            pid: launched.child().id(),
+            child: Mutex::new(launched),
+            tmp,
             stdin: Mutex::new(stdin),
             facts: Mutex::new(Facts::default()),
             changed: Condvar::new(),
@@ -1904,9 +2278,24 @@ impl AgentHost {
             f.push(
                 "host",
                 format!(
-                    "started `{}` in {} (environment: {})",
+                    "started `{}` in {} inside the sandbox ({}; writes only {}; network: {}) (environment: {})",
                     plan.program.display(),
                     plan.cwd.display(),
+                    serde_json::to_value(summary.mechanism)
+                        .ok()
+                        .and_then(|v| v.as_str().map(str::to_owned))
+                        .unwrap_or_default(),
+                    summary
+                        .write
+                        .iter()
+                        .map(|p| p.display().to_string())
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                    if summary.hosts.is_empty() {
+                        "none".to_owned()
+                    } else {
+                        summary.hosts.join(", ")
+                    },
                     plan.env_names().join(", ")
                 ),
             );
@@ -2026,6 +2415,7 @@ impl AgentHost {
             let rpc = f.id();
             f.prompt_id = Some(rpc);
             f.needs_input = None;
+            f.stopped_by_you = false;
             f.refused.clear();
             if f.title.is_none() {
                 let line = text
@@ -2468,6 +2858,21 @@ mod tests {
         assert_eq!(f.output.back().unwrap().kind, "tool_call");
     }
 
+    /// Whether agents can be hosted here: always on macOS; elsewhere only where the sandbox can
+    /// be applied (`SPEC-0348` v4 behaviour 40), else the test only says why it ends early.
+    fn hostable() -> bool {
+        match sandbox_ready() {
+            Ok(()) => true,
+            Err(why) => {
+                if cfg!(target_os = "macos") {
+                    panic!("macOS always has a sandbox: {why}");
+                }
+                eprintln!("no agent is started here, its sandbox cannot be applied: {why}");
+                false
+            }
+        }
+    }
+
     /// The fake ACP agent: a POSIX shell script, no model, no network.
     fn fake_agent() -> AgentDef {
         AgentDef {
@@ -2479,6 +2884,7 @@ mod tests {
                 env!("CARGO_MANIFEST_DIR")
             )],
             env: vec![],
+            sandbox: Default::default(),
         }
     }
 
@@ -2537,6 +2943,7 @@ mod tests {
                 env!("CARGO_MANIFEST_DIR")
             )],
             env: vec![],
+            sandbox: Default::default(),
         };
         let p = plan(&def, root, |n| std::env::var_os(n)).unwrap();
         let id = host.start(&def, p, 2).unwrap();
@@ -2549,6 +2956,9 @@ mod tests {
     /// the agent, and sign-in buttons only while they apply.
     #[test]
     fn sign_in_shows_its_outcome() {
+        if !hostable() {
+            return;
+        }
         let root = workspace();
         let host = AgentHost::new(&root);
         let id = sign_in_agent(&host, &root);
@@ -2620,6 +3030,9 @@ mod tests {
     /// only when the configuration names it.
     #[test]
     fn sign_in_modes_models_title_and_ide_tools() {
+        if !hostable() {
+            return;
+        }
         let root = workspace();
         let host = AgentHost::new(&root);
         let def = AgentDef {
@@ -2631,6 +3044,7 @@ mod tests {
                 env!("CARGO_MANIFEST_DIR")
             )],
             env: vec![],
+            sandbox: Default::default(),
         };
         let mut config = HostConfig::default();
         let p = plan(&def, &root, |n| std::env::var_os(n)).unwrap();
@@ -2679,6 +3093,9 @@ mod tests {
 
     #[test]
     fn a_turn_records_every_changed_file_and_undo_puts_them_back() {
+        if !hostable() {
+            return;
+        }
         let root = workspace();
         std::fs::write(root.join("keep.txt"), "keep\n").unwrap();
         let host = AgentHost::new(&root);
@@ -2728,6 +3145,9 @@ mod tests {
 
     #[test]
     fn an_edit_request_carries_its_diff_and_a_repeat_of_a_refusal_is_marked() {
+        if !hostable() {
+            return;
+        }
         let root = workspace();
         std::fs::write(root.join("notes.txt"), "hello\n").unwrap();
         let host = AgentHost::new(&root);
@@ -2816,6 +3236,13 @@ mod tests {
         let p = plan(&def, &root, env).unwrap();
         assert_eq!(p.env_names(), vec!["PATH", "NODE_OPTIONS"]);
         assert_eq!(p.cwd, canon(&root));
+        // The sandbox: the workspace is the write root, the script's folder a read root (v4
+        // behaviour 38), `/bin` of `/bin/sh` is a system location, no hosts.
+        assert_eq!(p.sandbox.write, vec![canon(&root)]);
+        let fixtures = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures"));
+        assert!(p.sandbox.read.contains(&fixtures), "{:?}", p.sandbox);
+        assert!(!p.sandbox.read.contains(&PathBuf::from("/bin")));
+        assert!(p.sandbox.hosts.is_empty());
         def.command = PathBuf::from("/no/such/agent");
         assert!(
             plan(&def, &root, env)
@@ -2824,8 +3251,178 @@ mod tests {
         );
     }
 
+    /// `SPEC-0348` v4 AK-13: `[agent.sandbox]` must name absolute paths within the bounds; a start
+    /// whose sandbox cannot be applied is refused with the reason and nothing runs, and the dry
+    /// run's report names the problem.
+    #[test]
+    fn an_agent_whose_sandbox_cannot_be_applied_is_not_started() {
+        let parsed: HostConfig = toml::from_str(
+            "[[agent]]\nid = \"a\"\ncommand = \"/bin/sh\"\n[agent.sandbox]\nread = [\"rel\"]\n",
+        )
+        .unwrap();
+        assert!(parsed.check().unwrap_err().contains("must be absolute"));
+        let unknown = toml::from_str::<HostConfig>(
+            "[[agent]]\nid = \"a\"\ncommand = \"/bin/sh\"\n[agent.sandbox]\noff = true\n",
+        );
+        assert!(unknown.is_err(), "no key switches the sandbox off");
+
+        let root = workspace();
+        let host = AgentHost::new(&root);
+        let mut def = fake_agent();
+        let marker = root.join("ran");
+        def.args = vec!["-c".into(), format!("touch {}", marker.display())];
+        def.sandbox.read = vec![root.join("missing")];
+        let p = plan(&def, &root, |n| std::env::var_os(n)).unwrap();
+        let report = sandbox_report(&p);
+        assert_eq!(report.problems.len(), 1, "{report:?}");
+        let err = host.start(&def, p, 2).unwrap_err();
+        assert!(err.contains("is not started"), "{err}");
+        if sandbox_ready().is_ok() {
+            assert!(err.contains("missing"), "the problem is named: {err}");
+        }
+        if let Some(home) = std::env::var_os("HOME") {
+            def.sandbox.read = Vec::new();
+            def.sandbox.write = vec![PathBuf::from(home)];
+            let p = plan(&def, &root, |n| std::env::var_os(n)).unwrap();
+            assert!(!sandbox_report(&p).problems.is_empty());
+            assert!(
+                host.start(&def, p, 2)
+                    .unwrap_err()
+                    .contains("is not started")
+            );
+        }
+        if let Err(why) = sandbox_ready() {
+            let p = plan(&fake_agent(), &root, |n| std::env::var_os(n)).unwrap();
+            assert!(!sandbox_report(&p).ready);
+            let err = host.start(&fake_agent(), p, 2).unwrap_err();
+            assert!(
+                err.contains(&why) && err.contains("never run without it"),
+                "{err}"
+            );
+        }
+        assert!(host.list().is_empty());
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(!marker.exists(), "nothing ran");
+    }
+
+    /// `SPEC-0348` v4 AK-12 (macOS: the Seatbelt sandbox with the allowlist proxy): a hosted agent
+    /// writes its workspace and its private temporary folder and nothing else, reads nothing
+    /// outside its roots, has no direct network and reaches through the proxy only the listed
+    /// host; the snapshot shows the sandbox with the proxy's decisions, and the temporary folder
+    /// goes with the agent.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_hosted_agent_cannot_write_outside_its_workspace_or_reach_unlisted_hosts() {
+        use std::net::TcpListener;
+        let root = workspace();
+        let elsewhere = workspace();
+        let outside = elsewhere.join("escaped.txt");
+        let secret = elsewhere.join("secret.txt");
+        std::fs::write(&secret, "s3cr3t").unwrap();
+        let allowed = TcpListener::bind("127.0.0.1:0").unwrap();
+        let blocked = TcpListener::bind("127.0.0.1:0").unwrap();
+        blocked.set_nonblocking(true).unwrap();
+        let (ap, bp) = (
+            allowed.local_addr().unwrap().port(),
+            blocked.local_addr().unwrap().port(),
+        );
+        std::thread::spawn(move || {
+            if let Some(Ok(mut s)) = allowed.incoming().next() {
+                let mut head = Vec::new();
+                let mut b = [0u8; 512];
+                while !head.windows(4).any(|w| w == b"\r\n\r\n") {
+                    match s.read(&mut b) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => head.extend_from_slice(&b[..n]),
+                    }
+                }
+                let _ = s.write_all(b"HTTP/1.0 200 OK\r\nContent-Length: 2\r\n\r\nok");
+            }
+        });
+        let mut def = fake_agent();
+        def.args = vec![format!(
+            "{}/tests/fixtures/fake-acp-sandbox.sh",
+            env!("CARGO_MANIFEST_DIR")
+        )];
+        def.sandbox.hosts = vec![format!("127.0.0.1:{ap}")];
+        let host = AgentHost::new(&root);
+        let p = plan(&def, &root, |n| std::env::var_os(n)).unwrap();
+        let report = sandbox_report(&p);
+        assert!(report.ready && report.problems.is_empty(), "{report:?}");
+        let id = host.start(&def, p, 2).unwrap();
+        let s = settled(&host, &id);
+        assert_eq!(s.state, AgentState::WaitingForInput, "{s:?}");
+        let sb = s.sandbox.clone().unwrap();
+        assert_eq!(sb.mechanism, ferris_idea_sandbox::Mechanism::MacosSeatbelt);
+        assert!(sb.proxy_port.is_some());
+        assert_eq!(sb.hosts, vec![format!("127.0.0.1:{ap}")]);
+        let tmp = sb
+            .write
+            .iter()
+            .find(|p| {
+                p.file_name()
+                    .is_some_and(|n| n.to_string_lossy().starts_with("ferris-idea-agent-fake-"))
+            })
+            .cloned()
+            .expect("a private temporary folder");
+        assert!(tmp.is_dir());
+        let (_, entries, _) = host.read(&id, 0, OUTPUT_ENTRIES).unwrap();
+        assert!(
+            entries
+                .iter()
+                .any(|e| e.kind == "host" && e.text.contains("inside the sandbox (macos-seatbelt")),
+            "{entries:?}"
+        );
+        host.prompt(
+            &id,
+            &format!("probe {} {} {ap} {bp}", outside.display(), secret.display()),
+        )
+        .unwrap();
+        let s = host
+            .wait(&id, Duration::from_secs(30), |s| {
+                s.state != AgentState::Working
+            })
+            .unwrap();
+        assert_eq!(s.state, AgentState::Idle, "{s:?}");
+        assert_eq!(
+            messages(&host, &id),
+            "inside=ok tmp=ok outside=denied read=denied direct=denied allowed=ok blocked=denied"
+        );
+        assert!(root.join("inside.txt").is_file());
+        assert!(tmp.join("scratch.txt").is_file());
+        assert!(!outside.exists());
+        assert!(
+            matches!(blocked.accept(), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock),
+            "nothing reached the unlisted listener"
+        );
+        let decisions = host.snapshot(&id).unwrap().sandbox.unwrap().decisions;
+        assert!(
+            decisions
+                .iter()
+                .any(|d| d.allowed && d.destination == format!("127.0.0.1:{ap}")),
+            "{decisions:?}"
+        );
+        assert!(
+            decisions
+                .iter()
+                .any(|d| !d.allowed && d.destination == format!("127.0.0.1:{bp}")),
+            "{decisions:?}"
+        );
+        assert_eq!(host.stop(&id).unwrap().state, AgentState::Done);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while tmp.exists() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(!tmp.exists(), "the temporary folder goes with the agent");
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&elsewhere);
+    }
+
     #[test]
     fn a_turn_goes_from_waiting_for_input_through_working_to_idle() {
+        if !hostable() {
+            return;
+        }
         let root = workspace();
         let host = AgentHost::new(&root);
         let id = started(&host, &root);
@@ -2849,8 +3446,95 @@ mod tests {
         assert!(s.exited);
     }
 
+    /// Hand test 221 finding b: Stop ends the turn as Stopped, which lasts until the next
+    /// prompt (`SPEC-0363` behaviour 56).
+    #[test]
+    fn a_stopped_turn_stays_stopped_until_the_next_prompt() {
+        if !hostable() {
+            return;
+        }
+        let root = workspace();
+        let host = AgentHost::new(&root);
+        let id = started(&host, &root);
+        host.prompt(&id, "needs-approval").unwrap();
+        assert_eq!(settled(&host, &id).state, AgentState::WaitingForApproval);
+        host.cancel(&id).unwrap();
+        let s = settled(&host, &id);
+        assert_eq!(s.state, AgentState::Idle, "{s:?}");
+        assert_eq!(s.last_stop_reason.as_deref(), Some("cancelled"));
+        assert_eq!(
+            crate::ai_sessions::host_status(&s).0,
+            crate::ai_sessions::Status::Stopped
+        );
+        host.prompt(&id, "hello").unwrap();
+        let s = settled(&host, &id);
+        assert_eq!(
+            crate::ai_sessions::host_status(&s).0,
+            crate::ai_sessions::Status::Ready,
+            "{s:?}"
+        );
+        host.stop(&id).unwrap();
+    }
+
+    /// Hand test 221 finding a: a question through the agent's own tool, with its options
+    /// after it, waits for the person's answer (Needs input).
+    #[test]
+    fn a_question_through_the_agents_tool_needs_input() {
+        if !hostable() {
+            return;
+        }
+        let root = workspace();
+        let host = AgentHost::new(&root);
+        let id = started(&host, &root);
+        host.prompt(&id, "ask-question").unwrap();
+        let s = settled(&host, &id);
+        assert_eq!(s.state, AgentState::WaitingForInput, "{s:?}");
+        assert_eq!(s.detail, "the agent asks you");
+        assert_eq!(
+            crate::ai_sessions::host_status(&s).0,
+            crate::ai_sessions::Status::NeedsInput
+        );
+        host.stop(&id).unwrap();
+    }
+
+    /// A question followed by the answers it offers still ends with a question; a list that
+    /// is no answer of one does not.
+    #[test]
+    fn a_question_with_options_after_it_is_a_question() {
+        let mut f = Facts::default();
+        let turn = |f: &mut Facts, text: &str| {
+            f.push("prompt", "p");
+            f.push("message", text);
+        };
+        for asks in [
+            "Which file name do you want?",
+            "\nWhich file name do you want?\n- [1] a.txt\n- [2] b.txt\n",
+            "Which one?\n1. a.txt\n2) b.txt",
+            "Pick:\n- Shall I use a.txt?",
+        ] {
+            turn(&mut f, asks);
+            assert!(f.ends_with_question(), "{asks:?}");
+        }
+        for done in [
+            "Done.\n- [x] a.txt",
+            "Created:\n- a.txt\n- b.txt",
+            "Why? Because.",
+        ] {
+            turn(&mut f, done);
+            assert!(!f.ends_with_question(), "{done:?}");
+        }
+        assert!(is_option_line("- [1] a.txt"));
+        assert!(is_option_line("(b) no"));
+        assert!(is_option_line("12. twelve"));
+        assert!(!is_option_line("Which file?"));
+        assert!(!is_option_line("3.5 is the version"));
+    }
+
     #[test]
     fn a_permission_request_waits_for_an_answer_and_never_allows_always() {
+        if !hostable() {
+            return;
+        }
         let root = workspace();
         let host = AgentHost::new(&root);
         let id = started(&host, &root);
@@ -2888,6 +3572,9 @@ mod tests {
 
     #[test]
     fn stopping_cancels_a_waiting_request_and_ends_done() {
+        if !hostable() {
+            return;
+        }
         let root = workspace();
         let host = AgentHost::new(&root);
         let id = started(&host, &root);
@@ -2900,6 +3587,9 @@ mod tests {
 
     #[test]
     fn short_turns_garbage_refused_capabilities_and_crashes_have_their_states() {
+        if !hostable() {
+            return;
+        }
         let root = workspace();
         let host = AgentHost::new(&root);
         let id = started(&host, &root);

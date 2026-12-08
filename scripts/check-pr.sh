@@ -21,8 +21,9 @@
 # place; a change of Cargo.lock tests the crates that reach a changed package. Documents only
 # (docs/, changelog.d/, roadmap.d/, Markdown in the root): scripts/check-docs.sh alone; files no
 # crate reads (scripts/, .github/, …): format and lints.
-# The selection is scripts/ci-select.py, which the server CI uses too. Every run ends with
-# scripts/spec-number.sh check: new specifications and ADRs take free numbers.
+# The selection is scripts/ci-select.py, which the server CI uses too. When the tests include the
+# MCP crate, the run prints the room left in the tool-list budget (SPEC-0006 v62). Every run ends
+# with scripts/spec-number.sh check: new specifications and ADRs take free numbers.
 #
 # Steps stop at the first failure; every step ends with one line naming its duration.
 set -eu
@@ -115,7 +116,18 @@ echo "commit $(git rev-parse --short HEAD) on $(git rev-parse --abbrev-ref HEAD)
 if [ "$mode" != docs ]; then
   step "cargo fmt --all --check" cargo fmt --all --check
   step "cargo clippy --workspace --all-targets" cargo clippy --workspace --all-targets -- -D warnings
-  [ "$mode" = lint ] || step "$*" "$@"
+  if [ "$mode" != lint ]; then
+    # The MCP tool-list budget test writes the room left for new tools (SPEC-0006 v62 behaviour 26)
+    # when it runs, here and in the summary, so the author of a new tool sees it.
+    FERRIS_IDEA_TOOL_BUDGET_REPORT="$tmp/tool-budget"
+    export FERRIS_IDEA_TOOL_BUDGET_REPORT
+    step "$*" "$@"
+    if [ -s "$tmp/tool-budget" ]; then
+      cat "$tmp/tool-budget"
+      summary="$summary-- $(cat "$tmp/tool-budget")
+"
+    fi
+  fi
 fi
 step "scripts/check-docs.sh" scripts/check-docs.sh
 # A new specification or ADR takes a number no other file on the base uses and RESERVED.md does not

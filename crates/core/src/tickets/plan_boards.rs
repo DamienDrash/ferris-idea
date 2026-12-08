@@ -43,13 +43,16 @@ pub fn last_day_in(t: &Ticket, state: State) -> Option<Day> {
         .map(|e| Day::of_secs(e.time))
 }
 
-/// Backlog order (behaviour 61): priority (critical first), then age (older first), then key.
+/// Backlog order (behaviour 61, v7 behaviour 95): ranked items by rank, then priority (critical
+/// first), then age (older first), then key.
 pub fn backlog_order(a: &Ticket, b: &Ticket) -> std::cmp::Ordering {
-    (std::cmp::Reverse(a.item.priority), a.item.created, &a.key).cmp(&(
-        std::cmp::Reverse(b.item.priority),
-        b.item.created,
-        &b.key,
-    ))
+    super::rank::order(a, b).then_with(|| {
+        (std::cmp::Reverse(a.item.priority), a.item.created, &a.key).cmp(&(
+            std::cmp::Reverse(b.item.priority),
+            b.item.created,
+            &b.key,
+        ))
+    })
 }
 
 fn plannable(t: &Ticket) -> bool {

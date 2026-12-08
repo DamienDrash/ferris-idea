@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Mutex, RwLock, Weak};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -27,12 +27,21 @@ pub const NOT_SERVED: &str = "workspace-not-served";
 pub const AMBIGUOUS: &str = "workspace-ambiguous";
 /// The reason a session ends when its workspace grant is removed.
 pub const GRANT_REMOVED: &str = "workspace-grant-removed";
+/// The reason a session ends when its workspace is removed from the set (`SPEC-0364` v2
+/// behaviour 21).
+pub const REMOVED: &str = "workspace-removed";
+
+/// What a set gives every backend it makes: host families, the project room.
+type Bind = Arc<dyn Fn(&Backend) + Send + Sync>;
 
 /// The workspaces a paired device may open (`SPEC-0364` behaviours 11, 12).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Grants {
     /// A device paired before grants existed: the only workspace of a set of one, none otherwise.
     Legacy,
+    /// The process owner (`--stdio`, the `--wss` owner credential): every workspace of the set
+    /// with its own rights (`SPEC-0364` v2 behaviours 17, 18).
+    All,
     /// The canonical folders it was granted, each with its rights.
     Only(Vec<(PathBuf, Vec<Right>)>),
 }
@@ -48,6 +57,7 @@ impl Grants {
     ) -> Option<Vec<Right>> {
         match self {
             Self::Legacy => (count == 1).then(|| device.to_vec()),
+            Self::All => Some(device.to_vec()),
             Self::Only(list) => {
                 let root = root?;
                 let (_, granted) = list.iter().find(|(folder, _)| folder == root)?;
@@ -64,6 +74,7 @@ impl Grants {
 }
 
 /// One workspace of a set.
+#[derive(Clone)]
 pub struct Workspace {
     /// Its id (`SPEC-0364` behaviour 2).
     pub id: String,
@@ -86,7 +97,10 @@ impl Workspace {
 type Refused = (Option<Value>, RpcError, &'static str, Option<String>);
 
 struct Inner {
-    workspaces: Vec<Workspace>,
+    workspaces: RwLock<Vec<Workspace>>,
+    /// The settings of a workspace added later, and what binds its backend (`SPEC-0364` v2).
+    base: BackendConfig,
+    bind: Bind,
     hello_timeout: Duration,
     state_dir: Option<PathBuf>,
     /// The grants of every device that opened a session, by its peer name.
@@ -111,11 +125,15 @@ impl From<Backend> for WorkspaceSet {
                 |r| workspace_ids(&[r])[0].clone(),
             )
         });
-        let (hello_timeout, state_dir) = (config.hello_timeout, config.state_dir.clone());
+        let base = BackendConfig {
+            folder: None,
+            workspace: None,
+            ..config.clone()
+        };
         Self::assemble(
             vec![Workspace { id, root, backend }],
-            hello_timeout,
-            state_dir,
+            base,
+            Arc::new(|_: &Backend| {}),
         )
     }
 }
@@ -124,33 +142,39 @@ impl From<Backend> for WorkspaceSet {
 pub fn workspace_ids(roots: &[&Path]) -> Vec<String> {
     let mut out: Vec<String> = Vec::with_capacity(roots.len());
     for root in roots {
-        let name = root
-            .file_name()
-            .map(|n| n.to_string_lossy().to_lowercase())
-            .unwrap_or_default();
-        let mut base: String = name
-            .chars()
-            .map(|c| {
-                if c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '-' | '_' | '.') {
-                    c
-                } else {
-                    '-'
-                }
-            })
-            .take(40)
-            .collect();
-        if base.is_empty() {
-            base = "workspace".into();
-        }
-        let mut id = base.clone();
-        let mut n = 2;
-        while out.contains(&id) {
-            id = format!("{base}-{n}");
-            n += 1;
-        }
+        let id = next_id(root, &out);
         out.push(id);
     }
     out
+}
+
+/// The id of `root` among the ids `taken` (`SPEC-0364` behaviour 2): ids in use never change.
+fn next_id(root: &Path, taken: &[String]) -> String {
+    let name = root
+        .file_name()
+        .map(|n| n.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    let mut base: String = name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '-' | '_' | '.') {
+                c
+            } else {
+                '-'
+            }
+        })
+        .take(40)
+        .collect();
+    if base.is_empty() {
+        base = "workspace".into();
+    }
+    let mut id = base.clone();
+    let mut n = 2;
+    while taken.contains(&id) {
+        id = format!("{base}-{n}");
+        n += 1;
+    }
+    id
 }
 
 impl WorkspaceSet {
@@ -161,7 +185,7 @@ impl WorkspaceSet {
     pub fn build(
         folders: &[PathBuf],
         base: &BackendConfig,
-        bind: impl Fn(&Backend),
+        bind: impl Fn(&Backend) + Send + Sync + 'static,
     ) -> Result<Self, String> {
         if folders.is_empty() {
             return Err("a workspace set needs at least one folder".into());
@@ -218,67 +242,191 @@ impl WorkspaceSet {
                 }
             })
             .collect();
-        Ok(Self::assemble(
-            workspaces,
-            base.hello_timeout,
-            base.state_dir.clone(),
-        ))
+        let base = BackendConfig {
+            folder: None,
+            workspace: None,
+            ..base.clone()
+        };
+        Ok(Self::assemble(workspaces, base, Arc::new(bind)))
     }
 
-    fn assemble(
-        workspaces: Vec<Workspace>,
-        hello_timeout: Duration,
-        state_dir: Option<PathBuf>,
-    ) -> Self {
+    fn assemble(workspaces: Vec<Workspace>, base: BackendConfig, bind: Bind) -> Self {
         let inner = Arc::new(Inner {
-            workspaces,
-            hello_timeout,
-            state_dir,
+            hello_timeout: base.hello_timeout,
+            state_dir: base.state_dir.clone(),
+            workspaces: RwLock::new(Vec::new()),
+            base,
+            bind,
             grants: Mutex::default(),
         });
-        for ws in &inner.workspaces {
-            let weak = Arc::downgrade(&inner);
-            ws.backend.register(
-                "workspace",
-                "workspace.list",
-                Right::View,
-                Arc::new(move |call: &Call| list(&weak, call)),
-            );
+        for ws in &workspaces {
+            register_list(&inner, &ws.backend);
         }
+        *inner.workspaces.write().unwrap_or_else(|e| e.into_inner()) = workspaces;
         Self(inner)
     }
 
-    /// The workspaces, in command-line order.
-    pub fn workspaces(&self) -> &[Workspace] {
-        &self.0.workspaces
+    /// The workspaces now, in the order they were given and added.
+    pub fn workspaces(&self) -> Vec<Workspace> {
+        self.0
+            .workspaces
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     /// The backend of workspace `id`.
-    pub fn backend(&self, id: &str) -> Option<&Backend> {
-        self.0
-            .workspaces
-            .iter()
+    pub fn backend(&self, id: &str) -> Option<Backend> {
+        self.workspaces()
+            .into_iter()
             .find(|w| w.id == id)
-            .map(|w| &w.backend)
+            .map(|w| w.backend)
+    }
+
+    /// Adds `folder` as a workspace while the set is served (`SPEC-0364` v2 behaviour 20):
+    /// refused, naming the folder, as behaviour 3 says against the current set. Answers its id;
+    /// the ids in use stay.
+    pub fn add(&self, folder: &Path) -> Result<String, String> {
+        let added = self.try_add(folder);
+        let (target, outcome) = match &added {
+            Ok(id) => (id.clone(), "added"),
+            Err(_) => (folder.display().to_string(), "refused"),
+        };
+        self.audit_event("workspace.add", Some(&target), outcome);
+        let root = added.as_ref().ok().and(std::fs::canonicalize(folder).ok());
+        if let Some(root) = root {
+            self.changed(&root);
+        }
+        added
+    }
+
+    fn try_add(&self, folder: &Path) -> Result<String, String> {
+        let root =
+            std::fs::canonicalize(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
+        if !root.is_dir() {
+            return Err(format!("{} is not a folder", folder.display()));
+        }
+        let mut list = self.0.workspaces.write().unwrap_or_else(|e| e.into_inner());
+        if list.len() >= MAX_WORKSPACES {
+            return Err(format!(
+                "{} cannot be added: one process serves at most {MAX_WORKSPACES} folders",
+                folder.display()
+            ));
+        }
+        for w in list.iter() {
+            let Some(other) = w.root.as_deref() else {
+                continue;
+            };
+            if other == root {
+                return Err(format!("{} is served already", folder.display()));
+            }
+            if root.starts_with(other) || other.starts_with(&root) {
+                return Err(format!(
+                    "{} and the served {} are nested: a session of the outer folder would reach \
+                     the inner one without its grant",
+                    folder.display(),
+                    other.display()
+                ));
+            }
+        }
+        let taken: Vec<String> = list.iter().map(|w| w.id.clone()).collect();
+        let id = next_id(&root, &taken);
+        let backend = Backend::new(BackendConfig {
+            folder: Some(root.clone()),
+            workspace: Some(id.clone()),
+            ..self.0.base.clone()
+        });
+        (self.0.bind)(&backend);
+        register_list(&self.0, &backend);
+        list.push(Workspace {
+            id: id.clone(),
+            root: Some(root),
+            backend,
+        });
+        Ok(id)
+    }
+
+    /// Removes the workspace with id or folder `key` (`SPEC-0364` v2 behaviour 21): its sessions
+    /// end with [`REMOVED`]; the last workspace stays. Answers its id.
+    pub fn remove(&self, key: &str) -> Result<String, String> {
+        let removed = self.try_remove(key);
+        let (target, outcome) = match &removed {
+            Ok(w) => (w.id.clone(), "removed"),
+            Err(_) => (key.to_owned(), "refused"),
+        };
+        self.audit_event("workspace.remove", Some(&target), outcome);
+        let w = removed?;
+        w.backend.retire(REMOVED);
+        if let Some(root) = &w.root {
+            self.changed(root);
+        }
+        Ok(w.id)
+    }
+
+    fn try_remove(&self, key: &str) -> Result<Workspace, String> {
+        let canonical = std::fs::canonicalize(key).ok();
+        let mut list = self.0.workspaces.write().unwrap_or_else(|e| e.into_inner());
+        let i = list
+            .iter()
+            .position(|w| {
+                w.id == key
+                    || w.root.as_deref() == Some(Path::new(key))
+                    || (canonical.is_some() && w.root == canonical)
+            })
+            .ok_or_else(|| format!("no workspace {key} is served"))?;
+        if list.len() == 1 {
+            return Err(format!(
+                "{key} is the last workspace: a set keeps one workspace"
+            ));
+        }
+        Ok(list.remove(i))
+    }
+
+    /// After the set changed around `root` (`SPEC-0364` v2 behaviours 22, 24): devices without a
+    /// grant list keep a workspace only in a set of one; the sessions whose `workspace.list`
+    /// changes are told `workspace.changed`; guests and other devices hear nothing.
+    fn changed(&self, root: &Path) {
+        let all = self.workspaces();
+        let grants = self.0.grants.lock().map(|g| g.clone()).unwrap_or_default();
+        if all.len() > 1 {
+            for (name, g) in &grants {
+                if *g == Grants::Legacy {
+                    for w in &all {
+                        w.backend.end_sessions_why(name, GRANT_REMOVED);
+                    }
+                }
+            }
+        }
+        for w in &all {
+            w.backend
+                .notify_where("workspace.changed", json!({}), |peer| match peer {
+                    None => true,
+                    Some(name) => grants.get(name).is_some_and(|g| match g {
+                        Grants::All => true,
+                        Grants::Only(list) => list.iter().any(|(f, _)| f == root),
+                        Grants::Legacy => false,
+                    }),
+                });
+        }
     }
 
     /// Ends every session of the devices whose name starts with `prefix` (revocation).
     pub fn end_sessions_of(&self, prefix: &str) {
-        for ws in &self.0.workspaces {
+        for ws in &self.workspaces() {
             ws.backend.end_sessions_of(prefix);
         }
     }
 
     /// Ends those sessions with `why` in the log.
     pub fn end_sessions_why(&self, prefix: &str, why: &str) {
-        for ws in &self.0.workspaces {
+        for ws in &self.workspaces() {
             ws.backend.end_sessions_why(prefix, why);
         }
     }
 
     /// Posts a notice to every session of every workspace.
     pub fn post_notice(&self, kind: &str, title: &str, detail: Option<&str>) {
-        for ws in &self.0.workspaces {
+        for ws in &self.workspaces() {
             ws.backend.post_notice(kind, title, detail);
         }
     }
@@ -294,9 +442,10 @@ impl WorkspaceSet {
                 }
             }
         }
-        let count = self.0.workspaces.len();
+        let all = self.workspaces();
+        let count = all.len();
         let mut ended = false;
-        for ws in &self.0.workspaces {
+        for ws in &all {
             match grants.rights_in(ws.root.as_deref(), device, count) {
                 None => {
                     let before = ws.backend.sessions();
@@ -313,6 +462,62 @@ impl WorkspaceSet {
     /// (`SPEC-0364` behaviours 4–7); the workspace's backend serves the rest with the device's
     /// rights there. A refused hello is answered and the connection closed.
     pub fn serve_device(&self, transport: Transport, peer: Peer, grants: Grants) {
+        self.serve_routed(transport, peer, grants, false);
+    }
+
+    /// Serves one connection of the process owner (`serve --stdio`, `SPEC-0364` v2 behaviour 17):
+    /// its hello chooses any workspace of the set, and the session has the owner's rights there.
+    pub fn serve_owner(&self, transport: Transport) {
+        let peer = Peer {
+            name: self
+                .workspaces()
+                .first()
+                .map_or_else(|| "local".to_owned(), |w| w.backend.config().peer.clone()),
+            rights: Right::ALL.to_vec(),
+        };
+        self.serve_routed(transport, peer, Grants::All, true);
+    }
+
+    /// The canonical folder of the workspace whose project room has `link` as a live anonymous
+    /// link (`SPEC-0364` v2 behaviour 18).
+    pub fn anonymous_link_root(&self, link: &str) -> Option<PathBuf> {
+        self.workspaces()
+            .into_iter()
+            .find(|w| w.backend.anonymous_link_live(link))
+            .and_then(|w| w.root)
+    }
+
+    /// The number of live sessions in all workspaces.
+    pub fn sessions(&self) -> usize {
+        self.workspaces().iter().map(|w| w.backend.sessions()).sum()
+    }
+
+    /// Waits until every workspace that ever had a session has none, or `limit` passed.
+    pub fn wait_idle(&self, limit: Duration) -> bool {
+        let deadline = Instant::now().checked_add(limit);
+        loop {
+            if self.workspaces().iter().any(|w| w.backend.sessions() > 0) {
+                let left = deadline.map_or(limit, |d| d.saturating_duration_since(Instant::now()));
+                if left.is_zero() {
+                    return false;
+                }
+                std::thread::sleep(left.min(Duration::from_millis(200)));
+                continue;
+            }
+            return true;
+        }
+    }
+
+    /// Writes one line to the shared audit log (through the first workspace's backend).
+    pub fn audit_event(&self, method: &str, target: Option<&str>, outcome: &str) {
+        if let Some(w) = self.workspaces().first() {
+            w.backend.audit_event(method, target, outcome);
+        }
+    }
+
+    /// Serves a connection routed by its first message; `owner` sessions run as the backend's
+    /// own peer (no device), the others as `peer`.
+    fn serve_routed(&self, transport: Transport, peer: Peer, grants: Grants, owner: bool) {
         let Transport {
             mut reader,
             mut writer,
@@ -347,23 +552,22 @@ impl WorkspaceSet {
             }
         };
         started.store(true, Ordering::SeqCst);
-        match self.route(&first, &peer, &grants) {
+        let all = self.workspaces();
+        match self.route(&all, &first, &peer, &grants) {
             Ok((i, frame, rights)) => {
                 if let Ok(mut known) = self.0.grants.lock() {
                     known.insert(peer.name.clone(), grants);
                 }
-                let peer = Peer {
+                let peer = (!owner).then_some(Peer {
                     name: peer.name,
                     rights,
-                };
+                });
                 let transport = Transport {
                     reader,
                     writer,
                     closer,
                 };
-                self.0.workspaces[i]
-                    .backend
-                    .serve_opened(transport, frame, Some(peer));
+                all[i].backend.serve_opened(transport, frame, peer);
             }
             Err(refused) => {
                 let (id, e, reason, asked) = *refused;
@@ -383,11 +587,11 @@ impl WorkspaceSet {
     /// The workspace a first frame goes to, the frame to hand on and the device's rights there.
     fn route(
         &self,
+        all: &[Workspace],
         first: &Frame,
         peer: &Peer,
         grants: &Grants,
     ) -> Result<(usize, Frame, Vec<Right>), Box<Refused>> {
-        let all = &self.0.workspaces;
         let count = all.len();
         let rights_at = |i: usize| grants.rights_in(all[i].root.as_deref(), &peer.rights, count);
         let Some(Ok(Message::Request { id, method, params })) = first.text().map(Message::parse)
@@ -528,6 +732,17 @@ impl WorkspaceSet {
     }
 }
 
+/// Registers `workspace.list` on a backend of the set.
+fn register_list(inner: &Arc<Inner>, backend: &Backend) {
+    let weak = Arc::downgrade(inner);
+    backend.register(
+        "workspace",
+        "workspace.list",
+        Right::View,
+        Arc::new(move |call: &Call| list(&weak, call)),
+    );
+}
+
 /// `workspace.list` (`SPEC-0364` behaviour 8): the workspaces the calling session's device may
 /// open; every workspace for a session that is not a device's.
 fn list(set: &Weak<Inner>, call: &Call) -> Result<Value, RpcError> {
@@ -541,10 +756,14 @@ fn list(set: &Weak<Inner>, call: &Call) -> Result<Value, RpcError> {
     let peer = backend.session_peer(call.session.id());
     let grants = inner.grants.lock().ok().and_then(|g| g.get(&peer).cloned());
     let rights = backend.session_rights(call.session.id());
-    let count = inner.workspaces.len();
-    let own = backend.config().workspace.clone();
-    let items: Vec<Value> = inner
+    let all = inner
         .workspaces
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    let count = all.len();
+    let own = backend.config().workspace.clone();
+    let items: Vec<Value> = all
         .iter()
         .filter(|w| {
             grants

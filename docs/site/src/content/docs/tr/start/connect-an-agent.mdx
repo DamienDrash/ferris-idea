@@ -1,0 +1,295 @@
+---
+# translation-of: docs/site/src/content/docs/start/connect-an-agent.mdx blob: c0c44d3bba87efa981f24e5dd9eee0b77faa62e5 review: needed
+title: Bir yapay zekâ ajanı bağla
+description: Claude Code'u, Cursor'u veya başka bir MCP istemcisini bir projeye bağla, ilk çağrısının reddedildiğini gör, yetkiyi ver ve çağrıyı günlükte bul.
+sidebar:
+  order: 4
+---
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+import Command from '../../../../components/Command.astro';
+import FlowDiagram from '../../../../components/FlowDiagram.astro';
+import ToolExplorer from '../../../../components/ToolExplorer.astro';
+import Status from '../../../../components/Status.astro';
+
+Ferris IDEA, işlemlerini yapay zekâ ajanlarına Model Context Protocol (MCP) üzerinden araçlar olarak
+sunar. Ajanının yapılandırmasına tek bir girdi eklersin ve ajan projede hemen okuyabilir, arayabilir
+ve değişiklikleri önizleyebilir. Yaptığı her değişiklik, proje başına verdiğin bir yetkiyi denetler.
+
+| Giriş yolu | Durum |
+|---|---|
+| Standart girdi ve çıktı üzerinden MCP (`ferris-idea mcp`), pencere gerekmez | <Status is="works" /> |
+| Çalışan pencereden HTTP üzerinden MCP, editördeki kaydedilmemiş metninle birlikte | <Status is="experimental" /> |
+| Pencereye kendi IDE'si olarak bağlanan Claude Code, pencerede diff'lerle | <Status is="experimental" /> (macOS ve Linux) |
+
+Proje Claude Code ile geliştiriliyor ve elle test ediliyor. Diğer istemciler aynı sunucu girdisini
+kullanır ve çalışmaları bekleniyor; proje onları henüz test etmedi.
+
+<FlowDiagram
+  label="İlk ajan oturumun"
+  steps={[
+    { title: 'Sunucuyu ekle', text: 'İstemcide tek bir girdi: ferris-idea programı, mcp sözcüğü ve projenin mutlak yolu.' },
+    { title: 'Ajan okur', text: 'Başta dokuz çekirdek araç sunulur: workspace_info, list_files, read_file, search_in_files ve diğerleri. Okumak yetki gerektirmez.' },
+    { title: 'Ajan bir şeyi değiştirmek ister', text: 'Çağrı, write gibi bir yetki gerektirir.', no: 'Reddedildi: yanıt eksik yetkiyi ve eklenmesi gereken girdinin tam hâlini söyler. Hiçbir şey değişmez.' },
+    { title: 'Yetkiyi verirsin', text: 'Ayarlar klasöründeki agent-permissions.toml içinde bir [[workspace]] girdisi.' },
+    { title: 'Çağrı geçer ve günlüğe yazılır', text: '.ferris-idea/agent-log.jsonl içindeki bir satır aracı, denetlenen yetkileri ve sonucu söyler.' },
+  ]}
+  caption="Yetkiler ayarlar klasöründe durur. Projenin içindeki bir dosya bir ajana asla bir şey vermez."
+/>
+
+## Başlamadan önce
+
+- Ferris IDEA kurulu ([Kur](/tr/start/install/)). MCP istemcileri sunucuları kısa bir `PATH` ile
+  başlatır, bu yüzden aşağıdaki her girdi programın mutlak yolunu kullanır: macOS'ta
+  `/Applications/FerrisIDEA.app/Contents/MacOS/ferris-idea`, Debian paketinden `/usr/bin/ferris-idea`,
+  ya da AppImage'ı nereye koyduysan orası.
+- Proje klasörü mevcut. Onun mutlak yolunu kullan.
+- API anahtarı, hesap veya ortam değişkeni gerekmez. Sunucu senin bilgisayarında çalışır ve yalnızca
+  onu başlatan istemciyle konuşur.
+
+## Sunucuyu istemcine ekle
+
+<Tabs syncKey="mcp-client">
+<TabItem label="Claude Code">
+
+Bunu proje klasöründe çalıştır:
+
+<Command
+  macos='claude mcp add ferris-idea -- /Applications/FerrisIDEA.app/Contents/MacOS/ferris-idea mcp "$PWD"'
+  linux='claude mcp add ferris-idea -- /usr/bin/ferris-idea mcp "$PWD"'
+  container={'claude mcp add ferris-idea -- docker run -i --rm -v "$PWD:/workspace" ghcr.io/damiendrash/ferris-idea'}
+  note="Tested with v1.6.0 on 2026-12-04."
+/>
+
+`--scope project` ile Claude Code, girdiyi bunun yerine klasördeki `.mcp.json` dosyasına yazar;
+böylece proje ile paylaşılır. Ardından sunucuyu kullanıp kullanmayacağını bir kez sorar; oradaki bir
+sonraki `claude` başlatışında bu soruyu yanıtla. `claude mcp list` sunucuyu ve durumunu gösterir.
+
+</TabItem>
+<TabItem label="Cursor">
+
+Bunu projedeki `.cursor/mcp.json` dosyasına, ya da her proje için `~/.cursor/mcp.json` dosyasına koy:
+
+```json
+{
+  "mcpServers": {
+    "ferris-idea": {
+      "command": "/Applications/FerrisIDEA.app/Contents/MacOS/ferris-idea",
+      "args": ["mcp", "/absolute/path/to/project"]
+    }
+  }
+}
+```
+
+Linux'ta `command`, `/usr/bin/ferris-idea` olur. Bu Cursor'un kendi biçimidir; proje Cursor'u henüz
+test etmedi.
+
+</TabItem>
+<TabItem label="Claude Desktop">
+
+`ferris-idea-mcp-<version>.mcpb` dosyasını
+[en yeni sürümden](https://github.com/DamienDrash/ferris-idea/releases/latest) indir ve aç. Claude
+Desktop eklentiyi kurar ve **Project folder** (proje klasörü) sorar. Paket Ferris IDEA'nın bir
+kopyasını içermez; kurduğun Ferris IDEA'yı başlatır. Ferris IDEA başka bir yerdeyse, eklentinin
+ayarlarında **Ferris IDEA program** alanını ayarla.
+
+Bir yapılandırma dosyasını tercih ediyorsan, Cursor sekmesindeki `mcpServers` girdisi
+`claude_desktop_config.json` dosyasına girer (macOS'ta `~/Library/Application Support/Claude/`
+içinde); ardından Claude Desktop'u yeniden başlat.
+
+</TabItem>
+<TabItem label="VS Code">
+
+VS Code, anahtar olarak `servers` ile çalışma alanındaki `.vscode/mcp.json` dosyasını okur:
+
+```json
+{
+  "servers": {
+    "ferris-idea": {
+      "type": "stdio",
+      "command": "/Applications/FerrisIDEA.app/Contents/MacOS/ferris-idea",
+      "args": ["mcp", "${workspaceFolder}"]
+    }
+  }
+}
+```
+
+Bu VS Code'un kendi biçimidir; proje VS Code'u henüz test etmedi.
+
+</TabItem>
+<TabItem label="Diğer istemciler">
+
+Bir sunucuyu standart girdi ve çıktı üzerinden başlatan her MCP istemcisi bu girdiyle çalışır:
+
+```json
+{
+  "mcpServers": {
+    "ferris-idea": {
+      "command": "/absolute/path/to/ferris-idea",
+      "args": ["mcp", "/absolute/path/to/project"]
+    }
+  }
+}
+```
+
+Ferris IDEA kurulu değilse, konteyner aynı şeyi bağlanan (mount) klasör için yapar (pencere yok, ve
+içinde Git, derleyiciler veya dil sunucuları gibi programlar yok):
+
+```json
+{
+  "mcpServers": {
+    "ferris-idea": {
+      "command": "docker",
+      "args": ["run", "-i", "--rm", "-v", "/absolute/path/to/project:/workspace", "ghcr.io/damiendrash/ferris-idea"]
+    }
+  }
+}
+```
+
+</TabItem>
+</Tabs>
+
+İstemciyi yeniden başlat veya sunucularını yeniden yükle. Ajana şuna benzer bir şey sor: "What is
+this project? Use the ferris-idea tools." ("Bu proje ne? ferris-idea araçlarını kullan."). Ajan
+`workspace_info` ve `list_files` ile yanıt verir.
+
+:::caution[`--trust` seçeneğini kendi başına ekleme]
+`ferris-idea mcp <folder> --trust`, o çalıştırma için klasöre güvenir; böylece projenin derleme
+betikleri ve çalıştırma yapılandırmaları çalışabilir. Bir projeye, ona göz attıktan sonra güven:
+[projeye güven](/tr/start/first-project/#trust-the-project-or-keep-safe-mode) (İngilizce).
+:::
+
+## İlk dokuzdan fazla araç
+
+Başta ajan dokuz çekirdek aracı ve programın tüm araçlarında arama yapıp ajanın ihtiyaç duyduklarını
+açan `find_tools` aracını görür. Baştan daha fazlasını sunmak için argümanlara gruplarla birlikte
+`--tools` ekle: `["mcp", "/path/to/project", "--tools", "vcs,run"]`, ya da `all`.
+
+Gruplar şunlardır: `core`, `files`, `navigation`, `editing`, `inspections`, `run`, `debug`, `vcs`,
+`database`, `web`, `containers`, `remote` ve `ide`. Bir aracı sunmak hiçbir yetki vermez: bir şeyi
+değiştiren bir araç yine de kendi yetkisine ihtiyaç duyar.
+
+## İlk reddedilen çağrı ve yetki verme
+
+Ajandan bir dosyayı değiştirmesini iste. Çağrı reddedilir ve yanıt ne yapman gerektiğini söyler:
+
+```text
+not granted: this workspace does not grant agents the `write` right (create, change, move or
+delete files of the workspace); nobody was asked. Only the user can grant it: answer "Always for
+This Workspace" when the Ferris IDEA window asks a client of its MCP server over HTTP, or add to
+~/.config/ferris-idea/agent-permissions.toml:
+
+[[workspace]]
+path = "/Users/you/Projects/demo-shop"
+allow = ["write"]
+
+Use dry_run to see what would happen.
+```
+
+1. Ayarlar klasöründeki `agent-permissions.toml` dosyasını aç: macOS ve Linux'ta
+   `~/.config/ferris-idea/` (ya da `$XDG_CONFIG_HOME/ferris-idea/`, ya da `FERRIS_IDEA_CONFIG_DIR`
+   içindeki klasör). Yoksa oluştur.
+2. Mesajın söylediği girdiyi ekle. Yalnızca görevin gerektirdiği yetkileri ver; her biri
+   Grant rights to an agent{/* link: /guides/ai/rights/ */} (İngilizce) sayfasında açıklanıyor.
+
+   ```toml
+   [[workspace]]
+   path = "/Users/you/Projects/demo-shop"
+   allow = ["write"]
+   ```
+
+3. Ajana yeniden sor. Dosya her oturum ve her çağrı için yeniden okunur; hiçbir şeyin yeniden
+   başlatılması gerekmez.
+
+Ajan kendisine neyin verildiğini `agent_permissions` aracıyla denetleyebilir: araç yetkilerle,
+okuduğu dosyayla ve içindeki olası bir `problem` ile yanıt verir. Hatalı bir dosya hiçbir şey vermez,
+ve projenin içindeki bir izin dosyası yok sayılır.
+
+Kod çalıştıran yetkiler, yani `run`, `debug` ve `trust`, ayrıca güvenilen bir proje gerektirir.
+Güvenli modda (safe mode) çağrı, yetkiler ne olursa olsun `Safe mode: … is not trusted` ile reddedilir.
+
+## Günlüğü oku
+
+Bir şeyi değiştiren bir aracın her çağrısı, reddedilen çağrılar ve dry run'lar dahil, projedeki
+`.ferris-idea/agent-log.jsonl` dosyasında bir satır bırakır:
+
+```json
+{"time":1796345464,"tool":"copy_file","caller":"mcp:claude-code","call":true,"changes":["files"],"dry_run":false,"rights":[{"right":"write","given":false}],"database":[],"targets":{"path":"src/main.rs","new_name":"copy.rs","dry_run":false},"lengths":{"target_dir":3},"result":"refused"}
+{"time":1796345470,"tool":"copy_file","caller":"mcp:claude-code","call":true,"changes":["files"],"dry_run":false,"rights":[{"right":"write","given":true}],"database":[],"targets":{"path":"src/main.rs","new_name":"copy.rs","dry_run":false},"lengths":{"target_dir":3},"result":"ok"}
+```
+
+`caller`, `mcp:` ve istemcinin verdiği addır; `result` ise `ok`, `refused` veya `error` olur. Günlük
+adları ve uzunlukları tutar; dosya içeriklerini, komutları veya değerleri asla tutmaz. Denetimlerin
+birbirine nasıl oturduğu: [Bir ajanın çağrısı nasıl denetlenir](/tr/explanation/agent-calls/)
+(İngilizce).
+
+## HTTP üzerinden, pencereyle bağlan
+
+<Status is="experimental" /> Standart girdi ve çıktı üzerinden ajan diskteki dosyalarla çalışır.
+Pencerede açık olanları, henüz kaydetmediğin metin dahil, görebilmesi için onu HTTP üzerinden
+pencereye bağla:
+
+1. Ferris IDEA'da **Settings › Tools › AI Assistant** sayfasını aç ve **Serve MCP to local agents
+   over HTTP** seçeneğini aç. Hemen başlar.
+2. Pencere yalnızca `127.0.0.1` üzerinde, sistemin seçtiği bir portta dinler ve her başlatmada yeni
+   bir token oluşturur. İkisini de ayarlar klasöründeki `mcp-http/<pid>.json` dosyasına yazar: `url`,
+   `token` ve hazır `header` satırı, artı açık her proje için bir `url`.
+3. URL'yi ve header'ı istemciye ver. Claude Code için:
+
+   ```sh
+   claude mcp add --transport http ferris-idea "http://127.0.0.1:<port>/mcp?tools=all" \
+     --header "Authorization: Bearer <token>"
+   ```
+
+   `?tools=` kısmı araç gruplarını seçer; Claude Code, HTTP üzerinden `find_tools` sonrasında araç
+   listesini yeniden yüklemez.
+
+HTTP üzerinden eksik bir yetki hemen bir retle sonuçlanmaz: pencere sana
+**Allow "&lt;client&gt;" the right "write" in workspace "demo-shop"?** diye sorar; seçenekler
+**Deny** (varsayılan), **Allow Once** ve **Always for This Workspace**'tir; sonuncusu girdiyi senin
+yerine izin dosyana yazar. 2 dakika içinde kimse yanıt vermezse bu hayır sayılır.
+
+Token'ı bir issue'ya veya bir sohbete yapıştırma. Port ve token her başlatmada değiştiği için, Ferris
+IDEA'yı yeniden başlattıktan sonra istemcideki girdiyi güncelle.
+
+## Ferris IDEA terminalinde Claude Code
+
+`claude` komutunu Ferris IDEA'nın bir terminal sekmesinde başlat (**View › Tool Windows › Terminal**,
+macOS'ta <kbd>⌥</kbd><kbd>F12</kbd>, Linux'ta <kbd>Alt</kbd><kbd>F12</kbd>). Pencereye kendiliğinden
+bağlanır ve durum çubuğu **Claude Code connected** gösterir. Bundan sonra:
+
+- Claude Code'un önerdiği bir değişiklik, **Accept** ve **Reject** düğmeleriyle bir diff olarak,
+  **Claude Code proposes a change to …** başlığıyla açılır; Claude Code dosyayı ancak **Accept**
+  sonrasında yazar.
+- Editörün bağlam menüsündeki (ve **Tools › AI Assistant** altındaki) **Send to Claude Code**, seçili
+  satırları gönderir.
+
+Ferris IDEA dışında başlatıldığında Claude Code pencereyi `/ide` altında listeler. Bu bağlantı MCP'den
+ayrıdır: araçlar için MCP sunucusunu yukarıdaki gibi ekle. Windows'ta başlamaz.
+
+## Çalışmadığında
+
+- **İstemci sunucuyu başarısız olarak gösteriyor.** Girdideki komutu bir terminalde çalıştır. Sessizce
+  beklemesi gerekir; bir istemci olmadan başlatıldığında `error: connection closed: initialize
+  request` ile biter, bu da program ve klasörün doğru olduğu anlamına gelir. Olağan neden göreli bir
+  yol ya da istemcinin `PATH` içinde bulamadığı bir programdır.
+- **`… is a file, not a project folder`.** Girdi bir dosyayı gösteriyor. Proje klasörünü ver.
+- **`unknown tool group "…"`.** Mesaj bilinen grupları listeler.
+- **`not granted: …`.** Mesajın söylediği girdiyi, yukarıdaki gibi ekle.
+- **`withheld: '.env' is on the list of files whose names commonly hold secrets`.** Böyle dosyaları
+  okumak `secret-read` yetkisini gerektirir.
+- **`Safe mode: … is not trusted`.** Projeye güven; kodunu çalıştırmak için yetkiler tek başına
+  yetmez.
+- **`no window: this MCP server runs without the Ferris IDEA window`.** Araç pencere üzerinde çalışır
+  (editör sekmeleri, projeleri kapatma) ve HTTP üzerinden bağlantıya ihtiyaç duyar.
+- **HTTP 401 yanıtı veriyor.** Token eski: Ferris IDEA yeniden başlatıldı. Yenisini
+  `mcp-http/<pid>.json` dosyasından oku. Reddedilen bir bağlantı, ayarın kapalı olduğu, pencerenin
+  kapalı olduğu ya da portun değiştiği anlamına gelir.
+
+## Ajanlar için
+
+Çekirdek küme, izinlerini okuyan ve değiştiren araçlar ve pencere bağlantısı (araç açıklamaları
+İngilizce):
+
+<ToolExplorer names={['workspace_info', 'list_files', 'read_file', 'search_in_files', 'find_symbol_locations', 'file_diagnostics', 'replace_text_in_file', 'find_tools', 'agent_permissions', 'project_trust', 'claude_code_link', 'claude_code_mention']} />
+
+Tüm araçlar, aranabilir: [MCP araçları](/tr/reference/mcp-tools/) (İngilizce).

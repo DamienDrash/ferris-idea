@@ -254,7 +254,8 @@ fn write_programs(dir: &Path) {
     let claude = format!(
         "{common}\
 case \"$1\" in\n\
-  auth) [ \"$2\" = status ] && echo '{{\"loggedIn\":true}}'; exit 0;;\n\
+  --version) echo '2.1.334 (Claude Code)'; exit 0;;\n\
+  auth) [ \"$2\" = status ] && echo '{{\"loggedIn\":true,\"authMethod\":\"claude.ai\",\"apiProvider\":\"firstParty\",\"subscriptionType\":\"max\",\"email\":\"someone@example.com\"}}'; exit 0;;\n\
 esac\n\
 prompt=$(cat)\n\
 printf 'stdin: %s\\n' \"$prompt\" >> '{log}'\n\
@@ -1166,7 +1167,8 @@ fn hand_test_86_subscriptions_run_the_programs_without_tools(cx: &mut TestAppCon
         cx,
         10,
         "the sign-in command reaches the new terminal",
-        |_| typed()[typed_before..].contains("claude auth login"),
+        // Claude Code by its full path when it is not on `PATH` (SPEC-0368 behaviour 12).
+        |_| typed()[typed_before..].contains("claude' auth login"),
     );
 
     // A question through Claude Code: streamed pieces, no tools, an empty folder.
@@ -1215,16 +1217,21 @@ fn hand_test_86_subscriptions_run_the_programs_without_tools(cx: &mut TestAppCon
     assert_eq!(t.last().map(String::as_str), Some("AI: Claude "), "{t:?}");
     keys(cx, "escape");
 
-    // Inline completion through Claude Code.
+    // Inline completion never through Claude's plan (SPEC-0368 behaviour 6): Claude Code is not
+    // started, and without an endpoint of its own nothing is suggested.
     let mut s = current(cx);
     s.ai.inline_completion = true;
     cx.update(|_, cx| cx.set_global(CurrentIdeSettings(s)));
     open_at(&bench, cx, &root.join("src/lib.rs"), 1, 4);
     type_text(cx, "a");
-    until(cx, 10, "the suggestion comes from Claude Code", |cx| {
-        ghost(&bench, cx).as_deref() == Some(" * b")
-    });
-    assert!(program_log()[log_start..].contains("<CURSOR>"));
+    let end = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < end {
+        draw(cx);
+        std::thread::sleep(Duration::from_millis(20));
+        cx.executor().advance_clock(Duration::from_millis(50));
+    }
+    assert!(!program_log()[log_start..].contains("<CURSOR>"));
+    assert_eq!(ghost(&bench, cx), None);
     keys(cx, "escape");
 
     // Codex: the answer whole.
@@ -1271,6 +1278,243 @@ fn hand_test_86_subscriptions_run_the_programs_without_tools(cx: &mut TestAppCon
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// SPEC-0368 AK-1, AK-2 (semantics), AK-5, AK-7, AK-8 with the stand-in `claude`: the Claude row
+/// starts on the API key; the first switch to My Claude plan asks, and Keep the API key keeps it;
+/// Use my Claude plan switches and the status block shows the version and the plan without the
+/// stand-in's email address; the switch carries `Effect::Trust`; Sign in… types `claude auth
+/// login` into a new terminal tab; a configured program that is missing gives "not installed"
+/// with the install sheet of Anthropic's three ways; the chat's "via" switch goes back to the
+/// API key in one click.
+#[gpui::test]
+fn hand_test_spec_0368_claude_switch_status_install_and_sign_in(cx: &mut TestAppContext) {
+    let fake = Fake::start(None, |_| "endpoint".into());
+    let root = workspace("claude-plan-switch", &[("src/lib.rs", "pub fn a() {}\n")]);
+    let mut s = on(&fake.endpoint);
+    s.ai.subscription = "claude".into();
+    s.ai.claude_backend = Some(ferris_idea_core::ClaudeBackend::ApiKey);
+    s.terminal.shell = Some(harness().1.join("recorder").display().to_string());
+    let (bench, cx) = window(&root, s, cx);
+
+    bench.update_in(cx, |b, window, cx| b.open_settings(Page::Ai, window, cx));
+    draw(cx);
+    assert_eq!(node(cx, "settings-ai-7").1, "API key");
+    let trust = cx.update(|window, _| {
+        semantics::tree(semantics::window_id(window))
+            .unwrap()
+            .iter()
+            .find(|n| n.test_id() == Some("settings-ai-claude-plan"))
+            .and_then(|n| n.effects.clone())
+    });
+    assert_eq!(
+        trust,
+        Some(vec![semantics::Effect::Trust]),
+        "only the person switches"
+    );
+    // The first switch asks; Keep the API key keeps it.
+    click(cx, "settings-ai-claude-plan");
+    assert!(drawn(cx, "settings-ai-claude-confirm-plan"));
+    assert!(
+        node(cx, "settings-ai-claude-confirm-text")
+            .0
+            .contains("never sees your sign-in")
+    );
+    click(cx, "settings-ai-claude-confirm-keep");
+    assert_eq!(
+        current(cx).ai.claude_backend(),
+        ferris_idea_core::ClaudeBackend::ApiKey
+    );
+    assert!(!drawn(cx, "settings-ai-claude-confirm-plan"));
+    // Use my Claude plan switches and is remembered.
+    click(cx, "settings-ai-claude-plan");
+    click(cx, "settings-ai-claude-confirm-plan");
+    assert_eq!(
+        current(cx).ai.claude_backend(),
+        ferris_idea_core::ClaudeBackend::Plan
+    );
+    assert!(current(cx).ai.claude_plan_confirmed);
+    assert_eq!(node(cx, "settings-ai-7").1, "My Claude plan");
+    until(cx, 10, "the status block shows the plan", |cx| {
+        nodes(cx, semantics::Role::Label).iter().any(|(n, _, id)| {
+            id.starts_with("settings-ai-claude-status-")
+                && n == "Signed in with your Claude plan (Max)"
+        })
+    });
+    assert!(
+        node(cx, "settings-ai-claude-status-0")
+            .0
+            .starts_with("Claude Code 2.1.334 at ")
+    );
+    let all = nodes(cx, semantics::Role::Label);
+    assert!(
+        !all.iter()
+            .any(|(n, v, _)| n.contains("example.com") || v.contains("example.com")),
+        "no account detail is shown"
+    );
+    // Sign out is offered while signed in; Sign in… types `claude auth login`.
+    assert!(drawn(cx, "settings-ai-claude-sign-out"));
+    let typed_before = typed().len();
+    settings(&bench, cx).update(cx, |v, cx| v.claude_sign_in(cx));
+    until(cx, 10, "claude auth login reaches a new terminal", |_| {
+        typed()[typed_before..].contains("auth login")
+    });
+    assert!(bench.read_with(cx, |b, _| b.settings_dialog().is_none()));
+
+    // A configured program that is missing: not installed, with Anthropic's three ways.
+    let missing = root.join("no-such-folder").join("claude");
+    let mut s = current(cx);
+    s.ai.claude_program = missing.display().to_string();
+    cx.update(|_, cx| cx.set_global(CurrentIdeSettings(s)));
+    bench.update_in(cx, |b, window, cx| b.open_settings(Page::Ai, window, cx));
+    until(cx, 10, "not installed is shown", |cx| {
+        drawn(cx, "settings-ai-claude-status-0")
+            && node(cx, "settings-ai-claude-status-0").0 == "Claude Code is not installed."
+    });
+    click(cx, "settings-ai-claude-install");
+    for i in 0..ferris_idea_ai::claude_plan::install_ways().len() {
+        assert!(drawn(cx, &format!("settings-ai-claude-install-{i}")), "{i}");
+    }
+    assert!(
+        !drawn(cx, "settings-ai-claude-sign-in"),
+        "nothing to sign in to yet"
+    );
+    let typed_before = typed().len();
+    click(cx, "settings-ai-claude-install-0");
+    assert!(bench.read_with(cx, |b, _| b.settings_dialog().is_none()));
+    draw(cx);
+    assert!(
+        !typed()[typed_before..].contains("install.sh"),
+        "typed, never run by Ferris IDEA"
+    );
+
+    // The chat's switch goes back to the API key at once.
+    let mut s = current(cx);
+    s.ai.claude_program.clear();
+    cx.update(|_, cx| cx.set_global(CurrentIdeSettings(s)));
+    menu(&bench, cx, "FerrisIDEA.AiChat");
+    until(cx, 10, "the chat shows how Claude is used", |cx| {
+        drawn(cx, "ai-claude-via")
+    });
+    assert_eq!(node(cx, "ai-claude-via").1, "My plan");
+    click(cx, "ai-claude-via");
+    assert_eq!(
+        current(cx).ai.claude_backend(),
+        ferris_idea_core::ClaudeBackend::ApiKey
+    );
+    assert_eq!(node(cx, "ai-claude-via").1, "API key");
+    assert!(fake.seen().is_empty());
+}
+
+/// SPEC-0368 AK-13 and behaviours 5, 15, 23 in the window, with the stand-in `claude` and a
+/// recording ACP agent in place of `ferris-idea claude-acp`: with the plan chosen the + menu offers
+/// Claude Agent (your plan); a project with its own Claude Code configuration asks first; Run
+/// without it starts the session with `--config nothing`, Ferris IDEA's own tool choice and the
+/// found program; the session is listed as kind `claude_plan`.
+#[gpui::test]
+fn hand_test_spec_0368_claude_agent_starts_from_the_plus_menu(cx: &mut TestAppContext) {
+    let fake = Fake::start(None, |_| "endpoint".into());
+    let root = workspace(
+        "claude-plan-start",
+        &[
+            ("src/lib.rs", "pub fn a() {}\n"),
+            (
+                ".mcp.json",
+                r#"{"mcpServers":{"db":{"command":"node","args":["db.js"]}}}"#,
+            ),
+        ],
+    );
+    let bin = harness().1;
+    // The recorder runs inside the agent's sandbox, which may write only to the workspace and
+    // the session folder (SPEC-0368 S9): its record goes into the workspace.
+    let recorded = root.join("claude-acp-args");
+    let _ = std::fs::remove_file(&recorded);
+    let recorder = bin.join("claude-acp-recorder");
+    let agent = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../core/tests/fixtures/fake-acp-agent.sh"
+    );
+    std::fs::write(
+        &recorder,
+        format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\nexec /bin/sh '{agent}'\n",
+            recorded.display()
+        ),
+    )
+    .unwrap();
+    mode(&recorder, 0o755);
+    ferris_idea_workbench::agents_view::use_claude_acp_program(recorder, Vec::new());
+    let mut s = on(&fake.endpoint);
+    s.ai.subscription = "claude".into();
+    s.ai.claude_backend = Some(ferris_idea_core::ClaudeBackend::Plan);
+    let (bench, cx) = window(&root, s, cx);
+    menu(&bench, cx, "FerrisIDEA.AiChat");
+    click(cx, "ai-new");
+    assert!(drawn(cx, "ai-new-claude-plan"));
+    click(cx, "ai-new-claude-plan");
+    let agents = chat(&bench, cx)
+        .read_with(cx, |c, _| c.agents_view())
+        .unwrap();
+    let end = Instant::now() + Duration::from_secs(15);
+    while agents.read_with(cx, |a, _| a.claude_question().is_none()) && Instant::now() < end {
+        draw(cx);
+        std::thread::sleep(Duration::from_millis(20));
+        cx.executor().advance_clock(Duration::from_millis(50));
+    }
+    let (_, project) = agents
+        .read_with(cx, |a, _| a.claude_question())
+        .unwrap_or_else(|| panic!("asked: {:?}", agents.read_with(cx, |a, _| a.note())));
+    assert!(
+        project.iter().any(|e| e == "MCP server db: node db.js"),
+        "{project:?}"
+    );
+    until(cx, 10, "the configuration question is drawn", |cx| {
+        drawn(cx, "agents-claude-config")
+    });
+    assert!(
+        drawn(cx, "agents-claude-config-2"),
+        "Use mine and the project's"
+    );
+    assert!(
+        !std::fs::exists(&recorded).unwrap(),
+        "nothing runs before the answer"
+    );
+    click(cx, "agents-claude-config-0");
+    until(cx, 15, "the plan session starts", |_| {
+        std::fs::read_to_string(&recorded).is_ok_and(|a| a.contains("--config"))
+    });
+    let args = std::fs::read_to_string(&recorded).unwrap();
+    let lines: Vec<&str> = args.lines().collect();
+    let after = |flag: &str| {
+        lines
+            .iter()
+            .position(|l| *l == flag)
+            .and_then(|i| lines.get(i + 1))
+            .copied()
+    };
+    assert_eq!(lines.first().copied(), Some("claude-acp"), "{args}");
+    assert_eq!(after("--config"), Some("nothing"), "{args}");
+    assert_eq!(after("--tools"), Some("agent"), "{args}");
+    assert_eq!(after("--mode"), Some("manual"), "{args}");
+    assert!(after("--program").unwrap().ends_with("/claude"), "{args}");
+    until(cx, 15, "the session is listed as a plan session", |_| {
+        ferris_idea_core::ai_sessions::shared(&root)
+            .sessions()
+            .iter()
+            .any(|s| s.kind == ferris_idea_core::ai_sessions::Kind::ClaudePlan)
+    });
+    // Without the plan the + menu does not offer it.
+    let mut s = current(cx);
+    s.ai.claude_backend = Some(ferris_idea_core::ClaudeBackend::ApiKey);
+    cx.update(|_, cx| cx.set_global(CurrentIdeSettings(s)));
+    keys(cx, "escape");
+    click(cx, "ai-new");
+    assert!(!drawn(cx, "ai-new-claude-plan"));
+    keys(cx, "escape");
+    for a in ferris_idea_core::agent_host::shared(&root).list() {
+        let _ = ferris_idea_core::agent_host::shared(&root).stop(&a.id);
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// Hand test 86, Terminal mode (SPEC-0160 v2 behaviours 6 and 7) with the stand-in `claude`: the
 /// Claude plan row switches Chat (the default) to Terminal; then a question with Claude chosen and
 /// no Anthropic API template sends nothing — Claude Code is not run, the endpoint beside it is not
@@ -1288,20 +1532,20 @@ fn hand_test_86_claude_plan_in_the_terminal_sends_nothing_from_the_chat(cx: &mut
     let (bench, cx) = window(&root, s, cx);
     let log_start = program_log().len();
     assert_eq!(
-        current(cx).ai.claude_plan_mode,
-        ferris_idea_core::ClaudePlanMode::Chat,
-        "Chat is the default"
+        current(cx).ai.claude_backend(),
+        ferris_idea_core::ClaudeBackend::Plan,
+        "SPEC-0160 v2's Chat mode is taken over as the plan (SPEC-0368 behaviour 4)"
     );
 
-    // The Claude plan row switches to Terminal.
+    // The Claude row switches to the API key (SPEC-0368 behaviour 1).
     bench.update_in(cx, |b, window, cx| b.open_settings(Page::Ai, window, cx));
     draw(cx);
-    assert_eq!(node(cx, "settings-ai-7").1, "Chat");
-    click(cx, "settings-ai-7");
-    assert_eq!(node(cx, "settings-ai-7").1, "Terminal");
+    assert_eq!(node(cx, "settings-ai-7").1, "My Claude plan");
+    click(cx, "settings-ai-claude-api-key");
+    assert_eq!(node(cx, "settings-ai-7").1, "API key");
     assert_eq!(
-        current(cx).ai.claude_plan_mode,
-        ferris_idea_core::ClaudePlanMode::Terminal
+        current(cx).ai.claude_backend(),
+        ferris_idea_core::ClaudeBackend::ApiKey
     );
     // Sign in opens Claude Code in a new terminal tab.
     let typed_before = typed().len();
@@ -1318,9 +1562,9 @@ fn hand_test_86_claude_plan_in_the_terminal_sends_nothing_from_the_chat(cx: &mut
         10,
         "the chat says Claude's plan runs in the Terminal",
         |cx| {
-            texts(&bench, cx).iter().any(|t| {
-                t.starts_with("Error: Claude with your Claude plan is set to run in the Terminal")
-            })
+            texts(&bench, cx)
+                .iter()
+                .any(|t| t.starts_with("Error: Claude is set to use the API key"))
         },
     );
     let t = texts(&bench, cx);
@@ -1354,8 +1598,8 @@ fn hand_test_86_claude_plan_in_the_terminal_sends_nothing_from_the_chat(cx: &mut
             && note(&bench, cx).starts_with("Anthropic: endpoint https://api.anthropic.com/v1")
     });
     assert_eq!(
-        current(cx).ai.claude_plan_mode,
-        ferris_idea_core::ClaudePlanMode::Terminal
+        current(cx).ai.claude_backend(),
+        ferris_idea_core::ClaudeBackend::ApiKey
     );
     keys(cx, "escape");
     if bench.read_with(cx, |b, _| b.settings_dialog().is_some()) {

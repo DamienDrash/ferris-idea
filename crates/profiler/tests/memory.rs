@@ -249,6 +249,8 @@ fn gradle_run_under_flight_recorder() {
     let src = dir.join("src/main/java/demo");
     std::fs::create_dir_all(&src).unwrap();
     std::fs::write(dir.join("settings.gradle"), "rootProject.name = 'busy'\n").unwrap();
+    // No Gradle daemon outlives the test.
+    std::fs::write(dir.join("gradle.properties"), "org.gradle.daemon=false\n").unwrap();
     std::fs::write(
         dir.join("build.gradle"),
         "plugins { id 'application' }\napplication { mainClass = 'demo.Busy' }\n",

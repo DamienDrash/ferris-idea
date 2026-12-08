@@ -261,7 +261,7 @@ fn the_sdk_calls_capabilities_over_stdio() {
     program
         .env("FERRIS_IDEA_CONFIG_DIR", &config)
         .env_remove("FERRIS_IDEA_TRUST_PROJECTS");
-    let mut ide = Client::connect_command(program, &dir).unwrap();
+    let ide = Client::connect_command(program, &dir).unwrap();
     let text = ide
         .call("workspace.read_file", json!({"path": "src/a.txt"}))
         .unwrap();
@@ -281,6 +281,77 @@ fn the_sdk_calls_capabilities_over_stdio() {
     assert_eq!(one.tool, "read_file");
     assert!(one.input.is_some());
     assert!(ide.close().unwrap().success());
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&config);
+}
+
+/// SPEC-0366 v2 AK-13: the typed verbs of the SDK against the built program.
+#[test]
+fn the_sdk_runs_typed_verbs() {
+    use ferris_idea_sdk::Client;
+    use ferris_idea_sdk::verbs::{ListFiles, ReadFile, WorkspaceInfo};
+    let dir = folder("sdk-verbs");
+    std::fs::write(dir.join("src/data.json"), "{\"a\": 1}\n").unwrap();
+    let config = dir.with_extension("config");
+    let mut program = Command::new(env!("CARGO_BIN_EXE_ferris-idea"));
+    program
+        .env("FERRIS_IDEA_CONFIG_DIR", &config)
+        .env_remove("FERRIS_IDEA_TRUST_PROJECTS");
+    let ide = Client::connect_command(program, &dir).unwrap();
+    // A JSON file is its text, not parsed.
+    assert_eq!(
+        ide.run(&ReadFile::new("src/data.json")).unwrap(),
+        "{\"a\": 1}"
+    );
+    let page = ide
+        .run(&ListFiles {
+            limit: Some(1),
+            ..ListFiles::default()
+        })
+        .unwrap();
+    assert_eq!(page.paths.len(), 1);
+    assert_eq!(page.next_offset, Some(1));
+    assert!(page.total.is_some_and(|t| t >= 2), "{page:?}");
+    let info = ide.run(&WorkspaceInfo {}).unwrap();
+    assert_eq!(Some(info.files), page.total);
+    assert!(ide.close().unwrap().success());
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&config);
+}
+
+/// SPEC-0366 v2 AK-14: `completions` prints a script per shell that names the domains, verbs and
+/// options and that the shell reads without a syntax error; another shell exits with 2.
+#[test]
+fn completions_are_generated_for_bash_zsh_and_fish() {
+    let dir = folder("completions");
+    let config = dir.with_extension("config");
+    for shell in ["bash", "zsh", "fish"] {
+        let out = ferris_idea(&config, &["completions", shell]);
+        assert!(out.status.success(), "{shell}: {}", stderr(&out));
+        let script = stdout(&out);
+        for word in [
+            "workspace",
+            "git",
+            "read-file",
+            "--start-line",
+            "--project",
+            "completions",
+        ] {
+            assert!(script.contains(word), "{shell}: {word}");
+        }
+        // The shell itself checks the syntax where it is installed.
+        let file = dir.join(format!("completion.{shell}"));
+        std::fs::write(&file, &script).unwrap();
+        if let Ok(checked) = Command::new(shell).arg("-n").arg(&file).output() {
+            assert!(checked.status.success(), "{shell}: {}", stderr(&checked));
+        }
+    }
+    for wrong in [&["completions", "powershell"][..], &["completions"][..]] {
+        let out = ferris_idea(&config, wrong);
+        assert_eq!(out.status.code(), Some(2), "{wrong:?}");
+        assert!(stderr(&out).contains("bash|zsh|fish"), "{}", stderr(&out));
+        assert!(out.stdout.is_empty());
+    }
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&config);
 }

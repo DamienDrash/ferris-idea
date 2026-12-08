@@ -126,7 +126,7 @@ impl AiChatView {
             return Some(self.shown.clone());
         }
         self.shown_entry()
-            .filter(|s| s.kind == Kind::Agent)
+            .filter(|s| matches!(s.kind, Kind::Agent | Kind::ClaudePlan))
             .map(|s| s.id.clone())
     }
 

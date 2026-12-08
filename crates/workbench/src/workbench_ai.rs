@@ -84,6 +84,12 @@ impl WorkbenchView {
                     }
                 }
                 crate::AiChatEvent::OpenClaudeCode => this.open_claude_code_terminal(window, cx),
+                crate::AiChatEvent::SwitchClaudeToPlan => {
+                    this.open_settings(crate::settings_model::Page::Ai, window, cx);
+                    if let Some(v) = this.settings_dialog() {
+                        v.update(cx, |v, cx| v.toggle_claude_backend(cx));
+                    }
+                }
                 // Claude Code as a terminal agent (`SPEC-0357` v2 behaviours 13–18).
                 crate::AiChatEvent::Agents(event) => match event {
                     crate::agents_view::AgentsEvent::StartClaudeCode { mode, model } => {

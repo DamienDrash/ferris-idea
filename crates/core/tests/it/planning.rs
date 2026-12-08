@@ -91,6 +91,7 @@ fn planning_fields_are_written_checked_and_logged() {
         due: Some(Some(day("2026-11-20"))),
         duration: Some(Some(3)),
         urgent: Some(true),
+        rank: None,
     };
     let loaded = store.load();
     let p = store

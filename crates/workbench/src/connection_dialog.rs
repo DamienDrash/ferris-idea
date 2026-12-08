@@ -403,6 +403,15 @@ impl ConnectionDialog {
         cx.notify();
     }
 
+    /// What the chosen SSL mode does not check (`SPEC-0016` v7 behaviour 16): `None` for
+    /// `verify-full`, a database file or a system without an SSL mode.
+    pub fn ssl_warning(&self) -> Option<ferris_idea_database::SslWarning> {
+        let has_ssl = self.connector().is_none_or(|c| c.has_field(Field::Ssl));
+        has_ssl
+            .then(|| ferris_idea_database::SslWarning::of(self.dialect, self.ssl))
+            .flatten()
+    }
+
     /// The URL of the form as it is, never with a password (v4 behaviour 9).
     pub fn url(&self, cx: &gpui::App) -> Option<String> {
         self.form(cx).url()
@@ -1287,6 +1296,41 @@ impl Render for ConnectionDialog {
                             },
                         )),
                     ),
+            )
+            // SPEC-0016 v7 behaviour 16: a weaker mode says what it does not check, with the
+            // stronger mode one click away; Save is not held back.
+            .when_some(
+                self.ssl_warning()
+                    .filter(|_| self.page != DialogPage::Options),
+                |d, warning| {
+                    d.child(
+                        div()
+                            .id("conn-ssl-warning")
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .text_xs()
+                                    .text_color(c(p.status_text(crate::palette::Status::Warning)))
+                                    .child(warning.text()),
+                            )
+                            .child(
+                                button("conn-ssl-stronger", "Use verify-full".into(), false)
+                                    .relative()
+                                    .semantics(
+                                        Semantics::new(Role::Button)
+                                            .name("Use verify-full")
+                                            .test_id("conn-ssl-stronger")
+                                            .action(AxAction::Click),
+                                    )
+                                    .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
+                                        this.set_ssl(SslMode::VerifyFull, cx)
+                                    })),
+                            ),
+                    )
+                },
             )
             // The result area has its height from the start and scrolls a longer text, so the
             // buttons under it stay where they are when a test ends (v10 behaviour 20).

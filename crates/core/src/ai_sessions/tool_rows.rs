@@ -40,17 +40,50 @@ fn shown_target(t: &ToolCall) -> String {
     }
 }
 
+/// Whether `t` is a call of the agent's own tool for asking the person ("ask_question" of
+/// Antigravity, "AskUserQuestion" of Claude Code): its answer comes from the person, not a tool.
+pub fn is_question(t: &ToolCall) -> bool {
+    let words: String = t
+        .target
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .collect::<String>()
+        .to_ascii_lowercase();
+    [
+        "askquestion",
+        "askuserquestion",
+        "askuser",
+        "askfollowupquestion",
+    ]
+    .iter()
+    .any(|w| words.ends_with(w))
+}
+
 /// The row's label: "Read src/parser.rs", "Searched "parse_list"", "Edited src/parser.rs +6 −2",
-/// "Ran cargo test -p parser"; a call of no known kind is named by its target alone.
+/// "Ran cargo test -p parser"; while the call waits or runs it reads as running ("Running
+/// sleep 45", hand test 221 finding g); a call of no known kind is named by its target alone.
 pub fn label(t: &ToolCall) -> String {
+    if is_question(t) {
+        return "Asked you a question".to_owned();
+    }
     let target = shown_target(t);
     let lines = match t.lines {
         Some((a, r)) if t.kind == "edit" => format!(" +{a} −{r}"),
         _ => String::new(),
     };
+    let verb = |(done, doing): (&'static str, &'static str)| {
+        if running(t) {
+            let mut c = doing.chars();
+            c.next()
+                .map(|f| f.to_uppercase().chain(c).collect())
+                .unwrap_or_default()
+        } else {
+            done.to_owned()
+        }
+    };
     match verbs(&t.kind) {
-        Some((done, _)) if target.is_empty() || t.kind == "think" => done.to_owned(),
-        Some((done, _)) => format!("{done} {target}{lines}"),
+        Some(v) if target.is_empty() || t.kind == "think" => verb(v),
+        Some(v) => format!("{} {target}{lines}", verb(v)),
         None if target.is_empty() => "Used a tool".to_owned(),
         None => target,
     }
@@ -58,6 +91,9 @@ pub fn label(t: &ToolCall) -> String {
 
 /// The status step while the call runs: "editing src/parser.rs", "running cargo test".
 pub fn step(t: &ToolCall) -> String {
+    if is_question(t) {
+        return "asking you a question".to_owned();
+    }
     let target = shown_target(t);
     match verbs(&t.kind) {
         Some((_, doing)) if target.is_empty() || t.kind == "think" => doing.to_owned(),
@@ -143,5 +179,37 @@ mod tests {
             status: "in_progress".into(),
             ..call("read", "x")
         }));
+    }
+
+    /// Hand test 221 finding g: a call that waits for approval or runs reads as running.
+    #[test]
+    fn a_waiting_or_running_call_reads_as_running() {
+        for status in ["pending", "in_progress"] {
+            let t = ToolCall {
+                status: status.into(),
+                ..call("execute", "sleep 45")
+            };
+            assert_eq!(label(&t), "Running sleep 45");
+        }
+        let think = ToolCall {
+            status: "in_progress".into(),
+            ..call("think", "")
+        };
+        assert_eq!(label(&think), "Thinking");
+        assert_eq!(label(&call("execute", "sleep 45")), "Ran sleep 45");
+    }
+
+    /// Hand test 221 finding a: the agent's question tool is named in our words.
+    #[test]
+    fn a_question_tool_is_named_in_words() {
+        let ask = ToolCall {
+            status: "pending".into(),
+            ..call("other", "Run ask_question")
+        };
+        assert!(is_question(&ask));
+        assert!(is_question(&call("other", "AskUserQuestion")));
+        assert!(!is_question(&call("other", "Look around")));
+        assert_eq!(label(&ask), "Asked you a question");
+        assert_eq!(step(&ask), "asking you a question");
     }
 }

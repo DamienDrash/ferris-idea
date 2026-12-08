@@ -1,0 +1,59 @@
+---
+# translation-of: docs/site/src/content/docs/index.mdx blob: b83569916c0e405754ea1bc1c872ecfb77cdd3d7 review: needed
+title: Documentación de Ferris IDEA
+description: Ferris IDEA es un IDE nativo en Rust con cliente SQL integrado, donde tú y la IA que elijas construyen software juntos. Instálalo, aprende a usarlo y consulta cada herramienta y cada atajo de teclado.
+template: splash
+editUrl: false
+hero:
+  title: Tu IDE. Tu base de datos. Tu modelo.
+  tagline: Un IDE nativo en Rust con cliente SQL integrado, donde tú y la IA que elijas construyen software juntos.
+  actions:
+    - text: Instalar Ferris IDEA
+      link: start/install/
+      icon: right-arrow
+    - text: Explorar las herramientas MCP
+      link: reference/mcp-tools/
+      variant: minimal
+    - text: Código fuente en GitHub
+      link: https://github.com/DamienDrash/ferris-idea
+      icon: external
+      variant: minimal
+---
+import { CardGrid, LinkCard } from '@astrojs/starlight/components';
+import Screenshot from '../../../components/Screenshot.astro';
+import hero from '../../../../../images/shot-1-hero-dark.png';
+import tools from '../../../generated/mcp-tools.json';
+
+<Screenshot
+  src={hero}
+  wide
+  alt="Ventana de Ferris IDEA con un pequeño proyecto Java: a la izquierda el árbol Project, el editor detenido en un punto de interrupción en Warehouse.java con los valores de las variables junto al código, y debajo la ventana de herramientas Debug con dos marcos de pila y las variables batch, ordered, item, fresh, this e items"
+  what="Un programa Java detenido en un punto de interrupción, con valores en línea y la ventana de herramientas Debug"
+  how="proyecto de demostración, tema Ferris IDEA Dark"
+  build="compilación de depuración del commit 970f18e3"
+  date="2026-11-14"
+/>
+
+{/* Links in component props and in the hero are not rewritten for the base path: on this page
+    they are written relative to /es/ (CONTRIBUTING-CONTENT.md). */}
+
+Ferris IDEA es un IDE de escritorio de código abierto escrito en Rust: editor, análisis de código
+mediante servidores de lenguaje, depurador, Git, herramientas de bases de datos (cliente SQL), cliente
+HTTP y terminal en una sola ventana. Las mismas funciones están disponibles como herramientas MCP para
+los agentes de IA que conectes, y cada herramienta que cambia algo comprueba antes los derechos que has
+concedido. Las páginas en español son traducciones de la documentación en inglés, redactadas con ayuda
+de IA y pendientes de revisión por un hablante nativo; donde difieran, prevalece la versión en inglés.
+Las páginas sin traducción se muestran en inglés.
+
+## Por dónde empezar
+
+<CardGrid>
+  <LinkCard title="Primeros pasos" href="start/install/" description="Instalación en macOS o Linux, o el servidor headless en un contenedor." />
+  <LinkCard title="Conectar un agente de IA" href="start/connect-an-agent/" description="Conecta Claude Code, Cursor u otro cliente MCP a un proyecto y concede el primer derecho." />
+  <LinkCard title="Planificar el trabajo en tableros" href="guides/planning/boards/" description="Los mismos tickets como lista, Kanban, Scrum, Gantt o matriz de Eisenhower (en inglés)." />
+  <LinkCard title="Herramientas MCP" href="reference/mcp-tools/" description={`Las ${tools.count || ''} herramientas que puede llamar un agente, con sus argumentos y los derechos que necesitan (en inglés).`} />
+  <LinkCard title="Atajos de teclado" href="reference/keyboard-shortcuts/" description="Busca un atajo por su nombre, o pulsa las teclas para encontrar la acción (en inglés)." />
+  <LinkCard title="Cómo se comprueba la llamada de un agente" href="explanation/agent-calls/" description="Derechos, simulaciones (dry run), confianza en el proyecto y el registro de llamadas que cambian algo (en inglés)." />
+  <LinkCard title="Costes y comparación" href="explanation/comparison/" description="Lo que cuesta la licencia de cada IDE para tu equipo, lado a lado (en inglés)." />
+  <LinkCard title="Preguntas y respuestas" href="faq/" description="Seguridad, agentes y modelos, uso sin conexión, costes y licencia." />
+</CardGrid>

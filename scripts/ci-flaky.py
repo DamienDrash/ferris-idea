@@ -2,7 +2,7 @@
 """Flaky tests of a server CI run (ADR-0030, decision 16): read from nextest's JUnit report.
 
     ci-flaky.py JUNIT DB SHA REF [--now EPOCH] [--days 7] [--times 3] [--failed-out FILE]
-                [--flaky-out FILE]
+                [--flaky-out FILE] [--quarantine LIST]
 
 With `retries = 1` in the `ci` profile a test that fails and then passes on its retry does not fail
 the run; nextest writes it to the JUnit report as a test case with a `flakyFailure` and without a
@@ -23,8 +23,16 @@ With --flaky-out, the output of every failed try of a flaky test (its message, s
 standard error as the JUnit report keeps them, each cut to its last 200,000 characters) is
 appended to FILE; nothing is written when no test was flaky. The next run overwrites the report,
 and the log shows only the passing retry, so this is the only trace of why the first try failed.
+
+With --quarantine, LIST is the quarantine list (.config/quarantine.toml, read by ci-quarantine.py
+beside this script). A test whose name an entry `filter = 'test(=<name>)'` names exactly is no
+quarantine candidate: it is left out of `candidates=` and the report says
+`already in quarantine until <expires>` instead. Other filters are not matched. A list that cannot be
+read is reported in one line and every candidate stays one.
 """
+import importlib.util
 import os
+import pathlib
 import re
 import sys
 import time
@@ -64,6 +72,7 @@ def cut(names, limit=300):
 
 failed_out = opts[opts.index('--failed-out') + 1] if '--failed-out' in opts else None
 flaky_out = opts[opts.index('--flaky-out') + 1] if '--flaky-out' in opts else None
+quarantine_list = opts[opts.index('--quarantine') + 1] if '--quarantine' in opts else None
 TAIL = 200_000
 flaky = []
 attempts = []  # (binary, test, [flakyFailure elements])
@@ -133,7 +142,32 @@ for parts in kept:
     if now - int(parts[0]) < days * 86400:
         key = (parts[3], parts[4])
         counts[key] = counts.get(key, 0) + 1
-candidates = sorted((k for k, c in counts.items() if c >= times), key=lambda k: (-counts[k], k))
+
+
+def quarantined(path):
+    """{test name: expires} of the list's `test(=<name>)` entries, and a problem or None."""
+    try:
+        spec = importlib.util.spec_from_file_location(
+            'ci_quarantine', pathlib.Path(__file__).resolve().parent / 'ci-quarantine.py')
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        if not os.path.isfile(path):
+            return {}, f'{path} not found'
+        good, _ = mod.load(path)
+    except Exception as e:  # the report never fails on the list
+        return {}, f'{type(e).__name__}: {e}'
+    names = {}
+    for e in good:
+        m = re.fullmatch(r'\s*test\(=(.+)\)\s*', e['filter'])
+        if m:
+            names[m.group(1)] = e.get('expires', '?')
+    return names, None
+
+
+held, q_problem = quarantined(quarantine_list) if quarantine_list else ({}, None)
+over = sorted((k for k, c in counts.items() if c >= times), key=lambda k: (-counts[k], k))
+candidates = [k for k in over if k[1] not in held]
+in_quarantine = [k for k in over if k[1] in held]
 
 print('flaky=' + cut([token(n) for _, n in flaky]))
 print('candidates=' + cut([f'{token(n)}:{counts[(b, n)]}' for b, n in candidates]))
@@ -147,3 +181,7 @@ else:
 for b, n in candidates:
     print(f'quarantine candidate: {b} {n}, flaky {counts[(b, n)]} times in {days} days: '
           'file an issue and add it to .config/quarantine.toml with it, or fix it')
+for b, n in in_quarantine:
+    print(f'already in quarantine until {held[n]}: {b} {n}, flaky {counts[(b, n)]} times in {days} days')
+if q_problem:
+    print(f'quarantine list not read ({q_problem}): every candidate is reported')

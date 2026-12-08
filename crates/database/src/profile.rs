@@ -47,6 +47,78 @@ impl SslMode {
     pub const SECURE_DEFAULT: Self = Self::VerifyFull;
 }
 
+/// What a connection saved with a mode weaker than `verify-full` gives up (`SPEC-0016` v7
+/// behaviour 16): shown in the dialog, the status after saving, the connection's details and the
+/// `ssl_warning` field of the MCP tools.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SslWarning {
+    /// Always `weaker-ssl-mode`, for agents that match on it.
+    pub code: &'static str,
+    /// The weaker mode the user chose.
+    pub mode: SslMode,
+    /// What this mode does not check, in words.
+    pub not_checked: &'static str,
+    /// The mode that checks certificate and host name.
+    pub stronger: SslMode,
+}
+
+impl SslWarning {
+    /// The warning of a connection of `dialect` with `mode`: none for `verify-full` and for a
+    /// database file.
+    pub fn of(dialect: Dialect, mode: SslMode) -> Option<Self> {
+        if dialect.file_based() {
+            return None;
+        }
+        let not_checked = match mode {
+            SslMode::VerifyFull => return None,
+            SslMode::Disable => {
+                "no TLS: the traffic, the password included, crosses the network in plain text; \
+                 anyone on the way can read and change it"
+            }
+            SslMode::Prefer => {
+                "the server's certificate is not verified, and on this machine the connection may \
+                 be plain text: a man-in-the-middle can read and change the traffic"
+            }
+            SslMode::Require => {
+                "the server's certificate is not verified: a man-in-the-middle can read and change \
+                 the traffic"
+            }
+            SslMode::VerifyCa => {
+                "the server's host name is not checked: any server with a certificate from a \
+                 trusted authority can pose as this one"
+            }
+        };
+        Some(Self {
+            code: "weaker-ssl-mode",
+            mode,
+            not_checked,
+            stronger: SslMode::VerifyFull,
+        })
+    }
+
+    /// One line for people: the mode, what it does not check and the stronger choice.
+    pub fn text(&self) -> String {
+        format!(
+            "SSL {}: {}. verify-full checks certificate and host name.",
+            self.mode.name(),
+            self.not_checked
+        )
+    }
+}
+
+impl SslMode {
+    /// The libpq name of the mode (`disable` … `verify-full`).
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Disable => "disable",
+            Self::Prefer => "prefer",
+            Self::Require => "require",
+            Self::VerifyCa => "verify-ca",
+            Self::VerifyFull => "verify-full",
+        }
+    }
+}
+
 fn secure_ssl() -> SslMode {
     SslMode::SECURE_DEFAULT
 }
@@ -1026,6 +1098,37 @@ fn encode_path(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// SPEC-0016 v7 AK-18.
+    #[test]
+    fn weaker_modes_say_what_is_not_checked() {
+        for (mode, words) in [
+            (SslMode::Disable, "plain text"),
+            (SslMode::Prefer, "certificate is not verified"),
+            (SslMode::Require, "certificate is not verified"),
+            (SslMode::VerifyCa, "host name is not checked"),
+        ] {
+            let w = SslWarning::of(Dialect::PostgreSql, mode).expect("a weaker mode warns");
+            assert_eq!(
+                (w.code, w.mode, w.stronger),
+                ("weaker-ssl-mode", mode, SslMode::VerifyFull)
+            );
+            assert!(w.not_checked.contains(words), "{mode:?}: {}", w.not_checked);
+            assert!(
+                w.text().starts_with(&format!("SSL {}: ", mode.name())),
+                "{}",
+                w.text()
+            );
+            assert!(w.text().contains("verify-full"));
+            let json = serde_json::to_value(&w).unwrap();
+            assert_eq!(json["stronger"], "verify-full");
+            assert_eq!(json["mode"], mode.name());
+        }
+        assert_eq!(SslWarning::of(Dialect::MySql, SslMode::VerifyFull), None);
+        for file in [Dialect::Sqlite, Dialect::DuckDb] {
+            assert_eq!(SslWarning::of(file, SslMode::Disable), None);
+        }
+    }
 
     struct TempDir(PathBuf);
 

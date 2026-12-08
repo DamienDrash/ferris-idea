@@ -33,6 +33,7 @@ mod db_handtest_retest;
 mod db_object_definitions;
 mod db_refactor_retest;
 mod db_run_picker_f050;
+mod db_ssl_warning;
 mod diff_viewer_actions;
 mod editor_actions_fifth_package;
 mod editor_actions_keymap;

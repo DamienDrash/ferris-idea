@@ -391,7 +391,7 @@ impl Inner {
             folder: root.display().to_string(),
             rights: every.clone(),
         };
-        if let [only] = all {
+        if let [only] = all.as_slice() {
             return only.root.as_deref().map(|r| vec![grant(r)]);
         }
         let offered: Vec<String> = all.iter().map(|w| w.id.clone()).collect();

@@ -1,0 +1,57 @@
+---
+# translation-of: docs/site/src/content/docs/index.mdx blob: b83569916c0e405754ea1bc1c872ecfb77cdd3d7 review: needed
+title: Ferris IDEA belgeleri
+description: Ferris IDEA, yerleşik SQL istemcisi olan, Rust ile yazılmış yerel bir IDE; sen ve seçtiğin yapay zekâ birlikte yazılım geliştirirsiniz. Onu kur, öğren, her aracı ve her kısayolu bul.
+template: splash
+editUrl: false
+hero:
+  title: Senin IDE'n. Senin veritabanın. Senin modelin.
+  tagline: Yerleşik SQL istemcisi olan, Rust ile yazılmış yerel bir IDE; sen ve seçtiğin yapay zekâ birlikte yazılım geliştirirsiniz.
+  actions:
+    - text: Ferris IDEA'yı kur
+      link: start/install/
+      icon: right-arrow
+    - text: MCP araçlarına göz at
+      link: reference/mcp-tools/
+      variant: minimal
+    - text: GitHub'da kaynak kod
+      link: https://github.com/DamienDrash/ferris-idea
+      icon: external
+      variant: minimal
+---
+import { CardGrid, LinkCard } from '@astrojs/starlight/components';
+import Screenshot from '../../../components/Screenshot.astro';
+import hero from '../../../../../images/shot-1-hero-dark.png';
+import tools from '../../../generated/mcp-tools.json';
+
+<Screenshot
+  src={hero}
+  wide
+  alt="Küçük bir Java projesi açık Ferris IDEA penceresi: solda Project ağacı, editör Warehouse.java içindeki bir kesme noktasında durmuş ve değişken değerleri kodun yanında görünüyor; altında iki yığın çerçevesi (stack frame) ve batch, ordered, item, fresh, this ve items değişkenleriyle Debug araç penceresi"
+  what="Bir kesme noktasında duran Java programı, satır içi değerler ve Debug araç penceresiyle"
+  how="demo projesi, Ferris IDEA Dark teması"
+  build="970f18e3 commit'inin debug derlemesi"
+  date="2026-11-14"
+/>
+
+{/* Links in component props and in the hero are not rewritten for the base path: on this page
+    they are written relative to /tr/ (CONTRIBUTING-CONTENT.md). */}
+
+:::note
+Türkçe sayfalar İngilizce belgelerin makine/yapay zekâ desteğiyle hazırlanmış çevirileridir ve
+anadili Türkçe olan biri tarafından gözden geçirilmeleri gerekiyor. İngilizce sürümle farklı
+olduklarında İngilizce sürüm geçerlidir; çevrilmemiş sayfalar İngilizce görünür.
+:::
+
+## Nereden başlamalı
+
+<CardGrid>
+  <LinkCard title="Başlarken" href="start/install/" description="macOS'a veya Linux'a kur, ya da başsız (headless) sunucuyu bir konteynerde çalıştır." />
+  <LinkCard title="Bir yapay zekâ ajanı bağla" href="start/connect-an-agent/" description="Claude Code'u, Cursor'u veya başka bir MCP istemcisini bir projeye bağla ve ilk yetkiyi ver." />
+  <LinkCard title="İşi panolarda planla" href="guides/planning/boards/" description="Aynı biletler liste, Kanban, Scrum, Gantt veya Eisenhower matrisi olarak (İngilizce)." />
+  <LinkCard title="MCP araçları" href="reference/mcp-tools/" description={`Bir ajanın çağırabildiği ${tools.count || 'tüm'} araç, argümanları ve gerektirdikleri yetkilerle (İngilizce).`} />
+  <LinkCard title="Klavye kısayolları" href="reference/keyboard-shortcuts/" description="Herhangi bir kısayolu adıyla bul, ya da eylemi bulmak için tuşlara bas (İngilizce)." />
+  <LinkCard title="Bir ajanın çağrısı nasıl denetlenir" href="explanation/agent-calls/" description="Yetkiler, dry run'lar, proje güveni ve değiştiren çağrıların günlüğü (İngilizce)." />
+  <LinkCard title="Maliyetler ve karşılaştırma" href="explanation/comparison/" description="Her IDE'nin lisansının ekibine maliyeti, yan yana (İngilizce)." />
+  <LinkCard title="Sorular ve yanıtlar" href="faq/" description="Güvenlik, ajanlar ve modeller, çevrimdışı çalışma, maliyet ve lisans." />
+</CardGrid>

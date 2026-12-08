@@ -6,6 +6,7 @@ use crate::semantics::{Annotated, AxAction, Effect, Role, Semantics};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
+use ferris_idea_i18n::t;
 use ferris_idea_ui::keymap::{Keystroke, Shortcut};
 use ferris_idea_ui::theme::ThemeId;
 use gpui::{
@@ -14,8 +15,10 @@ use gpui::{
 };
 
 mod ai_sessions_section;
+mod claude_plan_section;
 mod edit_actions;
 mod general_pages;
+mod language_row;
 mod options;
 
 use crate::palette::{Palette, current_theme};
@@ -34,6 +37,9 @@ pub enum SettingsEvent {
     Ide(Box<ferris_idea_core::IdeSettings>),
     /// Run this command in a new terminal tab (signing in to a subscription, `SPEC-0160`).
     RunInTerminal(String),
+    /// Type this command into a new terminal tab without running it: the person reads it and
+    /// presses Return (installing Claude Code, `SPEC-0368` behaviour 10).
+    TypeInTerminal(String),
     /// Open the user's own Claude Code in a new terminal tab of the project (`SPEC-0160` v2
     /// behaviour 7).
     OpenClaudeCode,
@@ -131,6 +137,14 @@ pub struct SettingsView {
     ai_key_confirmation: Option<String>,
     /// Whether the user is signed in to the chosen subscription (`SPEC-0160`).
     ai_login: Option<ferris_idea_ai::subscription::Login>,
+    /// The first switch to the Claude plan asks first (`SPEC-0368` behaviour 3).
+    claude_confirming: bool,
+    /// The install sheet of Claude Code is open (`SPEC-0368` behaviour 10).
+    claude_installing: bool,
+    /// Claude Code and its sign-in are being checked.
+    claude_checking: bool,
+    /// The check generation drawn last (`claude_plan::generation`).
+    claude_seen: u64,
     /// The project whose JDKs and build tools the Build Tools page shows.
     root: Option<PathBuf>,
     /// Lines of the Build Tools and Languages pages, read when shown: text and whether it is a
@@ -219,6 +233,10 @@ impl SettingsView {
             ai_key_removing: false,
             ai_key_confirmation: None,
             ai_login: None,
+            claude_confirming: false,
+            claude_installing: false,
+            claude_checking: false,
+            claude_seen: 0,
             root: None,
             info: Vec::new(),
             trusted: Vec::new(),
@@ -254,6 +272,10 @@ impl SettingsView {
                 .iter()
                 .position(|t| *t == current_theme())
                 .unwrap_or(0);
+        }
+        // The Claude plan's status block is current when the page opens (SPEC-0368 behaviour 8).
+        if page == Page::Ai && ferris_idea_ai::claude_on_plan(&view.ide.ai) {
+            view.check_claude(cx);
         }
         view
     }
@@ -1112,11 +1134,10 @@ impl SettingsView {
         );
         let note = if ferris_idea_ai::claude_in_terminal(&self.ide.ai) {
             if ferris_idea_ai::provider_of(&endpoint) == Some("Anthropic") {
-                format!(
-                    "Claude's plan runs in the Terminal; questions go to {endpoint} with your API key"
-                )
+                format!("Claude uses the API key; questions go to {endpoint}")
             } else {
-                "Claude's plan runs in the Terminal; nothing is sent from AI Chat without the Anthropic API".to_owned()
+                "Claude uses the API key; nothing is sent from AI Chat without the Anthropic API"
+                    .to_owned()
             }
         } else if let Some(cli) =
             ferris_idea_ai::subscription::Cli::from_id(&self.ide.ai.subscription)
@@ -1338,22 +1359,6 @@ impl SettingsView {
         cx.notify();
     }
 
-    /// Switches how Claude with the plan is used (`SPEC-0160` v2 behaviour 6): Chat (the default)
-    /// or Terminal.
-    pub fn toggle_claude_plan_mode(&mut self, cx: &mut Context<Self>) {
-        use ferris_idea_core::ClaudePlanMode;
-        let next = match self.ide.ai.claude_plan_mode {
-            ClaudePlanMode::Chat => ClaudePlanMode::Terminal,
-            ClaudePlanMode::Terminal => ClaudePlanMode::Chat,
-        };
-        self.change_ide(|s| s.ai.claude_plan_mode = next, cx);
-        self.note = Some(match next {
-            ClaudePlanMode::Chat => "Claude plan: Chat — AI Chat runs Claude Code with your plan".into(),
-            ClaudePlanMode::Terminal => "Claude plan: Terminal — Sign in opens Claude Code in a terminal; AI Chat uses Claude with your Anthropic API key".into(),
-        });
-        cx.notify();
-    }
-
     /// Asks the chosen subscription's program in the background whether the user is signed in.
     fn check_login(&mut self, cx: &mut Context<Self>) {
         let Some(cli) = ferris_idea_ai::subscription::Cli::from_id(&self.ide.ai.subscription)
@@ -1382,6 +1387,11 @@ impl SettingsView {
     /// where the program asks for the account itself (`SPEC-0160` behaviour 1).
     pub fn sign_in(&mut self, cx: &mut Context<Self>) {
         use ferris_idea_ai::subscription::{Cli, Login};
+        if ferris_idea_ai::claude_on_plan(&self.ide.ai) {
+            // Claude on the plan: Anthropic's own sign-in in Claude Code (SPEC-0368 behaviour 12).
+            self.claude_sign_in(cx);
+            return;
+        }
         if ferris_idea_ai::claude_in_terminal(&self.ide.ai)
             && self.ai_login != Some(Login::NotInstalled)
         {
@@ -2239,6 +2249,9 @@ impl SettingsView {
         self.read_info(cx);
         if page == Page::Ai {
             self.check_login(cx);
+            if ferris_idea_ai::claude_on_plan(&self.ide.ai) {
+                self.check_claude(cx);
+            }
         }
         cx.notify();
     }
@@ -2246,8 +2259,8 @@ impl SettingsView {
     fn count(&self) -> usize {
         match self.page {
             // The themes, the editor scheme (SPEC-0337), Sync with OS (SPEC-0131), Compact
-            // mode (SPEC-0165) and the startup animation (SPEC-0355).
-            Page::Appearance => ThemeId::ALL.len() + 4,
+            // mode (SPEC-0165), the startup animation (SPEC-0355) and the language (SPEC-0369).
+            Page::Appearance => ThemeId::ALL.len() + 5,
             // Confirm before quitting, Reopen the last project, Save on focus loss (SPEC-0337).
             Page::SystemSettings => 3,
             Page::Notifications => 1,
@@ -2299,8 +2312,10 @@ impl SettingsView {
                     self.toggle_sync(cx);
                 } else if self.selected == ThemeId::ALL.len() + 2 {
                     self.toggle_compact(cx);
-                } else {
+                } else if self.selected == ThemeId::ALL.len() + 3 {
                     self.toggle_startup_animation(cx);
+                } else {
+                    self.step_language(1, cx);
                 }
             }
             Page::Keymap => {
@@ -2326,7 +2341,7 @@ impl SettingsView {
             Page::Ai if self.selected == 3 => self.sign_in(cx),
             Page::Ai if self.selected == 4 => self.toggle_mcp_http(cx),
             Page::Ai if self.selected == 6 => self.toggle_ui_driver_external(cx),
-            Page::Ai if self.selected == 7 => self.toggle_claude_plan_mode(cx),
+            Page::Ai if self.selected == 7 => self.toggle_claude_backend(cx),
             Page::Ai if self.selected == 8 => self.cycle_completion_api(cx),
             Page::Ai => self.toggle_ai(cx),
             _ => {}
@@ -2689,6 +2704,17 @@ impl SettingsView {
                 if self.page == Page::Appearance && self.selected == ThemeId::ALL.len() =>
             {
                 self.cycle_scheme(-1, cx)
+            }
+            // SPEC-0369 behaviour 8.
+            "left" | "-"
+                if self.page == Page::Appearance && self.selected == ThemeId::ALL.len() + 4 =>
+            {
+                self.step_language(-1, cx)
+            }
+            "right" | "+" | "=" | "space"
+                if self.page == Page::Appearance && self.selected == ThemeId::ALL.len() + 4 =>
+            {
+                self.step_language(1, cx)
             }
             "right" | "+" | "=" | "space"
                 if self.page == Page::Appearance && self.selected == ThemeId::ALL.len() =>
@@ -4066,25 +4092,8 @@ impl Render for SettingsView {
                                     "with the right \"ui\" per project; marked while it happens; Esc or Stop ends it and switches this off",
                                 ))
                         )
-                        .child(
-                            // SPEC-0160 v2 behaviour 6: how Claude with the plan is used.
-                            row(("settings-ai", 7usize), selected == 7)
-                                .relative()
-                                .semantics(crate::semantics::Semantics::new(crate::semantics::Role::ListItem).name("Claude plan").value(match ide.ai.claude_plan_mode { ferris_idea_core::ClaudePlanMode::Chat => "Chat", ferris_idea_core::ClaudePlanMode::Terminal => "Terminal" }).test_id("settings-ai-7").action(crate::semantics::AxAction::Click).effects(&[crate::semantics::Effect::None]))
-                                .child(div().w(px(80.)).text_color(c(p.ui_muted)).child("Claude plan"))
-                                .child(match ide.ai.claude_plan_mode {
-                                    ferris_idea_core::ClaudePlanMode::Chat => "Chat",
-                                    ferris_idea_core::ClaudePlanMode::Terminal => "Terminal",
-                                })
-                                .child(div().text_xs().text_color(c(p.ui_dim)).child("Enter switches"))
-                                .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
-                                    this.selected = 7;
-                                    this.toggle_claude_plan_mode(cx);
-                                })),
-                        )
-                        .child(div().text_xs().text_color(c(p.ui_dim)).child(
-                            ferris_idea_ai::subscription::CLAUDE_PLAN_MODE_NOTE,
-                        ))
+                        // SPEC-0368 behaviours 1–3, 8–12: how Claude is used, and the plan's status.
+                        .child(self.claude_section(selected == 7, cx))
                         .child(
                             // SPEC-0157 v3 behaviour 7: how inline completion asks.
                             row(("settings-ai", 8usize), selected == 8)
@@ -4104,9 +4113,9 @@ impl Render for SettingsView {
                         .child(div().text_xs().text_color(c(p.ui_dim)).relative().semantics(crate::semantics::Semantics::new(crate::semantics::Role::Status).name(completion_note.clone()).test_id("settings-ai-completion-note")).child(completion_note))
                         .child(div().text_xs().text_color(c(p.ui_dim)).child(match subscription {
                             Some(_) if claude_in_terminal => format!(
-                                "Claude's plan runs in the Terminal as Claude Code (Sign in opens it). AI Chat uses \
-                                 Claude only through the Anthropic API template with your own API key: {}; \
-                                 without it nothing is sent.",
+                                "Claude uses the API key: AI Chat asks Claude only through the Anthropic API template \
+                                 with your own API key: {}; without it nothing is sent. Sign in opens Claude Code in \
+                                 a terminal; My Claude plan runs it behind the chat.",
                                 match has_key {
                                     Some(true) => "stored in the keychain",
                                     Some(false) => "none yet",
@@ -4159,7 +4168,11 @@ impl Render for SettingsView {
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .child(div().text_color(c(p.ui_muted)).pb_1().child(hit_label("Theme", &query, p)))
+                    .child(div().text_color(c(p.ui_muted)).pb_1().child(hit_label(
+                        t!("settings-appearance-theme"),
+                        &query,
+                        p,
+                    )))
                     .children(ThemeId::ALL.iter().enumerate().map(|(i, t)| {
                         let t = *t;
                         div()
@@ -4187,13 +4200,14 @@ impl Render for SettingsView {
                             ("settings-theme", i),
                             format!("settings-theme-{i}"),
                             options::Mark::Check(a.sync_with_os),
-                            "Sync with OS",
+                            t!("settings-appearance-sync-with-os"),
                             cx,
                         )
                         .mt_2()
-                            .child(div().text_color(c(p.ui_dim)).child(format!(
-                                "dark: {} · light: {}",
-                                a.dark_theme, a.light_theme
+                            .child(div().text_color(c(p.ui_dim)).child(t!(
+                                "settings-appearance-sync-themes",
+                                dark = &a.dark_theme,
+                                light = &a.light_theme
                             )))
                     })
                     .child({
@@ -4203,11 +4217,11 @@ impl Render for SettingsView {
                             ("settings-theme", i),
                             format!("settings-theme-{i}"),
                             options::Mark::Check(on),
-                            "Compact mode",
+                            t!("settings-appearance-compact-mode"),
                             cx,
                         )
                             .child(div().text_color(c(p.ui_dim)).child(
-                                "lower rows and toolbar, as the theme's compact values set them",
+                                t!("settings-appearance-compact-mode-hint"),
                             ))
                     })
                     .child({
@@ -4217,16 +4231,17 @@ impl Render for SettingsView {
                             ("settings-theme", i),
                             format!("settings-theme-{i}"),
                             options::Mark::Check(on),
-                            "Startup animation",
+                            t!("settings-appearance-startup-animation"),
                             cx,
                         )
                             .child(div().text_color(c(p.ui_dim)).child(
-                                "while Ferris IDEA starts; Reduce Motion shows the logo still",
+                                t!("settings-appearance-startup-animation-hint"),
                             ))
                     })
+                    .child(self.language_row(ThemeId::ALL.len() + 4, cx))
                     .child(
                         div().pt_1().text_xs().text_color(c(p.ui_dim)).child(
-                            "With Sync with OS, choosing a theme makes it the one for its kind",
+                            t!("settings-appearance-sync-note"),
                         ),
                     )
                     .into_any_element()
@@ -4705,17 +4720,22 @@ const FONT_PREVIEW: &str = "fn main() -> Result<(), Error> {\n    println!(\"Hel
 
 /// A setting's label on its page; while the search text matches it, it is marked with a frame
 /// and is a node of the semantic tree, test id `settings-hit` (`SPEC-0105` v7 behaviour 7).
-pub(crate) fn hit_label(text: &'static str, query: &str, p: &Palette) -> gpui::AnyElement {
-    if crate::settings_model::label_matches(text, query) {
+pub(crate) fn hit_label(
+    text: impl Into<gpui::SharedString>,
+    query: &str,
+    p: &Palette,
+) -> gpui::AnyElement {
+    let text: gpui::SharedString = text.into();
+    if crate::settings_model::label_matches(&text, query) {
         div()
             .px_1()
             .rounded(px(3.))
             .border_1()
             .border_color(c(p.accent))
-            .child(text)
+            .child(text.clone())
             .semantics(
                 Semantics::new(Role::Label)
-                    .name(text)
+                    .name(text.to_string())
                     .test_id("settings-hit"),
             )
             .into_any_element()
@@ -4818,12 +4838,19 @@ mod tests {
         let source = [
             include_str!("settings_view.rs"),
             include_str!("settings_view/general_pages.rs"),
+            include_str!("settings_view/claude_plan_section.rs"),
         ]
         .concat();
+        // Labels drawn through the message catalogue are its English messages (SPEC-0369).
+        let english = include_str!("../../i18n/locales/en/settings.ftl");
+        let messages: Vec<&str> = english
+            .lines()
+            .filter_map(|l| l.split_once(" = ").map(|(_, v)| v.trim()))
+            .collect();
         for page in crate::settings_model::Page::ALL {
             for label in page.fixed_labels() {
                 assert!(
-                    source.contains(&format!("\"{label}\"")),
+                    source.contains(&format!("\"{label}\"")) || messages.contains(label),
                     "{page:?}: the view does not draw {label:?}"
                 );
             }

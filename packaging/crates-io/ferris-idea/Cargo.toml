@@ -1,0 +1,35 @@
+[package]
+name = "ferris-idea"
+description = "Early preview: the Rust library of Ferris IDEA, calling its capabilities over the ferris-idea program (re-exports ferris-idea-sdk; the API will change)"
+# The version of ferris-idea-sdk it re-exports; the two are published together, the SDK first
+# (SPEC-0366 v2 behaviour 19).
+version = "0.0.2"
+edition = "2024"
+rust-version = "1.89"
+license = "Apache-2.0"
+repository = "https://github.com/DamienDrash/ferris-idea"
+homepage = "https://github.com/DamienDrash/ferris-idea"
+documentation = "https://docs.rs/ferris-idea"
+readme = "README.md"
+keywords = ["ide", "mcp", "agents", "sdk", "ferris-idea"]
+categories = ["development-tools", "api-bindings"]
+# Only to crates.io, only by the project owner with their own token (SPEC-0366 behaviour 13).
+publish = ["crates-io"]
+include = ["src/**/*.rs", "README.md", "LICENSE.md", "Cargo.toml"]
+
+# A library only: a `ferris-idea` binary installed by `cargo install` would stand before the
+# program on PATH, and the SDK would start it instead of Ferris IDEA.
+[lib]
+name = "ferris_idea"
+path = "src/lib.rs"
+
+[dependencies]
+ferris-idea-sdk = "=0.0.2"
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+# A workspace of its own: the repository's workspace has a package named `ferris-idea` already
+# (the program, never published), so this crate cannot be one of its members.
+[workspace]

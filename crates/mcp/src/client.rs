@@ -87,6 +87,8 @@ pub struct Client {
     next_id: u64,
     /// How long one request may take ([`REQUEST_TIMEOUT`] unless set otherwise).
     timeout: Duration,
+    /// When every request ends at the latest, whatever its own limit ([`Client::set_deadline`]).
+    deadline: Option<std::time::Instant>,
 }
 
 /// Why a call within a limit failed.
@@ -112,8 +114,8 @@ impl Client {
         Self::connect_path(window, format!("/mcp/{id}"), name)
     }
 
-    /// [`Client::connect`] that gives up after `limit`, also for every later request until
-    /// [`Client::set_timeout`] changes it.
+    /// [`Client::connect`] that gives up after `limit` (the whole handshake, not each of its
+    /// requests), also for every later request until [`Client::set_timeout`] changes it.
     pub fn connect_within(
         window: &RunningWindow,
         name: &str,
@@ -125,6 +127,13 @@ impl Client {
     /// The limit of each later request.
     pub fn set_timeout(&mut self, limit: Duration) {
         self.timeout = limit;
+    }
+
+    /// The moment every later request ends at the latest, also the `notifications/cancelled` of a
+    /// call that timed out; a request with no time left is not sent (`SPEC-0261` v10 behaviour 11:
+    /// `ferris-idea quit` ends within 10 s).
+    pub fn set_deadline(&mut self, deadline: Option<std::time::Instant>) {
+        self.deadline = deadline;
     }
 
     fn connect_path(window: &RunningWindow, path: String, name: &str) -> Result<Self, String> {
@@ -144,6 +153,8 @@ impl Client {
             session: None,
             next_id: 0,
             timeout: limit,
+            // One limit for the handshake: `initialize` and `notifications/initialized` together.
+            deadline: Some(std::time::Instant::now() + limit),
         };
         let reply = client.request(
             "initialize",
@@ -154,6 +165,7 @@ impl Client {
             return Err(format!("initialize: {}", e["message"]));
         }
         client.post(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"}))?;
+        client.deadline = None;
         Ok(client)
     }
 
@@ -318,6 +330,13 @@ impl Client {
             }
         };
         let start = std::time::Instant::now();
+        let limit = match self.deadline {
+            Some(deadline) => limit.min(deadline.saturating_duration_since(start)),
+            None => limit,
+        };
+        if limit.is_zero() {
+            return Err(PostError::TimedOut);
+        }
         let address = std::net::SocketAddr::from(([127, 0, 0, 1], self.port));
         let mut stream = std::net::TcpStream::connect_timeout(&address, limit).map_err(failed)?;
         stream.set_write_timeout(Some(limit)).map_err(failed)?;
@@ -410,6 +429,43 @@ fn dechunk(mut s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// SPEC-0261 v10 behaviour 11: a deadline ends every request whatever its own limit, also the
+    /// `notifications/cancelled` of a call that timed out, and a request with no time left is not
+    /// sent at all.
+    #[test]
+    fn a_deadline_ends_every_request() {
+        // A window that takes connections and never answers.
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let mut client = Client {
+            port,
+            token: "t".into(),
+            path: "/mcp".into(),
+            session: None,
+            next_id: 0,
+            timeout: Duration::from_secs(30),
+            deadline: Some(std::time::Instant::now() + Duration::from_millis(300)),
+        };
+        let started = std::time::Instant::now();
+        let call = client.call_within("quit_ide", json!({}), Duration::from_secs(30));
+        assert_eq!(call, Err(CallError::TimedOut));
+        // The call and its `notifications/cancelled` both ended by the deadline, far before the
+        // call's own 30 s.
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "{:?}",
+            started.elapsed()
+        );
+        client.set_deadline(Some(std::time::Instant::now()));
+        drop(listener);
+        let note = json!({"jsonrpc": "2.0", "method": "notifications/initialized"});
+        // Not sent: with the listener gone a sent request would fail, not time out.
+        assert!(matches!(
+            client.post_within(&note, Duration::from_secs(30)),
+            Err(PostError::TimedOut)
+        ));
+    }
 
     #[test]
     fn responses_json_chunked_and_streamed() {

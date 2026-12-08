@@ -130,7 +130,14 @@ impl IdeServer {
             "add" => {
                 // Queuing for a hosted agent steers it: only its conductor, or anyone with the
                 // right for an agent the person started (`SPEC-0349` behaviour 6).
-                if registry.host().snapshot(id).is_ok() {
+                if let Ok(s) = registry.host().snapshot(id) {
+                    // A plan session is the person's own: nothing queues into it (`SPEC-0368`
+                    // behaviour 36).
+                    if s.agent == "claude-plan" {
+                        return Err(invalid(
+                            "a session on the person's Claude plan takes prompts from the person only",
+                        ));
+                    }
                     self.require_conductor(id)?;
                 }
                 let n = registry

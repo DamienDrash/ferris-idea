@@ -21,7 +21,7 @@ use ferris_idea_sdk::{Client, Error, ErrorCode};
 use serde_json::json;
 
 fn main() -> Result<(), Error> {
-    let mut ide = Client::connect("path/to/project")?;
+    let ide = Client::connect("path/to/project")?;
 
     // By capability id (`ferris-idea capabilities` lists them) or by tool name.
     let text = ide.call("workspace.read_file", json!({ "path": "README.md" }))?;
@@ -42,11 +42,64 @@ fn main() -> Result<(), Error> {
 The same capabilities are commands of the program: `ferris-idea workspace read-file --path
 README.md --json`. Its exit status is `ErrorCode::exit_status`.
 
+## Timeouts, cancellation and async
+
+A client can be shared between threads and tasks. Each call gets its own answer, also when
+several run at once.
+
+```rust,no_run
+use std::time::Duration;
+use ferris_idea_sdk::{Client, Error};
+use serde_json::json;
+
+fn main() -> Result<(), Error> {
+    let ide = Client::connect("path/to/project")?;
+
+    // Every call may take at most 30 seconds. A call over its time is cancelled in
+    // Ferris IDEA and returns `Error::TimedOut`.
+    ide.set_timeout(Some(Duration::from_secs(30)));
+
+    // Start a call, cancel it from another thread, or wait for it with its own limit.
+    let call = ide.start("execution.build_project", json!({}))?;
+    let canceller = call.canceller();
+    std::thread::spawn(move || canceller.cancel());
+    let _ = call.wait_timeout(Duration::from_secs(600));
+    Ok(())
+}
+```
+
+`Client::call_async` returns a future that works with any executor. The SDK depends on no async
+runtime. Dropping the future, or a started `Call`, before its answer cancels the call in
+Ferris IDEA, so no work keeps running for a caller that gave up.
+
+## Typed calls
+
+The main capabilities have types in `ferris_idea_sdk::verbs`: `WorkspaceInfo`, `ListFiles`,
+`ReadFile`, `SearchInFiles`, `ReplaceTextInFile`, `FileDiagnostics`, `GitStatus`, `GitLog` and
+`GitDiff`. `Client::run` (or `run_async`) makes the same call as `call`, with the same rights.
+
+```rust,no_run
+use ferris_idea_sdk::Client;
+use ferris_idea_sdk::verbs::{ListFiles, ReadFile};
+
+fn main() -> Result<(), ferris_idea_sdk::Error> {
+    let ide = Client::connect("path/to/project")?;
+    let manifest: String = ide.run(&ReadFile::new("Cargo.toml"))?;
+    let page = ide.run(&ListFiles { glob: Some("**/*.rs".into()), ..ListFiles::default() })?;
+    println!("{} bytes, {} Rust files", manifest.len(), page.paths.len());
+    Ok(())
+}
+```
+
+`ReplaceTextInFile` only shows the change unless `dry_run` is `Some(false)`, as the capability
+does by default.
+
 ## What the preview leaves out
 
-- Calls block until the answer arrives. There is no timeout and no cancellation from the SDK yet.
-- No typed wrapper per capability yet: `call` takes and returns JSON, `call_as` uses your own
-  types.
+- Typed calls exist only for the main capabilities. For the others, `call` takes and returns JSON
+  and `call_as` uses your own types.
+- Connecting blocks until the program answers. In async code, connect inside your runtime's
+  blocking task.
 - Only the local program over standard streams. A remote `ferris-idea serve` comes later.
 
 ## Licence

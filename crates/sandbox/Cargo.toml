@@ -22,8 +22,14 @@ serde_json = "1"
 # Safe bindings for the Landlock system calls (MIT OR Apache-2.0, by the Landlock maintainers), so
 # the crate keeps the workspace's `forbid(unsafe_code)`.
 landlock = "0.4.7"
-# `unshare` for the user and network namespace; the same version as ferris-idea-core.
-nix = { version = "0.31", default-features = false, features = ["sched", "user"] }
+# `unshare` for the user, mount, PID and network namespace, `mount`, `pivot_root` and `statvfs` for the new
+# root, `signalfd`, `waitpid` and `prctl` for the launcher (SPEC-0347 v3 behaviour 8b); the same version
+# as ferris-idea-core.
+nix = { version = "0.32", default-features = false, features = ["sched", "user", "mount", "fs", "process", "signal"] }
+# The seccomp filter of SPEC-0347 v3 behaviour 8b, built and loaded through a safe API, so the
+# crate keeps `forbid(unsafe_code)` (Apache-2.0 OR BSD-3-Clause, by rust-vmm, used by Firecracker;
+# only `libc` below it).
+seccompiler = { version = "0.5.0", default-features = false }
 
 [dev-dependencies]
 tempfile = "3"

@@ -17,6 +17,9 @@ const FAKE: &str = concat!(
 
 #[tokio::test]
 async fn ai_sessions_answers_status_sentences() {
+    if !super::agent_host::hostable() {
+        return;
+    }
     let (mut client, root) = connect_exact(&[Grant::Agents], |s, _| s).await;
     std::fs::write(
         host_file(&root.with_extension("agent-permissions.toml")),
@@ -194,6 +197,9 @@ async fn ai_settings_sessions_keyboard_only_back_to_pointer() {
 /// Code session; the list masks and says who added each item.
 #[tokio::test]
 async fn ai_queue_orders_refuses_and_waits() {
+    if !super::agent_host::hostable() {
+        return;
+    }
     let (mut client, root) = connect_exact(&[Grant::Agents], |s, _| s).await;
     std::fs::write(
         host_file(&root.with_extension("agent-permissions.toml")),

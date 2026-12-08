@@ -1,0 +1,146 @@
+---
+title: Translate Ferris IDEA
+description: Add a language to the README and this website, improve a translation, check it locally and open the pull request; how native speakers review it.
+---
+
+English is the canonical language of Ferris IDEA's documentation. Translations follow it and may
+lag behind; where they differ, the English text applies. Anyone can add a language or improve one
+with a pull request. The rules behind this page, and the current state of every language, are in
+[docs/TRANSLATIONS.md](https://github.com/DamienDrash/ferris-idea/blob/main/docs/TRANSLATIONS.md).
+
+## What can be translated
+
+| Part | Where it lives | Status |
+|---|---|---|
+| README | `README.<language tag>.md` beside `README.md` | open to translations |
+| This website | `docs/site/src/content/docs/<locale>/`, one file per page | open to translations; start with the home page, Install, Connect an AI agent and the questions and answers |
+| The application's interface | see [Interface strings](#interface-strings) | English only today |
+
+A page of the website that has no translation is shown in English with a notice, so a language can
+start small and grow page by page.
+
+## Add a new language
+
+1. Fork the repository and create a branch.
+2. Create the files with the scaffold command, giving the language tag (BCP 47, for example `pt-BR`,
+   `ja` or `uk`), the language's name in itself and, for a right-to-left script, `--rtl`:
+
+   ```sh
+   scripts/new-locale.sh pt-BR --label "Português (Brasil)"
+   ```
+
+   It creates:
+   - `README.pt-BR.md`, a copy of the English README with the translation marker on its first line
+     and the language switcher filled in for every README;
+   - `docs/site/src/locales/pt-br.json`: the language's name, tag, writing direction, review
+     state, the footer notice and the labels of the sidebar;
+   - `docs/site/src/content/docs/pt-br/` with the four key pages, each with its marker, its imports
+     and its links already pointing at the new locale.
+
+   Everything you have to translate is still English in these files.
+3. Translate. Keep the first line of each file (the marker); it names the English source and the
+   version you translated.
+4. If Starlight has no interface strings for the language, add
+   `docs/site/src/content/i18n/<tag>.json` (see `bg.json` there for the keys).
+5. [Check it locally](#check-it-locally) and [open the pull request](#open-the-pull-request).
+
+## Improve an existing translation
+
+- **A mistake or a clumsy sentence:** change it in the file and open a pull request. Leave the
+  marker as it is.
+- **A translation behind its English source:** the listing below names each stale file, the command
+  that shows what changed in English and the marker to write once you translated the change.
+  Translate the changed parts, then update the marker; never update only the marker.
+
+  ```sh
+  python3 -I scripts/check-translations.py list
+  ```
+
+- **A whole language reviewed by a native speaker:** see [Review](#review-by-native-speakers).
+
+## Style
+
+- Write natural technical language for developers in your language, not a word-by-word
+  rendering. Keep the plain tone of the English: no marketing, no superlatives.
+- Change no command, code block, program output, path, file name, setting key, MCP tool name, API
+  parameter, URL, number, version or date.
+- The status words **Works**, **Experimental**, **In progress**, **Planned** and **Not planned** stay
+  in English; explain them once.
+- Menu paths, button and tool-window names stay in English, because the interface is English.
+- Same facts, no new claims. Leaving out detail and linking to the English text is fine; say that
+  the link leads to English. Licence text is summarised, never translated, and the summary says it
+  is not binding.
+- Address the reader the way developer documentation in your language usually does:
+
+| Language | Address | Notes |
+|---|---|---|
+| Deutsch | du | common English terms stay (Commit, Branch, Breakpoint, Pull Request) |
+| Български | ти | хранилище for repository, клон for branch |
+| 简体中文 | 你 | |
+| Italiano | tu | |
+| Español | tú | neutral international Spanish |
+| Русский | ты | |
+| Français | vous | |
+| Türkçe | sen | |
+| العربية | — | Modern Standard Arabic; the locale is right-to-left, code stays left-to-right |
+
+## Check it locally
+
+The checks run in the pull request too; running them first saves a round.
+
+```sh
+python3 -I scripts/check-translations.py check      # markers parse, switchers and status table current
+python3 -I scripts/check-translations.py list       # every translation and whether it is current
+scripts/check-docs.sh                               # links, images and anchors of the Markdown files
+```
+
+The website, from `docs/site/` (Node.js 22.23.4 or newer):
+
+```sh
+npm ci
+npm run dev                   # http://localhost:4321/ferris-idea/<locale>/
+sh scripts/check.sh           # build, links and Content-Security-Policy of every page
+```
+
+Read your pages in the light and the dark theme and in a narrow window. For a right-to-left
+language, check that the sidebar, the table of contents and the code blocks sit where they should.
+
+## Open the pull request
+
+- One language per pull request, below 2,000 changed lines; split a large one into README and
+  website.
+- Run `python3 -I scripts/check-translations.py status --write` so the status table in
+  `docs/TRANSLATIONS.md` shows your language.
+- Add a line to `changelog.d/<branch>.md`, for example
+  `- The README in Portuguese (Brazil) (#PR)` under `### Added` (see `changelog.d/README.md`).
+- Say in the description whether you are a native speaker and whether you used machine
+  translation. Both are welcome; the [review](#review-by-native-speakers) state depends on it.
+- Contributions are merged after you accepted the Contributor License Agreement
+  ([CONTRIBUTING.md](https://github.com/DamienDrash/ferris-idea/blob/main/CONTRIBUTING.md#licensing-of-contributions)).
+
+## Review by native speakers
+
+A translation drafted by a machine or an AI, or by someone who is not a native speaker, is marked:
+`review: needed` after the blob id in each file's marker, a sentence near the top of the README,
+`"review": "needed"` in the locale's file, and a banner over each translated page of the website.
+
+A native speaker who reviewed a language opens a pull request that corrects what needs correcting,
+removes `review: needed` from the markers and the sentence from the README, sets `"review": "done"`
+and runs `status --write`. Another native speaker reviewing that pull request is welcome; it is
+merged when the checks pass and nobody raised a doubt.
+
+## Interface strings
+
+:::caution[Placeholder]
+The application's interface is English only today. Localising it is **Planned** and specified in
+[SPEC-0369](https://github.com/DamienDrash/ferris-idea/blob/main/docs/specifications/SPEC-0369-localised-user-interface.md):
+one folder of Fluent message files per language (`crates/i18n/locales/<language tag>/`), a language
+setting that follows the system by default, and checks for missing messages and broken
+placeholders. This section will say how to translate those files and try a language once they
+exist. Until then, translations of the documentation are the way to help.
+:::
+
+{/* PLACEHOLDER (track I18N-UI): when the message files of SPEC-0369 are merged, replace the
+    caution above with: where the files live, the scaffold for a new language, the check for
+    missing and stale messages, how to try a language (FERRIS_IDEA_LANG) and the review marker
+    `### needs native review`. */}

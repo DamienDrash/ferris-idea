@@ -269,8 +269,8 @@ and none of them needs a secret of this repository:
 | Homebrew tap `DamienDrash/homebrew-tap`, cask `ferris-idea` | version, checksum | the tap's workflow `bump-ferris-idea.yml` checks the newest release every three hours with the tap's own token, compares the DMG's `.sha256` file with GitHub's digest of the DMG, commits the new version and starts the tap's install test |
 | [Glama](https://glama.ai/mcp/servers/DamienDrash/ferris-idea) | release, README, tools | its build reads version and checksum from `packaging/aur/PKGBUILD` on `main`, so it follows once the manifests of the release are merged; the maintainer then starts "Build & Release" in Glama's admin page (Glama has no trigger for it) |
 | [LobeHub](https://lobehub.com/mcp/damiendrash-ferris-idea) `damiendrash-ferris-idea` | version, description, install options | the maintainer's `lhm plugin update` (LobeHub's CLI under the maintainer's own login, which does not belong in a workflow) |
-| [mcpservers.org](https://mcpservers.org/servers/damiendrash/ferris-idea); the awesome lists [Awesome Mac](https://github.com/jaywcjlove/awesome-mac#ide) and [TensorBlock awesome-mcp-servers](https://github.com/TensorBlock/awesome-mcp-servers/blob/main/docs/developer-productivity--utilities.md) | name, one-line description | no version; checked when the description of the product changes |
-| Submitted, not listed yet: mcp.so, the awesome lists `punkpeye/awesome-mcp-servers` and `zed-industries/awesome-gpui` | — | no README badge or "listed" claim until the entry is accepted (DESIGN_SYSTEM §8, earned badges) |
+| [mcpservers.org](https://mcpservers.org/servers/damiendrash/ferris-idea); the awesome lists [Awesome Mac](https://github.com/jaywcjlove/awesome-mac#ide), [Awesome GPUI](https://github.com/zed-industries/awesome-gpui#developer-tools) and [TensorBlock awesome-mcp-servers](https://github.com/TensorBlock/awesome-mcp-servers/blob/main/docs/developer-productivity--utilities.md) | name, one-line description | no version; checked when the description of the product changes |
+| Submitted, not listed yet: mcp.so, the awesome list `punkpeye/awesome-mcp-servers` | — | no README badge or "listed" claim until the entry is accepted (DESIGN_SYSTEM §8, earned badges) |
 
 After each release the maintainer runs a follow-up check that compares every listing with the
 release, runs the LobeHub update, names the manual Glama step and fails while a listing is behind;
@@ -298,6 +298,8 @@ What the workflow does and does not do:
   not have makes the run fail with the reason; `MIRROR_ALLOW_FORCE=true` (for one run, then remove
   it) overwrites them, `MIRROR_PRUNE=true` removes tags at the mirror that the source no longer has.
 - The mirror host's SSH key is pinned by a variable: a changed host key stops the push.
+- Each target runs in a job of its own that names only its own secret (`MIRROR_GITEE_SSH_KEY` or
+  `MIRROR_ATOMGIT_SSH_KEY`), so a run never hands a job the other target's key or any other secret.
 
 Neither host offers a per-repository deploy key that can push (Gitee's deploy keys are read-only;
 GitCode/AtomGit has account keys only), so the key belongs to an account. Use a **dedicated mirror

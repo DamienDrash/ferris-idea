@@ -1,0 +1,31 @@
+---
+// Starlight's banner, plus a notice over every translated page whose language a native speaker has
+// not reviewed yet (`review: "needed"` in src/locales/<locale>.json). A page shown in English
+// because it has no translation gets Starlight's own notice instead.
+import Default from '@astrojs/starlight/components/Banner.astro';
+
+const route = Astro.locals.starlightRoute;
+const locales = Object.values(import.meta.glob('../../locales/*.json', { eager: true, import: 'default' }));
+const translated = locales.find((l) => l.lang === route.lang);
+const unreviewed = translated && translated.review === 'needed' && !route.isFallback;
+---
+
+<Default />
+{
+	unreviewed && (
+		<div class="fi-review" role="note" lang={translated.lang} dir={translated.dir} data-pagefind-ignore>
+			{translated.reviewNotice}
+		</div>
+	)
+}
+
+<style>
+	.fi-review {
+		padding: 0.5rem var(--sl-nav-pad-x);
+		border-bottom: 1px solid var(--sl-color-hairline);
+		background-color: var(--sl-color-bg-nav);
+		color: var(--sl-color-gray-2);
+		font-size: var(--sl-text-sm);
+		text-align: center;
+	}
+</style>

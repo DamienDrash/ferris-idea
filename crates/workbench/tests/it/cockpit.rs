@@ -273,3 +273,53 @@ fn customize_orders_the_tiles_and_sets_thresholds(cx: &mut TestAppContext) {
     let _ = std::fs::remove_dir_all(&root);
     let _ = std::fs::remove_dir_all(&settings);
 }
+
+/// SPEC-0351 v4 AK-14 (window): Export › Copy as Markdown and Copy as CSV put the cockpit as
+/// computed on the clipboard, without the sources' paths; Save writes the chosen file.
+#[gpui::test]
+fn export_copies_the_cockpit(cx: &mut TestAppContext) {
+    use ferris_idea_core::tickets::export::Format;
+    set_cockpit_source(fake);
+    let root = temp("export-root");
+    let settings = temp("export-settings");
+    let at = root.clone();
+    let window = cx.add_window(move |_, cx| WorkbenchView::new(&at, cx));
+    let bench = window.root(cx).unwrap();
+    let cx = VisualTestContext::from_window(window.into(), cx).into_mut();
+    cx.simulate_resize(gpui::size(px(1372.), px(860.)));
+    bench.update(cx, |b, _| b.use_cockpit_settings(settings.clone()));
+    bench.update_in(cx, |b, window, cx| {
+        b.menu_action("FerrisIDEA.Cockpit", window, cx)
+    });
+    let tool = bench
+        .read_with(cx, |b, _| b.cockpit_tool())
+        .expect("the Cockpit window");
+    settle(&tool, cx);
+    tool.update(cx, |t, cx| t.copy_export(Format::Markdown, cx));
+    let md = cx
+        .read_from_clipboard()
+        .and_then(|c| c.text())
+        .expect("Markdown on the clipboard");
+    assert!(md.starts_with("# Project cockpit\n"), "{md}");
+    assert!(
+        md.contains("## Values") && md.contains("| flow | throughput | 6 |"),
+        "{md}"
+    );
+    assert!(md.contains("## Not enough data") && md.contains("no build history is kept yet"));
+    assert!(!md.contains("work items"), "no source: {md}");
+    tool.update(cx, |t, cx| t.copy_export(Format::Csv, cx));
+    let csv = cx.read_from_clipboard().and_then(|c| c.text()).unwrap();
+    assert!(
+        csv.starts_with("Values\r\ntile,value,the value,definition\r\n"),
+        "{csv}"
+    );
+    let target = settings.join("cockpit.md");
+    tool.update(cx, |t, cx| t.save_export_to(Format::Markdown, &target, cx));
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), md);
+    assert!(
+        tool.read_with(cx, |t, _| t.export_info().map(str::to_owned))
+            .is_some_and(|i| i.starts_with("Saved the cockpit as Markdown"))
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&settings);
+}

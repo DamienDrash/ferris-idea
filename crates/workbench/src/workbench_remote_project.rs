@@ -17,7 +17,8 @@ use std::time::Duration;
 
 use ferris_idea_core::file_ops::DeletePlan;
 use ferris_idea_remote::{
-    ConnState, DocState, DocSync, Follow, LiveProject, Restored, Synced, Timing,
+    ConnState, DocState, DocSync, Follow, LiveProject, Restored, Synced, Timing, WORKSPACE_CHANGED,
+    Workspace,
 };
 use ferris_idea_session::{ErrorCode, RecoveryCopy, RpcError};
 use gpui::{AnyWindowHandle, App, AppContext, Context, Global, Window, div, prelude::*, px};
@@ -141,6 +142,9 @@ pub(super) struct RemoteWindow {
     shown_generation: u64,
     /// The project room as the window shows it (`SPEC-0323` v5).
     pub(super) room: super::room::RoomState,
+    /// The workspaces of the host's set this session may open (`SPEC-0364` v2 behaviours 8, 24);
+    /// empty when the backend serves no set.
+    workspaces: Vec<Workspace>,
 }
 
 impl Drop for RemoteWindow {
@@ -239,6 +243,7 @@ impl WorkbenchView {
             shown_generation: u64::MAX,
             host: super::remote_host::HostState::default(),
             room: super::room::RoomState::default(),
+            workspaces: Vec::new(),
         });
         // Host terminals live with their session (`SPEC-0318` v2 detail 2): no saved tabs.
         b.terminals_restored = true;
@@ -966,9 +971,40 @@ impl WorkbenchView {
                     })
                     .detach();
                 self.tree = self.tree.reloaded();
+                // A new backend may serve another set.
+                self.remote_load_workspaces(cx);
             }
             cx.notify();
         }
+    }
+
+    /// Asks the host which workspaces this session may open (`workspace.list`, `SPEC-0364` v2
+    /// behaviour 24): when the window opens, after a new backend and on `workspace.changed`. The
+    /// window only shows the set; it changes only through the host's control socket (behaviour 23).
+    fn remote_load_workspaces(&mut self, cx: &mut Context<Self>) {
+        let Some(r) = &self.remote_project else {
+            return;
+        };
+        let live = r.live.clone();
+        let task = cx
+            .background_executor()
+            .spawn(async move { live.workspaces() });
+        cx.spawn(async move |this, cx| {
+            // Not reachable now: the next new backend or change asks again.
+            let Ok(listed) = task.await else {
+                return;
+            };
+            let _ = this.update(cx, |this, cx| {
+                let Some(r) = this.remote_project.as_mut() else {
+                    return;
+                };
+                r.workspaces = listed.unwrap_or_default();
+                // Agents read the same list through `remote_projects` (read only).
+                r.live.set_window_part("workspaces", json!(r.workspaces));
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// ⌘S on a remote document (behaviour 10): saved on the host; a conflict or a host file that
@@ -1209,6 +1245,7 @@ impl WorkbenchView {
             return;
         };
         let live = r.live.clone();
+        let set = workspace_lines(&r.workspaces);
         let host = live.host();
         match i {
             0 => {
@@ -1236,7 +1273,8 @@ impl WorkbenchView {
                 );
             }
             3 => {
-                let info = live.backend_info();
+                let mut info = live.backend_info();
+                info.extend(set);
                 self.show_jvm_popup(
                     format!("Backend — {host}"),
                     info,
@@ -1914,6 +1952,8 @@ impl WorkbenchView {
                 "room.changed" => self.room_history_changed(),
                 // Another member's run started or ended (`SPEC-0323` v13 behaviour 75).
                 "room.run" => self.room_run_event(&p, cx),
+                // The host's workspace set changed (`SPEC-0364` v2 behaviour 24).
+                WORKSPACE_CHANGED => self.remote_load_workspaces(cx),
                 _ => {}
             }
         }
@@ -1967,9 +2007,51 @@ fn r_host(b: &WorkbenchView) -> String {
         .unwrap_or_default()
 }
 
+/// The Backend Info lines of the host's workspace set (`SPEC-0364` v2 behaviour 8): this session's
+/// workspace and the others it may open, by id. Nothing for a backend without a set.
+fn workspace_lines(list: &[Workspace]) -> Vec<String> {
+    let mut lines: Vec<String> = list
+        .iter()
+        .filter(|w| w.current)
+        .map(|w| format!("Workspace: {}", w.id))
+        .collect();
+    let others: Vec<&str> = list
+        .iter()
+        .filter(|w| !w.current)
+        .map(|w| w.id.as_str())
+        .collect();
+    if !others.is_empty() {
+        lines.push(format!(
+            "Other workspaces you may open: {}",
+            others.join(", ")
+        ));
+    }
+    lines
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `SPEC-0364` v2 behaviours 8, 24: Backend Info names the session's workspace and the others
+    /// the host lets it open; a backend without a set adds nothing.
+    #[test]
+    fn backend_info_names_the_workspaces_of_the_set() {
+        let ws = |id: &str, current| Workspace {
+            id: id.into(),
+            name: id.into(),
+            current,
+        };
+        assert!(workspace_lines(&[]).is_empty());
+        assert_eq!(workspace_lines(&[ws("alpha", true)]), ["Workspace: alpha"]);
+        assert_eq!(
+            workspace_lines(&[ws("alpha", true), ws("beta", false), ws("beta-2", false)]),
+            [
+                "Workspace: alpha",
+                "Other workspaces you may open: beta, beta-2"
+            ]
+        );
+    }
 
     /// `SPEC-0281` v3 behaviour 8, AK-7: Return confirms the pairing (answer 0), the keyboard focus
     /// and so Space sit on Cancel.

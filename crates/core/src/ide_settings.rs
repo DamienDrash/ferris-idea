@@ -413,6 +413,9 @@ pub struct AppearanceSettings {
     /// The zoom of every window in percent, 100 for none (`SPEC-0061` v20 behaviour 69; clamped
     /// to [`IDE_ZOOMS`]).
     pub ide_zoom: u16,
+    /// The language of the window (`SPEC-0369` behaviour 8): `system`, the default, follows the
+    /// system's preferred languages; otherwise a language tag such as `de` or `zh-CN`.
+    pub language: String,
 }
 
 /// The smallest and the largest zoom of the windows in percent (`SPEC-0061` v20 behaviour 69).
@@ -430,6 +433,7 @@ impl Default for AppearanceSettings {
             editor_scheme: String::new(),
             startup_animation: true,
             ide_zoom: 100,
+            language: "system".into(),
         }
     }
 }
@@ -495,6 +499,20 @@ pub struct AiSettings {
     /// chat (the default) or only as Claude Code in a terminal tab.
     #[serde(default)]
     pub claude_plan_mode: ClaudePlanMode,
+    /// How Claude is used (`SPEC-0368` behaviour 1): the Anthropic API key or the person's own
+    /// Claude plan through their installed Claude Code. Absent until the person switched it once;
+    /// then [`AiSettings::claude_backend`] takes over SPEC-0160 v2's setting (behaviour 4).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub claude_backend: Option<ClaudeBackend>,
+    /// The person's Claude Code program by absolute path (`SPEC-0368` behaviour 8); empty finds it.
+    #[serde(default)]
+    pub claude_program: String,
+    /// Plan sessions running at once (`SPEC-0368` behaviour 32), 1 to 4; 0 is the default of 2.
+    #[serde(default)]
+    pub claude_plan_max_sessions: usize,
+    /// Whether the person confirmed the first switch to the plan (`SPEC-0368` behaviour 3).
+    #[serde(default)]
+    pub claude_plan_confirmed: bool,
     /// Lines of a terminal tab to attach to the chat (`SPEC-0313` behaviour 2); 0 is the
     /// default of 200.
     #[serde(default)]
@@ -635,6 +653,54 @@ impl ClaudePlanMode {
         match self {
             ClaudePlanMode::Chat => "chat",
             ClaudePlanMode::Terminal => "terminal",
+        }
+    }
+}
+
+/// How Claude is used (`SPEC-0368` behaviour 1).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ClaudeBackend {
+    /// SPEC-0143's Anthropic template with its key in the system keychain (the default).
+    #[default]
+    ApiKey,
+    /// The person's own Claude plan through their installed, signed-in Claude Code.
+    Plan,
+}
+
+impl ClaudeBackend {
+    /// The value kept in the settings file and answered over MCP.
+    pub fn id(self) -> &'static str {
+        match self {
+            ClaudeBackend::ApiKey => "api_key",
+            ClaudeBackend::Plan => "plan",
+        }
+    }
+}
+
+/// The range of [`AiSettings::claude_plan_max_sessions`] (`SPEC-0368` behaviour 32).
+pub const CLAUDE_PLAN_MAX_SESSIONS: (usize, usize) = (1, 4);
+
+impl AiSettings {
+    /// How Claude is used (`SPEC-0368` behaviours 1 and 4): the saved switch, else SPEC-0160 v2's
+    /// setting taken over — Claude's subscription with the plan behind the chat is the plan,
+    /// everything else the API key.
+    pub fn claude_backend(&self) -> ClaudeBackend {
+        self.claude_backend.unwrap_or(
+            if self.subscription.trim() == "claude" && self.claude_plan_mode == ClaudePlanMode::Chat
+            {
+                ClaudeBackend::Plan
+            } else {
+                ClaudeBackend::ApiKey
+            },
+        )
+    }
+
+    /// Plan sessions allowed at once (`SPEC-0368` behaviour 32).
+    pub fn claude_plan_max_sessions(&self) -> usize {
+        match self.claude_plan_max_sessions {
+            0 => 2,
+            n => n.clamp(CLAUDE_PLAN_MAX_SESSIONS.0, CLAUDE_PLAN_MAX_SESSIONS.1),
         }
     }
 }
@@ -987,6 +1053,11 @@ impl IdeSettings {
         ss.no_sign_of_life_secs = ss
             .no_sign_of_life_secs
             .clamp(NO_SIGN_OF_LIFE_SECS.0, NO_SIGN_OF_LIFE_SECS.1);
+        // 0 stays the default of 2 (`SPEC-0368` behaviour 32).
+        self.ai.claude_plan_max_sessions = self
+            .ai
+            .claude_plan_max_sessions
+            .min(CLAUDE_PLAN_MAX_SESSIONS.1);
         if self
             .terminal
             .shell
@@ -1373,6 +1444,34 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// `SPEC-0368` AK-3: SPEC-0160 v2's settings are taken over in all four combinations of
+    /// subscription and mode; a saved switch wins; the plan's session limit stays 1 to 4.
+    #[test]
+    fn claude_backend_takes_over_the_plan_mode() {
+        for (sub, mode, want) in [
+            ("claude", ClaudePlanMode::Chat, ClaudeBackend::Plan),
+            ("claude", ClaudePlanMode::Terminal, ClaudeBackend::ApiKey),
+            ("", ClaudePlanMode::Chat, ClaudeBackend::ApiKey),
+            ("codex", ClaudePlanMode::Terminal, ClaudeBackend::ApiKey),
+        ] {
+            let mut ai = AiSettings {
+                subscription: sub.into(),
+                claude_plan_mode: mode,
+                ..AiSettings::default()
+            };
+            assert_eq!(ai.claude_backend(), want, "{sub} {mode:?}");
+            ai.claude_backend = Some(ClaudeBackend::ApiKey);
+            assert_eq!(ai.claude_backend(), ClaudeBackend::ApiKey);
+        }
+        let mut s = IdeSettings::default();
+        assert_eq!(s.ai.claude_plan_max_sessions(), 2);
+        s.ai.claude_plan_max_sessions = 9;
+        let s = s.clamped();
+        assert_eq!(s.ai.claude_plan_max_sessions(), 4);
+        let text = toml::to_string(&IdeSettings::default()).unwrap();
+        assert!(!text.contains("claude_backend"), "absent until switched");
+    }
+
     /// SPEC-0129 v3 AK-5: every setting of the IDE layer, changed from its default, is written to
     /// the settings file and read back at the next start. A setting added later fails here until
     /// it is given a changed value.
@@ -1396,6 +1495,8 @@ mod tests {
             ("ai.model", "local"),
             ("ai.subscription", "claude"),
             ("ai.claude_plan_mode", "terminal"),
+            ("ai.claude_backend", "plan"),
+            ("ai.claude_program", "/opt/claude/bin/claude"),
             ("ai.completion_api", "fim"),
             ("ai.completion_endpoint", "http://localhost:8080/v1"),
             ("ai.completion_model", "coder"),
@@ -1404,6 +1505,7 @@ mod tests {
             ("vcs.protected_branches", "release/*"),
             ("database.report_url", "off"),
             ("appearance.editor_scheme", "Islands Dark"),
+            ("appearance.language", "bg"),
         ];
         fn change(path: &str, v: &mut toml::Value, texts: &[(&str, &str)], seen: &mut Vec<String>) {
             match v {
@@ -1436,6 +1538,7 @@ mod tests {
         let mut start = IdeSettings::default();
         start.terminal.shell = Some(String::new());
         start.appearance.theme = Some(String::new());
+        start.ai.claude_backend = Some(ClaudeBackend::ApiKey);
         let mut value = toml::Value::try_from(&start).unwrap();
         let mut seen = Vec::new();
         change("", &mut value, texts, &mut seen);

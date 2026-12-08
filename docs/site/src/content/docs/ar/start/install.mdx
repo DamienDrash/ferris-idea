@@ -1,0 +1,78 @@
+---
+# translation-of: docs/site/src/content/docs/start/install.mdx blob: b2327226d12ddbd7bdb622658c6d1ae160cfa585 review: needed
+title: تثبيت Ferris IDEA
+description: ثبّت تطبيق macOS الموقّع، أو حزم Linux، أو خادم MCP دون واجهة كحاوية، وتحقق مما نزّلته.
+sidebar:
+  order: 1
+---
+import Command from '../../../../components/Command.astro';
+import Status from '../../../../components/Status.astro';
+
+لا يحتاج Ferris IDEA إلى حساب ولا إلى مفتاح ترخيص ولا إلى تسجيل دخول. اختر منصتك أدناه؛ ينطبق اختيارك على كل أمر في
+هذا الموقع. تبقى كلمات الحالة بالإنجليزية: **Works** (يعمل)، و**Experimental** (تجريبي)، و**In progress** (قيد
+العمل)، و**Planned** (مخطط له)، و**Not planned** (غير مخطط له).
+
+| المنصة | ما تحصل عليه | الحالة |
+|---|---|---|
+| macOS على Apple Silicon | النافذة والأمر `ferris-idea`، موقّعان وموثّقان (notarized) | <Status is="works" /> |
+| Linux ‏x86_64 وaarch64 | ‏AppImage أو حزمة Debian أو أرشيف محمول؛ النافذة متحقَّق منها على macOS فقط | <Status is="works" /> |
+| حاوية (Linux ‏x86_64 وaarch64) | خادم MCP دون واجهة لمجلد مركّب، دون نافذة | <Status is="works" /> |
+| Windows | لا يوجد بعد بناء لـ Windows لتحزيمه | <Status is="planned" /> |
+
+## التثبيت
+
+<Command
+  macos="brew install --cask damiendrash/tap/ferris-idea"
+  linux={'# Debian 13, Ubuntu 24.04 or later; download the .deb for your architecture first\nsudo apt install ./ferris-idea_*_amd64-unsigned.deb\n\n# or the AppImage, on any distribution with glibc 2.39 or later\nchmod +x ferris-idea-*-x86_64-unsigned.AppImage\n./ferris-idea-*-x86_64-unsigned.AppImage'}
+  container={'docker run -i --rm -v "$PWD:/workspace" ghcr.io/damiendrash/ferris-idea'}
+/>
+
+- **macOS دون Homebrew:** نزّل `FerrisIDEA-<version>-macos-arm64.dmg` من
+  [أحدث إصدار](https://github.com/DamienDrash/ferris-idea/releases/latest)، وافتحه، واسحب Ferris IDEA إلى مجلد
+  Applications. برنامج سطر الأوامر موجود داخل التطبيق:
+  `/Applications/FerrisIDEA.app/Contents/MacOS/ferris-idea`.
+- **ملفات Linux** موجودة في [أحدث إصدار](https://github.com/DamienDrash/ferris-idea/releases/latest):
+  `ferris-idea_<version>_amd64-unsigned.deb` و`…_arm64-unsigned.deb`،
+  و`ferris-idea-<version>-x86_64-unsigned.AppImage` و`…-aarch64-unsigned.AppImage`، والأرشيفان المحمولان
+  `ferris-idea-<version>-linux-x86_64-unsigned.tar.gz` و`…-aarch64-unsigned.tar.gz`. تحتاج حزمة Debian إلى Debian 13
+  أو Ubuntu 24.04 أو أحدث، ويحتاج AppImage إلى glibc 2.39 أو أحدث.
+- **الحاوية** تشغّل خادم MCP عبر الإدخال والإخراج القياسيين للمجلد المركّب على `/workspace`. ليس لها نافذة، ولا
+  تحتوي أيًّا من البرامج التي تشغّلها الأدوات (Git، والمترجمات، وخوادم اللغات، ومنقّحات الأخطاء)؛ وتلك الأدوات تبلّغ
+  بأن البرنامج غير موجود. الملفات التي تكتبها في المجلد المركّب تعود ملكيتها للمستخدم 65532، ما لم تضف
+  `--user "$(id -u):$(id -g)"`.
+
+## تحقق مما نزّلته
+
+تطبيق macOS موقّع بـ Developer ID، وموثّق، ومدبّس (stapled)؛ ويتحقق منه macOS حين تفتحه. ملفات Linux تحمل `-unsigned`
+في أسمائها: ما يضمنها هو بيانات مصدر البناء (build provenance) التي يسجّلها GitHub لسير عمل الإصدار، والمجاميع
+الاختبارية (checksums) للإصدار.
+
+<Command
+  linux={'sha256sum -c --ignore-missing SHA256SUMS\ngh attestation verify ferris-idea_*_amd64-unsigned.deb --repo DamienDrash/ferris-idea'}
+  container="gh attestation verify oci://ghcr.io/damiendrash/ferris-idea:latest --repo DamienDrash/ferris-idea"
+/>
+
+## تحقق من أنه يعمل
+
+<Command
+  macos="/Applications/FerrisIDEA.app/Contents/MacOS/ferris-idea --version"
+  linux="ferris-idea --version"
+  container="docker run --rm ghcr.io/damiendrash/ferris-idea --version"
+/>
+
+تذكر الإجابة الإصدار والمرحلة، مثل `ferris-idea 1.6.0 (stable)`.
+
+## البناء من الشيفرة المصدرية
+
+يحتاج البناء إلى Git، وسلسلة أدوات Rust المستقرة مع `rustfmt` و`clippy` (Rust 1.89 أو أحدث، عبر
+[rustup](https://rustup.rs))، وعلى macOS أدوات سطر الأوامر لـ Xcode، وعلى Linux مترجم C وC++، و`pkg-config`،
+وترويسات OpenSSL، ومكتبات مجموعة أدوات النوافذ. القائمة الكاملة والخطوات في قسم README
+[Build from Source](https://github.com/DamienDrash/ferris-idea#build-from-source) (بالإنجليزية).
+
+## الخطوة التالية
+
+- فتح أول مشروع: [مشروعك الأول](/ar/start/first-project/) (بالإنجليزية).
+- ربط وكيل: [ربط وكيل ذكاء اصطناعي](/ar/start/connect-an-agent/).
+- كل أوامر البرنامج: [سطر الأوامر](/ar/reference/cli/) (بالإنجليزية).
+- ما يجوز للوكيل فعله في مشاريعك، وكيف تمنحه ذلك:
+  [كيف يُفحص استدعاء الوكيل](/ar/explanation/agent-calls/) (بالإنجليزية).

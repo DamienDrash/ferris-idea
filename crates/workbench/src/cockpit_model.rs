@@ -419,11 +419,14 @@ pub struct CockpitModel {
     settings: CockpitSettings,
     customizing: bool,
     drafts: BTreeMap<String, ThresholdDraft>,
+    /// The last answer, for Export (v4 behaviour 27).
+    answer: Value,
 }
 
 impl CockpitModel {
     /// Sets what a computation answered; keeps the selection by tile id.
     pub fn set_answer(&mut self, answer: &Value) {
+        self.answer = answer.clone();
         let was = self.selected_tile().map(|t| t.id.clone());
         self.tiles = tiles(answer);
         self.error = answer
@@ -433,6 +436,19 @@ impl CockpitModel {
             .map(str::to_owned);
         self.selected = was.and_then(|id| self.tiles.iter().position(|t| t.id == id));
         self.computed = true;
+    }
+
+    /// The cockpit as computed last as an export: values, hints, tiles without enough data and
+    /// weekly series, without the sources' paths (v4 behaviour 27); `None` before a computation.
+    pub fn export(&self) -> Option<ferris_idea_core::tickets::export::Export> {
+        if !self.computed || self.answer.get("tiles").is_none() {
+            return None;
+        }
+        Some(ferris_idea_core::tickets::export::Export {
+            title: "Project cockpit".into(),
+            context: vec![("period".into(), format!("{} days", self.period_days()))],
+            tables: ferris_idea_core::tickets::export::cockpit_tables(&self.answer),
+        })
     }
 
     /// Whether a computation answered.

@@ -38,6 +38,10 @@ pub const HOOK_EVENTS: [&str; 7] = [
 pub const MAX_EVENT: usize = 64 * 1024;
 /// How long a session may go without an event before its state is unknown (behaviour 16).
 pub const SILENT: Duration = Duration::from_secs(30);
+/// The most bytes read from the end of Claude Code's transcript (behaviour 16, v5.2).
+const TRANSCRIPT_TAIL: u64 = 64 * 1024;
+/// Claude Code's note in its transcript that the person refused a tool use.
+const REFUSED: &str = "[Request interrupted by user for tool use]";
 /// The longest title (behaviour 16).
 const TITLE_CHARS: usize = 60;
 /// Output entries kept per session.
@@ -306,6 +310,12 @@ struct Session {
     output: Vec<Entry>,
     output_seq: u64,
     ended: bool,
+    /// Claude Code's transcript, from `transcript_path` of its events (behaviour 16, v5.2).
+    transcript: Option<PathBuf>,
+    /// The `tool_use_id` of the main agent's newest `PreToolUse`, while its request may wait.
+    asking: Option<String>,
+    /// The transcript's length when it was last read; it is read again only when it changed.
+    transcript_len: Option<u64>,
 }
 
 impl Session {
@@ -334,6 +344,8 @@ impl Session {
 /// The terminal sessions of one workspace.
 pub struct Registry {
     root: PathBuf,
+    /// The `projects` folder of Claude Code's settings folder: transcripts are read only there.
+    transcripts: PathBuf,
     sessions: Mutex<Vec<Session>>,
     started: Mutex<u64>,
     /// Proposals waiting in the diff viewer, as last told.
@@ -394,6 +406,12 @@ impl Registry {
     pub fn new(root: &Path) -> Self {
         Registry {
             root: std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf()),
+            transcripts: std::env::var_os("CLAUDE_CONFIG_DIR")
+                .filter(|d| !d.is_empty())
+                .map(PathBuf::from)
+                .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".claude")))
+                .unwrap_or_default()
+                .join("projects"),
             sessions: Mutex::new(Vec::new()),
             started: Mutex::new(0),
             pending: Mutex::new(0),
@@ -493,6 +511,9 @@ impl Registry {
             output: Vec::new(),
             output_seq: 0,
             ended: false,
+            transcript: None,
+            asking: None,
+            transcript_len: None,
         };
         session.push(
             "host",
@@ -531,6 +552,7 @@ impl Registry {
             if !s.ended && !s.alive.load(Ordering::SeqCst) {
                 s.end("the terminal of Claude Code was closed");
             }
+            self.read_answer(s);
             if !s.ended
                 && s.last_event.is_none()
                 && now.saturating_duration_since(s.started) >= SILENT
@@ -598,6 +620,11 @@ impl Registry {
         if let Some(id) = e["session_id"].as_str().filter(|id| valid_session_id(id)) {
             s.claude_session = Some(id.to_owned());
         }
+        if s.transcript.is_none() {
+            s.transcript = e["transcript_path"]
+                .as_str()
+                .and_then(|p| self.transcript_file(Path::new(p)));
+        }
         if let Some(m) = e["permission_mode"].as_str().filter(|m| !m.is_empty()) {
             if s.reported.as_deref() != Some(m) {
                 s.push("mode", format!("Mode in force: {}", mode_words(m)));
@@ -606,7 +633,13 @@ impl Registry {
         }
         // An event of a subagent or a background agent of Claude Code (behaviour 16, v3.1).
         let background = e["agent_id"].as_str().is_some_and(|a| !a.is_empty());
-        match e["hook_event_name"].as_str().unwrap_or("") {
+        let name = e["hook_event_name"].as_str().unwrap_or("");
+        if !background && name != "Notification" {
+            s.asking = (name == "PreToolUse")
+                .then(|| e["tool_use_id"].as_str().map(str::to_owned))
+                .flatten();
+        }
+        match name {
             "SessionStart" => {
                 s.state = AgentState::WaitingForInput;
                 s.detail = "waits for your first prompt".into();
@@ -690,6 +723,55 @@ impl Registry {
             }
             "SessionEnd" => s.end("Claude Code ended"),
             _ => {}
+        }
+    }
+
+    /// `path` when it is a regular `.jsonl` file inside Claude Code's `projects` folder after
+    /// links are resolved (behaviour 16, v5.2).
+    fn transcript_file(&self, path: &Path) -> Option<PathBuf> {
+        let base = std::fs::canonicalize(&self.transcripts).ok()?;
+        let file = std::fs::canonicalize(path).ok()?;
+        (file.starts_with(&base)
+            && file.extension().is_some_and(|x| x == "jsonl")
+            && file.metadata().is_ok_and(|m| m.is_file()))
+        .then_some(file)
+    }
+
+    /// Whether the person answered the waiting request of `s` in the terminal (behaviour 16,
+    /// v5.2): Claude Code runs no hook for a refusal, its transcript records it.
+    fn read_answer(&self, s: &mut Session) {
+        // The person may answer before Claude Code's `permission_prompt` arrives: Working too.
+        if s.ended
+            || !matches!(
+                s.state,
+                AgentState::WaitingForApproval | AgentState::Working
+            )
+        {
+            return;
+        }
+        let (Some(tool), Some(file)) = (s.asking.clone(), s.transcript.clone()) else {
+            return;
+        };
+        let len = std::fs::metadata(&file).map_or(0, |m| m.len());
+        if s.transcript_len.replace(len) == Some(len) {
+            return;
+        }
+        match answer(&transcript_tail(&file), &tool) {
+            Some(Answer::Refused) => {
+                s.asking = None;
+                self.close_turn(s, "declined");
+                s.turn_open = false;
+                s.state = AgentState::Idle;
+                s.detail = "you declined Claude Code's request; waits for your next prompt".into();
+            }
+            Some(Answer::Ran) => {
+                s.asking = None;
+                if s.state == AgentState::WaitingForApproval {
+                    s.state = AgentState::Working;
+                    s.detail = "works on your prompt".into();
+                }
+            }
+            None => {}
         }
     }
 
@@ -895,6 +977,66 @@ pub fn load_resumable(root: &Path) -> Vec<Resumable> {
         })
         .take(MAX_RESUMABLE)
         .collect()
+}
+
+/// How the person answered a request, as Claude Code's transcript records it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Answer {
+    /// The tool ran (allowed, or allowed by a rule).
+    Ran,
+    /// The person refused it.
+    Refused,
+}
+
+/// The last [`TRANSCRIPT_TAIL`] bytes of `file`, from its first whole line.
+fn transcript_tail(file: &Path) -> String {
+    let Ok(mut f) = std::fs::File::open(file) else {
+        return String::new();
+    };
+    let len = f.metadata().map_or(0, |m| m.len());
+    let from = len.saturating_sub(TRANSCRIPT_TAIL);
+    if f.seek(SeekFrom::Start(from)).is_err() {
+        return String::new();
+    }
+    let mut buf = Vec::new();
+    let _ = f.take(TRANSCRIPT_TAIL).read_to_end(&mut buf);
+    let text = String::from_utf8_lossy(&buf);
+    match (from > 0, text.find('\n')) {
+        (true, Some(i)) => text[i + 1..].to_owned(),
+        (true, None) => String::new(),
+        (false, _) => text.into_owned(),
+    }
+}
+
+/// The answer to the tool use `tool` in `transcript`: its `tool_result`, and whether Claude
+/// Code's note of a refusal follows it. A failed result with nothing after it yet waits, since
+/// the note may still be on its way.
+fn answer(transcript: &str, tool: &str) -> Option<Answer> {
+    let mut entries = transcript
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .filter(|v| v["type"] == "user" || v["type"] == "assistant");
+    let result = entries.find_map(|v| {
+        v["message"]["content"].as_array().and_then(|c| {
+            c.iter()
+                .find(|p| p["type"] == "tool_result" && p["tool_use_id"] == tool)
+                .cloned()
+        })
+    })?;
+    let refused = |v: &Value| {
+        let content = &v["message"]["content"];
+        v["type"] == "user"
+            && (content.as_str() == Some(REFUSED)
+                || content
+                    .as_array()
+                    .is_some_and(|c| c.iter().any(|p| p["text"].as_str() == Some(REFUSED))))
+    };
+    match entries.next() {
+        Some(next) if refused(&next) => Some(Answer::Refused),
+        Some(_) => Some(Answer::Ran),
+        None if result["is_error"] == true => None,
+        None => Some(Answer::Ran),
+    }
 }
 
 fn read_events(s: &mut Session) -> Vec<Value> {
@@ -1476,6 +1618,147 @@ mod tests {
                    "message": "Claude is waiting for your input"}),
         );
         assert_eq!(state(&reg), AgentState::WaitingForInput);
+        reg.remove_files();
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// A transcript line of Claude Code: `kind` with `content`.
+    fn line(kind: &str, content: Value) -> String {
+        json!({"type": kind, "message": {"role": kind, "content": content}}).to_string()
+    }
+
+    fn result(tool: &str, error: bool) -> String {
+        line(
+            "user",
+            json!([{"type": "tool_result", "tool_use_id": tool, "is_error": error,
+                    "content": "The user doesn't want to proceed with this tool use."}]),
+        )
+    }
+
+    fn refused_note() -> String {
+        line("user", json!([{"type": "text", "text": REFUSED}]))
+    }
+
+    /// v5.2 (hand test 221 finding e): the transcript tells a refusal from a tool that ran, and
+    /// a failed result without what follows it waits.
+    #[test]
+    fn the_transcript_tells_a_refusal_from_a_tool_that_ran() {
+        let asked = line(
+            "assistant",
+            json!([{"type": "tool_use", "id": "toolu_1", "name": "Bash"}]),
+        );
+        let refused = [asked.clone(), result("toolu_1", true), refused_note()].join("\n");
+        assert_eq!(answer(&refused, "toolu_1"), Some(Answer::Refused));
+        assert_eq!(answer(&refused, "toolu_2"), None, "another request");
+        let ran = [asked.clone(), result("toolu_1", false)].join("\n");
+        assert_eq!(answer(&ran, "toolu_1"), Some(Answer::Ran));
+        let failed = [asked.clone(), result("toolu_1", true)].join("\n");
+        assert_eq!(answer(&failed, "toolu_1"), None, "the note may follow");
+        let went_on = [
+            failed,
+            line("assistant", json!([{"type": "text", "text": "It failed."}])),
+        ]
+        .join("\n");
+        assert_eq!(answer(&went_on, "toolu_1"), Some(Answer::Ran));
+        assert_eq!(answer(&format!("not json\n{asked}"), "toolu_1"), None);
+    }
+
+    /// v5.2 (hand test 221 finding e): a request refused in the terminal leaves Needs approval,
+    /// and the turn is closed as declined; a transcript outside Claude Code's folder is never
+    /// read.
+    #[test]
+    fn a_request_refused_in_the_terminal_leaves_needs_approval() {
+        let d = dir("refused");
+        let mut reg = Registry::new(&d.join("project"));
+        reg.transcripts = d.join("claude/projects");
+        std::fs::create_dir_all(reg.transcripts.join("p")).unwrap();
+        let transcript = reg.transcripts.join("p/s.jsonl");
+        let outside = d.join("s.jsonl");
+        for (file, expected) in [
+            (&outside, AgentState::WaitingForApproval),
+            (&transcript, AgentState::Idle),
+        ] {
+            std::fs::write(file, "").unwrap();
+            let s = reg.start(&d.join("settings"), Mode::Manual, None).unwrap();
+            let path = file.display().to_string();
+            event(
+                &s,
+                &reg,
+                json!({"hook_event_name": "UserPromptSubmit", "prompt": "mkdir x",
+                       "transcript_path": path}),
+            );
+            event(
+                &s,
+                &reg,
+                json!({"hook_event_name": "PreToolUse", "tool_use_id": "toolu_1"}),
+            );
+            event(
+                &s,
+                &reg,
+                json!({"hook_event_name": "Notification", "notification_type": "permission_prompt",
+                       "message": "Claude needs your permission"}),
+            );
+            assert_eq!(
+                reg.snapshot(&s.id).unwrap().state,
+                AgentState::WaitingForApproval
+            );
+            std::fs::write(
+                file,
+                format!("{}\n{}\n", result("toolu_1", true), refused_note()),
+            )
+            .unwrap();
+            reg.poll(0);
+            let snap = reg.snapshot(&s.id).unwrap();
+            assert_eq!(snap.state, expected, "{}: {snap:?}", file.display());
+            if expected == AgentState::Idle {
+                assert_eq!(
+                    snap.detail,
+                    "you declined Claude Code's request; waits for your next prompt"
+                );
+                let entries = reg.output(&s.id);
+                assert!(
+                    entries
+                        .iter()
+                        .any(|e| e.text.starts_with("Turn 1 declined")),
+                    "{entries:?}"
+                );
+            }
+        }
+        // Refused before Claude Code's `permission_prompt` came: the same.
+        let s = reg.start(&d.join("settings"), Mode::Manual, None).unwrap();
+        let path = transcript.display().to_string();
+        std::fs::write(&transcript, "").unwrap();
+        event(
+            &s,
+            &reg,
+            json!({"hook_event_name": "PreToolUse", "tool_use_id": "toolu_5",
+                   "transcript_path": path}),
+        );
+        assert_eq!(reg.snapshot(&s.id).unwrap().state, AgentState::Working);
+        std::fs::write(
+            &transcript,
+            format!("{}\n{}\n", result("toolu_5", true), refused_note()),
+        )
+        .unwrap();
+        reg.poll(0);
+        assert_eq!(reg.snapshot(&s.id).unwrap().state, AgentState::Idle);
+        // Allowed: the result without the note makes it Working until the next event.
+        let s = reg.start(&d.join("settings"), Mode::Manual, None).unwrap();
+        let path = transcript.display().to_string();
+        event(
+            &s,
+            &reg,
+            json!({"hook_event_name": "PreToolUse", "tool_use_id": "toolu_9",
+                   "transcript_path": path}),
+        );
+        event(
+            &s,
+            &reg,
+            json!({"hook_event_name": "Notification", "notification_type": "permission_prompt"}),
+        );
+        std::fs::write(&transcript, format!("{}\n", result("toolu_9", false))).unwrap();
+        reg.poll(0);
+        assert_eq!(reg.snapshot(&s.id).unwrap().state, AgentState::Working);
         reg.remove_files();
         std::fs::remove_dir_all(&d).unwrap();
     }

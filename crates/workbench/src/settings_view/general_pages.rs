@@ -337,14 +337,28 @@ impl SettingsView {
             .child(
                 row(("settings-theme", i), i == self.selected, p)
                     .child(div().w(px(150.)).child(super::hit_label(
-                        "Editor color scheme",
+                        ferris_idea_i18n::t!("settings-appearance-editor-scheme"),
                         &self.query,
                         p,
                     )))
-                    .child(div().min_w(px(120.)).child(self.editor_scheme_shown().to_owned()))
-                    .child(div().text_xs().text_color(c(p.ui_dim)).child(
-                        "←/→ or Enter chooses; editors, consoles and diffs follow, the window keeps the theme",
-                    ))
+                    .child(
+                        div()
+                            .min_w(px(120.))
+                            .child(match self.editor_scheme_shown() {
+                                SAME_AS_THEME => {
+                                    ferris_idea_i18n::t!("settings-appearance-scheme-same-as-theme")
+                                }
+                                name => name.to_owned(),
+                            }),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(c(p.ui_dim))
+                            .child(ferris_idea_i18n::t!(
+                                "settings-appearance-editor-scheme-hint"
+                            )),
+                    )
                     .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
                         this.click_option(i, window, cx);
                     })),

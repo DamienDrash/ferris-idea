@@ -343,7 +343,10 @@ pub fn build(src: &Sources, marks: &Marks, say: &Say) -> Inbox {
     }
     // To review: finished turns of agent sessions the person has not seen.
     for s in src.sessions {
-        if s.unseen && !s.needs_you && matches!(s.kind, Kind::Agent | Kind::ClaudeCode) {
+        if s.unseen
+            && !s.needs_you
+            && matches!(s.kind, Kind::Agent | Kind::ClaudePlan | Kind::ClaudeCode)
+        {
             let mut sentence = s.sentence(say);
             if let Some(key) = src.tickets.get(&s.id) {
                 sentence = format!("{sentence} · {key}");

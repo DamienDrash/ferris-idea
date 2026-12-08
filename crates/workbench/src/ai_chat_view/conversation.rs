@@ -291,7 +291,9 @@ impl AiChatView {
         let rows = self.agent_transcript(&entries, &name, cx);
         let (keys, items): (Vec<u64>, Vec<AnyElement>) =
             self.with_failed_lines(rows).into_iter().unzip();
-        self.follow_content((entries.len(), last), keys);
+        // A muted line of an error is new content too: followed like an entry (behaviours 33, 44).
+        let failed = self.dock.failed.get(&id).map_or(0, Vec::len);
+        self.follow_content((entries.len() + failed, last), keys);
         let composer = if terminal {
             self.terminal_line(&id, cx)
         } else if let Some(ended) = self.ended_line(cx) {
@@ -494,14 +496,18 @@ impl AiChatView {
             .is_some_and(|s| s.kind == Kind::ClaudeCode);
         // A hosted agent whose program still runs can be ended; the chat and Claude Code stay.
         let closable = self.shown != self.chat_id
-            && self.shown_entry().is_some_and(|s| s.kind == Kind::Agent)
+            && self
+                .shown_entry()
+                .is_some_and(|s| matches!(s.kind, Kind::Agent | Kind::ClaudePlan))
             && self
                 .sessions_registry
                 .host()
                 .snapshot(&self.shown)
                 .is_ok_and(|s| !s.exited);
-        let hosted =
-            self.shown != self.chat_id && self.shown_entry().is_some_and(|s| s.kind == Kind::Agent);
+        let hosted = self.shown != self.chat_id
+            && self
+                .shown_entry()
+                .is_some_and(|s| matches!(s.kind, Kind::Agent | Kind::ClaudePlan));
         let item = |id: &'static str, name: &'static str| {
             Self::popup_row(id.into(), name.into(), Role::MenuItem, Effect::None, false).child(name)
         };

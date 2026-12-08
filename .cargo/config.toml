@@ -14,3 +14,7 @@ rustflags = ["-C", "link-arg=-fuse-ld=lld"]
 [env]
 FERRIS_IDEA_NO_TAKEOVER = "1"
 FERRIS_IDEA_CONFIG_DIR = { value = "target/test-config", relative = true }
+# They speak English whatever the machine's language (`SPEC-0369` behaviour 13): the window follows
+# the system's language, and tests, the self-test and window tests find labels in English. A value
+# already set wins (`FERRIS_IDEA_LANG=de cargo run -- ui .` shows the window in German).
+FERRIS_IDEA_LANG = "en"

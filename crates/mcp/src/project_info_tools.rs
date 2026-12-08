@@ -513,6 +513,7 @@ impl IdeServer {
             "source": source.url, "removed": source.removed,
             // The window's note over the same form (SPEC-0049 v10 behaviour 19).
             "note": ferris_idea_database::idea_source_note(&form),
+            "ssl_warning": ferris_idea_database::SslWarning::of(profile.dialect, profile.ssl),
         }))
     }
 

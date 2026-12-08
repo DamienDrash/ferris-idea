@@ -9,10 +9,10 @@ use rmcp::{schemars, tool, tool_router};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use ferris_idea_core::tickets::cfd;
 use ferris_idea_core::tickets::plan_boards::{self as pb, Quadrant};
 use ferris_idea_core::tickets::planning::Day;
 use ferris_idea_core::tickets::{self as tk, Loaded, Ticket, UNTRUSTED, board};
+use ferris_idea_core::tickets::{baseline, cfd};
 
 use super::{filter_of, invalid};
 use crate::effects::{Dry, ToolEffect, tool};
@@ -54,6 +54,8 @@ pub struct PlanBoardArgs {
     /// ticket_eisenhower: days ahead of a due date that make an item urgent (default the user's
     /// board setting, 3).
     pub urgent_days: Option<u32>,
+    /// gantt_schedule: compare with this saved baseline (gantt_baseline).
+    pub baseline: Option<String>,
     /// Only these kinds.
     #[serde(default)]
     pub kind: Vec<String>,
@@ -86,7 +88,7 @@ pub struct TicketFlowArgs {
     pub show_closed: Option<bool>,
 }
 
-fn card(t: &Ticket) -> Value {
+pub(super) fn card(t: &Ticket) -> Value {
     let p = &t.item.planning;
     json!({
         "key": t.key,
@@ -200,7 +202,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Gantt schedule of this workspace's tickets by the critical path method (SPEC-0352 v4): finish-to-start dependencies, duration due − start + 1, else `duration`, else 1 day, milestones 0; done items fixed from the event log. Per item: key, title, kind, state, duration, `start`/`finish` (earliest, finish exclusive), `latest_start`, `latest_finish`, `slack`, `critical`, `late_by`, `milestone`, `done`, depends_on; `critical_path` keys, `finish`, `cycles` left out. `today` YYYY-MM-DD. Filters choose rows. Needs no right."
+        description = "Gantt schedule of this workspace's tickets by the critical path method (SPEC-0352 v4): finish-to-start dependencies, duration due − start + 1, else `duration`, else 1 day, milestones 0; done items fixed from the event log. Per item: key, title, kind, state, duration, `start`/`finish` (earliest, finish exclusive), `latest_start`, `latest_finish`, `slack`, `critical`, `late_by`, `milestone`, `done`, depends_on; `critical_path` keys, `finish`, `cycles` left out. `today` YYYY-MM-DD. Filters choose rows. Needs no right. With `baseline` (v7): baseline_start, baseline_finish, variance_days per item, finish_variance_days."
     )]
     async fn gantt_schedule(
         &self,
@@ -213,6 +215,13 @@ impl IdeServer {
             .map(|t| t.item.id.as_str())
             .collect();
         let s = pb::schedule(&loaded, today);
+        let base = args
+            .baseline
+            .as_deref()
+            .map(|n| baseline::load(store.root(), n.trim()))
+            .transpose()
+            .map_err(invalid)?;
+        let variance = base.as_ref().map(|b| baseline::variances(b, &s));
         let limit = args.limit.unwrap_or(200).clamp(1, 500);
         let key = |i: usize| s.bars[i].ticket.key.clone();
         let rows: Vec<Value> = s
@@ -221,7 +230,7 @@ impl IdeServer {
             .filter(|b| shown.contains(b.ticket.item.id.as_str()))
             .take(limit)
             .map(|b| {
-                json!({
+                let mut row = json!({
                     "key": b.ticket.key,
                     "title": b.ticket.item.title,
                     "kind": b.ticket.item.kind,
@@ -238,11 +247,21 @@ impl IdeServer {
                     "done": b.done,
                     "due": b.ticket.item.planning.due,
                     "depends_on": b.depends_on.iter().map(|&d| key(d)).collect::<Vec<_>>(),
-                })
+                });
+                if let (Some(base), Some(v)) = (&base, &variance) {
+                    let e = base.entry(&b.ticket.item.id);
+                    row["baseline_start"] = json!(e.map(|e| e.start));
+                    row["baseline_finish"] = json!(e.map(|e| e.finish));
+                    row["variance_days"] = json!(v.get(&b.ticket.item.id));
+                }
+                row
             })
             .collect();
+        let finish_variance = base.as_ref().and_then(|b| Some(s.finish?.0 - b.finish?.0));
         json_result(json!({
             "today": today,
+            "baseline": base.as_ref().map(|b| &b.name),
+            "finish_variance_days": finish_variance,
             "items": rows,
             "critical_path": s.critical_path.iter().map(|&i| key(i)).collect::<Vec<_>>(),
             "finish": s.finish,

@@ -36,14 +36,9 @@ pub const CLIS: [Cli; 3] = [Cli::Claude, Cli::Codex, Cli::Gemini];
 
 /// What the chat and the settings say while Claude's plan is set to the Terminal and no Anthropic
 /// API key is set up (`SPEC-0160` v2 behaviour 6).
-pub const CLAUDE_PLAN_MESSAGE: &str = "Claude with your Claude plan is set to run in the \
-Terminal, as Claude Code. In AI Chat, Claude then needs your own Anthropic API key. Open Claude \
-Code in the Terminal, or set up the Anthropic API.";
-
-/// What the settings say under the Claude plan row (`SPEC-0160` v2 behaviour 6).
-pub const CLAUDE_PLAN_MODE_NOTE: &str = "Chat uses your Claude plan behind AI Chat and waits for \
-Anthropic's approval of this use; Terminal runs Claude Code in a terminal of the project, the use \
-within Anthropic's current terms.";
+pub const CLAUDE_PLAN_MESSAGE: &str = "Claude is set to use the API key (Settings › Tools › AI \
+Assistant › Claude), and no Anthropic API key is set up. Set up the Anthropic API, switch Claude \
+to My Claude plan, or open Claude Code in the Terminal.";
 
 /// What a terminal tab of the project runs for Claude with the plan (`SPEC-0160` v2 behaviour 7):
 /// the user's own Claude Code, `claude` when it is on `PATH`, else its full path in quotes; `None`
@@ -265,6 +260,12 @@ pub fn use_test_programs(dir: impl Into<PathBuf>) -> PathBuf {
     TEST_PROGRAMS.get_or_init(|| dir.into()).clone()
 }
 
+/// The folder named by [`use_test_programs`], if any (debug builds).
+#[cfg(debug_assertions)]
+pub(crate) fn test_programs() -> Option<PathBuf> {
+    TEST_PROGRAMS.get().cloned()
+}
+
 /// Folders searched besides `PATH`: apps started from the Dock get a short `PATH`.
 fn search_dirs() -> Vec<PathBuf> {
     let mut dirs: Vec<PathBuf> = Vec::new();
@@ -331,16 +332,16 @@ pub fn login(cli: Cli) -> Login {
             .ok()
     };
     match cli {
-        Cli::Claude => match run(&["auth", "status"]) {
-            Some(out) => {
-                let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap_or_default();
-                match v["loggedIn"].as_bool() {
-                    Some(true) => Login::SignedIn,
-                    Some(false) => Login::SignedOut,
-                    None => Login::Unknown,
+        // Through the allowlist of `SPEC-0368` behaviour 11, with its environment (behaviour 13).
+        Cli::Claude => match crate::claude_plan::find("") {
+            Ok(p) => match crate::claude_plan::sign_in(&p.path) {
+                Some(s) if s.is_plan() => Login::SignedIn,
+                Some(s) if s.reason().is_some_and(|r| r.code() == "not_signed_in") => {
+                    Login::SignedOut
                 }
-            }
-            None => Login::Unknown,
+                _ => Login::Unknown,
+            },
+            Err(_) => Login::Unknown,
         },
         Cli::Codex => match run(&["login", "status"]) {
             Some(out) if out.status.success() => Login::SignedIn,
@@ -416,6 +417,33 @@ pub fn ask(
     timeout: Duration,
     on_piece: &mut dyn FnMut(&str) -> bool,
 ) -> Result<String, AiError> {
+    ask_configured(cli, "", model, system, messages, timeout, on_piece)
+}
+
+/// [`ask`] with `ai.claude_program`: Claude Code is found and checked as `SPEC-0368` behaviour 8
+/// says, so no project can plant its own `claude`.
+pub fn ask_configured(
+    cli: Cli,
+    claude_program: &str,
+    model: &str,
+    system: &str,
+    messages: &[Message],
+    timeout: Duration,
+    on_piece: &mut dyn FnMut(&str) -> bool,
+) -> Result<String, AiError> {
+    if cli == Cli::Claude {
+        let program = crate::claude_plan::find(claude_program)
+            .map_err(|r| AiError::Subscription(r.sentence()))?;
+        return ask_with(
+            &program.path,
+            cli,
+            model,
+            system,
+            messages,
+            timeout,
+            on_piece,
+        );
+    }
     let program = find(cli).ok_or_else(|| {
         AiError::Subscription(format!(
             "{} is not installed; {}",
@@ -462,10 +490,18 @@ fn run(
     timeout: Duration,
     on_piece: &mut dyn FnMut(&str) -> bool,
 ) -> Result<String, AiError> {
-    let mut child = Command::new(program)
+    let mut command = Command::new(program);
+    if cli == Cli::Claude {
+        // Only the allowlist, so no key displaces the person's sign-in (`SPEC-0368` S2).
+        command
+            .env_clear()
+            .envs(crate::claude_plan::own_environment());
+    } else {
+        command.env("PATH", child_path(program));
+    }
+    let mut child = command
         .args(cli.args(model, system, prompt))
         .current_dir(dir)
-        .env("PATH", child_path(program))
         .stdin(if cli.prompt_on_stdin() {
             Stdio::piped()
         } else {
@@ -749,7 +785,6 @@ mod tests {
         for part in ["Terminal", "Claude Code", "Anthropic API key"] {
             assert!(CLAUDE_PLAN_MESSAGE.contains(part), "{part}");
         }
-        assert!(CLAUDE_PLAN_MODE_NOTE.contains("approval"));
     }
 
     #[test]

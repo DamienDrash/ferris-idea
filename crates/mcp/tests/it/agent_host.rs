@@ -39,6 +39,21 @@ impl ferris_idea_mcp::window::Window for ApprovingWindow {
     }
 }
 
+/// Whether hosted agents can be started here: always on macOS; elsewhere only where the sandbox
+/// can be applied (`SPEC-0348` v4 behaviour 40), else the test only says why it ends early.
+pub(crate) fn hostable() -> bool {
+    match ferris_idea_core::agent_host::sandbox_ready() {
+        Ok(()) => true,
+        Err(why) => {
+            if cfg!(target_os = "macos") {
+                panic!("macOS always has a sandbox: {why}");
+            }
+            eprintln!("no agent is started here, its sandbox cannot be applied: {why}");
+            false
+        }
+    }
+}
+
 /// The fake agent of `ferris-idea-core`'s tests.
 const FAKE: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -101,7 +116,19 @@ async fn agent_host_start_is_a_dry_run_by_default_and_needs_the_agents_right() {
     assert_eq!(dry["plan"]["program"], "/bin/sh");
     assert_eq!(dry["offered"]["fs"], false);
     assert_eq!(dry["offered"]["mcp_servers"], json!([]));
-    assert!(dry["sandbox"].as_str().unwrap().contains("M19.9"));
+    // SPEC-0348 v4 behaviour 40: the dry run shows the sandbox the agent would run in.
+    let canon_root = std::fs::canonicalize(&root).unwrap();
+    assert_eq!(
+        dry["sandbox"]["policy"]["write"],
+        json!([canon_root]),
+        "{dry}"
+    );
+    assert_eq!(dry["sandbox"]["policy"]["hosts"], json!([]));
+    assert_eq!(dry["sandbox"]["problems"], json!([]));
+    assert_eq!(
+        dry["sandbox"]["ready"],
+        ferris_idea_core::agent_host::sandbox_ready().is_ok()
+    );
     let names = dry["plan"]["env_names"].as_array().unwrap();
     assert!(names.iter().all(|n| n != "CARGO_MANIFEST_DIR"), "{dry}");
     let refused = client
@@ -136,6 +163,9 @@ async fn agent_host_start_is_a_dry_run_by_default_and_needs_the_agents_right() {
 
 #[tokio::test]
 async fn a_hosted_agent_is_prompted_asks_for_approval_and_is_stopped() {
+    if !hostable() {
+        return;
+    }
     let window = std::sync::Arc::new(ApprovingWindow::default());
     let w = window.clone();
     let (mut client, root) = connect_exact(&[Grant::Agents], move |s, _| s.with_window(w)).await;
@@ -151,6 +181,12 @@ async fn a_hosted_agent_is_prompted_asks_for_approval_and_is_stopped() {
     let hosted = &started["hosted"];
     assert_eq!(hosted["state"], "waiting_for_input", "{started}");
     assert_eq!(hosted["session_ready"], true);
+    // SPEC-0348 v4 behaviour 41: the agent runs in the sandbox, its workspace a write root.
+    assert!(
+        hosted["sandbox"]["mechanism"] == "macos-seatbelt"
+            || hosted["sandbox"]["mechanism"] == "linux-landlock",
+        "{started}"
+    );
     let id = hosted["id"].as_str().unwrap().to_owned();
     // max_agents = 1: a second start is refused.
     let second = client
@@ -290,6 +326,9 @@ async fn a_hosted_agent_is_prompted_asks_for_approval_and_is_stopped() {
 /// a refused edit is no change.
 #[tokio::test]
 async fn agent_host_changes_lists_diffs_and_undoes_a_turn() {
+    if !hostable() {
+        return;
+    }
     let (mut client, root) = connect_exact(&[Grant::Agents], |s, _| s).await;
     configure(&root);
     std::fs::write(root.join("notes.txt"), "hello\n").unwrap();
@@ -397,6 +436,9 @@ async fn agent_host_changes_lists_diffs_and_undoes_a_turn() {
 /// SPEC-0348 v2 AK-7: with `write`, the newest turn is undone through MCP.
 #[tokio::test]
 async fn agent_host_changes_undoes_with_the_write_right() {
+    if !hostable() {
+        return;
+    }
     let (mut client, root) = connect_exact(&[Grant::Agents, Grant::Write], |s, _| s).await;
     configure(&root);
     let started = json_text(
@@ -453,6 +495,9 @@ async fn agent_host_detect_lists_programs_and_adds_nothing() {
 /// and title; `agent_host_configure` switches the mode and answers what the agent reports.
 #[tokio::test]
 async fn modes_models_and_sign_in_over_mcp() {
+    if !hostable() {
+        return;
+    }
     let (mut client, root) = connect_exact(&[Grant::Agents], |s, _| s).await;
     let file = host_file(&root.with_extension("agent-permissions.toml"));
     std::fs::write(
@@ -507,6 +552,9 @@ async fn modes_models_and_sign_in_over_mcp() {
 /// callers) is read and stopped by a caller holding the `agents` right.
 #[tokio::test]
 async fn an_agent_started_in_the_window_is_steered_with_the_agents_right() {
+    if !hostable() {
+        return;
+    }
     let (mut client, root) = connect_exact(&[Grant::Agents], |s, _| s).await;
     let host = ferris_idea_core::agent_host::shared(&root);
     let def = ferris_idea_core::agent_host::AgentDef {
@@ -515,6 +563,7 @@ async fn an_agent_started_in_the_window_is_steered_with_the_agents_right() {
         command: "/bin/sh".into(),
         args: vec![FAKE.into()],
         env: Vec::new(),
+        sandbox: Default::default(),
     };
     let plan = ferris_idea_core::agent_host::plan(&def, &root, |n| std::env::var_os(n)).unwrap();
     let id = host.start(&def, plan, 2).unwrap();
@@ -573,6 +622,10 @@ async fn agent_host_list_answers_the_claude_code_sessions_of_the_window() {
     let t = &list["terminal_sessions"][0];
     assert_eq!(t["id"], started.id, "{list}");
     assert_eq!(t["state"], "working");
+    // Hand test 221 finding f: the window's status and sentence, as for `hosted`.
+    assert_eq!(t["status"], "Working", "{t}");
+    assert_eq!(t["status_sentence"], "Claude Code is working", "{t}");
+    assert!(t["since"].as_u64().is_some(), "{t}");
     assert_eq!(t["reported_mode"], "plan");
     assert_eq!(t["chosen_mode"], "Plan");
     assert!(
@@ -593,6 +646,9 @@ const FULL_ACCESS: &str = concat!(
 /// questions and switches to a mode that asks.
 #[tokio::test]
 async fn agent_host_configure_refuses_no_questions_modes() {
+    if !hostable() {
+        return;
+    }
     let (mut client, root) = connect_exact(&[Grant::Agents], |s, _| s).await;
     std::fs::write(
         host_file(&root.with_extension("agent-permissions.toml")),
@@ -638,4 +694,187 @@ async fn agent_host_configure_refuses_no_questions_modes() {
         Some("auto")
     );
     client.call("agent_host_stop", json!({"id": id})).await;
+}
+
+/// `SPEC-0368` AK-18 (agents' part): a session on the person's Claude plan, hosted as
+/// `claude-plan`, is listed by `ai_sessions` as kind `claude_plan`; agents cannot prompt it,
+/// answer its approvals or queue into it, even with the `agents` right (behaviour 36, D3); it
+/// can still be read and stopped.
+#[tokio::test]
+async fn agents_cannot_prompt_answer_or_queue_into_a_plan_session() {
+    if !hostable() {
+        return;
+    }
+    let (mut client, root) = connect_exact(&[Grant::Agents], |s, _| s).await;
+    let host = ferris_idea_core::agent_host::shared(&root);
+    let def = ferris_idea_core::agent_host::AgentDef {
+        id: "claude-plan".into(),
+        name: Some("Claude Agent".into()),
+        command: "/bin/sh".into(),
+        args: vec![FAKE.into()],
+        env: Vec::new(),
+        sandbox: Default::default(),
+    };
+    let plan = ferris_idea_core::agent_host::plan(&def, &root, |n| std::env::var_os(n)).unwrap();
+    let id = host.start(&def, plan, 2).unwrap();
+    let read = client
+        .call(
+            "agent_host_read",
+            json!({"id": id, "wait_seconds": 5, "until": ["waiting_for_input"]}),
+        )
+        .await;
+    assert!(!is_error(&read), "{read}");
+    let sessions = json_text(&client.call("ai_sessions", json!({})).await);
+    let kinds: Vec<String> = sessions["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|s| s["id"] == id)
+        .map(|s| s["kind"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(kinds, ["claude_plan"], "{sessions}");
+    let prompt = client
+        .call("agent_host_prompt", json!({"id": id, "text": "hi"}))
+        .await;
+    assert!(is_error(&prompt), "{prompt}");
+    assert!(error_message(&prompt).contains("Claude plan"), "{prompt}");
+    let respond = client
+        .call(
+            "agent_host_respond",
+            json!({"id": id, "request": 1, "option_id": "allow"}),
+        )
+        .await;
+    assert!(error_message(&respond).contains("Claude plan"), "{respond}");
+    let queued = client
+        .call(
+            "ai_queue",
+            json!({"action": "add", "session": id, "text": "hi"}),
+        )
+        .await;
+    assert!(error_message(&queued).contains("Claude plan"), "{queued}");
+    let stopped = client.call("agent_host_stop", json!({"id": id})).await;
+    assert!(!is_error(&stopped), "{stopped}");
+    drop(host);
+}
+
+/// SPEC-0368 AK-18, behaviours 34–36: `claude_plan` reads, `claude_plan_check` checks the
+/// stand-in `claude` now and answers without the account's email address or organisation,
+/// `claude_plan_stop` needs `agents` and refuses an unknown session and one that is no plan
+/// session.
+#[tokio::test]
+async fn claude_plan_tools_answer_and_refuse() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = std::env::temp_dir().join(format!("ferris-idea-claude-tools-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let claude = dir.join("claude");
+    std::fs::write(
+        &claude,
+        "#!/bin/sh\ncase \"$1\" in\n--version) echo '2.1.334 (Claude Code)';;\nauth) echo '{\"loggedIn\":true,\"authMethod\":\"claude.ai\",\"apiProvider\":\"firstParty\",\"subscriptionType\":\"max\",\"email\":\"someone@example.com\",\"orgName\":\"Example Org\"}';;\nesac\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let settings = dir.join("settings.toml");
+    std::fs::write(
+        &settings,
+        format!(
+            "[ai]\nclaude_backend = \"plan\"\nclaude_program = \"{}\"\n",
+            claude.display()
+        ),
+    )
+    .unwrap();
+    let file = settings.clone();
+    let (mut client, root) = connect_exact(&[], move |s, _| s.with_ide_settings_file(file)).await;
+
+    let read = json_text(&client.call("claude_plan", json!({})).await);
+    assert_eq!(read["backend"], "plan", "{read}");
+    assert_eq!(read["max_sessions"], 2, "{read}");
+
+    let checked = client.call("claude_plan_check", json!({})).await;
+    assert!(!is_error(&checked), "{checked}");
+    let text = checked.to_string();
+    assert!(!text.contains("someone@example.com"), "no email: {text}");
+    assert!(!text.contains("Example Org"), "no organisation: {text}");
+    let checked = json_text(&checked);
+    assert_eq!(checked["program"]["version"], "2.1.334", "{checked}");
+    assert_eq!(checked["program"]["supported"], true, "{checked}");
+    assert_eq!(checked["sign_in"]["logged_in"], true, "{checked}");
+    assert_eq!(checked["sign_in"]["method"], "claude.ai", "{checked}");
+    assert!(checked["last_error"].is_null(), "{checked}");
+    // After the check, `claude_plan` answers from it.
+    let read = json_text(&client.call("claude_plan", json!({})).await);
+    assert_eq!(read["program"]["version"], "2.1.334", "{read}");
+
+    // Without `agents` nothing is stopped.
+    let stop = client
+        .call("claude_plan_stop", json!({"id": "nobody"}))
+        .await;
+    assert!(is_error(&stop), "{stop}");
+
+    let (mut agents, root2) = connect_exact(&[Grant::Agents], |s, _| s).await;
+    let unknown = agents
+        .call("claude_plan_stop", json!({"id": "nobody"}))
+        .await;
+    assert!(is_error(&unknown), "{unknown}");
+    // The rest starts hosted agents: only where their sandbox can be applied.
+    if !hostable() {
+        return;
+    }
+    let host = ferris_idea_core::agent_host::shared(&root2);
+    let start = |id: &str| {
+        let def = ferris_idea_core::agent_host::AgentDef {
+            id: id.into(),
+            name: None,
+            command: "/bin/sh".into(),
+            args: vec![FAKE.into()],
+            env: Vec::new(),
+            sandbox: Default::default(),
+        };
+        let plan =
+            ferris_idea_core::agent_host::plan(&def, &root2, |n| std::env::var_os(n)).unwrap();
+        host.start(&def, plan, 4).unwrap()
+    };
+    let other = start("fake");
+    let refused = agents.call("claude_plan_stop", json!({"id": other})).await;
+    assert!(
+        error_message(&refused).contains("no plan session"),
+        "{refused}"
+    );
+    let plan = start("claude-plan");
+    let listed = json_text(&agents.call("claude_plan", json!({})).await);
+    let ids: Vec<&str> = listed["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, [plan.as_str()], "only plan sessions: {listed}");
+    let until = |state: &str| json!({"id": plan, "wait_seconds": 10, "until": [state]});
+    let read = agents
+        .call("agent_host_read", until("waiting_for_input"))
+        .await;
+    assert!(!is_error(&read), "{read}");
+    // Nothing runs: refused, as Stop is not offered then.
+    let idle = agents.call("claude_plan_stop", json!({"id": plan})).await;
+    assert!(error_message(&idle).contains("runs no turn"), "{idle}");
+    // A running turn is stopped and the session stays.
+    host.prompt(&plan, "needs-approval").unwrap();
+    let read = agents
+        .call("agent_host_read", until("waiting_for_approval"))
+        .await;
+    assert!(!is_error(&read), "{read}");
+    let stopped = agents.call("claude_plan_stop", json!({"id": plan})).await;
+    assert!(!is_error(&stopped), "{stopped}");
+    assert_eq!(json_text(&stopped)["stopped"], plan);
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while host.snapshot(&plan).unwrap().last_stop_reason.as_deref() != Some("cancelled") {
+        assert!(std::time::Instant::now() < end, "the turn ends cancelled");
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert!(!host.snapshot(&plan).unwrap().exited, "the session stays");
+    let _ = host.stop(&other);
+    let _ = host.stop(&plan);
+    drop(root);
+    let _ = std::fs::remove_dir_all(&dir);
 }

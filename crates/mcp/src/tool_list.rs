@@ -1,8 +1,9 @@
-//! What `tools/list` costs a client (`SPEC-0006` v60 behaviour 26, ADR-0023 rule 3).
+//! What `tools/list` costs a client (`SPEC-0006` v60 and v62 behaviour 26, ADR-0023 rule 3).
 //!
 //! The list is built once per server from the routers: each schema loses what tells an agent
-//! nothing (the `$schema` line MCP already implies, the number formats of the Rust types next to
-//! their `minimum`), and a description longer than [`MAX_LISTED_DESCRIPTION`] characters is cut at
+//! nothing (the `$schema` line MCP already implies, the number formats of the Rust types, a
+//! `minimum` of 0, a `default` of `null`, the `null` type of an optional property, references to
+//! the specifications), and a description longer than [`MAX_LISTED_DESCRIPTION`] characters is cut at
 //! a sentence and points to `find_tools` with `describe`, which answers the full text. The full
 //! descriptions stay what `find_tools` searches. Budgets in this file's tests keep the default
 //! offer, every tool and the whole list in bounds.
@@ -26,31 +27,158 @@ const RUST_NUMBER_FORMATS: &[&str] = &[
     "int64", "int128", "float", "double",
 ];
 
-/// `schema` without the `$schema` line and without the Rust number formats, at every depth.
+/// `schema` without what tells an agent nothing and changes no contract, at every depth
+/// (behaviour 26): the `$schema` line, the Rust number formats, and with the descriptions of
+/// [`listed_text`]. The router holds this schema: calls are checked against it, and the capability
+/// contracts of `SPEC-0361` and `find_tools` `describe` show it.
 pub fn compact_schema(schema: &mut Map<String, Value>) {
     schema.remove("$schema");
-    strip_formats(schema);
+    compact_node(schema, Pass::Router);
 }
 
-fn strip_formats(map: &mut Map<String, Value>) {
-    if map
-        .get("format")
-        .and_then(Value::as_str)
-        .is_some_and(|f| RUST_NUMBER_FORMATS.contains(&f))
-    {
-        map.remove("format");
+/// `tool` as `tools/list` shows it (`SPEC-0006` v62 behaviour 26): its schema without what repeats
+/// the type or the `required` list — a `minimum` of 0 on an integer (an unsigned Rust type), a
+/// `default` of `null` and the `null` type of an optional property (leaving it out says the same;
+/// the server still takes an explicit `null`). Only the list sent to a client is cut like this.
+pub fn listed_tool(mut tool: rmcp::model::Tool) -> rmcp::model::Tool {
+    compact_node(std::sync::Arc::make_mut(&mut tool.input_schema), Pass::List);
+    tool
+}
+
+/// Which compaction a walk does.
+#[derive(Clone, Copy, PartialEq)]
+enum Pass {
+    /// [`compact_schema`].
+    Router,
+    /// [`listed_tool`].
+    List,
+}
+
+/// One schema node: its own keywords, then the schemas it holds.
+fn compact_node(node: &mut Map<String, Value>, pass: Pass) {
+    match pass {
+        Pass::Router => {
+            if node
+                .get("format")
+                .and_then(Value::as_str)
+                .is_some_and(|f| RUST_NUMBER_FORMATS.contains(&f))
+            {
+                node.remove("format");
+            }
+            if let Some(Value::String(text)) = node.get_mut("description") {
+                *text = listed_text(text);
+            }
+        }
+        Pass::List => {
+            let integer = match node.get("type") {
+                Some(Value::String(t)) => t == "integer",
+                Some(Value::Array(ts)) => ts.iter().any(|t| t == "integer"),
+                _ => false,
+            };
+            if integer && node.get("minimum").and_then(Value::as_f64) == Some(0.0) {
+                node.remove("minimum");
+            }
+            if node.get("default").is_some_and(Value::is_null) {
+                node.remove("default");
+            }
+        }
     }
-    for value in map.values_mut() {
-        strip_value(value);
+    let required: Vec<String> = node
+        .get("required")
+        .and_then(Value::as_array)
+        .map(|r| {
+            r.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default();
+    if let Some(Value::Object(properties)) = node.get_mut("properties") {
+        for (name, property) in properties.iter_mut() {
+            let Value::Object(property) = property else {
+                continue;
+            };
+            if pass == Pass::List && !required.contains(name) {
+                drop_null_type(property);
+            }
+            compact_node(property, pass);
+        }
+    }
+    for key in ["$defs", "definitions"] {
+        if let Some(Value::Object(defs)) = node.get_mut(key) {
+            defs.values_mut().for_each(|v| compact_value(v, pass));
+        }
+    }
+    for key in [
+        "items",
+        "additionalProperties",
+        "anyOf",
+        "oneOf",
+        "allOf",
+        "prefixItems",
+        "not",
+        "if",
+        "then",
+        "else",
+        "contains",
+    ] {
+        if let Some(value) = node.get_mut(key) {
+            compact_value(value, pass);
+        }
     }
 }
 
-fn strip_value(value: &mut Value) {
+/// A schema, or a list of schemas.
+fn compact_value(value: &mut Value, pass: Pass) {
     match value {
-        Value::Object(map) => strip_formats(map),
-        Value::Array(items) => items.iter_mut().for_each(strip_value),
+        Value::Object(map) => compact_node(map, pass),
+        Value::Array(items) => items.iter_mut().for_each(|v| compact_value(v, pass)),
         _ => {}
     }
+}
+
+/// `["string", "null"]` becomes `"string"`; a type list of several other types keeps them.
+fn drop_null_type(property: &mut Map<String, Value>) {
+    let Some(Value::Array(types)) = property.get("type") else {
+        return;
+    };
+    if !types.iter().any(|t| t == "null") {
+        return;
+    }
+    let mut rest: Vec<Value> = types.iter().filter(|t| *t != "null").cloned().collect();
+    let new = match rest.len() {
+        0 => return,
+        1 => rest.remove(0),
+        _ => Value::Array(rest),
+    };
+    property.insert("type".to_owned(), new);
+}
+
+/// A reference to a Ferris IDEA specification, as tool texts write it: `SPEC-0352 v4`,
+/// `` `SPEC-0363` behaviour 74 ``, `SPEC-0348 v3 behaviours 32, 33`.
+const SPEC_REFERENCE: &str = r"`?SPEC-\d{4}`?(?: v\d+)?(?:\s+behaviours? \d+(?:(?:, | and )\d+)*)?";
+
+/// The references in brackets of their own, at the start of a bracket and at its end.
+static SPEC_REFERENCES: LazyLock<[(regex::Regex, &str); 3]> = LazyLock::new(|| {
+    let re = |p: String| regex::Regex::new(&p).expect("spec reference pattern");
+    [
+        (re(format!(r" ?\({SPEC_REFERENCE}\)")), ""),
+        (re(format!(r"\({SPEC_REFERENCE}(?:, |; )")), "("),
+        (re(format!(r"(?:, |; ){SPEC_REFERENCE}\)")), ")"),
+    ]
+});
+
+/// A text as `tools/list` shows it (behaviour 26): without the references to Ferris IDEA's
+/// specifications in brackets, which tell an agent nothing (`find_tools` with `describe` keeps
+/// them), and with the line breaks of the source as spaces.
+pub fn listed_text(text: &str) -> String {
+    let mut text = text.replace('\n', " ");
+    for (pattern, with) in SPEC_REFERENCES.iter() {
+        if let std::borrow::Cow::Owned(t) = pattern.replace_all(&text, *with) {
+            text = t;
+        }
+    }
+    text
 }
 
 /// The description `tools/list` shows: the tool's own text, cut at the last sentence within
@@ -58,7 +186,8 @@ fn strip_value(value: &mut Value) {
 /// shorter, then the untrusted note
 /// of behaviour 25.
 pub fn listed_description(tool: &str, own: &str) -> String {
-    let own = own.trim_end();
+    let own = listed_text(own.trim_end());
+    let own = own.as_str();
     if own.chars().count() <= MAX_LISTED_DESCRIPTION {
         return crate::untrusted::describe(tool, own);
     }
@@ -107,7 +236,11 @@ mod tests {
     }
 
     fn listed() -> Vec<rmcp::model::Tool> {
-        crate::annotated(crate::IdeServer::all_tools()).list_all()
+        crate::annotated(crate::IdeServer::all_tools())
+            .list_all()
+            .into_iter()
+            .map(listed_tool)
+            .collect()
     }
 
     /// The default offer (the core set) in `tools/list` (SPEC-0006 v60 AK-25).
@@ -128,10 +261,18 @@ mod tests {
             .collect();
         assert_eq!(core.len(), crate::groups::CORE.len());
         let (core_bytes, all_bytes) = (bytes(&core), bytes(&tools));
-        eprintln!(
-            "tools/list: default {core_bytes} bytes, all {all_bytes} bytes, {} tools",
+        // The room left for new tools; `scripts/check-pr.sh` names a file in
+        // `FERRIS_IDEA_TOOL_BUDGET_REPORT` and prints the line after the tests (SPEC-0006 v62).
+        let line = format!(
+            "tools/list: default {core_bytes} of {DEFAULT_BUDGET} bytes, all {all_bytes} of \
+             {ALL_BUDGET} bytes ({} bytes left for new tools), {} tools",
+            ALL_BUDGET.saturating_sub(all_bytes),
             tools.len()
         );
+        eprintln!("{line}");
+        if let Some(report) = std::env::var_os("FERRIS_IDEA_TOOL_BUDGET_REPORT") {
+            std::fs::write(report, format!("{line}\n")).expect("budget report");
+        }
         assert!(
             core_bytes <= DEFAULT_BUDGET,
             "the default tools/list is {core_bytes} bytes, budget {DEFAULT_BUDGET}"
@@ -167,11 +308,13 @@ mod tests {
             }
             let shown = t.description.as_deref().unwrap_or_default();
             let full = full_description(&t.name).expect("full description");
-            if shown != full {
+            // What the list shows of the full text: without its references (v62), maybe cut.
+            let listed_full = listed_text(full);
+            if shown != listed_full {
                 assert!(shown.contains(MORE), "{}: {shown}", t.name);
                 let head = shown.split(MORE).next().unwrap().trim_end();
-                assert!(full.starts_with(head), "{}", t.name);
-                assert!(full.len() > shown.len(), "{}", t.name);
+                assert!(listed_full.starts_with(head), "{}", t.name);
+                assert!(listed_full.len() > shown.len(), "{}", t.name);
             }
             // The untrusted note is never cut away.
             if let Some(note) =
@@ -226,19 +369,58 @@ mod tests {
         assert_eq!(listed_description("themes", "Short. "), "Short.");
         let mut schema = serde_json::json!({
             "$schema": "x", "type": "object",
-            "properties": {"n": {"type": ["integer", "null"], "format": "uint", "minimum": 0},
+            "properties": {"n": {"type": ["integer", "null"], "format": "uint", "minimum": 0, "default": null},
+                           "m": {"type": ["integer", "null"], "minimum": 1},
+                           "r": {"type": ["string", "null"], "description": "Kept (SPEC-0102 v5).\nNull."},
                            "d": {"type": "string", "format": "date-time"},
-                           "a": {"anyOf": [{"type": "integer", "format": "int64"}]}}
+                           "a": {"anyOf": [{"type": "integer", "format": "int64"}]},
+                           "default": {"type": "boolean", "default": false}},
+            "required": ["r"]
         });
         compact_schema(schema.as_object_mut().unwrap());
+        compact_node(schema.as_object_mut().unwrap(), Pass::List);
         assert_eq!(
             schema,
             serde_json::json!({
                 "type": "object",
-                "properties": {"n": {"type": ["integer", "null"], "minimum": 0},
+                "properties": {"n": {"type": "integer"},
+                               "m": {"type": "integer", "minimum": 1},
+                               "r": {"type": ["string", "null"], "description": "Kept. Null."},
                                "d": {"type": "string", "format": "date-time"},
-                               "a": {"anyOf": [{"type": "integer"}]}}
+                               "a": {"anyOf": [{"type": "integer"}]},
+                               "default": {"type": "boolean", "default": false}},
+                "required": ["r"]
             })
         );
+    }
+
+    /// SPEC-0006 v62 behaviour 26: references to the specifications leave the listed texts, the
+    /// rest of the bracket stays.
+    #[test]
+    fn listed_texts_leave_out_spec_references() {
+        for (text, listed) in [
+            ("Agent inbox (SPEC-0363): what", "Agent inbox: what"),
+            (
+                "Paired (SPEC-0324, Experimental): name",
+                "Paired (Experimental): name",
+            ),
+            ("cost (`SPEC-0340` behaviour 2).", "cost."),
+            (
+                "models` in agent_host_list; SPEC-0348 v3 behaviours 32, 33): `",
+                "models` in agent_host_list): `",
+            ),
+            (
+                "first (default false; `SPEC-0063` v10 behaviour 22). Read",
+                "first (default false). Read",
+            ),
+            (
+                "a Java class (SPEC-0122 v4, through jdtls): with",
+                "a Java class (through jdtls): with",
+            ),
+            ("see SPEC-0006 for more", "see SPEC-0006 for more"),
+            ("two\nlines", "two lines"),
+        ] {
+            assert_eq!(listed_text(text), listed, "{text}");
+        }
     }
 }

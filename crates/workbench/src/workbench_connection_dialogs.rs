@@ -204,6 +204,9 @@ impl WorkbenchView {
                         form.clone(),
                         password.clone(),
                     );
+                    // SPEC-0016 v7 behaviour 16: the status after saving repeats what a weaker
+                    // mode does not check.
+                    let weaker = view.read(cx).ssl_warning().map(|w| w.text());
                     view.update(cx, |v, cx| v.set_note("Saving…".into(), false, cx));
                     let task = cx.background_executor().spawn(async move {
                         // A non-relational store becomes a store profile (SPEC-0310 behaviour 6).
@@ -236,7 +239,10 @@ impl WorkbenchView {
                             match saved {
                                 Ok(name) => {
                                     this.connection_dialog = None;
-                                    this.status = Some(format!("Connection `{name}` saved"));
+                                    this.status = Some(match &weaker {
+                                        Some(w) => format!("Connection `{name}` saved. {w}"),
+                                        None => format!("Connection `{name}` saved"),
+                                    });
                                     if let Some(db) = &this.database {
                                         db.update(cx, |d, cx| d.reload_keeping(cx));
                                     }

@@ -1,0 +1,74 @@
+---
+# translation-of: docs/site/src/content/docs/faq.mdx blob: 238364338d40d7da83710240b3002af6a6fd3d5a review: needed
+title: Sorular ve yanıtlar
+description: Güvenlik, ajanlar ve modeller, çevrimdışı çalışma, maliyet, lisans ve Ferris IDEA'nın ne kadar ilerlediği hakkında kısa yanıtlar.
+---
+
+## Bir ajanın IDE'mi kullanmasına izin vermek güvenli mi?
+
+Bir kabukta (shell) olmayan denetimler ekler, ama risksiz değildir. Bir ajan, adları genellikle
+gizli bilgi içeren dosyalar dışında projeni sormadan okuyabilir. Bir veritabanına ancak o bağlantıya
+izin verdikten sonra ulaşır. Bir şeyi değiştiren her araç, çalışma alanı (workspace) başına verdiğin
+bir yetkiyi denetler, bunların bir kısmı önce önizleme gösterir, ve güvenilmeyen bir proje hiçbir kod
+çalıştırmayacak ve veritabanı bağlantılarını reddedecek şekilde yapılmıştır. Bir ajanın
+çalıştırdıkları korumalı alanda (sandbox) değildir: `run` yetkisiyle bir ajan programları senin
+kullanıcınla başlatır. [Bir ajanın çağrısı nasıl denetlenir](/tr/explanation/agent-calls/) (İngilizce)
+ayrıntıları ve sınırları anlatır.
+
+## Hangi ajanlar ve istemciler çalışır?
+
+MCP'yi standart girdi ve çıktı üzerinden ya da bearer token ile HTTP üzerinden konuşan her istemci.
+Proje Claude Code ile test ediliyor. Diğer istemcilerin çalışması bekleniyor, ancak henüz test
+edilmediler. Kurulum: [Bir yapay zekâ ajanı bağla](/tr/start/connect-an-agent/).
+
+## Ferris IDEA bir ajan veya model içeriyor mu?
+
+Kendine ait ne bir model ne de bir ajan içerir. Araçları, yetkileri ve denetimleri sağlar; ajan
+döngüsü bağladığın ajana aittir. AI Chat'in Agents sekmesi, kendin kurduğun ajanları başlatır,
+örneğin Claude Code'u ya da Agent Client Protocol konuşan bir ajanı, ve durumlarını, onaylarını ve
+değişikliklerini gösterir (**Experimental**). Yerleşik AI Assistant, kendi uç noktanla (endpoint)
+isteğe bağlı bir sohbettir.
+
+## Çevrimdışı çalışır mı?
+
+IDE, MCP sunucusu ve yerel araçlar ağa ve hesaba ihtiyaç duymaz. Ağı yalnızca senin istediklerin
+(Git uzak depoları, HTTP istekleri, paket dizinleri, uzak makineler, açarsan AI Assistant) ve Ferris
+IDEA'nın güvenilen bir projede senin için başlattığı araçlar kullanır.
+
+## Bu web sitesi beni izliyor mu?
+
+Hayır. Çerez kullanmaz, analiz çalıştırmaz ve başka sunuculardan hiçbir şey yüklemez: yazı tipleri,
+arama ve betikler sitenin kendisinden gelir, ve her sayfadaki bir Content-Security-Policy başka hiçbir
+şeye izin vermez. Komutlar için seçtiğin işletim sistemi yalnızca tarayıcının yerel depolamasında
+(local storage) tutulur.
+
+## Ne kadar tutar?
+
+Ferris IDEA'nın fiyatı, deneme süresi ve ücretli katmanı yok. Getirdiğin ajanın veya modelin kendi
+maliyetleri vardır. [Maliyetler ve karşılaştırma](/tr/explanation/comparison/) (İngilizce), diğer
+IDE'lerin lisans maliyetlerini onunla yan yana koyar.
+
+## Açık kaynak mı?
+
+Evet. 2026-11-25'ten beri Ferris IDEA, Apache License 2.0 altındadır: rakip bir ürün dahil, her
+amaçla kullanabilir, değiştirebilir ve dağıtabilirsin. Bu özet bağlayıcı değildir; geçerli olan
+İngilizce lisans metnidir. Ad ve logo kapsanmaz
+([TRADEMARKS.md](https://github.com/DamienDrash/ferris-idea/blob/main/TRADEMARKS.md)).
+
+## Referans IDE'nin yerini tutar mı?
+
+Hayır. Referans işlevsel hedefi tanımlar. Ferris IDEA, öncelikli iki iş akışı için günlük olarak
+kullanılabilir: öncelikli bir dildeki bir proje ve PostgreSQL veya MySQL ile SQL çalışması. Diğer
+birçok özellik referanstakinden daha az eksiksizdir.
+
+## Yapay zekâ ajanlarının yazdığı bir IDE'ye neden güveneyim?
+
+Güvenme; denetle. Her özelliğin bir durum sözcüğü var, eksikler README'de listeleniyor,
+spesifikasyonlar ve testler depoda, ve ajanların uyduğu kurallar
+[AGENTS.md](https://github.com/DamienDrash/ferris-idea/blob/main/AGENTS.md) içinde.
+
+## Ferris IDEA Türkçe olarak mevcut mu?
+
+Henüz değil. Uygulamanın kullanıcı arayüzü bugün yalnızca İngilizce. README ve bu web sitesinin bazı
+sayfaları Türkçeye çevrildi; geçerli olan İngilizce sürümdür. Bu çeviriler makine/yapay zekâ
+desteğiyle hazırlandı ve anadili Türkçe olan biri tarafından gözden geçirilmesi gerekiyor.

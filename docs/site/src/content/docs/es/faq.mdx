@@ -1,0 +1,75 @@
+---
+# translation-of: docs/site/src/content/docs/faq.mdx blob: 238364338d40d7da83710240b3002af6a6fd3d5a review: needed
+title: Preguntas y respuestas
+description: Respuestas breves sobre seguridad, agentes y modelos, uso sin conexión, costes, la licencia y hasta dónde ha llegado Ferris IDEA.
+---
+
+## ¿Es seguro dejar que un agente use mi IDE?
+
+Ferris IDEA añade comprobaciones que una shell no tiene, pero no está libre de riesgos. Un agente
+puede leer tu proyecto sin preguntar, salvo los archivos cuyos nombres suelen contener secretos. Solo
+llega a una base de datos después de que hayas concedido esa conexión. Cada herramienta que cambia algo
+comprueba un derecho que concedes por espacio de trabajo (workspace), una parte de ellas muestra primero
+una vista previa, y un proyecto que no es de confianza está construido para no ejecutar ningún código y
+rechazar sus conexiones de bases de datos. Lo que ejecuta un agente no está en una sandbox: con el
+derecho `run`, un agente inicia programas como tú.
+[Cómo se comprueba la llamada de un agente](/es/explanation/agent-calls/) (en inglés) explica los
+detalles y los límites.
+
+## ¿Qué agentes y clientes funcionan?
+
+Cualquier cliente que hable MCP por la entrada y salida estándar, o por HTTP con un token bearer. El
+proyecto se prueba con Claude Code. Se espera que otros clientes funcionen, pero aún no se han probado.
+La configuración se explica en [Conectar un agente de IA](/es/start/connect-an-agent/).
+
+## ¿Incluye Ferris IDEA un agente o un modelo?
+
+Ni un modelo ni un agente propios. Ferris IDEA aporta herramientas, derechos y comprobaciones; el bucle
+del agente pertenece al agente que conectes. La pestaña **Agents** de AI Chat inicia agentes que has
+instalado tú, como Claude Code o un agente que hable el Agent Client Protocol, y muestra su estado, sus
+aprobaciones y sus cambios (**Experimental**). El AI Assistant integrado es un chat opcional con tu
+propio endpoint.
+
+## ¿Funciona sin conexión?
+
+El IDE, el servidor MCP y las herramientas locales no necesitan red ni cuenta. La red la usa lo que tú
+pides (remotos de Git, peticiones HTTP, índices de paquetes, hosts remotos, el AI Assistant si lo
+activas) y las herramientas que Ferris IDEA inicia por ti en un proyecto de confianza.
+
+## ¿Me rastrea este sitio web?
+
+No. No pone cookies, no ejecuta analíticas y no carga nada de otros servidores: las fuentes, la búsqueda
+y los scripts vienen del propio sitio, y una Content-Security-Policy en cada página no permite nada más.
+Tu elección de sistema operativo para los comandos se guarda solo en el almacenamiento local de tu
+navegador.
+
+## ¿Cuánto cuesta?
+
+Ferris IDEA no tiene precio, ni período de prueba, ni nivel de pago. El agente o modelo que traigas
+tiene sus propios costes. [Costes y comparación](/es/explanation/comparison/) (en inglés) pone a su lado
+los costes de licencia de otros IDE.
+
+## ¿Es de código abierto?
+
+Sí. Desde el 2026-11-25, Ferris IDEA está bajo la Apache License 2.0: puedes usarlo, modificarlo y
+distribuirlo para cualquier fin, también para un producto de la competencia. Este resumen no es
+vinculante; lo que vale es el texto en inglés de la licencia. El nombre y el logotipo no están cubiertos
+([TRADEMARKS.md](https://github.com/DamienDrash/ferris-idea/blob/main/TRADEMARKS.md)).
+
+## ¿Sustituye al IDE de referencia?
+
+No. La referencia define el objetivo funcional. Ferris IDEA se puede usar a diario para sus dos flujos
+de trabajo prioritarios: un proyecto en un lenguaje prioritario y el trabajo con SQL contra PostgreSQL o
+MySQL. Muchas otras funciones están menos completas que en la referencia.
+
+## ¿Por qué debería confiar en un IDE escrito por agentes de IA?
+
+No confíes en él; compruébalo. Cada función tiene una palabra de estado, las carencias están en el
+README, las especificaciones y las pruebas están en el repositorio, y las reglas que siguen los agentes
+están en [AGENTS.md](https://github.com/DamienDrash/ferris-idea/blob/main/AGENTS.md).
+
+## ¿Está Ferris IDEA disponible en español?
+
+Todavía no. Hoy la interfaz de usuario de la aplicación solo está en inglés. El README y algunas páginas
+de este sitio web están traducidos al español; la versión de referencia es la inglesa. Estas
+traducciones se redactaron con ayuda de IA y necesitan la revisión de un hablante nativo.

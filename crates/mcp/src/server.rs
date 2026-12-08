@@ -187,6 +187,7 @@ impl ServerHandler for IdeServer {
             .list_all()
             .into_iter()
             .filter(|t| offer.offers(&t.name))
+            .map(crate::tool_list::listed_tool)
             .collect();
         Ok(rmcp::model::ListToolsResult {
             result_type: Some(rmcp::model::ResultType::COMPLETE),

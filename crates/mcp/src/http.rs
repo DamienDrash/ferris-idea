@@ -28,6 +28,8 @@ type McpService = StreamableHttpService<IdeServer, LocalSessionManager>;
 struct Route {
     root: PathBuf,
     service: McpService,
+    /// The route's tasks (`SPEC-0221` v5 behaviour 17), stopped with the route.
+    tasks: Arc<crate::tasks::TaskStore>,
 }
 
 /// What every connection needs.
@@ -135,13 +137,23 @@ impl HttpServer {
                     .with_max_request_body_bytes(MAX_BODY_BYTES)
                     .with_allowed_origins(allowed_origins(self.shared.port))
                     .with_cancellation_token(self.shared.cancel.child_token());
-                let base = server;
+                // Tasks live on the route, not in the per-request server (`SPEC-0221` v5
+                // behaviour 17).
+                let tasks = crate::tasks::TaskStore::new();
+                let base = server.with_task_store(tasks.clone());
                 let service = StreamableHttpService::new(
                     move || Ok(base.with_current_permissions()),
                     Arc::new(LocalSessionManager::default()),
                     config,
                 );
-                routes.1.insert(id.clone(), Route { root, service });
+                routes.1.insert(
+                    id.clone(),
+                    Route {
+                        root,
+                        service,
+                        tasks,
+                    },
+                );
                 routes.0.get_or_insert_with(|| id.clone());
             }
         }
@@ -159,7 +171,11 @@ impl HttpServer {
                 .routes
                 .write()
                 .unwrap_or_else(|e| e.into_inner());
-            let removed = routes.1.remove(&id).is_some();
+            let removed = routes
+                .1
+                .remove(&id)
+                .inspect(|r| r.tasks.shutdown())
+                .is_some();
             if routes.0.as_deref() == Some(id.as_str()) {
                 let mut ids: Vec<&String> = routes.1.keys().collect();
                 ids.sort();
@@ -229,6 +245,17 @@ impl HttpServer {
     }
 
     fn shutdown(&mut self) {
+        // Running tasks stop with the server (`SPEC-0221` v5 behaviour 18).
+        for route in self
+            .shared
+            .routes
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .1
+            .values()
+        {
+            route.tasks.shutdown();
+        }
         self.shared.cancel.cancel();
         if let Some(t) = self.thread.take() {
             let _ = t.join();
@@ -371,11 +398,18 @@ async fn handle(req: Request<Incoming>, shared: Arc<Shared>) -> Result<HttpRespo
     }))
 }
 
+/// The `_meta` key of a request's protocol version (revision `2026-07-28`).
+const PROTOCOL_VERSION_META: &str = "io.modelcontextprotocol/protocolVersion";
+/// The `_meta` key of a request's client capabilities (revision `2026-07-28`).
+const CLIENT_CAPABILITIES_META: &str = "io.modelcontextprotocol/clientCapabilities";
+
 /// The groups a session's URL names (`?tools=vcs,run`, `all`) as the `initialize` option of
 /// `SPEC-0006` v61 behaviour 18, for clients that keep the tool list of their start and never
 /// reload it after `notifications/tools/list_changed`. Only an `initialize` that names no groups
-/// itself takes them (`None`: the body stays as it came). The groups widen only what `tools/list`
-/// shows, never a right (behaviour 20); an unknown name fails the `initialize` as the option does.
+/// itself takes them (`None`: the body stays as it came). A request without a session (revision
+/// `2026-07-28`) takes them into the client capabilities of its `_meta` the same way
+/// (`SPEC-0221` v4 behaviour 14). The groups widen only what `tools/list` shows, never a right
+/// (behaviour 20); an unknown name fails the request as the option does.
 fn with_url_groups(query: Option<&str>, body: &[u8]) -> Option<Bytes> {
     let groups = query?
         .split('&')
@@ -383,14 +417,19 @@ fn with_url_groups(query: Option<&str>, body: &[u8]) -> Option<Bytes> {
         .replace("%2C", ",")
         .replace("%2c", ",");
     let mut message = serde_json::from_slice::<serde_json::Value>(body).ok()?;
-    if message.get("method").and_then(|m| m.as_str()) != Some("initialize") {
-        return None;
-    }
-    let experimental = message
-        .get_mut("params")?
-        .as_object_mut()?
-        .entry("capabilities")
-        .or_insert_with(|| serde_json::json!({}))
+    let initialize = message.get("method").and_then(|m| m.as_str()) == Some("initialize");
+    let params = message.get_mut("params")?.as_object_mut()?;
+    let capabilities = if initialize {
+        params
+            .entry("capabilities")
+            .or_insert_with(|| serde_json::json!({}))
+    } else {
+        let meta = params.get_mut("_meta")?.as_object_mut()?;
+        meta.get(PROTOCOL_VERSION_META)?;
+        meta.entry(CLIENT_CAPABILITIES_META)
+            .or_insert_with(|| serde_json::json!({}))
+    };
+    let experimental = capabilities
         .as_object_mut()?
         .entry("experimental")
         .or_insert_with(|| serde_json::json!({}))

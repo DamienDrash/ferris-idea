@@ -52,7 +52,7 @@ fn texts(response: &Value) -> Result<Vec<String>, Error> {
         .unwrap_or_default())
 }
 
-/// `workspace.workspace_info`: name, root and file counts of the project.
+/// `workspace.info`: name, root and file counts of the project.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct WorkspaceInfo {}
 
@@ -72,7 +72,7 @@ pub struct WorkspaceSummary {
 }
 
 impl Verb for WorkspaceInfo {
-    const CAPABILITY: &'static str = "workspace.workspace_info";
+    const CAPABILITY: &'static str = "workspace.info";
     type Answer = WorkspaceSummary;
     fn decode(response: &Value) -> Result<WorkspaceSummary, Error> {
         json(response)
@@ -248,19 +248,19 @@ impl Verb for FileDiagnostics {
     }
 }
 
-/// `git.git_status`: the staged and unstaged change of every path.
+/// `git.status`: the staged and unstaged change of every path.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct GitStatus {}
 
 impl Verb for GitStatus {
-    const CAPABILITY: &'static str = "git.git_status";
+    const CAPABILITY: &'static str = "git.status";
     type Answer = Value;
     fn decode(response: &Value) -> Result<Value, Error> {
         answer(response)
     }
 }
 
-/// `git.git_log`: commits, newest first.
+/// `git.log`: commits, newest first.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct GitLog {
     /// At most this many commits.
@@ -281,14 +281,14 @@ pub struct GitLog {
 }
 
 impl Verb for GitLog {
-    const CAPABILITY: &'static str = "git.git_log";
+    const CAPABILITY: &'static str = "git.log";
     type Answer = Value;
     fn decode(response: &Value) -> Result<Value, Error> {
         answer(response)
     }
 }
 
-/// `git.git_diff`: the change of one file.
+/// `git.diff`: the change of one file.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct GitDiff {
     /// Workspace-relative path.
@@ -302,7 +302,7 @@ pub struct GitDiff {
 }
 
 impl Verb for GitDiff {
-    const CAPABILITY: &'static str = "git.git_diff";
+    const CAPABILITY: &'static str = "git.diff";
     type Answer = Value;
     fn decode(response: &Value) -> Result<Value, Error> {
         answer(response)

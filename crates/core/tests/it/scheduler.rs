@@ -74,6 +74,7 @@ impl FakeHost {
         self.status.insert(
             run.to_owned(),
             RunStatus::Succeeded {
+                outcome: String::new(),
                 spent_cents: Some(1),
             },
         );
@@ -146,7 +147,9 @@ fn task(id: &str, trigger: Trigger) -> TaskDef {
         resources: vec!["machine".into()],
         budget_cents: 100,
         max_minutes: 30,
+        unmetered: false,
         rights: BTreeSet::new(),
+        agent: None,
         enabled: true,
         created_by: "user".into(),
         created_at: T0,
@@ -740,4 +743,117 @@ fn schedule_and_state_survive_and_are_checked() {
     assert!(problem.is_some());
     let _ = std::fs::remove_dir_all(&base);
     let _: PathBuf = base;
+}
+
+/// v4 AK-12: an unmetered task (the person's decision of 2026-12-09) is not stopped for
+/// unreported spending but at `max_minutes`, still counts against `max_runs_per_day`, and its
+/// runs say that Ferris IDEA does not know their costs; the strict default still stops.
+#[test]
+fn unmetered_tasks_have_no_cost_budget_but_hard_limits() {
+    let once = Trigger::Once { at: T0 };
+    let mut free = task("free", once.clone());
+    free.resources = vec!["free".into()];
+    free.budget_cents = 0;
+    free.unmetered = true;
+    let mut strict = task("strict", once.clone());
+    strict.resources = vec!["strict".into()];
+    let mut s = sched(vec![free.clone(), strict]);
+    let clock = FakeClock::at(T0);
+    let mut host = FakeHost::default();
+    let mut log = FakeLog::default();
+    s.tick(&mut host, &clock, &[], &mut log);
+    assert_eq!(host.started_tasks(), ["free", "strict"]);
+    for run in ["free#1", "strict#2"] {
+        host.status
+            .insert(run.into(), RunStatus::Running { spent_cents: None });
+    }
+    clock.add(60);
+    let evs = s.tick(&mut host, &clock, &[], &mut log);
+    assert_eq!(actions(&evs), ["stopped strict"]);
+    assert!(
+        host.stopped[0].1.contains("no spending"),
+        "{:?}",
+        host.stopped
+    );
+    // Reported spending does not stop it either: it has no cost budget.
+    host.status.insert(
+        "free#1".into(),
+        RunStatus::Running {
+            spent_cents: Some(9_999),
+        },
+    );
+    clock.add(60);
+    assert!(s.tick(&mut host, &clock, &[], &mut log).is_empty());
+    let warning = "unmetered: costs unknown to Ferris IDEA, limited to 30 min and 24 runs a day";
+    assert_eq!(s.state.active[0].warning.as_deref(), Some(warning));
+    let started = log
+        .lines
+        .iter()
+        .find(|l| l["action"] == "started" && l["task"] == "free")
+        .unwrap();
+    assert_eq!(started["warning"], warning, "{started}");
+    assert!(started.get("budget_cents").is_none(), "{started}");
+    // `max_minutes` still stops it, and the history line keeps the warning.
+    clock.add(30 * 60);
+    assert_eq!(
+        actions(&s.tick(&mut host, &clock, &[], &mut log)),
+        ["stopped free"]
+    );
+    assert!(
+        host.stopped[1].1.contains("30 minutes"),
+        "{:?}",
+        host.stopped
+    );
+    let done = s.state.history.iter().find(|r| r.task == "free").unwrap();
+    assert_eq!(done.warning.as_deref(), Some(warning));
+    // `max_runs_per_day` still applies.
+    let tasks: Vec<TaskDef> = (0..2)
+        .map(|i| {
+            let mut t = free.clone();
+            t.id = format!("u{i}");
+            t.resources = vec![t.id.clone()];
+            t
+        })
+        .collect();
+    let mut s = sched(tasks);
+    s.schedule.max_runs_per_day = 1;
+    let evs = s.tick(&mut FakeHost::default(), &clock, &[], &mut log);
+    assert_eq!(
+        actions(&evs),
+        ["queued u0", "queued u1", "started u0", "skipped u1"]
+    );
+    // `unmetered` and `budget_cents` exclude each other; a strict task needs its budget.
+    let mut both = free.clone();
+    both.budget_cents = 100;
+    assert!(both.check().unwrap_err().contains("exclude each other"));
+    let mut none = free.clone();
+    none.unmetered = false;
+    assert!(none.check().unwrap_err().contains("budget_cents"));
+    // In the person's file: `max_minutes` is required, `budget_cents` refused beside it.
+    let base = std::env::temp_dir().join(format!("ferris-idea-sched-unm-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let ws = base.join("ws");
+    std::fs::create_dir_all(&ws).unwrap();
+    let (file, _) = schedule_files(&base.join("agent-permissions.toml"));
+    let good = format!(
+        "[[workspace]]\npath = \"{}\"\nenabled = true\n[[workspace.task]]\nid = \"a\"\nprompt = \"Review.\"\ntrigger = {{ every = {{ seconds = 3600 }} }}\nunmetered = true\nmax_minutes = 10\n",
+        ws.display()
+    );
+    std::fs::write(&file, &good).unwrap();
+    let loaded = load_schedule(&file, &ws);
+    assert!(loaded.problem.is_none(), "{:?}", loaded.problem);
+    assert!(loaded.schedule.task[0].unmetered);
+    for (from, to, says) in [
+        ("max_minutes = 10\n", "", "max_minutes"),
+        (
+            "max_minutes = 10",
+            "max_minutes = 10\nbudget_cents = 50",
+            "exclude each other",
+        ),
+    ] {
+        std::fs::write(&file, good.replace(from, to)).unwrap();
+        let problem = load_schedule(&file, &ws).problem.unwrap_or_default();
+        assert!(problem.contains(says), "{to}: {problem}");
+    }
+    let _ = std::fs::remove_dir_all(&base);
 }

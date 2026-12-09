@@ -510,9 +510,27 @@ pub fn annotations(tool: &str) -> Option<rmcp::model::ToolAnnotations> {
     (read_only || !open_world).then_some(a)
 }
 
+/// Tools whose `dry_run` covers only some values of `action`: (tool, actions that honour
+/// `dry_run`, actions that only read). Any other action changes something whatever `dry_run`
+/// says, so its line never claims a dry run (`SPEC-0053` v13 behaviour 11; the commit menu's
+/// fixup and squash, `SPEC-0086` v8 behaviour 17).
+const DRY_RUN_ACTIONS: &[(&str, &[&str], &[&str])] = &[(
+    "git_commit_action",
+    &["fixup", "squash"],
+    &["copy-patch", "show-repository", "compare-local"],
+)];
+
 /// Whether the call with `args` only shows what it would do.
 pub fn is_dry_run(e: &ToolEffect, args: Option<&Map<String, Value>>) -> bool {
     let get = |k: &str| args.and_then(|a| a.get(k)).and_then(Value::as_bool);
+    if let Some((_, honoured, reads)) = DRY_RUN_ACTIONS.iter().find(|(t, ..)| *t == e.tool) {
+        // Listing the menu (no action) and reading actions change nothing and keep the usual
+        // rule; every other action that ignores `dry_run` is real.
+        let action = args.and_then(|a| a.get("action")).and_then(Value::as_str);
+        if action.is_some_and(|a| !honoured.contains(&a) && !reads.contains(&a)) {
+            return false;
+        }
+    }
     match e.dry {
         Dry::None => false,
         Dry::DryRun(default) => get("dry_run").unwrap_or(default),
@@ -741,6 +759,27 @@ mod tests {
         assert!(is_dry_run(effect("create_file").unwrap(), none));
         assert!(!is_dry_run(effect("rename_file").unwrap(), none));
         assert!(effect("read_file").unwrap().changes.is_empty());
+        // The commit menu honours `dry_run` for fixup and squash only: a reset, drop or revert
+        // left at the default is real and logged so (SPEC-0053 v13 behaviour 11).
+        let menu = effect("git_commit_action").unwrap();
+        assert!(is_dry_run(menu, none));
+        assert!(is_dry_run(
+            menu,
+            json!({"action": "copy-patch"}).as_object()
+        ));
+        assert!(is_dry_run(menu, json!({"action": "fixup"}).as_object()));
+        assert!(!is_dry_run(
+            menu,
+            json!({"action": "fixup", "dry_run": false}).as_object()
+        ));
+        for real in ["reset", "drop", "revert", "undo", "checkout", "push-up-to"] {
+            assert!(
+                !is_dry_run(menu, json!({"action": real}).as_object()),
+                "{real}"
+            );
+            let asked = json!({"action": real, "dry_run": true});
+            assert!(!is_dry_run(menu, asked.as_object()), "{real} with dry_run");
+        }
         // A database decision decides: a preview is a dry run, a reading tool on a connection
         // is logged (SPEC-0012 v3 behaviour 16).
         let preview = [json!({"connection": "c", "dry_run": true, "ok": true})];

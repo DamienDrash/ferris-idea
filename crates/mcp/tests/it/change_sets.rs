@@ -359,3 +359,116 @@ async fn records_the_worktree() {
     let status = json_text(&client.call("change_set_status", json!({"id": id})).await);
     assert_eq!(status["worktree"], *worktree);
 }
+
+/// Calls `tool` as an agent without any right.
+fn agent_call(root: &std::path::Path, tool: &str, args: Value) -> ferris_idea_mcp::call::Answer {
+    let ws = ferris_idea_core::Workspace::open(root).unwrap();
+    let server = ferris_idea_mcp::IdeServer::with_permissions(ws, Default::default());
+    tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(ferris_idea_mcp::call::call_once(server, tool, args))
+        .unwrap()
+}
+
+fn agent_ok(root: &std::path::Path, tool: &str, args: Value) -> Value {
+    match agent_call(root, tool, args) {
+        ferris_idea_mcp::call::Answer::Ok(v) => v,
+        ferris_idea_mcp::call::Answer::ToolError(e) => panic!("{tool}: {e}"),
+    }
+}
+
+/// SPEC-0340 v3 AK-9: the Change Sets window applies, rejects and undoes through the same tools,
+/// as the person at the window.
+#[test]
+fn the_window_reviews_through_the_same_tools() {
+    use ferris_idea_mcp::change_sets_for_window as window;
+    let root = std::env::temp_dir().join(format!("ferris-idea-cs-window-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    let root = root.canonicalize().unwrap();
+    let base = "a = 1\nb = 2\nc = 3\nd = 4\ne = 5\n";
+    std::fs::write(root.join("src/app.py"), base).unwrap();
+    std::fs::write(root.join("notes.txt"), "keep\n").unwrap();
+    let begun = agent_ok(
+        &root,
+        "change_set_begin",
+        json!({"name": "Tidy", "agent": "bot"}),
+    );
+    let id = begun["id"].as_str().unwrap().to_owned();
+    agent_ok(
+        &root,
+        "change_set_edit",
+        json!({"id": id, "path": "src/app.py", "text": "a = 10\nb = 2\nc = 3\nd = 4\ne = 50\n"}),
+    );
+    agent_ok(
+        &root,
+        "change_set_edit",
+        json!({"id": id, "path": "notes.txt", "text": "drop\n"}),
+    );
+    // The agent itself may not apply: it lacks `write`.
+    let refused = agent_call(
+        &root,
+        "change_set_apply",
+        json!({"id": id, "dry_run": false}),
+    );
+    assert!(
+        matches!(&refused, ferris_idea_mcp::call::Answer::ToolError(e) if e.contains("write")),
+        "{refused:?}"
+    );
+    // The window reads the set and its diff.
+    let diff = window(&root, None, "change_set_diff", json!({"id": id})).unwrap();
+    assert_eq!(
+        diff["files"][0]["hunks"].as_array().unwrap().len(),
+        2,
+        "{diff}"
+    );
+    // Rejects one file and applies hunk 2 of the other.
+    let rejected = window(
+        &root,
+        None,
+        "change_set_reject",
+        json!({"id": id, "files": ["notes.txt"]}),
+    )
+    .unwrap();
+    assert_eq!(rejected["files"][0]["status"], "rejected", "{rejected}");
+    let applied = window(
+        &root,
+        None,
+        "change_set_apply",
+        json!({"id": id, "hunks": {"src/app.py": [2]}, "dry_run": false}),
+    )
+    .unwrap();
+    assert_eq!(applied["applied"], json!(["src/app.py"]), "{applied}");
+    assert_eq!(
+        read(&root, "src/app.py"),
+        "a = 1\nb = 2\nc = 3\nd = 4\ne = 50\n"
+    );
+    assert_eq!(read(&root, "notes.txt"), "keep\n");
+    // The set's events and the agent log name the window.
+    let status = window(&root, None, "change_set_status", json!({"id": id})).unwrap();
+    let events = status["events"].as_array().unwrap();
+    assert!(
+        events
+            .iter()
+            .any(|e| e["action"] == "apply" && e["agent"] == ferris_idea_mcp::WINDOW_CLIENT),
+        "{status}"
+    );
+    let log = read(&root, ".ferris-idea/agent-log.jsonl");
+    assert!(log.contains("change_set_apply"), "{log}");
+    // Undo restores the base.
+    let undone = window(
+        &root,
+        None,
+        "change_set_undo",
+        json!({"id": id, "dry_run": false}),
+    )
+    .unwrap();
+    assert_eq!(undone["undone"], json!(["src/app.py"]), "{undone}");
+    assert_eq!(read(&root, "src/app.py"), base);
+    // Proposing, and every other tool, is not the window's.
+    for tool in ["change_set_begin", "change_set_edit", "write_file"] {
+        let e = window(&root, None, tool, json!({})).unwrap_err();
+        assert!(e.contains("not a tool of the Change Sets window"), "{e}");
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}

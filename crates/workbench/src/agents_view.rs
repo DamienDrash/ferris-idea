@@ -536,7 +536,16 @@ impl AgentsView {
         };
         let started = host::plan(&def, &self.root, |n| std::env::var_os(n))
             .and_then(|plan| host::with_ide_tools(plan, &def, &self.config.config))
-            .and_then(|plan| self.host.start(&def, plan, self.config.config.max_agents));
+            .and_then(|mut plan| {
+                // SPEC-0348 v5.7 behaviour 45: the project's rules and skills with the first
+                // prompt, unless switched off for this agent or the project is not trusted.
+                plan.shared_config = Some(ferris_idea_ai::agent_config::for_hosted_agent(
+                    &self.root,
+                    self.config.config.passes_shared_config(&def.id),
+                    ferris_idea_core::trust::allows_project_code(&self.root),
+                ));
+                self.host.start(&def, plan, self.config.config.max_agents)
+            });
         match started {
             Ok(id) => {
                 self.note = None;
@@ -741,6 +750,8 @@ impl AgentsView {
             args,
             env: Vec::new(),
             sandbox: ferris_idea_ai::claude_plan::sandbox(&folder, home.as_deref()),
+            env_from_vault: Default::default(),
+            worktree: true,
         };
         let max = (crate::appearance::ide_settings(cx)
             .ai
@@ -787,15 +798,25 @@ impl AgentsView {
                     .test_id("agents-claude-config"),
             )
             .child("Claude Code would run this configuration in Ferris IDEA:");
+        // A long configuration (many hooks and plugins) scrolls inside the card: the answers
+        // below it and the composer stay in view whatever the person's Claude Code holds.
+        let mut list = div()
+            .id("agents-claude-config-entries")
+            .max_h(px(240.))
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .gap_1();
         for (title, found) in [("Yours", &q.mine), ("This project's", &q.project)] {
             if found.entries.is_empty() {
                 continue;
             }
-            card = card.child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(title));
+            list = list.child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(title));
             for e in &found.entries {
-                card = card.child(div().text_xs().text_color(c(pal.ui_muted)).child(e.clone()));
+                list = list.child(div().text_xs().text_color(c(pal.ui_muted)).child(e.clone()));
             }
         }
+        card = card.child(list);
         let mut buttons = div().flex().flex_wrap().gap_2();
         let mut choices = vec![(0usize, "Run without it")];
         if !q.mine.entries.is_empty() {

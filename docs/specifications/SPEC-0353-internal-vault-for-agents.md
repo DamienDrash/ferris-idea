@@ -1,6 +1,15 @@
 # SPEC-0353: Internal vault for agents, phase 1
 
-- **Version:** 2 · **Date:** 2026-12-04 (v2 2026-12-04, v1 2026-11-18)
+- **Version:** 4 · **Date:** 2026-12-09 (v4 2026-12-09, v3 2026-12-09, v2 2026-12-04, v1
+  2026-11-18)
+- **Changes in v4:** the injection form `git` answers Git's credential request for an HTTPS remote
+  of `git_fetch`, `git_pull` and `git_push` through a credential helper of Ferris IDEA for that one
+  Git command (behaviour 12c, ADR-0033 D2 form 2); plain HTTP only to the own machine, no
+  redirect, the user's own credential helpers are not asked and store nothing.
+- **Changes in v3:** the injection form `http` puts a value into a header of `send_http_request`
+  (behaviour 12b, ADR-0033 D2 form 1), only over TLS or to the own machine and without following
+  redirects; the session history never records `vault_store`'s value, also when the call fails
+  (behaviour 18).
 - **Changes in v2:** the agent host hands vault values to a hosted agent's environment (behaviour
   12a, SPEC-0348 v5 behaviour 43); the question names the sandbox the value goes into.
 - **Sources:** `GEN` (secret stores with handles: write-only storage, encryption at rest under a
@@ -26,10 +35,10 @@ puts a value in place itself where it is used. Agents can store and generate ent
 a value back. Each entry carries its own limits (project, injection form, target host); the first
 use by an agent asks the person in the window; every use is recorded without the value.
 
-Phase 1 implements ADR-0033 decisions D1 (handles), D2 forms 1 and 4 (database connections and
-process environments), D3 (redaction), D4 (store and generate, write-only), D5 (scopes and
-first-use approval, with the session as the agent identity), D6 (expiry and audit) and D7 (the key
-in the platform's key store, without the Secure Enclave or TPM layer). What is left for later is
+Phase 1 implements ADR-0033 decisions D1 (handles), D2 forms 1, 2 (v4) and 4 (database
+connections, HTTP headers, Git and process environments), D3 (redaction), D4 (store and generate,
+write-only), D5 (scopes and first-use approval, with the session as the agent identity), D6 (expiry
+and audit) and D7 (the key in the platform's key store, without the Secure Enclave or TPM layer). What is left for later is
 listed under "Out of scope".
 
 ## Behaviour
@@ -76,13 +85,14 @@ listed under "Out of scope".
 
 ### Scope and use
 7. A **scope** has `projects` (the workspaces the entry may be used in), `uses` (the injection
-   forms: `database`, `process-env`; at least one) and `hosts` (`host` or `host:port`, at most 16,
-   lower-case names or IPv4 addresses, no wildcards; required when `uses` has `database`). An agent
+   forms: `database`, `process-env`, `http` (v3), `git` (v4); at least one) and `hosts` (`host` or
+   `host:port`, at most 16, lower-case names or IPv4 addresses, no wildcards; required when `uses`
+   has `database`, `http` or `git`). An agent
    creates entries only for its own workspace: `projects` is that workspace's root, resolved, and
    nothing else. [GEN, ADR-0033 D4, D5]
 8. A use names the handle, the form and the destination. It is allowed only when the entry exists,
    has not expired, its `projects` holds the workspace, its `uses` holds the form, and — for
-   `database` — the destination `host:port` matches one of `hosts` (a `host` entry matches every
+   `database`, `http` and `git` — the destination `host:port` matches one of `hosts` (a `host` entry matches every
    port, `host:port` only that port; names compare without case). The check is made when the value
    is put in place, never earlier. An expired entry is refused with `vault_expired` and its name.
    [GEN, ADR-0033 D5, D6]
@@ -122,6 +132,46 @@ listed under "Out of scope".
 15. A secret reference whose service is the vault's key store item (`ferris-idea-vault-key`) is
     never resolved as a database password, by agents and by the window alike. [GEN, rule 12]
 
+12b. **HTTP header (v3).** In a request of a `.http` file, a header value may hold
+    `{{vault:<handle>}}`, alone or within text (`Authorization: Bearer {{vault:vlt_…}}`). Only
+    header values take it: in the URL, a header name or the body the request is refused, since
+    those reach logs, redirects and the server's own records. The dry run shows the placeholder,
+    never a value. A real send needs the right `http` and then one `http` use per handle with the
+    destination `host:port` of the request's URL (behaviours 8 to 11; *Allow for This Session* is
+    remembered as for `database`). The value goes only to a host reached over TLS, or over plain
+    HTTP to the own machine (`localhost` or `127.0.0.1`); any other `http://` URL is refused
+    before the vault is asked. A request that carries a vault value **does not follow redirects**:
+    the redirect response comes back with a note, so the value never reaches a host the scope does
+    not name. A value with a line break or NUL is refused and nothing is sent. The response, the
+    error and the agent log pass the redaction of behaviours 17 and 18. [GEN, ADR-0033 D2 form 1,
+    D5]
+
+12c. **Git credential (v4).** `git_fetch`, `git_pull` and `git_push` take `vault`, a handle.
+    The remote is the one the command contacts (`git_fetch` then needs `remote` instead of all
+    remotes); its URL, as Git rewrites it, must be `https://`, or `http://` to the own machine
+    (`localhost`, `127.0.0.1`); SSH and other transports, and a URL that already carries a
+    password, are refused before the vault is asked. A dry run shows the handle and asks nothing.
+    A real run needs the rights it needs today and then one `git` use with the destination
+    `host:port` of the URL (behaviours 8 to 11; *Allow for This Session* is remembered as for
+    `database`). Ferris IDEA then starts that one Git command with:
+    - `credential.helper` set empty and then to its own helper (`<Ferris IDEA> vault git-credential`)
+      on the command line of this invocation only, so the user's helpers are neither asked nor
+      handed the value to store; nothing is written to any Git configuration file;
+    - `http.followRedirects=false`, and for plain HTTP `http.proxy` empty (no proxy sees it);
+    - a local socket in a new private folder (0700, Unix) and a random 128-bit one-time token, both
+      in the environment of that Git command only.
+    Git calls the helper with `get`; the helper passes the request and the token over the socket
+    and prints the answer. Ferris IDEA answers **once**, only for the token, and only when the
+    request's protocol and `host:port` are the URL's: `username` as Git asks for it (from the
+    URL or `credential.username`), else `x-access-token`, and the value as `password`. A second
+    request, another host or protocol, or a wrong token get an empty answer, and `store` and
+    `erase` are ignored. The socket and its folder are removed when Git exits. A value with a
+    line break or NUL is refused and Git is not started. So the value is never in an argument,
+    an environment variable, a file, a log or the user's credential store; a hook of the
+    repository that runs after the answer finds the token spent. The result says whether Git
+    took the credential (`vault`: `given`, `not asked` or why it was refused); Git's messages
+    and the agent log pass the redaction of behaviours 17 and 18. [GEN, ADR-0033 D2 form 2, D5]
+
 12a. **Hosted agent's environment (v2).** The agent host's `env_from_vault` (SPEC-0348 v5
     behaviour 43) is a `process-env` use per handle and start, with the destination "agent `<id>`
     in its sandbox". Behaviour 10 still applies: it asks every time, also now that the agent runs
@@ -151,7 +201,9 @@ listed under "Out of scope".
 18. Every tool result and every tool error passes the registered forms before it leaves the MCP
     server. The question in the window and the window's action text never carry `vault_store`'s
     value. The agent log records the value argument by its length only (SPEC-0053 v7 behaviour
-    11). [GEN]
+    11). The session history (SPEC-0344) records `vault_store`'s value as `«hidden»`, also when the
+    call is refused or fails and the value was therefore never registered for redaction (v3).
+    [GEN]
 
 ### Lifecycle and audit
 19. `vault_remove` removes an entry. Without asking only when the same agent identity created it
@@ -176,7 +228,9 @@ listed under "Out of scope".
     - `vault_remove` — behaviour 19.
     - `vault_audit` — the newest records (`limit` default 50, at most 500), newest first, and
       whether the chain is intact.
-    - `run_command` `env_from_vault` (behaviour 12) and `save_connection` `vault` (behaviour 14).
+    - `run_command` `env_from_vault` (behaviour 12), `save_connection` `vault` (behaviour 14) and
+      `{{vault:<handle>}}` in a header of `send_http_request` (behaviour 12b, v3), `vault` of
+      `git_fetch`, `git_pull` and `git_push` (behaviour 12c, v4).
     No tool reads a value. [ADR-0008]
 22. All vault tools need the new right **`vault`** of the grant file (SPEC-0053), off by default;
     the effects table (SPEC-0053 v8) lists `vault_store`, `vault_generate` and `vault_remove` as
@@ -211,13 +265,32 @@ listed under "Out of scope".
 - **AK-8** Given an entry the session created and never used, when `vault_remove` removes it, then
   nobody is asked; an entry created by another session asks the window and, without one, is
   refused (behaviour 19).
+- **AK-9** (v3) Given an entry for `http` on `127.0.0.1` and a request whose header holds
+  `{{vault:<handle>}}`, when `send_http_request` sends it, then the dry run shows the placeholder
+  and no value, the window is asked with the entry's name, *Allow* sends the header with the value
+  to the server, the server's echo of it comes back redacted, a redirect is not followed, *Deny*
+  sends nothing, and the placeholder in the URL or the body, an `http://` URL to another host and
+  a host outside the scope are each refused (behaviours 8, 12b, 17, 18).
+- **AK-10** (v3) Given a recording session, when `vault_store` is refused for a missing right or a
+  duplicate name, then the session history holds no value (behaviour 18).
+
+- **AK-11** (v4) Given an entry for `git` on `127.0.0.1` and a Git repository served over HTTP
+  with Basic authentication on this machine, when the session's helper answers Git, then a fetch
+  and a push succeed with the value, no argument or environment variable of Git holds it, a
+  second request with the same token, a request for another host and a wrong token get no
+  value, and the socket folder is gone afterwards; through MCP, the dry run asks nothing, an SSH
+  remote, an `http://` URL to another host and a host outside the scope are refused, *Deny* runs
+  no Git command and every outcome is in the audit log (behaviours 8, 12c, 20).
 
 ## Out of scope
 - **Secure Enclave and TPM.** VK is held by the key store item alone; wrapping it with a
   non-exportable hardware key (ADR-0033 D7) needs a signed release and comes later.
 - **A separate vault process** (ADR-0033 D8): the vault runs in the IDE process in this phase; the
   value is in its memory during a use.
-- **HTTP client, Git credential helper and local forwarder** (ADR-0033 D2 forms 1–3): next phases.
+- **Local forwarder** (ADR-0033 D2 form 3): next phase. Of form 2 (v4): `clone_repository`, the
+  window's own Git actions, SSH keys and Windows (no local socket there yet) come later. The HTTP
+  client's body and form fields (ADR-0033 D2 form 1 names "a header or field") take no vault
+  value; headers do since v3.
 - **Capture** of credentials from responses (ADR-0033 D4) and replacing a value.
 - **Password managers** as a source (ADR-0033 D11), **rotation** and kept older versions (D6),
   **revocation lists** of running processes, **presence on every use** (Touch ID, polkit).
@@ -237,3 +310,11 @@ purpose:
 - **D4** A grant never outlives the MCP session in this phase (behaviours 9, 11, 13).
 - **D5** Values shorter than 8 bytes are refused, so redaction never has to hide ordinary words
   (behaviour 2).
+- **D6** (v3) A request with a vault value follows no redirect at all, where ADR-0033 D5 drops the
+  credential only on a redirect to another host: the value of a custom header cannot be told apart
+  from other headers, and the person sees the redirect instead (behaviour 12b).
+- **D7** (v3) A vault value goes over plain HTTP only to the own machine (behaviour 12b, and 12c
+  in v4).
+- **D8** (v4) The Git helper answers once per Git command, where common helpers answer every
+  request: a hook or second program that runs during the command and reads its environment
+  finds the token spent (behaviour 12c).

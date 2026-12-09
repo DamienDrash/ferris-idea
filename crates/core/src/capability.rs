@@ -89,6 +89,11 @@ pub struct Capability {
     pub id: String,
     /// The MCP tool that carries it.
     pub tool: String,
+    /// The arguments its tool is called with, fixed: one value of a split tool's operation
+    /// argument, `null` for the call without it (v3 behaviour 25); empty for the tool's own
+    /// capability.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub binds: BTreeMap<String, Value>,
     /// Its version (behaviour 9).
     pub version: Version,
     /// The JSON schema of its input, without prose (behaviour 3).
@@ -110,6 +115,69 @@ pub struct Capability {
     /// Retired: kept in the snapshot so that its id is never given to another operation.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub retired: bool,
+    /// Its old ids, answered for a transition period (behaviour 18).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub aliases: Vec<Alias>,
+    /// Deprecated: the coarse capability of a split tool, answered until its day (v3 behaviour
+    /// 27).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deprecated: Option<Deprecated>,
+}
+
+/// The day until which a deprecated capability is answered at least (v3 behaviour 27).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Deprecated {
+    /// The day `YYYY-MM-DD`.
+    pub until: String,
+}
+
+/// An old id of a capability, still answered until its day (behaviour 18).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Alias {
+    /// The old id.
+    pub id: String,
+    /// The day `YYYY-MM-DD` until which the old id is answered at least.
+    pub until: String,
+    /// Dropped after its day: no longer answered, kept so that it is never given again
+    /// (behaviour 20).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub dropped: bool,
+}
+
+/// The shortest transition period of an alias, in days (behaviour 18).
+pub const TRANSITION_DAYS: i64 = 180;
+
+impl Capability {
+    /// The aliases still answered.
+    pub fn live_aliases(&self) -> impl Iterator<Item = &Alias> {
+        self.aliases.iter().filter(|a| !a.dropped)
+    }
+
+    /// What carries it: its tool, and the bound arguments when it is one value of a split tool
+    /// (`git_stash{"action":"push"}`). The snapshot and the registry are matched by it.
+    pub fn carrier(&self) -> String {
+        if self.binds.is_empty() {
+            self.tool.clone()
+        } else {
+            format!(
+                "{}{}",
+                self.tool,
+                serde_json::to_string(&self.binds).unwrap_or_default()
+            )
+        }
+    }
+}
+
+/// Whether `id` is `domain.verb`: two parts of lower-case letters, digits and `_`, each starting
+/// with a letter (behaviour 2).
+pub fn is_verb_id(id: &str) -> bool {
+    let part = |p: &str| {
+        p.starts_with(|c: char| c.is_ascii_lowercase())
+            && p.chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+    };
+    id.split_once('.')
+        .is_some_and(|(d, v)| part(d) && part(v) && !v.contains('.'))
 }
 
 /// One difference between two contracts of a capability.
@@ -501,10 +569,10 @@ pub fn differences(old: &Capability, new: &Capability) -> Vec<Difference> {
 /// What comparing the current registry with the pinned snapshot found (behaviour 12).
 #[derive(Debug, Default)]
 pub struct Report {
-    /// The version of each current capability by tool: pinned, or one minor up after a
-    /// compatible change, or 1.0.0 when new.
+    /// The version of each current capability by carrier ([`Capability::carrier`]): pinned, or
+    /// one minor up after a compatible change, or 1.0.0 when new.
     pub versions: BTreeMap<String, Version>,
-    /// The id of each current capability by tool: the pinned one when pinned.
+    /// The id of each current capability by carrier: the pinned one when pinned.
     pub ids: BTreeMap<String, String>,
     /// Capabilities with a breaking change, by id, with all their differences.
     pub breaking: BTreeMap<String, Vec<Difference>>,
@@ -514,6 +582,10 @@ pub struct Report {
     pub added: Vec<String>,
     /// Pinned capabilities that changed compatibly since.
     pub changed: Vec<String>,
+    /// The aliases of each pinned capability by carrier (behaviour 18).
+    pub aliases: BTreeMap<String, Vec<Alias>>,
+    /// The deprecation of each pinned capability by carrier (v3 behaviour 27).
+    pub deprecated: BTreeMap<String, Deprecated>,
 }
 
 impl Report {
@@ -543,22 +615,46 @@ impl Report {
     }
 }
 
-/// Compares the current capabilities with the pinned ones, matched by tool (behaviour 12).
+/// Compares the current capabilities with the pinned ones, matched by carrier: tool and bound
+/// arguments (behaviour 12).
 pub fn compare(pinned: &[Capability], current: &[Capability]) -> Report {
-    let by_tool: BTreeMap<&str, &Capability> = pinned
+    let by_carrier: BTreeMap<String, &Capability> = pinned
         .iter()
         .filter(|p| !p.retired)
-        .map(|p| (p.tool.as_str(), p))
+        .map(|p| (p.carrier(), p))
+        .collect();
+    // Ids, retired ids and aliases are never given to another operation (behaviour 2).
+    let taken: BTreeSet<&str> = pinned
+        .iter()
+        .flat_map(|p| std::iter::once(p.id.as_str()).chain(p.aliases.iter().map(|a| a.id.as_str())))
         .collect();
     let mut report = Report::default();
     for c in current {
-        let Some(p) = by_tool.get(c.tool.as_str()) else {
-            report.added.push(c.id.clone());
-            report.ids.insert(c.tool.clone(), c.id.clone());
-            report.versions.insert(c.tool.clone(), Version::FIRST);
+        let key = c.carrier();
+        let Some(p) = by_carrier.get(&key) else {
+            // A new capability whose short id is taken keeps its whole tool name (and, split,
+            // the verb its own id ends with).
+            let id = if taken.contains(c.id.as_str()) {
+                let (domain, verb) = c.id.split_once('.').unwrap_or(("", ""));
+                match c.binds.is_empty() {
+                    true => format!("{domain}.{}", c.tool),
+                    false => format!("{domain}.{}__{verb}", c.tool),
+                }
+            } else {
+                c.id.clone()
+            };
+            report.added.push(id.clone());
+            report.ids.insert(key.clone(), id);
+            report.versions.insert(key, Version::FIRST);
             continue;
         };
-        report.ids.insert(c.tool.clone(), p.id.clone());
+        report.ids.insert(key.clone(), p.id.clone());
+        if !p.aliases.is_empty() {
+            report.aliases.insert(key.clone(), p.aliases.clone());
+        }
+        if let Some(d) = &p.deprecated {
+            report.deprecated.insert(key.clone(), d.clone());
+        }
         let ds = differences(p, c);
         let version = if ds.is_empty() {
             p.version
@@ -570,12 +666,12 @@ pub fn compare(pinned: &[Capability], current: &[Capability]) -> Report {
             }
             p.version.minor_up()
         };
-        report.versions.insert(c.tool.clone(), version);
+        report.versions.insert(key, version);
     }
-    let tools: BTreeSet<&str> = current.iter().map(|c| c.tool.as_str()).collect();
+    let carriers: BTreeSet<String> = current.iter().map(Capability::carrier).collect();
     report.removed = pinned
         .iter()
-        .filter(|p| !p.retired && !tools.contains(p.tool.as_str()))
+        .filter(|p| !p.retired && !carriers.contains(&p.carrier()))
         .map(|p| p.id.clone())
         .collect();
     report
@@ -608,15 +704,18 @@ pub fn pin(
     let mut out: Vec<Capability> = current
         .iter()
         .map(|c| {
-            let id = report.ids[&c.tool].clone();
+            let key = c.carrier();
+            let id = report.ids[&key].clone();
             let version = match by_id.get(id.as_str()) {
                 Some(p) if report.breaking.contains_key(&id) => p.version.major_up(),
-                _ => report.versions[&c.tool],
+                _ => report.versions[&key],
             };
             Capability {
                 id,
                 version,
                 retired: false,
+                aliases: report.aliases.get(&key).cloned().unwrap_or_default(),
+                deprecated: report.deprecated.get(&key).cloned(),
                 ..c.clone()
             }
         })
@@ -632,6 +731,105 @@ pub fn pin(
     );
     out.sort_by(|a, b| a.id.cmp(&b.id));
     Ok(out)
+}
+
+/// The snapshot with each `(old, new)` of `renames` renamed (behaviour 20): `new` must be
+/// `domain.verb` and taken by no id, retired id or alias; `old` becomes an alias answered until
+/// [`TRANSITION_DAYS`] after `today`. `Err` lists every rename in the way.
+pub fn rename(
+    snapshot: &[Capability],
+    renames: &[(String, String)],
+    today: crate::tickets::planning::Day,
+) -> Result<Vec<Capability>, Vec<String>> {
+    let mut out = snapshot.to_vec();
+    let until = today.plus(TRANSITION_DAYS).to_string();
+    let mut problems = Vec::new();
+    for (old, new) in renames {
+        let taken = out
+            .iter()
+            .any(|c| c.id == *new || c.aliases.iter().any(|a| a.id == *new));
+        let Some(c) = out.iter_mut().find(|c| c.id == *old && !c.retired) else {
+            problems.push(format!("{old}: no current capability has this id"));
+            continue;
+        };
+        if !is_verb_id(new) {
+            problems.push(format!("{old}: `{new}` is no `domain.verb` id"));
+        } else if taken {
+            problems.push(format!("{old}: `{new}` is taken by an id or alias"));
+        } else {
+            c.aliases.push(Alias {
+                id: std::mem::replace(&mut c.id, new.clone()),
+                until: until.clone(),
+                dropped: false,
+            });
+        }
+    }
+    if !problems.is_empty() {
+        return Err(problems);
+    }
+    out.sort_by(|a, b| a.id.cmp(&b.id));
+    Ok(out)
+}
+
+/// The snapshot with each alias of `ids` dropped (behaviour 20): refused before its day; a dropped
+/// alias stays marked so that it is never given again. `Err` lists every alias in the way.
+pub fn drop_aliases(
+    snapshot: &[Capability],
+    ids: &[String],
+    today: crate::tickets::planning::Day,
+) -> Result<Vec<Capability>, Vec<String>> {
+    let mut out = snapshot.to_vec();
+    let mut problems = Vec::new();
+    for id in ids {
+        let alias = out
+            .iter_mut()
+            .flat_map(|c| c.aliases.iter_mut())
+            .find(|a| a.id == *id && !a.dropped);
+        match alias {
+            None => problems.push(format!("{id}: no alias with this id")),
+            Some(a) => match crate::tickets::planning::Day::parse(&a.until) {
+                Some(day) if today > day => a.dropped = true,
+                _ => problems.push(format!("{id}: answered until {}; not dropped", a.until)),
+            },
+        }
+    }
+    if problems.is_empty() {
+        Ok(out)
+    } else {
+        Err(problems)
+    }
+}
+
+/// The snapshot with the coarse capability of every split tool deprecated (v3 behaviour 27): a
+/// current capability without bound arguments whose tool also carries capabilities with bound
+/// arguments, and that is not deprecated yet, is answered until [`TRANSITION_DAYS`] after
+/// `today`.
+pub fn deprecate_split(
+    snapshot: &[Capability],
+    today: crate::tickets::planning::Day,
+) -> Vec<Capability> {
+    let split: BTreeSet<&str> = snapshot
+        .iter()
+        .filter(|c| !c.retired && !c.binds.is_empty())
+        .map(|c| c.tool.as_str())
+        .collect();
+    let until = today.plus(TRANSITION_DAYS).to_string();
+    snapshot
+        .iter()
+        .map(|c| {
+            let mut c = c.clone();
+            if !c.retired
+                && c.binds.is_empty()
+                && c.deprecated.is_none()
+                && split.contains(c.tool.as_str())
+            {
+                c.deprecated = Some(Deprecated {
+                    until: until.clone(),
+                });
+            }
+            c
+        })
+        .collect()
 }
 
 /// The snapshot text: one capability per line, sorted by id (behaviour 12).
@@ -662,6 +860,7 @@ mod tests {
         Capability {
             id: "workspace.read_file".into(),
             tool: "read_file".into(),
+            binds: BTreeMap::new(),
             version: Version::FIRST,
             input,
             output: None,
@@ -671,6 +870,8 @@ mod tests {
             rights: vec![],
             errors: vec!["internal".into()],
             retired: false,
+            aliases: vec![],
+            deprecated: None,
         }
     }
 
@@ -856,5 +1057,121 @@ mod tests {
         let retired = pin(&pinned, &[], &[], &["workspace.read_file".into()]).unwrap();
         assert!(retired[0].retired);
         assert!(compare(&retired, &[]).passes());
+    }
+
+    /// SPEC-0361 v2 AK-11: a rename keeps the old id as an alias for the transition period, a
+    /// taken or malformed id is refused, an alias is dropped only after its day and never given
+    /// again; pinning keeps the aliases.
+    #[test]
+    fn renames_keep_the_old_id_as_an_alias() {
+        use crate::tickets::planning::Day;
+        let today = Day::parse("2026-12-09").unwrap();
+        let mut git = cap(json!({"type": "object"}));
+        git.id = "git.git_status".into();
+        git.tool = "git_status".into();
+        let mut taken = cap(json!({"type": "object"}));
+        taken.id = "git.log".into();
+        taken.tool = "git_log".into();
+        let snapshot = vec![git.clone(), taken];
+        let r = |old: &str, new: &str| vec![(old.to_owned(), new.to_owned())];
+        let renamed = rename(&snapshot, &r("git.git_status", "git.status"), today).unwrap();
+        let status = renamed.iter().find(|c| c.tool == "git_status").unwrap();
+        assert_eq!(status.id, "git.status");
+        assert_eq!(status.aliases[0].id, "git.git_status");
+        assert_eq!(status.aliases[0].until, "2027-06-07");
+        assert_eq!(parse_snapshot(&snapshot_text(&renamed)).unwrap(), renamed);
+        // Taken by an id, by an alias, malformed, or no such id.
+        assert!(rename(&snapshot, &r("git.git_status", "git.log"), today).is_err());
+        assert!(rename(&renamed, &r("git.status", "git.git_status"), today).is_err());
+        assert!(rename(&snapshot, &r("git.git_status", "Git.Status"), today).is_err());
+        assert!(rename(&snapshot, &r("git.nope", "git.nope2"), today).is_err());
+        // Pinning keeps the aliases and the renamed id; a new tool whose short id is an alias
+        // keeps its whole name.
+        let mut current = git.clone();
+        current.id = "git.whatever".into();
+        let mut clash = cap(json!({"type": "object"}));
+        clash.tool = "git_git_status".into();
+        clash.id = "git.git_status".into();
+        let report = compare(&renamed, &[current.clone(), clash.clone()]);
+        assert_eq!(report.ids["git_git_status"], "git.git_git_status");
+        let pinned = pin(&renamed, &[current], &[], &["git.log".into()]).unwrap();
+        let status = pinned.iter().find(|c| c.tool == "git_status").unwrap();
+        assert_eq!(
+            (status.id.as_str(), status.aliases.len()),
+            ("git.status", 1)
+        );
+        // Dropping: refused on its day, done after it, never answered or given again.
+        let drop = |day: &str| {
+            drop_aliases(
+                &pinned,
+                &["git.git_status".into()],
+                Day::parse(day).unwrap(),
+            )
+        };
+        assert!(drop("2027-06-07").is_err());
+        let dropped = drop("2027-06-08").unwrap();
+        let status = dropped.iter().find(|c| c.tool == "git_status").unwrap();
+        assert!(status.aliases[0].dropped && status.live_aliases().next().is_none());
+        assert!(rename(&dropped, &r("git.status", "git.git_status"), today).is_err());
+        assert!(is_verb_id("ui.settings") && !is_verb_id("ui") && !is_verb_id("a.b.c"));
+    }
+
+    /// SPEC-0361 v3 AK-14, AK-16: the values of a split tool are matched by tool and bound
+    /// arguments, its coarse capability is deprecated once at the pinning, and pinning keeps it.
+    #[test]
+    fn split_values_are_matched_by_their_binds() {
+        use crate::tickets::planning::Day;
+        let coarse = |id: &str| {
+            let mut c = cap(json!({"type": "object"}));
+            c.id = id.into();
+            c.tool = "git_stash".into();
+            c
+        };
+        let value = |id: &str, action: &str| {
+            let mut c = coarse(id);
+            c.binds.insert("action".into(), json!(action));
+            c
+        };
+        assert_eq!(
+            value("git.stash_push", "push").carrier(),
+            r#"git_stash{"action":"push"}"#
+        );
+        assert_eq!(coarse("git.stash").carrier(), "git_stash");
+        let pinned = vec![coarse("git.stash")];
+        let now = vec![
+            coarse("git.stash"),
+            value("git.stash_push", "push"),
+            value("git.stash_pop", "pop"),
+        ];
+        let report = compare(&pinned, &now);
+        assert!(report.passes());
+        assert_eq!(report.added, vec!["git.stash_push", "git.stash_pop"]);
+        let snapshot = pin(&pinned, &now, &[], &[]).unwrap();
+        let today = Day::parse("2026-12-09").unwrap();
+        let deprecated = deprecate_split(&snapshot, today);
+        let stash = deprecated.iter().find(|c| c.id == "git.stash").unwrap();
+        assert_eq!(stash.deprecated.as_ref().unwrap().until, "2027-06-07");
+        assert!(deprecated.iter().filter(|c| c.deprecated.is_some()).count() == 1);
+        assert_eq!(
+            parse_snapshot(&snapshot_text(&deprecated)).unwrap(),
+            deprecated
+        );
+        // Kept through the next pinning, never moved to a later day.
+        let again = pin(&deprecated, &now, &[], &[]).unwrap();
+        let later = deprecate_split(&again, Day::parse("2027-01-01").unwrap());
+        let stash = later.iter().find(|c| c.id == "git.stash").unwrap();
+        assert_eq!(stash.deprecated.as_ref().unwrap().until, "2027-06-07");
+        // A value whose id is taken keeps the whole tool name with its verb; a value gone is
+        // removed like a tool.
+        let mut clash = value("git.stash", "list");
+        clash.id = "git.stash".into();
+        assert_eq!(
+            compare(&pinned, &[clash]).ids[r#"git_stash{"action":"list"}"#],
+            "git.git_stash__stash"
+        );
+        assert_eq!(
+            compare(&again, &pinned).removed,
+            vec!["git.stash_pop", "git.stash_push"]
+        );
     }
 }

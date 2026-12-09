@@ -1,12 +1,16 @@
 //! `ferris-idea-sandbox-launch <policy as JSON> (--probe | -- <program> <args>…)`: the Linux
 //! launcher of `SPEC-0347` v3 behaviours 8–8d. It checks which layers the kernel offers and
 //! refuses when a protection would have none (behaviour 8d); then, with user namespaces, it
-//! enters new user, mount, PID and network namespaces and starts itself again as the PID
-//! namespace's first process (`--inner`), which builds the new root, applies Landlock and seccomp
-//! and starts the program, passing `SIGTERM`, `SIGINT` and `SIGHUP` on and ending with the
-//! program's exit status; without them it applies Landlock and seccomp and executes the program
-//! itself. `--probe` does every step but starting the program and prints the layers as JSON.
-//! `--offered` prints what the kernel offers. Every failure ends it with exit code 125 and a line
+//! enters new user, mount, PID and network namespaces, in which the person's ids are root, and
+//! starts itself again as the PID namespace's first process (`--inner`). That process still holds
+//! the capabilities of the namespaces and builds the new root with them, then gives them up: it
+//! enters a user namespace below in which only the person's own ids exist and executes itself
+//! once more (`--contained`, same process), which drops every capability. Only then are Landlock
+//! and seccomp applied and the program started, with `SIGTERM`, `SIGINT` and `SIGHUP` passed on
+//! and the program's exit status as its own. Without user namespaces it applies Landlock and
+//! seccomp and executes the program itself. `--probe` does every step but starting the program and prints the layers as JSON.
+//! `--offered` prints what the kernel offers; the namespaces count only when a probe through
+//! them succeeds. Every failure ends it with exit code 125 and a line
 //! starting with `ferris-idea-sandbox: refused:`; it never starts the program after a failed step.
 
 use std::ffi::OsString;
@@ -27,7 +31,11 @@ fn main() -> ExitCode {
     match args.first().and_then(|a| a.to_str()) {
         Some("--offered") if args.len() == 1 => offered(),
         Some("--inner") => match parse(&args[1..]) {
-            Ok((policy, run)) => inner(&policy, run),
+            Ok((policy, _)) => inner(&policy, &args[1..]),
+            Err(e) => refuse(&e),
+        },
+        Some("--contained") => match parse(&args[1..]) {
+            Ok((policy, run)) => contained(&policy, run),
             Err(e) => refuse(&e),
         },
         Some(_) => match parse(&args) {
@@ -60,7 +68,10 @@ fn parse(args: &[OsString]) -> Result<(ValidPolicy, Run<'_>), String> {
 
 #[cfg(target_os = "linux")]
 fn offered() -> ExitCode {
-    let o = ferris_idea_sandbox::linux::offered_by_trying();
+    let Ok(me) = std::env::current_exe() else {
+        return refuse("the launcher cannot find itself");
+    };
+    let o = ferris_idea_sandbox::linux::offered_by_trying(&me);
     println!("{}", ferris_idea_sandbox::offered_line(o));
     ExitCode::SUCCESS
 }
@@ -75,7 +86,11 @@ fn outer(policy: &ValidPolicy, run: Run<'_>) -> ExitCode {
         Ok(o) => o,
         Err(e) => return refuse(&e),
     };
-    let coverage = match layers::check(offered, !policy.hosts().is_empty()) {
+    let coverage = match layers::check(
+        offered,
+        !policy.hosts().is_empty(),
+        policy.listen_loopback(),
+    ) {
         Ok(c) => c,
         Err(r) => return refuse(&r.reason),
     };
@@ -107,15 +122,52 @@ fn outer(policy: &ValidPolicy, run: Run<'_>) -> ExitCode {
     }
 }
 
-/// The PID namespace's first process: the new root, Landlock and seccomp, then the program.
+/// The PID namespace's first process, root of the launch namespaces: builds the new root, brings
+/// up loopback with `listen_loopback`, gives up root and executes itself as `--contained` (`args`: the policy and what to run).
 #[cfg(target_os = "linux")]
-fn inner(policy: &ValidPolicy, run: Run<'_>) -> ExitCode {
+fn inner(policy: &ValidPolicy, args: &[OsString]) -> ExitCode {
     use ferris_idea_sandbox::linux;
     // When the outer launcher ends, so does everything inside.
     if let Err(e) = nix::sys::prctl::set_pdeathsig(nix::sys::signal::Signal::SIGKILL) {
         return refuse(&format!("cannot tie the sandbox to the launcher: {e}"));
     }
+    let person = match linux::person_ids() {
+        Ok(ids) => ids,
+        Err(e) => return refuse(&e),
+    };
     if let Err(e) = linux::build_root(policy) {
+        return refuse(&e);
+    }
+    // `listen_loopback` (SPEC-0347 v3.5 behaviour 9a): the namespace's own loopback, brought up
+    // while this process still holds the capabilities of the launch namespaces.
+    if policy.listen_loopback()
+        && let Err(e) = linux::bring_up_loopback()
+    {
+        return refuse(&e);
+    }
+    if let Err(e) = linux::become_person(person) {
+        return refuse(&e);
+    }
+    use std::os::unix::process::CommandExt;
+    // `/proc/self/exe` reaches this program although the old root is detached.
+    let e = std::process::Command::new("/proc/self/exe")
+        .arg("--contained")
+        .args(args)
+        .exec();
+    refuse(&format!("cannot give up root of the namespaces: {e}"))
+}
+
+/// The same process without capabilities: Landlock and seccomp, then the program.
+#[cfg(target_os = "linux")]
+fn contained(policy: &ValidPolicy, run: Run<'_>) -> ExitCode {
+    use ferris_idea_sandbox::linux;
+    if let Err(e) = nix::sys::prctl::set_pdeathsig(nix::sys::signal::Signal::SIGKILL) {
+        return refuse(&format!("cannot tie the sandbox to the launcher: {e}"));
+    }
+    if nix::unistd::getpid().as_raw() != 1 {
+        return refuse("`--contained` runs only as the sandbox's first process");
+    }
+    if let Err(e) = linux::holds_no_capabilities() {
         return refuse(&e);
     }
     if let Err(e) = linux::confine(policy, linux::landlock_abi(), true) {
@@ -202,7 +254,12 @@ fn outer(_: &ValidPolicy, _: Run<'_>) -> ExitCode {
 }
 
 #[cfg(not(target_os = "linux"))]
-fn inner(_: &ValidPolicy, _: Run<'_>) -> ExitCode {
+fn inner(_: &ValidPolicy, _: &[OsString]) -> ExitCode {
+    refuse("this launcher sandboxes on Linux only")
+}
+
+#[cfg(not(target_os = "linux"))]
+fn contained(_: &ValidPolicy, _: Run<'_>) -> ExitCode {
     refuse("this launcher sandboxes on Linux only")
 }
 

@@ -1,6 +1,9 @@
 # SPEC-0357: Agents in the window
 
-- **Version:** 5.2 · **Date:** 2026-12-07 (v5.2: hand test 221 finding e — a request declined in
+- **Version:** 5.3 · **Date:** 2026-12-08 (v5.3: hand test 221 recheck with Claude Code 2.1.339 —
+  Claude Code writes an attachment of more than 64 KiB between the request's result and its note
+  of a refusal, so the last 64 KiB held only the note; the transcript is read from its end back to
+  the request instead, behaviour 16) · 2026-12-07 (v5.2: hand test 221 finding e — a request declined in
   Claude Code's terminal leaves Needs approval; Claude Code reports a refusal by no hook, so the
   answer is read from the end of its transcript, behaviour 16) · 2026-12-04 (v5.1: behaviour 23's labels of the Claude ACP
   adapter are replaced by SPEC-0368 behaviour 37) · 2026-12-01 (v5: the Agents tab is replaced by the session window of
@@ -210,6 +213,15 @@ window could show, so a hosted agent could never change anything (OBS-0121 F4).
     your next prompt"), shown as Ready. A `tool_result` without that note means the tool ran: the
     row is Working until the next event. A missing or unreadable transcript changes nothing.
     [GEN, hand test 221]
+    **v5.3 (hand test 221 recheck):** "the last 64 KiB" is replaced: between the request's
+    `tool_result` and the note Claude Code may write other entries of any size (seen with Claude
+    Code 2.1.339: an `attachment` of about 133 KB, `api-request-blob` lines of about 77 KB), so
+    the transcript is read line by line from its end backwards until the request's own
+    `tool_use` (the main agent's entry naming its `tool_use_id`), at most 8 MiB in all; nothing
+    before the request is read. A line longer than 1 MiB is skipped without being kept or
+    parsed, as is a line that is no JSON or not yet ended; only entries of type `user` and
+    `assistant` count for the answer. The safety rules above (which file, nothing kept or shown)
+    are unchanged. [GEN, hand test 221]
 17. **Mode in force (IMP-0550):** the row shows the mode Claude Code reports in its newest event
     (`permission_mode`), not the one chosen; until the first event it says "asked for: <mode>, not
     yet confirmed". When the reported mode differs from the chosen one, the row says so in the

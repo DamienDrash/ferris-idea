@@ -15,6 +15,48 @@ use serde_json::{Value, json};
 
 use super::protocol::{connect_exact, error_message, is_error, json_text, text};
 
+/// A local server for `send_http_request`: `/go` redirects to `/landed`, anything else answers
+/// with the `X-Api-Key` header it got. Each request's first line and that header go to the
+/// receiver.
+fn echo_server() -> (u16, std::sync::mpsc::Receiver<(String, String)>) {
+    use std::io::{BufRead, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        while let Ok((mut stream, _)) = listener.accept() {
+            let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
+            let (mut first, mut key, mut line) = (String::new(), String::new(), String::new());
+            while reader.read_line(&mut line).unwrap_or(0) > 2 {
+                if first.is_empty() {
+                    first = line.trim_end().to_owned();
+                } else if let Some((name, v)) = line.split_once(':')
+                    && name.eq_ignore_ascii_case("x-api-key")
+                {
+                    key = v.trim().to_owned();
+                }
+                line.clear();
+            }
+            let reply = if first.starts_with("GET /go ") {
+                format!(
+                    "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:{port}/landed\r\nContent-Length: 0\r\n\r\n"
+                )
+            } else {
+                let body = format!("got {key}");
+                format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {}\r\n\r\n{body}",
+                    body.len()
+                )
+            };
+            let _ = stream.write_all(reply.as_bytes());
+            if tx.send((first, key)).is_err() {
+                break;
+            }
+        }
+    });
+    (port, rx)
+}
+
 /// A window that answers from a script; without a scripted answer the question goes unanswered.
 #[derive(Default)]
 struct ScriptedWindow {
@@ -175,7 +217,7 @@ async fn agents_store_and_generate_but_never_read_back() {
             "no wildcards",
         ),
         (
-            json!({"name": "u", "value": dummy("u"), "uses": ["http"]}),
+            json!({"name": "u", "value": dummy("u"), "uses": ["ftp"]}),
             "no use",
         ),
     ] {
@@ -482,4 +524,330 @@ async fn removal_asks_unless_the_entry_is_this_sessions_own() {
     let list = json_text(&client.call("vault_list", json!({})).await);
     assert_eq!(list["entries"], json!([]));
     assert!(text(&client.call("vault_audit", json!({})).await).contains("removed"));
+}
+
+/// SPEC-0353 v3 AK-9: `{{vault:<handle>}}` in a header of `send_http_request` is put in place
+/// only when sent, after the person's approval, for the scope's host only, never in the URL or
+/// the body, never over plain http to another machine, and without following redirects.
+#[tokio::test]
+async fn an_http_header_takes_a_vault_value_only_for_its_host() {
+    let (port, seen) = echo_server();
+    let keys = Arc::new(MemoryKeyStore::default());
+    let window = Arc::new(ScriptedWindow::default());
+    let (mut client, root) =
+        connect_vault(&[Grant::Vault, Grant::Http], Some(window.clone()), keys).await;
+    let value = dummy("http");
+    let handle = json_text(
+        &client
+            .call(
+                "vault_store",
+                json!({"name": "api-key", "value": value, "uses": ["http"], "hosts": ["127.0.0.1"]}),
+            )
+            .await,
+    )["handle"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let mark = format!("{{{{vault:{handle}}}}}");
+    std::fs::write(
+        root.join("api.http"),
+        format!(
+            "### echo\nGET http://127.0.0.1:{port}/echo\nX-Api-Key: {mark}\n\n\
+             ### go\nGET http://127.0.0.1:{port}/go\nX-Api-Key: {mark}\n\n\
+             ### in-url\nGET http://127.0.0.1:{port}/echo?k={mark}\n\n\
+             ### in-body\nPOST http://127.0.0.1:{port}/echo\nContent-Type: text/plain\n\n{mark}\n\n\
+             ### other-host\nGET http://localhost:{port}/echo\nX-Api-Key: {mark}\n\n\
+             ### plain-remote\nGET http://example.test/echo\nX-Api-Key: {mark}\n"
+        ),
+    )
+    .unwrap();
+    let send = |request: &str| json!({"path": "api.http", "request": request, "dry_run": false});
+
+    // The dry run shows the placeholder, resolved otherwise, and asks nobody.
+    let dry = client
+        .call(
+            "send_http_request",
+            json!({"path": "api.http", "request": "echo"}),
+        )
+        .await;
+    assert!(!is_error(&dry), "{dry}");
+    let dry = json_text(&dry);
+    assert_eq!(dry["request"]["unresolved"], json!([]), "{dry}");
+    assert!(dry["request"]["headers"].to_string().contains(&handle));
+    assert!(window.asked().is_empty());
+
+    // Allowed for the session: the server gets the value, the agent its redacted echo.
+    window.answer(PermissionAnswer::Always);
+    let sent = client.call("send_http_request", send("echo")).await;
+    assert!(!sent.to_string().contains(&value), "{sent}");
+    let sent = json_text(&sent);
+    assert_eq!(sent["status"], 200, "{sent}");
+    assert_eq!(sent["body"], "got «vault:api-key»");
+    assert_eq!(
+        seen.recv().unwrap(),
+        ("GET /echo HTTP/1.1".to_owned(), value.clone())
+    );
+    let asked = window.asked();
+    assert_eq!(asked.len(), 1);
+    assert_eq!(asked[0].scope, Scope::Vault("api-key".into()));
+    assert!(asked[0].meaning.contains(&format!("127.0.0.1:{port}")));
+    assert!(!format!("{:?}", asked[0]).contains(&value));
+
+    // The session grant holds; a redirect is not followed.
+    let go = json_text(&client.call("send_http_request", send("go")).await);
+    assert_eq!(go["status"], 302, "{go}");
+    assert!(
+        go["notes"]
+            .to_string()
+            .contains("redirects are not followed"),
+        "{go}"
+    );
+    assert_eq!(seen.recv().unwrap().0, "GET /go HTTP/1.1");
+    assert_eq!(window.asked().len(), 1);
+
+    // Refused: the URL, the body, a host outside the scope, plain http to another machine.
+    for (request, why) in [
+        ("in-url", "only into a header value"),
+        ("in-body", "only into a header value"),
+        ("other-host", "is not for localhost"),
+        ("plain-remote", "plain http"),
+    ] {
+        let refused = client.call("send_http_request", send(request)).await;
+        assert!(
+            error_message(&refused).starts_with("refused:"),
+            "{request}: {refused}"
+        );
+        assert!(
+            error_message(&refused).contains(why),
+            "{request}: {refused}"
+        );
+    }
+    assert!(
+        seen.recv_timeout(std::time::Duration::from_millis(200))
+            .is_err(),
+        "nothing else was sent, not even the redirect's target"
+    );
+
+    let audit = json_text(&client.call("vault_audit", json!({})).await);
+    assert_eq!(audit["intact"], true);
+    assert_eq!(audit_results(&audit), ["stored", "used", "used", "refused"]);
+    assert_eq!(audit["records"][1]["form"], "http");
+    assert_eq!(audit["records"][1]["tool"], "send_http_request");
+
+    // A denial sends nothing.
+    let other = json_text(
+        &client
+            .call(
+                "vault_generate",
+                json!({"name": "other-key", "uses": ["http"], "hosts": ["127.0.0.1"]}),
+            )
+            .await,
+    )["handle"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    std::fs::write(
+        root.join("deny.http"),
+        format!("GET http://127.0.0.1:{port}/echo\nX-Api-Key: {{{{vault:{other}}}}}\n"),
+    )
+    .unwrap();
+    window.answer(PermissionAnswer::Deny);
+    let denied = client
+        .call(
+            "send_http_request",
+            json!({"path": "deny.http", "request": "1", "dry_run": false}),
+        )
+        .await;
+    assert!(error_message(&denied).starts_with("denied:"), "{denied}");
+    assert!(
+        seen.recv_timeout(std::time::Duration::from_millis(200))
+            .is_err()
+    );
+    assert_eq!(window.asked().len(), 2);
+}
+
+/// SPEC-0353 v3 AK-10: the session history never records `vault_store`'s value, also when the
+/// call is refused and the value was never registered for redaction.
+#[tokio::test]
+async fn the_session_history_never_holds_a_stored_value() {
+    use ferris_idea_core::session_history::{history_dir, workspace_dir};
+    let keys = Arc::new(MemoryKeyStore::default());
+    let value = dummy("history");
+    for grants in [&[][..], &[Grant::Vault][..]] {
+        let keys = keys.clone();
+        let (mut client, root) = connect_exact(grants, move |server, root| {
+            server
+                .with_vault(vault_dir(root), keys as Arc<dyn KeyStore>)
+                .recording_sessions()
+        })
+        .await;
+        let store = json!({"name": "dup", "value": value, "uses": ["process-env"]});
+        if !grants.is_empty() {
+            let first = json!({"name": "dup", "value": dummy("first"), "uses": ["process-env"]});
+            assert!(!is_error(&client.call("vault_store", first).await));
+        }
+        let refused = client.call("vault_store", store).await;
+        assert!(is_error(&refused), "{refused}");
+        let folder = workspace_dir(
+            &history_dir(&root.with_extension("agent-permissions.toml")),
+            &root,
+        );
+        let mut text = String::new();
+        for file in std::fs::read_dir(&folder).unwrap().flatten() {
+            text.push_str(&std::fs::read_to_string(file.path()).unwrap());
+        }
+        assert!(text.contains("vault_store"), "{text}");
+        assert!(!text.contains(&value), "{text}");
+        assert!(!text.contains("dummy-first"), "{text}");
+    }
+}
+
+/// A server that answers every HTTP request with 401 and Basic authentication; the number of
+/// connections goes to the counter.
+fn basic_auth_server() -> (u16, Arc<Mutex<usize>>) {
+    use std::io::{BufRead, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let count = Arc::new(Mutex::new(0));
+    let seen = Arc::clone(&count);
+    std::thread::spawn(move || {
+        while let Ok((mut stream, _)) = listener.accept() {
+            *seen.lock().unwrap() += 1;
+            let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
+            let mut line = String::new();
+            while reader.read_line(&mut line).unwrap_or(0) > 2 {
+                line.clear();
+            }
+            let _ = stream.write_all(
+                b"HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"t\"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            );
+        }
+    });
+    (port, count)
+}
+
+/// SPEC-0353 v4 AK-11 (behaviours 8, 12c, 20): `vault` of the Git tools. The dry run asks
+/// nobody; SSH, plain http to another machine and a host outside the scope are refused before
+/// Git runs; *Deny* runs no Git command; an allowed use starts Git with the helper and reports
+/// whether Git took the credential. The successful exchange with a Git server is tested in
+/// `crates/vault/tests/git_credential.rs`, where the helper program exists.
+#[tokio::test]
+async fn git_takes_a_vault_credential_only_for_https_remotes_in_its_scope() {
+    // No helper program in this test binary: one that answers nothing.
+    ferris_idea_vault::git_credential::set_helper(ferris_idea_vault::git_credential::Helper::new(
+        "true",
+        &[],
+    ));
+    let (port, connections) = basic_auth_server();
+    let keys = Arc::new(MemoryKeyStore::default());
+    let window = Arc::new(ScriptedWindow::default());
+    let (mut client, root) = connect_vault(
+        &[Grant::Vault, Grant::Remote, Grant::VcsWrite],
+        Some(window.clone()),
+        keys,
+    )
+    .await;
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .current_dir(&root)
+            .args(["-c", "user.name=T", "-c", "user.email=t@example.test"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?}: {out:?}");
+    };
+    git(&["init", "-q", "-b", "main"]);
+    git(&["commit", "-q", "--allow-empty", "-m", "one"]);
+    let local = format!("http://127.0.0.1:{port}/repo.git");
+    for (name, url) in [
+        ("origin", local.as_str()),
+        ("ssh", "git@example.test:org/repo.git"),
+        ("plain", "http://example.test/repo.git"),
+        ("other", "https://other.example.test/repo.git"),
+    ] {
+        git(&["remote", "add", name, url]);
+    }
+    let value = dummy("git");
+    let handle = json_text(
+        &client
+            .call(
+                "vault_store",
+                json!({"name": "git-token", "value": value, "uses": ["git"], "hosts": ["127.0.0.1"]}),
+            )
+            .await,
+    )["handle"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let dry = client.call("git_push", json!({"vault": handle})).await;
+    assert_eq!(json_text(&dry)["vault"], handle.as_str(), "{dry}");
+    let all = client.call("git_fetch", json!({"vault": handle})).await;
+    assert!(error_message(&all).contains("name `remote`"), "{all}");
+    for (remote, why) in [
+        ("ssh", "only an https:// remote"),
+        ("plain", "plain http"),
+        ("other", "is not for other.example.test:443"),
+    ] {
+        let refused = client
+            .call("git_fetch", json!({"remote": remote, "vault": handle}))
+            .await;
+        assert!(error_message(&refused).contains(why), "{remote}: {refused}");
+    }
+    assert!(window.asked().is_empty());
+
+    window.answer(PermissionAnswer::Deny);
+    let denied = client
+        .call("git_fetch", json!({"remote": "origin", "vault": handle}))
+        .await;
+    assert!(error_message(&denied).starts_with("denied:"), "{denied}");
+    assert_eq!(*connections.lock().unwrap(), 0, "no Git command ran");
+    let asked = window.asked();
+    assert_eq!(asked[0].scope, Scope::Vault("git-token".into()));
+    assert!(asked[0].meaning.contains(&format!("127.0.0.1:{port}")));
+    assert!(asked[0].meaning.contains("credential helper"));
+
+    // A new session: the earlier denial holds only for its own.
+    let window = Arc::new(ScriptedWindow::default());
+    let keys = Arc::new(MemoryKeyStore::default());
+    drop(client);
+    let (mut client, root) = connect_vault(
+        &[Grant::Vault, Grant::Remote, Grant::VcsWrite],
+        Some(window.clone()),
+        keys,
+    )
+    .await;
+    let git = |args: &[&str]| {
+        std::process::Command::new("git")
+            .current_dir(&root)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    git(&["init", "-q"]);
+    git(&["remote", "add", "origin", &local]);
+    let handle = json_text(
+        &client
+            .call(
+                "vault_generate",
+                json!({"name": "git-token", "uses": ["git"], "hosts": ["127.0.0.1"]}),
+            )
+            .await,
+    )["handle"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    window.answer(PermissionAnswer::AllowOnce);
+    let fetched = client
+        .call("git_fetch", json!({"remote": "origin", "vault": handle}))
+        .await;
+    let fetched = json_text(&fetched);
+    assert_eq!(fetched["ok"], false, "{fetched}");
+    assert_eq!(fetched["auth_required"], true, "{fetched}");
+    assert_eq!(fetched["vault"], "not asked", "{fetched}");
+    assert!(*connections.lock().unwrap() > 0);
+    let audit = json_text(&client.call("vault_audit", json!({})).await);
+    assert_eq!(audit_results(&audit), ["generated", "used"]);
+    assert_eq!(audit["records"][0]["form"], "git");
+    assert_eq!(audit["records"][0]["tool"], "git_fetch");
 }

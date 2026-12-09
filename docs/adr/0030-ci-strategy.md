@@ -214,7 +214,7 @@ Sources: the "not rocket science rule" and merge queues (test the merge result b
 - 2026-11-30 (before v6): full runs took 1,994 to 3,199 s, of which the tests 1,238 to 1,916 s
   (4,732 tests, 7,293 s of test time on 8 cores; the 45 slowest start a Java, Kotlin, TypeScript or
   Rust language server). Every probe carrying a roadmap fragment ran in full: the selector installed
-  on the server was older than `roadmap.d/` and could not place those files (decision 11 says the
+  on the server was older than the roadmap fragments and could not place those files (decision 11 says the
   installed copy follows main; it had not been reinstalled). Installing the current copy makes such
   probes selective again.
 - The build of 7,831 s (2026-11-26) was on the runner VM, not the build server, and its step time

@@ -609,6 +609,26 @@ impl ferris_idea_host::McpBridge for ServeMcp {
             Answer::ToolError(m) => Err(m),
         }
     }
+
+    /// A capability id or alias through the registry (`SPEC-0361` v2 behaviours 17 and 19); a tool
+    /// name is no capability id here.
+    fn capability(&self, name: &str) -> Option<serde_json::Value> {
+        // Ids and aliases are `domain.verb`; tool names have no dot.
+        if !name.contains('.') {
+            return None;
+        }
+        let found = ferris_idea_mcp::capabilities::resolve(name)?;
+        let c = found.capability;
+        let mut v = serde_json::json!({
+            "id": c.id,
+            "tool": c.tool,
+            "version": c.version.to_string(),
+        });
+        if let Some(notice) = found.deprecated() {
+            v["deprecated"] = notice;
+        }
+        Some(v)
+    }
 }
 
 #[cfg(test)]

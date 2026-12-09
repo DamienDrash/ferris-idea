@@ -22,10 +22,62 @@ use tokio::sync::{Mutex, mpsc, oneshot};
 
 use crate::LanguageId;
 
-/// LSP errors that mean "ask again": `ContentModified` and `ServerCancelled` (`SPEC-0090` v2).
-const RETRIED_CODES: [i64; 2] = [-32801, -32802];
+/// LSP errors that mean "ask again": `ContentModified`, `ServerCancelled` (`SPEC-0090` v2) and a
+/// `RequestCancelled` the client did not ask for (`SPEC-0090` v3).
+const RETRIED_CODES: [i64; 3] = [-32801, -32802, -32800];
 /// Attempts in all for a request rejected with one of [`RETRIED_CODES`].
 const RETRY_ATTEMPTS: u32 = 5;
+
+/// Whether `method` only asks the server about the current state, so sending it again changes
+/// nothing (`SPEC-0090` v3 behaviour 7). Commands, edits and anything unknown are never re-sent.
+fn is_read_only(method: &str) -> bool {
+    matches!(
+        method,
+        "textDocument/hover"
+            | "textDocument/definition"
+            | "textDocument/declaration"
+            | "textDocument/typeDefinition"
+            | "textDocument/implementation"
+            | "textDocument/references"
+            | "textDocument/documentSymbol"
+            | "textDocument/documentHighlight"
+            | "textDocument/documentLink"
+            | "textDocument/signatureHelp"
+            | "textDocument/completion"
+            | "textDocument/codeAction"
+            | "textDocument/codeLens"
+            | "textDocument/foldingRange"
+            | "textDocument/selectionRange"
+            | "textDocument/semanticTokens/full"
+            | "textDocument/semanticTokens/full/delta"
+            | "textDocument/semanticTokens/range"
+            | "textDocument/inlayHint"
+            | "textDocument/diagnostic"
+            | "textDocument/prepareRename"
+            | "textDocument/prepareCallHierarchy"
+            | "textDocument/prepareTypeHierarchy"
+            | "textDocument/linkedEditingRange"
+            | "textDocument/documentColor"
+            | "textDocument/formatting"
+            | "textDocument/rangeFormatting"
+            | "callHierarchy/incomingCalls"
+            | "callHierarchy/outgoingCalls"
+            | "typeHierarchy/supertypes"
+            | "typeHierarchy/subtypes"
+            | "completionItem/resolve"
+            | "codeAction/resolve"
+            | "codeLens/resolve"
+            | "inlayHint/resolve"
+            | "workspace/symbol"
+            | "workspace/diagnostic"
+    )
+}
+
+/// Whether an error answer to `method` should be asked again (`SPEC-0090` behaviour 7).
+fn ask_again(method: &str, error: &LspError) -> bool {
+    matches!(error, LspError::Response { code, .. } if RETRIED_CODES.contains(code))
+        && is_read_only(method)
+}
 
 /// What went wrong talking to a language server.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -369,6 +421,24 @@ pub(crate) fn indexing_done(params: &Value) -> bool {
 /// The notification with which intelephense says its indexing ended, besides the progress (up to
 /// version 1.12 it reports no progress at all; `SPEC-0042` v19 behaviour 25).
 pub(crate) const INDEXING_ENDED: &str = "indexingEnded";
+
+/// Whether `n` is bash-language-server's log line that its background read of the project's saved
+/// files is over: completed, skipped, its file search failed or it was stopped for taking too long
+/// (5.4 to 5.8). Only after it does the opened text stay the one it answers from (`SPEC-0042` v29
+/// behaviour 34).
+pub(crate) fn background_read_ended(n: &Notification) -> bool {
+    n.method == "window/logMessage"
+        && n.params["message"].as_str().is_some_and(|m| {
+            [
+                "BackgroundAnalysis: Completed",
+                "BackgroundAnalysis: skipping",
+                "BackgroundAnalysis: failed resolv",
+                "BackgroundAnalysis: stopped after",
+            ]
+            .iter()
+            .any(|end| m.contains(end))
+        })
+}
 
 /// The notification with which intelephense up to 1.12 says it begins indexing.
 pub(crate) const INDEXING_STARTED: &str = "indexingStarted";
@@ -751,10 +821,22 @@ impl LspClient {
         root: &Path,
         path: Option<&std::ffi::OsStr>,
     ) -> Result<Self, LspError> {
+        Self::spawn_with_env(command, args, root, path, &[])
+    }
+
+    /// [`Self::spawn_with_path`] with the variables `env` set for the server.
+    pub(crate) fn spawn_with_env(
+        command: &str,
+        args: &[&str],
+        root: &Path,
+        path: Option<&std::ffi::OsStr>,
+        env: &[(&str, String)],
+    ) -> Result<Self, LspError> {
         let mut command_line = Command::new(command);
         if let Some(path) = path {
             command_line.env("PATH", path);
         }
+        command_line.envs(env.iter().map(|(k, v)| (*k, v)));
         let mut child = command_line
             .args(args)
             .current_dir(root)
@@ -806,17 +888,16 @@ impl LspClient {
             .map(LspError::Closed)
     }
 
-    /// Sends a request and waits for its result. A rejection because the document changed or the
-    /// server restarted its analysis meanwhile (`ContentModified`, `ServerCancelled`) is asked again
-    /// a few times with growing pauses (`SPEC-0090` v2 behaviour 7).
+    /// Sends a request and waits for its result. A read-only request rejected because the document
+    /// changed or the server restarted its analysis meanwhile (`ContentModified`, `ServerCancelled`,
+    /// `RequestCancelled`) is asked again a few times with growing pauses (`SPEC-0090` v3
+    /// behaviour 7).
     pub async fn request(&self, method: &str, params: Value) -> Result<Value, LspError> {
         let mut pause = Duration::from_millis(100);
         let mut attempt = 1;
         loop {
             match self.request_once(method, params.clone()).await {
-                Err(LspError::Response { code, .. })
-                    if RETRIED_CODES.contains(&code) && attempt < RETRY_ATTEMPTS =>
-                {
+                Err(e) if attempt < RETRY_ATTEMPTS && ask_again(method, &e) => {
                     tokio::time::sleep(pause).await;
                     pause *= 2;
                     attempt += 1;
@@ -864,12 +945,46 @@ impl LspClient {
 
     /// Sends a request and waits at most `wait` for its result, or until `stop` is set; a request
     /// given up is withdrawn with `$/cancelRequest` so the server stops working on it (`SPEC-0293`
-    /// behaviour 2). The client's own [`Self::timeout`] does not apply; [`time_scale`] does.
+    /// behaviour 2). The client's own [`Self::timeout`] does not apply; [`time_scale`] does. A
+    /// read-only request is asked again like in [`Self::request`], within the same `wait`
+    /// (`SPEC-0090` v3 behaviour 7).
     pub async fn request_bounded(
         &self,
         method: &str,
         params: Value,
         wait: Duration,
+        stop: Option<Arc<AtomicBool>>,
+    ) -> Result<Value, LspError> {
+        let limit = wait * time_scale();
+        let deadline = tokio::time::Instant::now() + limit;
+        let mut pause = Duration::from_millis(100);
+        let mut attempt = 1;
+        loop {
+            let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+            match self
+                .request_bounded_once(method, params.clone(), left, stop.clone())
+                .await
+            {
+                Err(e) if attempt < RETRY_ATTEMPTS && ask_again(method, &e) && left > pause => {
+                    tokio::time::sleep(pause).await;
+                    if stop.as_ref().is_some_and(|s| s.load(Ordering::SeqCst)) {
+                        return Err(LspError::Stopped(method.to_owned()));
+                    }
+                    pause *= 2;
+                    attempt += 1;
+                }
+                Err(LspError::Timeout(m, _)) => return Err(LspError::Timeout(m, limit.as_secs())),
+                answer => return answer,
+            }
+        }
+    }
+
+    /// One attempt of [`Self::request_bounded`], waiting at most `limit` (already scaled).
+    async fn request_bounded_once(
+        &self,
+        method: &str,
+        params: Value,
+        limit: Duration,
         stop: Option<Arc<AtomicBool>>,
     ) -> Result<Value, LspError> {
         if let Some(e) = self.closed_error() {
@@ -898,7 +1013,7 @@ impl LspClient {
             }
         };
         let given_up = tokio::select! {
-            answer = tokio::time::timeout(wait * time_scale(), rx) => match answer {
+            answer = tokio::time::timeout(limit, rx) => match answer {
                 Ok(Ok(Ok(result))) => return Ok(result),
                 Ok(Ok(Err((CLOSED, text)))) => return Err(LspError::Closed(text)),
                 Ok(Ok(Err((code, message)))) => {
@@ -909,7 +1024,7 @@ impl LspClient {
                         .closed_error()
                         .unwrap_or(LspError::Closed(String::new())));
                 }
-                Err(_) => LspError::Timeout(method.to_owned(), (wait * time_scale()).as_secs()),
+                Err(_) => LspError::Timeout(method.to_owned(), limit.as_secs()),
             },
             () = stopped => LspError::Stopped(method.to_owned()),
         };
@@ -1061,6 +1176,31 @@ impl LspClient {
             self.count(&n);
             let done = n.method == "textDocument/publishDiagnostics"
                 && n.params["uri"].as_str() == Some(uri);
+            self.held.push_back(n);
+            if done {
+                return true;
+            }
+        }
+    }
+
+    /// Waits up to `wait` until a notification for which `seen` holds has come, held ones
+    /// included; every notification stays for `next_notification`. Returns whether one came.
+    pub(crate) async fn wait_for(
+        &mut self,
+        seen: impl Fn(&Notification) -> bool,
+        wait: Duration,
+    ) -> bool {
+        if self.held.iter().any(&seen) {
+            return true;
+        }
+        let deadline = tokio::time::Instant::now() + wait;
+        loop {
+            let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+            let Ok(Some(n)) = tokio::time::timeout(left, self.notifications.recv()).await else {
+                return false;
+            };
+            self.count(&n);
+            let done = seen(&n);
             self.held.push_back(n);
             if done {
                 return true;
@@ -1874,6 +2014,66 @@ mod tests {
         );
     }
 
+    /// SPEC-0042/AK-34 (v29): bash-language-server's diagnostics may come before its background read
+    /// of the saved files has ended; the wait is for the log line that ends it, and every
+    /// notification stays for the reader.
+    #[tokio::test]
+    async fn the_end_of_bash_language_servers_background_read_is_waited_for() {
+        let log = |text: &str| Notification {
+            method: "window/logMessage".into(),
+            params: json!({"type": 3, "message": text}),
+        };
+        for line in [
+            "12:00:01.002 INFO BackgroundAnalysis: Completed after 1.544 seconds.",
+            "BackgroundAnalysis: skipping as backgroundAnalysisMaxFiles was 0...",
+            "BackgroundAnalysis: failed resolved glob \"**/*\". Error: x",
+            "BackgroundAnalysis: stopped after 30000ms; workspace symbols may be incomplete.",
+        ] {
+            assert!(background_read_ended(&log(line)), "{line}");
+        }
+        for line in [
+            "BackgroundAnalysis: resolving glob \"**/*\" inside \"/p\"...",
+            "BackgroundAnalysis: Glob resolved with 1 files after 0.042 seconds",
+            "BackgroundAnalysis: Failed analyzing file:///p/a.sh. Error: x",
+        ] {
+            assert!(!background_read_ended(&log(line)), "{line}");
+        }
+        let shown = Notification {
+            method: "window/showMessage".into(),
+            params: json!({"type": 3, "message": "BackgroundAnalysis: Completed after 1 s"}),
+        };
+        assert!(!background_read_ended(&shown));
+
+        let (mut client, mut fake) = pair();
+        fake.send(
+            json!({"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics",
+            "params": {"uri": "file:///p/run.sh", "diagnostics": []}}),
+        )
+        .await;
+        assert!(
+            !client
+                .wait_for(background_read_ended, Duration::from_millis(300))
+                .await,
+            "the diagnostics alone do not end the read"
+        );
+        fake.send(json!({"jsonrpc": "2.0", "method": "window/logMessage",
+            "params": {"type": 3, "message": "BackgroundAnalysis: Completed after 1.5 seconds."}}))
+            .await;
+        assert!(
+            client
+                .wait_for(background_read_ended, Duration::from_secs(5))
+                .await
+        );
+        // Held: a second wait ends at once, and the reader still gets everything in order.
+        assert!(client.wait_for(background_read_ended, Duration::ZERO).await);
+        assert_eq!(client.publications("file:///p/run.sh"), 1);
+        let first = client.next_notification(Duration::from_secs(5)).await;
+        assert_eq!(
+            first.map(|n| n.method).as_deref(),
+            Some("textDocument/publishDiagnostics")
+        );
+    }
+
     /// SPEC-0042/AK-35 (v19): an intelephense that read its stored index begins no indexing and
     /// says nothing more: it is ready after the quiet time; one that began indexing is waited for.
     #[tokio::test]
@@ -2154,6 +2354,80 @@ mod tests {
         for wrong in ["0", "11", "1.5", "-2", "", "many"] {
             assert_eq!(parse_time_scale(Some(wrong)), 1, "{wrong}");
         }
+    }
+
+    /// `SPEC-0090` AK-v3: a bounded read-only request (Find Usages, navigation) answered once with
+    /// −32801 and once with a server-side −32800 still returns the result.
+    #[tokio::test]
+    async fn bounded_read_only_request_is_asked_again() {
+        let (client, mut fake) = pair();
+        let (answer, ()) = tokio::join!(
+            client.request_bounded(
+                "textDocument/references",
+                json!({}),
+                Duration::from_secs(30),
+                None
+            ),
+            async {
+                for code in [-32801, -32800] {
+                    let r = fake.recv().await;
+                    assert_eq!(r["method"], "textDocument/references");
+                    fake.send(json!({"jsonrpc": "2.0", "id": r["id"],
+                        "error": {"code": code, "message": "content modified"}}))
+                        .await;
+                }
+                let r = fake.recv().await;
+                assert_eq!(r["method"], "textDocument/references");
+                fake.send(json!({"jsonrpc": "2.0", "id": r["id"], "result": [7]}))
+                    .await;
+            }
+        );
+        assert_eq!(answer.unwrap(), json!([7]));
+    }
+
+    /// `SPEC-0090` AK-v3: a request that changes something is never sent twice, bounded or not.
+    #[tokio::test]
+    async fn commands_are_not_asked_again() {
+        let (client, mut fake) = pair();
+        for bounded in [false, true] {
+            let ask = async {
+                if bounded {
+                    client
+                        .request_bounded(
+                            "workspace/executeCommand",
+                            json!({}),
+                            Duration::from_secs(30),
+                            None,
+                        )
+                        .await
+                } else {
+                    client.request("workspace/executeCommand", json!({})).await
+                }
+            };
+            let (answer, ()) = tokio::join!(ask, async {
+                let r = fake.recv().await;
+                assert_eq!(r["method"], "workspace/executeCommand");
+                fake.send(json!({"jsonrpc": "2.0", "id": r["id"],
+                    "error": {"code": -32801, "message": "content modified"}}))
+                    .await;
+            });
+            assert!(
+                matches!(answer, Err(LspError::Response { code: -32801, .. })),
+                "{answer:?}"
+            );
+            // The next message the server sees is the next request, not the command again.
+            let (answer, ()) =
+                tokio::join!(client.request("textDocument/hover", json!({})), async {
+                    let r = fake.recv().await;
+                    assert_eq!(r["method"], "textDocument/hover");
+                    fake.send(json!({"jsonrpc": "2.0", "id": r["id"], "result": null}))
+                        .await;
+                });
+            assert_eq!(answer.unwrap(), Value::Null);
+        }
+        assert!(!is_read_only("textDocument/rename"));
+        assert!(!is_read_only("workspace/willRenameFiles"));
+        assert!(is_read_only("textDocument/definition"));
     }
 
     /// SPEC-0293/AK-3: a request given up at its deadline or by a stop flag is withdrawn.

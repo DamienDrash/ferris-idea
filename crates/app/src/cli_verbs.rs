@@ -40,11 +40,13 @@ pub(crate) fn domains() -> Vec<&'static str> {
     out
 }
 
-/// The capabilities of `domain`, sorted by id.
+/// The current capabilities of `domain`, sorted by id: a deprecated one (the coarse capability of
+/// a split tool, `SPEC-0361` v3 behaviour 27) is still called by its verb, never listed.
 pub(crate) fn of_domain(domain: &str) -> Vec<&'static Capability> {
     ferris_idea_mcp::capabilities::registry()
         .iter()
         .filter(|c| c.id.split_once('.').is_some_and(|(d, _)| d == domain))
+        .filter(|c| c.deprecated.is_none())
         .collect()
 }
 
@@ -59,6 +61,15 @@ pub(crate) fn verb(c: &Capability) -> String {
 fn find(domain: &str, word: &str) -> Option<&'static Capability> {
     let wanted = word.replace('_', "-");
     of_domain(domain).into_iter().find(|c| verb(c) == wanted)
+}
+
+/// The capability whose old id in `domain` is `word` (`git-status` for `git.git_status`), or the
+/// deprecated capability of a split tool (`stash` for `git.stash`, v3 behaviour 27), with the
+/// notice of a call by it (`SPEC-0361` v2 behaviour 19). Such verbs are never listed.
+fn find_old(domain: &str, word: &str) -> Option<(&'static Capability, String)> {
+    let id = format!("{domain}.{}", word.replace('-', "_"));
+    let found = ferris_idea_mcp::capabilities::resolve(&id).filter(|f| f.is_deprecated())?;
+    Some((found.capability, found.notice()))
 }
 
 fn is_help(a: &str) -> bool {
@@ -77,7 +88,7 @@ pub(crate) fn claims(cmd: &str, rest: &[String]) -> bool {
     }
     match rest {
         [flag] if is_help(flag) => true,
-        [word, ..] => find(cmd, word).is_some(),
+        [word, ..] => find(cmd, word).is_some() || find_old(cmd, word).is_some(),
         [] => false,
     }
 }
@@ -99,7 +110,12 @@ pub(crate) fn run(domain: &str, rest: &[String]) -> ExitCode {
         }
         _ => {}
     }
-    let Some(capability) = find(domain, &rest[0]) else {
+    let found = find(domain, &rest[0]).or_else(|| {
+        let (c, notice) = find_old(domain, &rest[0])?;
+        eprintln!("note: {notice}");
+        Some(c)
+    });
+    let Some(capability) = found else {
         return failed(
             json_mode,
             &ErrorCode::UnknownTool,
@@ -129,7 +145,8 @@ pub(crate) fn run(domain: &str, rest: &[String]) -> ExitCode {
         );
         return ExitCode::SUCCESS;
     }
-    match call(&parsed.project, &capability.tool, parsed.arguments) {
+    // By id: one value of a split tool is called with its bound argument (v3 behaviour 26).
+    match call(&parsed.project, &capability.id, parsed.arguments) {
         Ok(value) => {
             match (&value, parsed.json) {
                 (_, true) => println!("{value}"),
@@ -726,7 +743,8 @@ Exit status: 0 done, 1 failed, 2 wrong arguments or unknown verb, 3 not found, 4
     fn every_capability_is_one_verb() {
         let registry = ferris_idea_mcp::capabilities::registry();
         let mut seen = std::collections::HashSet::new();
-        for c in registry {
+        let registry: Vec<_> = registry.iter().filter(|c| c.deprecated.is_none()).collect();
+        for c in &registry {
             let (domain, _) = c.id.split_once('.').expect("domain.name");
             assert!(domains().contains(&domain), "{}", c.id);
             assert!(seen.insert((domain, verb(c))), "two verbs {}", c.id);
@@ -741,5 +759,21 @@ Exit status: 0 done, 1 failed, 2 wrong arguments or unknown verb, 3 not found, 4
         assert!(claims("ui", &args(&["--help"])));
         assert!(claims("git", &[]));
         assert!(!claims("open", &[]));
+        // SPEC-0361 v2 AK-10: the old verb names the same capability and is never listed.
+        let (old, notice) = find_old("git", "git-status").expect("an old verb");
+        assert_eq!(Some(&old.id), find("git", "status").map(|c| &c.id));
+        assert!(notice.contains("git.status"), "{notice}");
+        assert!(find("git", "git-status").is_none());
+        assert!(find_old("git", "status").is_none());
+        // SPEC-0361 v3 AK-16: a split tool's values are verbs; its coarse verb is still called,
+        // with the note, and never listed.
+        let push = find("git", "stash-push").expect("a split verb");
+        assert_eq!(push.binds["action"], "push");
+        assert!(!options(push).contains(&"--action".to_owned()));
+        assert!(find("git", "stash").is_none());
+        let (coarse, notice) = find_old("git", "stash").expect("the coarse verb");
+        assert_eq!(coarse.tool, "git_stash");
+        assert!(notice.contains("`git.stash_push`"), "{notice}");
+        assert!(!domain_help("git").contains("\n  stash "));
     }
 }

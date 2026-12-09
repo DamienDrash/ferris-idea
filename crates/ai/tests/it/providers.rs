@@ -7,7 +7,8 @@ use std::path::PathBuf;
 
 use ferris_idea_ai::fake;
 use ferris_idea_ai::providers::{
-    self as prov, Booking, GroupBy, KeySource, Kind, Price, Provider, Register,
+    self as prov, Booking, GroupBy, KeySource, Kind, Price, Program, Provider, Register,
+    Subscription,
 };
 use ferris_idea_database::{MemoryStore, Secret, SecretStore};
 
@@ -500,5 +501,158 @@ fn costs_from_reported_tokens() {
     assert_eq!(bounded.dropped, 2);
     assert_eq!(bounded.records[0].at, 2);
     assert!(prov::book(&ws.join("x.jsonl"), &ws, &star, 3).is_err());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+fn subscription(id: &str, per_month: &str) -> Subscription {
+    Subscription {
+        id: id.into(),
+        program: Program::Claude,
+        currency: "EUR".into(),
+        per_month: per_month.into(),
+    }
+}
+
+/// SPEC-0350 v3 AK-8.
+#[test]
+fn subscriptions_and_their_costs() {
+    let root = scratch("subscriptions");
+    let ws = root.join("workspace");
+    let (file, ledger) = prov::files(&root.join("settings/agent-permissions.toml"));
+    let mut r = Register::default();
+    r.set_provider(provider(
+        "cloud",
+        Kind::Openai,
+        "https://api.example.com/v1",
+    ))
+    .unwrap();
+    r.set_price(price("cloud", "*", "1", "2")).unwrap();
+    r.set_subscription(subscription("max", "100")).unwrap();
+
+    // Bounds: ids shared with providers, currency, fee, unknown keys, secret-looking values.
+    assert!(
+        r.clone()
+            .set_subscription(subscription("cloud", "1"))
+            .is_err()
+    );
+    assert!(
+        r.clone()
+            .set_subscription(subscription("Max", "1"))
+            .is_err()
+    );
+    assert!(r.clone().set_subscription(subscription("x", "-1")).is_err());
+    assert!(
+        r.clone()
+            .set_subscription(subscription("x", "1.1234567"))
+            .is_err()
+    );
+    let mut bad_currency = subscription("x", "1");
+    bad_currency.currency = "eur".into();
+    assert!(r.clone().set_subscription(bad_currency).is_err());
+    let mut many = r.clone();
+    for i in 0..prov::MAX_SUBSCRIPTIONS - 1 {
+        many.set_subscription(subscription(&format!("s{i}"), "1"))
+            .unwrap();
+    }
+    assert!(
+        many.set_subscription(subscription("one-more", "1"))
+            .is_err()
+    );
+    let secret_id = r.clone().set_subscription(subscription(SECRET, "1"));
+    assert!(!secret_id.unwrap_err().contains(SECRET));
+    // `started` is for a local server only and names its port, never a key (v4 behaviour 30).
+    let mut remote_started = provider("remote", Kind::Openai, "https://api.example.com/v1");
+    remote_started.key = KeySource::Started;
+    assert!(r.clone().set_provider(remote_started).is_err());
+    let mut local_started = provider("llama", Kind::Llamacpp, "http://127.0.0.1:41234/v1");
+    local_started.key = KeySource::Started;
+    r.clone().set_provider(local_started.clone()).unwrap();
+    assert_eq!(
+        prov::key_reference(&local_started),
+        "started:127.0.0.1:41234"
+    );
+    assert_eq!(KeySource::Started.name(), "started");
+    let secret_provider =
+        r.clone()
+            .set_provider(provider(SECRET, Kind::Openai, "https://api.example.com/v1"));
+    assert!(!secret_provider.unwrap_err().contains(SECRET));
+
+    // Written and read back; no key or endpoint is ever stored for it.
+    prov::save(&file, &ws, &r).unwrap();
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(text.contains("[[subscription]]") && text.contains("program = \"claude\""));
+    assert_eq!(prov::load(&file, &ws).register, r);
+    std::fs::write(
+        &file,
+        format!("{text}\n[[subscription]]\nid = \"y\"\nprogram = \"claude\"\nper_month = \"1\"\ntoken = \"t\"\n"),
+    )
+    .unwrap();
+    assert!(prov::load(&file, &ws).problem.is_some());
+    let mut other = subscription("other", "1");
+    other.program = Program::Codex;
+    r.set_subscription(other).unwrap();
+
+    // A task runs on the subscription and changes to a provider later; removal is then allowed.
+    r.assign("review", "max", "opus", 10).unwrap();
+    assert_eq!(r.model_for("review").unwrap().provider, "max");
+    assert!(r.remove_subscription("max").unwrap_err().contains("review"));
+    assert!(r.assign("review", "nobody", "m", 11).is_err());
+
+    // Calls through the subscription are covered by its fee: no cost of their own, not unpriced.
+    let booking = |provider: &'static str, at| Booking {
+        provider,
+        model: "opus",
+        task: Some("review"),
+        input_tokens: 1_000_000,
+        output_tokens: 100_000,
+        at,
+    };
+    let covered = prov::price_booking(&r, &booking("max", 20)).unwrap();
+    assert_eq!(covered.key, "subscription:max");
+    assert_eq!(covered.subscription.as_deref(), Some("max"));
+    assert_eq!(
+        (covered.currency.as_deref(), covered.cost_micro),
+        (None, None)
+    );
+    let paid = prov::price_booking(&r, &booking("cloud", 30)).unwrap();
+    assert_eq!(paid.cost_micro, Some(1_200_000));
+    assert_eq!(paid.subscription, None);
+    for rec in [&covered, &covered, &paid] {
+        prov::book(&ledger, &ws, rec, prov::MAX_RECORDS).unwrap();
+    }
+    let read = prov::read_ledger(&ledger);
+    assert_eq!(read.unreadable, 0);
+    let by_key = prov::summarize(&read.records, GroupBy::Key, 0);
+    let sub = by_key
+        .iter()
+        .find(|g| g.group == "subscription:max")
+        .unwrap();
+    assert_eq!(
+        (sub.calls, sub.subscription_calls, sub.unpriced_calls),
+        (2, 2, 0)
+    );
+    assert!(sub.cost.is_empty());
+
+    // The fee per month with what was booked against each subscription; never spread over calls.
+    let used = prov::subscription_use(&r, &read.records, 0);
+    assert_eq!(used.len(), 2);
+    assert_eq!(
+        (
+            used[0].id.as_str(),
+            used[0].per_month.as_str(),
+            used[0].currency.as_str()
+        ),
+        ("max", "100.000000", "EUR")
+    );
+    assert_eq!(
+        (used[0].calls, used[0].input_tokens, used[0].output_tokens),
+        (2, 2_000_000, 200_000)
+    );
+    assert_eq!(used[1].calls, 0);
+    assert_eq!(prov::subscription_use(&r, &read.records, 25)[0].calls, 0);
+
+    r.assign("review", "cloud", "m", 40).unwrap();
+    r.remove_subscription("max").unwrap();
+    assert!(r.subscription("max").is_none());
     let _ = std::fs::remove_dir_all(&root);
 }

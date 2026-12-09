@@ -1,6 +1,6 @@
 # SPEC-0053: Agents running programs and sending requests
 
-- **Version:** 12 · **Date:** 2026-11-19 (v12: a client that closes the connection of a waiting call without cancelling it ends the call at once, so its question is withdrawn at once, behaviour 8, AK-16, OBS-0114 Q2; v11: a question whose call was cancelled, timed out or lost its session is withdrawn from the window and from the queue, behaviour 8, IMP-0516, OBS-0110 Q1; v10: no generic tool dispatcher and no agent code in the IDE process, named as deviations, IMP-0447, IMP-0448, OBS-0071; v9: Deny holds the keyboard focus of the question, so
+- **Version:** 13 · **Date:** 2026-12-09 (v13: a tool whose `dry_run` covers only some of its actions logs every other action as real, whatever `dry_run` says, behaviour 11; v12: a client that closes the connection of a waiting call without cancelling it ends the call at once, so its question is withdrawn at once, behaviour 8, AK-16, OBS-0114 Q2; v11: a question whose call was cancelled, timed out or lost its session is withdrawn from the window and from the queue, behaviour 8, IMP-0516, OBS-0110 Q1; v10: no generic tool dispatcher and no agent code in the IDE process, named as deviations, IMP-0447, IMP-0448, OBS-0071; v9: Deny holds the keyboard focus of the question, so
   Space denies as Return does, behaviour 8, SPEC-0281 v3 behaviour 8 — with keyboard navigation
   on, Space pressed "Always for This Workspace", found by the pre-check of hand test 202, rule 12;
   v8: right `settings` for the user's own settings, every tool with a changing effect needs a right and a test holds that for new tools, database permissions move into the grant file — security review 2026-11-14, rule 12, ADR-0031, behaviours 12–14, and the table of behaviour 11 carries the rights, the line of behaviour 11 the database decisions; v7: every call of a tool that changes something leaves a line in the agent log, written at one place for all tools, behaviour 11 — finding of 2026-11-14, rule 12; v6: right `secret-read` for files that commonly hold secrets and
@@ -123,7 +123,10 @@ refusing silently when a client of the running window lacks a right.
     a remote host, network connections — appends one JSON line to the agent log, refused calls and
     dry runs included. The line is written at one place for every tool, when the call ends, from a
     table that names for each tool what it changes and how it is asked for a dry run (`dry_run` with
-    its default, `apply`, or none); a tool that only reads leaves no such line. The line has `time`,
+    its default, `apply`, or none); a tool that only reads leaves no such line. **v13:** where `dry_run`
+    covers only some actions of a tool (`git_commit_action`: fixup and squash), every other action is
+    logged with `dry_run: false` whatever the argument says; listing and reading actions keep the
+    usual rule. The line has `time`,
     `tool`, `call: true`, `changes`, `dry_run`, `rights` (each right checked during the call with
     whether it was given), `targets` (the arguments that name what is acted on — paths, names of
     connections, tables, branches, hosts, the scope or action — cut at 200 characters), `lengths`

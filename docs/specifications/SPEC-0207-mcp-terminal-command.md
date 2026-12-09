@@ -1,6 +1,8 @@
 # SPEC-0207: Running a command in a terminal from MCP
 
-- **Version:** 2 · **Date:** 2026-12-04 (v2: `terminal_command` on a Windows host — the shell of
+- **Version:** 3 · **Date:** 2026-12-09 (v3: the quiet pause of behaviour 3c counts only time the
+  wait watched the output, after a test on a loaded build server took a stall of its own wait for
+  silence of the program; AK-5 checks the timing with a clock of the test's own); 2026-12-04 (v2: `terminal_command` on a Windows host — the shell of
   SPEC-0318 behaviour 17a in its non-interactive form, folders without the `\\?\` prefix, the
   timeout ends the process tree before the window's call gives up; behaviours 3a to 3c, AK-3 to AK-5,
   after the fourth Windows VM run of 2026-12-03; coordinator decision of 2026-12-04 under the
@@ -59,7 +61,11 @@
     ends the call early and the backend's connection stays. The output is complete on Unix at the
     terminal's end; on Windows ConPTY keeps the terminal open until the session closes it, so there
     the output counts as complete after 500 ms without new output once the command (or its tree)
-    has ended, at most 5 s. [SPEC-0318, SPEC-0321]
+    has ended, at most 5 s. **(v3)** The 500 ms count only time the wait watched the output: it
+    looks every 10 ms, and a gap between two looks longer than 50 ms adds only 50 ms, since then the
+    machine did not run the wait and most likely not the reader of the output either, so output can
+    be waiting unread. A loaded machine therefore ends the output later, never with output missing.
+    [SPEC-0318, SPEC-0321]
 4. **Log:** every run is logged in `.ferris-idea/agent-log.jsonl` (command, folder, exit code, timed out),
    like `run_command`. [SPEC-0053]
 
@@ -77,8 +83,10 @@
   names, forbidden characters, 260 characters keep it), and that other systems keep every path.
 - **AK-5 (v2)** The window's wait for `mcp.call` of `terminal_command` is the tool's timeout plus
   60 s (unit test in `crates/mcp`, `remote_tools::tests`); the quiet pause that ends the output on
-  Windows waits for output that keeps coming (`pty.rs`:
-  `a_quiet_pause_waits_for_output_that_keeps_coming`); the tree end on Windows and the whole run
+  Windows waits for output that keeps coming and (v3) does not take a stall of the wait for a pause,
+  checked with a clock of the test's own (`session::tests` in `crates/terminal`), and follows the
+  last output of a real program on a real terminal (`pty.rs`:
+  `a_quiet_pause_follows_the_last_output`); the tree end on Windows and the whole run
   are checked by the next run on the Windows test VM: `terminal_command`
   with `dry_run=false` through `mcp.call` gives the command's output and exit code in the project
   folder, and a command beyond its timeout ends with `timed_out: true`, no process of it left and

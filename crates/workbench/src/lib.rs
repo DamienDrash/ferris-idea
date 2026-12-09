@@ -16,6 +16,7 @@ pub mod build_sync_model;
 pub mod build_tools_model;
 pub mod caret_gesture;
 pub mod change_bar_model;
+pub mod change_sets_model;
 pub mod changelist_model;
 pub mod chrome;
 pub mod close_model;
@@ -136,6 +137,8 @@ mod bookmarks_view;
 mod branches_view;
 mod build_tools_view;
 pub mod bundle_editor;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+mod change_sets_view;
 pub mod choice_view;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod cockpit_view;
@@ -239,6 +242,9 @@ pub use bookmarks_view::{BookmarkEvent, BookmarksPopup, BookmarksToolView};
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 pub use branches_view::{BranchesEvent, BranchesView};
 pub use build_tools_view::{BuildToolsEvent, BuildToolsView};
+pub use change_sets_model::{ChangeSetCall, ChangeSetSource, set_change_set_source};
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub use change_sets_view::ChangeSetsToolView;
 pub use choice_view::{ChoiceEvent, ChoiceView};
 pub use cockpit_model::{CockpitRequest, CockpitSource, set_cockpit_source};
 #[cfg(any(target_os = "macos", target_os = "linux"))]

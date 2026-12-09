@@ -237,6 +237,8 @@ pub enum ToolWindow {
     Tickets,
     /// Cockpit: the project's KPI tiles (`SPEC-0351` v2 behaviour 21).
     Cockpit,
+    /// Change Sets: agents' proposed edits to review (`SPEC-0340` v3 behaviour 35).
+    ChangeSets,
     /// Notifications: the status bar's notes of this window (`SPEC-0061` v17 behaviour 64).
     Notifications,
 }
@@ -246,7 +248,7 @@ impl ToolWindow {
     /// Control, Problems, Terminal, Services at the bottom), then Run and Debug, which register when
     /// they first exist (`SPEC-0061` v4 behaviour 13); then Structure and the former panels outside
     /// the layout (v7 behaviours 42 and 43).
-    pub const ALL: [ToolWindow; 26] = [
+    pub const ALL: [ToolWindow; 27] = [
         ToolWindow::Project,
         ToolWindow::Commit,
         ToolWindow::Git,
@@ -272,6 +274,7 @@ impl ToolWindow {
         ToolWindow::Todo,
         ToolWindow::Tickets,
         ToolWindow::Cockpit,
+        ToolWindow::ChangeSets,
         ToolWindow::Notifications,
     ];
 
@@ -320,6 +323,7 @@ impl ToolWindow {
             ToolWindow::Todo => "todo",
             ToolWindow::Tickets => "tickets",
             ToolWindow::Cockpit => "cockpit",
+            ToolWindow::ChangeSets => "change_sets",
             ToolWindow::Notifications => "notifications",
         }
     }
@@ -359,6 +363,7 @@ impl ToolWindow {
             ToolWindow::Todo => "TODO",
             ToolWindow::Tickets => "Tickets",
             ToolWindow::Cockpit => "Cockpit",
+            ToolWindow::ChangeSets => "Change Sets",
             ToolWindow::Notifications => "Notifications",
         }
     }
@@ -391,6 +396,7 @@ impl ToolWindow {
             ToolWindow::Todo => "ActivateTODOToolWindow",
             ToolWindow::Tickets => "FerrisIDEA.Tickets",
             ToolWindow::Cockpit => "FerrisIDEA.Cockpit",
+            ToolWindow::ChangeSets => "FerrisIDEA.ChangeSets",
             ToolWindow::Notifications => "ActivateNotificationsToolWindow",
         }
     }
@@ -427,6 +433,8 @@ impl ToolWindow {
             ToolWindow::Tickets => "ferris-idea/groupBy",
             // The bundled icons have none for a cockpit (SPEC-0351 v2 behaviour 21).
             ToolWindow::Cockpit => "ferris-idea/diagram",
+            // The open icon of a commit's changes (SPEC-0340 v3 behaviour 35).
+            ToolWindow::ChangeSets => "toolwindows/commit",
             // SPEC-0061 v17 behaviour 64.
             ToolWindow::Notifications => "toolwindows/notifications",
         }
@@ -492,6 +500,7 @@ impl ToolWindow {
                 | ToolWindow::Todo
                 | ToolWindow::Tickets
                 | ToolWindow::Cockpit
+                | ToolWindow::ChangeSets
         )
     }
 
@@ -509,7 +518,7 @@ impl ToolWindow {
 /// 51): Project and Commit, Structure; Git, Problems, Terminal, Services, Run, Debug, Find and
 /// Find in Files at the bottom; Notifications (v17 behaviour 64), AI Chat, Database and Build on
 /// the right; then the windows off the sidebar.
-pub const DEFAULT_ORDER: [ToolWindow; 26] = [
+pub const DEFAULT_ORDER: [ToolWindow; 27] = [
     ToolWindow::Project,
     ToolWindow::Commit,
     ToolWindow::Structure,
@@ -536,6 +545,7 @@ pub const DEFAULT_ORDER: [ToolWindow; 26] = [
     ToolWindow::Todo,
     ToolWindow::Tickets,
     ToolWindow::Cockpit,
+    ToolWindow::ChangeSets,
 ];
 
 /// Version written into the layout file since `SPEC-0061` v10; files without it may be
@@ -649,7 +659,8 @@ impl ToolWindow {
             ToolWindow::Structure
             | ToolWindow::Bookmarks
             | ToolWindow::Tickets
-            | ToolWindow::Cockpit => shared(None, &[]),
+            | ToolWindow::Cockpit
+            | ToolWindow::ChangeSets => shared(None, &[]),
             // Clear All in the row below the header (SPEC-0061 v17 behaviour 64).
             ToolWindow::Notifications => shared(None, &["clear_all"]),
             // The former panels keep their own header row; Options and Hide sit at its right
@@ -1873,7 +1884,8 @@ mod tests {
                 Remote,
                 Todo,
                 Tickets,
-                Cockpit
+                Cockpit,
+                ChangeSets
             ]
         );
         // SPEC-0061 v10 behaviour 51: AI Chat, Database and Build on the right.

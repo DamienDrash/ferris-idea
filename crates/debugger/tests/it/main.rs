@@ -7,6 +7,7 @@ mod breakpoint_rules;
 mod client_conditions;
 mod condition_errors;
 mod delve;
+mod java_output_after_exit;
 mod java_special;
 mod jsdebug;
 mod jvm_values;

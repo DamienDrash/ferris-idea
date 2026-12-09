@@ -474,6 +474,8 @@ pub fn differing_committer(author: (&str, &str), committer: (&str, &str)) -> Opt
 /// An opened repository.
 pub struct Repo {
     repo: gix::Repository,
+    /// Credential options of the network commands (`SPEC-0353` v4 behaviour 12c).
+    pub(crate) auth: Option<crate::NetworkAuth>,
 }
 
 impl Repo {
@@ -482,7 +484,7 @@ impl Repo {
         let mut repo = gix::discover(path)
             .map_err(|_| GitError::NotARepository(path.display().to_string()))?;
         fallback_identity(&mut repo);
-        Ok(Self { repo })
+        Ok(Self { repo, auth: None })
     }
 
     /// Working tree root.
@@ -1749,7 +1751,12 @@ impl Repo {
             local_conflicts: Vec::new(),
             merge_conflicts: Vec::new(),
         };
-        let base = self.repo.merge_base(head, theirs).ok().map(|b| b.detach());
+        let base = self
+            .repo
+            .merge_base(head, theirs)
+            .ok()
+            .flatten()
+            .map(|b| b.detach());
         if base == Some(theirs) {
             return Ok(outcome);
         }
@@ -2340,7 +2347,7 @@ mod tests {
         assert!(repo.committer().is_none());
         fallback_identity(&mut repo);
         assert!(repo.committer().is_some() && repo.author().is_some());
-        let repo = Repo { repo };
+        let repo = Repo { repo, auth: None };
         assert_eq!(repo.create_branch("feature", None).unwrap().name, "feature");
         assert_eq!(repo.checkout("test", true).unwrap().branch, "test");
         let _ = std::fs::remove_dir_all(&dir);

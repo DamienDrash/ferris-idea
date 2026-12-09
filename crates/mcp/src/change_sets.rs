@@ -195,7 +195,7 @@ fn masked_meta(
 /// The notice for a set made in the repository's main working tree (`SPEC-0340` behaviour 3).
 fn worktree_notice(worktree: Option<&Worktree>) -> Option<&'static str> {
     worktree.filter(|w| !w.linked).map(|_| {
-        "This workspace is the repository's main working tree: agents with the right to write are meant to work in their own linked worktree (ADR-0023 rule 6, ADR-0014 rule 3)."
+        "This workspace is the repository's main working tree: agents with the right to write are meant to work in their own linked worktree, made with agent_worktree_create (ADR-0023 rule 6, ADR-0014 rule 3)."
     })
 }
 
@@ -997,6 +997,65 @@ fn replaced(
     }
     out.push_str(&text[at..]);
     Ok(out)
+}
+
+/// The tools the Change Sets tool window calls (`SPEC-0340` v3 behaviour 39): reading, applying,
+/// rejecting and undoing; never proposing.
+pub const WINDOW_TOOLS: [&str; 5] = [
+    "change_set_status",
+    "change_set_diff",
+    "change_set_apply",
+    "change_set_reject",
+    "change_set_undo",
+];
+
+/// The caller the window's calls name in a set's events and in the agent log (behaviour 40).
+pub const WINDOW_CLIENT: &str = "Ferris IDEA window";
+
+/// Calls change-set tool `tool` with `arguments` for the Change Sets tool window of the project at
+/// `root` (`SPEC-0340` v3 behaviours 39 and 40): the same tool an agent calls, in this process,
+/// with the rights of the person at the window (`write`, `secret-read`) instead of the agents'
+/// grant file, and with `window` an open file is written through its editor. Only the window's own
+/// code reaches this; no MCP client does. Blocks until the tool answers, so the window calls it off
+/// its thread; `Err` is the tool's refusal or why it could not be called.
+pub fn for_window(
+    root: &Path,
+    window: Option<std::sync::Arc<dyn crate::window::Window>>,
+    tool: &str,
+    arguments: Value,
+) -> Result<Value, String> {
+    if !WINDOW_TOOLS.contains(&tool) {
+        return Err(format!("{tool} is not a tool of the Change Sets window"));
+    }
+    let workspace = ferris_idea_core::Workspace::open(root).map_err(|e| e.to_string())?;
+    let permissions = ferris_idea_core::AgentPermissions {
+        allow: [
+            ferris_idea_core::Grant::Write,
+            ferris_idea_core::Grant::SecretRead,
+        ]
+        .into(),
+        file: None,
+        problem: None,
+    };
+    let mut server = IdeServer::with_permissions(workspace, permissions);
+    if let Some(window) = window {
+        server = server.with_window(window);
+    }
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| e.to_string())?;
+    let response = runtime.block_on(crate::call::call_response_as(
+        server,
+        WINDOW_CLIENT,
+        "",
+        tool,
+        arguments,
+    ))?;
+    match crate::call::interpret(&response) {
+        crate::call::Answer::Ok(value) => Ok(value),
+        crate::call::Answer::ToolError(why) => Err(why),
+    }
 }
 
 /// The groups of this module's tools (`SPEC-0006` v58 behaviour 17; joined by `build.rs`).

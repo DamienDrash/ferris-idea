@@ -35,6 +35,17 @@ use crate::notifications::{Kind, NotificationRegistry};
 use crate::permissions::{GRANT_FILE, inside_workspace};
 use ferris_idea_sandbox::{Policy, SandboxCommand, SandboxError, SandboxedChild};
 
+pub mod beat;
+pub mod sessions;
+pub mod vault_env;
+pub mod watch;
+#[cfg(test)]
+mod worktree_tests;
+
+/// The start of the detail of an agent whose process ended by itself with an error (behaviour 7;
+/// the watchdog sees it as died, `SPEC-0341` v3 behaviour 19).
+pub(crate) const DIED: &str = "the agent ended: ";
+
 /// The ACP version the host speaks (behaviour 3).
 pub const PROTOCOL_VERSION: u64 = 1;
 /// The configuration file in the user's settings folder, beside the grant file (behaviour 11).
@@ -118,6 +129,23 @@ pub struct AgentDef {
     /// What the agent's sandbox allows besides the workspace (`SPEC-0348` v4 behaviour 42).
     #[serde(default, skip_serializing_if = "AgentSandbox::is_empty")]
     pub sandbox: AgentSandbox,
+    /// Environment variables filled from Ferris IDEA's vault, by handle (`SPEC-0348` v5
+    /// behaviour 43): only a start through MCP, after the person allowed each use, carries them.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub env_from_vault: std::collections::BTreeMap<String, String>,
+    /// Whether the agent works in an agent worktree of its own (`SPEC-0348` v6 behaviour 47):
+    /// yes unless the person writes `worktree = false`.
+    #[serde(default = "yes", skip_serializing_if = "is_yes")]
+    pub worktree: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn is_yes(b: &bool) -> bool {
+    *b
 }
 
 /// The `[agent.sandbox]` table: folders and files the agent may read or change besides the
@@ -135,12 +163,25 @@ pub struct AgentSandbox {
     /// Hosts it may reach (`name`, `name:port`, `*.domain`, an IP literal; port 443 by default).
     #[serde(default)]
     pub hosts: Vec<String>,
+    /// Whether the agent may listen on loopback and connect to its own listeners (`SPEC-0348`
+    /// v5.1 behaviour 42, `SPEC-0347` behaviour 9a): off unless the person writes `true` here.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub listen_loopback: bool,
+    /// Whether the agent may use the person's login keychain through `/usr/bin/security`
+    /// (`SPEC-0348` v5.4 behaviour 42, `SPEC-0347` v3.7 behaviour 9b; macOS only): off unless the
+    /// person writes `true` here.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub keychain: bool,
 }
 
 impl AgentSandbox {
     /// Nothing besides the workspace.
     pub fn is_empty(&self) -> bool {
-        self.read.is_empty() && self.write.is_empty() && self.hosts.is_empty()
+        self.read.is_empty()
+            && self.write.is_empty()
+            && self.hosts.is_empty()
+            && !self.listen_loopback
+            && !self.keychain
     }
 }
 
@@ -165,6 +206,10 @@ pub struct HostConfig {
     /// behaviour 35): the person's opt-in, per agent, in their own file.
     #[serde(default)]
     pub ide_tools: Vec<String>,
+    /// Ids of agents that get no shared agent configuration with their first prompt (`SPEC-0348`
+    /// v5.7 behaviour 45): the person's opt-out, per agent, in their own file.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub no_shared_config: Vec<String>,
 }
 
 fn default_max_agents() -> u32 {
@@ -178,6 +223,7 @@ impl Default for HostConfig {
             agent: Vec::new(),
             control: crate::agent_control::ControlLimits::default(),
             ide_tools: Vec::new(),
+            no_shared_config: Vec::new(),
         }
     }
 }
@@ -277,6 +323,7 @@ impl HostConfig {
                     ));
                 }
             }
+            vault_env::check(a)?;
             let sb = &a.sandbox;
             if sb.read.len() + sb.write.len() > MAX_SANDBOX_ROOTS {
                 return Err(format!(
@@ -299,12 +346,23 @@ impl HostConfig {
                 ));
             }
         }
-        if let Some(id) = self.ide_tools.iter().find(|id| self.get(id).is_none()) {
-            return Err(format!(
-                "`ide_tools` names `{id}`, which is no agent of this file"
-            ));
+        for (key, ids) in [
+            ("ide_tools", &self.ide_tools),
+            ("no_shared_config", &self.no_shared_config),
+        ] {
+            if let Some(id) = ids.iter().find(|id| self.get(id).is_none()) {
+                return Err(format!(
+                    "`{key}` names `{id}`, which is no agent of this file"
+                ));
+            }
         }
         Ok(())
+    }
+
+    /// Whether agent `id` gets the project's shared agent configuration (`SPEC-0348` v5.7
+    /// behaviour 45): yes unless the person lists it in `no_shared_config`.
+    pub fn passes_shared_config(&self, id: &str) -> bool {
+        !self.no_shared_config.iter().any(|i| i == id)
     }
 
     /// Whether agent `id` gets Ferris IDEA's tools (`SPEC-0348` v3 behaviour 35).
@@ -392,6 +450,104 @@ pub struct SpawnPlan {
     /// roots, its program folders and read paths as read roots, its hosts. The private temporary
     /// folder is added when the agent starts (behaviour 39).
     pub sandbox: Policy,
+    /// The project's shared agent configuration passed with the first prompt, or why none is
+    /// (v5.7 behaviour 45); `None` when the caller did not look.
+    pub shared_config: Option<SharedConfig>,
+    /// The values of the agent's `env_from_vault`, put in by a start through MCP after the
+    /// person's approval (v5 behaviour 43); empty from [`plan`].
+    pub vault_env: vault_env::VaultEnv,
+    /// Where the agent works (v6 behaviour 47).
+    pub work_in: WorkIn,
+}
+
+/// Where a hosted agent works (`SPEC-0348` v6 behaviour 47).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case", tag = "kind", content = "name")]
+pub enum WorkIn {
+    /// The workspace itself (`worktree = false`, or a saved session that worked there).
+    Workspace,
+    /// An agent worktree of its own, made at the start and named after the hosted id; the
+    /// workspace itself when it is not in a Git repository.
+    OwnWorktree,
+    /// The existing agent worktree of this name (the resume of a saved session).
+    Worktree(String),
+}
+
+/// The agent worktree name of the hosted id `id` (`SPEC-0340` behaviour 27): `_` becomes `-`, and
+/// a long definition is cut so that `-<n>` stays.
+pub fn worktree_name(id: &str) -> Option<String> {
+    let (def, n) = id.rsplit_once('-')?;
+    let def: String = def
+        .chars()
+        .map(|c| if c == '_' { '-' } else { c })
+        .collect();
+    let def = def.trim_start_matches('-');
+    let room = 40usize.checked_sub(n.len() + 1)?;
+    let def: String = def.chars().take(room).collect();
+    let name = format!("{}-{n}", def.trim_end_matches('-'));
+    crate::agent_worktree::check_name(&name).ok().map(|_| name)
+}
+
+/// Where a started agent works (v6 behaviour 47).
+struct Place {
+    /// Its working folder: the workspace, or the workspace's place in its worktree.
+    cwd: PathBuf,
+    /// Its worktree's name.
+    name: Option<String>,
+    /// Its worktree's folder.
+    top: Option<PathBuf>,
+    /// The worktree made by this start, removed again when the start fails.
+    fresh: Option<crate::agent_worktree::Plan>,
+    /// Why it works in the workspace although it would have a worktree.
+    note: Option<String>,
+}
+
+impl Place {
+    /// The output entry saying where the agent works.
+    fn words(&self) -> String {
+        match (&self.name, &self.note) {
+            (Some(name), _) => format!(
+                "works in its agent worktree {} on the branch {}{name}{}; it writes only there and reads the repository's Git folder, so it cannot change the workspace, other branches or the repository's hooks; its commits go to its branch after each turn, checked",
+                self.cwd.display(),
+                crate::agent_worktree::BRANCH_PREFIX,
+                if self.fresh.is_some() {
+                    ", made for this start"
+                } else {
+                    ""
+                }
+            ),
+            (None, Some(note)) => format!("works in the workspace: {note}"),
+            (None, None) => "works in the workspace (worktree = false)".to_owned(),
+        }
+    }
+}
+
+/// Most characters of the shared agent configuration passed to a hosted agent (v5.7 behaviour
+/// 45); a longer rendering is cut at a line and says so.
+pub const SHARED_CONFIG_MAX_CHARS: usize = 64_000;
+
+/// The project's rules and skills as passed to a hosted agent (`SPEC-0348` v5.7 behaviour 45,
+/// `SPEC-0346` v2 behaviour 19): rendered and checked for secrets by the shared agent
+/// configuration, never with hooks.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct SharedConfig {
+    /// Whether anything is passed.
+    pub passed: bool,
+    /// What is passed, or why nothing is, in one sentence.
+    pub summary: String,
+    /// Rules passed.
+    pub rules: usize,
+    /// Skills listed (name, description and path).
+    pub skills: usize,
+    /// Sections withheld for secret-looking values.
+    pub withheld: usize,
+    /// Hooks found; never run and never passed.
+    pub hooks_not_run: usize,
+    /// The files the rules and skills came from, relative to the workspace.
+    pub sources: Vec<String>,
+    /// The text that goes ahead of the first prompt; empty when nothing is passed.
+    #[serde(skip)]
+    pub text: String,
 }
 
 impl SpawnPlan {
@@ -445,10 +601,19 @@ pub fn plan(
         cwd,
         env,
         mcp_servers: Vec::new(),
+        shared_config: None,
+        vault_env: Default::default(),
+        work_in: if def.worktree {
+            WorkIn::OwnWorktree
+        } else {
+            WorkIn::Workspace
+        },
         sandbox: Policy {
             read,
             write,
             hosts: def.sandbox.hosts.clone(),
+            listen_loopback: def.sandbox.listen_loopback,
+            keychain: def.sandbox.keychain,
         },
     })
 }
@@ -514,6 +679,8 @@ pub struct SandboxReport {
     pub problems: Vec<ferris_idea_sandbox::Problem>,
     /// The private temporary folder added at the start (behaviour 39).
     pub private_tmp: &'static str,
+    /// Where the agent works (v6 behaviour 47).
+    pub work_in: String,
 }
 
 /// The sandbox `plan` would start in, checked without starting anything.
@@ -535,6 +702,18 @@ pub fn sandbox_report(plan: &SpawnPlan) -> SandboxReport {
         policy,
         problems,
         private_tmp: "a temporary folder of its own, created at the start, named by TMPDIR and removed when the agent ends",
+        work_in: match &plan.work_in {
+            WorkIn::Workspace => "the workspace (worktree = false)".to_owned(),
+            WorkIn::OwnWorktree if crate::agent_worktree::in_repository(&plan.cwd) => format!(
+                "an agent worktree of its own in {}/<hosted id> on the branch {}<hosted id>, made at the start; it writes only there, and reads the repository's Git folder",
+                crate::agent_worktree::WORKTREES_DIR,
+                crate::agent_worktree::BRANCH_PREFIX
+            ),
+            WorkIn::OwnWorktree => {
+                "the workspace: it is not in a Git repository, so there is no worktree".to_owned()
+            }
+            WorkIn::Worktree(name) => format!("its agent worktree `{name}`"),
+        },
     }
 }
 
@@ -890,7 +1069,7 @@ pub struct ToolCall {
 }
 
 /// A line that offers one answer of a question: "- [1] a.txt", "2. b.txt", "* yes", "(a) no".
-fn is_option_line(line: &str) -> bool {
+pub fn is_option_line(line: &str) -> bool {
     let bullet = ["- ", "* ", "• "].iter().find_map(|b| line.strip_prefix(b));
     let rest = bullet.map_or(line, str::trim_start);
     let short = |m: &str| !m.is_empty() && m.chars().count() <= 3;
@@ -1040,6 +1219,9 @@ pub struct AgentSnapshot {
     pub sign_in_retry: bool,
     /// The agent got Ferris IDEA's own MCP server (behaviour 35).
     pub ide_tools: bool,
+    /// The shared agent configuration passed with its first prompt, or why none is (v5.7
+    /// behaviour 45).
+    pub shared_config: Option<SharedConfig>,
     /// The method of the sign-in that runs (`SPEC-0363` behaviour 31).
     pub signing: Option<String>,
     /// The method of the last sign-in that did not work, and why (agent words).
@@ -1049,6 +1231,13 @@ pub struct AgentSnapshot {
     pub pending_reason: Option<String>,
     /// The sandbox it runs in, with the proxy's decisions so far (`SPEC-0348` v4 behaviour 41).
     pub sandbox: Option<ferris_idea_sandbox::Summary>,
+    /// The web address the agent asks to open for its sign-in, checked; opened only by the
+    /// person's click (`SPEC-0348` v5.3 behaviour 44).
+    pub open_request: Option<crate::agent_open_url::OpenRequest>,
+    /// Where it works: the workspace or its place in its agent worktree (v6 behaviour 47).
+    pub cwd: PathBuf,
+    /// Its agent worktree's name, on the branch `agent/<name>`, when it has one.
+    pub worktree: Option<String>,
 }
 
 /// One line of an agent's log (`SPEC-0363` behaviour 45): its standard error, control codes
@@ -1120,6 +1309,17 @@ struct Facts {
     reason: Option<String>,
     /// Requests of the host other than the session's own, by id.
     asked: std::collections::HashMap<u64, Asked>,
+    /// The checked address the agent asks to open (v5.3 behaviour 44) and the rate limit.
+    open_request: Option<crate::agent_open_url::OpenRequest>,
+    open_rate: crate::agent_open_url::RateLimit,
+    /// The shared agent configuration went with a prompt (v5.7 behaviour 45).
+    shared_config_sent: bool,
+    /// The agent advertised `loadSession` (v5.8 behaviour 46).
+    load_session: bool,
+    /// The id of the `session/load` request while it runs (v5.8 behaviour 46).
+    load_id: Option<u64>,
+    /// The session was loaded again through `session/load` (v5.8 behaviour 46).
+    resumed: bool,
 }
 
 /// A request the host sent besides initialize, session/new and session/prompt (v3).
@@ -1250,7 +1450,7 @@ impl Facts {
             return if self.exit_code == Some(0) {
                 (AgentState::Done, "the agent ended (exit code 0)".into())
             } else {
-                (AgentState::Failed, format!("the agent ended: {how}"))
+                (AgentState::Failed, format!("{DIED}{how}"))
             };
         }
         if let Some(f) = &self.fatal {
@@ -1326,6 +1526,12 @@ impl Facts {
                 "you stopped the turn; waits for the next prompt".into(),
             );
         }
+        if self.turns == 0 && self.resumed {
+            return (
+                AgentState::WaitingForInput,
+                "resumed its saved session; waits for your next prompt".into(),
+            );
+        }
         if self.turns == 0 {
             return (
                 AgentState::WaitingForInput,
@@ -1348,6 +1554,11 @@ struct Hosted {
     id: String,
     agent: String,
     root: PathBuf,
+    /// Where it works: the workspace, or the workspace's place in its agent worktree (v6
+    /// behaviour 47).
+    cwd: PathBuf,
+    /// Its agent worktree's name, when it has one.
+    worktree: Option<String>,
     started_at: u64,
     pid: u32,
     /// The process in its sandbox; the allowlist proxy lives as long as it (v4 behaviour 38).
@@ -1361,6 +1572,14 @@ struct Hosted {
     turns: Mutex<TurnLog>,
     /// The MCP servers of its session (v3 behaviour 35).
     mcp_servers: Vec<Value>,
+    /// The shared agent configuration for its first prompt (v5.7 behaviour 45).
+    shared_config: Option<SharedConfig>,
+    /// Where its stand-ins of `open` and `xdg-open` put addresses (v5.3 behaviour 44).
+    open_requests: PathBuf,
+    /// Whether it may listen on loopback (v5.1 behaviour 42): then `http://` to loopback opens.
+    listen_loopback: bool,
+    /// The saved session it loads instead of opening a new one (v5.8 behaviour 46).
+    resumes: Option<String>,
 }
 
 /// The workspace recorded before the running turn and the changes of the ended turns.
@@ -1377,8 +1596,8 @@ fn record_turn(h: &Hosted) {
     let Some((turn, prompt, before)) = pending else {
         return;
     };
-    let mut changes = crate::agent_turns::compare(&h.root, &before, turn, &prompt);
-    let edited = lock(&h.facts).edited(&h.root);
+    let mut changes = crate::agent_turns::compare(&h.cwd, &before, turn, &prompt);
+    let edited = lock(&h.facts).edited(&h.cwd);
     changes.mark_commands(&edited);
     let summary = if changes.files.is_empty() {
         format!("turn {turn} changed no file in the workspace")
@@ -1401,14 +1620,34 @@ fn record_turn(h: &Hosted) {
             t.done.pop_front();
         }
     }
+    // v7 behaviour 48: the commits it made in its own Git folder go to its branch, checked.
+    let commits =
+        h.worktree.as_deref().and_then(|name| {
+            match crate::agent_worktree::take_commits(&h.root, name) {
+                Ok(None) => None,
+                Ok(Some(taken)) => Some(taken.words()),
+                Err(e) => Some(format!(
+                    "commits of {}{name} not taken: {e}",
+                    crate::agent_worktree::BRANCH_PREFIX
+                )),
+            }
+        });
     let mut f = lock(&h.facts);
     f.recording = false;
     f.push("changes", summary);
+    if let Some(commits) = commits {
+        f.push("commits", commits);
+    }
     h.settle(&mut f);
 }
 
 /// A temporary folder of the agent's own below the system's, readable by the user only
 /// (v4 behaviour 39).
+/// The number of a hosted id `<definition>-<n>`.
+pub(crate) fn id_number(id: &str) -> Option<u64> {
+    id.rsplit_once('-').and_then(|(_, n)| n.parse().ok())
+}
+
 fn private_tmp(agent: &str, n: u64) -> std::io::Result<PathBuf> {
     static MADE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let made = MADE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -1495,11 +1734,101 @@ impl Hosted {
             needs_sign_in: f.needs_sign_in(),
             sign_in_retry: f.needs_sign_in() && f.sign_in_failed.is_some(),
             ide_tools: !self.mcp_servers.is_empty(),
+            shared_config: self.shared_config.clone(),
             sandbox: Some(lock(&self.child).summary()),
             signing: f.signing.clone(),
             sign_in_failure: f.sign_in_failure.clone(),
             pending_reason: f.reason.clone(),
+            open_request: f.open_request.clone(),
+            cwd: self.cwd.clone(),
+            worktree: self.worktree.clone(),
         }
+    }
+
+    /// Takes the addresses the agent's stand-ins handed over (v5.3 behaviour 44): each is
+    /// checked; only while a sign-in waits or runs, at most [`crate::agent_open_url::RATE_MAX`]
+    /// a minute, is the newest kept for the person to open. Every request leaves an entry.
+    fn take_open_requests(&self) {
+        let got = crate::agent_open_url::take_requests(&self.open_requests);
+        if got.is_empty() {
+            return;
+        }
+        let mut f = lock(&self.facts);
+        for req in got {
+            let checked = req.and_then(|url| {
+                let host = crate::agent_open_url::check_url(&url, self.listen_loopback)?;
+                if f.session.is_some() || (f.signing.is_none() && !f.needs_sign_in()) {
+                    return Err("only a sign-in's address is opened, and no sign-in runs".into());
+                }
+                if !f.open_rate.take(Instant::now()) {
+                    return Err(format!(
+                        "more than {} addresses in a minute",
+                        crate::agent_open_url::RATE_MAX
+                    ));
+                }
+                Ok((url, host))
+            });
+            match checked {
+                Ok((url, host)) => {
+                    f.push(
+                        "host",
+                        format!(
+                            "the agent asks to open {host} for its sign-in; shown for you to open"
+                        ),
+                    );
+                    f.open_request = Some(crate::agent_open_url::OpenRequest {
+                        url,
+                        host,
+                        time: unix_now(),
+                    });
+                }
+                Err(why) => f.push(
+                    "host",
+                    format!("refused to open an address for the agent: {why}"),
+                ),
+            }
+        }
+        self.settle(&mut f);
+    }
+
+    /// What a message from the agent adds to its progress: nothing while a resumed agent loads
+    /// its session, so the handshake and the replayed history are no progress (v5.8 behaviour 46).
+    fn counts(&self, f: &Facts) -> u64 {
+        u64::from(self.resumes.is_none() || f.session.is_some())
+    }
+
+    /// `session/load` of the saved session, or `session/new` for a new one; an agent that does
+    /// not advertise `loadSession` cannot resume (v5.8 behaviour 46).
+    fn open_session(&self, f: &mut Facts) -> Option<Value> {
+        let Some(saved) = &self.resumes else {
+            return Some(self.session_new(f));
+        };
+        if !f.load_session {
+            f.fatal = Some(
+                "the agent no longer advertises `loadSession`, so its saved session cannot be resumed"
+                    .into(),
+            );
+            return None;
+        }
+        let id = f.id();
+        f.load_id = Some(id);
+        f.push("host", "loading the saved session (session/load)");
+        Some(json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": "session/load",
+            "params": {"sessionId": saved, "cwd": self.cwd, "mcpServers": self.mcp_servers},
+        }))
+    }
+
+    /// Takes the modes and models a session's answer offers (behaviours 32, 33).
+    fn take_offers(f: &mut Facts, result: &Value) {
+        f.modes = offers(&result["modes"]["availableModes"], "id");
+        f.current_mode = result["modes"]["currentModeId"].as_str().map(str::to_owned);
+        f.models = offers(&result["models"]["availableModels"], "modelId");
+        f.current_model = result["models"]["currentModelId"]
+            .as_str()
+            .map(str::to_owned);
     }
 
     /// `session/new` for this agent's workspace and MCP servers.
@@ -1510,7 +1839,7 @@ impl Hosted {
             "jsonrpc": "2.0",
             "id": new_id,
             "method": "session/new",
-            "params": {"cwd": self.root, "mcpServers": self.mcp_servers},
+            "params": {"cwd": self.cwd, "mcpServers": self.mcp_servers},
         })
     }
 
@@ -1674,7 +2003,7 @@ impl Hosted {
     }
 
     fn session_update(&self, f: &mut Facts, update: &Value) {
-        f.progress += 1;
+        f.progress += self.counts(f);
         let text_of = |c: &Value| match c["type"].as_str() {
             Some("text") => c["text"].as_str().unwrap_or("").to_owned(),
             Some(t) => format!("[{t} content]"),
@@ -1702,7 +2031,7 @@ impl Hosted {
                         || update["locations"].is_array()
                         || update["rawInput"].is_object()
                     {
-                        tool_target(update, &self.root)
+                        tool_target(update, &self.cwd)
                     } else {
                         String::new()
                     },
@@ -1738,7 +2067,7 @@ impl Hosted {
     }
 
     fn response(&self, f: &mut Facts, rpc_id: &Value, msg: &Value, out: &mut Vec<Value>) {
-        f.progress += 1;
+        f.progress += self.counts(f);
         let id = rpc_id.as_u64();
         let error = msg.get("error").map(|e| {
             e["message"]
@@ -1765,8 +2094,18 @@ impl Hosted {
                 return;
             }
             f.auth_methods = offers(&result["authMethods"], "id");
-            let msg = self.session_new(f);
-            out.push(msg);
+            f.load_session = result["agentCapabilities"]["loadSession"].as_bool() == Some(true);
+            out.extend(self.open_session(f));
+        } else if id.is_some() && id == f.load_id {
+            f.load_id = None;
+            if let Some(e) = error {
+                f.fatal = Some(format!("loading the saved session failed: {e}"));
+                return;
+            }
+            f.session = self.resumes.clone();
+            f.resumed = true;
+            Self::take_offers(f, result);
+            f.push("host", "resumed the saved session (session/load)");
         } else if id.is_some() && id == f.new_id {
             f.new_id = None;
             if let Some(e) = error {
@@ -1796,14 +2135,10 @@ impl Hosted {
             match result["sessionId"].as_str() {
                 Some(s) if !s.is_empty() => {
                     f.session = Some(s.to_owned());
+                    f.open_request = None;
                     f.sign_in = None;
                     f.sign_in_failed = None;
-                    f.modes = offers(&result["modes"]["availableModes"], "id");
-                    f.current_mode = result["modes"]["currentModeId"].as_str().map(str::to_owned);
-                    f.models = offers(&result["models"]["availableModels"], "modelId");
-                    f.current_model = result["models"]["currentModelId"]
-                        .as_str()
-                        .map(str::to_owned);
+                    Self::take_offers(f, result);
                     f.push("host", "session open");
                 }
                 _ => f.fatal = Some("the agent opened a session without an id".into()),
@@ -1988,7 +2323,12 @@ fn read_stderr(h: Arc<Hosted>, stderr: impl Read) {
 }
 
 fn watch_exit(h: Arc<Hosted>) {
+    let mut tick = 0u32;
     loop {
+        tick = tick.wrapping_add(1);
+        if tick.is_multiple_of(4) {
+            h.take_open_requests();
+        }
         let status = lock(&h.child).child().try_wait();
         match status {
             Ok(Some(status)) => {
@@ -2003,6 +2343,7 @@ fn watch_exit(h: Arc<Hosted>) {
                         .0;
                 }
                 f.exited = true;
+                f.open_request = None;
                 f.exit_code = status.code();
                 f.prompt_id = None;
                 f.permissions.clear();
@@ -2076,6 +2417,24 @@ impl Launched {
     }
 }
 
+/// The network part of the start's output entry (`SPEC-0348` behaviour 41): the hosts or `none`,
+/// `listens on loopback` when the agent may (v5.1 behaviour 42), and the warning that it may read
+/// the login keychain (v5.4 behaviour 42).
+fn network_words(summary: &ferris_idea_sandbox::Summary) -> String {
+    let mut words = if summary.hosts.is_empty() {
+        "none".to_owned()
+    } else {
+        summary.hosts.join(", ")
+    };
+    if summary.listen_loopback {
+        words.push_str("; listens on loopback");
+    }
+    if summary.keychain {
+        words.push_str("; may read your login keychain");
+    }
+    words
+}
+
 /// Starts `plan` without the sandbox: the test seam of `SPEC-0347` v3.2 behaviour 14a, compiled
 /// into this crate's unit tests only.
 #[cfg(test)]
@@ -2090,6 +2449,7 @@ fn unconfined_for_tests(plan: &SpawnPlan, tmp: &Path) -> std::io::Result<Launche
                 .filter(|(k, _)| k != "TMPDIR")
                 .map(|(k, v)| (k, v)),
         )
+        .envs(plan.vault_env.iter())
         .env("TMPDIR", tmp)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -2100,6 +2460,8 @@ fn unconfined_for_tests(plan: &SpawnPlan, tmp: &Path) -> std::io::Result<Launche
         write: plan.sandbox.write.clone(),
         hosts: plan.sandbox.hosts.clone(),
         proxy_port: None,
+        listen_loopback: plan.sandbox.listen_loopback,
+        keychain: plan.sandbox.keychain,
         decisions: Vec::new(),
         layers: None,
     };
@@ -2178,6 +2540,71 @@ impl AgentHost {
         plan: SpawnPlan,
         max_agents: u32,
     ) -> Result<String, String> {
+        self.launch(def, plan, max_agents, None)
+    }
+
+    /// Starts `plan` as agent `def` again under the hosted id `id` and loads its saved `session`
+    /// through `session/load` instead of opening a new one (v5.8 behaviour 46): refused when an
+    /// agent of that id still runs or the id is not of `def`; an ended agent of that id is
+    /// replaced. Answers the id; the protocol goes on in the background.
+    pub fn resume(
+        &self,
+        def: &AgentDef,
+        plan: SpawnPlan,
+        max_agents: u32,
+        id: &str,
+        session: &str,
+    ) -> Result<String, String> {
+        let number = id
+            .strip_prefix(def.id.as_str())
+            .and_then(|r| r.strip_prefix('-'))
+            .and_then(|n| n.parse::<u64>().ok());
+        if number.is_none() {
+            return Err(format!("`{id}` is no hosted id of agent `{}`", def.id));
+        }
+        if let Ok(h) = self.find(id)
+            && !lock(&h.facts).exited
+        {
+            return Err(format!("agent `{id}` still runs"));
+        }
+        self.launch(
+            def,
+            plan,
+            max_agents,
+            Some((id.to_owned(), session.to_owned())),
+        )
+    }
+
+    /// The saved session of a hosted agent, when it advertised `loadSession` and its session is
+    /// open or being loaded (v5.8 behaviour 46).
+    pub fn resumable(&self, id: &str) -> Option<String> {
+        let h = self.find(id).ok()?;
+        let f = lock(&h.facts);
+        if !f.load_session {
+            return None;
+        }
+        f.session.clone().or_else(|| h.resumes.clone())
+    }
+
+    /// The saved session a hosted agent was started to load, if it is a resume (v5.8 behaviour
+    /// 46).
+    pub fn loaded_from(&self, id: &str) -> Option<String> {
+        self.find(id).ok()?.resumes.clone()
+    }
+
+    /// Numbers the next hosted ids after `n` at least (`SPEC-0341` v4 behaviour 28).
+    pub fn continue_ids_after(&self, n: u64) {
+        let mut s = lock(&self.started);
+        *s = (*s).max(n);
+    }
+
+    fn launch(
+        &self,
+        def: &AgentDef,
+        plan: SpawnPlan,
+        max_agents: u32,
+        resume: Option<(String, String)>,
+    ) -> Result<String, String> {
         if plan.cwd != self.root {
             return Err("an agent runs in its workspace only".into());
         }
@@ -2186,6 +2613,7 @@ impl AgentHost {
                 "{max_agents} agent(s) run already, the most the configuration allows (max_agents); stop one first"
             ));
         }
+        vault_env::refuse_without_values(def, &plan.vault_env)?;
         let ready = sandbox_ready();
         // Only this crate's unit tests, on a machine without the sandbox, start the agent
         // unconfined (`SPEC-0347` v3.2 behaviour 14a); the product never does.
@@ -2198,12 +2626,26 @@ impl AgentHost {
                 )
             })?;
         }
-        let n = {
+        // A resume keeps its id and takes no new number (v5.8 behaviour 46).
+        let next = || {
             let mut s = lock(&self.started);
             *s += 1;
             *s
         };
+        let mut n = match resume.as_ref().and_then(|(id, _)| id_number(id)) {
+            Some(n) => n,
+            None => next(),
+        };
+        let place = self
+            .place(def, &plan, resume.as_ref(), &mut n, next)
+            .map_err(|why| format!("agent `{}` is not started: {why}", def.id))?;
+        let discard = || {
+            if let Some(made) = &place.fresh {
+                let _ = crate::agent_worktree::discard_fresh(&self.root, made);
+            }
+        };
         let tmp = private_tmp(&def.id, n).map_err(|e| {
+            discard();
             format!(
                 "agent `{}` is not started: its temporary folder: {e}",
                 def.id
@@ -2211,10 +2653,72 @@ impl AgentHost {
         })?;
         let refused = |why: String| {
             let _ = std::fs::remove_dir_all(&tmp);
+            discard();
             why
         };
+        // v5.3 behaviour 44: `open` and `xdg-open` first on its PATH, and `BROWSER`, hand a
+        // web address to the host instead of launching anything.
+        let channel = crate::agent_open_url::prepare(&tmp).map_err(|e| {
+            refused(format!(
+                "agent `{}` is not started: its stand-ins for opening addresses: {e}",
+                def.id
+            ))
+        })?;
+        let mut plan = plan;
+        let path = plan
+            .env
+            .iter()
+            .find(|(k, _)| k == "PATH")
+            .map(|(_, v)| v.clone());
+        plan.env.retain(|(k, _)| k != "PATH" && k != "BROWSER");
+        plan.env.push((
+            "PATH".into(),
+            crate::agent_open_url::agent_path(&channel, path.as_deref()),
+        ));
+        plan.env.push((
+            "BROWSER".into(),
+            channel.bin.join("xdg-open").into_os_string(),
+        ));
         let mut policy = plan.sandbox.clone();
+        if let Some(top) = &place.top {
+            // v6 behaviour 47: the agent writes its place in its worktree instead of the
+            // workspace, and reads the repository's Git folder; it writes nothing of it.
+            if policy.write.first() == Some(&plan.cwd) {
+                policy.write.remove(0);
+            }
+            policy.write.insert(0, place.cwd.clone());
+            let common = crate::agent_worktree::common_dir(&self.root).map_err(|e| {
+                refused(format!(
+                    "agent `{}` is not started: the repository's Git folder: {e}",
+                    def.id
+                ))
+            })?;
+            policy.read.push(common);
+            // v7 behaviour 48: its Git writes objects, the index and `HEAD` only into a Git
+            // folder of its own in the worktree; the repository's stays read only.
+            let name = place.name.as_deref().unwrap_or_default();
+            let own = crate::agent_worktree::prepare_own_git(&self.root, name).map_err(|e| {
+                refused(format!(
+                    "agent `{}` is not started: its own Git folder: {e}",
+                    def.id
+                ))
+            })?;
+            if place.cwd != *top {
+                policy.write.push(own.dir.clone());
+            }
+            plan.env
+                .retain(|(k, _)| !crate::agent_worktree::OwnGit::replaces(k));
+            plan.env.extend(own.env());
+            for server in &mut plan.mcp_servers {
+                if let Some(args) = server["args"].as_array_mut() {
+                    for a in args.iter_mut().filter(|a| **a == json!(plan.cwd)) {
+                        *a = json!(place.cwd);
+                    }
+                }
+            }
+        }
         policy.write.push(tmp.clone());
+        plan.sandbox = policy.clone();
         let home = std::env::var_os("HOME").map(PathBuf::from);
         let valid = policy.validate(home.as_deref()).map_err(|problems| {
             refused(format!(
@@ -2227,6 +2731,7 @@ impl AgentHost {
                     .join("; ")
             ))
         })?;
+        plan.cwd = place.cwd.clone();
         let mut cmd = SandboxCommand::new(valid, &plan.program)
             .args(&plan.args)
             .current_dir(&plan.cwd)
@@ -2234,6 +2739,10 @@ impl AgentHost {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         for (k, v) in plan.env.iter().filter(|(k, _)| k != "TMPDIR") {
+            cmd = cmd.env(k, v);
+        }
+        // The values from the vault go into this one process only (v5.9 behaviour 43).
+        for (k, v) in plan.vault_env.iter() {
             cmd = cmd.env(k, v);
         }
         let cmd = cmd.env("TMPDIR", &tmp);
@@ -2257,10 +2766,16 @@ impl AgentHost {
         let stdout = launched.child().stdout.take();
         let stderr = launched.child().stderr.take();
         let summary = launched.summary();
+        let (hosted_id, resumes) = match resume {
+            Some((id, session)) => (id, Some(session)),
+            None => (format!("{}-{n}", def.id), None),
+        };
         let h = Arc::new(Hosted {
-            id: format!("{}-{n}", def.id),
+            id: hosted_id,
             agent: def.id.clone(),
             root: self.root.clone(),
+            cwd: place.cwd.clone(),
+            worktree: place.name.clone(),
             started_at: unix_now(),
             pid: launched.child().id(),
             child: Mutex::new(launched),
@@ -2270,6 +2785,10 @@ impl AgentHost {
             changed: Condvar::new(),
             turns: Mutex::new(TurnLog::default()),
             mcp_servers: plan.mcp_servers.clone(),
+            shared_config: plan.shared_config.clone(),
+            open_requests: channel.requests,
+            listen_loopback: plan.sandbox.listen_loopback,
+            resumes,
         });
         let init = {
             let mut f = lock(&h.facts);
@@ -2291,14 +2810,23 @@ impl AgentHost {
                         .map(|p| p.display().to_string())
                         .collect::<Vec<_>>()
                         .join(", "),
-                    if summary.hosts.is_empty() {
-                        "none".to_owned()
-                    } else {
-                        summary.hosts.join(", ")
-                    },
+                    network_words(&summary),
                     plan.env_names().join(", ")
                 ),
             );
+            f.push("host", place.words());
+            if !plan.vault_env.is_empty() {
+                f.push(
+                    "host",
+                    format!(
+                        "values from the vault, allowed by the person for this start: {}",
+                        plan.vault_env.names().join(", ")
+                    ),
+                );
+            }
+            if let Some(c) = &plan.shared_config {
+                f.push("host", c.summary.clone());
+            }
             h.settle(&mut f);
             json!({
                 "jsonrpc": "2.0",
@@ -2329,6 +2857,8 @@ impl AgentHost {
         let id = h.id.clone();
         {
             let mut agents = lock(&self.agents);
+            // A resumed agent replaces the ended one of its id (v5.8 behaviour 46).
+            agents.retain(|a| a.id != id);
             agents.push(h.clone());
             // Keep the newest finished agents only.
             let finished: Vec<String> = agents
@@ -2343,6 +2873,85 @@ impl AgentHost {
         }
         h.send(vec![init]);
         Ok(id)
+    }
+
+    /// Where agent `def` works (v6 behaviour 47): the workspace, the agent worktree a resume
+    /// names, or a new one named after the hosted id, whose number `n` moves on past names taken
+    /// by earlier agents' worktrees or branches.
+    fn place(
+        &self,
+        def: &AgentDef,
+        plan: &SpawnPlan,
+        resume: Option<&(String, String)>,
+        n: &mut u64,
+        next: impl Fn() -> u64,
+    ) -> Result<Place, String> {
+        use crate::agent_worktree as wt;
+        let workspace = |note: Option<String>| Place {
+            cwd: plan.cwd.clone(),
+            name: None,
+            top: None,
+            fresh: None,
+            note,
+        };
+        let existing = |name: &str| -> Result<Place, String> {
+            let w = wt::find(&self.root, name)?;
+            Ok(Place {
+                cwd: canon(Path::new(w.workspace.as_deref().unwrap_or(&w.path))),
+                name: Some(name.to_owned()),
+                top: Some(canon(Path::new(&w.path))),
+                fresh: None,
+                note: None,
+            })
+        };
+        match (&plan.work_in, resume) {
+            (WorkIn::Workspace, _) => Ok(workspace(None)),
+            (WorkIn::Worktree(name), _) => existing(name),
+            (WorkIn::OwnWorktree, _) if !wt::in_repository(&self.root) => Ok(workspace(Some(
+                "the workspace is not in a Git repository, so it has no agent worktree".into(),
+            ))),
+            (WorkIn::OwnWorktree, Some((id, _))) => {
+                existing(&worktree_name(id).ok_or("its id makes no worktree name")?)
+            }
+            (WorkIn::OwnWorktree, None) => {
+                let mut tries = 0;
+                loop {
+                    tries += 1;
+                    let name = worktree_name(&format!("{}-{n}", def.id))
+                        .ok_or("its id makes no worktree name")?;
+                    let made = if wt::taken(&self.root, &name)? {
+                        Err(String::new())
+                    } else {
+                        wt::create(&self.root, &name, None)
+                    };
+                    match made {
+                        Ok(made) => {
+                            return Ok(Place {
+                                cwd: canon(Path::new(&made.workspace)),
+                                name: Some(name),
+                                top: Some(canon(Path::new(&made.path))),
+                                fresh: Some(made),
+                                note: None,
+                            });
+                        }
+                        // Taken meanwhile by another host of this workspace: the next number.
+                        Err(e)
+                            if (e.is_empty() || e.contains("exists already")) && tries < 1000 =>
+                        {
+                            *n = next();
+                        }
+                        Err(e) if e.is_empty() => {
+                            return Err("no free worktree name was found".into());
+                        }
+                        Err(e) => {
+                            return Err(format!(
+                                "its agent worktree cannot be made ({e}); `worktree = false` in agent-host.toml lets it work in the workspace"
+                            ));
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /// Every hosted agent, oldest first.
@@ -2398,7 +3007,7 @@ impl AgentHost {
         }
         let h = self.find(id)?;
         // The workspace before the turn (behaviour 26), recorded before the prompt leaves.
-        let before = crate::agent_turns::snapshot(&h.root);
+        let before = crate::agent_turns::snapshot(&h.cwd);
         let msg = {
             let mut f = lock(&h.facts);
             let state = f.state.unwrap_or(AgentState::Unknown);
@@ -2426,13 +3035,32 @@ impl AgentHost {
                 f.title = Some(line.chars().take(60).collect());
             }
             f.push("prompt", text);
+            // v5.7 behaviour 45: the project's rules and skills go once, ahead of the first
+            // prompt, as a text block of their own.
+            let mut prompt = Vec::new();
+            if let Some(c) = h
+                .shared_config
+                .as_ref()
+                .filter(|c| c.passed && !f.shared_config_sent)
+            {
+                f.shared_config_sent = true;
+                f.push(
+                    "host",
+                    format!(
+                        "passed the shared agent configuration ahead of this prompt ({} characters)",
+                        c.text.chars().count()
+                    ),
+                );
+                prompt.push(json!({"type": "text", "text": c.text}));
+            }
+            prompt.push(json!({"type": "text", "text": text}));
             lock(&h.turns).pending = Some((f.turns + 1, text.to_owned(), before));
             h.settle(&mut f);
             json!({
                 "jsonrpc": "2.0",
                 "id": rpc,
                 "method": "session/prompt",
-                "params": {"sessionId": session, "prompt": [{"type": "text", "text": text}]},
+                "params": {"sessionId": session, "prompt": prompt},
             })
         };
         h.send(vec![msg]);
@@ -2645,7 +3273,7 @@ impl AgentHost {
                 "turns are undone newest first: undo turn {newest} before turn {turn}"
             ));
         }
-        let root = h.root.clone();
+        let root = h.cwd.clone();
         let changes = t
             .done
             .iter_mut()
@@ -2748,6 +3376,7 @@ impl AgentHost {
         let Some(m) = f.signing.take() else {
             return Err(format!("agent `{id}` is not signing in"));
         };
+        f.open_request = None;
         let why =
             format!("signing in through `{m}` was cancelled; try again or choose another way");
         f.push("host", why.clone());
@@ -2885,6 +3514,8 @@ mod tests {
             )],
             env: vec![],
             sandbox: Default::default(),
+            env_from_vault: Default::default(),
+            worktree: true,
         }
     }
 
@@ -2944,6 +3575,8 @@ mod tests {
             )],
             env: vec![],
             sandbox: Default::default(),
+            env_from_vault: Default::default(),
+            worktree: true,
         };
         let p = plan(&def, root, |n| std::env::var_os(n)).unwrap();
         let id = host.start(&def, p, 2).unwrap();
@@ -3024,6 +3657,82 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// `SPEC-0348` v5.3 AK-16 (`SPEC-0347` v3.6 AK-16): an agent that opens its sign-in page
+    /// with `open` from its PATH inside the sandbox hands the address to the host, which keeps
+    /// the checked `https://` address for the person and refuses the file address; after the
+    /// sign-in the address is gone, and a request outside a sign-in is refused.
+    #[test]
+    fn a_sign_in_page_the_agent_opens_is_shown_for_the_person() {
+        if !hostable() {
+            return;
+        }
+        let root = workspace();
+        let host = AgentHost::new(&root);
+        let def = AgentDef {
+            id: "open-url".into(),
+            name: None,
+            command: PathBuf::from("/bin/sh"),
+            args: vec![format!(
+                "{}/tests/fixtures/fake-acp-agent-open-url.sh",
+                env!("CARGO_MANIFEST_DIR")
+            )],
+            env: vec![],
+            sandbox: Default::default(),
+            env_from_vault: Default::default(),
+            worktree: true,
+        };
+        let p = plan(&def, &root, |n| std::env::var_os(n)).unwrap();
+        let id = host.start(&def, p, 2).unwrap();
+        let s = settled(&host, &id);
+        assert!(s.needs_sign_in && s.open_request.is_none(), "{s:?}");
+        host.sign_in(&id, "browser").unwrap();
+        let s = host
+            .wait(&id, Duration::from_secs(10), |s| s.open_request.is_some())
+            .unwrap();
+        let req = s.open_request.clone().unwrap();
+        assert_eq!(req.host, "example.test");
+        assert_eq!(
+            req.url,
+            "https://example.test/sign-in?state=1&redirect_uri=http%3A%2F%2Flocalhost%3A1%2Fcb"
+        );
+        let s = host
+            .wait(&id, Duration::from_secs(10), |s| s.session_ready)
+            .unwrap();
+        assert!(s.open_request.is_none(), "{s:?}");
+        let s = settled(&host, &id);
+        assert!(s.session_ready);
+        host.prompt(&id, "hello").unwrap();
+        let s = host
+            .wait(&id, Duration::from_secs(10), |s| s.turns >= 1)
+            .unwrap();
+        assert!(s.open_request.is_none());
+        std::thread::sleep(Duration::from_millis(600));
+        let (_, entries, _) = host.read(&id, 0, OUTPUT_ENTRIES).unwrap();
+        let host_lines: Vec<&str> = entries
+            .iter()
+            .filter(|e| e.kind == "host")
+            .map(|e| e.text.as_str())
+            .collect();
+        let all = host_lines.join("\n");
+        assert!(
+            all.contains("asks to open example.test for its sign-in"),
+            "{all}"
+        );
+        assert!(
+            all.contains("refused to open an address for the agent: only https://"),
+            "{all}"
+        );
+        assert!(all.contains("no sign-in runs"), "{all}");
+        assert!(
+            messages(&host, &id).contains(".ferris-idea-open/bin/open"),
+            "{}",
+            messages(&host, &id)
+        );
+        assert!(host.snapshot(&id).unwrap().open_request.is_none());
+        let _ = host.stop(&id);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     /// `SPEC-0348` v3 AK-11–AK-13: an agent that needs a sign-in waits for the person, signs in
     /// through its own method, then offers modes and models; switching shows what the agent
     /// reports; the title is the first prompt's line; Ferris IDEA's MCP server goes to the agent
@@ -3045,6 +3754,8 @@ mod tests {
             )],
             env: vec![],
             sandbox: Default::default(),
+            env_from_vault: Default::default(),
+            worktree: true,
         };
         let mut config = HostConfig::default();
         let p = plan(&def, &root, |n| std::env::var_os(n)).unwrap();
@@ -3195,6 +3906,18 @@ mod tests {
         assert!(c.check().is_err());
         c.agent[0].env = vec!["NODE_OPTIONS".into()];
         assert_eq!(c.check(), Ok(()));
+        // v5.7 behaviour 45: the opt-out names agents of the file only.
+        assert!(c.passes_shared_config(&c.agent[0].id));
+        c.no_shared_config = vec![c.agent[0].id.clone()];
+        assert_eq!(c.check(), Ok(()));
+        assert!(!c.passes_shared_config(&c.agent[0].id));
+        c.no_shared_config = vec!["other".into()];
+        assert!(
+            c.check()
+                .unwrap_err()
+                .contains("`no_shared_config` names `other`")
+        );
+        c.no_shared_config.clear();
         c.agent[0].command = PathBuf::from("sh");
         assert!(c.check().unwrap_err().contains("absolute"));
         c.agent[0].command = PathBuf::from("/bin/sh");
@@ -3303,6 +4026,152 @@ mod tests {
         assert!(host.list().is_empty());
         std::thread::sleep(Duration::from_millis(200));
         assert!(!marker.exists(), "nothing ran");
+    }
+
+    /// `SPEC-0348` v5.4 AK-17: `keychain` in `[agent.sandbox]` is off unless the person writes
+    /// `true`; any other value is a problem of the file; the plan and the dry run carry it; on
+    /// macOS the agent starts with the warning in its start entry and the key in its sandbox's
+    /// summary, on every other system the start is refused naming the key (`SPEC-0347` v3.7
+    /// behaviour 9b). The fake agent never touches the keychain.
+    #[test]
+    fn keychain_is_the_persons_opt_in_and_warned() {
+        let base = "[[agent]]\nid = \"a\"\ncommand = \"/bin/sh\"\n[agent.sandbox]\n";
+        let off: HostConfig = toml::from_str(base).unwrap();
+        assert!(!off.agent[0].sandbox.keychain);
+        assert!(!toml::to_string(&off).unwrap().contains("keychain"));
+        let on: HostConfig = toml::from_str(&format!("{base}keychain = true\n")).unwrap();
+        assert!(on.agent[0].sandbox.keychain && !on.agent[0].sandbox.is_empty());
+        on.check().unwrap();
+        for bad in ["\"yes\"", "1", "\"true\"", "[true]"] {
+            assert!(
+                toml::from_str::<HostConfig>(&format!("{base}keychain = {bad}\n")).is_err(),
+                "{bad}"
+            );
+        }
+        let root = workspace();
+        let mut def = fake_agent();
+        def.sandbox.keychain = true;
+        let p = plan(&def, &root, |n| std::env::var_os(n)).unwrap();
+        assert!(p.sandbox.keychain);
+        assert!(sandbox_report(&p).policy.keychain);
+        let host = AgentHost::new(&root);
+        if sandbox_ready().is_ok() {
+            match host.start(&def, p, 2) {
+                Ok(id) => {
+                    let s = settled(&host, &id);
+                    assert_eq!(s.state, AgentState::WaitingForInput, "{s:?}");
+                    assert!(s.sandbox.unwrap().keychain);
+                    let (_, entries, _) = host.read(&id, 0, OUTPUT_ENTRIES).unwrap();
+                    assert!(
+                        entries.iter().any(|e| e.kind == "host"
+                            && e.text
+                                .contains("network: none; may read your login keychain")),
+                        "{entries:?}"
+                    );
+                    host.stop(&id).unwrap();
+                }
+                Err(err) => {
+                    assert_ne!(
+                        ferris_idea_sandbox::Mechanism::current(),
+                        ferris_idea_sandbox::Mechanism::MacosSeatbelt,
+                        "{err}"
+                    );
+                    assert!(
+                        err.contains(ferris_idea_sandbox::KEYCHAIN_ONLY_MACOS),
+                        "{err}"
+                    );
+                }
+            }
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// `SPEC-0348` v5.1 AK-15: `listen_loopback` in `[agent.sandbox]` is off unless the person
+    /// writes `true`; any other value is a problem of the file; the plan and the dry run carry it,
+    /// and the start's output entry says the agent listens on loopback; v5.2 on Linux too, where
+    /// only a missing namespaces layer refuses the start, naming the key (`SPEC-0347` v3.5
+    /// behaviour 9a).
+    #[test]
+    fn listen_loopback_is_the_persons_opt_in_and_reported() {
+        let base = "[[agent]]\nid = \"a\"\ncommand = \"/bin/sh\"\n[agent.sandbox]\n";
+        let off: HostConfig = toml::from_str(base).unwrap();
+        assert!(!off.agent[0].sandbox.listen_loopback);
+        assert!(off.agent[0].sandbox.is_empty());
+        let on: HostConfig = toml::from_str(&format!("{base}listen_loopback = true\n")).unwrap();
+        assert!(on.agent[0].sandbox.listen_loopback);
+        assert!(!on.agent[0].sandbox.is_empty());
+        on.check().unwrap();
+        for bad in ["\"yes\"", "1", "\"true\"", "[true]"] {
+            assert!(
+                toml::from_str::<HostConfig>(&format!("{base}listen_loopback = {bad}\n")).is_err(),
+                "{bad}"
+            );
+        }
+        assert!(toml::from_str::<HostConfig>(&format!("{base}listen = true\n")).is_err());
+        // Written back only when set, so a file the host writes never gains the key.
+        assert!(!toml::to_string(&off).unwrap().contains("listen_loopback"));
+
+        let mut summary = ferris_idea_sandbox::Summary {
+            mechanism: ferris_idea_sandbox::Mechanism::MacosSeatbelt,
+            read: vec![],
+            write: vec![],
+            hosts: vec![],
+            proxy_port: None,
+            listen_loopback: false,
+            keychain: false,
+            decisions: vec![],
+            layers: None,
+        };
+        assert_eq!(network_words(&summary), "none");
+        summary.listen_loopback = true;
+        assert_eq!(network_words(&summary), "none; listens on loopback");
+        summary.hosts = vec!["api.example.com:443".into()];
+        assert_eq!(
+            network_words(&summary),
+            "api.example.com:443; listens on loopback"
+        );
+        summary.keychain = true;
+        assert_eq!(
+            network_words(&summary),
+            "api.example.com:443; listens on loopback; may read your login keychain"
+        );
+
+        let root = workspace();
+        let mut def = fake_agent();
+        def.sandbox.listen_loopback = true;
+        let p = plan(&def, &root, |n| std::env::var_os(n)).unwrap();
+        assert!(p.sandbox.listen_loopback);
+        let report = sandbox_report(&p);
+        assert!(report.policy.listen_loopback, "{report:?}");
+        let host = AgentHost::new(&root);
+        let mechanism = ferris_idea_sandbox::Mechanism::current();
+        if sandbox_ready().is_ok() {
+            // v5.2: on Linux the agent listens inside its sandbox; only a missing namespaces
+            // layer refuses the start, naming the key (SPEC-0347 v3.5 behaviour 8d).
+            match host.start(&def, p, 2) {
+                Ok(id) => {
+                    let s = settled(&host, &id);
+                    assert_eq!(s.state, AgentState::WaitingForInput, "{s:?}");
+                    assert!(s.sandbox.unwrap().listen_loopback);
+                    let (_, entries, _) = host.read(&id, 0, OUTPUT_ENTRIES).unwrap();
+                    assert!(
+                        entries.iter().any(|e| e.kind == "host"
+                            && e.text.contains("network: none; listens on loopback")),
+                        "{entries:?}"
+                    );
+                    host.stop(&id).unwrap();
+                }
+                Err(err) => {
+                    assert_ne!(
+                        mechanism,
+                        ferris_idea_sandbox::Mechanism::MacosSeatbelt,
+                        "{err}"
+                    );
+                    assert!(err.contains("listen_loopback"), "{err}");
+                }
+            }
+        }
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// `SPEC-0348` v4 AK-12 (macOS: the Seatbelt sandbox with the allowlist proxy): a hosted agent
@@ -3444,6 +4313,89 @@ mod tests {
         let s = host.stop(&id).unwrap();
         assert_eq!(s.state, AgentState::Done, "{s:?}");
         assert!(s.exited);
+    }
+
+    /// `SPEC-0348` v5.9 AK-14: `env_from_vault` is checked as a problem of the file; the host
+    /// starts such an agent only with a value for each of its names, which reach the process and
+    /// no output entry of the host; a start or resume without them runs nothing.
+    #[test]
+    fn an_agent_with_vault_values_starts_only_with_them() {
+        let handle = "vlt_abcdefghijklmnopqrstuvwxyz";
+        let parsed: HostConfig = toml::from_str(&format!(
+            "[[agent]]\nid = \"a\"\ncommand = \"/bin/sh\"\n[agent.env_from_vault]\nAPI_TOKEN = \"{handle}\"\n"
+        ))
+        .unwrap();
+        assert_eq!(parsed.check(), Ok(()));
+        let mut c = HostConfig::default();
+        c.agent.push(fake_agent());
+        for (name, value, problem) in [
+            ("PATH", handle, "set by the host itself"),
+            ("BROWSER", handle, "set by the host itself"),
+            ("NODE_OPTIONS", handle, "set by the host itself"),
+            ("2X", handle, "no environment variable name"),
+            ("API_TOKEN", "vlt_short", "no vault handle"),
+        ] {
+            c.agent[0].env = vec!["NODE_OPTIONS".into()];
+            c.agent[0].env_from_vault = [(name.to_owned(), value.to_owned())].into();
+            assert!(c.check().unwrap_err().contains(problem), "{name}");
+        }
+        c.agent[0].env_from_vault = (0..17).map(|i| (format!("V{i}"), handle.into())).collect();
+        assert!(c.check().unwrap_err().contains("at most 16"));
+
+        if !hostable() {
+            return;
+        }
+        let root = workspace();
+        let host = AgentHost::new(&root);
+        let mut def = fake_agent();
+        def.env_from_vault = [("API_TOKEN".to_owned(), handle.to_owned())].into();
+        let value = "dummy-hosted-vault-value-42";
+        // Without the values (the Agents tab, a scheduled run, the watchdog): nothing starts.
+        let bare = plan(&def, &root, |n| std::env::var_os(n)).unwrap();
+        let refused = host.start(&def, bare.clone(), 2).unwrap_err();
+        assert!(
+            refused.contains("API_TOKEN") && refused.contains("ask nobody"),
+            "{refused}"
+        );
+        let refused = host.resume(&def, bare, 2, "fake-7", "s1").unwrap_err();
+        assert!(refused.contains("env_from_vault"), "{refused}");
+        assert!(host.list().is_empty(), "nothing was started");
+        // Values for a definition that names none are refused as well.
+        let mut stray = plan(&fake_agent(), &root, |n| std::env::var_os(n)).unwrap();
+        stray.vault_env.insert("API_TOKEN", value).unwrap();
+        assert!(host.start(&fake_agent(), stray, 2).is_err());
+
+        let mut p = plan(&def, &root, |n| std::env::var_os(n)).unwrap();
+        p.vault_env.insert("API_TOKEN", value).unwrap();
+        assert!(
+            !format!("{p:?}").contains(value),
+            "the plan never prints a value"
+        );
+        let id = host.start(&def, p, 2).unwrap();
+        assert_eq!(settled(&host, &id).state, AgentState::WaitingForInput);
+        host.prompt(&id, "vault-env").unwrap();
+        settled(&host, &id);
+        // The core hands the value to the process; masking it is the MCP server's and the
+        // window's (`mask_secrets`), tested there.
+        assert!(
+            messages(&host, &id).contains(&format!("got {value}")),
+            "{}",
+            messages(&host, &id)
+        );
+        let (_, entries, _) = host.read(&id, 0, OUTPUT_ENTRIES).unwrap();
+        let said: Vec<&str> = entries
+            .iter()
+            .filter(|e| e.kind == "host")
+            .map(|e| e.text.as_str())
+            .collect();
+        assert!(
+            said.iter()
+                .any(|t| t.starts_with("values from the vault") && t.ends_with("API_TOKEN")),
+            "{said:?}"
+        );
+        assert!(!said.iter().any(|t| t.contains(value)), "{said:?}");
+        host.stop(&id).unwrap();
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// Hand test 221 finding b: Stop ends the turn as Stopped, which lasts until the next

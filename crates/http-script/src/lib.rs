@@ -373,6 +373,8 @@ fn confine() -> Result<String, String> {
             read: Vec::new(),
             write: Vec::new(),
             hosts: Vec::new(),
+            listen_loopback: false,
+            keychain: false,
         };
         if let Ok(policy) = empty.validate(None)
             && ferris_idea_sandbox::linux::enter(&policy).is_ok()
@@ -484,6 +486,8 @@ fn spawn(program: &std::path::Path, args: &[OsString]) -> Result<(Child, String)
             read: vec![folder],
             write: Vec::new(),
             hosts: Vec::new(),
+            listen_loopback: false,
+            keychain: false,
         }
         .validate(None)
         .map_err(|p| {
@@ -523,7 +527,8 @@ fn memory_of(system: &mut sysinfo::System, pid: u32) -> Option<u64> {
     let pid = Pid::from_u32(pid);
     system.refresh_processes_specifics(
         ProcessesToUpdate::Some(&[pid]),
-        ProcessRefreshKind::new().with_memory(),
+        true,
+        ProcessRefreshKind::nothing().with_memory(),
     );
     system.process(pid).map(sysinfo::Process::memory)
 }

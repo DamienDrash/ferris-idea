@@ -27,6 +27,10 @@ pub const MACH_SERVICES: &[&str] = &[
     "com.apple.logd",
 ];
 
+/// The Mach services of certificate trust evaluation, looked up only when the policy has hosts
+/// (behaviour 6a): without them a TLS client cannot verify a server's certificate.
+pub const TRUST_SERVICES: &[&str] = &["com.apple.trustd", "com.apple.trustd.agent"];
+
 /// The profile. `proxy_port` is the allowlist proxy's port, `None` when the policy has no hosts
 /// or the port is not chosen yet (then the profile says so in a comment and allows no network).
 pub fn profile(policy: &ValidPolicy, proxy_port: Option<u16>) -> String {
@@ -63,6 +67,18 @@ pub fn profile(policy: &ValidPolicy, proxy_port: Option<u16>) -> String {
         p.push_str(&format!(" (global-name \"{s}\")"));
     }
     p.push_str(")\n");
+    p.push_str(PSEUDO_TERMINALS);
+    if !policy.hosts().is_empty() {
+        // TLS clients check server certificates through the system's trust service; without it
+        // every HTTPS request through the proxy fails (behaviour 6a).
+        p.push_str(
+            "; certificates: trust evaluation for TLS through the proxy\n(allow mach-lookup",
+        );
+        for s in TRUST_SERVICES {
+            p.push_str(&format!(" (global-name \"{s}\")"));
+        }
+        p.push_str(")\n");
+    }
     match (policy.hosts().is_empty(), proxy_port) {
         (true, _) => p.push_str("; network: none\n"),
         (false, Some(port)) => p.push_str(&format!(
@@ -72,8 +88,59 @@ pub fn profile(policy: &ValidPolicy, proxy_port: Option<u16>) -> String {
             p.push_str("; network: only the allowlist proxy, its port is chosen at launch\n")
         }
     }
+    if policy.listen_loopback() {
+        p.push_str(LISTEN_LOOPBACK);
+    }
+    if let Some(dir) = policy.keychain() {
+        p.push_str(&keychain_rules(dir));
+    }
     p
 }
+
+/// The rules of `keychain` (behaviour 9b, v3.7): the security server, and reading and writing
+/// the keychain files directly in `dir` (`<home>/Library/Keychains`: `login.keychain-db` and the
+/// temporary files beside it whose names start with it) and their lock files `.fl<hex>`; no
+/// subfolder (the data protection keychain) and nothing else of that folder. `/usr/bin/security`
+/// runs already, being below `/usr`. The smallest set with which `/usr/bin/security` reads and
+/// adds an item (own tests, macOS 27).
+pub fn keychain_rules(dir: &Path) -> String {
+    let d = regex_literal(&dir.to_string_lossy());
+    format!(
+        "; keychain: the person's login keychain through the security server (keychain, SPEC-0347 behaviour 9b)\n(allow mach-lookup (global-name \"com.apple.SecurityServer\"))\n(allow file-read* file-write* (regex #\"^{d}/[^/]+\\.keychain-db\" #\"^{d}/\\.fl[0-9A-F]+$\"))\n"
+    )
+}
+
+/// `text` as a Seatbelt regular expression that matches it literally: every character but a
+/// letter, a digit and `/` behind a backslash. Validation keeps `"`, `\` and control characters
+/// out of the path.
+fn regex_literal(text: &str) -> String {
+    let mut s = String::new();
+    for c in text.chars() {
+        if !(c.is_ascii_alphanumeric() || c == '/') {
+            s.push('\\');
+        }
+        s.push(c);
+    }
+    s
+}
+
+/// The rules for pseudo-terminals (behaviour 6b, v3.9, the owner's decision of 2026-12-08): the
+/// process may create new pairs through `/dev/ptmx` and use the terminals it created, and no other
+/// terminal. The kernel gives a process that creates a pair through `/dev/ptmx` the sandbox
+/// extension `com.apple.sandbox.pty` for that pair's `/dev/ttys<n>`; the rule for the terminals
+/// requires it, so a terminal of the person (or of another process) stays closed, and `/dev/tty`
+/// is not allowed. Listing `/dev` (names only) lets `ttyname` find the new terminal's name. In
+/// every profile: a pair of its own reaches nothing outside the sandbox. The smallest set with
+/// which `script`, `stty` and `tty` work in a new pair (own tests, macOS 27): without
+/// `pseudo-tty` or without any of reading, writing and `ioctl` on `/dev/ptmx` `openpty` fails,
+/// without `ioctl` on the terminal `stty` fails.
+pub const PSEUDO_TERMINALS: &str = "; pseudo-terminals: new pairs of its own only (SPEC-0347 behaviour 6b)\n(allow pseudo-tty)\n(allow file-read* file-write* file-ioctl (literal \"/dev/ptmx\"))\n(allow file-read* file-write* file-ioctl (require-all (regex #\"^/dev/ttys[0-9]+$\") (extension \"com.apple.sandbox.pty\")))\n(allow file-read-data (literal \"/dev\"))\n";
+
+/// The rules of `listen_loopback` (behaviour 9a): TCP only, on this machine's own addresses.
+/// Seatbelt's `localhost` is the only address it can name and, for `bind` and `listen`, matches
+/// every address of this machine, `0.0.0.0` included; for `connect` it matches the machine's own
+/// addresses and nothing beyond them (own tests, macOS 27). No narrower rule can be written.
+pub const LISTEN_LOOPBACK: &str = "; listening: TCP on this machine's own addresses (listen_loopback, SPEC-0347 behaviour 9a)\n(allow network-bind (local tcp \"localhost:*\"))\n(allow network-inbound (local tcp \"localhost:*\"))\n(allow network-outbound (remote tcp \"localhost:*\"))\n";
 
 /// A path as an SBPL string literal. Validation keeps `"`, `\` and control characters out of
 /// roots, so quoting is enough; the escapes are kept as a second line of defence.
@@ -108,6 +175,8 @@ mod tests {
             read: vec![r.clone()],
             write: vec![w.clone()],
             hosts: vec![],
+            listen_loopback: false,
+            keychain: false,
         }
         .validate(None)
         .unwrap();
@@ -131,6 +200,7 @@ mod tests {
             .find(|l| l.starts_with("(allow mach-lookup"))
             .unwrap();
         assert_eq!(mach.matches("global-name").count(), 3);
+        assert!(!text.contains("com.apple.trustd"), "{text}");
         assert!(!text.contains("network-outbound"), "{text}");
         assert!(!text.contains("(allow network"), "{text}");
 
@@ -151,6 +221,137 @@ mod tests {
             ["(allow network-outbound (remote tcp \"localhost:4321\"))"]
         );
         assert!(!profile(&hosts, None).contains("(allow network"));
+        // Trust evaluation only with hosts, and exactly its two services (behaviour 6a).
+        let trust: Vec<&str> = text
+            .lines()
+            .filter(|l| l.contains("com.apple.trustd"))
+            .collect();
+        assert_eq!(
+            trust,
+            [
+                "(allow mach-lookup (global-name \"com.apple.trustd\") (global-name \"com.apple.trustd.agent\"))"
+            ]
+        );
+        assert!(!text.contains("com.apple.SecurityServer"), "{text}");
         assert_eq!(quoted(Path::new("/a\"b\\c")), "\"/a\\\"b\\\\c\"");
+    }
+
+    /// SPEC-0347 v3.9 AK-20: every profile, with or without hosts, allows new pseudo-terminal
+    /// pairs, and a terminal device only with the extension the kernel gives for a pair the
+    /// process created; `/dev/tty` and the terminals without that extension are never named.
+    #[test]
+    fn profile_allows_only_pseudo_terminals_of_its_own() {
+        let dir = tempfile::tempdir().unwrap();
+        let w = std::fs::canonicalize(dir.path()).unwrap();
+        for hosts in [vec![], vec!["api.example.com".to_owned()]] {
+            let p = Policy {
+                write: vec![w.clone()],
+                hosts,
+                ..Policy::default()
+            }
+            .validate(None)
+            .unwrap();
+            let text = profile(&p, Some(4321));
+            assert_eq!(text.matches(PSEUDO_TERMINALS).count(), 1, "{text}");
+            assert!(!text.contains("\"/dev/tty\""), "{text}");
+            let ttys: Vec<&str> = text.lines().filter(|l| l.contains("/dev/ttys")).collect();
+            assert_eq!(
+                ttys,
+                [
+                    "(allow file-read* file-write* file-ioctl (require-all (regex #\"^/dev/ttys[0-9]+$\") (extension \"com.apple.sandbox.pty\")))"
+                ]
+            );
+            let dev: Vec<&str> = text
+                .lines()
+                .filter(|l| l.contains("(literal \"/dev\")"))
+                .collect();
+            assert_eq!(dev, ["(allow file-read-data (literal \"/dev\"))"]);
+        }
+    }
+
+    /// SPEC-0347 v3.4 AK-12: `listen_loopback` adds exactly the three TCP rules on `localhost`,
+    /// with or without hosts; without it the profile has none of them.
+    #[test]
+    fn listen_loopback_adds_only_tcp_on_localhost() {
+        let dir = tempfile::tempdir().unwrap();
+        let w = std::fs::canonicalize(dir.path()).unwrap();
+        let rules = |hosts: Vec<String>, listen: bool| {
+            let p = Policy {
+                write: vec![w.clone()],
+                hosts,
+                listen_loopback: listen,
+                keychain: false,
+                ..Policy::default()
+            }
+            .validate(None)
+            .unwrap();
+            let text = profile(&p, Some(4321));
+            text.lines()
+                .filter(|l| l.contains("(allow network"))
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        };
+        let listen = [
+            "(allow network-bind (local tcp \"localhost:*\"))",
+            "(allow network-inbound (local tcp \"localhost:*\"))",
+            "(allow network-outbound (remote tcp \"localhost:*\"))",
+        ];
+        assert_eq!(rules(vec![], true), listen);
+        let with_hosts = rules(vec!["api.example.com".into()], true);
+        assert_eq!(
+            with_hosts[0],
+            "(allow network-outbound (remote tcp \"localhost:4321\"))"
+        );
+        assert_eq!(with_hosts[1..], listen);
+        assert!(rules(vec![], false).is_empty());
+        assert!(
+            !rules(vec!["api.example.com".into()], false)
+                .iter()
+                .any(|l| l.contains("bind") || l.contains("inbound"))
+        );
+        for l in listen {
+            assert!(!l.contains(" ip ") && !l.contains("udp"), "TCP only: {l}");
+        }
+    }
+
+    /// SPEC-0347 v3.7 AK-17: `keychain` adds exactly the security server and the login
+    /// keychain's file and lock files, the folder's path written literally; without it the
+    /// profile has none of them.
+    #[test]
+    fn keychain_adds_only_the_security_server_and_the_login_keychain() {
+        if !cfg!(target_os = "macos") {
+            // Validation refuses the key on every other system (behaviour 9b).
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(dir.path()).unwrap().join("a.b-c");
+        std::fs::create_dir_all(home.join("Library/Keychains")).unwrap();
+        let text = |keychain: bool| {
+            let p = Policy {
+                keychain,
+                ..Policy::default()
+            }
+            .validate(Some(&home))
+            .unwrap();
+            profile(&p, None)
+        };
+        let off = text(false);
+        assert!(
+            !off.contains("SecurityServer") && !off.contains("Keychains"),
+            "{off}"
+        );
+        let on = text(true);
+        let added: Vec<&str> = on.lines().filter(|l| !off.contains(*l)).collect();
+        let k = regex_literal(&home.join("Library/Keychains").to_string_lossy());
+        assert!(k.contains("a\\.b\\-c/Library/Keychains"), "{k}");
+        assert_eq!(
+            added[1..],
+            [
+                "(allow mach-lookup (global-name \"com.apple.SecurityServer\"))".to_owned(),
+                format!(
+                    "(allow file-read* file-write* (regex #\"^{k}/[^/]+\\.keychain-db\" #\"^{k}/\\.fl[0-9A-F]+$\"))"
+                ),
+            ]
+        );
     }
 }

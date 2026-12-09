@@ -144,7 +144,7 @@ Each line carries a status word; the words are defined under [Features](#feature
 | Open source | **Apache-2.0** | no | no | source MIT, product under a Microsoft license; Copilot no | no | GPL-3.0-or-later |
 | Account | **none** | for the subscription | for the subscription | for Copilot | yes | for hosted AI |
 | Telemetry | **none found** in the code | off by default except error reports | collected under the non-commercial license | on until switched off | *unknown* | can be switched off |
-| AI | the agent or model you bring, over 447 MCP tools or your own endpoint | JetBrains AI (AI Pro €100 a year), own keys, agents | as IntelliJ IDEA | Copilot, hosted | hosted | hosted or own keys |
+| AI | the agent or model you bring, over 454 MCP tools or your own endpoint | JetBrains AI (AI Pro €100 a year), own keys, agents | as IntelliJ IDEA | Copilot, hosted | hosted | hosted or own keys |
 | Database tools | built in; SQL on PostgreSQL and MySQL **Works** | built in | the product's purpose | *not checked* | *not checked* | *not checked* |
 
 Prices, plans and terms as the vendors published them on 3 December 2026: JetBrains in euros without
@@ -535,21 +535,21 @@ commands, screenshots, and clicks and keys on the elements that declare their ef
 
 Grouped by the domains of the capability registry: `ferris-idea capabilities <domain>` lists them
 with their schemas, effects and rights. Each tool is in one domain, and the domains add up to the
-tools counted in [Development Status](#development-status). Counted with v1.8.0 on 2026-12-07. A
+tools counted in [Development Status](#development-status). Counted with v1.10.0 on 2026-12-09. A
 count says nothing about depth.
 
 | Domain | What it holds | Tools |
 |---|---|---|
 | `workspace` | files, search, local history, bookmarks, TODO | 33 |
 | `code` | code insight and inspections through the language servers you installed, refactoring, code actions, formatting, change sets | 77 |
-| `git` | status to rebase, with hooks and conflicts | 28 |
+| `git` | status to rebase, with hooks and conflicts | 31 |
 | `debug` | breakpoints, stepping, variables, evaluate | 27 |
 | `database` | schemas, SQL, data, comparison, export | 42 |
 | `execution` | run configurations, build, terminal, environments, profiler | 39 |
 | `web` | HTTP client, endpoints | 7 |
 | `containers` | Docker and Kubernetes | 15 |
 | `remote` | SSH hosts, remote projects, pairing, project rooms | 54 |
-| `ui` | the window and its tool windows, tickets and planning, the cockpit, the Agents tab and the AI assistant, settings, plugins, the UI driver (`ui_*`) | 125 |
+| `ui` | the window and its tool windows, tickets and planning, the cockpit, the Agents tab and the AI assistant, settings, plugins, the UI driver (`ui_*`) | 129 |
 
 When an MCP client starts, `tools/list` shows a core set of nine tools, among them `find_tools`,
 which finds the others by task; `?tools=all` in the HTTP address or `--tools all` on the command line lists every
@@ -1139,7 +1139,7 @@ named in the [gate report](docs/quality/QG-1-REPORT.md). The gate is not a stage
 | Version and stage | v1.8.0, `stable` (the 1.0 stage, since v1.0.0) |
 | Age | first commit 2026-10-30; 31 tagged versions up to 2026-12-07 |
 | Size | 34 crates, about 790,000 lines of Rust in 1,327 files |
-| For agents | 447 MCP tools, 18 workspace rights, 4 permissions per database connection |
+| For agents | 454 MCP tools, 18 workspace rights, 4 permissions per database connection |
 | Tests | 3,703 passed and 32 skipped in the Linux run of the workspace on 2026-11-15, including tests that return early without their external tool |
 | Feature rows compared side by side | 53 of 57; the other 4 usable in the window or over MCP |
 | Feature-presence score (own weighted measure, not a quality claim) | 98.5 %; 94.9 % of the weight compared side by side (the quality gate asks for 85 % and 50 %) |

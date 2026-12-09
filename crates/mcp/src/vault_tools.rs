@@ -252,10 +252,12 @@ pub struct VaultStoreArgs {
     pub value: String,
     /// password, token or secret (default secret).
     pub kind: Option<String>,
-    /// Where Ferris IDEA may put the value: `database` (a connection's password) and/or
-    /// `process-env` (an environment variable of `run_command`).
+    /// Where Ferris IDEA may put the value: `database` (a connection's password),
+    /// `process-env` (an environment variable of `run_command`), `http` (a header of
+    /// `send_http_request`) and/or `git` (the password of `git_fetch`, `git_pull`, `git_push`).
     pub uses: Vec<String>,
-    /// For `database`: the hosts, `host` (any port) or `host:port`; no wildcards.
+    /// For `database`, `http` and `git`: the hosts, `host` (any port) or `host:port`; no
+    /// wildcards.
     #[serde(default)]
     pub hosts: Vec<String>,
     /// Days until the entry expires (1 to 3650); default never.
@@ -274,9 +276,9 @@ pub struct VaultGenerateArgs {
     pub charset: Option<String>,
     /// password, token or secret (default password).
     pub kind: Option<String>,
-    /// Where Ferris IDEA may put the value: `database` and/or `process-env`.
+    /// Where Ferris IDEA may put the value: `database`, `process-env`, `http` and/or `git`.
     pub uses: Vec<String>,
-    /// For `database`: the hosts, `host` or `host:port`; no wildcards.
+    /// For `database`, `http` and `git`: the hosts, `host` or `host:port`; no wildcards.
     #[serde(default)]
     pub hosts: Vec<String>,
     /// Days until the entry expires (1 to 3650); default never.
@@ -388,6 +390,18 @@ impl IdeServer {
         form: Use,
         destination: Option<String>,
     ) -> Result<Zeroizing<String>, McpError> {
+        self.vault_use_told(handle, form, destination, None).await
+    }
+
+    /// [`Self::vault_use`] whose question says `exposure` about where the value goes instead of
+    /// the form's own sentence (`SPEC-0353` v2 behaviour 12a: a hosted agent's environment).
+    pub(crate) async fn vault_use_told(
+        &self,
+        handle: &str,
+        form: Use,
+        destination: Option<String>,
+        exposure: Option<String>,
+    ) -> Result<Zeroizing<String>, McpError> {
         if !ferris_idea_vault::is_handle(handle) {
             return Err(invalid(format!("`{handle}` is no vault handle (vlt_…)")));
         }
@@ -432,12 +446,19 @@ impl IdeServer {
             }
             _ => {
                 let tool = CALL.try_with(|c| c.tool.clone()).unwrap_or_default();
-                let exposure = match form {
+                let exposure_of_form = match form {
                     Use::Database => format!(
                         "Ferris IDEA hands the value to the database driver for the connection to {shown}"
                     ),
+                    Use::Http => format!(
+                        "Ferris IDEA puts the value into a header of the HTTP request to {shown} and follows no redirect"
+                    ),
+                    Use::Git => format!(
+                        "Ferris IDEA's credential helper gives it to this one Git command, once, for the remote {shown} only; the user's own credential helpers neither see nor store it"
+                    ),
                     Use::ProcessEnv => "Ferris IDEA sets it as an environment variable of a program started from the project: that program can read it, and no sandbox limits it yet, so every such use asks again".into(),
                 };
+                let exposure = exposure.clone().unwrap_or(exposure_of_form);
                 let meaning = format!(
                     "use the vault entry \"{}\" ({:?}) through the tool {tool}, form {}, destination {shown}; {exposure}. The agent never sees the value.",
                     meta.name,
@@ -512,6 +533,72 @@ impl IdeServer {
             .map_err(|e| McpError::internal_error(e.to_string(), None))
     }
 
+    /// Puts the values of the `{{vault:<handle>}}` placeholders into the header values of
+    /// `request`, one `http` use per handle towards the URL's `host:port` (`SPEC-0353` v3
+    /// behaviour 12b). Refused before the vault is asked when the URL is plain HTTP to another
+    /// machine; a value with a line break is refused and nothing is sent.
+    pub(crate) async fn vault_fill_headers(
+        &self,
+        request: &mut ferris_idea_http::ResolvedRequest,
+    ) -> Result<(), McpError> {
+        let target = ferris_idea_http::parse_url(&request.url)
+            .map_err(|e| invalid(format!("not sent: {e}")))?;
+        let host = target.host.to_ascii_lowercase();
+        if !target.tls && !matches!(host.as_str(), "localhost" | "127.0.0.1") {
+            return Err(invalid(format!(
+                "refused: a vault value goes over plain http only to this machine (localhost, 127.0.0.1), not to {host}; use https (SPEC-0353 behaviour 12b)"
+            )));
+        }
+        let destination = format!("{host}:{}", target.port);
+        let mut handles: Vec<String> = request
+            .headers
+            .iter()
+            .flat_map(|(_, v)| vault_marks(v).into_iter().map(|(_, h)| h.to_owned()))
+            .collect();
+        handles.sort();
+        handles.dedup();
+        let mut values = Vec::with_capacity(handles.len());
+        for handle in handles {
+            let value = self
+                .vault_use(&handle, Use::Http, Some(destination.clone()))
+                .await?;
+            if value.contains(['\r', '\n', '\0']) {
+                return Err(invalid(format!(
+                    "refused: the vault entry `{handle}` holds a line break and cannot go into a header; nothing was sent"
+                )));
+            }
+            values.push((handle, value));
+        }
+        for (_, header) in &mut request.headers {
+            let marks: Vec<(String, String)> = vault_marks(header)
+                .into_iter()
+                .map(|(m, h)| (m.to_owned(), h.to_owned()))
+                .collect();
+            for (mark, handle) in marks {
+                if let Some((_, value)) = values.iter().find(|(h, _)| *h == handle) {
+                    *header = header.replace(&mark, value.as_str());
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The credential session of one Git command that contacts the remote at `url` with the vault
+    /// entry `handle` (`SPEC-0353` v4 behaviour 12c): an `https://` URL, or `http://` to this
+    /// machine, is checked before the vault is asked; then one `git` use towards its `host:port`.
+    pub(crate) async fn vault_git_session(
+        &self,
+        handle: &str,
+        url: &str,
+    ) -> Result<ferris_idea_vault::git_credential::Session, McpError> {
+        use ferris_idea_vault::git_credential::{Helper, Remote, Session};
+        let remote = Remote::from_url(url).map_err(vault_error)?;
+        let value = self
+            .vault_use(handle, Use::Git, Some(remote.destination()))
+            .await?;
+        Session::start(remote, value, Helper::own().map_err(vault_error)?).map_err(vault_error)
+    }
+
     /// Checks that the vault entry `handle` may be bound to `profile` (`SPEC-0353` behaviour 14):
     /// it exists in this project, allows `database`, and its hosts match the connection's.
     pub(crate) fn vault_binding(
@@ -548,8 +635,11 @@ impl IdeServer {
         let uses = uses
             .iter()
             .map(|u| {
-                Use::from_name(u)
-                    .ok_or_else(|| invalid(format!("`{u}` is no use: database or process-env")))
+                Use::from_name(u).ok_or_else(|| {
+                    invalid(format!(
+                        "`{u}` is no use: database, process-env, http or git"
+                    ))
+                })
             })
             .collect::<Result<Vec<_>, _>>()?;
         Ok(NewEntry {
@@ -602,6 +692,57 @@ pub(crate) fn check_env_from_vault(
         }
     }
     Ok(())
+}
+
+/// The placeholders `{{vault:<handle>}}` in `text`: each as written and its handle
+/// (`SPEC-0353` v3 behaviour 12b).
+fn vault_marks(text: &str) -> Vec<(&str, &str)> {
+    let mut out = Vec::new();
+    let mut rest = text;
+    while let Some(start) = rest.find("{{") {
+        let after = &rest[start + 2..];
+        let Some(end) = after.find("}}") else { break };
+        if let Some(handle) = after[..end].trim().strip_prefix("vault:") {
+            out.push((&rest[start..start + 2 + end + 2], handle.trim()));
+        }
+        rest = &after[end + 2..];
+    }
+    out
+}
+
+/// Takes the `{{vault:<handle>}}` placeholders of `request` out of its unresolved names and
+/// answers whether it has any (`SPEC-0353` v3 behaviour 12b). Only header values take one: in
+/// the URL, a header name or the body the request is refused.
+pub(crate) fn take_vault_marks(
+    request: &mut ferris_idea_http::ResolvedRequest,
+) -> Result<bool, McpError> {
+    let misplaced = !vault_marks(&request.url).is_empty()
+        || !vault_marks(&request.body).is_empty()
+        || request
+            .headers
+            .iter()
+            .any(|(name, _)| !vault_marks(name).is_empty());
+    if misplaced {
+        return Err(invalid(
+            "refused: a vault value `{{vault:<handle>}}` goes only into a header value, never into the URL, a header name or the body (SPEC-0353 behaviour 12b)",
+        ));
+    }
+    let mut any = false;
+    for (_, value) in &request.headers {
+        for (_, handle) in vault_marks(value) {
+            if !ferris_idea_vault::is_handle(handle) {
+                return Err(invalid(format!("`{handle}` is no vault handle (vlt_…)")));
+            }
+            any = true;
+        }
+    }
+    if any {
+        request.unresolved.retain(|n| !n.starts_with("vault:"));
+        if request.unresolved.is_empty() {
+            request.url = ferris_idea_http::with_default_scheme(&request.url);
+        }
+    }
+    Ok(any)
 }
 
 /// Whether `profile` takes its password from the vault (`SPEC-0353` behaviour 14).
@@ -662,7 +803,7 @@ fn entry_json(meta: &EntryMeta, now: u64, uses: usize, last_used: Option<u64>) -
 #[tool_router(router = vault_router, vis = "pub(crate)")]
 impl IdeServer {
     #[tool(
-        description = "The entries of Ferris IDEA's internal vault usable in this workspace: handle (vlt_…), name, kind, uses (database, process-env), hosts, created_by, created_at, expires_at and expired, seen_by_agent (the value was once in an agent's context), use_count and last_used (from the audit log); `elsewhere` counts entries of other projects; `key_store` names where the vault key is (macOS Keychain, Secret Service, Windows Credential Manager) and `vault_dir` the folder in the user's settings. Never a value: no tool returns one. Use a handle with run_command `env_from_vault` or save_connection `vault`. Needs the `vault` right."
+        description = "The entries of Ferris IDEA's internal vault usable in this workspace: handle (vlt_…), name, kind, uses (database, process-env, http, git), hosts, created_by, created_at, expires_at and expired, seen_by_agent (the value was once in an agent's context), use_count and last_used (from the audit log); `elsewhere` counts entries of other projects; `key_store` names where the vault key is (macOS Keychain, Secret Service, Windows Credential Manager) and `vault_dir` the folder in the user's settings. Never a value: no tool returns one. Use a handle with run_command `env_from_vault`, save_connection `vault`, `{{vault:<handle>}}` in a header of send_http_request or `vault` of git_fetch, git_pull and git_push. Needs the `vault` right."
     )]
     async fn vault_list(&self) -> Result<CallToolResult, McpError> {
         self.require(Grant::Vault).await?;
@@ -695,7 +836,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Store a credential you hold in Ferris IDEA's vault and get its handle; it is encrypted and never readable by any agent. `uses` database (save_connection `vault`, needs `hosts`) and/or process-env (run_command `env_from_vault`). Workspace-only and marked seen_by_agent: tell the user to rotate it; prefer vault_generate. Each later use asks the person first. Needs the `vault` right."
+        description = "Store a credential you hold in Ferris IDEA's vault and get its handle; it is encrypted and never readable by any agent. `uses` database (save_connection `vault`, needs `hosts`), process-env (run_command `env_from_vault`), http (`{{vault:<handle>}}` in a header of send_http_request, needs `hosts`) and/or git (`vault` of git_fetch, git_pull, git_push over https, needs `hosts`). Workspace-only and marked seen_by_agent: tell the user to rotate it; prefer vault_generate. Each later use asks the person first. Needs the `vault` right."
     )]
     async fn vault_store(
         &self,
@@ -725,7 +866,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Generate a password or token inside Ferris IDEA's internal vault and get only its handle: the value is drawn from the system's random source and is never shown to any agent. `name` (unique), `length` (16 to 128, default 24), `charset` (printable: 94 printable ASCII characters, default; alphanumeric), `kind` (default password), `uses` (database, process-env), `hosts` (required for database: host or host:port), `expires_in_days`. Use the handle with save_connection `vault` or run_command `env_from_vault`; each use asks the person in the Ferris IDEA window first. Needs the `vault` right."
+        description = "Generate a password or token inside Ferris IDEA's internal vault and get only its handle: the value is drawn from the system's random source and is never shown to any agent. `name` (unique), `length` (16 to 128, default 24), `charset` (printable: 94 printable ASCII characters, default; alphanumeric), `kind` (default password), `uses` (database, process-env, http, git), `hosts` (required for database, http and git: host or host:port), `expires_in_days`. Use the handle with save_connection `vault`, run_command `env_from_vault` or `{{vault:<handle>}}` in a header of send_http_request; each use asks the person in the Ferris IDEA window first. Needs the `vault` right."
     )]
     async fn vault_generate(
         &self,

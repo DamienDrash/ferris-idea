@@ -13,6 +13,8 @@
 //!   tools (`SPEC-0006` behaviour 17);
 //! - `pub(crate) const TOOL_CONTENT: &[(&str, &[crate::untrusted::Source])]`: where the untrusted
 //!   text of each of its tools comes from (`SPEC-0006` v60 behaviour 25).
+//! - `pub(crate) const TOOL_SPLITS: &[crate::capabilities::Split]`: the tools it splits into one
+//!   capability per value of their operation argument (`SPEC-0361` v3 behaviour 25).
 //!
 //! The lists are sorted (routers by name, modules by path), so the output does not depend on the
 //! order the file system lists the sources in.
@@ -22,7 +24,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 /// The per-module consts collected into one list each: (const name, registry name, element type).
-const LISTS: [(&str, &str, &str); 5] = [
+const LISTS: [(&str, &str, &str); 6] = [
     ("TOOL_EFFECTS", "EFFECTS", "&[crate::effects::ToolEffect]"),
     ("THROUGH_BUFFER_TOOLS", "THROUGH_BUFFER", "&[&str]"),
     ("OWN_FILES_TOOLS", "OWN_FILES", "&[(&str, &str)]"),
@@ -32,6 +34,7 @@ const LISTS: [(&str, &str, &str); 5] = [
         "CONTENT",
         "&[(&str, &[crate::untrusted::Source])]",
     ),
+    ("TOOL_SPLITS", "SPLITS", "&[crate::capabilities::Split]"),
 ];
 
 fn sources(dir: &Path, out: &mut Vec<PathBuf>) {

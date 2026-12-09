@@ -34,7 +34,8 @@ fn stderr(out: &Output) -> String {
     String::from_utf8_lossy(&out.stderr).into_owned()
 }
 
-/// The registry as `ferris-idea capabilities --json` prints it: (domain, verb) per capability.
+/// The registry as `ferris-idea capabilities --json` prints it: (domain, verb) per current
+/// capability (a deprecated one is never listed as a verb, SPEC-0361 v3 behaviour 27).
 fn verbs(config: &Path) -> Vec<(String, String)> {
     let out = ferris_idea(config, &["capabilities", "--json"]);
     assert!(out.status.success(), "{}", stderr(&out));
@@ -43,6 +44,7 @@ fn verbs(config: &Path) -> Vec<(String, String)> {
         .as_array()
         .unwrap()
         .iter()
+        .filter(|c| c.get("deprecated").is_none())
         .map(|c| {
             let (d, v) = c["id"].as_str().unwrap().split_once('.').unwrap();
             (d.to_owned(), v.replace('_', "-"))
@@ -159,6 +161,64 @@ fn a_verb_calls_its_capability_like_call() {
     assert!(ui.status.success(), "{}", stderr(&ui));
     let ui: Value = serde_json::from_slice(&ui.stdout).unwrap();
     assert_eq!(ui["id"], "workspace.read_file");
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&config);
+}
+
+/// SPEC-0361 v3 AK-15, AK-16: a split value's verb calls its tool with the argument bound, as
+/// `ferris-idea call` with the tool and the argument does; giving the argument again is refused;
+/// the coarse verb still answers, with the note, and is not listed.
+#[test]
+fn a_split_verb_binds_its_operation() {
+    let dir = folder("split");
+    let config = dir.with_extension("config");
+    let d = dir.to_str().unwrap();
+    let git = |args: &[&str]| {
+        let out = Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+            .args(args)
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git {args:?}");
+    };
+    git(&["init", "-q"]);
+    git(&["add", "src/a.txt"]);
+    git(&["commit", "-q", "-m", "one"]);
+    let verb = ferris_idea(&config, &["git", "stash-list", "--project", d, "--json"]);
+    assert!(verb.status.success(), "{}", stderr(&verb));
+    let call = ferris_idea(&config, &["call", d, "git_stash", r#"{"action": "list"}"#]);
+    assert!(call.status.success(), "{}", stderr(&call));
+    let (verb, call): (Value, Value) = (
+        serde_json::from_slice(&verb.stdout).unwrap(),
+        serde_json::from_slice(&call.stdout).unwrap(),
+    );
+    assert_eq!(verb, call);
+    let by_id = ferris_idea(&config, &["call", d, "git.stash_list", "{}"]);
+    assert!(by_id.status.success(), "{}", stderr(&by_id));
+    let again = ferris_idea(
+        &config,
+        &[
+            "git",
+            "stash-list",
+            "--input",
+            r#"{"action": "drop"}"#,
+            "--project",
+            d,
+        ],
+    );
+    assert!(!again.status.success());
+    assert!(stderr(&again).contains("`action`"), "{}", stderr(&again));
+    let coarse = ferris_idea(&config, &["git", "stash", "--project", d, "--json"]);
+    assert!(coarse.status.success(), "{}", stderr(&coarse));
+    assert!(
+        stderr(&coarse).contains("note: `git.stash` is split"),
+        "{}",
+        stderr(&coarse)
+    );
+    let help = stdout(&ferris_idea(&config, &["git", "--help"]));
+    assert!(help.contains("\n  stash-push "), "{help}");
+    assert!(!help.contains("\n  stash "), "{help}");
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&config);
 }

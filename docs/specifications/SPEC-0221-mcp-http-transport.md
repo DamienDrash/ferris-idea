@@ -1,9 +1,11 @@
 # SPEC-0221: MCP over HTTP for the running window
 
-- **Version:** 3 · **Date:** 2026-11-16 (v1 2026-11-03, behaviours 9 and 10 made precise before the implementation; v2 2026-11-04: a call that needs a missing right waits for the user's answer in the window, behaviours 7 and 11, SPEC-0053 v4; quitting, behaviour 12, SPEC-0261 v2; v3: off by default, only the user switches it on in Settings, an agent can only switch it off — security decision of the project owner of 2026-11-16, PO-STATUS question 46 (c), rule 12; behaviours 1 and 9, AK-4, AK-5, new AK-8)
+- **Version:** 5 · **Date:** 2026-12-09 (v5: the Tasks extension `io.modelcontextprotocol/tasks` for requests without a session — a long tool call answers with a task handle the client polls and cancels; tasks kept per project, bound to the token, bounded in number and lifetime; behaviours 16–20, AK-11 to AK-13; ROADMAP M11.1); 2026-12-09 (v4: clients of revision `2026-07-28` without `initialize` and without a session, over HTTP and stdio — `server/discover`, the client named in each request's `_meta`, the groups of a request, refused versions; behaviours 8, 13–15, AK-9, AK-10; ROADMAP M11.1); 2026-11-16 (v1 2026-11-03, behaviours 9 and 10 made precise before the implementation; v2 2026-11-04: a call that needs a missing right waits for the user's answer in the window, behaviours 7 and 11, SPEC-0053 v4; quitting, behaviour 12, SPEC-0261 v2; v3: off by default, only the user switches it on in Settings, an agent can only switch it off — security decision of the project owner of 2026-11-16, PO-STATUS question 46 (c), rule 12; behaviours 1 and 9, AK-4, AK-5, new AK-8)
 - **Sources:** STD (Model Context Protocol, transport "Streamable HTTP", revision `2026-07-28` with the
   earlier session-based revisions still accepted; its security notes: validate `Origin`, bind to
-  localhost, authenticate), STD (RFC 6750 bearer tokens, RFC 6454 origins), GEN (local servers of desktop
+  localhost, authenticate), STD (MCP Tasks extension `io.modelcontextprotocol/tasks`, revision
+  `2026-07-28`, SEP-2663: server-decided task results, `tasks/get`, `tasks/update`, `tasks/cancel`,
+  unguessable ids, authorization on every task request), STD (RFC 6750 bearer tokens, RFC 6454 origins), GEN (local servers of desktop
   apps are reachable by every process and every user of the machine, and by web pages through DNS
   rebinding), OBS-0002 (the reference's built-in MCP server on a fixed port), OBS-0004 (MCP calls time out
   while a modal dialog waits), ADR-0008, SPEC-0006, SPEC-0053, SPEC-0220
@@ -45,7 +47,9 @@ programs without the token, or web pages drive the IDE.
    window to report and save its work (behaviour 12). [GEN, improvement IMP-0101]
 8. Clients of revision `2026-07-28` are served without sessions; older clients get a session id as their
    revision requires. A request body larger than 4 MiB is refused. Simple calls are answered as JSON,
-   calls that send progress first as an event stream. [STD]
+   calls that send progress first as an event stream. **v4:** the server supports the revisions
+   `2024-11-05`, `2025-03-26`, `2025-06-18`, `2025-11-25` and `2026-07-28`; a client of `2025-11-25`
+   or earlier negotiates in `initialize` as before and keeps its session. [STD]
 9. Setting `mcp.http` (Settings → AI Assistant → "Serve MCP to local agents over HTTP") switches the
    server off and on while the window runs, without a restart. Switching it off stops the listener, ends
    open streams and removes the discovery file; switching it on starts a new server with a new port and
@@ -64,6 +68,81 @@ programs without the token, or web pages drive the IDE.
     every project window and quits as the client chose. A server without a window (stdio) answers
     `quit_ide` with an error that names `ferris-idea quit`. [GEN, IMP-0002]
 
+13. **(v4) Requests without a session** (revision `2026-07-28`, HTTP and stdio): a request carries
+    its version, capabilities and client in `_meta` (`io.modelcontextprotocol/protocolVersion`,
+    `…/clientCapabilities`, `…/clientInfo`) and over HTTP also in the headers `MCP-Protocol-Version`,
+    `Mcp-Method` and, for `tools/call`, `Mcp-Name`; no `initialize` comes first and no
+    `Mcp-Session-Id` is sent back. `server/discover` answers the supported versions, the
+    capabilities, the instructions and `io.modelcontextprotocol/serverInfo` in `_meta`. A version
+    the server does not support is refused with error `-32022` naming the supported versions; a
+    header that contradicts the body is refused with `-32020`. The client of a call — in the
+    window's question (behaviour 11), the action log and the session history — is the `clientInfo`
+    of the request's `_meta`, for a session the one of its `initialize`. The token, `Host` and
+    `Origin` checks of behaviours 2 and 3 apply before any of this, to every request. [STD]
+14. **(v4) Tool groups of a request without a session:** the groups named in the request's client
+    capabilities (`experimental["ferris-idea/tools"] = {"groups": [...]}`, SPEC-0006 behaviour 18)
+    and, over HTTP, the URL's `?tools=` (taken into those capabilities when the request names no
+    groups itself, as for `initialize`) widen `tools/list` for that request only; nothing carries
+    over to the next request. An unknown group fails the request with an error naming the known
+    ones. `find_tools` still finds and describes every tool; what it enables lasts only as long as
+    the server instance of the request (the stdio connection; one request over HTTP). The server's
+    instructions say so. [STD: list results do not vary per connection in `2026-07-28`; GEN]
+15. **(v4)** A request without a session gets no `notifications/tools/list_changed` after
+    `find_tools`: that revision delivers list changes only through `subscriptions/listen`, which the
+    server does not offer yet (open, below). [STD]
+
+16. **(v5) Tasks for requests without a session** (extension `io.modelcontextprotocol/tasks`,
+    HTTP and stdio): `server/discover` names the extension in `capabilities.extensions`; the
+    result of `initialize` does not, and a session of revision `2025-11-25` or earlier never gets
+    a task and cannot reach `tasks/get`, `tasks/update` or `tasks/cancel` (they are refused as the
+    revision requires: `-32601` or `-32021`). A `tools/call` without a session whose `_meta`
+    declares the extension in its client capabilities starts as before; finished within 2 seconds
+    it is answered directly, otherwise the answer is a task handle (`resultType: "task"`, status
+    `working`, `ttlMs` 3 600 000, `pollIntervalMs` 1000) and the call goes on. A request that does
+    not declare the extension waits for its result as before. Only `tools/call` makes tasks. [STD]
+17. **(v5) Where tasks live and whom they belong to:** tasks are kept in memory only, per served
+    project (one HTTP route; one stdio connection), never per request and never on disk. A task id
+    is 32 bytes of the operating system's random generator (64 hex digits). A task belongs to the
+    credential that started it: over HTTP the SHA-256 of the bearer token presented, over stdio the
+    connection. `tasks/get`, `tasks/update` and `tasks/cancel` with an id that is unknown, expired,
+    of another project or of another credential get the same error `-32602` "unknown task", so a
+    caller cannot learn that another caller's task exists. The token, `Host` and `Origin` checks of
+    behaviours 2 and 3 apply to every task request first. [STD, GEN, rule 12]
+18. **(v5) Bounds:** a project keeps at most 32 tasks. A new task first drops the finished tasks
+    of that project, oldest first; while 32 tasks still run, the new call gets no task and is
+    answered directly when it ends. A task is forgotten one hour after its creation (`-32602`);
+    one still running then is stopped as by `tasks/cancel` instead and reported `failed` (error
+    "expired") for one more minute before it is forgotten. Stopping the HTTP server (behaviour 9) or closing the project stops its
+    running tasks. [STD: servers may discard tasks after their TTL; GEN]
+19. **(v5) What a task reports:** `tasks/get` answers `working` while the call runs; `completed`
+    with exactly the result a direct answer would have carried — vault values redacted
+    (`SPEC-0353` behaviour 18), untrusted text marked (`SPEC-0006` behaviour 25), a tool result with
+    `isError` included —; `failed` with the call's JSON-RPC error and its stable code; or
+    `cancelled`. A task adds nothing to the result, no arguments and no status message with
+    argument values. The call leaves its one line in the action log and its entry in the session
+    history when it ends, as a direct call does (`SPEC-0053` v7 behaviour 11, `SPEC-0344`).
+    `tasks/update` is acknowledged and its responses are ignored: no tool asks for input inside a
+    task — a question for a right is asked in the window (behaviour 11) while the task stays
+    `working`. [STD]
+20. **(v5) Cancelling:** `tasks/cancel` stops the call as `notifications/cancelled` stops a direct
+    one (`SPEC-0006` v57 behaviour 15): its future is dropped, the programs it started end with
+    their process groups, a question it waits for is withdrawn; the task becomes `cancelled` and
+    the action log line says `cancelled`. A finished task stays as it was; the request is
+    acknowledged either way. The client of the request that received the handle may close its
+    connection without stopping the task; a request cancelled before its call became a task stops
+    the call as before. [STD, GEN]
+
+## Open for ROADMAP M11.1 (later versions)
+- `subscriptions/listen` for `toolsListChanged` and for `notifications/tasks`, and
+  `io.modelcontextprotocol/serverInfo` in the `_meta` of every result, not only of
+  `server/discover`.
+- Tasks for clients with several credentials (one token per start today: the binding of
+  behaviour 17 already keeps their tasks apart).
+- Cancelling a request without a session when its client closes the connection (the session-based
+  path of SPEC-0053 v12 behaviour 8) proven by a test.
+- Client side: Ferris IDEA's own clients (`client.rs`, `call.rs`, the remote backend) still speak
+  `2025-06-18` with `initialize`.
+
 ## Acceptance criteria
 - **AK-1** Protocol over HTTP: without `Authorization` and with a wrong token → 401, nothing reaches MCP;
   with `Host: evil.example` or `Origin: http://evil.example` → 403; `initialize`, `tools/list` and a tool
@@ -81,6 +160,32 @@ programs without the token, or web pages drive the IDE.
   `mcp.http = false`, `http = true` in `[mcp]` gives on (unit test); a window self-test starts without a
   server, switching the Settings row on starts one at once; `set_ide_settings` refuses `mcp_http: true`
   as invalid, with and without dry run, and accepts `false` (protocol test).
+
+- **AK-9** *(v4)* Over HTTP, without `initialize`: `server/discover` lists `2026-07-28`, `2025-11-25`
+  and `2025-06-18` and names the server; no response carries `Mcp-Session-Id`; `tools/list` offers
+  the core set, with `?tools=vcs` also `git_status`, with the request's own groups `database`
+  `run_sql` but not `git_status`, and the next request again only the core set; an unknown group
+  is an error naming the known ones; `read_file` answers; the window's question for `create_file`
+  names the client of the request's `_meta` (`agent-2026 3`); version `2099-01-01` → `-32022`
+  naming `2026-07-28`; without the token → 401 (protocol test).
+- **AK-10** *(v4)* Over stdio, without `initialize`: `server/discover` lists `2026-07-28`; a
+  `tools/list` with groups `vcs` lists `git_status`, the next one without groups does not
+  (protocol test).
+
+- **AK-11** *(v5)* Over HTTP without a session: `server/discover` names
+  `io.modelcontextprotocol/tasks`, an `initialize` of `2025-06-18` does not; with the extension
+  declared `read_file` is answered directly and a `run_command` of four seconds with a task handle
+  whose id has 64 hex digits; `tasks/get` answers `working`, then `completed` with the program's
+  output; the same id on another project's URL is `-32602`; without the extension declared,
+  `tasks/get` is refused with `-32021`; `tasks/cancel` of a running `run_command` gives
+  `cancelled`, the program never writes its last file and the action log says `cancelled`
+  (protocol test).
+- **AK-12** *(v5)* Over stdio without `initialize`: a long `run_command` with the extension
+  declared answers with a task handle and `tasks/get` later gives `completed` (protocol test).
+- **AK-13** *(v5)* Store: a task of one credential is `unknown task` for another; with the limit
+  reached a finished task makes room and running ones refuse a new task; after its lifetime a
+  running task is stopped and `failed`, then forgotten; ids are 64 hex digits and differ (unit
+  tests).
 
 ## Out of scope
 A Unix-socket transport (the token covers the same threat on loopback; considered again for Linux

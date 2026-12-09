@@ -1,7 +1,8 @@
 # SPEC-0090: Language server pool
 
-- **Version:** 2 · **Date:** 2026-11-05 (v2: a request the server rejects because the document
-  changed meanwhile is asked again)
+- **Version:** 3 · **Date:** 2026-12-09 (v3: only read-only requests are asked again, bounded ones
+  too, and a `RequestCancelled` the client did not send counts as well; v2: a request the server
+  rejects because the document changed meanwhile is asked again)
 - **Sources:** GEN (IDEs keep their code analysis running for an open project: errors appear while
   typing, completion and navigation answer at once; F-031, F-032), STD (LSP 3.17 document
   synchronisation: `didOpen`, `didChange` with full text, `didClose`, `publishDiagnostics` pushed by the
@@ -46,11 +47,20 @@ only after saving.
    same request again up to four more times, waiting 100, 200, 400 and 800 ms, against the current state
    of the document; only when the last attempt is rejected too does the caller see the error. Other
    errors and timeouts are not repeated. [STD: LSP 3.17 error codes; found in CI, PR #327]
+   **v3:** this holds only for requests that just read the server's state (hover, definition,
+   references, symbols, completion, code actions, hierarchies, their `resolve` and the like); a
+   command, an edit or an unknown method is never sent twice and its rejection reaches the caller at
+   once. A request bounded by a wait (Find Usages, navigation) is asked again the same way while its
+   wait lasts, and `RequestCancelled` (−32800) the client did not ask for is treated like
+   `ServerCancelled`. [STD: LSP 3.17 §ContentModified; found in CI on main, 2026-12-09]
 
 ## Acceptance criteria
 - **AK-v2** Unit test with a fake server: a request answered twice with −32801 and then with a result
   returns the result; one answered five times with −32801 returns the error after five attempts; a
   −32000 error is returned at once.
+- **AK-v3** Unit tests with a fake server: a bounded `textDocument/references` answered with −32801,
+  then −32800, then a result returns the result; `workspace/executeCommand` answered with −32801 returns
+  the error and is not sent again, bounded or not.
 - **AK-1** With `clangd`: two hovers start one server and the second is faster; an unsaved text with an
   undeclared identifier yields its error through `diagnostics_since` without saving, and the fixed text
   clears it; completion on the unsaved text uses the same server; after `shutdown` none runs

@@ -234,7 +234,11 @@ mod tests {
     fn the_registry_table_has_every_verb() {
         let table = table(&["call", "capabilities", "completions"]);
         let verbs: usize = table.domains.iter().map(|(_, v)| v.len()).sum();
-        assert_eq!(verbs, ferris_idea_mcp::capabilities::registry().len());
+        let current = ferris_idea_mcp::capabilities::registry()
+            .iter()
+            .filter(|c| c.deprecated.is_none())
+            .count();
+        assert_eq!(verbs, current);
         let text = script("bash", &table).unwrap();
         let line = text
             .lines()

@@ -1477,6 +1477,15 @@ fn hand_test_spec_0368_claude_agent_starts_from_the_plus_menu(cx: &mut TestAppCo
         !std::fs::exists(&recorded).unwrap(),
         "nothing runs before the answer"
     );
+    // However much the person's own Claude Code configuration lists, the answers and the
+    // composer stay in view (`spot` panics on what is clipped away).
+    for name in [
+        "agents-claude-config-0",
+        "agents-claude-config-3",
+        "ai-question",
+    ] {
+        spot(cx, name);
+    }
     click(cx, "agents-claude-config-0");
     until(cx, 15, "the plan session starts", |_| {
         std::fs::read_to_string(&recorded).is_ok_and(|a| a.contains("--config"))

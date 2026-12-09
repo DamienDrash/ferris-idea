@@ -1031,8 +1031,15 @@ impl AiChatView {
     }
 
     /// Asks to open `url` (a link of an answer): it opens only after confirmation, and only
-    /// `http` and `https` (`SPEC-0138` v4 behaviour 7).
+    /// `http` and `https` (`SPEC-0138` v4 behaviour 7). A `file://` link to an existing file of
+    /// the project opens that file in the editor at once (`SPEC-0138` v4.1, `SPEC-0363` v1.5
+    /// behaviour 43, hand test 221 finding d); no other file ever opens.
     pub fn click_link(&mut self, url: String, cx: &mut Context<Self>) {
+        if let Some(path) = md::project_file(&url, &self.root) {
+            self.pending_link = None;
+            cx.emit(AiChatEvent::OpenFile(path));
+            return;
+        }
         self.pending_link = Some(url);
         cx.notify();
     }

@@ -52,8 +52,8 @@ pub use ops::{
     TodoAction, TodoEntry,
 };
 pub use remote::{
-    Outgoing, PullOutcome, PushOptions, PushPreview, REMOTE_TIMEOUT, RefUpdate, Remote,
-    RemoteOutcome, Tracking, valid_branch_name,
+    NetworkAuth, Outgoing, PullOutcome, PushOptions, PushPreview, REMOTE_TIMEOUT, RefUpdate,
+    Remote, RemoteOutcome, Tracking, valid_branch_name,
 };
 pub use resolve::{
     ConflictRegion, Outcome, Side, merge_model, merge_open, merge_outcome, merge_result,

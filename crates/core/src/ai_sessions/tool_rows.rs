@@ -19,6 +19,21 @@ fn verbs(kind: &str) -> Option<(&'static str, &'static str)> {
     })
 }
 
+/// The verb of `kind` after "Could not": "run", "edit".
+fn infinitive(kind: &str) -> &'static str {
+    match kind {
+        "read" => "read",
+        "edit" => "edit",
+        "delete" => "delete",
+        "move" => "move",
+        "search" => "search",
+        "execute" => "run",
+        "fetch" => "fetch",
+        "think" => "think",
+        _ => "use the tool",
+    }
+}
+
 /// The target as shown: a query in quotes, one line, at most 120 characters.
 fn shown_target(t: &ToolCall) -> String {
     let line = t
@@ -61,7 +76,8 @@ pub fn is_question(t: &ToolCall) -> bool {
 
 /// The row's label: "Read src/parser.rs", "Searched "parse_list"", "Edited src/parser.rs +6 −2",
 /// "Ran cargo test -p parser"; while the call waits or runs it reads as running ("Running
-/// sleep 45", hand test 221 finding g); a call of no known kind is named by its target alone.
+/// sleep 45"), and a failed call never in the past of success ("Could not run sleep 60", hand
+/// test 221 finding g); a call of no known kind is named by its target alone.
 pub fn label(t: &ToolCall) -> String {
     if is_question(t) {
         return "Asked you a question".to_owned();
@@ -77,6 +93,8 @@ pub fn label(t: &ToolCall) -> String {
             c.next()
                 .map(|f| f.to_uppercase().chain(c).collect())
                 .unwrap_or_default()
+        } else if t.status == "failed" {
+            format!("Could not {}", infinitive(&t.kind))
         } else {
             done.to_owned()
         }
@@ -197,6 +215,22 @@ mod tests {
         };
         assert_eq!(label(&think), "Thinking");
         assert_eq!(label(&call("execute", "sleep 45")), "Ran sleep 45");
+    }
+
+    /// Hand test 221 finding g: a failed call never reads as done.
+    #[test]
+    fn a_failed_call_never_reads_as_done() {
+        let failed = |kind: &str, target: &str| ToolCall {
+            status: "failed".into(),
+            ..call(kind, target)
+        };
+        assert_eq!(
+            label(&failed("execute", "sleep 60")),
+            "Could not run sleep 60"
+        );
+        assert_eq!(label(&failed("read", "a.txt")), "Could not read a.txt");
+        assert_eq!(label(&failed("think", "")), "Could not think");
+        assert_eq!(label(&failed("other", "Look around")), "Look around");
     }
 
     /// Hand test 221 finding a: the agent's question tool is named in our words.

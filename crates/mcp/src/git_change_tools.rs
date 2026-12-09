@@ -3,6 +3,17 @@
 
 use crate::*;
 
+/// `git_line_change` split into one capability per operation (`SPEC-0361` v3 behaviours 25, 28):
+/// the list without `action` reads.
+#[rustfmt::skip]
+pub(crate) const TOOL_SPLITS: &[crate::capabilities::Split] = &[
+    crate::capabilities::split("git_line_change", "action", &[
+        crate::capabilities::bound("list", None, &[], crate::effects::Dry::None, &[crate::effects::Reach::Process], &[]),
+        crate::capabilities::bound("rollback", Some("rollback"), &[crate::effects::Change::Files], crate::effects::Dry::DryRun(true), &[crate::effects::Reach::Process], &[crate::effects::VCS_WRITE]),
+        crate::capabilities::bound("commit", Some("commit"), &[crate::effects::Change::Files, crate::effects::Change::Repository], crate::effects::Dry::DryRun(true), &[crate::effects::Reach::Process], &[crate::effects::VCS_WRITE]),
+    ]),
+];
+
 #[tool_router(router = git_change_router, vis = "pub(crate)")]
 impl IdeServer {
     #[tool(

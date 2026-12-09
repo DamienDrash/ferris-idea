@@ -1116,9 +1116,13 @@ mod tests {
             needs_sign_in: false,
             sign_in_retry: false,
             ide_tools: false,
+            shared_config: None,
             signing: None,
             sign_in_failure: None,
             pending_reason: None,
+            open_request: None,
+            cwd: PathBuf::new(),
+            worktree: None,
             sandbox: None,
         }
     }

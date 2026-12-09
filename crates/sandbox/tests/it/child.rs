@@ -21,6 +21,8 @@ pub fn policy(write: &[PathBuf], hosts: &[String]) -> ValidPolicy {
         read: vec![exe_dir()],
         write: write.to_vec(),
         hosts: hosts.to_vec(),
+        listen_loopback: false,
+        keychain: false,
     }
     .validate(std::env::var_os("HOME").map(PathBuf::from).as_deref())
     .unwrap()
@@ -61,4 +63,47 @@ pub fn run(
         String::from_utf8_lossy(&out.stderr)
     );
     Ok(results)
+}
+
+/// A pseudo-terminal created outside the sandbox, standing in for one of the person's terminals
+/// (SPEC-0347 v3.9 AK-20): `script` holds a new pair open while its shell sleeps; the path is the
+/// terminal's name, which the shell printed. Ended when dropped.
+pub struct OutsideTerminal {
+    child: std::process::Child,
+    pub path: String,
+}
+
+impl OutsideTerminal {
+    pub fn new() -> Self {
+        use std::io::BufRead;
+        let shell = "tty; sleep 60";
+        let mut c = std::process::Command::new("/usr/bin/script");
+        if cfg!(target_os = "macos") {
+            c.args(["-q", "/dev/null", "/bin/sh", "-c", shell]);
+        } else {
+            c.args(["-qec", shell, "/dev/null"]);
+        }
+        let mut child = c
+            .env("SHELL", "/bin/sh")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("script starts");
+        let mut lines = std::io::BufReader::new(child.stdout.take().unwrap()).lines();
+        let path = lines
+            .find_map(|l| {
+                let l = l.ok()?;
+                let i = l.find("/dev/")?;
+                Some(l[i..].trim().to_string())
+            })
+            .expect("script prints the terminal's name");
+        Self { child, path }
+    }
+}
+
+impl Drop for OutsideTerminal {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
 }

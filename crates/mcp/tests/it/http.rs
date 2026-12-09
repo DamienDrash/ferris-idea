@@ -925,3 +925,523 @@ async fn the_url_names_the_groups_of_an_http_session() {
     server.stop();
     let _ = std::fs::remove_dir_all(root);
 }
+
+/// The `_meta` of a request of revision `2026-07-28` from client `name` 3 with `capabilities`.
+fn meta_2026(name: &str, capabilities: Value) -> Value {
+    json!({"io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientCapabilities": capabilities,
+        "io.modelcontextprotocol/clientInfo": {"name": name, "version": "3"}})
+}
+
+/// One request of revision `2026-07-28`: no `initialize`, no session, the version in a header and
+/// in `_meta`, `Mcp-Method` and `Mcp-Name` as the revision requires.
+async fn post_2026(port: u16, path: &str, token: &str, method: &str, params: Value) -> Reply {
+    let auth = format!("Bearer {token}");
+    let version = params["_meta"]["io.modelcontextprotocol/protocolVersion"]
+        .as_str()
+        .unwrap_or("2026-07-28")
+        .to_owned();
+    // `Mcp-Name` names the tool of `tools/call`, the task of `tasks/*`.
+    let name = params["name"]
+        .as_str()
+        .or_else(|| params["taskId"].as_str())
+        .unwrap_or_default()
+        .to_owned();
+    let mut headers = vec![
+        ("Authorization", auth.as_str()),
+        ("MCP-Protocol-Version", version.as_str()),
+        ("Mcp-Method", method),
+    ];
+    if !name.is_empty() {
+        headers.push(("Mcp-Name", name.as_str()));
+    }
+    let r = post(
+        port,
+        path,
+        &headers,
+        &json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}),
+    )
+    .await;
+    assert!(
+        r.header("mcp-session-id").is_none(),
+        "no session: {}",
+        r.body
+    );
+    r
+}
+
+/// SPEC-0221 v4 AK-9: a client of revision `2026-07-28` is served without `initialize` and
+/// without a session; older versions stay listed; an unknown version is refused with the list.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_client_of_2026_07_28_is_served_without_a_session() {
+    let root = temp_dir("stateless");
+    let config = temp_dir("stateless-config");
+    std::fs::write(root.join("a.txt"), "hello").unwrap();
+    let window = std::sync::Arc::new(AllowingWindow::default());
+    let w: std::sync::Arc<dyn ferris_idea_mcp::window::Window> = window.clone();
+    let server = HttpServer::start(Some(&config)).unwrap();
+    let port = server.port();
+    let token = server.token().to_owned();
+    let permissions = ferris_idea_core::AgentPermissions {
+        allow: Default::default(),
+        file: Some(root.join("agent-permissions.toml")),
+        problem: None,
+    };
+    // The server's default offer: the core set.
+    let ide = IdeServer::with_permissions(Workspace::open(&root).unwrap(), permissions)
+        .with_plugins_dir(root.join(".test-plugins"))
+        .with_documents(DocumentRegistry::default())
+        .with_window(w);
+    server.add_workspace(ide).unwrap();
+    let meta = meta_2026("agent-2026", json!({}));
+
+    let r = post_2026(
+        port,
+        "/mcp",
+        &token,
+        "server/discover",
+        json!({"_meta": meta}),
+    )
+    .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let d = r.message();
+    let versions = d["result"]["supportedVersions"].as_array().unwrap();
+    for v in ["2026-07-28", "2025-11-25", "2025-06-18"] {
+        assert!(versions.contains(&json!(v)), "{d}");
+    }
+    assert_eq!(
+        d["result"]["_meta"]["io.modelcontextprotocol/serverInfo"]["name"],
+        "ferris-idea"
+    );
+    assert!(d["result"]["capabilities"]["tools"].is_object(), "{d}");
+
+    let r = post_2026(port, "/mcp", &token, "tools/list", json!({"_meta": meta})).await;
+    let core = tool_names(&r.message());
+    assert!(core.contains(&"find_tools".to_owned()), "{core:?}");
+    assert!(!core.contains(&"git_status".to_owned()), "{core:?}");
+    assert_eq!(r.message()["result"]["cacheScope"], "private");
+
+    // The groups of the URL and of the request's own capabilities count for that request.
+    let r = post_2026(
+        port,
+        "/mcp?tools=vcs",
+        &token,
+        "tools/list",
+        json!({"_meta": meta}),
+    )
+    .await;
+    let vcs = tool_names(&r.message());
+    assert!(vcs.contains(&"git_status".to_owned()) && vcs.contains(&"find_tools".to_owned()));
+    let own = meta_2026(
+        "agent-2026",
+        json!({"experimental": {"ferris-idea/tools": {"groups": ["database"]}}}),
+    );
+    let r = post_2026(
+        port,
+        "/mcp?tools=vcs",
+        &token,
+        "tools/list",
+        json!({"_meta": own}),
+    )
+    .await;
+    let db = tool_names(&r.message());
+    assert!(
+        db.contains(&"run_sql".to_owned()),
+        "the request's own groups win: {db:?}"
+    );
+    assert!(!db.contains(&"git_status".to_owned()), "{db:?}");
+    // Nothing carries over to the next request.
+    let r = post_2026(port, "/mcp", &token, "tools/list", json!({"_meta": meta})).await;
+    assert_eq!(tool_names(&r.message()), core);
+    // An unknown group fails the request and names the known ones.
+    let r = post_2026(
+        port,
+        "/mcp?tools=gits",
+        &token,
+        "tools/list",
+        json!({"_meta": meta}),
+    )
+    .await;
+    let m = r.message();
+    let error = m["error"]["message"].as_str().unwrap_or_default();
+    assert!(error.contains("gits") && error.contains("vcs"), "{m}");
+
+    // A tool call; the window's question names the client of the request's `_meta`.
+    let r = post_2026(
+        port,
+        "/mcp",
+        &token,
+        "tools/call",
+        json!({"_meta": meta, "name": "read_file", "arguments": {"path": "a.txt"}}),
+    )
+    .await;
+    assert!(text(&r.message()).contains("hello"), "{}", r.body);
+    let r = post_2026(
+        port,
+        "/mcp",
+        &token,
+        "tools/call",
+        json!({"_meta": meta, "name": "create_file",
+            "arguments": {"dir": "", "name": "b.txt", "dry_run": false}}),
+    )
+    .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert!(root.join("b.txt").exists(), "{}", r.body);
+    let clients = window.clients.lock().unwrap().clone();
+    assert_eq!(clients, ["agent-2026 3"]);
+
+    // A version the server does not know: refused with the versions it supports.
+    let unknown = json!({"io.modelcontextprotocol/protocolVersion": "2099-01-01",
+        "io.modelcontextprotocol/clientCapabilities": {}});
+    let r = post_2026(
+        port,
+        "/mcp",
+        &token,
+        "tools/list",
+        json!({"_meta": unknown}),
+    )
+    .await;
+    let m = r.message();
+    assert_eq!(m["error"]["code"], -32022, "{m}");
+    assert!(m.to_string().contains("2026-07-28"), "{m}");
+
+    // The token still guards every request.
+    let r = post(
+        port,
+        "/mcp",
+        &[
+            ("MCP-Protocol-Version", "2026-07-28"),
+            ("Mcp-Method", "server/discover"),
+        ],
+        &json!({"jsonrpc": "2.0", "id": 1, "method": "server/discover", "params": {"_meta": meta}}),
+    )
+    .await;
+    assert_eq!(r.status, 401);
+    server.stop();
+    let _ = std::fs::remove_dir_all(root);
+    let _ = std::fs::remove_dir_all(config);
+}
+
+/// SPEC-0221 v4 AK-10: over stdio, a client of revision `2026-07-28` starts with
+/// `server/discover` or a request, without `initialize`, and names its groups per request.
+#[tokio::test]
+async fn a_client_of_2026_07_28_is_served_over_stdio_without_initialize() {
+    let root = temp_dir("stateless-stdio");
+    let permissions = ferris_idea_core::AgentPermissions {
+        allow: Default::default(),
+        file: Some(root.join("agent-permissions.toml")),
+        problem: None,
+    };
+    let server = IdeServer::with_permissions(Workspace::open(&root).unwrap(), permissions)
+        .with_plugins_dir(root.join(".test-plugins"));
+    let (client_io, server_io) = tokio::io::duplex(256 * 1024);
+    tokio::spawn(async move {
+        let running = server.serve(tokio::io::split(server_io)).await.unwrap();
+        let _ = running.waiting().await;
+    });
+    let (read, mut write) = tokio::io::split(client_io);
+    let mut lines = BufReader::new(read).lines();
+    let meta = meta_2026("agent-2026", json!({}));
+    let vcs = meta_2026(
+        "agent-2026",
+        json!({"experimental": {"ferris-idea/tools": {"groups": ["vcs"]}}}),
+    );
+    let mut answers = std::collections::HashMap::new();
+    // One at a time: each answer before the next request.
+    for m in [
+        json!({"jsonrpc": "2.0", "id": 1, "method": "server/discover", "params": {"_meta": meta}}),
+        json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {"_meta": vcs}}),
+        json!({"jsonrpc": "2.0", "id": 3, "method": "tools/list", "params": {"_meta": meta}}),
+    ] {
+        let id = m["id"].as_u64().unwrap();
+        write.write_all(format!("{m}\n").as_bytes()).await.unwrap();
+        loop {
+            let line = tokio::time::timeout(std::time::Duration::from_secs(20), lines.next_line())
+                .await
+                .expect("an answer in time")
+                .unwrap()
+                .unwrap();
+            let v: Value = serde_json::from_str(&line).unwrap();
+            if v["id"].as_u64() == Some(id) {
+                answers.insert(id, v);
+                break;
+            }
+        }
+    }
+    let d = &answers[&1];
+    assert!(
+        d["result"]["supportedVersions"]
+            .as_array()
+            .is_some_and(|v| v.contains(&json!("2026-07-28"))),
+        "{d}"
+    );
+    let with_vcs = tool_names(&answers[&2]);
+    assert!(with_vcs.contains(&"git_status".to_owned()), "{with_vcs:?}");
+    // The groups counted for that request only.
+    let core = tool_names(&answers[&3]);
+    assert!(!core.contains(&"git_status".to_owned()), "{core:?}");
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// A server of `root` that may run programs (`run` granted), for the task tests.
+fn running_server(root: &Path) -> IdeServer {
+    let grants = root.with_extension("agent-permissions.toml");
+    std::fs::write(
+        &grants,
+        format!(
+            "[[workspace]]\npath = \"{}\"\nallow = [\"run\"]\n",
+            root.display()
+        ),
+    )
+    .unwrap();
+    let permissions = ferris_idea_core::AgentPermissions {
+        allow: [ferris_idea_core::Grant::Run].into_iter().collect(),
+        file: Some(grants),
+        problem: None,
+    };
+    IdeServer::with_permissions(Workspace::open(root).unwrap(), permissions)
+        .with_plugins_dir(root.join(".test-plugins"))
+        .with_documents(DocumentRegistry::default())
+}
+
+/// Polls `tasks/get` until the task ends (60 s at most); the last answer.
+async fn task_end(port: u16, path: &str, token: &str, meta: &Value, id: &str) -> Value {
+    for _ in 0..600 {
+        let m = post_2026(
+            port,
+            path,
+            token,
+            "tasks/get",
+            json!({"_meta": meta, "taskId": id}),
+        )
+        .await
+        .message();
+        let status = m["result"]["status"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        if status != "working" {
+            return m;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    panic!("task {id} did not end");
+}
+
+/// SPEC-0221 v5 AK-11: the Tasks extension over HTTP without a session.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_long_call_becomes_a_task_over_http() {
+    let root = temp_dir("tasks");
+    let other = temp_dir("tasks-other");
+    std::fs::write(root.join("a.txt"), "hello").unwrap();
+    let server = HttpServer::start(None).unwrap();
+    let (port, token) = (server.port(), server.token().to_owned());
+    let url = server.add_workspace(running_server(&root)).unwrap();
+    let path = url
+        .trim_start_matches(&format!("http://127.0.0.1:{port}"))
+        .to_owned();
+    let other_url = server.add_workspace(running_server(&other)).unwrap();
+    let other_path = other_url
+        .trim_start_matches(&format!("http://127.0.0.1:{port}"))
+        .to_owned();
+    let plain = meta_2026("agent-2026", json!({}));
+    let meta = meta_2026(
+        "agent-2026",
+        json!({"extensions": {"io.modelcontextprotocol/tasks": {}}}),
+    );
+
+    // Offered in `server/discover`, not in the `initialize` of an earlier revision.
+    let d = post_2026(
+        port,
+        &path,
+        &token,
+        "server/discover",
+        json!({"_meta": plain}),
+    )
+    .await;
+    let d = d.message();
+    assert!(
+        d["result"]["capabilities"]["extensions"]["io.modelcontextprotocol/tasks"].is_object(),
+        "{d}"
+    );
+    let init = post(
+        port,
+        &path,
+        &[("Authorization", &format!("Bearer {token}"))],
+        &json!({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {
+            "protocolVersion": "2025-06-18", "capabilities": {},
+            "clientInfo": {"name": "old", "version": "0"}}}),
+    )
+    .await
+    .message();
+    assert!(init["result"]["serverInfo"].is_object(), "{init}");
+    assert!(
+        !init.to_string().contains("io.modelcontextprotocol/tasks"),
+        "{init}"
+    );
+
+    // A quick call is answered directly.
+    let r = post_2026(
+        port,
+        &path,
+        &token,
+        "tools/call",
+        json!({"_meta": meta, "name": "read_file", "arguments": {"path": "a.txt"}}),
+    )
+    .await;
+    assert!(text(&r.message()).contains("hello"), "{}", r.body);
+
+    // A long one with a task handle.
+    let r = post_2026(
+        port,
+        &path,
+        &token,
+        "tools/call",
+        json!({"_meta": meta, "name": "run_command", "arguments": {
+            "command": ["sh", "-c", "sleep 4; echo finished-late"], "dry_run": false}}),
+    )
+    .await
+    .message();
+    assert_eq!(r["result"]["resultType"], "task", "{r}");
+    assert_eq!(r["result"]["status"], "working", "{r}");
+    assert_eq!(r["result"]["ttlMs"], 3_600_000, "{r}");
+    let id = r["result"]["taskId"].as_str().unwrap().to_owned();
+    assert!(
+        id.len() == 64 && id.chars().all(|c| c.is_ascii_hexdigit()),
+        "{id}"
+    );
+
+    // Another project does not know it; a client without the extension cannot ask.
+    let m = post_2026(
+        port,
+        &other_path,
+        &token,
+        "tasks/get",
+        json!({"_meta": meta, "taskId": id}),
+    )
+    .await
+    .message();
+    assert_eq!(m["error"]["code"], -32602, "{m}");
+    let m = post_2026(
+        port,
+        &path,
+        &token,
+        "tasks/get",
+        json!({"_meta": plain, "taskId": id}),
+    )
+    .await
+    .message();
+    assert_eq!(m["error"]["code"], -32021, "{m}");
+
+    let m = post_2026(
+        port,
+        &path,
+        &token,
+        "tasks/get",
+        json!({"_meta": meta, "taskId": id}),
+    )
+    .await
+    .message();
+    assert_eq!(m["result"]["status"], "working", "{m}");
+    let done = task_end(port, &path, &token, &meta, &id).await;
+    assert_eq!(done["result"]["status"], "completed", "{done}");
+    assert!(
+        done["result"]["result"]
+            .to_string()
+            .contains("finished-late"),
+        "{done}"
+    );
+
+    // `tasks/cancel` stops the program.
+    let r = post_2026(
+        port,
+        &path,
+        &token,
+        "tools/call",
+        json!({"_meta": meta, "name": "run_command", "arguments": {
+            "command": ["sh", "-c", "echo up > started.txt; sleep 4; echo late > marker.txt"],
+            "dry_run": false}}),
+    )
+    .await
+    .message();
+    let id = r["result"]["taskId"].as_str().expect("a task").to_owned();
+    wait_for_file(&root.join("started.txt")).await;
+    let m = post_2026(
+        port,
+        &path,
+        &token,
+        "tasks/cancel",
+        json!({"_meta": meta, "taskId": id}),
+    )
+    .await
+    .message();
+    assert!(m["result"].is_object(), "{m}");
+    let ended = task_end(port, &path, &token, &meta, &id).await;
+    assert_eq!(ended["result"]["status"], "cancelled", "{ended}");
+    tokio::time::sleep(std::time::Duration::from_secs(6)).await;
+    assert!(
+        !root.join("marker.txt").exists(),
+        "the cancelled program ran to its end"
+    );
+    let log = std::fs::read_to_string(root.join(".ferris-idea/agent-log.jsonl")).unwrap();
+    let last: Value = serde_json::from_str(log.lines().last().unwrap()).unwrap();
+    assert_eq!(last["result"], "cancelled", "{log}");
+    server.stop();
+    let _ = std::fs::remove_dir_all(root);
+    let _ = std::fs::remove_dir_all(other);
+}
+
+/// SPEC-0221 v5 AK-12: over stdio, a long call answers with a task handle that completes.
+#[tokio::test]
+async fn a_long_call_becomes_a_task_over_stdio() {
+    let root = temp_dir("tasks-stdio");
+    let server = running_server(&root);
+    let (client_io, server_io) = tokio::io::duplex(256 * 1024);
+    tokio::spawn(async move {
+        let running = server.serve(tokio::io::split(server_io)).await.unwrap();
+        let _ = running.waiting().await;
+    });
+    let (read, mut write) = tokio::io::split(client_io);
+    let mut lines = BufReader::new(read).lines();
+    let meta = meta_2026(
+        "agent-2026",
+        json!({"extensions": {"io.modelcontextprotocol/tasks": {}}}),
+    );
+    let mut next = 0;
+    let mut ask = async |method: &str, params: Value| -> Value {
+        next += 1;
+        let m = json!({"jsonrpc": "2.0", "id": next, "method": method, "params": params});
+        write.write_all(format!("{m}\n").as_bytes()).await.unwrap();
+        loop {
+            let line = tokio::time::timeout(std::time::Duration::from_secs(30), lines.next_line())
+                .await
+                .expect("an answer in time")
+                .unwrap()
+                .unwrap();
+            let v: Value = serde_json::from_str(&line).unwrap();
+            if v["id"].as_u64() == Some(next) {
+                return v;
+            }
+        }
+    };
+    let r = ask(
+        "tools/call",
+        json!({"_meta": meta, "name": "run_command", "arguments": {
+            "command": ["sh", "-c", "sleep 3; echo stdio-late"], "dry_run": false}}),
+    )
+    .await;
+    assert_eq!(r["result"]["resultType"], "task", "{r}");
+    let id = r["result"]["taskId"].as_str().unwrap().to_owned();
+    let mut done = Value::Null;
+    for _ in 0..600 {
+        done = ask("tasks/get", json!({"_meta": meta, "taskId": id})).await;
+        if done["result"]["status"] != "working" {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    assert_eq!(done["result"]["status"], "completed", "{done}");
+    assert!(done.to_string().contains("stdio-late"), "{done}");
+    let _ = std::fs::remove_dir_all(root);
+}

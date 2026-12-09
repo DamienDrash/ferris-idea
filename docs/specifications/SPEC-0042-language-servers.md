@@ -1,6 +1,9 @@
 # SPEC-0042: Language server registry
 
-- **Version:** 28 · **Date:** 2026-11-24 (v28: jdtls in a project of the reference IDE without a build
+- **Version:** 29 · **Date:** 2026-12-09 (v29: bash-language-server gets the opened texts again
+  only after its background read of the saved files has ended, which its log says and its
+  diagnostics do not, behaviour 34, AK-34; found by the server CI, where completion after a
+  change lacked the document's function twice); 2026-11-24 (v28: jdtls in a project of the reference IDE without a build
   file gets the source and test folders of its modules and, in a trusted project, the jars of its
   libraries, behaviour 17a, AK-55; F-004 comparison next to the reference); 2026-11-18 (v27: colour swatches in the gutter of CSS, SCSS, Less and HTML files and the MCP tool `document_colors`, behaviour 48, AK-52 to AK-54; OBS-0097 HC3; v26: the CSS server's obsolete alias values are left out of value completion and `flow` is offered for `display`, behaviour 45, AK-49; Find Usages and Quick Documentation on a class or id name in HTML, behaviours 46 and 47, AK-50 and AK-51; OBS-0087 W1, L5, L6); 2026-11-17 (v25: a PHP file opened in a running intelephense after its indexing gets its diagnostics at once, behaviour 43, AK-47; ruby-lsp's diagnostics are asked for, behaviour 44, AK-48; headless check of F-038, OBS-0081, where both took 30 s and Ruby's syntax errors were never shown; v24: files Ferris IDEA writes on disk outside an editor are told to the servers at once, behaviour 42, AK-46; headless check of F-011, OBS-0075, where the second of two renames over MCP left the other file with the old name); 2026-11-16 (v23: typescript-language-server's diagnostics come in steps and the last list is the answer, behaviour 41, AK-45; headless check of F-033, OBS-0072, where one in four `code_actions` calls missed "Add import" because only the syntax check's list had come; v22 is taken by an open change; v22: next to the reference, OBS-0069 G1 to G3: renaming a class or
   id from a stylesheet or an HTML file keeps the `.` or `#` and changes every use in one step, a new name that is
@@ -468,12 +471,21 @@ one — instead of failing with "command not found" in the middle of a feature.
     project's saved shell files in the background once it has its settings, and its reading of a
     file replaces that of the opened text: a question about a file whose text in the editor differs
     from the saved file was answered from the saved content (no symbols, definitions or completions
-    of the unsaved part). It publishes the opened file's first diagnostics only after that read. A
-    server marked as reading the saved files therefore gets the first file opened in it again
-    (`didChange` with the whole text) after those diagnostics when the text differs from the saved
-    file, and the question waits for the diagnostics of that text and answers with the newest list;
-    in the pool of running servers this happens once per server. [OBS: live test with
-    bash-language-server 5.4.3 on the server CI, 2026-11-13; STD]
+    of the unsaved part). **v29:** its first diagnostics do not mark the end of that read: without
+    ShellCheck they come after a fixed pause, and a read slowed by a loaded machine ends after
+    them and replaces a text sent in between (the server CI, 2026-12-09: completion after a
+    change listed keywords and programs but not the document's function `greet`). The end is the
+    line `BackgroundAnalysis: Completed …` it logs (or `skipping …`, `failed resolv…`,
+    `stopped after …` when the read ends otherwise), so it is started with
+    `BASH_IDE_LOG_LEVEL=info` (a user's `debug` stays). Of several texts it gets before its
+    settings it analyses only the last one, so the others got no diagnostics at all. A server
+    marked as reading the saved files therefore gets every text sent to it before the end of that
+    read again (`didChange` with the whole text) once the read has ended; the question waits for
+    that end, at most its own wait, then for the diagnostics of the text sent again, and answers
+    with the newest list. In the pool of running servers a wait in vain counts as the end, so
+    later texts do not wait again. Before v29 only the first opened file was sent again, right
+    after its first diagnostics, and only when it differed from the saved file. [OBS: live test with bash-language-server 5.4.3 on the server CI, 2026-11-13,
+    and a traced run with a slowed read, 2026-12-09; STD]
 35. **Kotlin answers after compiling (v20):** kotlin-language-server (1.3.13) reports neither
     progress nor readiness. Asked right after a file was opened, it answers from the file's syntax
     alone while it still resolves the classpath and compiles: semantic tokens of the declarations
@@ -825,10 +837,16 @@ one — instead of failing with "command not found" in the middle of a feature.
   zero); MCP (`crates/mcp/tests/it/protocol.rs::html_navigation_and_structure`):
   `find_symbol_locations` and `document_symbols` on the sample.
 
-- **AK-34 (v18, behaviour 34)** With bash-language-server installed
+- **AK-34 (v18, behaviour 34; v29)** With bash-language-server installed
   (`crates/languages/tests/it/servers.rs::bash_language_server_shell`, the file on disk a stub, the
   text only in the editor): the document symbols `greet` and `NAME`, definition and completion come
-  from the editor's text; before v16 the symbols were empty.
+  from the editor's text; before v16 the symbols were empty. v29:
+  `lsp::tests::the_end_of_bash_language_servers_background_read_is_waited_for`: diagnostics alone
+  do not end the wait, the log line does, and every notification stays for the reader;
+  `servers::tests::bash_language_server_logs_the_end_of_its_background_read`: the server is
+  started with `BASH_IDE_LOG_LEVEL=info` (`debug` stays), other servers without it;
+  `crates/languages/tests/bash_pool.rs`: two unsaved shell texts opened at once in the pooled
+  server both complete their own function (before v29 the second lacked it after 60 s).
 - **AK-35 (v19, behaviour 25)** `lsp::tests::{intelephense_without_progress_ends_its_indexing_by_notification,
   a_server_with_its_stored_index_is_ready_when_quiet}`: `indexingEnded` ends the wait and drops the
   diagnostics from before; a server that read its stored index is ready after the quiet time, and

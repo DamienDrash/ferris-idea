@@ -6,13 +6,17 @@
 
 With `retries = 1` in the `ci` profile a test that fails and then passes on its retry does not fail
 the run; nextest writes it to the JUnit report as a test case with a `flakyFailure` and without a
-`failure`. This script appends every such test to DB (the running list beside the results, one line
+`failure`. A profile with `flaky-result = "fail"` (the lanes' `nightly`) fails the run for it: nextest
+writes the test case with a `failure` of type `flaky failure` and its failed tries as `flakyFailure`.
+Such a test is flaky and red at once: it is recorded and reported like every flaky test, and it still
+counts in `failed=` and goes to --failed-out, so the run stays red. This script appends every flaky
+test to DB (the running list beside the results, one line
 per flaky run: `epoch<TAB>sha<TAB>ref<TAB>binary<TAB>test`; entries older than 30 days are dropped)
 and prints two lines for the result line:
 
     flaky=<tests of this run, comma-separated, or nothing>
     candidates=<tests flaky at least TIMES times in the last DAYS days, as test:count, or nothing>
-    failed=<number of tests that failed on every try>
+    failed=<number of red tests: failed on every try, or flaky in a profile where flaky fails>
 
 followed by a readable report for the log. With --failed-out, the tests that failed on every try are
 appended to FILE, one `binary<TAB>test` per line (the server CI's lanes rerun them for the revert). Names are reduced to the characters a result line may
@@ -21,8 +25,9 @@ report prints two empty lists, `failed=` and the reason.
 
 With --flaky-out, the output of every failed try of a flaky test (its message, standard output and
 standard error as the JUnit report keeps them, each cut to its last 200,000 characters) is
-appended to FILE; nothing is written when no test was flaky. The next run overwrites the report,
-and the log shows only the passing retry, so this is the only trace of why the first try failed.
+appended to FILE; nothing is written when no test was flaky. The log shows only the passing retry
+and the next run overwrites the report (the lanes keep a compressed copy per run beside the log), so
+this is the readable trace of why the first try failed.
 
 With --quarantine, LIST is the quarantine list (.config/quarantine.toml, read by ci-quarantine.py
 beside this script). A test whose name an entry `filter = 'test(=<name>)'` names exactly is no
@@ -75,6 +80,7 @@ flaky_out = opts[opts.index('--flaky-out') + 1] if '--flaky-out' in opts else No
 quarantine_list = opts[opts.index('--quarantine') + 1] if '--quarantine' in opts else None
 TAIL = 200_000
 flaky = []
+flaky_red = set()  # flaky tests that failed the run (flaky-result = "fail")
 attempts = []  # (binary, test, [flakyFailure elements])
 failed = 0
 red = []
@@ -82,12 +88,19 @@ try:
     root = ET.parse(junit).getroot()
     for case in root.iter('testcase'):
         tags = {child.tag for child in case}
-        if 'flakyFailure' in tags and not tags & {'failure', 'error'}:
-            flaky.append((case.get('classname') or '?', case.get('name') or '?'))
-            attempts.append((flaky[-1][0], flaky[-1][1], [c for c in case if c.tag == 'flakyFailure']))
-        elif tags & {'failure', 'error'}:
+        key = (case.get('classname') or '?', case.get('name') or '?')
+        # The last try passed: a flaky test, also when its profile lets it fail the run (then the
+        # case carries a `failure` of type `flaky failure` beside its `flakyFailure` tries).
+        # (A test red on every try has its other tries as `rerunFailure`, never as `flakyFailure`.)
+        flaky_fail = 'flakyFailure' in tags and 'failure' in tags and 'error' not in tags
+        if 'flakyFailure' in tags and 'error' not in tags:
+            flaky.append(key)
+            attempts.append((key[0], key[1], [c for c in case if c.tag == 'flakyFailure']))
+        if flaky_fail:
+            flaky_red.add(key)
+        if tags & {'failure', 'error'}:
             failed += 1
-            red.append((case.get('classname') or '?', case.get('name') or '?'))
+            red.append(key)
 except (OSError, ET.ParseError) as e:
     print('flaky=')
     print('candidates=')
@@ -127,7 +140,8 @@ def tail(text):
 if flaky_out and attempts:
     with open(flaky_out, 'a', encoding='utf-8') as f:
         for binary, name, failures in attempts:
-            f.write(f'===== {binary} {name} (flaky in {sha} {ref}): {len(failures)} failed try(s)\n')
+            how = 'flaky, failing the run,' if (binary, name) in flaky_red else 'flaky'
+            f.write(f'===== {binary} {name} ({how} in {sha} {ref}): {len(failures)} failed try(s)\n')
             for i, failure in enumerate(failures, 1):
                 f.write(f'--- failed try {i}: {failure.get("type") or ""} {failure.get("message") or ""}'.rstrip() + '\n')
                 if (failure.text or '').strip():
@@ -172,11 +186,16 @@ in_quarantine = [k for k in over if k[1] in held]
 print('flaky=' + cut([token(n) for _, n in flaky]))
 print('candidates=' + cut([f'{token(n)}:{counts[(b, n)]}' for b, n in candidates]))
 print(f'failed={failed}')
-if flaky:
-    print(f'{len(flaky)} test(s) passed only on the retry (flaky, not failing the run):')
-    for b, n in flaky:
+passing = [k for k in flaky if k not in flaky_red]
+if passing:
+    print(f'{len(passing)} test(s) passed only on the retry (flaky, not failing the run):')
+    for b, n in passing:
         print(f'  {b} {n} (flaky {counts.get((b, n), 1)} time(s) in {days} days)')
-else:
+if flaky_red:
+    print(f'{len(flaky_red)} test(s) passed only on the retry and fail the run (flaky-result = fail):')
+    for b, n in [k for k in flaky if k in flaky_red]:
+        print(f'  {b} {n} (flaky {counts.get((b, n), 1)} time(s) in {days} days)')
+if not flaky:
     print('no test passed only on its retry')
 for b, n in candidates:
     print(f'quarantine candidate: {b} {n}, flaky {counts[(b, n)]} times in {days} days: '

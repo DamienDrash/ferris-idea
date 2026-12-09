@@ -92,7 +92,7 @@ which is a dependency only on macOS and Linux, so it is left out elsewhere even 
 
 - MSVC through `cargo-xwin`, which downloads Microsoft's CRT and Windows SDK and needs the licence
   acceptance of ADR-0036 C1 (`xwin --accept-license`); listed for the Project Owner, not run.
-- The MSVC Build Tools inside the Windows VM (WINDOWS_VM.md, the same consent).
+- The MSVC Build Tools inside the Windows VM (Windows VM notes, the same consent).
 
 The MinGW container of `scripts/build-backends.sh` (LLVM-MinGW, no Microsoft licence) already
 compiles the C of `ferris-idea-serve` without `mcp`; it cannot build DuckDB, which is why MSVC
@@ -101,7 +101,7 @@ stays the primary target.
 ### First build in the Windows VM (2026-11-25)
 
 The first run with Microsoft's own tools, in the Windows 11 Arm64 VM of
-WINDOWS_VM.md: Windows 11 Pro 10.0.26300 (Arm64), Visual Studio Build
+the Windows VM notes: Windows 11 Pro 10.0.26300 (Arm64), Visual Studio Build
 Tools 2026 18.12 (MSVC 14.52 for Arm64 and x64, Clang 22.1.3 from the same installer),
 Rust 1.100.0, Git 2.56.1, `main` at `4ca2838f1`, target `aarch64-pc-windows-msvc`.
 
@@ -292,7 +292,7 @@ counterpart is an AppContainer or a restricted token inside a Job Object (ADR-00
 
 | What | Where | Windows mechanism | Security note |
 |---|---|---|---|
-| System OpenSSH client | `remote/src/ssh.rs`, `remote/src/pq.rs` | Windows 11 ships OpenSSH 9.5p2, which on the Windows 11 Arm64 VM (10.0.26300, 2026-12-03) offers **no** post-quantum key exchange (only `curve25519`, ECDH, DH), so ADR-0025 §1a fails with the built-in client and server; a Windows host or window needs an OpenSSH with `mlkem768x25519-sha256` or `sntrup761x25519-sha512`, or `paired://` (open question, WINDOWS_VM.md section 11); `ssh.exe` is found with the lookup of area 10 | refuse a client without a post-quantum key exchange, as on macOS |
+| System OpenSSH client | `remote/src/ssh.rs`, `remote/src/pq.rs` | Windows 11 ships OpenSSH 9.5p2, which on the Windows 11 Arm64 VM (10.0.26300, 2026-12-03) offers **no** post-quantum key exchange (only `curve25519`, ECDH, DH), so ADR-0025 §1a fails with the built-in client and server; a Windows host or window needs an OpenSSH with `mlkem768x25519-sha256` or `sntrup761x25519-sha512`, or `paired://` (open question, Windows VM notes section 11); `ssh.exe` is found with the lookup of area 10 | refuse a client without a post-quantum key exchange, as on macOS |
 | WSL transport | `remote` (`wsl://`) | exists, never run on Windows | — |
 | Git-over-SSH helper is a POSIX script | `vcs` | a small Rust helper or a `.cmd` | — |
 | Listeners on 127.0.0.1 (56 files) | `mcp`, `serve`, `web`, debuggers | no firewall prompt for loopback; `--allow-network` triggers the Windows Defender Firewall prompt, which Ferris IDEA explains before | other local users can reach loopback ports on Windows as on Unix: the existing tokens stay mandatory |

@@ -242,6 +242,10 @@ mod tests {
             namespaces: true,
             unix_sockets: true,
         });
+        let alone_for_ioctls = program(Options {
+            namespaces: false,
+            unix_sockets: false,
+        });
         for &(name, nr) in DENIED {
             assert_eq!(call(&with_ns, nr, NONE), eperm, "{name}");
         }
@@ -264,6 +268,24 @@ mod tests {
         assert_eq!(call(&with_ns, libc::SYS_ioctl, sti), eperm);
         let winsz = [0, libc::TIOCGWINSZ, 0, 0, 0, 0];
         assert_eq!(call(&with_ns, libc::SYS_ioctl, winsz), RET_ALLOW);
+        // v3.9 AK-20: the ioctls that create and use a new pseudo-terminal pair go through.
+        for request in [
+            libc::TIOCGPTN,
+            libc::TIOCSPTLCK,
+            libc::TIOCGPTPEER,
+            libc::TIOCSCTTY,
+            libc::TCGETS,
+            libc::TCSETS,
+            libc::TIOCSWINSZ,
+        ] {
+            for p in [&with_ns, &alone_for_ioctls] {
+                assert_eq!(
+                    call(p, libc::SYS_ioctl, [0, request, 0, 0, 0, 0]),
+                    RET_ALLOW,
+                    "{request:#x}"
+                );
+            }
+        }
         // Sockets with the namespaces: unix, inet, netlink routes; nothing else.
         let socket = |p: &[sock_filter], family: i32, proto: i32| {
             call(

@@ -12,16 +12,12 @@ use serde_json::{Value, json};
 
 use super::protocol::{connect_exact, error_message, json_text};
 
-const FAKE: &str = concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../core/tests/fixtures/fake-acp-agent.sh"
-);
-
 fn configure_fake(root: &std::path::Path) {
     std::fs::write(
         host_file(&root.with_extension("agent-permissions.toml")),
         format!(
-            "[[agent]]\nid = \"fake\"\nname = \"Fake agent\"\ncommand = \"/bin/sh\"\nargs = [\"{FAKE}\"]\n"
+            "[[agent]]\nid = \"fake\"\nname = \"Fake agent\"\ncommand = \"/bin/sh\"\nargs = [\"{}\"]\n",
+            super::agent_host::fixture("core/tests/fixtures/fake-acp-agent.sh")
         ),
     )
     .unwrap();

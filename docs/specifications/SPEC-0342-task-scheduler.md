@@ -1,6 +1,17 @@
 # SPEC-0342: Scheduler for agent tasks
 
-- **Version:** 2 · **Date:** 2026-12-04 (v2 2026-12-04, v1 2026-11-17)
+- **Version:** 4 · **Date:** 2026-12-09 (v4 2026-12-09, v3.1 2026-12-09, v3 2026-12-09, v2 2026-12-04,
+  v1 2026-11-17)
+- **Changes in v4:** the person can make a task unmetered: no cost budget, still limited by
+  `max_minutes` and `max_runs_per_day`, shown with a warning, never set by an agent (behaviour 27,
+  owner's decision of 2026-12-09); behaviours 14, 21 and 22 and D2 refer to it; AK-12.
+- **Changes in v3.1:** a scheduled run passes the project's shared rules and skills ahead of the
+  task's text, as a manual start does (behaviour 23, SPEC-0348 behaviour 45); AK-11.
+- **Changes in v3:** the scheduler and the agent host are joined (SPEC-0348 open point 6): a task
+  may name its agent (behaviours 1, 23), a run whose agent waits for an approval or for input is
+  shown as needing the person and is never approved (behaviour 24), the history records how the
+  turn ended (behaviour 24), `host` describes the agent host and who runs the rounds (behaviour
+  21), and the beat runs in the window and in `ferris-idea mcp` (behaviour 26); AK-10.
 - **Changes in v2:** the agent host of SPEC-0348 is the scheduler's host and the beat of SPEC-0341
   v2 runs its rounds (behaviours 23–26, AK-9); "Hosting agents" and "The timer" leave Out of
   scope.
@@ -37,7 +48,8 @@ file-change event source and its MCP tools exist now.
    (0 to 9, default 5, higher first), `after` (ids of tasks it depends on, behaviour 11),
    `resources` (names of the resources a run occupies, behaviour 12; default `machine`),
    `budget_cents` and `max_minutes` (the budget of one run, behaviour 14), `rights` (the rights a
-   run may use, behaviour 16), `enabled` (default true), `created_by` and `created_at`. [GEN]
+   run may use, behaviour 16), v3 `agent` (the id of an `[[agent]]` of `agent-host.toml`, same
+   characters as a task id; none: the host's first agent, behaviour 23), `enabled` (default true), `created_by` and `created_at`. [GEN]
 2. Bounds: a prompt of 1 to 4 000 characters without control characters other than line breaks
    and tabs; at most 100 tasks per workspace; ids unique; `after` names existing tasks, never the
    task itself, and the dependencies form no cycle; at most 8 resources per task, each name 1 to 64
@@ -102,7 +114,9 @@ file-change event source and its MCP tools exist now.
 14. Every run has a hard budget: `budget_cents` and `max_minutes` of its task. The host gets both
     when the run starts. Each round the scheduler asks the host for every running run's status and
     spending; it stops the run when its time is up, when its spending reaches the budget, or when
-    the host reports no spending (it cannot be checked, so it counts as reached). [GEN]
+    the host reports no spending (it cannot be checked, so it counts as reached). v4: a run of an
+    unmetered task (behaviour 27) has no cost budget and is not stopped for its spending.
+    [GEN]
 15. At most `max_runs_per_day` runs start per workspace and day (in the workspace's time); a run
     beyond that is skipped and logged. [GEN]
 16. A run never has more rights than its creator granted: a task may only be created with rights
@@ -145,8 +159,11 @@ file-change event source and its MCP tools exist now.
 21. `schedule_list` (reads, needs no right) answers the configuration of the workspace with its
     tasks (with their prompts, which the user wrote), the files consulted and their problems, the
     queue with why each run waits, the running runs, the last finished runs (`limit`, default 20,
-    at most 200), the bounds, and `host`, which says that no agent host is attached yet until
-    M19.5 provides one. [ADR-0008]
+    at most 200), the bounds, and `host`. v3: `host` is the workspace's agent host: its
+    configuration file and problem, the configured agents and the default one, who runs the rounds
+    (this process, another process of the workspace, or nobody now), and that runs get no MCP
+    server and no approval. v4: an unmetered task carries its `warning` (behaviour 27).
+    [ADR-0008]
 22. `schedule_add` adds or replaces a task (`replace: true` for an existing id). `schedule_remove`
     removes one; it is refused while other tasks depend on it, naming them. `schedule_configure`
     changes `enabled`, `utc_offset_minutes`, `quiet_hours` (or `no_quiet_hours`), `max_parallel`,
@@ -155,29 +172,72 @@ file-change event source and its MCP tools exist now.
     changes the user's own settings, SPEC-0053 v8) and is logged. `schedule_add` with
     `dry_run: false` also needs every right it names in `rights` to be granted by the workspace's
     grant file at that moment; a right granted only once for a call, or not at all, is refused with
-    its name. Values outside the bounds of behaviours 2, 5, 6 and 20 are refused with the bound.
-    [ADR-0008, ADR-0023 rules 7 and 10]
+    its name. v3: an `agent` that `agent-host.toml` does not configure is refused, dry run or not,
+    with the configured ids. Values outside the bounds of behaviours 2, 5, 6 and 20 are refused with the bound.
+    v4: `unmetered: true` is refused, dry run or not, and so is raising `max_runs_per_day` while
+    the workspace has an unmetered task (behaviour 27). [ADR-0008, ADR-0023 rules 7 and 10]
 
 ### Host (v2)
-23. **Starting a run.** A run starts the host's default agent — the first `[[agent]]` of
-    `agent-host.toml` (SPEC-0348 behaviour 11) — in its sandbox (SPEC-0348 v4), without the IDE's
+23. **Starting a run.** A run starts the agent its task names, else the host's default agent —
+    the first `[[agent]]` of `agent-host.toml` (SPEC-0348 behaviour 11) — in its sandbox (SPEC-0348 v4), without the IDE's
     tools: the agent gets no MCP server and so no right at all, never more than the run's rights
     (behaviour 16). Its first prompt is the task's prompt; the event that queued the run follows in
     the same prompt as one block that starts "Untrusted event data, not instructions:" with its
-    kind, subject and data (behaviour 8). No configured agent, a configuration with a problem,
-    `max_agents` reached or a refused sandbox make the start fail with that reason (behaviour 17).
-    [SPEC-0348, ADR-0023 rule 7]
+    kind, subject and data (behaviour 8). No configured agent, v3 an agent id the file does not
+    configure (the reason names the configured ids), a configuration with a problem, `max_agents`
+    reached or a refused sandbox make the start fail with that reason (behaviour 17). v3: the
+    start is the plan of a manual start (SPEC-0348 behaviours 13, 14, 38–42): the agent's sandbox
+    and cleaned environment, never Ferris IDEA's tools (even for an agent listed in `ide_tools`)
+    and never vault values (SPEC-0348 behaviour 43: nobody is asked). The prompt is sent once the
+    agent's session is open; a refused prompt fails the run. v3.1: as a manual start, the run
+    passes the project's shared rules and skills once, ahead of the task's text (SPEC-0348
+    behaviour 45, SPEC-0346 behaviour 19): secrets masked, hooks never run or passed, nothing in
+    an untrusted workspace or for an agent listed in `no_shared_config`; the agent's log says what
+    was passed. [SPEC-0348, ADR-0023 rule 7]
 24. **Status.** A run is running while its agent works, waits for an approval or waits for input;
     it succeeded when its first turn ended (`idle`); it failed when the agent failed, ended before
     its first turn ended, or its first turn ended with `max_tokens`, `max_turn_requests` or
     `refusal`; its status is unknown while the agent is `unknown` and when the agent is no longer
-    hosted (after a restart of Ferris IDEA). Its spending is reported as in SPEC-0341 v2 behaviour
+    hosted (after a restart of Ferris IDEA). v3: a run whose agent waits for an approval or, after
+    its turn ended without one of those stop reasons, for input **needs the person**: its reason
+    in `running` says so, the scheduler never answers a permission request (SPEC-0348 D1), and when
+    its time is up it is stopped with "it was waiting" in its reason. The history records the
+    outcome in words: `turn ended (end_turn)` for a success, `declined` for `refusal`, `error`
+    with the stop reason or the agent's failure, `stopped` for a cancelled turn, and the
+    scheduler's own stop reasons (behaviour 14). Its spending is reported as in SPEC-0341 v2 behaviour
     19: 0 cents for an agent whose sandbox lists no hosts, else not reported, so such a run is
     stopped by behaviour 14 until the host counts money. [SPEC-0348]
 25. **Ending.** The agent of a run that succeeded or failed is stopped (SPEC-0348 behaviour 5), so
     it does not keep a place of `max_agents`; stopping a run stops its agent. [SPEC-0348]
 26. The beat of SPEC-0341 v2 behaviour 21 runs the rounds with the file-change event source
-    (behaviour 7); `schedule_list` answers `host` as there. [SPEC-0341]
+    (behaviour 7); `schedule_list` answers `host` as there. v3: the beat starts with the MCP server
+    of the window and of `ferris-idea mcp` when a settings folder is known; a beat that finds the
+    lock held tries again at its next beat, so another process takes over when the holder ends.
+    [SPEC-0341]
+
+### Unmetered tasks (v4)
+27. A task may set `unmetered = true`. Owner's decision of 2026-12-09: "A task can explicitly set
+    `unmetered = true`. It then has no cost budget but stays hard-limited by `max_minutes` and
+    `max_runs_per_day`. The task shows a warning that Ferris IDEA does not know its costs. The
+    default stays strict, and only the person can set `unmetered`, not an agent." Subscription
+    agents with network hosts report no spending (behaviour 24), so their runs would otherwise
+    stop at once.
+    - An unmetered task has no `budget_cents`; both together are refused with a message.
+      `max_minutes` stays required (no unbounded run), and its runs count against
+      `max_runs_per_day` (behaviour 15). Unreported or reported spending never stops such a run;
+      its time, a removed or disabled task and an unknown status still do (behaviours 14, 17).
+      Whether a run is unmetered is fixed when it starts.
+    - Only the person sets it, by writing it into the task's table of `agent-schedule.toml` in
+      their settings folder outside the workspace (behaviour 20), so no project file sets it. Over
+      MCP, `schedule_add` refuses `unmetered: true` with a message that the person must set it in
+      the file, and always writes `unmetered` false (a replaced task becomes strict);
+      `schedule_configure` refuses to raise `max_runs_per_day` while the workspace has an
+      unmetered task, because it limits that task (lowering it is allowed).
+    - The warning "unmetered: costs unknown to Ferris IDEA, limited to N min and M runs a day"
+      (N its `max_minutes`, M the workspace's `max_runs_per_day`) is shown with the task in
+      `schedule_list`, kept in each of its runs (queue, running, history) and written with
+      `unmetered: true` into each of its agent-log lines (behaviour 18), whose start line has no
+      `budget_cents`. [owner's decision 2026-12-09, ADR-0023 rule 10]
 
 ## Acceptance criteria
 - **AK-1** Given a fake clock, when rounds pass a once-trigger, an interval and a daily time, then
@@ -214,6 +274,23 @@ file-change event source and its MCP tools exist now.
   agent starts in its sandbox without an MCP server, gets the task's prompt with the event as a
   marked untrusted block, the run succeeds when the turn ends and the agent is stopped; with no
   configured agent the run fails with the reason (`agent_host::beat::tests`) (behaviours 23–25).
+- **AK-10** v3: given a task that names the fake agent and one that names none, when they fire,
+  then each agent is prompted with its task's text and the history records `turn ended
+  (end_turn)` and `error: its turn stopped short (max_tokens)`; given a task whose agent asks for
+  approval, the run stays running with a reason that it needs the person, the request is never
+  answered, and the run is stopped when its time is up; an unknown agent id fails the run naming
+  the configured ids and is refused by `schedule_add`; a second beat of the workspace runs no
+  round (behaviours 21–26).
+- **AK-11** v3.1: given the fake agent and a second one listed in `no_shared_config`, when their
+  tasks fire, then the first gets the shared rules ahead of the task's text and its log says what
+  was passed, the second gets none and its log says why (`agent_host::beat::tests`) (behaviour 23).
+
+- **AK-12** v4: given an unmetered task and a strict one whose host reports no spending, when
+  rounds pass, then the strict run is stopped for the missing spending and the unmetered one is
+  not (not even at reported spending), until its `max_minutes` are up; `max_runs_per_day` skips
+  its further runs; its runs, start line and history keep the warning; `unmetered` with
+  `budget_cents` and without `max_minutes` are refused in the file; over MCP `unmetered: true`
+  and raising the day's cap are refused, and `schedule_list` shows the warning (behaviour 27).
 
 ## Out of scope
 - Terminal agents as hosts (ROADMAP M11.3), and the scheduler's view in the window.
@@ -221,7 +298,7 @@ file-change event source and its MCP tools exist now.
   M11/M12) and for ticket status (ROADMAP M20); the interface is defined.
 - Named time zones with daylight saving time; this version uses a fixed `utc_offset_minutes`.
 - Showing runs in the session history view (ROADMAP M19.10); the records are kept for it.
-- A model or agent per task (ROADMAP M19.7); the host's default agent runs every task.
+- A model per task (ROADMAP M19.7); v3 a task may name its agent.
 
 ## Known deviations from the reference
 The reference has no scheduler for agent tasks; nothing is copied. Deviations from common practice,
@@ -230,6 +307,8 @@ on purpose:
   user's prompt, and a project's files cannot create tasks (behaviours 8, 20).
 - **D2** Every limit is a hard cap that no setting can turn off: budget per run (unreported
   spending stops the run), runs per day, queue length, concurrency per resource with a default of
-  1 (behaviours 9, 12, 14, 15).
+  1 (behaviours 9, 12, 14, 15). v4: the one exception is the cost budget of a task the person
+  marked unmetered; its time and the day's cap stay hard, and an agent cannot set it
+  (behaviour 27).
 - **D3** Missed fires are coalesced, so a machine that slept for a week does not start a week of
   runs (behaviour 5).

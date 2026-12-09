@@ -1009,6 +1009,8 @@ pub fn sandbox(folder: &Path, home: Option<&Path>) -> ferris_idea_core::agent_ho
         read: Vec::new(),
         write,
         hosts: vec!["api.anthropic.com".into()],
+        listen_loopback: false,
+        keychain: false,
     }
 }
 

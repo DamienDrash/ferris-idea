@@ -758,7 +758,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Send one request of a `.http` file. Dry run by default: returns the resolved request with `< path` body files read in (workspace only). dry_run=false sends it (needs the `http` right; refused while `{{names}}` are unresolved, a body file is refused, a header or URL contains a line break, or the environment is ambiguous) and returns status, headers, body text (capped at 256 KiB), size, final URL, redirects, time and `notes`. gzip/deflate bodies are decoded (`decoded`). Cookies of earlier responses of this server are sent (in memory only, RFC 6265; `http_cookies`, `clear_http_cookies`); cross-origin redirects drop hand-written credentials and cookies; https-to-http redirects are not followed. A response handler (`> {% … %}`, `> file.js`) runs only when a person approved its script for this project in the window: `script` reports `needs approval` (agents cannot approve), or the approved script's tests, log and changed globals, which later requests resolve `{{name}}` from. Logged in `.ferris-idea/agent-log.jsonl` without headers, body or private values."
+        description = "Send one request of a `.http` file. Dry run by default: returns the resolved request with `< path` body files read in (workspace only). dry_run=false sends it (needs the `http` right; refused while `{{names}}` are unresolved, a body file is refused, a header or URL contains a line break, or the environment is ambiguous) and returns status, headers, body text (capped at 256 KiB), size, final URL, redirects, time and `notes`. gzip/deflate bodies are decoded (`decoded`). Cookies of earlier responses of this server are sent (in memory only, RFC 6265; `http_cookies`, `clear_http_cookies`); cross-origin redirects drop hand-written credentials and cookies; https-to-http redirects are not followed. A header value may hold `{{vault:<handle>}}` (entry with use `http` and the URL's host): the value is put in only when sent, after the person approves the use in the window, only over https or to localhost, and redirects are then not followed; you never see it and echoes come back redacted. A response handler (`> {% … %}`, `> file.js`) runs only when a person approved its script for this project in the window: `script` reports `needs approval` (agents cannot approve), or the approved script's tests, log and changed globals, which later requests resolve `{{name}}` from. Logged in `.ferris-idea/agent-log.jsonl` without headers, body or private values."
     )]
     pub(crate) async fn send_http_request(
         &self,
@@ -791,6 +791,9 @@ impl IdeServer {
         )?;
         let requests = ferris_idea_http::resolve(&parsed, &env.vars);
         let mut request = requests[index].clone();
+        // `{{vault:<handle>}}` in a header value is put in place only when it is sent (SPEC-0353
+        // v3 behaviour 12b).
+        let vaulted = vault_tools::take_vault_marks(&mut request)?;
         let raw = &parsed.requests[index];
         let (settings, mut notes) = (raw.settings.clone(), raw.notes.clone());
         // Bodies from files, form bodies and multipart line ends (SPEC-0046 behaviours 2, 11).
@@ -808,6 +811,7 @@ impl IdeServer {
                 (request, body.err())
             } else {
                 let mut shown = readable.swap_remove(index);
+                vault_tools::take_vault_marks(&mut shown)?;
                 let read = if shown.unresolved.is_empty() {
                     ferris_idea_http::finish_body(&mut shown, dir, self.workspace.root())
                 } else {
@@ -862,12 +866,20 @@ impl IdeServer {
             private.entry(format!("global:{k}")).or_insert(v);
         }
         let (method, url) = (request.method.clone(), request.url.clone());
+        // Each vault value after the scope check and the person's approval; such a request
+        // follows no redirect (SPEC-0353 v3 behaviour 12b).
+        if vaulted {
+            self.vault_fill_headers(&mut request).await?;
+            notes.push(
+                "a header holds a value from the vault, so redirects are not followed".into(),
+            );
+        }
         let options = ferris_idea_http::SendOptions {
             timeout: settings.timeout_secs.map_or(
                 ferris_idea_http::DEFAULT_TIMEOUT,
                 std::time::Duration::from_secs,
             ),
-            follow_redirects: !settings.no_redirect,
+            follow_redirects: !settings.no_redirect && !vaulted,
             accept_codings: true,
         };
         // Cookies of this server's earlier responses (SPEC-0046 v7 behaviour 14).

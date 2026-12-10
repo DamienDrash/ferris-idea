@@ -1004,6 +1004,26 @@ impl Opened {
                     tokio::time::sleep(Duration::from_millis(250)).await;
                 }
             }
+            // bash-language-server reads the saved files in the background, and its reading
+            // replaces that of the texts opened before; it may also have analysed only the last of
+            // them. Its diagnostics do not tell when that read has ended, its log does: then every
+            // opened text is sent again, and the diagnostics waited for below are those of these
+            // texts (SPEC-0042 v29 behaviour 34).
+            if server.candidate.rereads_saved_files {
+                client
+                    .wait_for(crate::lsp::background_read_ended, wait)
+                    .await;
+                let opened = std::iter::once((file, text.as_str()))
+                    .chain(others.iter().map(|(p, _, t)| (p.as_path(), t.as_str())));
+                for (path, again) in opened {
+                    client
+                        .notify(
+                            "textDocument/didChange",
+                            json!({"textDocument": {"uri": file_uri(path), "version": 2}, "contentChanges": [{"text": again}]}),
+                        )
+                        .await?;
+                }
+            }
             // pyright lists the project's files before it publishes the first diagnostics; asked
             // earlier, it answers references and rename from the opened file alone (SPEC-0042 v14
             // behaviour 22).
@@ -1028,20 +1048,6 @@ impl Opened {
                         .is_some_and(|list| from_the_build(&list))
                 {
                     client.wait_for_diagnostics(&uri, REFINE_WAIT.min(wait)).await;
-                }
-                // bash-language-server has meanwhile read the saved file over the opened text
-                // (SPEC-0042 v18 behaviour 34).
-                if published
-                    && server.candidate.rereads_saved_files
-                    && std::fs::read_to_string(file).ok().as_deref() != Some(text.as_str())
-                {
-                    client
-                        .notify(
-                            "textDocument/didChange",
-                            json!({"textDocument": {"uri": uri, "version": 2}, "contentChanges": [{"text": text}]}),
-                        )
-                        .await?;
-                    client.wait_for_diagnostics(&uri, wait).await;
                 }
             }
             Ok::<_, LspError>((capabilities, uri))

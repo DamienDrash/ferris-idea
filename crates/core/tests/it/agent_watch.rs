@@ -6,9 +6,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use ferris_idea_core::Grant;
 use ferris_idea_core::agent_watch::{
-    AgentHost, AgentState, Clock, Liveness, Notice, Observation, Phase, SavedSession, WatchConfig,
-    WatchLog, Watchdog, load_watch_config, load_watch_state, save_watch_config, save_watch_state,
-    watch_files,
+    AgentHost, AgentRecord, AgentState, Clock, Liveness, Notice, Observation, Phase, SavedSession,
+    WatchConfig, WatchLog, Watchdog, acknowledge_saved, load_watch_config, load_watch_state,
+    merge_watch_state, save_watch_config, save_watch_state, watch_files,
 };
 use serde_json::Value;
 
@@ -128,6 +128,7 @@ fn config() -> WatchConfig {
         max_actions: 10,
         budget_cents: None,
         resume: true,
+        stop_when_escalated: false,
     }
 }
 
@@ -584,5 +585,107 @@ fn configuration_and_state_survive_and_are_checked() {
     let (records, problem) = load_watch_state(&state, &ws);
     assert!(records.is_empty());
     assert!(problem.is_some());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn record(phase: Phase) -> AgentRecord {
+    AgentRecord {
+        phase,
+        state: AgentState::Idle,
+        progress: Some(1),
+        progress_at: 0,
+        attempts: 3,
+        actions: 3,
+        action_at: Some(0),
+        escalation: (phase == Phase::Escalated).then(|| "asleep".to_owned()),
+        unknown_noticed: false,
+    }
+}
+
+/// SPEC-0341 AK-10 (v3.1 behaviour 21): an acknowledgement saved while a round runs survives the
+/// round's save, which is merged by agent id; the round's other changes are kept as well.
+#[test]
+fn an_acknowledgement_saved_during_a_round_is_not_lost() {
+    let dir = temp("ack-race");
+    let (ws, state) = (dir.join("ws"), dir.join("agent-watch-state.json"));
+    std::fs::create_dir_all(&ws).unwrap();
+    let saved: BTreeMap<String, AgentRecord> = [
+        ("a".to_owned(), record(Phase::Escalated)),
+        ("b".to_owned(), record(Phase::Escalated)),
+        ("c".to_owned(), record(Phase::Watching)),
+    ]
+    .into();
+    save_watch_state(&state, &ws, &saved).unwrap();
+
+    // The round reads the state ...
+    let (before, _) = load_watch_state(&state, &ws);
+    let mut after = before.clone();
+    after.get_mut("a").unwrap().state = AgentState::Working;
+    after.get_mut("c").unwrap().progress = Some(7);
+    after.insert("d".into(), record(Phase::Watching));
+    // ... the person acknowledges `a` (and `c`, which is not escalated) ...
+    let mut log = FakeLog::default();
+    let acked = acknowledge_saved(
+        &state,
+        &ws,
+        &config(),
+        &["a".into(), "c".into()],
+        100,
+        &mut log,
+    )
+    .unwrap();
+    assert_eq!(acked, ["a"]);
+    assert_eq!(log.lines.len(), 1);
+    // ... and the round saves.
+    merge_watch_state(&state, &ws, &before, &after).unwrap();
+    let (now, problem) = load_watch_state(&state, &ws);
+    assert_eq!(problem, None);
+    assert_eq!(
+        now["a"].phase,
+        Phase::Watching,
+        "the acknowledgement is kept"
+    );
+    assert_eq!(
+        (now["a"].attempts, now["a"].escalation.as_deref()),
+        (0, None)
+    );
+    assert_eq!(now["b"].phase, Phase::Escalated);
+    assert_eq!(now["c"].progress, Some(7), "the round's change is kept");
+    assert!(now.contains_key("d"));
+
+    // Both writers at once, many times: no acknowledgement is lost.
+    let ids: Vec<String> = (0..24).map(|i| format!("agent-{i}")).collect();
+    let all: BTreeMap<String, AgentRecord> = ids
+        .iter()
+        .map(|id| (id.clone(), record(Phase::Escalated)))
+        .collect();
+    save_watch_state(&state, &ws, &all).unwrap();
+    let rounds = {
+        let (state, ws) = (state.clone(), ws.clone());
+        std::thread::spawn(move || {
+            for n in 0..60u64 {
+                let (before, _) = load_watch_state(&state, &ws);
+                let mut after = before.clone();
+                for r in after.values_mut() {
+                    r.progress_at = n + 1;
+                }
+                merge_watch_state(&state, &ws, &before, &after).unwrap();
+            }
+        })
+    };
+    let mut log = FakeLog::default();
+    for id in &ids {
+        let one = std::slice::from_ref(id);
+        let acked = acknowledge_saved(&state, &ws, &config(), one, 100, &mut log).unwrap();
+        assert_eq!(acked, one);
+    }
+    rounds.join().unwrap();
+    let (now, _) = load_watch_state(&state, &ws);
+    let still: Vec<&String> = now
+        .iter()
+        .filter(|(_, r)| r.phase != Phase::Watching)
+        .map(|(id, _)| id)
+        .collect();
+    assert!(still.is_empty(), "acknowledgements lost: {still:?}");
     let _ = std::fs::remove_dir_all(&dir);
 }

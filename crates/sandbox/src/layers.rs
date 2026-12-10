@@ -146,9 +146,9 @@ fn givers(p: Protection, o: Offered) -> Vec<Layer> {
     out
 }
 
-/// Whether a launch with `hosts` may go ahead with what the kernel offers (behaviour 8d), and
-/// which layers give each protection.
-pub fn check(o: Offered, hosts: bool) -> Result<Coverage, Refusal> {
+/// Whether a launch with `hosts`, and with `listen_loopback` (v3.5 behaviour 9a), may go ahead
+/// with what the kernel offers (behaviour 8d), and which layers give each protection.
+pub fn check(o: Offered, hosts: bool, listen_loopback: bool) -> Result<Coverage, Refusal> {
     let refuse = |reason: String| Refusal { offered: o, reason };
     if !o.user_namespaces && o.landlock_abi == 0 {
         return Err(refuse(
@@ -158,6 +158,11 @@ pub fn check(o: Offered, hosts: bool) -> Result<Coverage, Refusal> {
     if hosts && !o.user_namespaces {
         return Err(refuse(
             "the policy has hosts and user namespaces are not available: without the network namespace nothing holds the process to the allowlist proxy (Landlock's TCP rule knows ports, not addresses)".into(),
+        ));
+    }
+    if listen_loopback && !o.user_namespaces {
+        return Err(refuse(
+            "the policy has listen_loopback and user namespaces are not available: without the network namespace nothing holds a listener to the sandbox's own loopback (Landlock's TCP rule knows ports, not addresses, and seccomp refuses inet sockets)".into(),
         ));
     }
     let protections: Vec<(Protection, Vec<Layer>)> =
@@ -191,6 +196,10 @@ mod tests {
         }
     }
 
+    fn check_no_listen(o: Offered, hosts: bool) -> Result<Coverage, Refusal> {
+        check(o, hosts, false)
+    }
+
     fn layers(c: &Coverage, p: Protection) -> Vec<Layer> {
         c.protections
             .iter()
@@ -204,24 +213,24 @@ mod tests {
     #[test]
     fn the_layers_give_every_protection_or_the_launch_is_refused() {
         // Neither user namespaces nor Landlock.
-        let e = check(offered(false, 0), false).unwrap_err();
+        let e = check_no_listen(offered(false, 0), false).unwrap_err();
         assert!(
             e.reason.contains("neither user namespaces nor Landlock"),
             "{e}"
         );
         // Landlock ABI 5 alone leaves signals to nobody.
-        let e = check(offered(false, 5), false).unwrap_err();
+        let e = check_no_listen(offered(false, 5), false).unwrap_err();
         assert!(e.reason.contains("P4 signals and tracing"), "{e}");
         assert!(e.reason.contains("Landlock ABI 6"), "{e}");
         assert!(!e.reason.contains("P1"), "{e}");
         // Landlock ABI 2 alone also leaves truncation outside to nobody.
-        let e = check(offered(false, 2), false).unwrap_err();
+        let e = check_no_listen(offered(false, 2), false).unwrap_err();
         assert!(e.reason.contains("P1 files written"), "{e}");
         // Hosts need the network namespace, whatever Landlock offers.
-        let e = check(offered(false, 9), true).unwrap_err();
+        let e = check_no_listen(offered(false, 9), true).unwrap_err();
         assert!(e.reason.contains("has hosts"), "{e}");
         // Without seccomp nothing gives P6.
-        let e = check(
+        let e = check_no_listen(
             Offered {
                 seccomp: false,
                 ..offered(true, 9)
@@ -234,7 +243,7 @@ mod tests {
         // Namespaces with Landlock 0, 4 and 9, hosts or not.
         for abi in [0, 4, 9] {
             for hosts in [false, true] {
-                let c = check(offered(true, abi), hosts).unwrap();
+                let c = check_no_listen(offered(true, abi), hosts).unwrap();
                 for p in &Protection::ALL[..5] {
                     assert!(layers(&c, *p).contains(&Layer::Namespaces), "{p} {abi}");
                 }
@@ -243,14 +252,14 @@ mod tests {
                 assert_eq!(layers(&c, Protection::P3Network), vec![Layer::Namespaces]);
             }
         }
-        let c = check(offered(true, 9), false).unwrap();
+        let c = check_no_listen(offered(true, 9), false).unwrap();
         assert_eq!(
             layers(&c, Protection::P5LocalServices),
             vec![Layer::Namespaces, Layer::Landlock]
         );
         // Landlock 6 alone, without hosts: seccomp covers the network and the sockets in the file
         // system.
-        let c = check(offered(false, 6), false).unwrap();
+        let c = check_no_listen(offered(false, 6), false).unwrap();
         assert_eq!(layers(&c, Protection::P3Network), vec![Layer::Seccomp]);
         assert_eq!(
             layers(&c, Protection::P5LocalServices),
@@ -258,10 +267,29 @@ mod tests {
         );
         assert_eq!(layers(&c, Protection::P4Signals), vec![Layer::Landlock]);
         // Landlock 9 alone: the sockets in the file system by Landlock itself.
-        let c = check(offered(false, 9), false).unwrap();
+        let c = check_no_listen(offered(false, 9), false).unwrap();
         assert_eq!(
             layers(&c, Protection::P5LocalServices),
             vec![Layer::Landlock]
         );
+    }
+
+    /// SPEC-0347 v3.5 AK-14: `listen_loopback` needs the namespaces layer, whatever Landlock
+    /// offers, and goes ahead with it at Landlock 0, 4 and 9, hosts or not.
+    #[test]
+    fn listen_loopback_needs_the_network_namespace() {
+        for abi in [4, 6, 9] {
+            let e = check(offered(false, abi), false, true).unwrap_err();
+            assert!(e.reason.contains("listen_loopback"), "{e}");
+            assert!(e.reason.contains("user namespaces"), "{e}");
+        }
+        for abi in [0, 4, 9] {
+            for hosts in [false, true] {
+                let c = check(offered(true, abi), hosts, true).unwrap();
+                assert_eq!(layers(&c, Protection::P3Network), vec![Layer::Namespaces]);
+            }
+        }
+        // Without the key nothing changes.
+        assert!(check(offered(false, 9), false, false).is_ok());
     }
 }

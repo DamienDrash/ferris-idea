@@ -656,7 +656,7 @@ const ROUNDS: &[(LanguageId, Round)] = &[
 ];
 
 /// Hand test 12 (`SPEC-0042` v3, `SPEC-0072` v3, `SPEC-0071`, `SPEC-0074`; D59 and the language
-/// label of DEFECTS-2026-11-05): in a `.py`, a `.ts` and a `.java` file of a project without a
+/// label of the defect list of 2026-11-05): in a `.py`, a `.ts` and a `.java` file of a project without a
 /// build file, typing opens the list with the function; ⌘B on its call goes to its declaration;
 /// ⇧F6 renames declaration and call in one go; a type error gets a mark without saving. Each
 /// language is skipped when its server is missing.

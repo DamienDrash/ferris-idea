@@ -45,8 +45,28 @@ async fn agent_watch_status_shows_the_watchdog_without_the_prompt() {
     assert_eq!(status["enabled"], false, "{status}");
     assert_eq!(status["config"]["wake_prompt_set"], false);
     assert_eq!(status["agents"], json!({}));
+    assert_eq!(status["sessions"], json!([]), "SPEC-0341 v4 behaviour 17");
+    assert!(
+        status["sessions_file"]
+            .as_str()
+            .unwrap()
+            .ends_with(".agent-sessions.json"),
+        "{status}"
+    );
     assert_eq!(status["problems"], json!([]));
-    assert!(status["host"].as_str().unwrap().contains("M19.5"));
+    assert!(
+        status["host"]["kind"]
+            .as_str()
+            .unwrap()
+            .contains("scheduled runs included"),
+        "{status}"
+    );
+    assert!(
+        status["host"]["never"]
+            .as_str()
+            .unwrap()
+            .contains("permission request")
+    );
     assert!(
         status["config_file"]
             .as_str()

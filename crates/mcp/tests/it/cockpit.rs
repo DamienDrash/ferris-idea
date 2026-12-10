@@ -1004,11 +1004,6 @@ async fn cockpit_agents_tile_counts_the_inbox() {
 async fn waiting_approvals_counts_the_sessions() {
     use ferris_idea_core::Grant;
     use ferris_idea_core::agent_host::host_file;
-
-    const FAKE: &str = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../core/tests/fixtures/fake-acp-agent.sh"
-    );
     let (mut client, root) = connect_exact(&[Grant::Agents, Grant::Settings], |s, _| s).await;
     let agents = |c: &Value| c["tiles"][0]["values"]["waiting_approvals"].clone();
     let none = json_text(
@@ -1026,7 +1021,8 @@ async fn waiting_approvals_counts_the_sessions() {
     std::fs::write(
         host_file(&root.with_extension("agent-permissions.toml")),
         format!(
-            "max_agents = 1\n\n[[agent]]\nid = \"fake\"\nname = \"Fake agent\"\ncommand = \"/bin/sh\"\nargs = [\"{FAKE}\"]\n"
+            "max_agents = 1\n\n[[agent]]\nid = \"fake\"\nname = \"Fake agent\"\ncommand = \"/bin/sh\"\nargs = [\"{}\"]\n",
+            super::agent_host::fixture("core/tests/fixtures/fake-acp-agent.sh")
         ),
     )
     .unwrap();

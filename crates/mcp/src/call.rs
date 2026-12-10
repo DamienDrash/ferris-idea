@@ -32,11 +32,37 @@ pub async fn call_response(
     tool: &str,
     arguments: Value,
 ) -> Result<Value, String> {
-    // A capability id names its tool (`SPEC-0361` behaviour 16); tool names have no dot.
-    let tool = if tool.contains('.') {
-        crate::capabilities::find(tool).map_or(tool, |c| c.tool.as_str())
-    } else {
-        tool
+    call_response_as(
+        server,
+        "ferris-idea-call",
+        env!("CARGO_PKG_VERSION"),
+        tool,
+        arguments,
+    )
+    .await
+}
+
+/// [`call_response`] as the client `name` `version`: the name the call's events and log lines
+/// carry (`SPEC-0340` v3 behaviour 40: the Change Sets tool window).
+pub async fn call_response_as(
+    server: IdeServer,
+    name: &str,
+    version: &str,
+    tool: &str,
+    arguments: Value,
+) -> Result<Value, String> {
+    // A capability id names its tool (`SPEC-0361` behaviour 16), and one value of a split tool
+    // its bound arguments (v3 behaviour 26); tool names have no dot.
+    let found = tool
+        .contains('.')
+        .then(|| crate::capabilities::resolve(tool))
+        .flatten();
+    let (tool, arguments) = match found {
+        None => (tool, arguments),
+        Some(f) => match crate::capabilities::bound_arguments(f.capability, arguments) {
+            Ok(a) => (f.capability.tool.as_str(), a),
+            Err(given) => return Ok(bound_refusal(f.capability, &given)),
+        },
     };
     let (client_io, server_io) = tokio::io::duplex(1 << 16);
     let serving = tokio::spawn(async move {
@@ -60,7 +86,7 @@ pub async fn call_response(
         "params": {
             "protocolVersion": "2025-06-18",
             "capabilities": {},
-            "clientInfo": {"name": "ferris-idea-call", "version": env!("CARGO_PKG_VERSION")},
+            "clientInfo": {"name": name, "version": version},
         },
     }))
     .await?;
@@ -74,6 +100,37 @@ pub async fn call_response(
     let answer = reply(&mut lines, 2).await?;
     serving.abort();
     Ok(answer)
+}
+
+/// The refusal of a call of a split tool's value that gives the bound argument itself
+/// (`SPEC-0361` v3 behaviour 26), as the server answers an unknown argument (`SPEC-0006` v59
+/// behaviour 21): nothing is done.
+fn bound_refusal(c: &ferris_idea_core::capability::Capability, given: &[String]) -> Value {
+    let known: Vec<&String> = c
+        .input
+        .get("properties")
+        .and_then(Value::as_object)
+        .map(|p| p.keys().collect())
+        .unwrap_or_default();
+    let quoted = given
+        .iter()
+        .map(|g| format!("`{g}`"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let coarse =
+        crate::capabilities::resolve(&c.tool).map_or(c.tool.as_str(), |f| &f.capability.id);
+    json!({
+        "jsonrpc": "2.0", "id": 2,
+        "error": {
+            "code": -32602,
+            "message": format!(
+                "{} has no argument {quoted}: it fixes it ({}); `{coarse}` takes it; nothing was done",
+                c.id,
+                serde_json::to_string(&c.binds).unwrap_or_default()
+            ),
+            "data": {"code": "unknown_argument", "arguments": given, "known": known},
+        },
+    })
 }
 
 /// The tools of `server` (name, description, input schema each), as `tools/list` returns them

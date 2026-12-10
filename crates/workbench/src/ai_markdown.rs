@@ -377,6 +377,93 @@ pub fn openable(url: &str) -> bool {
         && !url.chars().any(|c| c.is_whitespace() || c.is_control())
 }
 
+/// The file of the project at `root` that a `file://` address names, as `root` joined with its
+/// path inside: an existing file only, after `..` and symbolic links are resolved; any other
+/// address, a file outside the project or a folder gives `None` (`SPEC-0363` v1.5 behaviour 43,
+/// hand test 221 finding d).
+pub fn project_file(url: &str, root: &std::path::Path) -> Option<std::path::PathBuf> {
+    let scheme = url.get(..7)?;
+    if !scheme.eq_ignore_ascii_case("file://") {
+        return None;
+    }
+    let rest = &url[7..];
+    let rest = rest.strip_prefix("localhost").unwrap_or(rest);
+    let rest = rest.split(['#', '?']).next().unwrap_or_default();
+    if !rest.starts_with('/') {
+        return None;
+    }
+    let bytes = rest.as_bytes();
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            let hex = std::str::from_utf8(bytes.get(i + 1..i + 3)?).ok()?;
+            decoded.push(u8::from_str_radix(hex, 16).ok()?);
+            i += 3;
+        } else {
+            decoded.push(bytes[i]);
+            i += 1;
+        }
+    }
+    let path = String::from_utf8(decoded).ok()?;
+    if path.chars().any(char::is_control) {
+        return None;
+    }
+    let file = std::path::Path::new(&path).canonicalize().ok()?;
+    let inside = file.strip_prefix(root.canonicalize().ok()?).ok()?;
+    file.is_file().then(|| root.join(inside))
+}
+
+/// One line of agent text with its Markdown links resolved (`SPEC-0363` v1.5 behaviour 43, hand
+/// test 221 finding d): a link to a file of the project at `root` is a link run, any other link
+/// is plain text — its label, with the address in brackets when it differs. Everything else
+/// stays plain text, never bold, italic or code.
+pub fn agent_runs(line: &str, root: &std::path::Path) -> Vec<Run> {
+    let chars: Vec<char> = line.chars().collect();
+    let mut out: Vec<Run> = Vec::new();
+    let mut buf = String::new();
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] == '['
+            && let Some((label, url, next)) = link_at(&chars, i)
+        {
+            let label = if label.trim().is_empty() {
+                url.clone()
+            } else {
+                label
+            };
+            if project_file(&url, root).is_some() {
+                if !buf.is_empty() {
+                    out.push(Run {
+                        text: std::mem::take(&mut buf),
+                        ..Run::default()
+                    });
+                }
+                out.push(Run {
+                    text: label,
+                    link: Some(url),
+                    ..Run::default()
+                });
+            } else if label == url {
+                buf.push_str(&url);
+            } else {
+                buf.push_str(&format!("{label} ({url})"));
+            }
+            i = next;
+            continue;
+        }
+        buf.push(chars[i]);
+        i += 1;
+    }
+    if !buf.is_empty() {
+        out.push(Run {
+            text: buf,
+            ..Run::default()
+        });
+    }
+    out
+}
+
 /// The file name the editors' highlighter takes for a fenced block's language, so the block is
 /// coloured as a file of that language (`SPEC-0138` v4 behaviour 8); `None` when unknown.
 pub fn file_for_language(language: &str) -> Option<&'static str> {
@@ -515,6 +602,55 @@ mod tests {
                 "docs|)."
             ]
         );
+    }
+
+    /// Hand test 221 finding d: a link to a file of the project opens it; any other link is its
+    /// label and address as plain text, never the raw Markdown.
+    #[test]
+    fn agent_links_open_only_project_files() {
+        let base =
+            std::env::temp_dir().join(format!("ferris-idea-md-links-{}", std::process::id()));
+        let root = base.join("ws");
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join("src/a b.txt"), "x").unwrap();
+        std::fs::write(base.join("outside.txt"), "x").unwrap();
+        let root = root.canonicalize().unwrap();
+        let file = |rel: &str| format!("file://{}/{rel}", root.display());
+        assert_eq!(
+            project_file(&file("src/a%20b.txt#L3"), &root),
+            Some(root.join("src/a b.txt"))
+        );
+        for outside in [
+            file("../outside.txt"),
+            file("src"),
+            file("missing.txt"),
+            "file:///etc/passwd".to_owned(),
+            format!(
+                "file://{}/outside.txt",
+                base.canonicalize().unwrap().display()
+            ),
+            "https://example.com/a".to_owned(),
+            "src/a b.txt".to_owned(),
+        ] {
+            assert_eq!(project_file(&outside, &root), None, "{outside}");
+        }
+        let line = format!(
+            "Made [a b.txt]({}), see [docs](https://example.com) and [p](file:///etc/passwd).",
+            file("src/a%20b.txt")
+        );
+        let runs = agent_runs(&line, &root);
+        assert_eq!(
+            plain(&runs),
+            "Made a b.txt, see docs (https://example.com) and p (file:///etc/passwd)."
+        );
+        let links: Vec<_> = runs.iter().filter_map(|r| r.link.as_deref()).collect();
+        assert_eq!(links, [file("src/a%20b.txt").as_str()]);
+        assert!(runs.iter().all(|r| !r.bold && !r.italic && !r.code));
+        assert_eq!(
+            plain(&agent_runs("**not bold** `x`", &root)),
+            "**not bold** `x`"
+        );
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

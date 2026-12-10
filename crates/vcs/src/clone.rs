@@ -4,13 +4,14 @@
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
 use crate::GitError;
-use crate::remote::{auth_failure, git_cmd};
+use crate::remote::{NetworkAuth, apply_auth, auth_failure, git_cmd};
 
 /// How a repository address reaches its host.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -20,6 +21,9 @@ pub enum CloneTransport {
     Https,
     /// `ssh://[user@]host[:port]/path` or `user@host:path`.
     Ssh,
+    /// `http://localhost/path` or `http://127.0.0.1/path`: only with a vault credential, which
+    /// goes over plain HTTP to this machine only (`SPEC-0353` v5 behaviour 12d).
+    Http,
 }
 
 /// A checked repository address: only HTTPS and SSH, never credentials (behaviour 13).
@@ -40,6 +44,13 @@ pub struct CloneSource {
 /// no password. Everything else — `http`, `git`, `file`, `ext::`, local paths, an address or host
 /// that starts with `-`, blanks and control characters — is refused with the reason.
 pub fn check_clone_url(url: &str) -> Result<CloneSource, String> {
+    check_clone_url_with(url, false)
+}
+
+/// [`check_clone_url`], and with `loopback_http` also `http://localhost[:port]/path` and
+/// `http://127.0.0.1[:port]/path`, for a clone with a vault credential (`SPEC-0353` v5 behaviour
+/// 12d). Plain HTTP to any other host stays refused.
+pub fn check_clone_url_with(url: &str, loopback_http: bool) -> Result<CloneSource, String> {
     let url = url.trim();
     if url.is_empty() {
         return Err("Enter the repository's address.".into());
@@ -64,6 +75,26 @@ pub fn check_clone_url(url: &str) -> Result<CloneSource, String> {
         }
         let host = authority.split(':').next().unwrap_or_default();
         (CloneTransport::Https, host.to_owned(), path.to_owned())
+    } else if loopback_http && let Some(rest) = url.strip_prefix("http://") {
+        let (authority, path) = rest.split_once('/').unwrap_or((rest, ""));
+        if authority.contains('@') {
+            return credentials();
+        }
+        if url.contains('?') || url.contains('#') {
+            return Err("The address must not have a query or fragment.".into());
+        }
+        let host = authority
+            .split(':')
+            .next()
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        if host != "localhost" && host != "127.0.0.1" {
+            return Err(format!(
+                "Plain http is cloned only from this machine (localhost, 127.0.0.1), not from \
+                 {host}; use https."
+            ));
+        }
+        (CloneTransport::Http, host, path.to_owned())
     } else if let Some(rest) = url.strip_prefix("ssh://") {
         let (authority, path) = rest.split_once('/').unwrap_or((rest, ""));
         let host_port = match authority.rsplit_once('@') {
@@ -202,22 +233,39 @@ pub struct CloneOutcome {
 }
 
 /// The arguments of `git clone` for `source` into `target`: only the HTTPS and SSH transports
-/// (also for submodules and redirects), no submodules, the progress on the error output.
+/// (also for submodules and redirects), plain HTTP only for a loopback address checked by
+/// [`check_clone_url_with`], no submodules, the progress on the error output.
 pub fn clone_args(source: &CloneSource, target: &Path) -> Vec<String> {
-    vec![
+    let mut args: Vec<String> = vec![
         "-c".into(),
         "protocol.allow=never".into(),
         "-c".into(),
         "protocol.https.allow=always".into(),
         "-c".into(),
         "protocol.ssh.allow=always".into(),
+    ];
+    if source.transport == CloneTransport::Http {
+        args.extend(["-c".into(), "protocol.http.allow=always".into()]);
+    }
+    args.extend([
         "clone".into(),
         "--progress".into(),
         "--no-recurse-submodules".into(),
         "--".into(),
         source.url.clone(),
         target.to_string_lossy().into_owned(),
-    ]
+    ]);
+    args
+}
+
+/// The `git clone` command of [`clone_repository_with`]: the credential options `auth` come
+/// before the subcommand, so the new repository's configuration never holds them.
+fn clone_command(source: &CloneSource, target: &Path, auth: Option<&NetworkAuth>) -> Command {
+    let parent = target.parent().unwrap_or(target);
+    let mut cmd = git_cmd(parent);
+    apply_auth(&mut cmd, auth);
+    cmd.args(clone_args(source, target));
+    cmd
 }
 
 /// Clones `source` into the new folder `target` (behaviour 13). `progress` gets every step;
@@ -229,12 +277,23 @@ pub fn clone_repository(
     target: &Path,
     cancel: &AtomicBool,
     timeout: Duration,
+    progress: impl FnMut(CloneProgress),
+) -> Result<CloneOutcome, GitError> {
+    clone_repository_with(source, target, cancel, timeout, None, progress)
+}
+
+/// [`clone_repository`] with the credential options `auth` of a vault credential session
+/// (`SPEC-0353` v5 behaviour 12d).
+pub fn clone_repository_with(
+    source: &CloneSource,
+    target: &Path,
+    cancel: &AtomicBool,
+    timeout: Duration,
+    auth: Option<&NetworkAuth>,
     mut progress: impl FnMut(CloneProgress),
 ) -> Result<CloneOutcome, GitError> {
     check_new_folder(target).map_err(GitError::Rejected)?;
-    let parent = target.parent().unwrap_or(target);
-    let mut cmd = git_cmd(parent);
-    cmd.args(clone_args(source, target));
+    let mut cmd = clone_command(source, target, auth);
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
@@ -458,6 +517,66 @@ mod tests {
         assert_eq!(
             args[args.len() - 3..],
             ["--", "https://example.org/a/b.git", "/tmp/b"]
+        );
+    }
+
+    /// SPEC-0353 v5 AK-12 (behaviour 12d): plain HTTP only to this machine and only when asked
+    /// for; the credential options stand before `clone`, never as `clone -c`.
+    #[test]
+    fn a_vault_clone_takes_loopback_http_and_puts_its_options_before_clone() {
+        assert!(check_clone_url("http://127.0.0.1:8080/repo.git").is_err());
+        let local = check_clone_url_with("http://127.0.0.1:8080/repo.git", true).unwrap();
+        assert_eq!(
+            (
+                local.transport,
+                local.host.as_str(),
+                local.folder_name.as_str()
+            ),
+            (CloneTransport::Http, "127.0.0.1", "repo")
+        );
+        assert_eq!(
+            check_clone_url_with("http://LocalHost/a/b.git", true)
+                .unwrap()
+                .host,
+            "localhost"
+        );
+        for refused in [
+            "http://example.org/a/b.git",
+            "http://127.0.0.1.example.org/a/b.git",
+            "http://user:pw@127.0.0.1/a/b.git",
+            "http://127.0.0.1/a/b.git?x=1",
+        ] {
+            assert!(check_clone_url_with(refused, true).is_err(), "{refused}");
+        }
+        let https = check_clone_url_with("https://example.org/a/b.git", true).unwrap();
+        assert!(
+            !clone_args(&https, Path::new("/tmp/b"))
+                .contains(&"protocol.http.allow=always".to_owned())
+        );
+        let auth = NetworkAuth {
+            config: vec!["-c".into(), "credential.helper=".into()],
+            env: vec![("FERRIS_IDEA_T".into(), "1".into())],
+            env_remove: vec!["GIT_TRACE_CURL".into()],
+        };
+        let cmd = clone_command(&local, Path::new("/tmp/b"), Some(&auth));
+        let args: Vec<_> = cmd.get_args().filter_map(|a| a.to_str()).collect();
+        let at = |w: &str| args.iter().position(|a| *a == w).unwrap();
+        assert!(at("credential.helper=") < at("clone"));
+        assert!(at("protocol.http.allow=always") < at("clone"));
+        assert!(
+            args[at("clone")..]
+                .iter()
+                .all(|a| *a != "-c" && *a != "--config"),
+            "{args:?}"
+        );
+        let env: Vec<_> = cmd.get_envs().collect();
+        assert!(
+            env.iter()
+                .any(|(k, v)| *k == "FERRIS_IDEA_T" && v.is_some())
+        );
+        assert!(
+            env.iter()
+                .any(|(k, v)| *k == "GIT_TRACE_CURL" && v.is_none())
         );
     }
 

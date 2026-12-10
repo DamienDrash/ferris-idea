@@ -3,7 +3,8 @@
 //! collapsed to "Thought for 6 s", tool rows in our words by ACP kind with their running time, a
 //! check or "failed", the newest plan of a turn as a checklist, and one muted line for mode,
 //! decision and host lines. The agent's standard error is never drawn here. All agent text is
-//! plain text: control codes taken out, secrets masked, long text summarised with Show full text.
+//! plain text: control codes taken out, secrets masked, long text summarised with Show full text;
+//! a Markdown link is its label, and only one to a file of the project opens (v1.5 behaviour 43).
 
 use ferris_idea_core::agent_host::{OutputEntry, ToolCall};
 use ferris_idea_core::ai_sessions::tool_rows;
@@ -11,6 +12,7 @@ use gpui::{AnyElement, Context, Div, FontWeight, div, prelude::*, px};
 
 use super::AiChatView;
 use crate::agents_view::readable;
+use crate::ai_markdown as md;
 use crate::palette::{Palette, Status as Tone};
 use crate::semantics::{Annotated, AxAction, Effect, Role, Semantics};
 use crate::workbench_view::c;
@@ -194,6 +196,7 @@ impl AiChatView {
         let now = ferris_idea_core::ai_sessions::unix_now();
         let mut out = Vec::new();
         let mut speaker = true;
+        let mut counts = super::Counts::default();
         for (seq, item) in items(entries, now) {
             // The speaker line goes with the item it introduces, so every drawn row has the seq
             // of its entry (the transcript keeps the reader's place by it).
@@ -206,8 +209,8 @@ impl AiChatView {
                     speaker = true;
                     Self::you(seq, &masked(&text))
                 }
-                Item::Says(text) => self.text_entry(seq, &text, false, cx),
-                Item::Line(text) => self.text_entry(seq, &text, true, cx),
+                Item::Says(text) => self.text_entry(seq, &text, false, &mut counts, cx),
+                Item::Line(text) => self.text_entry(seq, &text, true, &mut counts, cx),
                 Item::Thought { text, secs } => {
                     let open = self.is_open(seq);
                     let id = format!("ai-thought-{seq}");
@@ -325,12 +328,15 @@ impl AiChatView {
     }
 
     /// A message or a muted line in words; Show full text puts the whole text in the summary's
-    /// place (`SPEC-0357` behaviour 29).
+    /// place (`SPEC-0357` behaviour 29). A Markdown link is its label: one to a file of the
+    /// project opens it, any other is plain text with its address (behaviour 43, hand test 221
+    /// finding d).
     fn text_entry(
         &mut self,
         seq: u64,
         text: &str,
         muted: bool,
+        counts: &mut super::Counts,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let p = Palette::current();
@@ -346,6 +352,38 @@ impl AiChatView {
             }
         };
         let shown = if open { r.full } else { r.summary };
+        let lines: Vec<Vec<md::Run>> = shown
+            .lines()
+            .map(|l| md::agent_runs(l, &self.root))
+            .collect();
+        let linked = lines.iter().flatten().any(|r| r.link.is_some());
+        let shown = lines
+            .iter()
+            .map(|l| md::plain(l))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let body: AnyElement = if linked {
+            div()
+                .flex()
+                .flex_col()
+                .children(lines.iter().map(|l| {
+                    if l.iter().any(|r| r.link.is_some()) {
+                        self.flow(l, counts, cx).into_any_element()
+                    } else {
+                        let line = md::plain(l);
+                        div()
+                            .child(if line.is_empty() {
+                                " ".to_owned()
+                            } else {
+                                line
+                            })
+                            .into_any_element()
+                    }
+                }))
+                .into_any_element()
+        } else {
+            shown.clone().into_any_element()
+        };
         // Show less stands above an open text, which comes to the top of the view, so it stays
         // reachable however long the text is; Show full text stands below the summary.
         let switch = r.shortened.then(|| {
@@ -383,7 +421,7 @@ impl AiChatView {
                             .font_family(crate::fonts::editor_family())
                             .text_xs()
                     })
-                    .child(shown),
+                    .child(body),
             )
             .children(below)
             .into_any_element()

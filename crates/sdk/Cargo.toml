@@ -2,7 +2,7 @@
 name = "ferris-idea-sdk"
 description = "Early preview: call Ferris IDEA's capabilities from Rust over stdio, with stable error codes (the API will change)"
 # Its own version line (SPEC-0366): 0.0.x while the API is a preview, apart from the product's.
-version = "0.0.2"
+version = "0.0.3"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

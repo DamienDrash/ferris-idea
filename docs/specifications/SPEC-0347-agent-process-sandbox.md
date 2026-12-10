@@ -1,6 +1,25 @@
 # SPEC-0347: Sandbox for agent processes on the desktop
 
-- **Version:** 3.2 · **Date:** 2026-12-07 (v3.2 2026-12-07: the launcher's steps as built, behaviour
+- **Version:** 3.9 · **Date:** 2026-12-08 (v3.9 2026-12-08: the owner's decision "Ja, nur neue" —
+  a sandboxed process may create new pseudo-terminal pairs of its own and use them, never an
+  existing terminal of the person; on macOS through the kernel's per-pair sandbox extension, on
+  Linux through a private `devpts` instance in the new root; behaviours 6b, 8h, AK-20; hand test
+  221; v3.8 2026-12-08: certificate trust evaluation for
+  TLS when the policy has hosts, behaviour 6a; v3.7 2026-12-08: the owner's answer "a" to Q3 —
+  `keychain`, an opt-in per agent with a warning, through which `/usr/bin/security` reaches the
+  person's login keychain on macOS; refused on every other system; behaviour 9b, 12b, AK-17,
+  AK-18, residual risk K1; v3.6 2026-12-08: a sandboxed agent still launches
+  no program outside its sandbox; the agent host opens its sign-in page for it through stand-ins
+  inside its write roots, behaviour 16, AK-16, SPEC-0348 v5.3 behaviour 44; the login keychain as
+  question Q3; v3.5 2026-12-08: the owner's answers to Q2 — the
+  macOS key as specified with its residual risks, and on Linux the same key with the same meaning:
+  the launcher brings up loopback in the sandbox's own network namespace, so the listener is
+  reachable from inside the sandbox only; behaviours 8b–8d, 9a, 12a, AK-12, AK-14, AK-15; v3.4
+  2026-12-08: listening on loopback by the person's
+  opt-in, behaviour 9a, with what Seatbelt can and cannot narrow and the residual risks; question
+  Q2; v3.3 2026-12-07: the first process builds the new root as root of the namespaces and gives
+  up root before Landlock, seccomp and the program; `--offered` probes the whole namespace path,
+  behaviour 8g; v3.2 2026-12-07: the launcher's steps as built, behaviour
   8f; the test seam, behaviour 14a; v3.1 2026-12-07: behaviour 8d names seccomp as the layer of P6
   also beside the namespaces; v3 2026-12-06, v2 2026-12-04, v1 2026-11-18)
 - **Changes in v3:** the owner's decision of 2026-12-04 on Linux (Q1 closed): the launcher combines
@@ -28,8 +47,29 @@ per program by a profile with the `userns` rule; Flatpak's own seccomp filter, w
 user namespaces inside an app); own
   tests 2026-11-18 on macOS 27.0.1 (`sandbox-exec` with `(deny default)`: `/usr/bin/true` needs to
   read the directory `/`; `(remote tcp "localhost:PORT")` lets through exactly that loopback port);
+  own tests 2026-12-08 on macOS 27 for behaviour 9a (Seatbelt accepts only `*` or `localhost` as
+  the host of an address; `(local tcp "localhost:*")` for `network-bind` and `network-inbound` lets a
+  process bind and listen on `127.0.0.1`, `::1`, `0.0.0.0` and the machine's interface address
+  alike; `network-inbound` is checked at `listen`, not per accepted peer, and a rule on the remote
+  address has no effect there; `(remote tcp "localhost:*")` lets `connect` reach the machine's own
+  addresses and nothing beyond them; without `network-inbound` `listen` fails, without
+  `network-outbound` the connection to the own listener fails); the owner's decision of 2026-12-08
+  (an agent may open a port of its own on `127.0.0.1`, by opt-in in its own configuration); the
+  owner's answers to Q2 of 2026-12-08 (macOS key accepted with R1–R3: "ja"; Linux: the same
+  everywhere, the agent listens on loopback inside its sandbox); `DOC` (`rtnetlink(7)`:
+  `RTM_NEWLINK` with `IFF_UP` brings an interface up, which needs `CAP_NET_ADMIN` over the network
+  namespace; `network_namespaces(7)`: a new network namespace has only `lo`, down; Landlock ABI 4
+  `LANDLOCK_ACCESS_NET_BIND_TCP` and `LANDLOCK_ACCESS_NET_CONNECT_TCP`, rules per port only);
   ADR-0023 rules 7 (safety rules of MCP tools), 9 and 11 (agent host); ADR-0008 (every feature has
-  an MCP tool); CLAUDE.md rule 12 (security first). No observation of the reference: the
+  an MCP tool); CLAUDE.md rule 12 (security first); the owner's decision of 2026-12-08 on
+  pseudo-terminals ("Ja, nur neue"; the same on every system); own tests 2026-12-08 on macOS
+  27.0.1 for behaviour 6b (`script` needs `pseudo-tty` and reading, writing and `ioctl` on
+  `/dev/ptmx`; the extension `com.apple.sandbox.pty` admits the created pair and not a terminal
+  created by another process, which a plain rule on `/dev/ttys<n>` would admit; `tty` needs the
+  listing of `/dev`; the system profiles in `/System/Library/Sandbox/Profiles` use the same
+  extension for dynamically allocated terminals) and on Linux 6.8 for behaviour 8h (a `devpts`
+  mount with `newinstance,ptmxmode=0666,mode=620` inside a user namespace succeeds and shows
+  only its own terminals; `script`, `stty` and `tty` work in a pair created through it). No observation of the reference: the
   reference has no sandbox for agent processes.
 - **Feature matrix rows:** none (ROADMAP M19.9, harness phase after 1.0).
 
@@ -83,6 +123,31 @@ applied. The policy can be shown and checked over MCP before any agent uses it.
    TCP to the allowlist proxy's loopback port (behaviour 9) and nowhere else. Unix sockets, incoming
    connections and every other network operation stay denied. Paths are written into the profile as
    quoted literals; the quote and the backslash cannot occur (behaviour 2). [DOC, own tests]
+6a. v3.8: When the policy has hosts, the macOS profile also allows looking up exactly
+   `com.apple.trustd` and `com.apple.trustd.agent`, the system's certificate trust evaluation.
+   Without them a TLS client in the sandbox cannot verify a server certificate: the end-to-end TLS
+   through the proxy (behaviour 9) fails with `x509: OSStatus -26276` (observed 2026-12-08 with
+   Antigravity's token request after sign-in). The services evaluate trust and read the system's
+   trust settings; they open no connection and reach no file of the person. A policy without hosts
+   gets neither. [DOC, own tests]
+6b. v3.9: **Pseudo-terminals of its own (the owner's decision of 2026-12-08).** Agents run
+   shell commands in a pseudo-terminal; without one Antigravity (`agy acp`) failed every command
+   with `failed to create PTY: operation not permitted` (hand test 221). Asked whether a
+   sandboxed agent may open pseudo-terminals, new ones only and never the person's existing
+   terminals, the owner answered "Ja, nur neue", and the same on Linux (behaviour 8h). Every
+   macOS profile therefore allows: the `pseudo-tty` operation; reading, writing and `ioctl` on
+   `/dev/ptmx`; reading, writing and `ioctl` on a `/dev/ttys<n>` only together with the sandbox
+   extension `com.apple.sandbox.pty`, which the kernel gives the process for the pair it created
+   through `/dev/ptmx` (inherited by its children) and for no other terminal; and listing the
+   directory `/dev` (names only, no device's contents), which `ttyname` (`tty`) needs to find the
+   new terminal's name. `/dev/tty`, the person's terminals and those of other processes stay
+   closed. This is the smallest set found (own tests, macOS 27): without `pseudo-tty`, or without
+   any one of reading, writing and `ioctl` on `/dev/ptmx`, `openpty` fails; without `ioctl` on
+   the terminal `stty` fails. The rules are in every profile, not behind a key: a pair the
+   process created connects only to itself and reaches nothing outside the sandbox, and an agent
+   without a terminal cannot run commands at all. Terminal `ioctl`s on its own pair (including
+   pushing input with `TIOCSTI`) reach only that pair. [owner's decision 2026-12-08, DOC, own
+   tests]
 7. Seatbelt applies to the program and everything it starts. When `sandbox-exec` cannot apply the
    profile it does not start the program. [DOC]
 
@@ -112,17 +177,21 @@ applied. The policy can be shown and checked over MCP before any agent uses it.
       user namespace that maps only the person's own user and group id, and in it a new mount, PID
       and network namespace. The mount namespace gets a new root, an empty `tmpfs`, into which the
       fixed locations and read roots are bound read-only and the write roots read-write, each at
-      its own path, all `nosuid` and `nodev`; `/dev` holds only the devices of behaviour 5, `/proc`
+      its own path, all `nosuid` and `nodev`; `/dev` holds only the devices of behaviour 5 (v3.9: and
+      the private pseudo-terminals of behaviour 8h), `/proc`
       is that of the new PID namespace; then `pivot_root` and the old root is detached, so nothing
       else of the file system exists inside (P1, P2). The PID namespace shows the program only its
       own processes; the launcher stays its first process, reaps the others, passes `SIGTERM`,
       `SIGINT` and `SIGHUP` on to the program, ends with the program's exit status, and with it
       every process left inside ends (P4). The network namespace has only loopback, so no
-      connection leaves it and abstract Unix sockets outside it are out of reach (P3, P5).
+      connection leaves it and abstract Unix sockets outside it are out of reach (P3, P5); its
+      loopback stays down unless the policy has hosts (behaviour 10) or `listen_loopback`
+      (behaviour 9a, v3.5).
     - **Landlock** at the highest ABI the kernel offers, each right that ABI knows: from ABI 1
       execute, read, write, create and remove for all of the file system, minus the read rights
       below the read roots and fixed locations and all rights below the write roots, from ABI 2 renames across folders, from ABI 3 truncation, from ABI 4 TCP
-      `bind` and `connect` (allowed to no port, except the proxy forwarder's of behaviour 10), from
+      `bind` and `connect` (allowed to no port, except the proxy forwarder's of behaviour 10;
+      v3.5: not restricted by Landlock with `listen_loopback`, behaviour 9a), from
       ABI 5 `ioctl` on devices, from ABI 6 the scopes for signals and abstract Unix sockets, from
       the ABI that adds it the right to connect to Unix sockets in the file system, granted only
       below the write roots. A right the kernel does not know is left out, never treated as an
@@ -140,7 +209,9 @@ applied. The policy can be shown and checked over MCP before any agent uses it.
       (`socketpair` stays allowed); a system call of another architecture's numbering ends the
       process. [DOC, OSS, GEN]
 8c. In this order, each step after the one before succeeded: the namespaces (when available) and
-    the new root; the proxy forwarder of behaviour 10 (when the policy has hosts); `no_new_privs`;
+    the new root; v3.5: loopback brought up in the network namespace (when the policy has
+    `listen_loopback`, behaviour 9a); the proxy forwarder of behaviour 10 (when the policy has
+    hosts); `no_new_privs`;
     Landlock; seccomp; executing the program. Every failure ends the launcher with exit code 125
     and one line on standard error that starts with `ferris-idea-sandbox: refused:` and names the
     step; the program is never executed after a failed step. [GEN]
@@ -153,7 +224,11 @@ applied. The policy can be shown and checked over MCP before any agent uses it.
     - a protection of P1–P6 is given by no available layer (for example Landlock below ABI 6
       without user namespaces leaves P4 to nobody);
     - the policy has hosts and the namespaces layer is not available: Landlock's TCP rule (ABI 4)
-      knows ports, not addresses, so it could not hold a process to the proxy alone.
+      knows ports, not addresses, so it could not hold a process to the proxy alone;
+    - v3.5: the policy has `listen_loopback` and the namespaces layer is not available: without
+      the network namespace no layer could hold the listener to the sandbox's own loopback
+      (Landlock knows ports, not addresses; seccomp refuses inet sockets), so the refusal names
+      `listen_loopback` and the missing namespaces layer.
     There is no setting that starts a program when this check refuses. [GEN, CLAUDE.md rule 12]
 8e. The launcher keeps the workspace's rule `forbid(unsafe_code)`: the system calls are made
     through safe bindings, and the seccomp program is built and loaded by a library chosen in the
@@ -176,6 +251,40 @@ applied. The policy can be shown and checked over MCP before any agent uses it.
     the layers and the protections each gives, which the summary of behaviour 12 carries. Until
     the forwarder of behaviour 10 is built, a policy with hosts is refused on Linux with that
     reason. [GEN]
+
+8g. v3.3: Giving up root. An `execve` by a process whose user id is not 0 in its user namespace
+    drops every capability, so a first process started with the person's own ids mapped could not
+    build the new root. The launcher therefore maps the person's user and group id to 0 in the
+    launch namespaces (only those ids, nothing else); the first process builds the new root with
+    the capabilities this gives, then enters a user namespace below in which only the person's own
+    ids exist, mapped to the person outside, and executes itself again as the same process. That
+    `execve` drops every capability; the launcher refuses unless no effective, permitted,
+    inheritable or ambient capability is left, then applies Landlock (or, at ABI 0 with the
+    namespaces layer, `no_new_privs` alone) and seccomp and starts the program. The mount, PID and
+    network namespaces belong to the namespace above, so nothing inside can change them. The
+    program sees the person's own ids. `--offered` counts the namespaces layer only when a probe
+    through the whole path (namespaces, new root, giving up root, Landlock, seccomp) succeeds,
+    since where AppArmor restricts user namespaces `unshare` succeeds and the mounts fail; without
+    it the launch goes on with Landlock and seccomp alone or is refused by behaviour 8d. [DOC
+    (`user_namespaces(7)`, `capabilities(7)`), GEN]
+
+8h. v3.9: **Pseudo-terminals of its own on Linux** (behaviour 6b, the same decision). With the
+    namespaces layer the first process mounts a new `devpts` instance at `/dev/pts` of the new
+    root (`newinstance,ptmxmode=0666,mode=620`, `nosuid`, `noexec`; no `gid=`, since the `tty`
+    group is not mapped in the user namespace) and makes `/dev/ptmx` a link to `pts/ptmx`. Only
+    the pairs created inside exist in that instance; the host's `/dev/pts`, with the person's
+    terminals, and `/dev/tty` do not exist in the new root. Landlock allows reading, writing and
+    (from ABI 5) device `ioctl`s below `/dev/pts` (no execute, create, remove or listing), only
+    then and only when the instance is mounted. The seccomp filter lets the `ioctl`s of a new pair
+    through (`TIOCGPTN`, `TIOCSPTLCK`, `TIOCGPTPEER`, `TIOCSCTTY`, the `termios` and window size
+    requests); `TIOCSTI` and `TIOCLINUX` stay refused (P6). Where the kernel refuses the `devpts`
+    mount the new root has no pseudo-terminal, as before v3.9: that takes a right away and gives
+    none, so it is not a failure of behaviour 8c. Without the namespaces layer (Landlock and
+    seccomp alone) `/dev/pts` is the host's and Landlock knows paths, not who created a terminal,
+    so no rule could tell a new pair from the person's terminals; there the process gets no
+    pseudo-terminal (deviation from behaviour 6b, as narrow as the layers allow). [owner's
+    decision 2026-12-08, DOC (`pts(4)`, `mount(8)` devpts options, kernel documentation
+    `filesystems/devpts`), own tests]
 
 ### Network allowlist
 9. When the policy has hosts, Ferris IDEA starts an allowlist proxy for that process: an HTTP proxy on
@@ -200,6 +309,96 @@ applied. The policy can be shown and checked over MCP before any agent uses it.
     nothing more. The forwarder lives in the sandbox's namespaces with the same seccomp filter; the
     program cannot trace it (P4, P6). Without hosts there is no socket, no forwarder and loopback
     stays down. [GEN, STD]
+
+9a. v3.4: **Listening on loopback (the owner's decision of 2026-12-08).** A policy may carry
+    `listen_loopback`, a boolean that is false unless given; any other value is refused, like any
+    unknown key. In the agent host only the person sets it, in their own settings file (SPEC-0348
+    behaviour 42); no tool call, workspace file or agent can. It is meant for a program that starts
+    a server of its own on loopback and talks to it, such as an agent that starts its language
+    server on `127.0.0.1:0` and connects to it. With it the process may also listen for TCP
+    connections and connect to TCP listeners on this machine (on Linux: inside its sandbox, v3.5);
+    nothing else changes: no UDP beyond the sandbox (on Linux UDP stays inside it, L1), nothing
+    outward beyond the machine, hosts only through the proxy (behaviour 9), the proxy's refusal of
+    names that resolve to loopback unchanged. [GEN, own tests]
+    - **macOS:** the profile gains exactly `(allow network-bind (local tcp "localhost:*"))`,
+      `(allow network-inbound (local tcp "localhost:*"))` and
+      `(allow network-outbound (remote tcp "localhost:*"))`. These are the narrowest rules Seatbelt
+      can write: it names no address but `*` and `localhost`, and its `localhost` matches, for
+      `bind` and `listen`, every address of the machine (`0.0.0.0` included) and, for `connect`,
+      the machine's own addresses (loopback and its interface addresses), not other machines. The
+      port of a listener bound to port 0 is not known when the profile is written, so the
+      connection cannot be held to the process's own listener either.
+    - **Linux (v3.5, the owner's answer to Q2):** the same key with the same meaning; the agent
+      listens on loopback inside its sandbox. It needs the namespaces layer (behaviour 8d). The
+      sandbox's first process, while it still holds the capabilities of the launch namespaces
+      (behaviour 8g), brings up `lo` of the sandbox's own network namespace with one
+      `RTM_NEWLINK` request (`IFF_UP`) over a `NETLINK_ROUTE` socket and refuses the launch when
+      the kernel does not acknowledge it; nothing else of the network changes: no other interface,
+      no route, no address beyond `lo`'s own `127.0.0.1` and `::1`. Landlock's TCP rights of
+      behaviour 8b are not restricted with the key, since the port of a listener on port 0 is not
+      known in advance and Landlock knows ports, not addresses; the network namespace holds every
+      socket to that loopback. Seccomp is unchanged (inet sockets were already allowed with the
+      namespaces layer). Without the key `lo` stays down and Landlock (ABI 4 and later) allows
+      TCP `bind` and `connect` to no port (behaviour 8b; the launcher sets this right from v3.5
+      on, which earlier versions specified but did not apply).
+    - **What the Linux listener reaches and who reaches it:** the sandbox's loopback is its own:
+      only processes inside the sandbox can connect to the listener, and the process reaches no
+      listener of the machine (the person's databases, development servers, other programs) and
+      nothing outward. None of R1–R3 below holds on Linux. Residual, by design: **L1** within the
+      sandbox, TCP and UDP between its own processes on that loopback are not narrowed to one
+      port (they reach only the sandbox's own processes, which share every other right anyway);
+      **L2** the person's own programs (a browser, Ferris IDEA) cannot reach the listener either,
+      so a server the agent starts for the person to open is not reachable from outside the
+      sandbox on Linux, unlike on macOS. [GEN, DOC (`network_namespaces(7)`, `rtnetlink(7)`)]
+    - **Residual risks on macOS** (stated with the key; accepted by the owner's answer to Q2,
+      2026-12-08):
+      **R1** the process can also bind `0.0.0.0` or an interface address, so a listener can be
+      reachable from other machines on the network unless the system firewall refuses it;
+      **R2** it can connect to every TCP port on this machine, so it reaches local services that
+      listen there (databases, development servers, local APIs of other programs), which the
+      allowlist proxy otherwise keeps from it; **R3** the loopback interface is shared with the
+      host: every other local process, of this user or another, can connect to its listener.
+      The decision named a port of its own on `127.0.0.1`; R1 and R2 go beyond it.
+12a. v3.4: The summary of behaviour 12 carries `listen_loopback`, and the agent host's start entry
+    says `listens on loopback` when it is set (SPEC-0348 behaviour 41); v3.5: on Linux too.
+    [GEN]
+
+9b. v3.7: **The login keychain (the owner's answer "a" to Q3, 2026-12-08).** Asked "a)
+    `keychain = true` als Opt-in pro Agent mit Warnhinweis, oder c) kein Schlüsselbund?", the
+    owner answered "a". Option b (brokering only named items to the agent) proved impossible:
+    agents such as Antigravity reach the keychain through a library that runs
+    `/usr/bin/security find-generic-password` by its absolute path, so a stand-in on `PATH`
+    never runs, and they have no sign-in kept in a file. A policy may therefore carry
+    `keychain`, a boolean that is false unless given; any other value is refused, like any
+    unknown key. In the agent host only the person sets it, in their own settings file (SPEC-0348
+    behaviour 42); no tool call, workspace file or agent can.
+    - **Validation:** with the key the policy needs the home folder, and `<home>/Library/Keychains`
+      must exist; it is resolved to its real path, which must not contain a control character, a
+      `"` or a `\`. Otherwise the entry `keychain` is a problem (behaviour 4).
+    - **macOS:** the profile gains exactly `(allow mach-lookup (global-name
+      "com.apple.SecurityServer"))` and reading and writing, by regular expressions on that
+      folder's real path (written literally, every character but letters, digits and `/` escaped),
+      of the keychain files directly in it (names ending in `.keychain-db`, and the temporary
+      files beside them whose names start with such a name) and of their lock files `.fl<hex>`.
+      No subfolder (the data protection keychain), no other file of the folder, no other Mach
+      service. `/usr/bin/security` runs already, being below `/usr` (behaviour 5). This is the
+      smallest set found by trying, rule by rule, on a throwaway keychain (own tests 2026-12-08,
+      macOS 27): without the security server nothing is found; reading an item needs the
+      keychain file; adding one also needs its lock file and the temporary files beside it.
+    - **Every other system:** there is no macOS login keychain, so validation refuses the key
+      with a named reason and nothing starts; `SandboxCommand` refuses a validated one on any
+      mechanism but Seatbelt as a second line. The Linux equivalent, the Secret Service over the
+      session bus (`org.freedesktop.secrets`), would need the session bus inside the sandbox,
+      which P5 forbids; it is open point Q4, not specified further.
+    - **Residual risk K1** (stated with the key; accepted by the owner's answer "a"): with the key
+      the agent can read every keychain item that the keychain hands to `/usr/bin/security`
+      without a prompt, not only its own — every item whose access list trusts
+      `/usr/bin/security` or every application, in every keychain file of that folder — and add,
+      change or delete such items. Items that ask the person first still ask. The key does not
+      widen files, network or programs beyond that.
+12b. v3.7: The summary of behaviour 12 carries `keychain`; the agent host says "may read your
+    login keychain" in the start entry and shows a warning wherever the agent is shown (SPEC-0348
+    v5.4 behaviour 42, SPEC-0363 v1.4). [GEN]
 
 ### Launch
 11. A launch takes a validated policy, the program, its arguments, its working folder and its
@@ -255,6 +454,17 @@ applied. The policy can be shown and checked over MCP before any agent uses it.
     user namespaces, the launcher works with Landlock and seccomp alone (behaviour 8d) and network
     agents are refused there with that reason. [GEN, SPEC-0354]
 
+### Programs outside the sandbox (v3.6)
+16. A sandboxed process still starts no program outside the sandbox and reaches no system service
+    that would start one for it (on macOS Launch Services, which `open` uses; behaviour 6). For a
+    sign-in page the agent host offers a channel inside the policy instead (SPEC-0348 v5.3
+    behaviour 44, the owner's decision of 2026-12-08): stand-ins of `open` and `xdg-open` first on
+    the process's `PATH` and in `BROWSER`, in a write root, that only write the address into a
+    folder of that write root; Ferris IDEA checks it and opens it on the person's click. The
+    profile and the launcher gain no rule for it. Rejected: a key that lets the process run
+    `/usr/bin/open` itself, which would hand every program the person has to anything inside the
+    sandbox. [owner's decision 2026-12-08, CLAUDE.md rule 12]
+
 ## Acceptance criteria
 - **AK-1** Validation refuses a relative root, a missing root, `/`, the home folder and a folder
   above it, a path with `"`, more than 32 roots, a bare `*`, `*.com`, a wildcard inside a label, a
@@ -297,6 +507,61 @@ applied. The policy can be shown and checked over MCP before any agent uses it.
 
 - **AK-8** v2: the agent host starts a hosted agent only inside this module's sandbox and refuses
   the start with this module's reason (SPEC-0348 v4 AK-12, AK-13) (behaviour 14).
+- **AK-12** v3.4: `listen_loopback` is false unless given and is carried into the validated
+  policy and the launcher's form; `"yes"`, `1`, `null` and an unknown key are refused; the profile
+  gains exactly the three TCP rules on `localhost` with it, with or without hosts, and none without
+  it; v3.5: `SandboxCommand` no longer refuses it on Linux before the launcher's check
+  (`crates/sandbox/src/policy.rs`, `seatbelt.rs` and `lib.rs` tests) (behaviour 9a).
+- **AK-13** v3.4, on macOS: with `listen_loopback` the sandboxed process listens on `127.0.0.1:0`
+  and `[::1]:0` and connects to its own listener; a connection to an address outside the machine
+  and a UDP socket stay denied; without the key binding `127.0.0.1` fails; binding `0.0.0.0`
+  succeeds (R1), so a macOS release that narrows it makes the test fail and the residual risk be
+  revisited (`crates/sandbox/tests/it/macos.rs`) (behaviour 9a).
+- **AK-14** v3.5: the check of behaviour 8d refuses `listen_loopback` without the namespaces layer
+  naming the key, and accepts it with that layer at Landlock 0, 4 and 9; the launcher restricts
+  Landlock's TCP rights (ABI 4 and later) only without the key; the request that brings up `lo` is
+  one `RTM_NEWLINK` with `NLM_F_REQUEST | NLM_F_ACK`, the interface's index and `IFF_UP` in both
+  flags and change mask, and only an acknowledgement with error 0 and the request's sequence number
+  counts (`crates/sandbox/src/layers.rs` tests; `crates/sandbox/src/linux.rs` tests, Linux only)
+  (behaviours 8c, 8d, 9a).
+- **AK-15** v3.5, on Linux with the namespaces layer (tests compiled only on Linux; where the
+  launcher's probe says the layer is missing, the launch must be refused naming
+  `listen_loopback`): with `listen_loopback` the sandboxed process listens on `127.0.0.1:0`,
+  connects to its own listener and passes a byte through, while a connection to a listener of the
+  machine on `127.0.0.1` outside the sandbox fails; without the key binding or connecting on
+  `127.0.0.1` fails (`crates/sandbox/tests/it/linux.rs`) (behaviour 9a).
+
+- **AK-16** v3.6, on macOS (and on Linux where the sandbox can be applied): an agent inside the
+  sandbox that runs `open <address>` from its `PATH` reaches the stand-in, and the host receives
+  the address without any rule added to the profile
+  (`agent_host::tests::a_sign_in_page_the_agent_opens_is_shown_for_the_person`) (behaviour 16).
+
+- **AK-17** v3.7: `keychain` is false unless given; `"yes"`, `1`, `null` and an unknown key are
+  refused; with it validation needs `<home>/Library/Keychains`, carries the resolved folder and
+  the launcher's form carries the key; on macOS the profile gains exactly the security server and
+  the two regular expressions on that folder, and none of them without the key; on every other
+  system validation refuses the key and `SandboxCommand` refuses a validated policy with it on any
+  mechanism but Seatbelt (`crates/sandbox/src/policy.rs`, `seatbelt.rs` and `lib.rs` tests)
+  (behaviour 9b).
+- **AK-18** v3.7, on macOS: with a throwaway keychain file in a throwaway home folder (never the
+  person's own keychains; the search list is put back as it was), a sandboxed
+  `/usr/bin/security find-generic-password` finds the test item and `add-generic-password` adds
+  one with the key; without the key both fail (`crates/sandbox/tests/it/macos.rs`) (behaviour 9b).
+- **AK-19** v3.8, on macOS: a profile for a policy with hosts allows looking up exactly
+  `com.apple.trustd` and `com.apple.trustd.agent`; one without hosts allows neither (behaviour 6a).
+
+- **AK-20** v3.9: every Seatbelt profile allows `pseudo-tty`, `/dev/ptmx` and a `/dev/ttys<n>`
+  only with the extension `com.apple.sandbox.pty`, lists `/dev`, and never names `/dev/tty`
+  (`seatbelt::tests::profile_allows_only_pseudo_terminals_of_its_own`); on macOS a sandboxed
+  `script` creates a new pair and runs `stty` and `tty` in it, while a terminal created outside the
+  sandbox and `/dev/tty` cannot be opened (`macos::seatbelt_allows_new_pseudo_terminals_and_no_existing_one`);
+  on Linux the private instance is a new one with `ptmx` open to the sandbox and terminal rights
+  only (`linux::tests::the_private_pseudo_terminals_are_a_new_instance_with_terminal_rights_only`),
+  the seccomp filter lets a new pair's `ioctl`s through
+  (`seccomp::tests::the_filter_refuses_p6_and_limits_sockets_to_the_layers`), and with the
+  namespaces layer a sandboxed `script` works in a new pair while a terminal created outside and
+  `/dev/tty` cannot be opened; with Landlock alone no pair can be created
+  (`linux::new_pseudo_terminals_only_in_the_private_devpts`) (behaviours 6b, 8h).
 
 ## Out of scope
 - Choosing a policy per agent in the window (the agent host's start in the sandbox and its summary
@@ -306,10 +571,30 @@ applied. The policy can be shown and checked over MCP before any agent uses it.
 - Plain-HTTP forwarding through the proxy (only `CONNECT`), and name resolution inside the sandbox.
 
 ## Known deviations from the reference
-None: the reference has no sandbox for agent processes.
+None: the reference has no sandbox for agent processes. Deviation from the intended design: on
+macOS `listen_loopback` cannot be held to loopback and to the process's own port (behaviour 9a,
+R1–R3; accepted by the owner, Q2). On Linux without the namespaces layer a sandboxed process gets
+no pseudo-terminal, narrower than behaviour 6b (behaviour 8h). On Linux the listener is narrower than the decision's wording
+(reachable from inside the sandbox only, L2).
 
 ## Open questions
-- None. **Q1** (closed 2026-12-04 by the owner): Linux gets no weaker sandbox than macOS — user,
+- **Q4** (open, 2026-12-08): on Linux an agent's sign-in kept through the Secret Service
+  (`org.freedesktop.secrets` on the session bus) cannot be reached inside the sandbox, which
+  allows no Unix socket of the user outside the write roots (P5). A broker of the session bus
+  limited to that service, or a per-agent collection, would be a design of its own; the key is
+  refused on Linux until then (behaviour 9b).
+- **Q3** (closed 2026-12-08 by the owner): agents that keep their sign-in in the macOS login
+  keychain (Antigravity among them) could not read or store it inside the sandbox. Asked "a)
+  `keychain = true` als Opt-in pro Agent mit Warnhinweis, oder c) kein Schlüsselbund?", after
+  option b (brokering named items) proved impossible, the owner answered "a" (behaviour 9b).
+- **Q2** (closed 2026-12-08 by the owner): the decision of 2026-12-08 allows a port of the
+  agent's own on `127.0.0.1`, and Seatbelt cannot hold the key to that (R1, R2). Asked whether to
+  accept this wider grant on macOS for agents the person gives `listen_loopback`, the owner
+  answered "ja"; asked about Linux, the owner answered that it is the same everywhere: when the
+  agent listens inside the sandbox on macOS, it does so on Linux too. So Linux gets the same opt-in
+  key with the same meaning, the launcher brings up the loopback of the sandbox's own network
+  namespace, and the key is not refused (behaviour 9a, v3.5).
+- **Q1** (closed 2026-12-04 by the owner): Linux gets no weaker sandbox than macOS — user,
   mount, PID and network namespaces, Landlock at the best ABI, seccomp, the launcher in the
   packages, network agents through the same proxy (behaviours 8–10, 15); refused only when a
   protection has no layer, and always without both user namespaces and Landlock.

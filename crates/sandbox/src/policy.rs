@@ -25,6 +25,15 @@ pub struct Policy {
     /// Destinations the process may reach (behaviour 3).
     #[serde(default)]
     pub hosts: Vec<String>,
+    /// Whether the process may listen for TCP connections on loopback and connect to them
+    /// (behaviour 9a, v3.4). Off unless the person writes it; never set by a tool call.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub listen_loopback: bool,
+    /// Whether the process may use the person's login keychain through `/usr/bin/security`
+    /// (behaviour 9b, v3.7, macOS only). Off unless the person writes it; never set by a tool
+    /// call.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub keychain: bool,
 }
 
 /// One problem of a policy: the entry it is about and what is wrong.
@@ -101,6 +110,9 @@ pub struct ValidPolicy {
     read: Vec<PathBuf>,
     write: Vec<PathBuf>,
     hosts: Vec<HostRule>,
+    listen_loopback: bool,
+    /// The keychain folder (`<home>/Library/Keychains`, real path) with `keychain`.
+    keychain: Option<PathBuf>,
 }
 
 impl ValidPolicy {
@@ -119,12 +131,24 @@ impl ValidPolicy {
         &self.hosts
     }
 
+    /// Whether the process may listen on loopback (behaviour 9a).
+    pub fn listen_loopback(&self) -> bool {
+        self.listen_loopback
+    }
+
+    /// The folder of the person's login keychain, when the process may use it (behaviour 9b).
+    pub fn keychain(&self) -> Option<&Path> {
+        self.keychain.as_deref()
+    }
+
     /// The policy in its given form with the resolved values, as the Linux launcher reads it.
     pub fn to_policy(&self) -> Policy {
         Policy {
             read: self.read.clone(),
             write: self.write.clone(),
             hosts: self.hosts.iter().map(ToString::to_string).collect(),
+            listen_loopback: self.listen_loopback,
+            keychain: self.keychain.is_some(),
         }
     }
 }
@@ -180,12 +204,51 @@ impl Policy {
                 }),
             }
         }
+        let mut keychain = None;
+        if self.keychain {
+            match keychain_folder(home.as_deref()) {
+                Ok(k) => keychain = Some(k),
+                Err(m) => problems.push(Problem {
+                    entry: "keychain".into(),
+                    message: m,
+                }),
+            }
+        }
         if problems.is_empty() {
-            Ok(ValidPolicy { read, write, hosts })
+            Ok(ValidPolicy {
+                read,
+                write,
+                hosts,
+                listen_loopback: self.listen_loopback,
+                keychain,
+            })
         } else {
             Err(problems)
         }
     }
+}
+
+/// The person's keychain folder `<home>/Library/Keychains`, resolved (behaviour 9b): it must
+/// exist, and its path must be writable into a Seatbelt rule.
+fn keychain_folder(home: Option<&Path>) -> Result<PathBuf, String> {
+    if !cfg!(target_os = "macos") {
+        return Err(crate::KEYCHAIN_ONLY_MACOS.into());
+    }
+    let home = home.ok_or("the keychain needs the home folder, which is not known")?;
+    let dir = home.join("Library").join("Keychains");
+    let real = std::fs::canonicalize(&dir)
+        .map_err(|e| format!("{} cannot be resolved: {e}", dir.display()))?;
+    if real
+        .to_string_lossy()
+        .chars()
+        .any(|c| c.is_control() || c == '"' || c == '\\')
+    {
+        return Err(format!(
+            "{} contains a control character, `\"` or `\\`",
+            real.display()
+        ));
+    }
+    Ok(real)
 }
 
 /// One root: absolute, existing, resolved, not `/`, not the home folder or above it.
@@ -336,6 +399,8 @@ mod tests {
             ],
             write: vec![home.clone(), base.clone()],
             hosts: vec![],
+            listen_loopback: false,
+            keychain: false,
         };
         let found = problems(&bad, Some(&home));
         let entries: Vec<&str> = found.iter().map(|p| p.entry.as_str()).collect();
@@ -359,6 +424,8 @@ mod tests {
                 read: vec![work.join("sub"), link.clone()],
                 write: vec![link.clone(), work.clone()],
                 hosts: vec![],
+                listen_loopback: false,
+                keychain: false,
             }
             .validate(Some(&home))
             .unwrap();
@@ -450,5 +517,83 @@ mod tests {
         assert!(any("127.0.0.1", 9));
         assert!(!any("localhost", 9));
         assert!(!any("127.0.0.2", 9));
+    }
+
+    /// SPEC-0347 v3.4 AK-12: `listen_loopback` is off unless written, a boolean only, carried into
+    /// the validated policy and the launcher's form; an unknown key is refused.
+    #[test]
+    fn listen_loopback_is_off_unless_written_and_a_boolean() {
+        let off: Policy = serde_json::from_str("{}").unwrap();
+        assert!(!off.listen_loopback);
+        assert!(!off.validate(None).unwrap().listen_loopback());
+        assert_eq!(
+            serde_json::to_string(&off).unwrap(),
+            r#"{"read":[],"write":[],"hosts":[]}"#
+        );
+        let on: Policy = serde_json::from_str(r#"{"listen_loopback":true}"#).unwrap();
+        let valid = on.validate(None).unwrap();
+        assert!(valid.listen_loopback());
+        assert!(valid.to_policy().listen_loopback);
+        assert!(
+            serde_json::to_string(&valid.to_policy())
+                .unwrap()
+                .contains(r#""listen_loopback":true"#)
+        );
+        for bad in [
+            r#"{"listen_loopback":"yes"}"#,
+            r#"{"listen_loopback":1}"#,
+            r#"{"listen_loopback":null}"#,
+            r#"{"listen":true}"#,
+            r#"{"listen_all":true}"#,
+        ] {
+            assert!(serde_json::from_str::<Policy>(bad).is_err(), "{bad}");
+        }
+    }
+
+    /// SPEC-0347 v3.7 AK-17: `keychain` is off unless written and a boolean; with it the
+    /// validated policy names the resolved keychain folder below the home folder, and a missing
+    /// home folder or keychain folder is a problem of the entry `keychain`.
+    #[test]
+    fn keychain_is_off_unless_written_and_needs_the_keychain_folder() {
+        let off: Policy = serde_json::from_str("{}").unwrap();
+        assert!(!off.keychain);
+        assert!(off.validate(None).unwrap().keychain().is_none());
+        let dir = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(dir.path()).unwrap();
+        let on: Policy = serde_json::from_str(r#"{"keychain":true}"#).unwrap();
+        let p = problems(&on, None);
+        assert_eq!(p[0].entry, "keychain", "{p:?}");
+        if !cfg!(target_os = "macos") {
+            // Every other system refuses the key, naming it (behaviour 9b).
+            assert_eq!(p[0].message, crate::KEYCHAIN_ONLY_MACOS);
+            std::fs::create_dir_all(home.join("Library/Keychains")).unwrap();
+            assert_eq!(
+                problems(&on, Some(&home))[0].message,
+                crate::KEYCHAIN_ONLY_MACOS
+            );
+            return;
+        }
+        let p = problems(&on, Some(&home));
+        assert!(p[0].message.contains("Library/Keychains"), "{p:?}");
+        std::fs::create_dir_all(home.join("Library/Keychains")).unwrap();
+        let valid = on.validate(Some(&home)).unwrap();
+        assert_eq!(
+            valid.keychain(),
+            Some(home.join("Library/Keychains").as_path())
+        );
+        assert!(valid.to_policy().keychain);
+        assert!(
+            serde_json::to_string(&valid.to_policy())
+                .unwrap()
+                .contains(r#""keychain":true"#)
+        );
+        for bad in [
+            r#"{"keychain":"yes"}"#,
+            r#"{"keychain":1}"#,
+            r#"{"keychain":null}"#,
+            r#"{"keychains":true}"#,
+        ] {
+            assert!(serde_json::from_str::<Policy>(bad).is_err(), "{bad}");
+        }
     }
 }

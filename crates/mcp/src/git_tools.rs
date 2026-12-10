@@ -4,6 +4,62 @@
 
 use crate::*;
 
+use crate::capabilities::{Split, bound, split};
+use crate::effects::{Change as C, Dry, REMOTE, Reach as R, VCS_WRITE};
+
+/// What the changing Git operations change.
+const CHANGES: &[C] = &[C::Files, C::Repository];
+/// What every Git operation reaches: the `git` program.
+const GIT: &[R] = &[R::Process];
+
+/// The tools of this module split into one capability per operation (`SPEC-0361` v3 behaviours
+/// 25, 28). The reading values check no right, as the tools' code decides; the window-only
+/// entries of `git_commit_action` are refused by the tool and are no capability.
+#[rustfmt::skip]
+pub(crate) const TOOL_SPLITS: &[Split] = &[
+    split("git_branch_action", "action", &[
+        bound("delete", Some("delete"), CHANGES, Dry::DryRun(true), GIT, &[VCS_WRITE]),
+        bound("rename", Some("rename"), CHANGES, Dry::DryRun(true), GIT, &[VCS_WRITE]),
+        bound("checkout_revision", Some("checkout_revision"), CHANGES, Dry::DryRun(true), GIT, &[VCS_WRITE]),
+        bound("checkout_and_rebase", Some("checkout_and_rebase"), CHANGES, Dry::DryRun(true), GIT, &[VCS_WRITE]),
+        bound("is_merged", Some("is_merged"), &[], Dry::None, GIT, &[]),
+        bound("compare", Some("compare"), &[], Dry::None, GIT, &[]),
+        bound("diff_worktree", Some("diff-worktree"), &[], Dry::None, GIT, &[]),
+    ]),
+    split("git_commit_action", "action", &[
+        bound("menu", None, &[], Dry::None, GIT, &[]),
+        bound("show_repository", Some("show-repository"), &[], Dry::None, GIT, &[]),
+        bound("compare_local", Some("compare-local"), &[], Dry::None, GIT, &[]),
+        bound("copy_patch", Some("copy-patch"), &[], Dry::None, GIT, &[]),
+        bound("cherry_pick", Some("cherry-pick"), CHANGES, Dry::None, GIT, &[VCS_WRITE]),
+        bound("checkout", Some("checkout"), CHANGES, Dry::None, GIT, &[VCS_WRITE]),
+        bound("reset", Some("reset"), CHANGES, Dry::None, GIT, &[VCS_WRITE]),
+        bound("revert", Some("revert"), CHANGES, Dry::None, GIT, &[VCS_WRITE]),
+        bound("undo", Some("undo"), CHANGES, Dry::None, GIT, &[VCS_WRITE]),
+        bound("edit_message", Some("edit-message"), CHANGES, Dry::None, GIT, &[VCS_WRITE]),
+        bound("fixup", Some("fixup"), CHANGES, Dry::DryRun(true), GIT, &[VCS_WRITE]),
+        bound("squash", Some("squash"), CHANGES, Dry::DryRun(true), GIT, &[VCS_WRITE]),
+        bound("drop", Some("drop"), CHANGES, Dry::None, GIT, &[VCS_WRITE]),
+        bound("push_up_to", Some("push-up-to"), &[C::Repository], Dry::None, &[R::Process, R::Network], &[REMOTE, VCS_WRITE]),
+        bound("new_branch", Some("new-branch"), &[C::Repository], Dry::None, GIT, &[VCS_WRITE]),
+        bound("new_tag", Some("new-tag"), &[C::Repository], Dry::None, GIT, &[VCS_WRITE]),
+    ]),
+    split("git_rebase", "action", &[
+        bound("onto", None, CHANGES, Dry::DryRun(true), GIT, &[VCS_WRITE]),
+        bound("continue", Some("continue"), CHANGES, Dry::None, GIT, &[VCS_WRITE]),
+        bound("abort", Some("abort"), CHANGES, Dry::None, GIT, &[VCS_WRITE]),
+        bound("skip", Some("skip"), CHANGES, Dry::None, GIT, &[VCS_WRITE]),
+    ]),
+    split("git_stash", "action", &[
+        bound("list", Some("list"), &[], Dry::None, GIT, &[]),
+        bound("show", Some("show"), &[], Dry::None, GIT, &[]),
+        bound("push", Some("push"), CHANGES, Dry::None, GIT, &[VCS_WRITE]),
+        bound("apply", Some("apply"), CHANGES, Dry::None, GIT, &[VCS_WRITE]),
+        bound("pop", Some("pop"), CHANGES, Dry::None, GIT, &[VCS_WRITE]),
+        bound("drop", Some("drop"), CHANGES, Dry::None, GIT, &[VCS_WRITE]),
+    ]),
+];
+
 #[tool_router(router = git_router, vis = "pub(crate)")]
 impl IdeServer {
     #[tool(
@@ -418,7 +474,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Fetch a remote (default: all) and prune deleted remote branches. Updates only remote-tracking branches, no local branch or file. Needs the user-granted `remote` right. Git never prompts: missing credentials fail at once with auth_required; an SSH remote without a post-quantum key exchange is refused with ssh_refusal; only Git over SSH to Azure DevOps may use a classical one (setting git.ssh.allowClassicKexForAzureDevOps), reported as pq: false with pq_notice. Logged in `.ferris-idea/agent-log.jsonl`."
+        description = "Fetch a remote (default: all) and prune deleted remote branches. Updates only remote-tracking branches, no local branch or file. Needs the user-granted `remote` right. Git never prompts: missing credentials fail at once with auth_required; an SSH remote without a post-quantum key exchange is refused with ssh_refusal; only Git over SSH to Azure DevOps may use a classical one (setting git.ssh.allowClassicKexForAzureDevOps), reported as pq: false with pq_notice. Logged in `.ferris-idea/agent-log.jsonl`. `vault` (a handle with use `git`, HTTPS remote) gives the entry's value to Git as the password after the person allows it; you never see it, and `vault` in the result says whether Git took it."
     )]
     pub(crate) async fn git_fetch(
         &self,
@@ -426,11 +482,21 @@ impl IdeServer {
     ) -> Result<CallToolResult, McpError> {
         self.require(ferris_idea_core::Grant::Remote).await?;
         self.apply_git_ssh_setting();
+        if args.vault.is_some() && args.remote.is_none() {
+            return Err(McpError::invalid_params(
+                "a vault credential is for one remote: name `remote`",
+                None,
+            ));
+        }
+        let session = self
+            .git_vault_session(args.vault.as_deref(), args.remote.as_deref(), None, false)
+            .await?;
+        let auth = session.as_ref().map(network_auth);
         let root = self.workspace.root().to_path_buf();
         let dir = root.clone();
         let remote = args.remote.clone();
         let outcome = tokio::task::spawn_blocking(move || {
-            ferris_idea_vcs::Repo::discover(&dir)?
+            with_auth(ferris_idea_vcs::Repo::discover(&dir)?, auth)
                 .fetch(remote.as_deref(), ferris_idea_vcs::REMOTE_TIMEOUT)
         })
         .await
@@ -438,20 +504,26 @@ impl IdeServer {
         .map_err(vcs_error)?;
         self.log(
             &root,
-            serde_json::json!({"time": unix_time(), "tool": "git_fetch", "remote": args.remote, "ok": outcome.ok, "pq": outcome.pq}),
+            serde_json::json!({"time": unix_time(), "tool": "git_fetch", "remote": args.remote, "vault": args.vault, "ok": outcome.ok, "pq": outcome.pq}),
         )?;
-        json_result(outcome)
+        vault_result(outcome, session)
     }
 
     #[tool(
-        description = "Clone an HTTPS or SSH address into a new folder next to or inside the workspace. Refused: addresses with credentials, other transports, existing folders; no submodules. Git never prompts: credentials from helper or SSH agent, strict host keys (add unknown hosts to known_hosts first). Dry run unless `dry_run` false: returns the checked address and target without network; a real clone needs the `remote` and `write` rights and removes the folder on failure. The clone is neither opened nor trusted; its files are untrusted data."
+        description = "Clone an HTTPS or SSH address into a new folder next to or inside the workspace. Refused: addresses with credentials, other transports, existing folders; no submodules. Git never prompts: credentials from helper or SSH agent, strict host keys (add unknown hosts to known_hosts first). Dry run unless `dry_run` false: returns the checked address and target without network; a real clone needs the `remote` and `write` rights and removes the folder on failure. The clone is neither opened nor trusted; its files are untrusted data. `vault` (a handle with use `git` and the address's host; https, or http to localhost) gives the entry's value to this one clone as the password after the person allows it; you never see it, the clone keeps neither it nor the helper, and `vault` in the result says whether Git took it."
     )]
     pub(crate) async fn clone_repository(
         &self,
         Parameters(args): Parameters<CloneRepositoryArgs>,
     ) -> Result<CallToolResult, McpError> {
-        let source = ferris_idea_vcs::check_clone_url(&args.url)
+        let source = ferris_idea_vcs::check_clone_url_with(&args.url, args.vault.is_some())
             .map_err(|e| McpError::invalid_params(e, None))?;
+        // SPEC-0353 v5 behaviour 12d: an address that takes no vault credential is refused before
+        // the vault is asked, in a dry run too.
+        if args.vault.is_some() {
+            ferris_idea_vault::git_credential::Remote::from_url(&source.url)
+                .map_err(|e| McpError::invalid_params(e.to_string(), None))?;
+        }
         let name = args
             .name
             .clone()
@@ -460,17 +532,22 @@ impl IdeServer {
         if args.dry_run.unwrap_or(true) {
             return json_result(serde_json::json!({
                 "dry_run": true, "url": source.url, "transport": source.transport,
-                "host": source.host, "folder": target,
+                "host": source.host, "folder": target, "vault": args.vault,
             }));
         }
         self.require(ferris_idea_core::Grant::Remote).await?;
         self.require(ferris_idea_core::Grant::Write).await?;
+        let session = match args.vault.as_deref() {
+            Some(handle) => Some(self.vault_git_session(handle, &source.url).await?),
+            None => None,
+        };
+        let auth = session.as_ref().map(network_auth);
         let timeout = std::time::Duration::from_secs(args.timeout_s.unwrap_or(600).clamp(1, 3600));
         let (s, t) = (source.clone(), target.clone());
         let outcome = tokio::task::spawn_blocking(move || {
             let mut steps: Vec<ferris_idea_vcs::CloneProgress> = Vec::new();
             let cancel = std::sync::atomic::AtomicBool::new(false);
-            ferris_idea_vcs::clone_repository(&s, &t, &cancel, timeout, |p| {
+            ferris_idea_vcs::clone_repository_with(&s, &t, &cancel, timeout, auth.as_ref(), |p| {
                 if steps.last().map(|l| &l.phase) != Some(&p.phase) {
                     steps.push(p);
                 }
@@ -479,17 +556,33 @@ impl IdeServer {
         })
         .await
         .map_err(|e| McpError::internal_error(e.to_string(), None))?;
-        // The address holds no credentials (checked above), so it may stand in the log.
+        // The address holds no credentials (checked above), so it may stand in the log; of the
+        // vault entry only the handle does.
         self.log(
             self.workspace.root(),
             serde_json::json!({"time": unix_time(), "tool": "clone_repository", "url": source.url,
-                               "folder": target, "ok": outcome.is_ok()}),
+                               "folder": target, "vault": args.vault, "ok": outcome.is_ok()}),
         )?;
-        let outcome = outcome.map_err(vcs_error)?;
-        json_result(serde_json::json!({
+        // The session ends here, removing its socket; its outcome goes into the answer.
+        let vault = session.map(|s| s.outcome().label());
+        let outcome = match outcome {
+            Ok(o) => o,
+            Err(e) => {
+                let e = vcs_error(e);
+                return Err(match vault {
+                    Some(v) => McpError::new(e.code, format!("{} (vault: {v})", e.message), e.data),
+                    None => e,
+                });
+            }
+        };
+        let mut result = serde_json::json!({
             "dry_run": false, "url": source.url, "folder": outcome.0.folder,
             "phases": outcome.1.iter().map(|p| &p.phase).collect::<Vec<_>>(),
-        }))
+        });
+        if let Some(v) = vault {
+            result["vault"] = v.into();
+        }
+        json_result(result)
     }
 
     #[tool(
@@ -518,7 +611,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Pull the current branch: fetch, then merge the upstream (fast-forward or merge commit); a conflicting merge is reported, not attempted. `rebase=true` replays own commits onto it (conflicts stop for `git_rebase`); `reset=true` moves the branch to it, dropping own commits (`dropped`), keeping local changes. `info` lists incoming commits and files. Dry run by default: previews offline against the last fetch; dry_run=false needs the `remote` right and is logged."
+        description = "Pull the current branch: fetch, then merge the upstream (fast-forward or merge commit); a conflicting merge is reported, not attempted. `rebase=true` replays own commits onto it (conflicts stop for `git_rebase`); `reset=true` moves the branch to it, dropping own commits (`dropped`), keeping local changes. `info` lists incoming commits and files. Dry run by default: previews offline against the last fetch; dry_run=false needs the `remote` right and is logged. `vault` (a handle with use `git`, HTTPS remote) gives the entry's value to Git as the password after the person allows it; you never see it, and `vault` in the result says whether Git took it."
     )]
     pub(crate) async fn git_pull(
         &self,
@@ -578,12 +671,16 @@ impl IdeServer {
         // Changes the working tree: refused while an editor has unsaved changes (SPEC-0220 v2
         // behaviour 9).
         self.refuse_unsaved_under(self.workspace.root())?;
+        let session = self
+            .git_vault_session(args.vault.as_deref(), None, None, false)
+            .await?;
+        let auth = session.as_ref().map(network_auth);
         let root = self.workspace.root().to_path_buf();
         let dir = root.clone();
         let rebase = args.rebase.unwrap_or(false);
         let reset = args.reset.unwrap_or(false);
         let outcome = tokio::task::spawn_blocking(move || {
-            let repo = ferris_idea_vcs::Repo::discover(&dir)?;
+            let repo = with_auth(ferris_idea_vcs::Repo::discover(&dir)?, auth);
             if reset {
                 repo.reset_to_upstream(false, ferris_idea_vcs::REMOTE_TIMEOUT)
             } else if rebase {
@@ -606,13 +703,14 @@ impl IdeServer {
                 "rebased": outcome.rebase.as_ref().map(|r| r.ok),
                 "reset": outcome.reset.as_ref().map(|r| r.ok),
                 "dropped": outcome.dropped,
+                "vault": args.vault,
             }),
         )?;
-        json_result(outcome)
+        vault_result(outcome, session)
     }
 
     #[tool(
-        description = "Push a local branch (default current) to a remote (default its upstream's, else origin). Dry run by default: lists the commits the remote lacks, offline; dry_run=false needs the `remote` right. No plain force push: `force_with_lease` overwrites only if the remote branch still points at the given commit. Rejections return git's reason; missing credentials fail with auth_required. Azure DevOps SSH may report `pq: false`. Logged."
+        description = "Push a local branch (default current) to a remote (default its upstream's, else origin). Dry run by default: lists the commits the remote lacks, offline; dry_run=false needs the `remote` right. No plain force push: `force_with_lease` overwrites only if the remote branch still points at the given commit. Rejections return git's reason; missing credentials fail with auth_required. Azure DevOps SSH may report `pq: false`. Logged. `vault` (a handle with use `git`, HTTPS remote) gives the entry's value to Git as the password after the person allows it; you never see it, and `vault` in the result says whether Git took it."
     )]
     pub(crate) async fn git_push(
         &self,
@@ -645,6 +743,7 @@ impl IdeServer {
                 "remote": remote,
                 "commits": commits,
                 "force_with_lease": args.force_with_lease,
+                "vault": args.vault,
             }));
         }
         self.require(ferris_idea_core::Grant::Remote).await?;
@@ -699,8 +798,17 @@ impl IdeServer {
                 None,
             ));
         }
+        let session = self
+            .git_vault_session(
+                args.vault.as_deref(),
+                args.remote.as_deref(),
+                args.branch.as_deref(),
+                true,
+            )
+            .await?;
+        let auth = session.as_ref().map(network_auth);
         let outcome = tokio::task::spawn_blocking(move || {
-            let repo = ferris_idea_vcs::Repo::discover(&dir)?;
+            let repo = with_auth(ferris_idea_vcs::Repo::discover(&dir)?, auth);
             match options {
                 Some(o) => repo.push_with(&o, ferris_idea_vcs::REMOTE_TIMEOUT),
                 None => repo.push(
@@ -723,9 +831,10 @@ impl IdeServer {
                 "command": outcome.command,
                 "ok": outcome.ok,
                 "updates": outcome.updates,
+                "vault": args.vault,
             }),
         )?;
-        json_result(outcome)
+        vault_result(outcome, session)
     }
 
     #[tool(
@@ -980,4 +1089,91 @@ impl IdeServer {
         .await
         .map_err(|e| McpError::internal_error(e.to_string(), None))?
     }
+}
+
+impl IdeServer {
+    /// The vault credential session of a `git_fetch`, `git_pull` or `git_push` with `vault`
+    /// (`SPEC-0353` v4 behaviour 12c): the remote is `remote`, else the upstream's remote of
+    /// `branch` (default the current one), else `origin`; its fetch or push URL decides the
+    /// destination. `None` without a handle.
+    async fn git_vault_session(
+        &self,
+        handle: Option<&str>,
+        remote: Option<&str>,
+        branch: Option<&str>,
+        push: bool,
+    ) -> Result<Option<ferris_idea_vault::git_credential::Session>, McpError> {
+        let Some(handle) = handle else {
+            return Ok(None);
+        };
+        // The repository is not `Send`: it is gone before the vault asks the person.
+        let url = {
+            let repo = self.repo()?;
+            let name = match remote {
+                Some(r) => r.to_owned(),
+                None => repo
+                    .tracking()
+                    .map_err(vcs_error)?
+                    .into_iter()
+                    .find(|t| branch.map_or(t.current, |b| t.branch == b))
+                    .and_then(|t| t.upstream)
+                    .and_then(|u| u.split('/').next().map(str::to_owned))
+                    .unwrap_or_else(|| "origin".into()),
+            };
+            let found = repo
+                .remotes()
+                .map_err(vcs_error)?
+                .into_iter()
+                .find(|r| r.name == name)
+                .ok_or_else(|| McpError::invalid_params(format!("no remote `{name}`"), None))?;
+            if push {
+                found.push_url
+            } else {
+                found.fetch_url
+            }
+        };
+        Ok(Some(self.vault_git_session(handle, &url).await?))
+    }
+}
+
+/// The Git options of a vault credential session (`SPEC-0353` v4 behaviour 12c).
+fn network_auth(
+    session: &ferris_idea_vault::git_credential::Session,
+) -> ferris_idea_vcs::NetworkAuth {
+    ferris_idea_vcs::NetworkAuth {
+        config: session.config(),
+        env: session.env(),
+        env_remove: ferris_idea_vault::git_credential::REMOVED_ENV
+            .iter()
+            .map(|v| (*v).to_owned())
+            .collect(),
+    }
+}
+
+fn with_auth(
+    repo: ferris_idea_vcs::Repo,
+    auth: Option<ferris_idea_vcs::NetworkAuth>,
+) -> ferris_idea_vcs::Repo {
+    match auth {
+        Some(auth) => repo.with_network_auth(auth),
+        None => repo,
+    }
+}
+
+/// `outcome` with `vault`: whether Git took the credential (`given`, `not asked`, `refused: …`).
+/// The session ends here, removing its socket.
+fn vault_result(
+    outcome: impl Serialize,
+    session: Option<ferris_idea_vault::git_credential::Session>,
+) -> Result<CallToolResult, McpError> {
+    let Some(session) = session else {
+        return json_result(outcome);
+    };
+    let mut value =
+        serde_json::to_value(outcome).map_err(|e| McpError::internal_error(e.to_string(), None))?;
+    if let Some(map) = value.as_object_mut() {
+        map.insert("vault".into(), session.outcome().label().into());
+    }
+    drop(session);
+    json_result(value)
 }

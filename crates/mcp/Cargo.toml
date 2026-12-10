@@ -48,7 +48,7 @@ tokio-util = { workspace = true }
 tower-service = "0.3"
 serde = { workspace = true }
 serde_json = "1"
-sha2 = "0.10"
+sha2 = "0.11"
 # The agent benchmark's task and script files (SPEC-0345).
 toml.workspace = true
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "io-std", "io-util", "net", "time", "sync", "process"] }
@@ -59,7 +59,8 @@ ferris-idea-remote = { workspace = true, features = ["test-host"] }
 wat = "1"
 ferris-idea-host.workspace = true
 duckdb.workspace = true
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "io-util"] }
+# `test-util`: tests of task lifetimes run on paused, deterministic time (`tasks.rs`).
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "io-util", "test-util"] }
 # Approved scripts run inside the test process (SPEC-0046 v7 AK-17).
 ferris-idea-http-script = { workspace = true, features = ["in-process"] }
 

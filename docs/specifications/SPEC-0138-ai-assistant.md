@@ -1,6 +1,8 @@
 # SPEC-0138: AI Assistant with an endpoint of the user's choice
 
-- **Version:** 8 · **Date:** 2026-12-01 (v8: the window's layout, its Escape rule and Enter while an
+- **Version:** 8.1 · **Date:** 2026-12-08 (v8.1: a `file://` link to an existing file of the
+  project opens that file in the editor on click, without the confirmation; behaviour 7, after
+  hand test 221 finding d, SPEC-0363 v1.5) · 2026-12-01 (v8: the window's layout, its Escape rule and Enter while an
   answer arrives are specified by [SPEC-0363](SPEC-0363-ai-chat-window.md), the AI Chat window with
   sessions, a request dock, a prompt queue and an agent inbox; behaviours 4, 10 and 11 are replaced
   there as its section "Changes to other specifications" lists) · 2026-11-30 (v1 2026-11-02; v2: the keychain is read and written off the
@@ -85,7 +87,10 @@ goes decided by the user alone. Ferris IDEA ships no provider, no account and no
    an open fence is already a code block. Marks that are no Markdown (`snake_case`, `2 * 3`,
    `\*`) stay text. **Links** open only after confirmation: a click shows the address with Open
    and Cancel; only `http` and `https` addresses open, in the system browser; anything else
-   (`file:`, `javascript:`) is named and not opened. [STD, OBS-0063]
+   (`file:`, `javascript:`) is named and not opened. **v8.1:** a `file://` address of an existing
+   file inside the project (after `..` and symbolic links are resolved) opens that file in the
+   editor on click, as a file of the project opens from the Project view; every other `file:`
+   address stays named and unopened. [STD, OBS-0063, hand test 221 finding d]
 8. **(v4) Code blocks** (OBS-0063 A2): a header naming the language of the fence (`text`
    without one) with **Copy** (to the clipboard), **Insert at Caret** (into the active editor at
    its caret), **Replace Selection** (in place of the active editor's selection; without one the

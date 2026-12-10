@@ -924,6 +924,8 @@ mod tests {
             )],
             env: vec![],
             sandbox: Default::default(),
+            env_from_vault: Default::default(),
+            worktree: true,
         };
         let p = plan(&def, root, |n| std::env::var_os(n)).unwrap();
         // The queue's rules are tested on every machine: where the sandbox cannot be applied,

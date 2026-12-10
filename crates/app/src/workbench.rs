@@ -256,6 +256,8 @@ fn run_started(root: Option<PathBuf>, file: Option<PathBuf>, selftest: bool, cx:
     cx.on_app_quit(|_| {
         ferris_idea_core::arm_quit_deadline();
         ferris_idea_core::end_all_runs(std::time::Duration::from_millis(500));
+        // Local model servers it started end too (SPEC-0350 v2 behaviour 27).
+        ferris_idea_core::local_model_server::stop_all(std::time::Duration::from_millis(500));
         async {}
     })
     .detach();

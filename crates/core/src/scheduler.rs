@@ -208,6 +208,18 @@ fn yes() -> bool {
     true
 }
 
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn is_zero(v: &u64) -> bool {
+    *v == 0
+}
+
+/// The warning of an unmetered task (v4 behaviour 27).
+pub fn unmetered_warning(max_minutes: u64, max_runs_per_day: u32) -> String {
+    format!(
+        "unmetered: costs unknown to Ferris IDEA, limited to {max_minutes} min and {max_runs_per_day} runs a day"
+    )
+}
+
 /// A task the user defined (behaviour 1).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -227,13 +239,21 @@ pub struct TaskDef {
     /// The resources a run occupies.
     #[serde(default = "default_resources")]
     pub resources: Vec<String>,
-    /// Budget of one run in cents.
+    /// Budget of one run in cents; 0 (absent) only with `unmetered`.
+    #[serde(default, skip_serializing_if = "is_zero")]
     pub budget_cents: u64,
     /// Longest run in minutes.
     pub max_minutes: u64,
+    /// v4 behaviour 27: no cost budget, only `max_minutes` and `max_runs_per_day`; set only by
+    /// the person in the file, never over MCP.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unmetered: bool,
     /// The rights a run may use.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub rights: BTreeSet<Grant>,
+    /// The `[[agent]]` of `agent-host.toml` a run starts (v3 behaviour 23); none: the first one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
     /// Whether it fires.
     #[serde(default = "yes")]
     pub enabled: bool,
@@ -372,13 +392,22 @@ impl TaskDef {
         check_name("the task id", &self.id, &[])?;
         let at = |e: String| format!("task `{}`: {e}", self.id);
         check_prompt(&self.prompt).map_err(at)?;
+        if let Some(agent) = &self.agent {
+            check_name("the agent id", agent, &[]).map_err(at)?;
+        }
         if self.priority > PRIORITY_MAX {
             return Err(at(format!(
                 "`priority` is {}; it must be from 0 to {PRIORITY_MAX}",
                 self.priority
             )));
         }
-        in_bounds("budget_cents", self.budget_cents, BUDGET_BOUNDS).map_err(at)?;
+        if !self.unmetered {
+            in_bounds("budget_cents", self.budget_cents, BUDGET_BOUNDS).map_err(at)?;
+        } else if self.budget_cents != 0 {
+            return Err(at(
+                "`unmetered = true` and `budget_cents` exclude each other: an unmetered task has no cost budget; remove one of them".into(),
+            ));
+        }
         in_bounds("max_minutes", self.max_minutes, MINUTES_BOUNDS).map_err(at)?;
         if self.resources.len() > MAX_RESOURCES {
             return Err(at(format!(
@@ -421,6 +450,12 @@ impl Schedule {
     /// The task `id`.
     pub fn task(&self, id: &str) -> Option<&TaskDef> {
         self.task.iter().find(|t| t.id == id)
+    }
+
+    /// The warning of `task` when it is unmetered (v4 behaviour 27).
+    pub fn warning(&self, task: &TaskDef) -> Option<String> {
+        task.unmetered
+            .then(|| unmetered_warning(task.max_minutes, self.max_runs_per_day))
     }
 
     /// The first value outside the bounds, unknown dependency or cycle, in words (behaviours 2
@@ -617,6 +652,8 @@ pub struct RunRequest {
     pub max_minutes: u64,
     /// The event that queued it, to be shown to the agent as untrusted content.
     pub untrusted: Option<UntrustedEvent>,
+    /// The agent the task names; none: the host's first one (v3 behaviour 23).
+    pub agent: Option<String>,
 }
 
 /// What the host says about a run (behaviour 14).
@@ -627,8 +664,18 @@ pub enum RunStatus {
         /// Cents spent.
         spent_cents: Option<u64>,
     },
+    /// It runs but needs the person, e.g. for an approval the scheduler never gives (v3
+    /// behaviour 24); the run keeps its budget and time.
+    Waiting {
+        /// What it waits for.
+        why: String,
+        /// Cents spent.
+        spent_cents: Option<u64>,
+    },
     /// It ended well.
     Succeeded {
+        /// How, e.g. "its turn ended"; empty: "the agent finished".
+        outcome: String,
         /// Cents spent.
         spent_cents: Option<u64>,
     },
@@ -731,6 +778,12 @@ pub struct Run {
     /// Its longest time, fixed at the start.
     #[serde(default)]
     pub max_minutes: u64,
+    /// Whether it runs without a cost budget, fixed at the start (v4 behaviour 27).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unmetered: bool,
+    /// That Ferris IDEA does not know its costs, for an unmetered run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warning: Option<String>,
     /// The resources it occupies, fixed at the start.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub resources: Vec<String>,
@@ -856,6 +909,10 @@ impl Scheduler {
         if let Some(s) = run.spent_cents {
             l["spent_cents"] = json!(s);
         }
+        if let Some(w) = &run.warning {
+            l["unmetered"] = json!(true);
+            l["warning"] = json!(w);
+        }
         l
     }
 
@@ -930,9 +987,12 @@ impl Scheduler {
             };
             let status = host.status(&id);
             let (spent, ended) = match &status {
-                RunStatus::Succeeded { spent_cents } => (
+                RunStatus::Succeeded {
+                    outcome,
+                    spent_cents,
+                } => (
                     *spent_cents,
-                    Some((RunState::Succeeded, "succeeded", String::new())),
+                    Some((RunState::Succeeded, "succeeded", outcome.clone())),
                 ),
                 RunStatus::Failed {
                     reason,
@@ -941,13 +1001,20 @@ impl Scheduler {
                     *spent_cents,
                     Some((RunState::Failed, "failed", reason.clone())),
                 ),
-                RunStatus::Running { spent_cents } => (*spent_cents, None),
+                RunStatus::Running { spent_cents } | RunStatus::Waiting { spent_cents, .. } => {
+                    (*spent_cents, None)
+                }
                 RunStatus::Unknown => (None, None),
             };
             let run = &mut self.state.active[i];
             if spent.is_some() {
                 run.spent_cents = spent;
             }
+            // A run that needs the person says so (v3 behaviour 24).
+            run.reason = match &status {
+                RunStatus::Waiting { why, .. } => Some(why.clone()),
+                _ => None,
+            };
             if let Some((state, action, reason)) = ended {
                 let reason = if reason.is_empty() {
                     "the agent finished".to_owned()
@@ -966,6 +1033,8 @@ impl Scheduler {
                 Some("the host cannot tell its status, so its spending cannot be checked".into())
             } else {
                 match spent {
+                    // The person's unmetered task: no cost budget (v4 behaviour 27).
+                    _ if run.unmetered => None,
                     None => {
                         Some("the host reports no spending, so the budget cannot be checked".into())
                     }
@@ -978,6 +1047,12 @@ impl Scheduler {
             };
             match stop {
                 Some(reason) => {
+                    let reason = match &status {
+                        RunStatus::Waiting { why, .. } => {
+                            format!("{reason}; it was waiting: {why}")
+                        }
+                        _ => reason,
+                    };
                     let reason = match host.stop(&id, &reason) {
                         Ok(()) => reason,
                         Err(e) => format!("{reason}; stopping failed: {e}"),
@@ -1138,6 +1213,8 @@ impl Scheduler {
             spent_cents: None,
             budget_cents: task.budget_cents,
             max_minutes: task.max_minutes,
+            unmetered: task.unmetered,
+            warning: self.schedule.warning(task),
             resources: task.resources.clone(),
             rights: BTreeSet::new(),
             event: event.map(UntrustedEvent::from),
@@ -1259,6 +1336,8 @@ impl Scheduler {
                 Ok(()) => {}
             }
             let rights: BTreeSet<Grant> = task.rights.intersection(&self.grants).copied().collect();
+            self.state.active[i].unmetered = task.unmetered;
+            self.state.active[i].warning = self.schedule.warning(&task);
             let run = &self.state.active[i];
             let request = RunRequest {
                 run: run.id.clone(),
@@ -1268,10 +1347,16 @@ impl Scheduler {
                 budget_cents: task.budget_cents,
                 max_minutes: task.max_minutes,
                 untrusted: run.event.clone(),
+                agent: task.agent.clone(),
             };
             let mut l = self.line(run, "started", "it may start", now);
+            if let Some(agent) = &task.agent {
+                l["agent"] = json!(agent);
+            }
             l["rights"] = json!(rights.iter().map(|g| g.name()).collect::<Vec<_>>());
-            l["budget_cents"] = json!(task.budget_cents);
+            if !task.unmetered {
+                l["budget_cents"] = json!(task.budget_cents);
+            }
             l["max_minutes"] = json!(task.max_minutes);
             l["prompt_chars"] = json!(task.prompt.chars().count());
             let dropped: Vec<&str> = task.rights.difference(&rights).map(|g| g.name()).collect();

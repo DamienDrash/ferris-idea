@@ -12,7 +12,7 @@ languages (C/C++, Kotlin, Go, Rust, Ruby), frameworks (Spring, Vue, browser debu
 AI, containers, remote, plugins, settings, the app itself, and Git beyond commit (see the end).
 
 Sources of the status: the "Stand" entries of round 5 in the internal hand-test log, [PARITY.md](PARITY.md) and
-DEFECTS-2026-11-05. "Agent" means an agent run with computer
+defect list of 2026-11-05. "Agent" means an agent run with computer
 use or the reference driver. Harness tests run a window without the screen in
 `crates/workbench/tests/`: the new ones of this list are in `workflow_a_beta_handtests.rs` (a
 program of its own, with the language server pool and safe mode on as in the application), older
@@ -73,7 +73,7 @@ needing a screen run before the beta: 14 (the 11 open ones and the missing parts
 application: js-debug gives the function's source with line breaks, and the value drawn after the
 line could not be laid out (hand test 20). Fixed in SPEC-0091 v22 (behaviour 13, AK-27).
 
-**Findings of passed tests** (DEFECTS-2026-11-05) addressed on `main` since: D17 (#295), D25
+**Findings of passed tests** (defect list of 2026-11-05) addressed on `main` since: D17 (#295), D25
 (#304), D24 (`.venv` left out of project searches), D28 in part (a quick fix for an array printed as
 text; the one for `==` on boxed values not traced), D36 (jdtls writes no metadata into the project). Not traced to a fix: the smaller
 notes of 49 (field choice of Generate, now hand test 215), 54 (popup instead of the dialog), 73

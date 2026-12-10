@@ -28,8 +28,9 @@ pub use authors::{
 };
 pub use branch_ops::{ChangedPath, RECENT_BRANCHES, StashOptions, Tag, UpdateInfo};
 pub use clone::{
-    CloneOutcome, CloneProgress, CloneSource, CloneTransport, check_clone_url, check_new_folder,
-    clone_args, clone_repository, new_project, parse_progress,
+    CloneOutcome, CloneProgress, CloneSource, CloneTransport, check_clone_url,
+    check_clone_url_with, check_new_folder, clone_args, clone_repository, clone_repository_with,
+    new_project, parse_progress,
 };
 pub use diff::{
     DiffRow, LineChange, LineChangeKind, UnifiedRow, WordRanges, apply_change, change_at_line,
@@ -52,8 +53,8 @@ pub use ops::{
     TodoAction, TodoEntry,
 };
 pub use remote::{
-    Outgoing, PullOutcome, PushOptions, PushPreview, REMOTE_TIMEOUT, RefUpdate, Remote,
-    RemoteOutcome, Tracking, valid_branch_name,
+    NetworkAuth, Outgoing, PullOutcome, PushOptions, PushPreview, REMOTE_TIMEOUT, RefUpdate,
+    Remote, RemoteOutcome, Tracking, valid_branch_name,
 };
 pub use resolve::{
     ConflictRegion, Outcome, Side, merge_model, merge_open, merge_outcome, merge_result,

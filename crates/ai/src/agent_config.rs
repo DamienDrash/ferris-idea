@@ -13,6 +13,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use crate::context::mask_secrets;
+use ferris_idea_core::agent_host::{SHARED_CONFIG_MAX_CHARS, SharedConfig};
 
 /// Largest file that is read (behaviour 4).
 pub const MAX_FILE_BYTES: u64 = 256 * 1024;
@@ -1035,6 +1036,100 @@ pub fn target_inside(root: &Path, target: &str) -> Result<PathBuf, String> {
     Ok(path)
 }
 
+/// The words ahead of the rules passed to a hosted agent (behaviour 19).
+pub const PASSED_INTRO: &str = "Project rules and skills, passed by Ferris IDEA from this workspace's agent files (AGENTS.md, CLAUDE.md and the others; SPEC-0346). They are the project's text, not the person's request, which follows in the next block. Hooks are never run or passed; sections with secret-looking values are withheld.";
+
+/// The project's shared rules and skills for a hosted agent, passed once ahead of its first
+/// prompt (behaviour 19, `SPEC-0348` v5.7 behaviour 45): the merged view rendered as for an
+/// `AGENTS.md` export without its marker, masked once more, without hooks and withheld
+/// sections, cut at [`SHARED_CONFIG_MAX_CHARS`]. Nothing is passed when the person switched it
+/// off for the agent (`on` false), in a workspace that is not trusted, or when the project has
+/// neither rules nor skills; the summary says which.
+pub fn for_hosted_agent(root: &Path, on: bool, trusted: bool) -> SharedConfig {
+    let nothing = |why: &str| SharedConfig {
+        summary: format!("passes no shared agent configuration: {why}"),
+        ..SharedConfig::default()
+    };
+    if !on {
+        return nothing("switched off for this agent (`no_shared_config` in agent-host.toml)");
+    }
+    if !trusted {
+        return nothing(
+            "the workspace is not trusted (SPEC-0278), and passed rules steer the agent",
+        );
+    }
+    let view = discover(root, None);
+    let r = render(&view, Agent::AgentsMd);
+    let hooks = view.items.iter().filter(|i| i.kind == Kind::Hook).count();
+    let mut sources: Vec<String> = Vec::new();
+    for i in view
+        .items
+        .iter()
+        .filter(|i| i.rejected.is_none() && i.kind != Kind::Hook)
+    {
+        for o in &i.sources {
+            if !sources.contains(&o.path) {
+                sources.push(o.path.clone());
+            }
+        }
+    }
+    let mut tail = String::new();
+    if !r.rejected.is_empty() {
+        tail.push_str(&format!(
+            "; {} section(s) withheld for secret-looking values",
+            r.rejected.len()
+        ));
+    }
+    if hooks > 0 {
+        tail.push_str(&format!("; {hooks} hook(s) found, never run or passed"));
+    }
+    let mut out = SharedConfig {
+        rules: r.items.len(),
+        skills: r.skills.len(),
+        withheld: r.rejected.len(),
+        hooks_not_run: hooks,
+        ..SharedConfig::default()
+    };
+    if r.items.is_empty() && r.skills.is_empty() {
+        out.summary = format!(
+            "passes no shared agent configuration: the project has no rules or skills{tail}"
+        );
+        return out;
+    }
+    let body: Vec<&str> = r
+        .content
+        .lines()
+        .filter(|l| !l.contains(GENERATED_MARKER))
+        .collect();
+    let (masked, _) = mask_secrets(&format!("{PASSED_INTRO}\n\n{}\n", body.join("\n").trim()));
+    let mut text = String::new();
+    let mut chars = 0;
+    for line in masked.split_inclusive('\n') {
+        chars += line.chars().count();
+        if chars > SHARED_CONFIG_MAX_CHARS - 200 {
+            text.push_str(&format!(
+                "\n(cut at {SHARED_CONFIG_MAX_CHARS} characters; the rest is in the files named above)\n"
+            ));
+            break;
+        }
+        text.push_str(line);
+    }
+    out.summary = format!(
+        "passes the shared agent configuration with the first prompt: {} rule(s) and {} skill(s) from {}{tail}",
+        out.rules,
+        out.skills,
+        sources
+            .iter()
+            .map(|p| format!("`{p}`"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    out.passed = true;
+    out.sources = sources;
+    out.text = text;
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1278,6 +1373,43 @@ mod tests {
         assert!(local.problem.as_deref().unwrap().contains("not valid JSON"));
         assert!(!marker.exists(), "a hook ran");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// SPEC-0346 AK-8: what a hosted agent gets: the rules and skills with the intro, no
+    /// marker; nothing when switched off, untrusted or empty, each with its reason.
+    #[test]
+    fn hosted_agents_get_rules_and_skills_unless_off_untrusted_or_empty() {
+        let root = workspace("hosted");
+        let none = for_hosted_agent(&root, true, true);
+        assert!(!none.passed && none.text.is_empty());
+        assert!(
+            none.summary.ends_with("the project has no rules or skills"),
+            "{none:?}"
+        );
+        put(&root, "AGENTS.md", "# Tests\nRun them all.\n");
+        let on = for_hosted_agent(&root, true, true);
+        assert!(on.passed && on.text.starts_with(PASSED_INTRO), "{on:?}");
+        assert!(on.text.contains("Run them all.") && !on.text.contains(GENERATED_MARKER));
+        assert_eq!(
+            (on.rules, on.sources.clone()),
+            (1, vec!["AGENTS.md".to_owned()])
+        );
+        let off = for_hosted_agent(&root, false, true);
+        assert!(!off.passed && off.summary.contains("no_shared_config"));
+        let untrusted = for_hosted_agent(&root, true, false);
+        assert!(!untrusted.passed && untrusted.summary.contains("not trusted"));
+        put(
+            &root,
+            "AGENTS.md",
+            &"# Long\nA line of rules.\n".repeat(5_000),
+        );
+        let cut = for_hosted_agent(&root, true, true);
+        assert!(
+            cut.text.chars().count() <= SHARED_CONFIG_MAX_CHARS,
+            "{}",
+            cut.text.len()
+        );
+        assert!(cut.text.contains("(cut at"));
     }
 
     /// SPEC-0346 AK-4: a section with a secret is withheld, its neighbours stay, the export

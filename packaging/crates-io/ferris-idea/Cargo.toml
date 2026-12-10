@@ -3,7 +3,7 @@ name = "ferris-idea"
 description = "Early preview: the Rust library of Ferris IDEA, calling its capabilities over the ferris-idea program (re-exports ferris-idea-sdk; the API will change)"
 # The version of ferris-idea-sdk it re-exports; the two are published together, the SDK first
 # (SPEC-0366 v2 behaviour 19).
-version = "0.0.2"
+version = "0.0.3"
 edition = "2024"
 rust-version = "1.89"
 license = "Apache-2.0"
@@ -24,7 +24,7 @@ name = "ferris_idea"
 path = "src/lib.rs"
 
 [dependencies]
-ferris-idea-sdk = "=0.0.2"
+ferris-idea-sdk = "=0.0.3"
 
 [lints.rust]
 unsafe_code = "forbid"

@@ -2,7 +2,7 @@
 # Roadmap fragments (AGENTS.md rules 4 and 13, decision of 2026-11-26): a pull request writes what it
 # changes in ROADMAP.md as `roadmap.d/<branch>.md` (or `<PR number>.md`) instead of editing the
 # line of its item, which nearly every pull request did: on 2026-11-26 16 of 17 open pull requests
-# conflicted in ROADMAP.md after a few merges. A fragment holds one line per item:
+# conflicted in ROADMAP.md after a few merges. A fragment holds at most one line per item:
 #
 #   - [x] M10.2 — Beleg: SPEC-0361 v1, 14 Tests in `crates/capabilities` (#PR)
 #   - [~] M6.13 — in Arbeit: Debug-Adapter auf dem Host über das Backend (#PR)
@@ -11,11 +11,14 @@
 # `[x]` ticks the item, `[~]` marks it as in progress, a line without a box only adds its text. The
 # text is appended to the item's line in ROADMAP.md after "; ". `(#PR)` stands for the number of a
 # numbered fragment, or of the squash commit on main that added a branch fragment, as in
-# scripts/changelog.sh.
+# scripts/changelog.sh. Several fragments may each add a line for the same item (two pull requests
+# advancing M19.4 each write their own fragment, never into the other's): assemble appends them in
+# the order their fragments were added on HEAD, oldest first, each with its own number, and a `[~]`
+# never takes back a tick.
 #
 # Usage:
 #   scripts/roadmap.sh check      checks every fragment (scripts/check-docs.sh runs it): line format,
-#                                 an item id that ROADMAP.md knows, each item once in all fragments,
+#                                 an item id that ROADMAP.md knows, each item once per fragment,
 #                                 no `[~]` for an item that is ticked already
 #   scripts/roadmap.sh assemble   applies every fragment to ROADMAP.md and deletes it: sets the box,
 #                                 appends the text, and raises a milestone's "erfüllt: N" where N is
@@ -78,10 +81,11 @@ def parse(path):
 def check(root):
     lines = (root / 'ROADMAP.md').read_text(encoding='utf-8').splitlines()
     known = items(lines)
-    problems, seen = [], {}
+    problems = []
     for path in fragments(root):
         entries, p = parse(path)
         problems += p
+        seen = {}
         for box, item, _text, where in entries:
             if item not in known:
                 problems.append(f'{where}: ROADMAP.md has no item {item}')
@@ -89,7 +93,7 @@ def check(root):
             if len(known[item]) > 1:
                 problems.append(f'{where}: ROADMAP.md has item {item} {len(known[item])} times')
             if item in seen:
-                problems.append(f'{where}: item {item} again (first at {seen[item]}); one line per item')
+                problems.append(f'{where}: item {item} again (first at {seen[item]}); one line per item and fragment')
             else:
                 seen[item] = where
             if box == '~' and ITEM.match(lines[known[item][0]]).group(1) == 'x':
@@ -97,23 +101,36 @@ def check(root):
     return problems
 
 
-def merged_number(root, path):
-    """The pull request number of the squash commit on HEAD that added `path`, or None."""
-    rel = path.relative_to(root).as_posix() if path.is_absolute() else path.as_posix()
+def added(root):
+    """{fragment name: (position, subject)} of the newest commit on HEAD that added the fragment;
+    a higher position is a later commit. Empty outside a git repository."""
     try:
-        out = subprocess.run(['git', 'log', '-1', '--diff-filter=A', '--format=%s', 'HEAD', '--', rel],
-                             cwd=root, capture_output=True, text=True, check=True).stdout.strip()
+        out = subprocess.run(['git', 'log', '--topo-order', '--reverse', '--diff-filter=A', '--name-only',
+                              '--format=%x00%s', 'HEAD', '--', 'roadmap.d'],
+                             cwd=root, capture_output=True, text=True, check=True).stdout
     except (OSError, subprocess.CalledProcessError):
-        return None
-    m = SQUASH.search(out)
-    return m.group(1) if m else None
+        return {}
+    found = {}
+    for position, commit in enumerate(out.split('\0')[1:]):
+        subject, _, names = commit.partition('\n')
+        for name in names.split():
+            if name.startswith('roadmap.d/'):
+                found[name[len('roadmap.d/'):]] = (position, subject)
+    return found
+
+
+def merge_order(files, commits):
+    """The fragments in the order their commits landed, oldest first; fragments no commit on HEAD
+    added (not committed yet) follow in name order, numbered ones first."""
+    late = len(commits) and max(position for position, _ in commits.values()) + 1
+    return sorted(files, key=lambda p: commits.get(p.name, (late, ''))[0])
 
 
 def apply(lines, box, item, text):
     """Sets the box of `item` and appends `text` to its line, in place."""
     i = items(lines)[item][0]
     line = lines[i]
-    if box:
+    if box and not (box == '~' and line[3] == 'x'):
         line = line[:3] + box + line[4:]
     if text not in line:
         line = line.rstrip() + '; ' + text
@@ -137,10 +154,12 @@ def assemble(root):
     problems = check(root)
     if problems:
         return problems
-    files = fragments(root)
+    commits = added(root)
+    files = merge_order(fragments(root), commits)
     numbers, missing = {}, []
     for p in files:
-        numbers[p] = p.stem if p.stem.isdigit() else merged_number(root, p)
+        squash = SQUASH.search(commits[p.name][1]) if p.name in commits else None
+        numbers[p] = p.stem if p.stem.isdigit() else squash.group(1) if squash else None
         if numbers[p] is None and '#PR' in p.read_text(encoding='utf-8'):
             missing.append(f'{p}: writes "#PR" but no squash commit "… (#N)" on this branch added it')
     if missing:
@@ -207,16 +226,22 @@ def selftest():
         (frag / '12.md').write_text('- [x] M2.2 — Beleg: 3 Tests (#PR)\n\n- M2.3 — zweiter Teil (#PR)\n')
         (frag / 'some-branch.md').write_text('- [x] M3.2 — Beleg: d\n- [x] M1.2 — Beleg: e\n- [x] M4.2 — f\n')
         assert check(tmp) == [], check(tmp)
-        (frag / 'bad.md').write_text('- [x] M4.1 — no such item\n- [x] M2.2 — again\n- [~] M1.1 — back\n'
+        (frag / 'bad.md').write_text('- [x] M4.1 — no such item\n- M2.10 — x\n- [x] M2.10 — again\n'
+                                     '- [~] M1.1 — back\n'
                                      'text\n- [y] M2.10 — box\n- [x] M2 — milestone\n- [x] M2.10 —\n')
         p = check(tmp)
         assert any('has no item M4.1' in x for x in p), p
-        assert any('item M2.2 again' in x for x in p), p
+        assert any('item M2.10 again' in x for x in p), p
+        assert not any('M2.2' in x for x in p), 'a line of another fragment counted as a repeat'
         assert any('take the tick back' in x for x in p), p
         assert sum('a line is' in x for x in p) == 4, p
         (frag / 'bad.md').write_text('')
         assert any('no line in it' in x for x in check(tmp)), check(tmp)
         (frag / 'bad.md').unlink()
+        # Another fragment may add its own line for an item one fragment names already.
+        (frag / 'other-branch.md').write_text('- M2.2 — zweiter Beitrag\n')
+        assert check(tmp) == [], check(tmp)
+        (frag / 'other-branch.md').unlink()
         (frag / 'Bad Name.md').write_text('- M2.3 — x\n')
         assert any('name it' in x for x in check(tmp)), check(tmp)
         (frag / 'Bad Name.md').unlink()
@@ -241,7 +266,48 @@ def selftest():
         (frag / '13.md').write_text('- [x] M3.2 — Beleg: d\n')
         assert assemble(tmp) == []
         assert '- [x] **M3.2 Open** — geplant; Beleg: d' in (tmp / 'ROADMAP.md').read_text(encoding='utf-8')
-        print('selftest: ok')
+    finally:
+        shutil.rmtree(tmp)
+    merge_order_selftest()
+    print('selftest: ok')
+
+
+def merge_order_selftest():
+    """Several fragments for one item, in a git repository: appended in the order their commits
+    landed, each with the number of its own squash commit."""
+    tmp = pathlib.Path(tempfile.mkdtemp())
+    env = {'GIT_CONFIG_GLOBAL': '/dev/null', 'GIT_CONFIG_NOSYSTEM': '1', 'HOME': str(tmp),
+           'GIT_AUTHOR_NAME': 't', 'GIT_AUTHOR_EMAIL': 't@example.invalid',
+           'GIT_COMMITTER_NAME': 't', 'GIT_COMMITTER_EMAIL': 't@example.invalid',
+           'PATH': '/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin'}
+
+    def git(*args):
+        subprocess.run(['git', '-c', 'core.hooksPath=/dev/null', '-c', 'commit.gpgsign=false', *args],
+                       cwd=tmp, env=env, capture_output=True, check=True)
+
+    def commit(name, body, subject):
+        (tmp / 'roadmap.d' / name).write_text(body, encoding='utf-8')
+        git('add', '-A')
+        git('commit', '-q', '-m', subject)
+
+    try:
+        (tmp / 'ROADMAP.md').write_text(ROADMAP, encoding='utf-8')
+        (tmp / 'roadmap.d').mkdir()
+        git('init', '-q')
+        commit('README.md', 'x\n', 'start')
+        # Names sort against the merge order, so name order would give the wrong result.
+        commit('zz-first.md', '- [x] M2.10 — Beleg: eins (#PR)\n', 'first (#30)')
+        commit('aa-second.md', '- [~] M2.10 — zwei (#PR)\n- M2.3 — drei (#PR)\n', 'second (#31)')
+        commit('mm-third.md', '- M2.10 — fünf\n', 'third, no number')
+        (tmp / 'roadmap.d' / '7.md').write_text('- M2.10 — vier (#PR)\n', encoding='utf-8')
+        assert check(tmp) == [], check(tmp)
+        assert assemble(tmp) == []
+        got = (tmp / 'ROADMAP.md').read_text(encoding='utf-8').splitlines()
+        want = '- [x] **M2.10 Ten** — geplant; Beleg: eins (#30); zwei (#31); fünf; vier (#7)'
+        assert want in got, got
+        assert '- [~] **M2.3 Running** — in Arbeit; drei (#31)' in got, got
+        assert '## M2 · Zwei · Gewicht 3 · erfüllt: 2' in got, got
+        assert sorted(p.name for p in (tmp / 'roadmap.d').iterdir()) == ['README.md']
     finally:
         shutil.rmtree(tmp)
 

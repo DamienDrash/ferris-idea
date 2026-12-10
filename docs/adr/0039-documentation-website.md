@@ -51,7 +51,7 @@ supply chain. Its references must not drift from the program.
    severity and above, and the build needs no native image library (images are committed in their
    final size and served as they are).
 6. **Build and hosting:** GitHub Pages of the public repository, from a workflow there
-   (`docs/public/overrides/.github/workflows/pages.yml` in this repository): every action pinned
+   (`.github/workflows/pages.yml` there): every action pinned
    by commit id, the run's own token only, `contents: read` for the build and `pages: write` with
    `id-token: write` for the deploy job alone. It builds on every pull request (build, links,
    Content-Security-Policy, audit) and deploys on pushes to `main` and on published releases. The

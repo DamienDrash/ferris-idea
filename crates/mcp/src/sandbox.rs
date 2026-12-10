@@ -73,6 +73,8 @@ impl IdeServer {
                 paths(args.write)
             },
             hosts: args.hosts.unwrap_or_default(),
+            listen_loopback: false,
+            keychain: false,
         };
         let home = std::env::var_os("HOME").map(PathBuf::from);
         let a = availability();

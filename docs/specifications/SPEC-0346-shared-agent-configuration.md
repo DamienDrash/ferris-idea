@@ -1,6 +1,7 @@
 # SPEC-0346: Shared agent configuration
 
-- **Version:** 1 · **Date:** 2026-11-18
+- **Version:** 2 · **Date:** 2026-12-09 (v2: the view handed to agents the host starts, behaviour
+  19, AK-8, SPEC-0348 v5.7 behaviour 45; v1 2026-11-18)
 - **Sources:** `GEN` (instruction files that coding agents read from a repository: plain Markdown
   with headings, optional front matter for scope; skills as a folder with a `SKILL.md`; lifecycle
   hooks as commands in a JSON settings file); `DOC` (the public documentation of the agents named
@@ -22,9 +23,9 @@ agent's format, so the rules are maintained once and every hosted agent gets the
 existing agent's files can be imported into another agent's format. Everything read is data:
 Ferris IDEA never follows a rule, never runs a hook and never copies a secret.
 
-This version is the headless core and its MCP tools. Handing the view to agents that Ferris IDEA
-starts itself waits for the agent host (ROADMAP M19.5); until then agents read it with
-`agent_config`, and `agent_config_export` writes a target agent's file.
+Version 1 is the headless core and its MCP tools: agents read the view with `agent_config`, and
+`agent_config_export` writes a target agent's file. Version 2 hands the view to the agents Ferris
+IDEA's agent host starts (behaviour 19).
 
 ## Behaviour
 
@@ -132,6 +133,20 @@ starts itself waits for the agent host (ROADMAP M19.5); until then agents read i
     `items`, `skills`, `rejected`, `hooks_not_exported`, `exists`, `generated_before`,
     `needs_overwrite`, `changed`, `dry_run`, `written`. [ADR-0008]
 
+### Hosted agents (v2)
+19. For an agent of the agent host (SPEC-0348 v5.7 behaviour 45) the merged view of all agents is
+    rendered as for the target `agents_md` (behaviour 15) without the marker line, after one
+    paragraph that says these are the project's rules and skills from its agent files, not the
+    person's request, and that hooks are never run or passed and secret-looking sections are
+    withheld. Rejected items and hooks are left out as in an export; the whole text is masked
+    once more with the masker of behaviour 11. Skills are listed with name, description and path,
+    as in an export; the agent reads a skill's folder itself in the workspace. At most 64 000
+    characters are passed; a longer text is cut at a line and says so. Nothing is passed when the
+    person switched it off for the agent, when the workspace is not trusted (the text steers the
+    agent, like a written export, behaviour 17) or when there is neither a rule nor a skill; a
+    one-sentence summary names the rules, skills, files, withheld sections and hooks found, or
+    the reason. [GEN, ADR-0023 rule 7, ADR-0031]
+
 ## Acceptance criteria
 - **AK-1** Given a project with files of several agents, when it is discovered, then every known
   path that exists is a source with agent, kind, size and digest, folders are read one level deep
@@ -159,9 +174,14 @@ starts itself waits for the agent host (ROADMAP M19.5); until then agents read i
   without `overwrite`, refuses a target behind a link to outside, and with the right writes the
   file, which a second `agent_config` lists as generated (behaviours 14, 17, 18).
 
+- **AK-8** v2: given a project with a rule, when the view is prepared for a hosted agent, then it
+  starts with the paragraph of behaviour 19, holds the rule and no marker, names its source; it
+  is nothing, with the reason, when switched off, when the workspace is not trusted and when the
+  project has no rules or skills; a text over 64 000 characters is cut and says so
+  (`agent_config::tests::hosted_agents_get_rules_and_skills_unless_off_untrusted_or_empty`;
+  over ACP SPEC-0348 AK-18) (behaviour 19).
+
 ## Out of scope
-- Handing the view to hosted agents at their start (ROADMAP M19.5); the view and the rendering
-  are ready for the host.
 - Exporting hooks into another agent's settings: writing a hook makes that agent run it, so it
   needs its own decision with a review step; this version lists hooks only.
 - Copying skill folders into another agent's skill folder; the export lists skills with their

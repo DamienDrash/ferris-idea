@@ -87,6 +87,8 @@ mod profile_lines;
 #[path = "workbench_todo.rs"]
 mod todo;
 
+#[path = "workbench_change_sets.rs"]
+mod change_sets;
 #[path = "workbench_cockpit.rs"]
 mod cockpit;
 #[path = "workbench_tickets.rs"]
@@ -698,6 +700,8 @@ pub struct WorkbenchView {
     tickets: tickets::TicketsState,
     /// The Cockpit tool window (SPEC-0351 v2).
     cockpit: cockpit::CockpitState,
+    /// The Change Sets tool window (SPEC-0340 v3).
+    change_sets: change_sets::ChangeSetsState,
     /// The Notifications tool window (SPEC-0061 v17 behaviour 64).
     notifications: notifications::NotificationsState,
     /// Build Project or a build tool task ran in this window (SPEC-0061 v17 behaviour 65).
@@ -1656,6 +1660,7 @@ impl WorkbenchView {
             todo: todo::TodoState::default(),
             tickets: tickets::TicketsState::default(),
             cockpit: cockpit::CockpitState::default(),
+            change_sets: change_sets::ChangeSetsState::default(),
             notifications: Default::default(),
             build_ran: false,
             has_build_files: false,
@@ -2248,6 +2253,7 @@ impl WorkbenchView {
             ToolWindow::Todo => self.todo.shown,
             ToolWindow::Tickets => self.tickets.shown,
             ToolWindow::Cockpit => self.cockpit.shown,
+            ToolWindow::ChangeSets => self.change_sets.shown,
             ToolWindow::Notifications => self.notifications.shown,
         }
     }
@@ -2286,6 +2292,7 @@ impl WorkbenchView {
             ToolWindow::Todo => self.hide_todo_tool(),
             ToolWindow::Tickets => self.tickets.shown = false,
             ToolWindow::Cockpit => self.cockpit.shown = false,
+            ToolWindow::ChangeSets => self.change_sets.shown = false,
             ToolWindow::Notifications => self.notifications.shown = false,
         }
         self.auto_hide.forget(w);
@@ -2386,6 +2393,7 @@ impl WorkbenchView {
             ToolWindow::Todo => self.toggle_todo_tool(window, cx),
             ToolWindow::Tickets => self.toggle_tickets_tool(window, cx),
             ToolWindow::Cockpit => self.toggle_cockpit_tool(window, cx),
+            ToolWindow::ChangeSets => self.toggle_change_sets_tool(window, cx),
             ToolWindow::Notifications => self.toggle_notifications(cx),
         }
     }
@@ -2437,6 +2445,7 @@ impl WorkbenchView {
             ToolWindow::Todo => self.todo.tool.as_ref().map(|v| v.read(cx).focus()),
             ToolWindow::Tickets => self.tickets.tool.as_ref().map(|v| v.read(cx).focus()),
             ToolWindow::Cockpit => self.cockpit.tool.as_ref().map(|v| v.read(cx).focus()),
+            ToolWindow::ChangeSets => self.change_sets.tool.as_ref().map(|v| v.read(cx).focus()),
             ToolWindow::Notifications => None,
         }
     }
@@ -3134,6 +3143,8 @@ impl WorkbenchView {
                 ToolWindow::Tickets => self.tickets.shown = self.tickets.tool.is_some(),
                 // Shown again only with its view; it computes when the action shows it.
                 ToolWindow::Cockpit => self.cockpit.shown = self.cockpit.tool.is_some(),
+                // Shown again only with its view; it reads the sets when the action shows it.
+                ToolWindow::ChangeSets => self.change_sets.shown = self.change_sets.tool.is_some(),
                 ToolWindow::Notifications => self.notifications.shown = true,
                 ToolWindow::Git => {
                     if self.git_log.is_none() {
@@ -9826,6 +9837,11 @@ impl WorkbenchView {
             self.toggle_tool_window(ToolWindow::Cockpit, window, cx);
             return true;
         }
+        // The Change Sets tool window (SPEC-0340 v3 behaviour 35).
+        if id == "FerrisIDEA.ChangeSets" {
+            self.toggle_tool_window(ToolWindow::ChangeSets, window, cx);
+            return true;
+        }
         // The Notifications tool window (SPEC-0061 v17 behaviour 64).
         if id == "ActivateNotificationsToolWindow" {
             self.toggle_tool_window(ToolWindow::Notifications, window, cx);
@@ -11691,6 +11707,11 @@ impl WorkbenchView {
             // The project's KPI tiles (SPEC-0351 v2 behaviour 21).
             ToolWindow::Cockpit => {
                 let v = self.cockpit.tool.clone()?;
+                self.headed(w, Vec::new(), Vec::new(), v, focused, cx)
+            }
+            // An agent's change sets to review (SPEC-0340 v3 behaviour 35).
+            ToolWindow::ChangeSets => {
+                let v = self.change_sets.tool.clone()?;
                 self.headed(w, Vec::new(), Vec::new(), v, focused, cx)
             }
             // The status bar's notes with Clear All (SPEC-0061 v17 behaviour 64).

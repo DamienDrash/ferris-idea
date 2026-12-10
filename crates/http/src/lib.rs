@@ -28,7 +28,7 @@ pub use env::{
 };
 pub use file::{
     Handler, MAX_RANDOM_LENGTH, RawRequest, RequestFile, RequestSettings, ResolvedRequest, parse,
-    request_line_words, resolve, substitute,
+    request_line_words, resolve, substitute, with_default_scheme,
 };
 pub use highlight::{Highlight, highlight, overlay};
 pub use session::HttpSession;

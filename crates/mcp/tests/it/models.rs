@@ -171,3 +171,75 @@ async fn model_tools() {
     let _ = std::fs::remove_file(&register_file);
     let _ = std::fs::remove_file(usage["ledger_file"].as_str().unwrap());
 }
+
+/// SPEC-0350 v3 AK-9.
+#[tokio::test]
+async fn subscription_tools() {
+    let add = json!({"id": "max", "program": "claude", "currency": "EUR", "per_month": "100"});
+    // Without `settings`: a dry run answers, writing is refused.
+    let (mut client, _root) = connect_exact(&[], |s, _| s).await;
+    let dry = json_text(&client.call("model_subscription_set", add.clone()).await);
+    assert_eq!(dry["dry_run"], json!(true));
+    assert_eq!(dry["subscription"]["program"], "claude");
+    let mut real = add.clone();
+    real["dry_run"] = json!(false);
+    let refused = client.call("model_subscription_set", real.clone()).await;
+    assert!(error_message(&refused).contains("settings"), "{refused}");
+    let unknown = client
+        .call(
+            "model_subscription_set",
+            json!({"id": "x", "program": "cursor", "per_month": "1"}),
+        )
+        .await;
+    assert!(
+        error_message(&unknown).contains("claude, codex or gemini"),
+        "{unknown}"
+    );
+    // A key is never an argument.
+    let mut with_key = add.clone();
+    with_key["key"] = json!(SECRET);
+    let answer = client.call("model_subscription_set", with_key).await;
+    assert!(is_error(&answer));
+    no_secret(&answer);
+
+    // With `settings`: written, assigned, booked and summed up.
+    let (mut client, _root) = connect_exact(&[Grant::Settings], |s, _| s).await;
+    json_text(&client.call("model_subscription_set", real).await);
+    let assigned = json_text(
+        &client
+            .call(
+                "model_assign",
+                json!({"task": "review", "provider": "max", "model": "opus", "dry_run": false}),
+            )
+            .await,
+    );
+    assert_eq!(assigned["now_applies"]["provider"], "max");
+    let booked = json_text(
+        &client
+            .call(
+                "model_usage_record",
+                json!({"provider": "max", "model": "opus", "task": "review", "input_tokens": 1000, "output_tokens": 200, "dry_run": false}),
+            )
+            .await,
+    );
+    assert_eq!(booked["record"]["key"], "subscription:max");
+    assert_eq!(booked["cost"], Value::Null);
+    let usage = json_text(&client.call("model_usage", json!({"group_by": "key"})).await);
+    assert_eq!(usage["groups"][0]["group"], "subscription:max");
+    assert_eq!(usage["groups"][0]["subscription_calls"], json!(1));
+    assert_eq!(usage["groups"][0]["unpriced_calls"], json!(0));
+    assert_eq!(usage["subscriptions"][0]["per_month"], "100.000000");
+    assert_eq!(usage["subscriptions"][0]["calls"], json!(1));
+    let removing = client
+        .call(
+            "model_subscription_set",
+            json!({"id": "max", "remove": true, "dry_run": false}),
+        )
+        .await;
+    assert!(error_message(&removing).contains("review"), "{removing}");
+    let all = json_text(&client.call("model_providers", json!({})).await);
+    assert_eq!(all["subscriptions"][0]["id"], "max");
+    no_secret(&all);
+    let _ = std::fs::remove_file(all["register_file"].as_str().unwrap());
+    let _ = std::fs::remove_file(usage["ledger_file"].as_str().unwrap());
+}

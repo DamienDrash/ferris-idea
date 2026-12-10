@@ -472,9 +472,10 @@ fn the_cumulative_flow_diagram_counts_states_per_day() {
     let _ = late;
 }
 
-/// SPEC-0352 v6 behaviour 85: 2,000 items over 90 days in well under the budget.
+/// SPEC-0352 v6 behaviour 85: 2,000 items over 90 days in well under the budget. Named
+/// `…within_budget…` so nextest runs it alone (.config/nextest.toml) and the gate leaves it out.
 #[test]
-fn the_cumulative_flow_diagram_of_many_items_is_quick() {
+fn the_cumulative_flow_diagram_of_many_items_is_within_budget() {
     use ferris_idea_core::tickets::cfd::cfd;
     let mut f = Fixture::new("cfd-many");
     let one = f.item(Kind::Task, "One", "2026-10-01", |_| {});

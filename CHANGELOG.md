@@ -11,6 +11,78 @@ are pull requests; a short hash marks a commit made without one.
 
 ## Unreleased
 
+## Ferris IDEA v1.10.1 — 2026-12-10
+
+Stage: stable
+
+### Added
+- MCP clients of revision 2026-07-28 open a `subscriptions/listen` stream over HTTP or stdio and hear when the tools offered change; a stream stays with its project and the token that opened it, at most eight per token, for one hour (SPEC-0221) (#1606)
+- Agents can clone over HTTPS with a credential from the vault: `vault` of `clone_repository` names an entry for Git and the address's host; after you allow the use, Ferris IDEA's own credential helper gives the value to that one clone, and the new repository keeps neither the value nor the helper in its configuration or remote address (SPEC-0353) (#1605)
+
+## Ferris IDEA v1.10.0 — 2026-12-09
+
+Stage: stable
+
+### Added
+- Hosted agents can now commit in their agent worktree: their Git writes into a Git folder and an object folder of their own there, and after each turn Ferris IDEA checks every new object and only then moves the branch `agent/<name>` to the agent's commit. The agent still cannot write the repository's objects, refs (its own branch included), hooks or configuration, and a corrupt object leaves the branch where it was (SPEC-0348) (#1601)
+- The Change Sets tool window reviews agents' change sets: the sets newest first with agent, task, model and cost, each file's hunks as in the diff viewer, Accept and Reject per hunk, file or set, and Undo of an applied set; every button calls the same change-set tool an agent calls, so the base check, the local history and the agent log are the same (SPEC-0340) (#1597)
+- Each operation of the Git stash, branch, rebase, line-change, changelist and commit-menu tools is a capability and command of its own, such as `git.stash_push` and `ferris-idea git stash-push`; the coarse ids such as `git.stash` keep working until 2027-06-07 and say which ids replace them (SPEC-0361) (#1596)
+- MCP clients of revision 2026-07-28 that declare the Tasks extension get a task handle for a tool call that runs longer than two seconds, poll it with `tasks/get` and stop it with `tasks/cancel`, over HTTP and stdio; tasks stay with the project, belong to the token that started them and are limited in number and lifetime (SPEC-0221) (#1593)
+- An agent in `agent-host.toml` can take environment variables from the vault (`[agent.env_from_vault]`, variable name to handle): each start through MCP asks you in the window, the values go only into that agent's process inside its sandbox and come back masked in its output; starts that ask nobody (Agents tab, scheduled runs, the watchdog's resume) are refused (SPEC-0348) (#1588)
+- Agents can fetch, pull and push over HTTPS with a credential from the vault: `vault` of `git_fetch`, `git_pull` and `git_push` names an entry for Git and the remote's host; after you allow the use, Ferris IDEA's own credential helper gives the value to that one Git command, once, without passing it through an argument, the environment or your own credential helpers; the agent never sees it (SPEC-0353) (#1587)
+- Agents can get their own Git worktree: `agent_worktree_create` makes one in `.ferris-idea/worktrees/<name>` on a new branch `agent/<name>`, `agent_worktrees` lists the worktrees with changed files and commits ahead, and `agent_worktree_remove` removes a clean one and keeps its branch; Git runs without the repository's hooks, and both changing tools are dry runs unless you grant `vcs-write` (SPEC-0340) (#1585)
+- `ferris-idea serve` lists and calls capabilities by id: `capabilities.list` and `capabilities.call`, with the host project's agent rights and audit log (SPEC-0361) (#1584)
+- The agent watchdog resumes a hosted agent that crashed, also after a restart of Ferris IDEA, through its own saved session when the agent supports loading sessions; it then waits for your next prompt, and an agent that keeps dying is reported to you instead of resumed again (SPEC-0341) (#1582)
+- The model register keeps subscriptions used through Claude Code, Codex or Gemini CLI with their monthly fee: a task can run on a subscription and be moved to another model later, calls booked against it count as covered by the fee, and usage summaries show the fee with the calls and tokens per subscription; the program keeps its own sign-in; MCP `model_subscription_set` (SPEC-0350) (#1581)
+- Agents can send an HTTP request with a credential from the vault: `{{vault:<handle>}}` in a header value of a `.http` request is filled in only when it is sent, after you allow the use, for the entry's hosts only, over HTTPS or to this machine, without following redirects; the agent never sees the value (SPEC-0353) (#1580)
+- Scheduled agent tasks can be marked `unmetered = true` in `agent-schedule.toml`, so runs of subscription agents that report no spending are no longer stopped at once; such a task has no cost budget, stays limited by `max_minutes` and the runs per day, shows that Ferris IDEA does not know its costs, and only you can set it, never an agent (SPEC-0342) (#1576)
+
+### Changed
+- Hosted agents now work in an agent worktree of their own (`.ferris-idea/worktrees/<id>` on the branch `agent/<id>`) instead of your working tree; their sandbox can write only there and cannot change your branches, refs or hooks. Write `worktree = false` for an agent in `agent-host.toml` to keep the old behaviour; a resumed agent goes back to its worktree (SPEC-0348) (#1594)
+- The Rust SDK 0.0.3 on crates.io (`ferris-idea-sdk` and `ferris-idea`) calls the capabilities by their `domain.verb` ids; version 0.0.2 keeps working until 2027-06-07 (SPEC-0361) (#1592)
+- Capability ids are now `domain.verb`: a tool name that starts with its domain drops that word (`git.status`, `debug.start`, `remote.exec`, `ui.settings`, `ferris-idea git status`); the 98 older ids and commands keep working until 2027-06-07 and say so in a `deprecated` field or a `note:` line on standard error (SPEC-0361) (#1584)
+- MCP clients of protocol revision 2026-07-28 are served without a handshake or session over HTTP and stdio: the window's question names the client of each request, and the tool groups a request names, or the URL's `?tools=`, apply to that request; older clients keep their sessions (SPEC-0221) (#1579)
+
+### Fixed
+- The agent log no longer records a reset, drop, revert or other real commit-menu action of `git_commit_action` as a dry run; only fixup and squash honour `dry_run` (#1599)
+- `terminal_command` on a busy Windows host no longer ends the output while output is still waiting to be read: a time the machine did not run the wait does not count as the pause after the command (SPEC-0207) (#1598)
+- The Claude Agent configuration question scrolls a long configuration inside its card, so its answers and the composer stay in view (SPEC-0368) (#1590)
+- Shell scripts with unsaved changes no longer sometimes get completions, symbols and definitions from the saved file on a busy machine: bash-language-server gets the editor's text again only after it has finished reading the project's files (SPEC-0042) (#1589)
+- A started local model server is reported as running only once it answers its health request, and as `loading` while it still loads its model; a llama.cpp model is named by its file name instead of its full path (SPEC-0350) (#1581)
+- Scheduled agent runs now get the project's shared rules and skills ahead of the task's text, as a manual start does: secrets masked, hooks never passed, nothing in an untrusted workspace or for an agent listed in `no_shared_config` (SPEC-0342) (#1575)
+- Acknowledging a watchdog escalation while a round saves its state is no longer lost (SPEC-0341) (#1575)
+
+### Security
+- Listing and removing agent worktrees no longer lets a file an agent wrote in its worktree make Ferris IDEA run a program (SPEC-0348) (#1594)
+- A llama.cpp server Ferris IDEA starts gets a new random API key per start, passed in its environment and kept in memory only, so a web page in the browser can no longer use it; inherited `LLAMA_*` settings and `OLLAMA_ORIGINS` are removed from the started servers' environment (SPEC-0350) (#1581)
+- The session history no longer records the value given to `vault_store` when the call is refused or fails (SPEC-0353) (#1580)
+
+## Ferris IDEA v1.9.0 — 2026-12-09
+
+Stage: stable
+
+### Added
+- A hosted agent gets the project's shared rules and skills (`AGENTS.md`, `CLAUDE.md`, Cursor, Copilot and the other agents' files, merged) with its first prompt; sections with secret-looking values are withheld, hooks never run, nothing is passed in an untrusted project, and `no_shared_config` in `agent-host.toml` switches it off per agent; the agent's output and `agent_host_list` say what was passed (SPEC-0346, SPEC-0348) (#1571)
+- The agent watchdog now watches the agents Ferris IDEA hosts, scheduled runs included: a hung agent gets the wake prompt from your settings file, an agent waiting for your approval or answer is left alone, an agent whose process died is reported to you, and with `stop_when_escalated` an agent the watchdog gives up on is stopped (SPEC-0341) (#1570)
+- Scheduled agent tasks now run: a task can name an agent from your agent host settings, a run starts it in its sandbox and gives it the task's text, a permission request waits for you and is never approved by the scheduler, and the history shows how each run ended (SPEC-0342) (#1569)
+- Ferris IDEA starts a locally installed Ollama (`ollama serve`) or llama.cpp server (`llama-server -m <model.gguf>`) on 127.0.0.1 with a free port, lists the servers it started, stops them on request and when it quits, and can register a started server as a model provider; it never downloads a model or a program and never stops a server it did not start; MCP `model_servers`, `model_server_start`, `model_server_stop` (SPEC-0350) (#1559)
+- An agent may use your macOS login keychain when its `[agent.sandbox]` says `keychain = true`, so Antigravity keeps its sign-in; it can then read every keychain item that macOS hands to `/usr/bin/security` without asking, so the window warns "may read your login keychain" in the agent's sign-in card and status line; refused on Linux (SPEC-0347, SPEC-0348, SPEC-0363) (#1558)
+- An agent may listen on loopback inside its sandbox when its `[agent.sandbox]` says `listen_loopback = true`, so Antigravity can start its own language server; on macOS the sandbox cannot hold this to loopback alone; on Linux the agent listens on the loopback of its sandbox's own network namespace, reachable from inside the sandbox only (SPEC-0347, SPEC-0348) (#1551)
+- A remote project window on a host that serves several folders shows its own workspace and the others you may open under Backend Info, and follows the list when the host's owner adds or removes a folder; `remote_projects` lists them too (SPEC-0364 v2) (#1543)
+
+### Fixed
+- Find Usages and navigation no longer fail with "content modified" while rust-analyzer indexes; commands are never sent twice (SPEC-0090) (#1566)
+- The question card of an agent in the AI Chat window shows every answer the agent offers, not only the first two (SPEC-0363) (#1565)
+- A tool call of an agent that failed reads "Could not run …" with "failed" instead of "Ran …" (SPEC-0363) (#1565)
+- A Markdown link in an agent's answer shows its label instead of the raw Markdown; a link to a file of the project opens that file in the editor, web addresses and files outside the project stay plain text (SPEC-0363, SPEC-0138) (#1565)
+- Agents in the sandbox can run commands in a terminal of their own again: Antigravity no longer fails every command with "failed to create PTY", while the terminals you have open stay out of their reach (SPEC-0347) (#1564)
+- An agent in the macOS sandbox that reaches the network can verify server certificates again: its HTTPS requests, such as the token request after signing in, no longer fail with a certificate error (SPEC-0347) (#1561)
+- An agent in its sandbox that opens its sign-in page in the browser (Antigravity's "Log in with Google") now shows the page in the sign-in card with Open in browser and Copy link instead of waiting forever; Ferris IDEA opens only `https://` pages, and only when you click (SPEC-0347, SPEC-0348, SPEC-0363) (#1557)
+- Linux: hosted agents start in the namespace sandbox again where user namespaces are allowed; before, every launch was refused with "cannot make the mounts private" (SPEC-0347 v3.3) (#1552)
+- Linux: the sandbox counts user namespaces as available only when a probe through them succeeds, so machines that only allow `unshare` use Landlock and seccomp instead of refusing every agent (SPEC-0347 v3.3) (#1552)
+- Debugging a Java program, its last output lines are in the Debug console when the end is shown, also on a loaded machine: Ferris IDEA waits for java-debug to forward them (SPEC-0039) (#1547)
+- A request declined in Claude Code's terminal leaves Needs approval again when Claude Code writes a large attachment into its transcript after the answer (SPEC-0357) (#1546)
+
 ## Ferris IDEA v1.8.0 — 2026-12-07
 
 Stage: stable

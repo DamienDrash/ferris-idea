@@ -1,6 +1,25 @@
 # SPEC-0348: Agent host over ACP
 
-- **Version:** 5 · **Date:** 2026-12-04 (v5 and v4 2026-12-04; v3.2 2026-12-04: behaviour 13,
+- **Version:** 7 · **Date:** 2026-12-09 (v7 2026-12-09: an agent commits from its worktree into
+  an object folder of its own, and Ferris IDEA takes the commits after each turn, checked,
+  behaviour 48, AK-21, open point 8 closed with the owner's answer "c", SPEC-0340 v4; v6 2026-12-09: a hosted agent works in an agent
+  worktree of its own by default, behaviour 47, AK-20, open point 8, SPEC-0340 v2.1; v5.9 2026-12-09: behaviour 43 made precise where
+  it was first implemented — names the host sets itself, one approval per process, a resume is a
+  new start and the watchdog's is refused, the refusal in the host itself, AK-14; v5.8 2026-12-09: a dead agent's saved session is
+  loaded again through ACP `session/load` for the watchdog, behaviour 46, AK-19, open point 5,
+  SPEC-0341 v4 behaviours 24–28; v5.7 2026-12-09: open point 2 closed, the project's
+  shared rules and skills go to a hosted agent with its first prompt, behaviour 45, AK-18,
+  SPEC-0346 v2 behaviour 19; v5.6 2026-12-09: open point 5 closed, the watchdog
+  watches this host's agents in the beat, SPEC-0341 v3; v5.5 2026-12-09: open point 6 closed, the scheduler
+  starts its runs through this host, SPEC-0342 v3; v5.4 2026-12-08: `keychain` in `[agent.sandbox]`,
+  the owner's answer "a", with its warning, behaviours 41 and 42, AK-17, SPEC-0347 v3.7
+  behaviour 9b; v5.3 2026-12-08: the agent's sign-in page, which it
+  cannot open inside its sandbox, is handed to Ferris IDEA and opened by the person's click,
+  behaviour 44, AK-16, SPEC-0347 v3.6 behaviour 16; v5.2 2026-12-08: on Linux an agent with
+  `listen_loopback` starts and listens inside its sandbox, SPEC-0347 v3.5 behaviour 9a, behaviour
+  42, AK-15; v5.1 2026-12-08: `listen_loopback` in
+  `[agent.sandbox]`, behaviours 41 and 42, AK-15, SPEC-0347 v3.4 behaviour 9a; v5 and v4
+  2026-12-04; v3.2 2026-12-04: behaviour 13,
   `CLAUDE_CODE_EXECUTABLE` for a Claude ACP adapter, SPEC-0368 behaviour 37; v3.1 2026-11-30, v3
   2026-11-24, v2 2026-11-23, v1 2026-11-18)
 - **Changes in v2:** proposed edits of a permission request with their diff (behaviour 24), the
@@ -22,8 +41,29 @@
   open point 1 closed): its policy, a private temporary folder, the refusal with a named reason
   when the sandbox cannot be applied, the sandbox shown per agent, and `[agent.sandbox]` in
   `agent-host.toml`; behaviour 19's "the sandbox (none yet)" becomes the sandbox report.
+- **Changes in v6:** ROADMAP M19.4 item 2 of SPEC-0340's plan (ADR-0014 rule 3, ADR-0023 rule
+  6): every hosted agent starts in an agent worktree of its own (SPEC-0340 behaviours 27–33)
+  unless the person writes `worktree = false` for it; its sandbox writes only its place in that
+  worktree and reads the repository's Git folder; a resume goes back to the same worktree; Ferris
+  IDEA's own Git runs in an agent worktree never trust what the agent can write there (behaviour
+  47, AK-20). Committing from inside the sandbox stays open (open point 8).
+- **Changes in v7:** the owner's decision of 2026-12-09 on open point 8 ("c: eigener
+  Objektordner"; option a, a writable Git folder, rejected): an agent commits in its worktree
+  into a Git folder and an object folder of its own; it writes nothing of the repository's Git
+  folder; after each turn Ferris IDEA, outside the sandbox, takes the new objects into the
+  repository with every object's name computed from its content and moves `agent/<name>` only
+  then (behaviour 48, AK-21).
 - **Changes in v5:** credentials from the vault for a hosted agent's environment, by handle,
   asked for on every start (behaviour 43, AK-14; SPEC-0353 v2 behaviour 12a; open point 3).
+- **Changes in v5.3:** the owner's decision of 2026-12-08 ("ja"): a hosted agent must be able to
+  sign in; Ferris IDEA opens the agent's sign-in address on the agent's behalf, and the agent
+  itself still may not launch programs (the rejected alternative: a key that lets the agent run
+  `/usr/bin/open` itself). Behaviour 44, AK-16. Own observation of 2026-12-08 (an agent's
+  program run outside the sandbox with a logging `open` first on its `PATH`): Antigravity
+  (`agy acp`, 1.5.18) on `authenticate` with `oauth-personal` runs `open <address>` found on
+  `PATH`, one argument, an `https://accounts.google.com/…` address whose `redirect_uri` is
+  `http://localhost:<port>/auth/callback`; it does not read `BROWSER` on macOS and prints no
+  address on its standard output or error.
 - **Sources:** `GEN` (Agent Client Protocol version 1, the open protocol for an editor that hosts a
   coding agent as a subprocess: JSON-RPC 2.0 over stdio, one message per line; `initialize`,
   `session/new`, `session/prompt` with its stop reasons, `session/update`,
@@ -139,7 +179,8 @@ it.
     is never chosen: the host gives no standing approval. A request without options is answered
     `cancelled` at once. [ADR-0023 rule 7]
 16. Hooks of the shared agent configuration (SPEC-0346, M19.8) are never run by the host, and no
-    project file is read to configure an agent. [ADR-0023 rule 7]
+    project file is read to configure an agent (its program, arguments, environment or sandbox).
+    v5.7: the project's rules and skills are passed to it as data (behaviour 45). [ADR-0023 rule 7]
 17. Everything an agent writes — messages, thoughts, tool call titles, plans, permission titles
     and option names, stderr, error messages — is untrusted data. Over MCP it is returned with
     secrets masked (SPEC-0313 behaviour 6) and described as data, not instructions. [ADR-0023 rule 7]
@@ -264,8 +305,9 @@ it.
 38. **Every agent in the sandbox.** A hosted agent is started only through the sandbox of SPEC-0347
     (Seatbelt on macOS, Landlock and namespaces on Linux); there is no key, setting, argument or
     tool call that starts it without. Its policy:
-    - write roots: the workspace (resolved), the agent's private temporary folder (behaviour 39)
-      and the paths of its `[agent.sandbox] write`;
+    - write roots: the workspace (resolved) — since v6 its place in its agent worktree instead
+      (behaviour 47) —, the agent's private temporary folder (behaviour 39) and the paths of its
+      `[agent.sandbox] write`;
     - read roots: the folders of the agent's own program files — the folder of `command` and of
       every argument that is an absolute path of an existing file (a script the program runs),
       each as written and resolved, without the system locations of SPEC-0347 behaviour 5, and of
@@ -292,12 +334,75 @@ it.
     12): mechanism, read and write roots, hosts, the proxy's port and decisions so far;
     `agent_host_list` and the start's answer show it, a destination masked like other agent
     words (behaviour 17), and the start's output entry names the mechanism, the write roots and
-    the hosts. [GEN, SPEC-0347]
+    the hosts, and v5.1 `listens on loopback` after them when the agent may (behaviour 42).
+    [GEN, SPEC-0347]
 42. **Configuration.** `[agent.sandbox]` of an `[[agent]]` in `agent-host.toml` has `read`,
     `write` (absolute paths, at most 24 together) and `hosts` (at most 64 entries of SPEC-0347
     behaviour 3); any other key is a problem of the file (behaviour 11), so no key can switch the
     sandbox off. Whether a listed path exists and is allowed is checked at each start (behaviour
-    40), so a missing path refuses that agent only. [SPEC-0053, SPEC-0347]
+    40), so a missing path refuses that agent only. v5.1: `listen_loopback = true` lets the agent
+    listen for TCP connections on loopback and connect to its own listener (SPEC-0347 behaviour
+    9a, with its residual risks on macOS); it is false unless the person writes it, any other value
+    is a problem of the file, and no tool call writes it (adding a detected program writes an
+    `[[agent]]` without it, SPEC-0357 behaviour 12). The dry run's `policy` shows it. v5.2: on
+    Linux the agent listens on the loopback of its sandbox's own network namespace, reachable from
+    inside the sandbox only (SPEC-0347 v3.5 behaviour 9a); where the namespaces layer is missing
+    the start is refused with SPEC-0347's reason naming the key. v5.4 (the owner's answer "a",
+    2026-12-08): `keychain = true` lets the agent use the person's login keychain through
+    `/usr/bin/security` (SPEC-0347 v3.7 behaviour 9b), with its residual risk K1: the agent can
+    read every keychain item the keychain hands to `/usr/bin/security` without a prompt, not only
+    its own. It is false unless the person writes it, any other value is a problem of the file,
+    and no tool call writes it. The dry run's `policy` and the summary carry it. An agent with it
+    is warned of wherever it is shown: the start entry says `may read your login keychain` after
+    the network part (behaviour 41), and the window shows "<Agent> may read your login keychain"
+    in its sign-in card and, in the warning style, in its status line (SPEC-0363 v1.4). On every
+    system but macOS the start is refused, naming the key (SPEC-0347 behaviour 9b).
+    [SPEC-0053, SPEC-0347]
+
+### Opening the sign-in page for the agent (v5.3)
+44. **The owner's decision of 2026-12-08:** an agent opens its sign-in page as a program does
+    (`open <address>` on macOS, `xdg-open <address>` or `$BROWSER <address>` on Linux), which its
+    sandbox forbids (SPEC-0347 behaviour 6: no program outside it starts, no system service).
+    Ferris IDEA opens the page on the agent's behalf; the agent still launches nothing outside
+    its sandbox (SPEC-0347 v3.6 behaviour 16).
+    - **Stand-ins.** At the start the host writes two identical stand-ins, `open` and
+      `xdg-open`, into `.ferris-idea-open/bin` of the agent's private temporary folder (behaviour
+      39), puts that folder first on the agent's `PATH` and names the `xdg-open` stand-in in
+      `BROWSER`. A stand-in launches nothing: it takes exactly one argument that does not start
+      with `-` (otherwise it fails with one line on standard error), writes it as one file
+      `req.*` into `.ferris-idea-open/requests` (written under another name and renamed, so the
+      host never reads half a request) and ends with 0. Both folders are the person's only
+      (`0700`). This uses only rights the sandbox already gives: the private temporary folder is
+      a write root; no socket, no new rule. A program that runs `/usr/bin/open` by its absolute
+      path is not caught and stays denied by the sandbox.
+    - **Taking requests.** The host looks into the requests folder every 200 ms while the agent
+      runs, at most 16 requests at a time, and removes every `req.*` it looks at. Only a regular
+      file (no link, no folder) of at most 4 096 bytes of UTF-8 is read; anything else is refused.
+    - **Checking the address.** Taken are only `https://` addresses with a domain name of at
+      least two labels (not `localhost`, not an IP literal, no user part `user@`, port 1–65535
+      when given) and `http://localhost`, `http://127.0.0.1` or `http://[::1]` with a port, the
+      last only for an agent with `listen_loopback` (behaviour 42). Refused are every other
+      scheme (`file:`, `javascript:`, custom schemes of programs), plain `http://` to any other
+      host, an address with a space, a control character, a backslash or a character outside
+      ASCII, and one longer than 4 096 bytes.
+    - **Only for a sign-in, and not too often.** An address is kept only while a sign-in runs or
+      the agent waits for one (behaviour 34) and its session is not open; at most 5 addresses a
+      minute per agent are taken. The newest kept address replaces an earlier one; it is dropped
+      when the session opens, the sign-in is cancelled or the process ends.
+    - **Shown, never opened on its own.** Every request leaves one output entry ("the agent asks
+      to open `<host>` for its sign-in; shown for you to open", or "refused to open an address
+      for the agent: `<reason>`"). The snapshot carries the kept address as `open_request` (`url`,
+      `host`, `time`; over MCP masked like other agent words, behaviour 17). The window's sign-in
+      card shows it (SPEC-0363 v1.3 behaviour 31) with **Open in browser**, which carries the
+      effect reserved for the person (`Effect::Trust`, behaviour 34), and **Copy link**. Ferris
+      IDEA opens the address in the system browser only on that click; no MCP tool, UI driver,
+      timer or default opens it.
+    - **Linux.** The listener of an agent with `listen_loopback` is reachable from inside its
+      sandbox only (SPEC-0347 behaviour 9a, L2), so a sign-in whose page returns to
+      `http://localhost:<port>` on the agent cannot finish from the person's browser on Linux;
+      the address is still shown, and Copy link lets the person finish it where the agent's
+      own instructions say. Open point 7.
+    [owner's decision 2026-12-08, own observation 2026-12-08, SPEC-0347 v3.6, CLAUDE.md rule 12]
 
 ### Credentials from the vault (v5)
 43. An `[[agent]]` may name `env_from_vault`, a table from environment variable names
@@ -313,6 +418,168 @@ it.
     output that carries one is masked. A start without the approvals — from the window's Agents
     tab, or a scheduled run (SPEC-0342 v2), where nobody is asked — is refused with that reason.
     [SPEC-0353, ADR-0017, ADR-0023 rule 7]
+    v5.9, as implemented:
+    - **Names the host sets.** A name of `env_from_vault` that is one of `DEFAULT_ENV`, one of the
+      agent's `env`, or `BROWSER` (behaviour 44) is a problem of the file: the host sets those
+      itself and a vault value never replaces them.
+    - **The question** says that the value goes into the environment of the hosted agent `<id>`,
+      inside its sandbox, which reaches only the hosts of its `[agent.sandbox]` (or no host), and
+      that the agent can read it there (SPEC-0353 v2 behaviour 12a). *Allow for This Session*
+      counts once, as for every `process-env` use (SPEC-0353 behaviour 10); a denial holds for the
+      MCP session. When one handle is denied or unanswered, nothing starts; handles already
+      allowed for that start keep their audit record `used`.
+    - **One approval, one process.** The values are handed to the one process started; the host
+      keeps none after the start and the start's output entry names the variables only ("values
+      from the vault: `<NAME>`, …"). A resume through `session/load` (behaviour 46) is a new
+      start: the watchdog's resume, which nobody approves, is refused with the reason, and the
+      saved session (`agent-sessions.json`, SPEC-0341 v4 behaviour 24) holds no handle, approval
+      or value. A value holding NUL is refused and nothing starts.
+    - **Refused in the host.** The host itself refuses to start a definition with `env_from_vault`
+      unless the start carries a value for exactly each of its names, so every path that asks
+      nobody (the Agents tab, a scheduled run, the watchdog) is refused in one place.
+
+### Shared agent configuration (v5.7)
+45. **Rules and skills with the first prompt.** A configured agent started from the Agents tab or
+    by `agent_host_start` gets the project's shared agent configuration as SPEC-0346 v2 behaviour
+    19 renders it: one text block ahead of the person's text in its first `session/prompt`, once
+    per session. ACP offers no instructions field in `session/new`, and a text block is the
+    content every agent takes; nothing is added to its sandbox, which already holds the workspace.
+    Hooks are never passed or run (behaviour 16); a section with a secret-looking value is
+    withheld (SPEC-0346 behaviour 11) and the text is masked once more (SPEC-0313 behaviour 6).
+    Nothing is passed when the person lists the agent in `no_shared_config = ["<id>", …]` of
+    `agent-host.toml` (an id that is no agent of the file is a problem of the file, behaviour 11;
+    no tool call writes it), when the workspace is not trusted (SPEC-0278: passed rules steer the
+    agent, as a written export does, SPEC-0346 behaviour 17), or when the project has no rules or
+    skills. What is passed is shown: the start entry of the agent's output says it in one sentence
+    (rules, skills, the files, sections withheld, hooks found and not run) or why nothing is, the
+    first prompt's entry adds "passed the shared agent configuration ahead of this prompt (<n>
+    characters)", and the dry run, the start's answer and `agent_host_list` carry
+    `shared_config` (`passed`, `summary`, `rules`, `skills`, `withheld`, `hooks_not_run`,
+    `sources`; never the text). Scheduled runs (SPEC-0342 v3) and Claude Agent (SPEC-0368), which
+    reads its own `CLAUDE.md`, pass none yet. [GEN, SPEC-0346, ADR-0023 rule 7, ADR-0031]
+
+### Loading a saved session (v5.8)
+46. **`session/load`.** The host notes whether an agent advertises `agentCapabilities.loadSession`
+    in its answer to `initialize`, and keeps the agent's session id for the watchdog only then.
+    Resuming (SPEC-0341 v4 behaviour 25) starts the definition through the same path as a manual
+    start (behaviours 4, 11–14, 38–40) under the hosted id it had: refused when an agent of that
+    id still runs or the id is not of that definition; an ended agent of that id is replaced, its
+    output with it. After `initialize` the host sends `session/load` with `sessionId`, `cwd` (the
+    workspace) and `mcpServers` instead of `session/new`; an agent that no longer advertises
+    `loadSession`, or that answers with an error, has failed with that reason. The history the
+    agent replays as `session/update` notifications before its answer appears in the output as
+    usual, but neither it nor the handshake counts as progress. Once the answer arrives the
+    session is open (its modes and models taken from the answer as from `session/new`), the
+    output says "resumed the saved session (session/load)" and the agent is `waiting_for_input`
+    with "resumed its saved session; waits for your next prompt" until the person prompts it; the
+    host sends nothing more. The project's shared configuration is not passed again (behaviour
+    45). Each round the beat raises the host's numbering of hosted ids above every saved one
+    (SPEC-0341 v4 behaviour 28). [GEN, ADR-0023 rule 16]
+
+### Working in an agent worktree (v6)
+47. **Its own worktree by default.** An `[[agent]]` has `worktree` (`true` unless the person
+    writes `false`; any other value is a problem of the file, behaviour 11; no tool call writes
+    it). With it, a start makes an agent worktree for the agent (SPEC-0340 behaviours 27–30)
+    named after the hosted id (`_` becomes `-`, a long definition is cut so that `-<n>` stays):
+    `.ferris-idea/worktrees/<name>` on the new branch `agent/<name>` at the workspace's `HEAD`,
+    without running the repository's hooks. A number whose folder or branch is taken already (an
+    earlier agent's, kept by SPEC-0340 behaviour 32) is skipped, so the hosted id and the worktree
+    keep the same name. When the worktree cannot be made the start is refused with the reason and
+    the hint `worktree = false`; a start that fails after the worktree was made removes it and its
+    branch again. When the workspace is not in a Git repository there is no worktree: the agent
+    works in the workspace and the output says why. [ADR-0014 rule 3, ADR-0023 rule 6]
+    - **Where it works.** The agent's process starts in the workspace's place in its worktree
+      (SPEC-0340 behaviour 27), `session/new` and `session/load` name that folder as `cwd`, a
+      turn's changes are recorded and undone there (behaviours 26–28), and Ferris IDEA's MCP
+      server of an agent with the IDE's tools (behaviour 35) serves that folder, with the grants
+      the person gave it (none unless given; SPEC-0053). The start's output says "works in its
+      agent worktree <folder> on the branch agent/<name>" (or "works in the workspace" and why);
+      `agent_host_list` and the start's answer carry `cwd` and `worktree`; the dry run's
+      `sandbox.work_in` says which of the three it will be.
+    - **Its sandbox.** Write roots: its place in its worktree instead of the workspace, its
+      private temporary folder and its `[agent.sandbox] write`. Read roots besides behaviour 38's:
+      the repository's common Git folder (`git rev-parse --git-common-dir`), and the worktree's
+      `.git` file when its place is a folder below the worktree's top. Nothing of the main working
+      tree and nothing of the Git folder is writable: the agent cannot change the workspace, a
+      branch, a ref, a hook, the configuration or an object of the repository. It reads Git's
+      history and runs `git status`, `git diff` and `git log` in its worktree; Git's writes there
+      (staging, committing) are refused by the sandbox (open point 8; v7: they go to its own Git
+      folder, behaviour 48). Without a worktree the
+      roots are behaviour 38's.
+    - **Resuming.** The saved session (`agent-sessions.json`, SPEC-0341 v4 behaviour 24) names
+      the worktree it worked in; a resume (behaviour 46) starts the agent in that worktree again
+      whatever `worktree` says now, and in the workspace when the session worked there. A resume
+      whose worktree is gone is refused with that reason. Values from the vault (behaviour 43)
+      are unaffected: the worktree changes where the process starts, not what it is given.
+    - **Ferris IDEA's own Git in an agent worktree.** The agent can rewrite everything in its
+      worktree, its `.git` file included. Listing and removing agent worktrees (SPEC-0340
+      behaviours 31, 32), which run outside the sandbox, never find the worktree's Git folder
+      through that file: Git is pointed at the worktree's folder in the repository's Git folder
+      (checked to point back at the worktree) and the common folder, with no file system monitor,
+      no submodules and no hooks, and removing skips Git's own check, which would read the file.
+      So nothing an agent writes in its worktree makes Ferris IDEA run a program. [CLAUDE.md
+      rule 12, ADR-0023 rule 7]
+
+### Committing from its worktree (v7)
+48. **Its own Git folder and object folder.** The owner's decision of 2026-12-09 ("c"). Before an
+    agent's process starts in its worktree, Ferris IDEA puts a Git folder of the agent's own in
+    place of the worktree's `.git` file: `<worktree>/.git/` with `commondir` (the repository's
+    common Git folder, read only), a detached `HEAD` at the commit of `agent/<name>`, a copy of
+    the worktree's index, `refs/` (empty) and `objects/`, whose `info/alternates` names the
+    repository's objects. A folder that is there already (a resume) is kept as it is; a `.git`
+    that is neither Git's file nor a folder (a link) refuses the start. The process is given
+    `GIT_OBJECT_DIRECTORY` (its own `objects/`) and `GIT_ALTERNATE_OBJECT_DIRECTORIES` (the
+    repository's objects, read only), and through `GIT_CONFIG_COUNT` `core.hooksPath` set to
+    nothing, `core.fsmonitor=false`, `gc.auto=0` and `maintenance.auto=false`; the same names
+    from the agent's `env` are dropped, with `GIT_DIR`, `GIT_WORK_TREE`, `GIT_COMMON_DIR` and
+    `GIT_INDEX_FILE`. So `git add` and `git commit` in its worktree write new objects, the
+    index, `HEAD` and its log only into the agent's own Git folder, run no hook of the
+    repository and pack nothing. [GEN, CLAUDE.md rule 12]
+    - **What it may write.** The write roots stay those of behaviour 47; when its place is a
+      folder below the worktree's top, `<worktree>/.git` becomes a write root instead of a read
+      root. Nothing of the repository's Git folder is writable: no object, no ref (its own
+      `agent/<name>` included), no hook, no configuration, no file of the worktree's folder in
+      the Git folder (`gitdir`, `commondir`, `config.worktree`, `index`). The environment only
+      tells Git where to write; the sandbox refuses the rest, so an agent that drops the
+      variables gets Git's writes refused.
+    - **Stricter than the decision's wording, on purpose.** The decision lets the agent write the
+      ref files of its own branch. A ref update also creates `<ref>.lock` beside the ref and
+      renames it; on Linux Landlock grants that only for the whole folder `refs/heads/agent/`,
+      that is every agent's branch, and the branch would point at objects the repository lacks
+      until they are taken. So the agent moves only its own `HEAD`, and Ferris IDEA moves
+      `agent/<name>` to it after the checks below; the agent's commits land on its branch all
+      the same. A `git switch agent/<name>` inside the sandbox makes the next commit fail.
+    - **Taken after each turn.** When a turn ended (behaviour 27; also when the process ended in
+      a turn) and before its worktree is removed, Ferris IDEA, outside the sandbox and without
+      the agent's Git folder's settings: (1) reads the agent's `HEAD`, a regular file, not
+      followed through a link; a full object name is the agent's commit, a symbolic `HEAD`
+      takes nothing; the same commit as `agent/<name>` takes nothing; (2) lists the loose
+      objects of the agent's object folder (regular files with object names in two-character
+      folders; links, packs and everything else are skipped) and asks the repository which it
+      lacks; (3) copies those, at most 20 000 objects and 512 MiB together, each checked to be
+      the file it listed, into a fresh folder of its own; (4) packs them there with `git
+      pack-objects` and adds the pack to the repository with `git unpack-objects --strict`,
+      which computes each object's name from its content, checks each object's form (fsck) and
+      that everything it names exists; (5) checks that the agent's commit is a commit and that
+      everything it reaches is present (`git rev-list --objects --missing=error`); (6) moves
+      `agent/<name>` with `git update-ref` from the value read in (1), so a branch moved
+      meanwhile is not overwritten; (7) sets the worktree's index in the repository's Git folder
+      to the commit (`git read-tree`), so listing (SPEC-0340 behaviour 31) counts no committed
+      file as changed. Git runs on the repository's Git folder with no work tree, no hooks and
+      no file system monitor. An object whose content does not match its name, a malformed or
+      unreadable object, a missing one or a limit exceeded refuses the move: the branch stays,
+      nothing but unreachable objects is added, and the output says why. The output entry
+      `commits` says "agent/<name> moved to <commit> (<n> new objects checked and taken)" or
+      "commits of agent/<name> not taken: <reason>". [GEN, CLAUDE.md rule 12]
+    - **Removing.** Removing an agent worktree (SPEC-0340 behaviour 32) first takes its commits
+      and is refused when they cannot be taken; then it puts Git's `.git` file, pointing at the
+      worktree's folder in the repository's Git folder, back in place of the agent's Git folder
+      (removed without following links), since Git removes no worktree without it.
+    - **What the person sees.** Git run by the person in the worktree uses the agent's Git
+      folder: a detached `HEAD` at the agent's last commit; `agent/<name>` and the listing are
+      updated after each turn. Git prints that it could not create `packed-refs.lock` in the
+      repository's Git folder after a commit (it tries to tidy references it does not have);
+      the commit is made.
 
 ## Acceptance criteria
 - **AK-1** Given a fake ACP agent (a shell script, no model, no network), when it is started, then
@@ -387,14 +654,92 @@ it.
   without the window's answer, and when started directly without approvals, the start is refused
   and nothing starts; a malformed name or handle is a problem of the file
   (`crates/mcp/tests/it/agent_host.rs`, `agent_host::tests::config_bounds_and_credentials_are_refused`)
-  (behaviour 43).
+  (behaviour 43). v5.9: a name the host sets itself is a problem of the file; a start without the
+  values, and a resume, is refused by the host and nothing starts
+  (`agent_host::tests::an_agent_with_vault_values_starts_only_with_them`,
+  `it::agent_host::a_hosted_agent_gets_vault_values_only_after_the_window_allows_them`).
+
+- **AK-15** v5.1: `listen_loopback` is false unless written; `"yes"`, `1`, `"true"` and a list are
+  problems of the file; the plan and the dry run's policy carry it; the start's output entry says
+  `network: none; listens on loopback` on macOS and (v5.2) on Linux, where a start refused for a
+  missing namespaces layer names the key
+  (`agent_host::tests::listen_loopback_is_the_persons_opt_in_and_reported`) (behaviours 41, 42).
+
+- **AK-16** v5.3: an address is taken only as `https://` with a domain name, or `http://` to
+  loopback with a port for an agent with `listen_loopback`; `file:`, `javascript:`, custom schemes,
+  a user part, a space, a backslash, non-ASCII, `https://localhost`, an IP literal, port 0 and an
+  address over 4 096 bytes are refused; at most 5 a minute; the stand-in hands exactly one
+  argument over and refuses flags and several arguments; a link or an oversized request is refused
+  and removed (`agent_open_url::tests`). Given a fake agent whose sign-in runs `open` from its
+  `PATH` inside the sandbox, the host keeps its `https://` address as `open_request`, refuses its
+  `file:` address, drops the address when the session opens and refuses a request outside a
+  sign-in (`agent_host::tests::a_sign_in_page_the_agent_opens_is_shown_for_the_person`)
+  (behaviour 44).
+
+- **AK-17** v5.4: `keychain` is false unless written; `"yes"`, `1`, `"true"` and a list are
+  problems of the file; the plan and the dry run's policy carry it; on macOS the agent starts, its
+  summary carries the key and the start entry says `network: none; may read your login
+  keychain`; elsewhere the start is refused naming the key
+  (`agent_host::tests::keychain_is_the_persons_opt_in_and_warned`); the window warns in the
+  sign-in card and the status line (`ai_window::keychain_is_warned_in_the_card_and_the_status_line`)
+  (behaviours 41, 42).
+
+- **AK-18** v5.7: given a project with a rule, a skill, a section with a token and a hook, when
+  the fake agent is started over MCP and prompted twice, then the first prompt carries the rule
+  and the skill and no token, the second carries neither, no hook ran, the dry run, the start and
+  `agent_host_list` answer `shared_config` without its text and the output names what was passed;
+  with the agent in `no_shared_config` nothing is passed and the output says why
+  (`agent_host::a_hosted_agent_gets_the_shared_rules_and_skills_once`); an id in
+  `no_shared_config` that is no agent is a problem of the file
+  (`agent_host::tests::config_bounds_and_credentials_are_refused`) (behaviours 16, 45).
+
+- **AK-19** v5.8: given the fake agent with `loadSession` that crashed, when it is resumed, then
+  the host sends `session/load` with the saved session id, replaces the ended agent of the same
+  id, shows the replayed history, opens the session as `waiting_for_input` without sending a
+  prompt and counts no progress for the handshake and the history; the agent of `loadSession`
+  false fails the resume with its reason; an agent of that id that still runs refuses it
+  (`agent_host::beat::tests`) (behaviour 46).
+
+- **AK-20** v6: given a workspace that is a Git repository, when the fake agent is started, then
+  it works in `.ferris-idea/worktrees/fake-1` on `agent/fake-1`, its session's `cwd` and its
+  working folder are that folder, its sandbox writes it and not the workspace and reads the Git
+  folder, a second agent gets another worktree, a resume goes back to the same worktree and one
+  whose worktree is gone is refused; with `worktree = false` it works in the workspace; outside a
+  repository it works in the workspace and says why
+  (`agent_host::worktree_tests::an_agent_works_in_its_own_worktree_and_resumes_there`); on macOS
+  in the Seatbelt sandbox it writes its worktree, reads Git's branch and status, and cannot write
+  the main working tree, a hook or `refs/heads/main`, nor commit; `main` is unchanged
+  (`agent_host::worktree_tests::an_agent_in_its_worktree_cannot_touch_the_repository`); a `.git`
+  file the agent rewrote to a Git folder with a file system monitor runs nothing when the
+  worktrees are listed or removed (`agent_worktree::tests::a_rewritten_git_file_in_the_worktree_runs_nothing`);
+  names and `worktree = false` in the file (`agent_host::worktree_tests::worktree_names_follow_the_hosted_id`)
+  (behaviour 47).
+
+- **AK-21** v7: given a repository and an agent worktree with the agent's own Git folder, when
+  Git commits there with the agent's environment while the repository's Git folder is read
+  only, then the commit is made, its objects are in the agent's object folder and not in the
+  repository, and no hook of the repository runs; after taking, `agent/<name>` points at it,
+  the repository holds its objects, the listing counts no changed file and the branch is one
+  commit ahead; taking again takes nothing
+  (`agent_worktree::own_git::tests::a_commit_in_the_agents_own_git_folder_is_taken_after_checking`);
+  a loose object whose content does not match its name and one that is not an object refuse
+  the move and the branch stays; a symbolic `HEAD` takes nothing
+  (`agent_worktree::own_git::tests::a_corrupt_object_is_refused_and_the_branch_stays`);
+  removing takes the commits and puts Git's `.git` file back
+  (`agent_worktree::own_git::tests::removing_takes_the_commits_and_restores_the_git_file`); on
+  macOS in the Seatbelt sandbox the agent commits in its worktree, cannot write the main working
+  tree, a hook, the configuration, the repository's objects, `refs/heads/main`, its own
+  `refs/heads/agent/<name>` or another ref below `refs/heads/agent/`, and after the turn its
+  commit is on `agent/<name>` and `main` is unchanged
+  (`agent_host::worktree_tests::an_agent_in_its_worktree_cannot_touch_the_repository`)
+  (behaviour 48).
 
 ## Out of scope
 - The window's view: agents with their state in the sidebar, the task board and the status bar,
   and the approval dialog (ADR-0023 rule 9); the notices already reach the notifications.
 - Terminal agents with state detection from hooks or screen manifests (ADR-0023 rule 11, M11.3).
-- `session/load` and resuming after a restart (ADR-0023 rule 16; the watchdog of SPEC-0341 calls
-  it through the host later) and slash commands; v3 adds `authenticate`, modes and models.
+- Slash commands; v3 adds `authenticate`, modes and models; v5.8 adds `session/load` for the
+  watchdog (behaviour 46), not yet as the person's own choice in the Agents tab.
 - Conducting other agents with grants and budgets (M19.6), models and costs per agent (M19.7).
 
 ## Open points (integration)
@@ -403,8 +748,10 @@ it.
    beside the packaged program, a policy proposed per detected agent (its own settings folder and
    provider hosts), and the grant file for the IDE's MCP server inside the sandbox, which cannot
    read the user's settings folder.
-2. **Shared agent configuration (SPEC-0346, M19.8).** Project rules and skills are not passed to
-   hosted agents yet; the agent reads its own. Hooks are never run by the host (behaviour 16).
+2. **Shared agent configuration (SPEC-0346, M19.8).** Closed in v5.7: the project's rules and
+   skills go with the first prompt, unless switched off per agent or the workspace is not trusted
+   (behaviour 45); hooks are never run (behaviour 16). Still open: scheduled runs, and Claude
+   Agent (SPEC-0368).
 3. **Credentials (M19.15).** Closed in v5 for starts over MCP (behaviour 43); the window's Agents
    tab does not ask for vault uses yet and refuses such an agent. Otherwise an agent keeps its key
    in its own program's store, inside the sandbox only when the person lists that store under
@@ -412,10 +759,45 @@ it.
 4. **Ferris IDEA's tools for hosted agents.** v3 passes Ferris IDEA's own MCP server to agents
    the person lists (behaviour 35), with the rights the person granted agents in the workspace;
    rights of their own per agent stay for M19.1 and M19.6.
-5. **Watchdog (SPEC-0341, M19.12).** The state, the progress counter, the process and the stop are
-   the observation the watchdog asks for; waking goes through `prompt` with the user's wake text.
-6. **Scheduler (SPEC-0342, M19.13).** A scheduled run starts a configured agent and prompts it with
-   the task's text; the scheduler's `host` still says none until the two are joined.
+5. **Watchdog (SPEC-0341, M19.12).** Closed in v5.6: the beat runs the watchdog's round over every
+   agent of this host, scheduled runs included; it observes the state, the progress counter, the
+   process (an agent that died by itself counts as gone) and 0 cents spent for an agent without
+   hosts; it wakes through `cancel` and `prompt` with the person's wake text only, never
+   answers a permission request or a question, and stops an escalated agent through `stop` when
+   the person configured it (SPEC-0341 v3 behaviours 19–23). v5.8: a dead agent that advertised
+   `loadSession` is resumed through `session/load` from its saved session, also after a restart,
+   within the watchdog's limits (behaviour 46, SPEC-0341 v4 behaviours 24–28).
+6. **Scheduler (SPEC-0342, M19.13).** Closed in v5.5: a scheduled run starts the agent its task
+   names (or the first) through this host with the plan of a manual start, without Ferris IDEA's
+   tools or vault values, prompts it with the task's text, never answers its permission requests
+   (the run is shown as needing the person), records how the turn ended, and stops the agent;
+   `schedule_list` answers this host as its `host` (SPEC-0342 v3 behaviours 21–26).
+
+7. **Sign-in pages on Linux (v5.3).** A sign-in whose page returns to the agent's own loopback
+   listener cannot finish from the person's browser on Linux, where that listener is inside the
+   sandbox's network namespace (behaviour 44, SPEC-0347 behaviour 9a L2). The macOS login
+   keychain is reachable by opt-in since v5.4 (behaviour 42); the Linux Secret Service is not
+   (SPEC-0347 Q4).
+
+8. **Commits from inside the sandbox (v6).** Closed in v7 with the owner's answer "c"
+   (behaviour 48). Still open: objects the agent's Git keeps in packs (`git fetch` inside the
+   sandbox, or a `git gc` it runs itself) are not taken, so a commit that needs them is refused;
+   pushing the agent's branch stays the merge queue's (SPEC-0340 plan item 4). The text of v6: An agent in its worktree cannot stage or commit:
+   both write Git objects into the repository's shared `objects` folder, and a commit moves
+   `refs/heads/agent/<name>` and its log in the common Git folder. The narrowest write set that
+   lets `git commit` work in a linked worktree is the worktree's own Git folder
+   (`.git/worktrees/<name>/`), the files `refs/heads/agent/<name>` and its `.lock` and
+   `logs/refs/heads/agent/<name>`, and the whole `.git/objects` folder. Refs, hooks and the
+   configuration stay closed with it, but write access to `objects` (on macOS and on Linux
+   alike) lets an agent delete or replace any object file of the repository, and Git does not
+   check an object's hash when it reads one for a checkout, so an agent could change what the
+   main branch's commits contain or destroy its history without touching a ref. That is weaker
+   than v6, so it is not done; it waits for the owner's decision between: (a) that write set as
+   it stands; (b) leaving commits to the person or to Ferris IDEA outside the sandbox (as v6
+   does); (c) a private object folder per agent (`GIT_OBJECT_DIRECTORY` with the repository's
+   objects as alternate) whose new objects Ferris IDEA copies into the repository after each
+   turn, hash-checked by `git unpack-objects`, together with the ref files above; the branch
+   points at objects the repository lacks until the copy.
 
 ## Known deviations from the reference
 The reference's AI features are not examined; nothing is copied. Deviations from common practice,

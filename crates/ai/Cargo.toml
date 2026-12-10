@@ -16,7 +16,7 @@ ferris-idea-vault.workspace = true
 regex = "1"
 serde.workspace = true
 serde_json = "1"
-sha2 = "0.10"
+sha2 = "0.11"
 thiserror.workspace = true
 # The provider register (SPEC-0350).
 toml.workspace = true

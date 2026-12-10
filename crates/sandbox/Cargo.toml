@@ -23,9 +23,9 @@ serde_json = "1"
 # the crate keeps the workspace's `forbid(unsafe_code)`.
 landlock = "0.4.7"
 # `unshare` for the user, mount, PID and network namespace, `mount`, `pivot_root` and `statvfs` for the new
-# root, `signalfd`, `waitpid` and `prctl` for the launcher (SPEC-0347 v3 behaviour 8b); the same version
-# as ferris-idea-core.
-nix = { version = "0.32", default-features = false, features = ["sched", "user", "mount", "fs", "process", "signal"] }
+# root, `signalfd`, `waitpid` and `prctl` for the launcher (SPEC-0347 v3 behaviour 8b), a netlink socket
+# and `if_nametoindex` to bring up loopback (v3.5 behaviour 9a); the same version as ferris-idea-core.
+nix = { version = "0.32", default-features = false, features = ["sched", "user", "mount", "fs", "process", "signal", "socket", "net"] }
 # The seccomp filter of SPEC-0347 v3 behaviour 8b, built and loaded through a safe API, so the
 # crate keeps `forbid(unsafe_code)` (Apache-2.0 OR BSD-3-Clause, by rust-vmm, used by Firecracker;
 # only `libc` below it).
@@ -33,6 +33,11 @@ seccompiler = { version = "0.5.0", default-features = false }
 
 [dev-dependencies]
 tempfile = "3"
+
+[target."cfg(unix)".dev-dependencies]
+# Opens the outside pseudo-terminal of the AK-20 tests directly (`posix_openpt`, `openpty`,
+# `ttyname`); the same version as above.
+nix = { version = "0.32", default-features = false, features = ["term", "fs"] }
 
 [lints]
 workspace = true

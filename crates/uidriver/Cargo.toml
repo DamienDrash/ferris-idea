@@ -11,7 +11,7 @@ publish.workspace = true
 [dependencies]
 # The node schema of the semantic tree (ADR-0027 section 1): the version of the upstream GPUI pin
 # of spike #277, so phase 3 brings no second one. `enumn` lists the roles for locators.
-accesskit = { version = "0.24.1", features = ["enumn"] }
+accesskit = { version = "0.25.2", features = ["enumn"] }
 regex = "1"
 serde.workspace = true
 serde_json = "1"

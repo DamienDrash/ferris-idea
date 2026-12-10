@@ -13859,8 +13859,8 @@ async fn tool_windows_layout() {
             .unwrap()
     };
     // SPEC-0061 v7: Structure and the former panels outside the layout are tool windows too;
-    // v14: Notifications; SPEC-0352 v2: Tickets; SPEC-0351 v2: Cockpit.
-    assert_eq!(listed["windows"].as_array().unwrap().len(), 26);
+    // v14: Notifications; SPEC-0352 v2: Tickets; SPEC-0351 v2: Cockpit; SPEC-0340 v3: Change Sets.
+    assert_eq!(listed["windows"].as_array().unwrap().len(), 27);
     assert_eq!(listed["stripes"], true);
     assert_eq!(side(&listed, "project"), (json!("left"), json!(0)));
     assert_eq!(side(&listed, "terminal"), (json!("bottom"), json!(2)));
@@ -14081,7 +14081,7 @@ async fn tool_windows_modes_split_and_remove() {
         .iter()
         .map(|e| e["title"].as_str().unwrap())
         .collect();
-    assert_eq!(more.len(), 26);
+    assert_eq!(more.len(), 27);
     let mut sorted = more.clone();
     sorted.sort_by_key(|t| t.to_lowercase());
     assert_eq!(more, sorted, "by title");

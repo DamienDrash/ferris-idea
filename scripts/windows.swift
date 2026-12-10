@@ -1,5 +1,5 @@
 import CoreGraphics
-// Window counter for startup.sh: reads only the public window list (CGWindowList), no accessibility rights.
+// Window counter for start-up measurements: reads only the public window list (CGWindowList), no accessibility rights.
 // Build: swiftc -O -o evidence/bin/windows scripts/windows.swift
 import Foundation
 // prints "<count> <maxWidth>x<maxHeight>" of on-screen layer-0 windows owned by the given pid

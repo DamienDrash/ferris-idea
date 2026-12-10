@@ -1,4 +1,4 @@
-//! Retest of the failed hand tests 37, 120 and 121 (`docs/testing/DEFECTS-2026-11-05.md`) in a
+//! Retest of the failed hand tests 37, 120 and 121 (defect list of 2026-11-05) in a
 //! window of the test harness, headless on SQLite, without the screen and without the keychain:
 //!
 //! - 37 (F-059, D13): the plan with its full-scan hint, then Compare Schemas asks for the target

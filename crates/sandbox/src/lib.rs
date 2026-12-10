@@ -35,6 +35,8 @@ pub const REFUSED_PREFIX: &str = "ferris-idea-sandbox: refused:";
 pub const LAUNCHER: &str = "ferris-idea-sandbox-launch";
 /// The macOS sandbox program.
 pub const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
+/// Why a policy with `keychain` is refused on every system but macOS (behaviour 9b).
+pub const KEYCHAIN_ONLY_MACOS: &str = "keychain names the macOS login keychain, which this system does not have; an agent with it is not started here (SPEC-0347 behaviour 9b)";
 
 /// The sandbox mechanism of this system.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -101,7 +103,7 @@ fn linux_available() -> (bool, String) {
             format!("{LAUNCHER} is not beside the running executable"),
         );
     };
-    match offered_by(&launcher).map(|o| layers::check(o, false)) {
+    match offered_by(&launcher).map(|o| layers::check(o, false, false)) {
         Ok(Ok(c)) => (
             true,
             format!(
@@ -221,6 +223,11 @@ pub struct Summary {
     pub hosts: Vec<String>,
     /// The allowlist proxy's port, when there is one.
     pub proxy_port: Option<u16>,
+    /// Whether the process may listen on loopback (behaviour 9a, v3.4).
+    pub listen_loopback: bool,
+    /// Whether the process may use the person's login keychain (behaviour 9b, v3.7).
+    #[serde(default)]
+    pub keychain: bool,
     /// The proxy's decisions so far.
     pub decisions: Vec<Decision>,
     /// On Linux the layers the launcher applied and the protections each gives (v3 behaviour
@@ -313,6 +320,9 @@ impl SandboxCommand {
     }
 
     fn spawn_on(self, mechanism: Mechanism) -> Result<SandboxedChild, SandboxError> {
+        if self.policy.keychain().is_some() && mechanism != Mechanism::MacosSeatbelt {
+            return Err(SandboxError::Refused(KEYCHAIN_ONLY_MACOS.into()));
+        }
         let proxy = match (mechanism, self.policy.hosts().is_empty()) {
             (_, true) => None,
             (Mechanism::MacosSeatbelt, false) => Some(
@@ -466,6 +476,8 @@ impl SandboxedChild {
                 .map(ToString::to_string)
                 .collect(),
             proxy_port: self.proxy.as_ref().map(AllowlistProxy::port),
+            listen_loopback: self.policy.listen_loopback(),
+            keychain: self.policy.keychain().is_some(),
             decisions: self
                 .proxy
                 .as_ref()
@@ -531,6 +543,54 @@ mod tests {
                     assert!(m.contains("ferris-idea-sandbox: refused: test"), "{m}")
                 }
                 other => panic!("{:?}", other.map(|_| ())),
+            }
+        }
+        // v3.5: `listen_loopback` reaches the launcher on Linux (behaviour 9a), whose check
+        // decides; here the refusing launcher's reason comes back, not one of this crate.
+        let listening = Policy {
+            write: vec![dir.path().to_path_buf()],
+            listen_loopback: true,
+            keychain: false,
+            ..Policy::default()
+        }
+        .validate(None)
+        .unwrap();
+        match SandboxCommand::new(listening, "/bin/sh")
+            .args(["-c", &script])
+            .launcher(&refusing)
+            .spawn_on(Mechanism::LinuxLandlock)
+        {
+            Err(SandboxError::Refused(m)) => {
+                assert!(m.contains("ferris-idea-sandbox: refused: test"), "{m}")
+            }
+            other => panic!("{:?}", other.map(|_| ())),
+        }
+        // v3.7: `keychain` is refused on every system but macOS, naming the key (behaviour 9b).
+        std::fs::create_dir_all(dir.path().join("h/Library/Keychains")).unwrap();
+        let keychain = Policy {
+            write: vec![dir.path().join("h/Library/Keychains")],
+            keychain: true,
+            ..Policy::default()
+        }
+        .validate(Some(&dir.path().join("h")));
+        // Validation refuses it on every system but macOS; a validated one is refused at launch
+        // too.
+        match keychain {
+            Ok(keychain) => {
+                for m in [Mechanism::LinuxLandlock, Mechanism::Unsupported] {
+                    match SandboxCommand::new(keychain.clone(), "/bin/sh")
+                        .args(["-c", &script])
+                        .launcher(&refusing)
+                        .spawn_on(m)
+                    {
+                        Err(SandboxError::Refused(m)) => assert_eq!(m, KEYCHAIN_ONLY_MACOS),
+                        other => panic!("{:?}", other.map(|_| ())),
+                    }
+                }
+            }
+            Err(p) => {
+                assert_ne!(Mechanism::current(), Mechanism::MacosSeatbelt, "{p:?}");
+                assert_eq!(p[0].message, KEYCHAIN_ONLY_MACOS);
             }
         }
         let (_d, with_hosts) = policy(&["api.example.com"]);

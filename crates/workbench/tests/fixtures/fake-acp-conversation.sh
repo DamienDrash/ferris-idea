@@ -7,6 +7,8 @@
 #   wait            a running tool call; the turn ends only on session/cancel
 #   needs-approval  asks a permission request and reports the answer
 #   error           answers the prompt with an error
+#   ask-three       ends the turn with a question offering three answers (hand test 221 k)
+#   links           creates notes.txt and answers with Markdown links (hand test 221 d)
 #   anything else   echoes the prompt
 
 update() {
@@ -87,6 +89,15 @@ while IFS= read -r line; do
           ;;
         error)
           printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32000,"message":"the model is busy"}}\n' "$id"
+          ;;
+        ask-three)
+          say "Which file name do you want?\\n[1] (Recommended) ht222.txt\\n[2] ht221-2.txt\\n[3] second.txt"
+          answer "$id" end_turn
+          ;;
+        links)
+          printf 'hello\n' > notes.txt
+          say "Created [notes.txt](file://$PWD/notes.txt). See [the guide](https://example.com/guide) and [hosts](file:///etc/hosts)."
+          answer "$id" end_turn
           ;;
         *) say "echo: $text"; answer "$id" end_turn ;;
       esac

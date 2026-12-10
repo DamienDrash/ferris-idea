@@ -4,7 +4,7 @@
   2026-11-18, updated 2026-11-24 · written on the Project Owner's request of 2026-11-18 ("prepare
   Windows"). On 2026-11-24 the Project Owner answered PO-STATUS question 49 with "Jetzt vorbereiten":
   W1 started without Microsoft tools, UTM was downloaded (C3), the VM steps are written down
-  (WINDOWS_VM.md). The same day he decided D3 (owner-only ACLs in a small
+  (Windows VM notes). The same day he decided D3 (owner-only ACLs in a small
   crate of their own that may use `unsafe`). Still no Microsoft licence accepted and no Windows image
   obtained. Rule 12 ("security first") applies
   throughout; every option that is weaker, costs money or needs a licence is named as the Project
@@ -218,7 +218,7 @@ These are also PO-STATUS question 49. C-numbers are consents, D-numbers decision
 2. **C2 Windows image and licence:** which Windows 11 (ARM) image and licence — evaluation/Insider
    image with a Microsoft account, or a bought licence? *Default:* none; no Windows tests.
 3. **C3 UTM download** (free, open source) for the VM on the Mac. *Answered 2026-11-24:* yes; UTM
-   v5.0.9-2 is in `~/Tools/windows-port/utm/` (checksum and signature in WINDOWS_VM.md).
+   v5.0.9-2 is in `~/Tools/windows-port/utm/` (checksum and signature in the Windows VM notes).
 4. **C4 Cloud VM** (costs money). *Default:* no.
 5. **C5 GitHub-hosted Windows runners within free minutes** (turning on `HOSTED_RUNNERS` for the
    Windows jobs only). *Default:* off.

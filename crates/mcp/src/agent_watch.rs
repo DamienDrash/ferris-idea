@@ -13,9 +13,10 @@ use rmcp::{schemars, tool, tool_router};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use ferris_idea_core::agent_host::sessions;
 use ferris_idea_core::agent_watch::{
-    self as watch, AgentLogFile, Phase, WatchConfig, Watchdog, load_watch_config, load_watch_state,
-    save_watch_config, save_watch_state,
+    self as watch, AgentLogFile, Phase, WatchConfig, acknowledge_saved, load_watch_config,
+    load_watch_state, save_watch_config,
 };
 
 use crate::effects::{Change, Dry, SETTINGS, ToolEffect, tool};
@@ -27,9 +28,6 @@ pub(crate) const TOOL_EFFECTS: &[ToolEffect] = &[
     tool("agent_watch_configure", &[Change::Settings], Dry::DryRun(true), &[], &[SETTINGS]),
     tool("agent_watch_status", &[], Dry::None, &[], &[]),
 ];
-
-/// What `agent_watch_status` says while no agent host is attached (behaviour 17).
-const NO_HOST: &str = "none: Ferris IDEA hosts no agents yet (ROADMAP M19.5); the configuration and the saved state are kept, and the watchdog acts once a host is attached";
 
 /// Arguments of `agent_watch_configure`. Unknown arguments, `wake_prompt` among them, are refused.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -55,6 +53,8 @@ pub struct AgentWatchConfigureArgs {
     pub no_budget: Option<bool>,
     /// Resume the saved session of an agent whose process is gone.
     pub resume: Option<bool>,
+    /// Stop an escalated agent whose process still runs (default false).
+    pub stop_when_escalated: Option<bool>,
     /// Agent ids whose escalation the person acknowledges.
     #[serde(default)]
     pub acknowledge: Vec<String>,
@@ -91,14 +91,32 @@ fn shown(config: &WatchConfig) -> Value {
 #[tool_router(router = agent_watch_router, vis = "pub(crate)")]
 impl IdeServer {
     #[tool(
-        description = "The agent watchdog of this workspace, read only: `config` (thresholds in seconds, limits, budget, resume, whether a wake prompt is set, never its text), `config_file`, `state_file`, `problems`, per-agent records (phase, last state and progress, attempts, actions, escalation reason), `bounds`, `host`. It wakes hung or sleeping agents with the user's prompt, resumes dead ones without wider rights, never nudges agents waiting for approval, and escalates at its limits. Needs no right."
+        description = "The agent watchdog of this workspace, read only: `config` (thresholds in seconds, limits, budget, resume, stop_when_escalated, whether a wake prompt is set, never its text), `config_file`, `state_file`, `problems`, per-agent records (phase, last state and progress, attempts, actions, escalation reason), `sessions` (saved sessions it resumes through ACP session/load: id, agent, saved_at, rights, ide_tools; never the session id), `bounds`, `host`. It wakes hung or sleeping agents with the user's prompt, resumes dead ones that advertised loadSession through session/load without wider rights and without prompting them, never nudges agents waiting for approval, and escalates at its limits (and stops the agent when `stop_when_escalated`). `host`: the agent host it watches and who runs its rounds. Needs no right."
     )]
     async fn agent_watch_status(&self) -> Result<CallToolResult, McpError> {
         let (file, state_file) = self.watch_files()?;
         let root = self.workspace.root();
         let loaded = load_watch_config(&file, root);
         let (records, state_problem) = load_watch_state(&state_file, root);
-        let problems: Vec<String> = [loaded.problem.clone(), state_problem]
+        // SPEC-0341 v4 behaviour 17: the saved resumable sessions, without the agent's session id.
+        let sessions_file = self
+            .permissions
+            .file
+            .as_deref()
+            .map(sessions::sessions_file)
+            .unwrap_or_default();
+        let (saved, sessions_problem) = sessions::load_sessions(&sessions_file, root);
+        let sessions: Vec<Value> = saved
+            .iter()
+            .map(|(id, s)| {
+                json!({
+                    "id": id, "agent": s.agent, "saved_at": s.saved_at,
+                    "rights": s.rights.iter().map(|g| g.name()).collect::<Vec<_>>(),
+                    "ide_tools": s.ide_tools,
+                })
+            })
+            .collect();
+        let problems: Vec<String> = [loaded.problem.clone(), state_problem, sessions_problem]
             .into_iter()
             .flatten()
             .collect();
@@ -109,6 +127,8 @@ impl IdeServer {
             "state_file": state_file,
             "problems": problems,
             "agents": records,
+            "sessions": sessions,
+            "sessions_file": sessions_file,
             "escalated": records.iter().filter(|(_, r)| r.phase == Phase::Escalated).map(|(id, _)| id).collect::<Vec<_>>(),
             "bounds": {
                 "times": watch::TIME_BOUNDS,
@@ -116,7 +136,12 @@ impl IdeServer {
                 "max_actions": watch::ACTION_BOUNDS,
                 "wake_prompt_chars": watch::PROMPT_MAX_CHARS,
             },
-            "host": NO_HOST,
+            "host": {
+                "kind": "the ACP agent host of this workspace (SPEC-0348): every agent it hosts, scheduled runs included",
+                "rounds": self.beat_rounds(),
+                "wakes": "an idle agent gets the wake prompt from your settings file; a hung one has its turn cancelled first",
+                "never": "answers a permission request or a question, wakes an agent that waits for you, or sends any other text",
+            },
         }))
     }
 
@@ -158,6 +183,9 @@ impl IdeServer {
         }
         if let Some(v) = args.resume {
             config.resume = v;
+        }
+        if let Some(v) = args.stop_when_escalated {
+            config.stop_when_escalated = v;
         }
         match (args.budget_cents, args.no_budget.unwrap_or(false)) {
             (Some(_), true) => {
@@ -203,15 +231,18 @@ impl IdeServer {
                 .map_err(|e| McpError::internal_error(e, None))?;
         }
         if !acknowledged.is_empty() {
-            let mut dog = Watchdog::new(config, Default::default(), records);
+            // Read, acknowledged and written under the state's lock: a beat round saving at
+            // the same time loses none (SPEC-0341 v3.1 behaviour 21).
             let mut log = AgentLogFile { root: root.clone() };
-            let now = unix_time();
-            for id in &acknowledged {
-                dog.acknowledge(id, now, &mut log)
-                    .map_err(|e| McpError::internal_error(e, None))?;
-            }
-            save_watch_state(&state_file, &root, &dog.records)
-                .map_err(|e| McpError::internal_error(e, None))?;
+            acknowledge_saved(
+                &state_file,
+                &root,
+                &config,
+                &acknowledged,
+                unix_time(),
+                &mut log,
+            )
+            .map_err(|e| McpError::internal_error(e, None))?;
         }
         json_result(answer)
     }

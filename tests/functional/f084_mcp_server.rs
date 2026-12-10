@@ -134,6 +134,18 @@ fn ferris_idea_quit_ends_the_running_window() {
                 .with_window(w),
         )
         .unwrap();
+    // A running window has served clients before. The test's own server has not: its first
+    // answer touches about ten times the pages of a later one (485 against 43 page faults on the
+    // Mac, 2026-12-09), and on the build server, where tests run at nice 19 beside other work
+    // under memory pressure, those cold pages alone took the command's 2 s for reaching the
+    // window (main 3df3fca9b, 107fe156a, 542819b08, 76544d85d: always this first call, never
+    // the later ones). The commands below meet the window as it is when someone quits it.
+    let windows = ferris_idea_mcp::client::running_windows(&p.config);
+    let me = windows
+        .iter()
+        .find(|w| w.pid == std::process::id())
+        .expect("the test's window is discoverable");
+    drop(ferris_idea_mcp::client::Client::connect(me, "warm-up").unwrap());
 
     let quit = p.cli(&["quit"]);
     assert_eq!(quit.status.code(), Some(0), "{quit:?}");

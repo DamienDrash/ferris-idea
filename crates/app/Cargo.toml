@@ -92,4 +92,4 @@ gpui = { version = "0.2.2", default-features = false, features = ["font-kit", "r
 # observer with its own X connection watches the raw input of every device. Already in the tree
 # through GPUI, with these features.
 [target.'cfg(target_os = "linux")'.dev-dependencies]
-x11rb = { version = "0.13", default-features = false, features = ["xinput"] }
+x11rb = { version = "0.14", default-features = false, features = ["xinput"] }

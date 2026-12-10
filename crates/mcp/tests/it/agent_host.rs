@@ -42,6 +42,8 @@ impl ferris_idea_mcp::window::Window for ApprovingWindow {
 /// Whether hosted agents can be started here: always on macOS; elsewhere only where the sandbox
 /// can be applied (`SPEC-0348` v4 behaviour 40), else the test only says why it ends early.
 pub(crate) fn hostable() -> bool {
+    #[cfg(target_os = "linux")]
+    launcher_beside_the_tests();
     match ferris_idea_core::agent_host::sandbox_ready() {
         Ok(()) => true,
         Err(why) => {
@@ -54,11 +56,40 @@ pub(crate) fn hostable() -> bool {
     }
 }
 
-/// The fake agent of `ferris-idea-core`'s tests.
-const FAKE: &str = concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../core/tests/fixtures/fake-acp-agent.sh"
-);
+/// A test fixture below `crates/` (the fake agents) by its real path: inside the sandbox's new
+/// root only the fixtures folder exists, not `crates/mcp/..` on the way to it.
+pub(crate) fn fixture(below_crates: &str) -> String {
+    let crates = concat!(env!("CARGO_MANIFEST_DIR"), "/../");
+    std::fs::canonicalize(format!("{crates}{below_crates}"))
+        .unwrap()
+        .display()
+        .to_string()
+}
+
+/// Cargo builds the launcher into `target/<profile>/` and this test program into a folder below
+/// it (`deps/`, or `build/<package>/<hash>/out/` with Cargo's newer layout), while the product
+/// uses only the launcher beside its own executable (SPEC-0347 behaviour 15). When the launcher
+/// was built (`cargo build -p ferris-idea-sandbox`, or a workspace build), it is linked beside the
+/// test program, so the tests take the product's path; the rule stays as is.
+#[cfg(target_os = "linux")]
+fn launcher_beside_the_tests() {
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    let Some(here) = exe.parent() else {
+        return;
+    };
+    let beside = here.join(ferris_idea_sandbox::LAUNCHER);
+    let built = here
+        .ancestors()
+        .skip(1)
+        .map(|d| d.join(ferris_idea_sandbox::LAUNCHER))
+        .find(|l| l.is_file());
+    if let (false, Some(built)) = (beside.exists(), built) {
+        // Another test may have linked it at the same time.
+        let _ = std::os::unix::fs::symlink(built, &beside);
+    }
+}
 
 /// Writes `agent-host.toml` beside the test's grant file, outside the workspace.
 fn configure(root: &std::path::Path) {
@@ -66,7 +97,8 @@ fn configure(root: &std::path::Path) {
     std::fs::write(
         file,
         format!(
-            "max_agents = 1\n\n[[agent]]\nid = \"fake\"\nname = \"Fake agent\"\ncommand = \"/bin/sh\"\nargs = [\"{FAKE}\"]\n"
+            "max_agents = 1\n\n[[agent]]\nid = \"fake\"\nname = \"Fake agent\"\ncommand = \"/bin/sh\"\nargs = [\"{}\"]\n",
+            fixture("core/tests/fixtures/fake-acp-agent.sh")
         ),
     )
     .unwrap();
@@ -503,8 +535,8 @@ async fn modes_models_and_sign_in_over_mcp() {
     std::fs::write(
         file,
         format!(
-            "[[agent]]\nid = \"v3\"\ncommand = \"/bin/sh\"\nargs = [\"{}/../core/tests/fixtures/fake-acp-agent-v3.sh\"]\n",
-            env!("CARGO_MANIFEST_DIR")
+            "[[agent]]\nid = \"v3\"\ncommand = \"/bin/sh\"\nargs = [\"{}\"]\n",
+            fixture("core/tests/fixtures/fake-acp-agent-v3.sh")
         ),
     )
     .unwrap();
@@ -561,9 +593,11 @@ async fn an_agent_started_in_the_window_is_steered_with_the_agents_right() {
         id: "fake".into(),
         name: None,
         command: "/bin/sh".into(),
-        args: vec![FAKE.into()],
+        args: vec![fixture("core/tests/fixtures/fake-acp-agent.sh")],
         env: Vec::new(),
         sandbox: Default::default(),
+        env_from_vault: Default::default(),
+        worktree: true,
     };
     let plan = ferris_idea_core::agent_host::plan(&def, &root, |n| std::env::var_os(n)).unwrap();
     let id = host.start(&def, plan, 2).unwrap();
@@ -637,11 +671,6 @@ async fn agent_host_list_answers_the_claude_code_sessions_of_the_window() {
     let _ = std::fs::remove_dir_all(&settings);
 }
 
-const FULL_ACCESS: &str = concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../workbench/tests/fixtures/fake-acp-full-access.sh"
-);
-
 /// SPEC-0363 AK-22 (MCP part), behaviour 37: `agent_host_configure` refuses a mode without
 /// questions and switches to a mode that asks.
 #[tokio::test]
@@ -652,7 +681,10 @@ async fn agent_host_configure_refuses_no_questions_modes() {
     let (mut client, root) = connect_exact(&[Grant::Agents], |s, _| s).await;
     std::fs::write(
         host_file(&root.with_extension("agent-permissions.toml")),
-        format!("[[agent]]\nid = \"codex\"\ncommand = \"/bin/sh\"\nargs = [\"{FULL_ACCESS}\"]\n"),
+        format!(
+            "[[agent]]\nid = \"codex\"\ncommand = \"/bin/sh\"\nargs = [\"{}\"]\n",
+            fixture("workbench/tests/fixtures/fake-acp-full-access.sh")
+        ),
     )
     .unwrap();
     let started = json_text(
@@ -711,9 +743,11 @@ async fn agents_cannot_prompt_answer_or_queue_into_a_plan_session() {
         id: "claude-plan".into(),
         name: Some("Claude Agent".into()),
         command: "/bin/sh".into(),
-        args: vec![FAKE.into()],
+        args: vec![fixture("core/tests/fixtures/fake-acp-agent.sh")],
         env: Vec::new(),
         sandbox: Default::default(),
+        env_from_vault: Default::default(),
+        worktree: true,
     };
     let plan = ferris_idea_core::agent_host::plan(&def, &root, |n| std::env::var_os(n)).unwrap();
     let id = host.start(&def, plan, 2).unwrap();
@@ -827,9 +861,11 @@ async fn claude_plan_tools_answer_and_refuse() {
             id: id.into(),
             name: None,
             command: "/bin/sh".into(),
-            args: vec![FAKE.into()],
+            args: vec![fixture("core/tests/fixtures/fake-acp-agent.sh")],
             env: Vec::new(),
             sandbox: Default::default(),
+            env_from_vault: Default::default(),
+            worktree: true,
         };
         let plan =
             ferris_idea_core::agent_host::plan(&def, &root2, |n| std::env::var_os(n)).unwrap();
@@ -877,4 +913,298 @@ async fn claude_plan_tools_answer_and_refuse() {
     let _ = host.stop(&plan);
     drop(root);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+async fn ask_shared_config(client: &mut super::protocol::Client, id: &str) {
+    let after = json_text(
+        &client
+            .call(
+                "agent_host_prompt",
+                json!({"id": id, "text": "shared-config", "wait_seconds": 10}),
+            )
+            .await,
+    );
+    assert_eq!(after["hosted"]["state"], "idle", "{after}");
+}
+
+/// SPEC-0348 AK-18 (v5.7 behaviour 45, SPEC-0346 v2 behaviour 19): the project's rules and
+/// skills reach a hosted agent once, ahead of its first prompt; a section with a secret is
+/// withheld, hooks are neither run nor passed, and `no_shared_config` switches it off.
+#[tokio::test]
+async fn a_hosted_agent_gets_the_shared_rules_and_skills_once() {
+    if !hostable() {
+        return;
+    }
+    let (mut client, root) = connect_exact(&[Grant::Agents], |s, _| s).await;
+    let token = format!("ghp_{}", "a".repeat(36));
+    for (rel, text) in [
+        (
+            "AGENTS.md",
+            format!(
+                "# Checks\nAlways run the frobnicate check.\n\n# Deploy\nPush with {token}.\n"
+            ),
+        ),
+        (
+            ".claude/skills/release-notes/SKILL.md",
+            "---\nname: release-notes\ndescription: Writes release notes.\n---\nSteps.\n".into(),
+        ),
+        (
+            ".claude/settings.json",
+            r#"{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"touch hook-ran"}]}]}}"#.into(),
+        ),
+    ] {
+        let path = root.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    configure(&root);
+    let said = |read: &serde_json::Value| -> Vec<String> {
+        read["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["text"].as_str().unwrap().to_owned())
+            .collect()
+    };
+
+    let dry = json_text(
+        &client
+            .call("agent_host_start", json!({"agent": "fake"}))
+            .await,
+    );
+    let shared = &dry["shared_config"];
+    assert_eq!(shared["passed"], true, "{dry}");
+    assert_eq!(
+        (shared["rules"].as_u64(), shared["skills"].as_u64()),
+        (Some(1), Some(1))
+    );
+    assert_eq!(shared["withheld"], 1, "{dry}");
+    assert_eq!(shared["hooks_not_run"], 1, "{dry}");
+    assert!(shared.get("text").is_none(), "{dry}");
+    let started = json_text(
+        &client
+            .call(
+                "agent_host_start",
+                json!({"agent": "fake", "dry_run": false}),
+            )
+            .await,
+    );
+    let id = started["hosted"]["id"].as_str().unwrap().to_owned();
+    assert_eq!(
+        started["hosted"]["shared_config"]["passed"], true,
+        "{started}"
+    );
+    ask_shared_config(&mut client, &id).await;
+    ask_shared_config(&mut client, &id).await;
+    let read = json_text(&client.call("agent_host_read", json!({"id": id})).await);
+    let texts = said(&read);
+    let replies: Vec<&String> = texts.iter().filter(|t| t.starts_with("rules=")).collect();
+    assert_eq!(
+        replies,
+        [
+            "rules=yes skills=yes ghp=no hook=no",
+            "rules=no skills=no ghp=no hook=no"
+        ],
+        "{read}"
+    );
+    assert!(
+        texts
+            .iter()
+            .any(|t| t.starts_with("passes the shared agent configuration")
+                && t.contains("`AGENTS.md`")
+                && t.contains("1 section(s) withheld")),
+        "{read}"
+    );
+    assert!(!root.join("hook-ran").exists(), "a hook ran");
+    let list = json_text(&client.call("agent_host_list", json!({})).await);
+    assert_eq!(list["hosted"][0]["shared_config"]["passed"], true, "{list}");
+    client.call("agent_host_stop", json!({"id": id})).await;
+
+    // Switched off for this agent: nothing is passed, and the log says why.
+    let file = host_file(&root.with_extension("agent-permissions.toml"));
+    let text = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(&file, format!("no_shared_config = [\"fake\"]\n{text}")).unwrap();
+    let started = json_text(
+        &client
+            .call(
+                "agent_host_start",
+                json!({"agent": "fake", "dry_run": false}),
+            )
+            .await,
+    );
+    let id = started["hosted"]["id"].as_str().unwrap().to_owned();
+    assert_eq!(
+        started["hosted"]["shared_config"]["passed"], false,
+        "{started}"
+    );
+    ask_shared_config(&mut client, &id).await;
+    let read = json_text(&client.call("agent_host_read", json!({"id": id})).await);
+    let texts = said(&read);
+    assert!(
+        texts.contains(&"rules=no skills=no ghp=no hook=no".to_owned()),
+        "{read}"
+    );
+    assert!(
+        texts
+            .iter()
+            .any(|t| t.contains("switched off for this agent")),
+        "{read}"
+    );
+    assert!(!root.join("hook-ran").exists(), "a hook ran");
+    client.call("agent_host_stop", json!({"id": id})).await;
+}
+
+/// A window that answers vault questions from a script; without a scripted answer the question
+/// goes unanswered.
+#[derive(Default)]
+struct ScriptedWindow {
+    answers: std::sync::Mutex<Vec<ferris_idea_mcp::window::PermissionAnswer>>,
+    asked: std::sync::Mutex<Vec<ferris_idea_mcp::window::PermissionRequest>>,
+}
+
+impl ferris_idea_mcp::window::Window for ScriptedWindow {
+    fn ask(
+        &self,
+        request: ferris_idea_mcp::window::PermissionRequest,
+        reply: tokio::sync::oneshot::Sender<ferris_idea_mcp::window::PermissionAnswer>,
+    ) {
+        self.asked.lock().unwrap().push(request);
+        if let Some(a) = self.answers.lock().unwrap().pop() {
+            let _ = reply.send(a);
+        }
+    }
+    fn pending_work(
+        &self,
+        reply: tokio::sync::oneshot::Sender<ferris_idea_mcp::window::PendingWork>,
+    ) {
+        let _ = reply.send(ferris_idea_mcp::window::PendingWork::default());
+    }
+    fn quit(
+        &self,
+        _mode: ferris_idea_mcp::window::QuitMode,
+        reply: tokio::sync::oneshot::Sender<Result<(), String>>,
+    ) {
+        let _ = reply.send(Err("not in this test".into()));
+    }
+}
+
+/// SPEC-0348 v5.9 AK-14, SPEC-0353 behaviour 12a: an agent's `env_from_vault` is a
+/// `process-env` use per start, asked in the window; unanswered, nothing starts; allowed, the
+/// agent's environment has the value and everything that comes back masks it. The vault lies in
+/// a temporary folder with an in-memory key store; the value is a made-up dummy.
+#[tokio::test]
+async fn a_hosted_agent_gets_vault_values_only_after_the_window_allows_them() {
+    use ferris_idea_mcp::window::PermissionAnswer;
+    use ferris_idea_vault::{KeyStore, MemoryKeyStore};
+    if !hostable() {
+        return;
+    }
+    let window = std::sync::Arc::new(ScriptedWindow::default());
+    let w = window.clone();
+    let keys: std::sync::Arc<dyn KeyStore> = std::sync::Arc::new(MemoryKeyStore::default());
+    let (mut client, root) = connect_exact(&[Grant::Vault, Grant::Agents], move |s, root| {
+        s.with_vault(root.with_extension("vault"), keys)
+            .with_window(w)
+    })
+    .await;
+    let value = "dummy-hosted-env-value-0123456789";
+    let stored = json_text(
+        &client
+            .call(
+                "vault_store",
+                json!({"name": "api-token", "value": value, "uses": ["process-env"]}),
+            )
+            .await,
+    );
+    let handle = stored["handle"].as_str().unwrap().to_owned();
+    let file = host_file(&root.with_extension("agent-permissions.toml"));
+    std::fs::write(
+        file,
+        format!(
+            "max_agents = 1\n\n[[agent]]\nid = \"fake\"\ncommand = \"/bin/sh\"\nargs = [\"{}\"]\n[agent.env_from_vault]\nAPI_TOKEN = \"{handle}\"\n",
+            fixture("core/tests/fixtures/fake-acp-agent.sh")
+        ),
+    )
+    .unwrap();
+
+    // The dry run names the variable and the handle and asks nobody.
+    let dry = json_text(
+        &client
+            .call("agent_host_start", json!({"agent": "fake"}))
+            .await,
+    );
+    assert_eq!(dry["plan"]["env_from_vault"]["API_TOKEN"], handle, "{dry}");
+    assert!(window.asked.lock().unwrap().is_empty());
+
+    // Unanswered: refused, nothing starts.
+    let start = json!({"agent": "fake", "dry_run": false, "wait_seconds": 10});
+    let refused = client.call("agent_host_start", start.clone()).await;
+    assert!(
+        error_message(&refused).starts_with("not granted:"),
+        "{refused}"
+    );
+    let list = json_text(&client.call("agent_host_list", json!({})).await);
+    assert_eq!(list["hosted"], json!([]), "{list}");
+
+    // Allowed: the agent's environment has the value, and what comes back masks it.
+    window
+        .answers
+        .lock()
+        .unwrap()
+        .push(PermissionAnswer::AllowOnce);
+    let started = client.call("agent_host_start", start).await;
+    assert!(!started.to_string().contains(value), "{started}");
+    let started = json_text(&started);
+    assert_eq!(started["hosted"]["state"], "waiting_for_input", "{started}");
+    let id = started["hosted"]["id"].as_str().unwrap().to_owned();
+    let asked = window.asked.lock().unwrap().clone();
+    assert_eq!(asked.len(), 2);
+    let meaning = &asked[1].meaning;
+    assert!(
+        meaning.contains("process-env")
+            && meaning.contains("hosted agent `fake`")
+            && meaning.contains("reaches no host")
+            && meaning.contains("every start asks again"),
+        "{meaning}"
+    );
+    assert!(!format!("{:?}", asked[1]).contains(value));
+
+    client
+        .call(
+            "agent_host_prompt",
+            json!({"id": id, "text": "vault-env", "wait_seconds": 10}),
+        )
+        .await;
+    let read = client.call("agent_host_read", json!({"id": id})).await;
+    let shown = read.to_string();
+    assert!(!shown.contains(value), "{shown}");
+    let hex: String = value.bytes().map(|b| format!("{b:02x}")).collect();
+    assert!(!shown.contains(&hex), "{shown}");
+    assert!(
+        shown.contains("got «vault:api-token» as hex «vault:api-token»"),
+        "{shown}"
+    );
+    assert!(
+        shown.contains("values from the vault, allowed by the person for this start: API_TOKEN"),
+        "{shown}"
+    );
+    client.call("agent_host_stop", json!({"id": id})).await;
+
+    let audit = json_text(&client.call("vault_audit", json!({})).await);
+    let records = audit["records"].as_array().unwrap();
+    let uses: Vec<(&str, &str)> = records
+        .iter()
+        .filter(|r| r["form"] == "process-env")
+        .map(|r| {
+            (
+                r["result"].as_str().unwrap(),
+                r["destination"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert!(
+        uses.contains(&("unanswered", "agent `fake` in its sandbox"))
+            && uses.contains(&("used", "agent `fake` in its sandbox")),
+        "{uses:?}"
+    );
 }

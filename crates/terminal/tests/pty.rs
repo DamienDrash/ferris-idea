@@ -399,16 +399,15 @@ fn the_output_ends_with_the_last_process_holding_the_terminal() {
 }
 
 #[test]
-fn a_quiet_pause_waits_for_output_that_keeps_coming() {
-    // The end of the output on Windows (SPEC-0207 v2 behaviour 3c): output 300 ms apart is not a
-    // pause of 600 ms, so the second line is there once the pause is reached.
-    let mut s = sh("echo one; sleep 0.3; echo two; sleep 30", 5, 40);
-    assert!(s.wait_for(WAIT, |t| t.contains("one")));
-    assert!(s.wait_quiet(Duration::from_millis(600), WAIT));
-    assert!(s.history_text().contains("two"), "{}", s.history_text());
-    s.kill_group().unwrap();
-    // A program that keeps writing never gives the pause; the wait ends at its limit.
-    let mut s = sh("while :; do echo x; sleep 0.05; done", 5, 40);
-    assert!(!s.wait_quiet(Duration::from_millis(500), Duration::from_secs(1)));
+fn a_quiet_pause_follows_the_last_output() {
+    // The end of the output on Windows (SPEC-0207 v2 behaviour 3c) on a real terminal: once the
+    // program has gone silent, the pause comes and everything it wrote is there. How the pause is
+    // timed (output that keeps coming, a wait the machine does not run) is checked with a clock of
+    // its own in `session::tests`, since a real program's timing is not the system's promise.
+    let mut s = sh("echo one; echo two; sleep 30", 5, 40);
+    assert!(s.wait_for(WAIT, |t| t.contains("two")));
+    assert!(s.wait_quiet(Duration::from_millis(300), WAIT));
+    let text = s.history_text();
+    assert!(text.contains("one") && text.contains("two"), "{text}");
     s.kill_group().unwrap();
 }

@@ -85,12 +85,19 @@ enum TrustTarget {
         method: String,
         action: String,
     },
+    /// The address the agent asks to open for its sign-in (`SPEC-0348` v5.3 behaviour 44).
+    OpenUrl {
+        url: String,
+        action: String,
+    },
 }
 
 impl TrustTarget {
     fn action(&self) -> &str {
         match self {
-            Self::Allow { action, .. } | Self::SignIn { action, .. } => action,
+            Self::Allow { action, .. }
+            | Self::SignIn { action, .. }
+            | Self::OpenUrl { action, .. } => action,
         }
     }
 }
@@ -149,6 +156,32 @@ enum Ask {
     Error(AgentSnapshot),
 }
 
+/// The question as the dock shows it before Details (behaviour 32): up to three lines, but the
+/// question line and every answer offered after it always (hand test 221 finding k); and how
+/// many lines are left out.
+fn question_lines(text: &str) -> (String, usize) {
+    let lines: Vec<&str> = text.trim_end().lines().collect();
+    if lines.len() <= 3 {
+        return (lines.join("\n"), 0);
+    }
+    let option = |l: &str| ferris_idea_core::agent_host::is_option_line(l.trim());
+    // Where the answers offered at the end begin, and the line asking before them.
+    let mut first = lines.len();
+    while first > 0 && (option(lines[first - 1]) || lines[first - 1].trim().is_empty()) {
+        first -= 1;
+    }
+    if first < lines.len() && first > 0 {
+        first -= 1;
+    } else if first == lines.len() && lines[first - 1].trim_end().ends_with('?') {
+        // No answers offered: the question at the end still stands.
+        first -= 1;
+    }
+    let tail = &lines[first..];
+    let head = 3usize.saturating_sub(tail.len()).min(first);
+    let shown: Vec<&str> = lines[..head].iter().chain(tail).copied().collect();
+    (shown.join("\n"), first - head)
+}
+
 /// Agent words as they may be drawn.
 fn masked(text: &str) -> String {
     ferris_idea_ai::context::mask_secrets(&clean(text)).0
@@ -191,6 +224,33 @@ pub fn numbered_diff(old: Option<&str>, new: &str) -> Vec<(usize, char, String)>
         }
     }
     out
+}
+
+#[cfg(test)]
+mod question_tests {
+    use super::question_lines;
+
+    /// Hand test 221 finding k: every answer offered stands in the card, with its question.
+    #[test]
+    fn every_option_is_shown() {
+        let ask = "Which file name do you want?\n[1] (Recommended) ht222.txt\n[2] ht221-2.txt\n[3] second.txt";
+        assert_eq!(question_lines(ask), (ask.to_owned(), 0));
+        let long = format!("I looked around.\nTwo folders.\nThree files.\n\n{ask}\n");
+        assert_eq!(
+            question_lines(&long),
+            (ask.to_owned(), 4),
+            "the prose goes behind Details, never an option"
+        );
+        let short = "One.\nWhich?\n- a";
+        assert_eq!(question_lines(short), (short.to_owned(), 0));
+        let prose = "line 1\nline 2\nline 3\nline 4\nline 5?";
+        assert_eq!(
+            question_lines(prose),
+            ("line 1\nline 2\nline 5?".to_owned(), 2)
+        );
+        let mixed = "Done the first part.\nPick one:\n- a\n- b";
+        assert_eq!(question_lines(mixed), ("Pick one:\n- a\n- b".to_owned(), 1));
+    }
 }
 
 fn counts(lines: &[(usize, char, String)]) -> (usize, usize) {
@@ -436,6 +496,7 @@ impl AiChatView {
                     self.dock.note = Some(e);
                 }
             }
+            TrustTarget::OpenUrl { url, .. } => cx.open_url(&url),
         }
     }
 
@@ -558,6 +619,19 @@ impl AiChatView {
         cx.notify();
     }
 
+    /// Opens the address the agent asked for in the system browser, on the person's click only
+    /// (`SPEC-0348` v5.3 behaviour 44, `SPEC-0363` v1.3 behaviour 31).
+    fn open_sign_in_page(&mut self, url: String, cx: &mut Context<Self>) {
+        if !self.dock.armed() {
+            self.dock.note =
+                Some("This button is not active yet: the dock just changed. Click again.".into());
+        } else {
+            cx.open_url(&url);
+            self.dock.note = Some("Opened in your browser.".into());
+        }
+        cx.notify();
+    }
+
     /// The dock of the shown session, or nothing (it then takes no space, behaviour 23).
     pub(super) fn dock(
         &mut self,
@@ -570,10 +644,11 @@ impl AiChatView {
             None => String::new(),
             Some(Ask::Approval(s)) => format!("{}/r{}", s.id, self.shown_request(s).1.request),
             Some(Ask::SignIn(s)) => format!(
-                "{}/sign/{:?}/{:?}",
+                "{}/sign/{:?}/{:?}/{:?}",
                 s.id,
                 s.signing,
-                s.sign_in_failure.as_ref().map(|f| &f.0)
+                s.sign_in_failure.as_ref().map(|f| &f.0),
+                s.open_request.as_ref().map(|r| (&r.url, r.time))
             ),
             Some(Ask::Question(_)) => format!("{}/q", self.shown),
             Some(Ask::Terminal(_)) => format!("{}/t", self.shown),
@@ -625,12 +700,20 @@ impl AiChatView {
             Ask::Approval(s) => self.approval(&s, &name, cx),
             Ask::SignIn(s) => self.sign_in_parts(&s, &name, cx),
             Ask::Question(text) => {
-                let text = readable(&masked(&text)).full;
-                let long = text.lines().count() > 3;
+                let text = readable(&masked(&text))
+                    .full
+                    .lines()
+                    .map(|l| {
+                        crate::ai_markdown::plain(&crate::ai_markdown::agent_runs(l, &self.root))
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                let (short, left_out) = question_lines(&text);
+                let long = left_out > 0;
                 let shown: String = if self.dock.details || !long {
                     text.clone()
                 } else {
-                    text.lines().take(3).collect::<Vec<_>>().join("\n")
+                    short
                 };
                 let body = div()
                     .flex()
@@ -1238,16 +1321,108 @@ impl AiChatView {
                 .find(|m| m.id == id)
                 .map_or_else(|| masked(id), |m| masked(&m.name))
         };
+        // The person gave this agent the login keychain (`SPEC-0348` v5.4 behaviour 42): said
+        // where it signs in.
+        let keychain = s.sandbox.as_ref().is_some_and(|b| b.keychain).then(|| {
+            let line = format!("{name} may read your login keychain.");
+            div()
+                .text_color(c(p.status_text(Tone::Warning)))
+                .relative()
+                .semantics(node(Role::Status, line.clone(), "ai-keychain-warning"))
+                .child(line)
+        });
         if let Some(m) = &s.signing {
             let line = format!(
                 "Signing in with {}… Finish it where {name} opened it.",
                 method_name(m)
             );
-            let body = div()
-                .relative()
-                .semantics(node(Role::Status, line.clone(), "ai-sign-in-waiting"))
-                .child(line);
-            let footer = div().flex().child(
+            let mut body = div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .min_w_0()
+                .child(
+                    div()
+                        .relative()
+                        .semantics(node(Role::Status, line.clone(), "ai-sign-in-waiting"))
+                        .child(line),
+                )
+                .children(keychain);
+            let mut footer = div().flex().gap_2();
+            if let Some(r) = &s.open_request {
+                let wants = format!("{name} wants to open: {}", r.host);
+                body = body.child(
+                    div()
+                        .relative()
+                        .semantics(node(Role::Label, wants.clone(), "ai-sign-in-open-host"))
+                        .child(wants),
+                );
+                if self.dock.details {
+                    body = body.child(
+                        div()
+                            .font_family(crate::fonts::editor_family())
+                            .text_xs()
+                            .relative()
+                            .semantics(node(Role::Label, r.url.clone(), "ai-sign-in-open-url"))
+                            .child(r.url.clone()),
+                    );
+                }
+                let id = "ai-sign-in-open";
+                self.dock.trust_targets.insert(
+                    id.to_owned(),
+                    TrustTarget::OpenUrl {
+                        url: r.url.clone(),
+                        action: format!("Ferris IDEA: open {} for {name}", r.host),
+                    },
+                );
+                let handle = self.dock.trust_handle(id, cx);
+                let armed = self.dock.armed();
+                let open_label = if self.dock.key_armed(id) {
+                    "Press Space again to open".to_owned()
+                } else {
+                    "Open in browser".to_owned()
+                };
+                let url = r.url.clone();
+                let copy = r.url.clone();
+                footer = footer
+                    .child(
+                        crate::metrics::button(id, open_label, true)
+                            .track_focus(&handle)
+                            .when(!armed, |b| b.opacity(0.6))
+                            .relative()
+                            .semantics(
+                                button_node(
+                                    &format!("Open {} in your browser", r.host),
+                                    id,
+                                    Effect::Trust,
+                                )
+                                .description(if armed {
+                                    ""
+                                } else {
+                                    "not yet active"
+                                }),
+                            )
+                            .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
+                                this.open_sign_in_page(url.clone(), cx)
+                            })),
+                    )
+                    .child(
+                        crate::metrics::button("ai-sign-in-copy-link", "Copy link", false)
+                            .relative()
+                            .semantics(button_node(
+                                "Copy link",
+                                "ai-sign-in-copy-link",
+                                Effect::None,
+                            ))
+                            .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
+                                cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()));
+                                this.dock.note = Some("Link copied.".into());
+                                cx.notify();
+                            })),
+                    )
+                    .child(self.details_toggle(cx));
+            }
+            let footer = footer.child(
                 crate::metrics::button("ai-sign-in-cancel", "Cancel", false)
                     .relative()
                     .semantics(button_node(
@@ -1264,7 +1439,7 @@ impl AiChatView {
             );
             return (format!("{name} needs you to sign in"), false, body, footer);
         }
-        let mut body = div().flex().flex_col().gap_1().min_w_0();
+        let mut body = div().flex().flex_col().gap_1().min_w_0().children(keychain);
         if let Some((m, why)) = &s.sign_in_failure {
             let line = format!(
                 "Signing in with {} didn't work: {}.",

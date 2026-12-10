@@ -6,7 +6,10 @@
 #   ask-question    asks through its own question tool, as Antigravity does, and ends the turn
 #   fs              asks the host for fs/read_text_file and reports whether it was refused
 #   env             reports whether variables of the test process reached it
+#   vault-env       prints API_TOKEN as it is and in hex (a dummy value from the vault's tests)
+#   shared-config   reports what of the project's shared agent configuration came with the prompt
 #   garbage         writes a line that is no JSON-RPC and leaves the turn open
+#   hang            leaves the turn open without a sign of progress until `session/cancel`
 #   crash           exits with code 3
 #   anything else   echoes the prompt
 # The host's request ids are numbers and no other key of its requests is named `id`, so the
@@ -83,7 +86,25 @@ while IFS= read -r line; do
           say "cargo=${CARGO_MANIFEST_DIR:-unset} home=${HOME:+set}"
           answer "$id" end_turn
           ;;
+        vault-env)
+          say "got ${API_TOKEN:-unset} as hex $(printf %s "${API_TOKEN:-}" | od -An -tx1 | tr -d ' \n')"
+          answer "$id" end_turn
+          ;;
+        shared-config)
+          r=no; s=no; k=no; h=no
+          case "$line" in *frobnicate*) r=yes ;; esac
+          case "$line" in *release-notes*) s=yes ;; esac
+          case "$line" in *ghp_*) k=leaked ;; esac
+          case "$line" in *hook-ran*) h=passed ;; esac
+          say "rules=$r skills=$s ghp=$k hook=$h"
+          answer "$id" end_turn
+          ;;
         garbage) echo "this is not json" ;;
+        hang)
+          while IFS= read -r reply; do
+            case "$reply" in *'"session/cancel"'*) answer "$id" cancelled; break ;; esac
+          done
+          ;;
         crash) exit 3 ;;
         *) say "echo: $text"; answer "$id" end_turn ;;
       esac

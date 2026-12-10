@@ -47,9 +47,9 @@ pub struct Candidate {
     /// behaviour 10).
     pub refines_diagnostics: bool,
     /// Whether, once started, it reads the project's saved files in the background and replaces
-    /// its reading of an opened file with the saved content (bash-language-server 5.4 to 5.8): the
-    /// first file opened in it is sent again when its text differs from the saved file, after its
-    /// first diagnostics (`SPEC-0042` v18 behaviour 34).
+    /// its reading of an opened file with the saved content (bash-language-server 5.4 to 5.8): a
+    /// file opened before that read has ended is sent again, once it has ended, when its text
+    /// differs from the saved file (`SPEC-0042` v29 behaviour 34).
     pub rereads_saved_files: bool,
     /// Whether it indexes the project only when its stored index is out of date and says nothing
     /// when it is not (intelephense): it is ready when its indexing ends or, when it has begun
@@ -704,12 +704,24 @@ impl Resolved {
     ) -> Result<crate::lsp::LspClient, LspError> {
         let mut args = self.args();
         args.extend(project.iter().map(String::as_str));
-        crate::lsp::LspClient::spawn_with_path(
+        crate::lsp::LspClient::spawn_with_env(
             &self.command.to_string_lossy(),
             &args,
             root,
             self.path.as_deref().map(OsStr::new),
+            &self.environment(),
         )
+    }
+
+    /// Variables set for the server. bash-language-server logs at least its informational lines,
+    /// so the end of its background read is seen (`SPEC-0042` v29 behaviour 34); a user's `debug`
+    /// stays.
+    fn environment(&self) -> Vec<(&'static str, String)> {
+        if !self.candidate.rereads_saved_files {
+            return Vec::new();
+        }
+        let level = std::env::var(BASH_LOG_LEVEL).ok();
+        vec![(BASH_LOG_LEVEL, bash_log_level(level.as_deref()).to_owned())]
     }
 
     /// `initializationOptions` for the server. typescript-language-server gets the TypeScript
@@ -1099,6 +1111,19 @@ fn resolve_mode(
     )))
 }
 
+/// bash-language-server's variable for its log level.
+const BASH_LOG_LEVEL: &str = "BASH_IDE_LOG_LEVEL";
+
+/// The log level bash-language-server is started with when `set` is the user's: `debug` stays,
+/// anything else becomes `info`, the lowest level that logs the end of the background read.
+fn bash_log_level(set: Option<&str>) -> &'static str {
+    if set.is_some_and(|l| l.trim() == "debug") {
+        "debug"
+    } else {
+        "info"
+    }
+}
+
 fn path_var() -> OsString {
     std::env::var_os("PATH").unwrap_or_default()
 }
@@ -1382,6 +1407,32 @@ fn beside(dir: &Path, suffix: &str) -> PathBuf {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
+    /// SPEC-0042/AK-34 (v29): bash-language-server starts logging its informational lines, so the
+    /// end of its background read is seen; a user's `debug` stays; other servers get nothing.
+    #[test]
+    fn bash_language_server_logs_the_end_of_its_background_read() {
+        assert_eq!(bash_log_level(None), "info");
+        assert_eq!(bash_log_level(Some("warning")), "info");
+        assert_eq!(bash_log_level(Some("error")), "info");
+        assert_eq!(bash_log_level(Some("debug")), "debug");
+        let bash = Resolved {
+            prefix_args: Vec::new(),
+            path: None,
+            candidate: SHELL[0],
+            command: PathBuf::from("bash-language-server"),
+            extra_args: Vec::new(),
+            safe: false,
+        };
+        let env = bash.environment();
+        assert_eq!(env.len(), 1);
+        assert_eq!(env[0].0, "BASH_IDE_LOG_LEVEL");
+        let other = Resolved {
+            candidate: TOML[0],
+            ..bash
+        };
+        assert!(other.environment().is_empty());
+    }
     use std::os::unix::fs::PermissionsExt;
 
     /// SPEC-0141 v4 behaviour 9: the Vue server's diagnostics are pulled; so are TypeScript 7's

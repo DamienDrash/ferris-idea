@@ -196,17 +196,30 @@ impl AiChatView {
                 .agents
                 .as_ref()
                 .is_some_and(|a| a.read(cx).without_questions(&self.shown));
-            let warn = if open {
+            let mut warn = if open {
                 format!("{} · no questions · ", s.name)
             } else {
                 String::new()
             };
+            // An agent the person gave the login keychain says so while shown (`SPEC-0348` v5.4
+            // behaviour 42, `SPEC-0363` v1.4 behaviour 37).
+            if self
+                .sessions_registry
+                .host()
+                .snapshot(&self.shown)
+                .ok()
+                .and_then(|a| a.sandbox)
+                .is_some_and(|b| b.keychain)
+            {
+                warn = format!("{} · may read your login keychain · {warn}", s.name);
+            }
             (
                 s.status.icon(),
                 format!("{warn}{} · {age}", s.sentence(&say)),
             )
         };
-        let open = text.contains(" · no questions · ");
+        let open = text.contains(" · no questions · ")
+            || text.contains(" · may read your login keychain · ");
         let key = crate::keymaps::label(AI_STOP);
         let stop = if key.is_empty() {
             "Stop".to_owned()

@@ -10,6 +10,7 @@
 pub mod audit;
 mod crypto;
 pub mod generate;
+pub mod git_credential;
 pub mod redact;
 
 use std::fmt;
@@ -133,6 +134,11 @@ pub enum Use {
     Database,
     /// An environment variable of a process Ferris IDEA starts.
     ProcessEnv,
+    /// A header of an HTTP request Ferris IDEA sends (`SPEC-0353` v3 behaviour 12b).
+    Http,
+    /// The password Ferris IDEA's credential helper gives a Git command it starts (`SPEC-0353` v4
+    /// behaviour 12c).
+    Git,
 }
 
 impl Use {
@@ -141,6 +147,8 @@ impl Use {
         match self {
             Use::Database => "database",
             Use::ProcessEnv => "process-env",
+            Use::Http => "http",
+            Use::Git => "git",
         }
     }
 
@@ -149,6 +157,8 @@ impl Use {
         match name {
             "database" => Some(Use::Database),
             "process-env" => Some(Use::ProcessEnv),
+            "http" => Some(Use::Http),
+            "git" => Some(Use::Git),
             _ => None,
         }
     }
@@ -199,7 +209,9 @@ impl Scope {
         self.uses.sort();
         self.uses.dedup();
         if self.uses.is_empty() {
-            return bad("`uses` names at least one form: database or process-env".into());
+            return bad(
+                "`uses` names at least one form: database, process-env, http or git".into(),
+            );
         }
         if self.hosts.len() > MAX_HOSTS {
             return bad(format!("at most {MAX_HOSTS} hosts"));
@@ -212,8 +224,13 @@ impl Scope {
         }
         self.hosts.sort();
         self.hosts.dedup();
-        if self.uses.contains(&Use::Database) && self.hosts.is_empty() {
-            return bad("an entry for `database` names its hosts (`host` or `host:port`)".into());
+        for form in [Use::Database, Use::Http, Use::Git] {
+            if self.uses.contains(&form) && self.hosts.is_empty() {
+                return bad(format!(
+                    "an entry for `{}` names its hosts (`host` or `host:port`)",
+                    form.name()
+                ));
+            }
         }
         Ok(self)
     }
@@ -339,7 +356,7 @@ pub struct UseRequest {
     pub project: String,
     /// The injection form.
     pub form: Use,
-    /// `host:port` for a database; `None` for a process.
+    /// `host:port` for a database, an HTTP request or a Git remote; `None` for a process.
     pub destination: Option<String>,
 }
 
@@ -369,7 +386,7 @@ pub fn check_use(meta: &EntryMeta, request: &UseRequest, now: u64) -> Result<(),
                 .join(", ")
         )));
     }
-    if request.form == Use::Database {
+    if matches!(request.form, Use::Database | Use::Http | Use::Git) {
         let dest = request.destination.as_deref().unwrap_or_default();
         if !meta.scope.allows_destination(dest) {
             return Err(VaultError::Refused(format!(
@@ -1159,6 +1176,40 @@ mod tests {
             1,
         );
         assert!(dup.unwrap_err().to_string().contains("exists"));
+    }
+
+    /// SPEC-0353 v3 AK-9 (behaviours 7, 8): an `http` entry names its hosts and passes only for
+    /// them; a `database` entry is not usable in a header.
+    #[test]
+    fn http_uses_pass_only_for_their_hosts() {
+        let (_d, v, _keys) = vault();
+        let no_hosts = v.put(new_entry("api", scope(&[Use::Http], &[])), &dummy("a"), 1);
+        assert!(
+            no_hosts
+                .unwrap_err()
+                .to_string()
+                .contains("`http` names its hosts"),
+            "hosts are required"
+        );
+        let m = v
+            .put(
+                new_entry("api", scope(&[Use::Http], &["API.Example.test:443"])),
+                &dummy("api"),
+                1,
+            )
+            .unwrap();
+        assert_eq!(m.scope.uses, vec![Use::Http]);
+        let http = |dest: &str| UseRequest {
+            project: "/work/shop".into(),
+            form: Use::Http,
+            destination: Some(dest.into()),
+        };
+        assert!(check_use(&m, &http("api.example.test:443"), 2).is_ok());
+        assert!(check_use(&m, &http("api.example.test:80"), 2).is_err());
+        assert!(check_use(&m, &http("evil.example.test:443"), 2).is_err());
+        assert!(check_use(&m, &db_use("api.example.test:443"), 2).is_err());
+        assert_eq!(Use::from_name("http"), Some(Use::Http));
+        assert_eq!(Use::Http.name(), "http");
     }
 
     /// SPEC-0353 behaviour 19: removing takes the value out of the file.

@@ -14,6 +14,7 @@ mod breakpoint_dialog_keys;
 mod breakpoint_popup_keys;
 mod breakpoint_toggles;
 mod browser_debug;
+mod change_sets_window;
 mod changelists;
 mod chat_attachments_obs0130;
 mod chords_in_text_inputs;

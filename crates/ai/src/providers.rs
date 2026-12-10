@@ -4,6 +4,8 @@
 //!
 //! Keys stay in the system keychain (ADR-0017): the register only says `keychain`, and the key goes
 //! to its own endpoint and nowhere else. Prices are never built in; without one a cost is unknown.
+//! A subscription (v3) is used through the provider's own program, which keeps its sign-in; the
+//! register only knows its monthly fee.
 
 use std::collections::BTreeMap;
 use std::net::IpAddr;
@@ -42,6 +44,8 @@ pub const MAX_PORTS: usize = 16;
 pub const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 /// The task whose assignment applies to every task without one (behaviour 9).
 pub const DEFAULT_TASK: &str = "default";
+/// At most this many subscriptions (behaviour 30).
+pub const MAX_SUBSCRIPTIONS: usize = 16;
 
 /// What kind of API a provider has (behaviour 3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -83,6 +87,19 @@ pub enum KeySource {
     None,
     /// The system keychain's entry of the endpoint.
     Keychain,
+    /// The key Ferris IDEA made for a local server it started, held in memory only (behaviour 30).
+    Started,
+}
+
+impl KeySource {
+    /// The name in the register.
+    pub fn name(self) -> &'static str {
+        match self {
+            KeySource::None => "none",
+            KeySource::Keychain => "keychain",
+            KeySource::Started => "started",
+        }
+    }
 }
 
 fn yes() -> bool {
@@ -135,6 +152,34 @@ pub struct Price {
     pub output_per_mtok: String,
 }
 
+/// The provider's own program a subscription is used through (behaviour 30, `SPEC-0160`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Program {
+    /// Claude Code with a Claude plan.
+    Claude,
+    /// Codex with a ChatGPT plan.
+    Codex,
+    /// Gemini CLI with a Google account.
+    Gemini,
+}
+
+/// A subscription with a fixed fee, used through the provider's own program (behaviour 30). It has
+/// no endpoint and no key: the program keeps its own sign-in (ADR-0017).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Subscription {
+    /// The subscription's id; no provider has the same.
+    pub id: String,
+    /// The program it is used through.
+    pub program: Program,
+    /// Three capital letters.
+    #[serde(default = "usd")]
+    pub currency: String,
+    /// The fee per month, as a decimal number.
+    pub per_month: String,
+}
+
 /// An earlier choice of an assignment (behaviour 9).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -177,6 +222,13 @@ pub struct Register {
     /// The assignments.
     #[serde(default, rename = "assignment", skip_serializing_if = "Vec::is_empty")]
     pub assignments: Vec<Assignment>,
+    /// The subscriptions (v3).
+    #[serde(
+        default,
+        rename = "subscription",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub subscriptions: Vec<Subscription>,
 }
 
 /// The register's and the ledger's paths beside the grant file (behaviours 1 and 13). A grant
@@ -294,6 +346,9 @@ impl Register {
         let mut seen = std::collections::BTreeSet::new();
         for p in &self.providers {
             let at = |m: String| format!("provider {:?}: {m}", p.id);
+            if looks_secret(&p.id) {
+                return Err("a provider id looks like it holds a secret".into());
+            }
             if !id_ok(&p.id, &[]) {
                 return Err(format!(
                     "provider id {:?}: 1 to 64 characters of a-z, 0-9, -, _",
@@ -307,6 +362,11 @@ impl Register {
             if looks_secret(&p.endpoint) {
                 return Err(at(
                     "the endpoint looks like it holds a secret; keys belong in the keychain".into(),
+                ));
+            }
+            if p.key == KeySource::Started && !p.kind.local() {
+                return Err(at(
+                    "key `started` is for a local server Ferris IDEA started".into(),
                 ));
             }
             if p.models.len() > MAX_MODELS {
@@ -324,11 +384,29 @@ impl Register {
             if r.model != "*" {
                 check_model(&r.model).map_err(at)?;
             }
-            if !(r.currency.len() == 3 && r.currency.chars().all(|c| c.is_ascii_uppercase())) {
-                return Err(at("the currency is three capital letters, e.g. USD".into()));
-            }
+            check_currency(&r.currency).map_err(at)?;
             parse_price(&r.input_per_mtok).map_err(at)?;
             parse_price(&r.output_per_mtok).map_err(at)?;
+        }
+        if self.subscriptions.len() > MAX_SUBSCRIPTIONS {
+            return Err(format!("at most {MAX_SUBSCRIPTIONS} subscriptions"));
+        }
+        for s in &self.subscriptions {
+            let at = |m: String| format!("subscription {:?}: {m}", s.id);
+            if looks_secret(&s.id) {
+                return Err("a subscription id looks like it holds a secret".into());
+            }
+            if !id_ok(&s.id, &[]) {
+                return Err(format!(
+                    "subscription id {:?}: 1 to 64 characters of a-z, 0-9, -, _",
+                    s.id
+                ));
+            }
+            if !seen.insert(s.id.as_str()) {
+                return Err(at("a provider or another subscription has this id".into()));
+            }
+            check_currency(&s.currency).map_err(at)?;
+            parse_price(&s.per_month).map_err(at)?;
         }
         let mut prices = std::collections::BTreeSet::new();
         for r in &self.prices {
@@ -360,6 +438,59 @@ impl Register {
         self.providers.iter().find(|p| p.id == id)
     }
 
+    /// The subscription with `id` (behaviour 30).
+    pub fn subscription(&self, id: &str) -> Option<&Subscription> {
+        self.subscriptions.iter().find(|s| s.id == id)
+    }
+
+    /// The tasks assigned to the provider or subscription `id`.
+    fn tasks_of(&self, id: &str) -> Vec<&str> {
+        self.assignments
+            .iter()
+            .filter(|a| a.provider == id)
+            .map(|a| a.task.as_str())
+            .collect()
+    }
+
+    /// Adds or replaces a subscription (behaviour 34).
+    pub fn set_subscription(
+        &mut self,
+        subscription: Subscription,
+    ) -> Result<Option<Subscription>, String> {
+        let mut next = self.clone();
+        let old = match next
+            .subscriptions
+            .iter_mut()
+            .find(|s| s.id == subscription.id)
+        {
+            Some(s) => Some(std::mem::replace(s, subscription)),
+            None => {
+                next.subscriptions.push(subscription);
+                None
+            }
+        };
+        next.check()?;
+        *self = next;
+        Ok(old)
+    }
+
+    /// Removes a subscription; refused while an assignment uses it (behaviour 31).
+    pub fn remove_subscription(&mut self, id: &str) -> Result<Subscription, String> {
+        let using = self.tasks_of(id);
+        if !using.is_empty() {
+            return Err(format!(
+                "subscription {id:?} is assigned to the tasks {}; assign them another model first",
+                using.join(", ")
+            ));
+        }
+        let at = self
+            .subscriptions
+            .iter()
+            .position(|s| s.id == id)
+            .ok_or_else(|| format!("no subscription {id:?}"))?;
+        Ok(self.subscriptions.remove(at))
+    }
+
     /// Adds or replaces a provider (behaviour 16).
     pub fn set_provider(&mut self, provider: Provider) -> Result<Option<Provider>, String> {
         let mut next = self.clone();
@@ -377,12 +508,7 @@ impl Register {
 
     /// Removes a provider and its prices; refused while an assignment uses it (behaviour 10).
     pub fn remove_provider(&mut self, id: &str) -> Result<Provider, String> {
-        let using: Vec<&str> = self
-            .assignments
-            .iter()
-            .filter(|a| a.provider == id)
-            .map(|a| a.task.as_str())
-            .collect();
+        let using = self.tasks_of(id);
         if !using.is_empty() {
             return Err(format!(
                 "provider {id:?} is assigned to the tasks {}; assign them another model first",
@@ -446,16 +572,20 @@ impl Register {
         model: &str,
         now: u64,
     ) -> Result<Option<Choice>, String> {
-        let p = self
-            .provider(provider)
-            .ok_or_else(|| format!("no provider {provider:?}"))?;
-        if !p.enabled {
-            return Err(format!("provider {provider:?} is switched off"));
-        }
-        if !p.models.is_empty() && !p.models.iter().any(|m| m == model) {
-            return Err(format!(
-                "provider {provider:?} lists no model {model:?}; list its models with model_list and add the name to its models"
-            ));
+        // A subscription's program lists no models, so its model is the program's name for it
+        // (behaviour 31).
+        if self.subscription(provider).is_none() {
+            let p = self
+                .provider(provider)
+                .ok_or_else(|| format!("no provider or subscription {provider:?}"))?;
+            if !p.enabled {
+                return Err(format!("provider {provider:?} is switched off"));
+            }
+            if !p.models.is_empty() && !p.models.iter().any(|m| m == model) {
+                return Err(format!(
+                    "provider {provider:?} lists no model {model:?}; list its models with model_list and add the name to its models"
+                ));
+            }
         }
         let mut next = self.clone();
         let earlier = match next.assignments.iter_mut().find(|a| a.task == task) {
@@ -503,6 +633,14 @@ impl Register {
     pub fn model_for(&self, task: &str) -> Option<&Assignment> {
         let of = |t: &str| self.assignments.iter().find(|a| a.task == t);
         of(task).or_else(|| of(DEFAULT_TASK))
+    }
+}
+
+fn check_currency(c: &str) -> Result<(), String> {
+    if c.len() == 3 && c.chars().all(|c| c.is_ascii_uppercase()) {
+        Ok(())
+    } else {
+        Err("the currency is three capital letters, e.g. USD".into())
     }
 }
 
@@ -628,13 +766,35 @@ pub fn save(file: &Path, workspace: &Path, register: &Register) -> Result<(), St
 /// The keychain entry a provider's key would be read from, if it has one (behaviour 5).
 pub fn key_entry(provider: &Provider) -> Option<SecretRef> {
     match provider.key {
-        KeySource::None => None,
+        KeySource::None | KeySource::Started => None,
         KeySource::Keychain => key_ref(&provider.endpoint).ok(),
     }
 }
 
-/// The key reference of a usage record: `none` or `keychain:<host>:<port>` (behaviour 12).
+/// The loopback port of `endpoint`, if it is on a loopback address.
+fn loopback_port(endpoint: &str) -> Option<u16> {
+    parse_url(endpoint.trim())
+        .ok()
+        .filter(|t| loopback(&t.host))
+        .map(|t| t.port)
+}
+
+/// The key of the started server behind a provider with key `started` (behaviour 30): only when
+/// its endpoint is on a loopback port where Ferris IDEA started a server.
+fn started_key(provider: &Provider) -> Option<ferris_idea_core::local_model_server::ApiKey> {
+    (provider.key == KeySource::Started)
+        .then(|| loopback_port(&provider.endpoint))
+        .flatten()
+        .and_then(ferris_idea_core::local_model_server::api_key_on)
+}
+
+/// The key reference of a usage record: `none`, `keychain:<host>:<port>` or
+/// `started:<host>:<port>` (behaviours 12 and 30).
 pub fn key_reference(provider: &Provider) -> String {
+    if provider.key == KeySource::Started {
+        return loopback_port(&provider.endpoint)
+            .map_or_else(|| "none".to_owned(), |p| format!("started:127.0.0.1:{p}"));
+    }
     key_entry(provider).map_or_else(|| "none".to_owned(), |r| format!("keychain:{}", r.account))
 }
 
@@ -643,6 +803,10 @@ pub fn provider_models(
     provider: &Provider,
     store: &dyn SecretStore,
 ) -> Result<Vec<String>, AiError> {
+    if provider.key == KeySource::Started {
+        let key = started_key(provider);
+        return list_models(&provider.endpoint, key.as_ref().map(|k| k.expose()));
+    }
     let key = key_entry(provider).and_then(|r| store.get(&r).ok().flatten());
     list_models(&provider.endpoint, key.as_ref().map(|k| k.expose()))
 }
@@ -662,13 +826,17 @@ pub struct LocalServer {
     pub registered: Option<String>,
 }
 
-fn get_json(url: &str) -> Option<serde_json::Value> {
+fn get_json(url: &str, key: Option<&str>) -> Option<serde_json::Value> {
+    let mut headers = vec![("Accept".into(), "application/json".into())];
+    if let Some(k) = key {
+        headers.push(("Authorization".into(), format!("Bearer {k}")));
+    }
     let request = ResolvedRequest {
         name: None,
         line: 0,
         method: "GET".into(),
         url: url.to_owned(),
-        headers: vec![("Accept".into(), "application/json".into())],
+        headers,
         body: String::new(),
         unresolved: Vec::new(),
     };
@@ -705,12 +873,16 @@ pub fn detect_local(ports: &[u16], register: &Register) -> Result<Vec<LocalServe
     let mut found = Vec::new();
     for port in ports {
         let base = format!("http://127.0.0.1:{port}");
-        let (kind, models) = if let Some(m) = get_json(&format!("{base}/api/tags"))
+        // A server Ferris IDEA started with a key is asked with that key, on its own port only
+        // (behaviour 30).
+        let key = ferris_idea_core::local_model_server::api_key_on(port);
+        let key = key.as_ref().map(|k| k.expose());
+        let (kind, models) = if let Some(m) = get_json(&format!("{base}/api/tags"), key)
             .and_then(|j| names(j["models"].as_array(), "name"))
         {
             (Kind::Ollama, m)
-        } else if let Some(m) =
-            get_json(&format!("{base}/v1/models")).and_then(|j| names(j["data"].as_array(), "id"))
+        } else if let Some(m) = get_json(&format!("{base}/v1/models"), key)
+            .and_then(|j| names(j["data"].as_array(), "id"))
         {
             (Kind::Llamacpp, m)
         } else {
@@ -773,6 +945,9 @@ pub struct UsageRecord {
     pub currency: Option<String>,
     /// The cost in millionths of the currency, when known.
     pub cost_micro: Option<u64>,
+    /// The subscription whose fee covers the call (behaviour 32).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subscription: Option<String>,
 }
 
 /// What a booking is asked with (behaviour 12).
@@ -794,9 +969,15 @@ pub struct Booking<'a> {
 
 /// The record of `booking` with its cost from the price in force (behaviour 12).
 pub fn price_booking(register: &Register, booking: &Booking<'_>) -> Result<UsageRecord, String> {
-    let provider = register
-        .provider(booking.provider)
-        .ok_or_else(|| format!("no provider {:?}", booking.provider))?;
+    let subscription = register.subscription(booking.provider);
+    let key = match subscription {
+        Some(s) => format!("subscription:{}", s.id),
+        None => key_reference(
+            register
+                .provider(booking.provider)
+                .ok_or_else(|| format!("no provider or subscription {:?}", booking.provider))?,
+        ),
+    };
     check_model(booking.model)?;
     let task = booking.task.unwrap_or(DEFAULT_TASK);
     if !id_ok(task, &['.']) {
@@ -806,6 +987,8 @@ pub fn price_booking(register: &Register, booking: &Booking<'_>) -> Result<Usage
         return Err(format!("token counts are 0 to {MAX_TOKENS}"));
     }
     let (currency, cost_micro) = match register.price(booking.provider, booking.model) {
+        // The subscription's fee covers the call: no cost of its own (behaviour 32).
+        _ if subscription.is_some() => (None, None),
         Some(p) => {
             let input = u128::from(parse_price(&p.input_per_mtok)?);
             let output = u128::from(parse_price(&p.output_per_mtok)?);
@@ -822,13 +1005,14 @@ pub fn price_booking(register: &Register, booking: &Booking<'_>) -> Result<Usage
     Ok(UsageRecord {
         at: booking.at,
         provider: booking.provider.to_owned(),
-        key: key_reference(provider),
+        key,
         model: booking.model.to_owned(),
         task: task.to_owned(),
         input_tokens: booking.input_tokens,
         output_tokens: booking.output_tokens,
         currency,
         cost_micro,
+        subscription: subscription.map(|s| s.id.clone()),
     })
 }
 
@@ -918,6 +1102,8 @@ pub struct UsageGroup {
     pub cost: BTreeMap<String, String>,
     /// Calls without a known price.
     pub unpriced_calls: u64,
+    /// Calls covered by a subscription's fee (behaviour 32).
+    pub subscription_calls: u64,
 }
 
 /// The records since `since`, grouped (behaviour 14).
@@ -944,6 +1130,7 @@ pub fn summarize(records: &[UsageRecord], by: GroupBy, since: u64) -> Vec<UsageG
         g.output_tokens += r.output_tokens;
         match (&r.currency, r.cost_micro) {
             (Some(c), Some(m)) => *costs.entry(c.clone()).or_default() += m,
+            _ if r.subscription.is_some() => g.subscription_calls += 1,
             _ => g.unpriced_calls += 1,
         }
     }
@@ -952,6 +1139,59 @@ pub fn summarize(records: &[UsageRecord], by: GroupBy, since: u64) -> Vec<UsageG
         .map(|(mut g, costs)| {
             g.cost = costs.into_iter().map(|(c, m)| (c, show_micro(m))).collect();
             g
+        })
+        .collect()
+}
+
+/// A subscription's fee and what was booked against it (behaviour 33).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SubscriptionUse {
+    /// The subscription's id.
+    pub id: String,
+    /// The program it is used through.
+    pub program: Program,
+    /// Its currency.
+    pub currency: String,
+    /// Its fee per month, six decimal places.
+    pub per_month: String,
+    /// Calls booked against it.
+    pub calls: u64,
+    /// Input tokens of those calls.
+    pub input_tokens: u64,
+    /// Output tokens of those calls.
+    pub output_tokens: u64,
+}
+
+/// Each subscription of `register` with the calls booked against it since `since`; the fee is
+/// never spread over the calls (behaviour 33).
+pub fn subscription_use(
+    register: &Register,
+    records: &[UsageRecord],
+    since: u64,
+) -> Vec<SubscriptionUse> {
+    register
+        .subscriptions
+        .iter()
+        .map(|s| {
+            let mut u = SubscriptionUse {
+                id: s.id.clone(),
+                program: s.program,
+                currency: s.currency.clone(),
+                per_month: parse_price(&s.per_month)
+                    .map_or_else(|_| s.per_month.clone(), show_micro),
+                calls: 0,
+                input_tokens: 0,
+                output_tokens: 0,
+            };
+            for r in records
+                .iter()
+                .filter(|r| r.at >= since && r.subscription.as_deref() == Some(s.id.as_str()))
+            {
+                u.calls += 1;
+                u.input_tokens += r.input_tokens;
+                u.output_tokens += r.output_tokens;
+            }
+            u
         })
         .collect()
 }

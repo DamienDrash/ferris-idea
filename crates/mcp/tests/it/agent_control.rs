@@ -14,19 +14,14 @@ use serde_json::{Value, json};
 
 use super::protocol::{Client, attach, connect_exact, error_message, is_error, json_text};
 
-/// The fake agent of `ferris-idea-core`'s tests.
-const FAKE: &str = concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../core/tests/fixtures/fake-acp-agent.sh"
-);
-
 /// Writes `agent-host.toml` beside the test's grant file with `control` as its `[control]` table.
 fn configure(root: &std::path::Path, control: &str) {
     let file = host_file(&root.with_extension("agent-permissions.toml"));
     std::fs::write(
         file,
         format!(
-            "max_agents = 3\n\n[control]\n{control}\n\n[[agent]]\nid = \"fake\"\ncommand = \"/bin/sh\"\nargs = [\"{FAKE}\"]\n"
+            "max_agents = 3\n\n[control]\n{control}\n\n[[agent]]\nid = \"fake\"\ncommand = \"/bin/sh\"\nargs = [\"{}\"]\n",
+            super::agent_host::fixture("core/tests/fixtures/fake-acp-agent.sh")
         ),
     )
     .unwrap();

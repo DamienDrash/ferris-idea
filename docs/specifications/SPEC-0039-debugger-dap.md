@@ -1,6 +1,6 @@
 # SPEC-0039: Debugger — Debug Adapter Protocol client and session model
 
-- **Version:** 9 · **Date:** 2026-11-18 (v9: js-debug's own module entry pause, when it reaches the client, is continued, AK-17); 2026-11-17 (v8: Step Into a call in the arguments of another call with js-debug, AK-16, beta finding B4 of hand test 20); 2026-11-13 (v7: Go programs and tests under Delve; v6: a condition or log message the adapter fails to evaluate is told, also for java-debug and debugpy; what each adapter does with a failure, a hit count and a log message; v2: conditional breakpoints, hit counts, logpoints; v3: launching through MCP with SPEC-0054; v4: pending breakpoints and source maps, IMP-0030; v5: js-debug with child sessions)
+- **Version:** 10 · **Date:** 2026-12-08 (v10: the program's output java-debug sends after `exited` is kept, behaviour 3b, AK-18); 2026-11-18 (v9: js-debug's own module entry pause, when it reaches the client, is continued, AK-17); 2026-11-17 (v8: Step Into a call in the arguments of another call with js-debug, AK-16, beta finding B4 of hand test 20); 2026-11-13 (v7: Go programs and tests under Delve; v6: a condition or log message the adapter fails to evaluate is told, also for java-debug and debugpy; what each adapter does with a failure, a hit count and a log message; v2: conditional breakpoints, hit counts, logpoints; v3: launching through MCP with SPEC-0054; v4: pending breakpoints and source maps, IMP-0030; v5: js-debug with child sessions)
 - **Sources:** GEN (IDEs launch a program under a debugger, stop at line breakpoints, show threads, call
   stack, variables, evaluate expressions and step over/into/out; F-070), STD (Debug Adapter Protocol
   specification: base protocol with `Content-Length` framing, requests/responses/events, `initialize`,
@@ -15,7 +15,11 @@
   documentation of `dlv dap`: it serves one client on `--listen`, a TCP address or `unix:<path>`; the
   launch attributes `mode` `debug`/`test`, `program`, `dlvCwd`, `cwd`, `args`, `env`, `buildFlags`,
   `output`, `outputMode`, `substitutePath`, `stopOnEntry`; goroutines as DAP threads; tried with Delve
-  1.27.2 and Go 1.27 on macOS), GEN v7 (`go run`, `go test` and the test binary's `-test.*` flags)
+  1.27.2 and Go 1.27 on macOS), GEN v7 (`go run`, `go test` and the test binary's `-test.*` flags),
+  OSS v10 (java-debug's source, `microsoft/java-debug`: `exited` is sent when the VM dies, the
+  program's output is forwarded by a reader of its own, `terminated` follows once that reader is
+  done or after 5 s), own test v10 (the server CI, 2026-12-08: the program's last line came after
+  `exited` on a loaded machine)
 - **Feature matrix rows:** F-070, F-071
 
 ## Purpose
@@ -66,6 +70,12 @@ Drive any debug adapter so the IDE can debug programs in every language that has
    (lldb-dap and js-debug to a later line, debugpy to an earlier one; debugpy moves one past the
    end of the file to the last line), or left unbound and listed as pending (java-debug; lldb-dap
    and js-debug past the end). [STD, OSS, own tests]
+3b. **Output after the end (v10):** the program's output an adapter sends between `exited` and
+   `terminated` is the program's. With java-debug, which sends its `exited` when the VM dies and
+   the program's output from a reader of its own, the session reports the end only once
+   `terminated` came, at most 5 s after `exited` (java-debug's own limit for its reader), so the
+   program's last lines are in the output when the end is shown. Before, on a loaded machine the
+   last line could arrive after the end and was missing. [STD, OSS]
 4. When the program stops, the session reports the reason (breakpoint, step, entry, exception, pause) and
    thread; threads, the call stack (frame name, file, line), the scopes and variables of a frame (name,
    value, type, child reference for structured values) and expression evaluation in a frame are
@@ -184,6 +194,13 @@ Drive any debug adapter so the IDE can debug programs in every language that has
   never when the line cannot be read; a stop that hit a breakpoint, a pause asked for, a step, an
   exception and a function breakpoint are never taken for it
   (`crates/debugger/src/session.rs::tests::js_debug_entry_pause_is_told_apart`).
+- **AK-18 (v10, behaviour 3b)** Against a scripted adapter with the id `java` that sends `exited`,
+  then the program's line 1.5 s later and then `terminated`: the wait for the end returns the end
+  and the output holds the line at once
+  (`crates/debugger/tests/it/java_output_after_exit.rs`). With the real java-debug on a host, the
+  program's `y=42` is in the output when the end is reported
+  (`crates/remote/tests/it/host_debug_real.rs::java_debug_on_the_host_with_a_break`, 20 runs
+  under load on the server CI).
 - **AK-11 (v6)** Against a scripted adapter (`crates/debugger/tests/it/condition_errors.rs`): a
   `usernotification` reaches the console on a line of its own; an adapter with the id `debugpy`
   gets `setDebuggerProperty` with both lists empty before `setBreakpoints`, another adapter does

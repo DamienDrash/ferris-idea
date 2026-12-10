@@ -188,14 +188,57 @@ pub(crate) fn git_cmd(workdir: &Path) -> Command {
     cmd
 }
 
+/// Credential options for the network commands of one [`Repo`]: `-c` options and environment
+/// variables added to `fetch` and `push`, and variables removed. The vault's Git credential
+/// session fills it (`SPEC-0353` v4 behaviour 12c); it never holds a password.
+#[derive(Debug, Clone, Default)]
+pub struct NetworkAuth {
+    /// Pairs of `-c` and `key=value`, placed before the subcommand.
+    pub config: Vec<String>,
+    /// Variables set in the Git command's environment.
+    pub env: Vec<(String, String)>,
+    /// Variables removed from it.
+    pub env_remove: Vec<String>,
+}
+
 /// Runs git with a time limit; returns (status ok, stdout, stderr, timed out).
 pub(crate) fn run_git(
     workdir: &Path,
     args: &[&str],
     timeout: Duration,
 ) -> Result<(bool, String, String, bool), GitError> {
+    run_git_auth(workdir, args, timeout, None)
+}
+
+/// The command [`run_git_auth`] starts.
+fn git_cmd_auth(workdir: &Path, args: &[&str], auth: Option<&NetworkAuth>) -> Command {
     let mut cmd = git_cmd(workdir);
+    apply_auth(&mut cmd, auth);
     cmd.args(args);
+    cmd
+}
+
+/// Adds the credential options `auth` to `cmd`, before any subcommand: Git takes `-c` options
+/// given before the subcommand for this one invocation and writes none of them into a
+/// repository, also not into a new clone's (`SPEC-0353` v5 behaviour 12d).
+pub(crate) fn apply_auth(cmd: &mut Command, auth: Option<&NetworkAuth>) {
+    if let Some(auth) = auth {
+        cmd.args(&auth.config)
+            .envs(auth.env.iter().map(|(k, v)| (k, v)));
+        for k in &auth.env_remove {
+            cmd.env_remove(k);
+        }
+    }
+}
+
+/// [`run_git`] with the credential options `auth`.
+pub(crate) fn run_git_auth(
+    workdir: &Path,
+    args: &[&str],
+    timeout: Duration,
+    auth: Option<&NetworkAuth>,
+) -> Result<(bool, String, String, bool), GitError> {
+    let mut cmd = git_cmd_auth(workdir, args, auth);
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
@@ -432,6 +475,22 @@ fn workdir(repo: &Repo) -> Result<&Path, GitError> {
 }
 
 impl Repo {
+    /// This repository with credential options for its `fetch`, `pull` and `push` (`SPEC-0353`
+    /// v4 behaviour 12c).
+    pub fn with_network_auth(mut self, auth: NetworkAuth) -> Self {
+        self.auth = Some(auth);
+        self
+    }
+
+    fn run_network(
+        &self,
+        dir: &Path,
+        args: &[&str],
+        timeout: Duration,
+    ) -> Result<(bool, String, String, bool), GitError> {
+        run_git_auth(dir, args, timeout, self.auth.as_ref())
+    }
+
     /// Configured remotes (behaviour 1).
     pub fn remotes(&self) -> Result<Vec<Remote>, GitError> {
         let dir = workdir(self)?;
@@ -500,7 +559,7 @@ impl Repo {
             Some(r) => args.push(r),
             None => args.push("--all"),
         }
-        let result = run_git(dir, &args, timeout)?;
+        let result = self.run_network(dir, &args, timeout)?;
         Ok(outcome(&args, result))
     }
 
@@ -654,7 +713,7 @@ impl Repo {
         let refspec = format!("refs/heads/{branch}:refs/heads/{branch}");
         args.push(&remote);
         args.push(&refspec);
-        let result = run_git(dir, &args, timeout)?;
+        let result = self.run_network(dir, &args, timeout)?;
         Ok(outcome(&args, result))
     }
 
@@ -707,7 +766,7 @@ impl Repo {
         // has unchanged is reported as up to date.
         args.extend(lightweight.into_iter().map(|t| format!("{t}:{t}")));
         let refs: Vec<&str> = args.iter().map(String::as_str).collect();
-        let result = run_git(dir, &refs, timeout)?;
+        let result = self.run_network(dir, &refs, timeout)?;
         Ok(outcome(&refs, result))
     }
 
@@ -728,7 +787,7 @@ impl Repo {
             remote.as_str(),
             refspec.as_str(),
         ];
-        let result = run_git(dir, &args, timeout)?;
+        let result = self.run_network(dir, &args, timeout)?;
         Ok(PushPreview {
             commits: self.unpushed_commits(&branch, &remote)?,
             dry_run: outcome(&args, result),
@@ -965,6 +1024,33 @@ mod tests {
             (true, String::new(), "From github.com:a/b\n".into(), false),
         );
         assert_eq!((o.pq, o.pq_notice), (None, None));
+    }
+
+    /// SPEC-0353 v4 behaviour 12c: the credential options come before the subcommand.
+    #[test]
+    fn network_auth_goes_before_the_subcommand() {
+        let auth = NetworkAuth {
+            config: vec!["-c".into(), "credential.helper=".into()],
+            env: vec![("FERRIS_IDEA_T".into(), "1".into())],
+            env_remove: vec!["GIT_TRACE_CURL".into()],
+        };
+        let cmd = git_cmd_auth(Path::new("."), &["fetch", "origin"], Some(&auth));
+        let args: Vec<_> = cmd.get_args().filter_map(|a| a.to_str()).collect();
+        let helper = args
+            .iter()
+            .position(|a| *a == "credential.helper=")
+            .unwrap();
+        let fetch = args.iter().position(|a| *a == "fetch").unwrap();
+        assert!(helper < fetch && args[helper - 1] == "-c");
+        let env: Vec<_> = cmd.get_envs().collect();
+        assert!(
+            env.iter()
+                .any(|(k, v)| *k == "FERRIS_IDEA_T" && v.is_some())
+        );
+        assert!(
+            env.iter()
+                .any(|(k, v)| *k == "GIT_TRACE_CURL" && v.is_none())
+        );
     }
 
     #[test]

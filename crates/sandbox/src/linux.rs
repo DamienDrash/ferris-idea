@@ -8,12 +8,14 @@
 use std::path::{Path, PathBuf};
 
 use landlock::{
-    ABI, Access, AccessFs, CompatLevel, Compatible, PathBeneath, PathFd, Ruleset, RulesetAttr,
-    RulesetCreatedAttr, RulesetStatus, Scope, path_beneath_rules,
+    ABI, Access, AccessFs, AccessNet, CompatLevel, Compatible, PathBeneath, PathFd, Ruleset,
+    RulesetAttr, RulesetCreatedAttr, RulesetStatus, Scope, path_beneath_rules,
 };
+use nix::libc;
 use nix::mount::{MntFlags, MsFlags, mount, umount2};
 use nix::sched::{CloneFlags, unshare};
 use nix::sys::statvfs::{FsFlags, statvfs};
+use nix::unistd::{getgid, getuid};
 
 use crate::layers::Offered;
 use crate::policy::ValidPolicy;
@@ -56,39 +58,199 @@ pub fn seccomp_available() -> bool {
         .is_ok_and(|s| s.lines().any(|l| l.starts_with("Seccomp:")))
 }
 
-/// What this kernel offers this process. The user namespace is tried for real, so call this
-/// only in a process that ends right after (the launcher's `--offered`).
-pub fn offered_by_trying() -> Offered {
+/// What this kernel offers the launcher at `launcher`. The namespaces layer counts only when the
+/// whole namespace path works: this process enters the launch namespaces and starts `launcher`
+/// as their first process with an empty policy and `--probe` (new root, giving up root, Landlock
+/// and seccomp). Being allowed to call `unshare` is not enough: where AppArmor restricts user
+/// namespaces the call succeeds and the mounts fail. Call this only in a process that ends right
+/// after (the launcher's `--offered`).
+pub fn offered_by_trying(launcher: &Path) -> Offered {
+    let landlock_abi = landlock_abi();
+    let seccomp = seccomp_available();
+    let probe = || {
+        let policy = serde_json::to_string(&crate::Policy::default()).ok()?;
+        enter_launch_namespaces().ok()?;
+        std::process::Command::new(launcher)
+            .arg("--inner")
+            .arg(policy)
+            .arg("--probe")
+            .env_clear()
+            .current_dir("/")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .ok()
+    };
     Offered {
-        user_namespaces: user_namespace().is_ok(),
-        landlock_abi: landlock_abi(),
-        seccomp: seccomp_available(),
+        user_namespaces: probe().is_some_and(|s| s.success()),
+        landlock_abi,
+        seccomp,
     }
 }
 
-/// Enters a new user namespace that maps only the caller's own user and group id.
-fn user_namespace() -> Result<(), String> {
-    enter_namespaces(CloneFlags::CLONE_NEWUSER)
-}
-
-/// Enters a new user namespace and with it `more`, mapping only the caller's own ids.
-fn enter_namespaces(flags: CloneFlags) -> Result<(), String> {
-    let (uid, gid) = (nix::unistd::getuid(), nix::unistd::getgid());
+/// Enters a new user namespace and with it `flags`. With `as_root` the caller's user and group id
+/// are mapped to 0 inside (and nothing else), else to themselves.
+fn enter_namespaces(flags: CloneFlags, as_root: bool) -> Result<(), String> {
+    let (uid, gid) = (getuid().as_raw(), getgid().as_raw());
     unshare(CloneFlags::CLONE_NEWUSER | flags)
         .map_err(|e| format!("cannot create the namespaces: {e}"))?;
+    if as_root {
+        write_maps((0, uid), (0, gid))
+    } else {
+        write_maps((uid, uid), (gid, gid))
+    }
+}
+
+/// Maps one user and one group id, each `(inside, outside)`, in this process's new user namespace.
+fn write_maps(uid: (u32, u32), gid: (u32, u32)) -> Result<(), String> {
     let write = |file: &str, text: String| {
         std::fs::write(file, text).map_err(|e| format!("cannot write {file}: {e}"))
     };
-    write("/proc/self/uid_map", format!("{uid} {uid} 1\n"))?;
+    write("/proc/self/uid_map", format!("{} {} 1\n", uid.0, uid.1))?;
     write("/proc/self/setgroups", "deny".into())?;
-    write("/proc/self/gid_map", format!("{gid} {gid} 1\n"))
+    write("/proc/self/gid_map", format!("{} {} 1\n", gid.0, gid.1))
 }
 
 /// The launcher's first step with the namespaces layer: a new user, mount, PID and network
 /// namespace for the processes it starts next (the first of them is the new PID namespace's
-/// first process).
+/// first process). The person's ids are root inside, so that first process keeps its
+/// capabilities over its `execve` and can build the new root; it gives them up with
+/// [`become_person`] before anything else runs.
 pub fn enter_launch_namespaces() -> Result<(), String> {
-    enter_namespaces(CloneFlags::CLONE_NEWNS | CloneFlags::CLONE_NEWPID | CloneFlags::CLONE_NEWNET)
+    enter_namespaces(
+        CloneFlags::CLONE_NEWNS | CloneFlags::CLONE_NEWPID | CloneFlags::CLONE_NEWNET,
+        true,
+    )
+}
+
+/// The person's user and group id outside, read from the maps of the launch namespaces, where
+/// exactly they are mapped to 0.
+pub fn person_ids() -> Result<(u32, u32), String> {
+    let read = |file: &str| -> Result<u32, String> {
+        let text = std::fs::read_to_string(file).map_err(|e| format!("cannot read {file}: {e}"))?;
+        let lines: Vec<Vec<&str>> = text
+            .lines()
+            .map(|l| l.split_whitespace().collect())
+            .collect();
+        match lines.as_slice() {
+            [f] if f.len() == 3 && f[0] == "0" && f[2] == "1" => {
+                f[1].parse().map_err(|_| format!("{file} is not readable"))
+            }
+            _ => Err(format!("{file} does not map only the person's id to 0")),
+        }
+    };
+    Ok((read("/proc/self/uid_map")?, read("/proc/self/gid_map")?))
+}
+
+/// Gives up root of the launch namespaces (after [`build_root`]): a new user namespace below them
+/// in which only the person's own ids exist, mapped to the person outside. The next `execve`
+/// drops every capability, since the person is not root there, and the mount, PID and network
+/// namespaces belong to the namespace above, so not even a capability held here could change
+/// them.
+pub fn become_person((uid, gid): (u32, u32)) -> Result<(), String> {
+    unshare(CloneFlags::CLONE_NEWUSER)
+        .map_err(|e| format!("cannot leave root of the namespaces: {e}"))?;
+    write_maps((uid, 0), (gid, 0))
+}
+
+/// The sequence number of the one request [`bring_up_loopback`] sends.
+const LINK_UP_SEQ: u32 = 1;
+
+/// The `RTM_NEWLINK` request that sets `IFF_UP` on the interface `index` and asks for an
+/// acknowledgement (`SPEC-0347` v3.5 behaviour 9a): a `nlmsghdr` and an `ifinfomsg`, nothing else,
+/// so no address, route or other flag changes.
+pub fn link_up_request(index: u32) -> [u8; 32] {
+    let mut m = [0u8; 32];
+    m[0..4].copy_from_slice(&32u32.to_ne_bytes());
+    m[4..6].copy_from_slice(&libc::RTM_NEWLINK.to_ne_bytes());
+    m[6..8].copy_from_slice(&((libc::NLM_F_REQUEST | libc::NLM_F_ACK) as u16).to_ne_bytes());
+    m[8..12].copy_from_slice(&LINK_UP_SEQ.to_ne_bytes());
+    // Port 0: the kernel. Family `AF_UNSPEC`, type 0.
+    m[20..24].copy_from_slice(&index.to_ne_bytes());
+    m[24..28].copy_from_slice(&(libc::IFF_UP as u32).to_ne_bytes());
+    m[28..32].copy_from_slice(&(libc::IFF_UP as u32).to_ne_bytes());
+    m
+}
+
+/// Whether `reply` is the kernel's acknowledgement of [`link_up_request`]: an `NLMSG_ERROR`
+/// message with that request's sequence number and error 0. Anything else is an error.
+pub fn link_up_acknowledged(reply: &[u8]) -> Result<(), String> {
+    let u32_at = |i: usize| {
+        reply
+            .get(i..i + 4)
+            .map(|b| u32::from_ne_bytes([b[0], b[1], b[2], b[3]]))
+    };
+    let kind = reply.get(4..6).map(|b| u16::from_ne_bytes([b[0], b[1]]));
+    let (Some(len), Some(kind), Some(seq), Some(error)) = (u32_at(0), kind, u32_at(8), u32_at(16))
+    else {
+        return Err("the kernel's answer is too short".into());
+    };
+    if (len as usize) < 20 || len as usize > reply.len() || kind != libc::NLMSG_ERROR as u16 {
+        return Err(format!(
+            "the kernel did not acknowledge (message type {kind})"
+        ));
+    }
+    if seq != LINK_UP_SEQ {
+        return Err(format!("the kernel answered another request ({seq})"));
+    }
+    match error as i32 {
+        0 => Ok(()),
+        e => Err(nix::errno::Errno::from_raw(-e).to_string()),
+    }
+}
+
+/// Brings up `lo` of this process's network namespace (`SPEC-0347` v3.5 behaviours 8c, 9a): one
+/// `RTM_NEWLINK` request over a `NETLINK_ROUTE` socket, acknowledged by the kernel. Runs in the
+/// sandbox's first process while it still holds the capabilities of the launch namespaces, so it
+/// reaches only the sandbox's own network namespace.
+pub fn bring_up_loopback() -> Result<(), String> {
+    use nix::sys::socket::{
+        AddressFamily, MsgFlags, NetlinkAddr, SockFlag, SockProtocol, SockType, recv, sendto,
+        socket,
+    };
+    use std::os::fd::AsRawFd;
+    let fail = |what: &str, e: nix::Error| format!("cannot bring up loopback: {what}: {e}");
+    let index = nix::net::if_::if_nametoindex("lo").map_err(|e| fail("no `lo`", e))?;
+    let fd = socket(
+        AddressFamily::Netlink,
+        SockType::Raw,
+        SockFlag::SOCK_CLOEXEC,
+        SockProtocol::NetlinkRoute,
+    )
+    .map_err(|e| fail("no netlink socket", e))?;
+    sendto(
+        fd.as_raw_fd(),
+        &link_up_request(index),
+        &NetlinkAddr::new(0, 0),
+        MsgFlags::empty(),
+    )
+    .map_err(|e| fail("cannot send the request", e))?;
+    let mut reply = [0u8; 512];
+    let n =
+        recv(fd.as_raw_fd(), &mut reply, MsgFlags::empty()).map_err(|e| fail("no answer", e))?;
+    link_up_acknowledged(&reply[..n]).map_err(|e| format!("cannot bring up loopback: {e}"))
+}
+
+/// Refuses unless this process holds no capability at all (effective, permitted, inheritable,
+/// ambient).
+pub fn holds_no_capabilities() -> Result<(), String> {
+    let status = std::fs::read_to_string("/proc/self/status")
+        .map_err(|e| format!("cannot read the capabilities: {e}"))?;
+    for key in ["CapInh:", "CapPrm:", "CapEff:", "CapAmb:"] {
+        let value = status
+            .lines()
+            .find_map(|l| l.strip_prefix(key))
+            .map(str::trim);
+        if value.is_some_and(|v| v.trim_start_matches('0').is_empty()) {
+            continue;
+        }
+        return Err(format!(
+            "the process still holds capabilities ({key} {})",
+            value.unwrap_or("unknown")
+        ));
+    }
+    Ok(())
 }
 
 /// Where the new root is built before `pivot_root`; it always exists, and after the switch the
@@ -135,6 +297,7 @@ pub fn build_root(policy: &ValidPolicy) -> Result<(), String> {
             bind(Path::new(d), *d == "/dev/null", true)?;
         }
     }
+    private_pseudo_terminals();
     std::fs::create_dir("/proc").map_err(|e| format!("cannot create /proc: {e}"))?;
     mount(
         Some("proc"),
@@ -166,6 +329,48 @@ pub fn build_root(policy: &ValidPolicy) -> Result<(), String> {
     };
     nix::unistd::chdir(here)
         .map_err(|e| format!("cannot change to {} in the new root: {e}", here.display()))
+}
+
+/// Where the private `devpts` instance is mounted in the new root (behaviour 8h).
+pub const PTS: &str = "/dev/pts";
+
+/// The options of the private `devpts` instance (behaviour 8h): a new instance, so only the
+/// pseudo-terminals created inside exist in it and none of the person's; its `ptmx` open to
+/// everyone inside, each new terminal to its owner (`mode=620` as on the host); no `gid=`, since
+/// the `tty` group is not mapped in the user namespace.
+pub const PTS_OPTIONS: &str = "newinstance,ptmxmode=0666,mode=620";
+
+/// Gives the new root pseudo-terminals of its own (behaviour 8h, v3.9, the owner's decision of
+/// 2026-12-08): a new `devpts` instance at [`PTS`] and `/dev/ptmx` a link to its `ptmx`, so the
+/// program can create new pairs and use them, while the host's `/dev/pts` (the person's terminals)
+/// does not exist inside. Where the kernel refuses the mount, the new root has no
+/// pseudo-terminal, as before v3.9: that takes a right away and gives none, so it is not an error.
+fn private_pseudo_terminals() {
+    let mounted = std::fs::create_dir(PTS).is_ok()
+        && mount(
+            Some("devpts"),
+            PTS,
+            Some("devpts"),
+            MsFlags::MS_NOSUID | MsFlags::MS_NOEXEC,
+            Some(PTS_OPTIONS),
+        )
+        .is_ok();
+    if mounted {
+        if std::os::unix::fs::symlink("pts/ptmx", "/dev/ptmx").is_err() {
+            let _ = umount2(PTS, MntFlags::MNT_DETACH);
+            let _ = std::fs::remove_dir(PTS);
+        }
+    } else {
+        let _ = std::fs::remove_dir(PTS);
+    }
+}
+
+/// The Landlock rights below [`PTS`] (behaviour 8h): reading, writing and terminal `ioctl`s
+/// (ABI 5) on the private instance's `ptmx` and terminals, as far as `known` has them. Only with
+/// the namespaces layer and only when the instance is mounted: without the namespaces layer
+/// `/dev/pts` is the host's, with the person's terminals, and gets no right.
+pub fn pts_access(known: landlock::BitFlags<AccessFs>) -> landlock::BitFlags<AccessFs> {
+    (AccessFs::ReadFile | AccessFs::WriteFile | AccessFs::IoctlDev) & known
 }
 
 /// The paths bound into the new root, parents before what lies below them: the fixed locations
@@ -251,11 +456,35 @@ fn locked_flags(f: FsFlags) -> MsFlags {
     .fold(MsFlags::empty(), |acc, (_, m)| acc | m)
 }
 
+/// The Landlock network rights the launcher restricts at `abi` (`SPEC-0347` behaviour 8b): TCP
+/// `bind` and `connect` from ABI 4, allowed to no port. v3.5: none with `listen_loopback`
+/// (behaviour 9a), since a listener's port is not known in advance and Landlock knows ports, not
+/// addresses; the network namespace holds every socket to the sandbox's own loopback then.
+pub fn restricted_tcp(abi: u8, listen_loopback: bool) -> landlock::BitFlags<AccessNet> {
+    if abi < 4 || listen_loopback {
+        landlock::BitFlags::empty()
+    } else {
+        AccessNet::BindTcp | AccessNet::ConnectTcp
+    }
+}
+
 fn ruleset(abi: ABI) -> Result<landlock::RulesetCreated, String> {
+    ruleset_with(abi, landlock::BitFlags::empty())
+}
+
+fn ruleset_with(
+    abi: ABI,
+    net: landlock::BitFlags<AccessNet>,
+) -> Result<landlock::RulesetCreated, String> {
     let r = Ruleset::default()
         .set_compatibility(CompatLevel::HardRequirement)
         .handle_access(AccessFs::from_all(abi))
         .map_err(|e| e.to_string())?;
+    let r = if net.is_empty() {
+        r
+    } else {
+        r.handle_access(net).map_err(|e| e.to_string())?
+    };
     let scopes = Scope::from_all(abi);
     let r = if scopes.is_empty() {
         r
@@ -265,12 +494,29 @@ fn ruleset(abi: ABI) -> Result<landlock::RulesetCreated, String> {
     r.create().map_err(|e| e.to_string())
 }
 
-/// Landlock at `abi` (behaviour 8b), each right that ABI knows, then the seccomp filter: the
+/// Landlock at `abi` (behaviour 8b; ABI 0: only `no_new_privs`), each right that ABI knows, then the seccomp filter: the
 /// last steps before the program. `in_namespaces` says whether the namespaces layer applied:
 /// then the new `/proc` (only the sandbox's processes) may be read and inet and Unix sockets
-/// stay allowed (they reach only the namespaces).
+/// stay allowed (they reach only the namespaces). Landlock restricts TCP by [`restricted_tcp`].
 pub fn confine(policy: &ValidPolicy, abi: u8, in_namespaces: bool) -> Result<(), String> {
-    landlock(policy, abi, in_namespaces)?;
+    if policy.listen_loopback() && !in_namespaces {
+        return Err(
+            "a policy with listen_loopback needs the namespaces layer (SPEC-0347 behaviour 8d)"
+                .into(),
+        );
+    }
+    if abi == 0 {
+        // Only the namespaces layer may go without Landlock (behaviour 8d); `no_new_privs` holds
+        // all the same.
+        nix::sys::prctl::set_no_new_privs().map_err(|e| format!("cannot set no_new_privs: {e}"))?;
+    } else {
+        landlock(
+            policy,
+            abi,
+            in_namespaces,
+            restricted_tcp(abi, policy.listen_loopback()),
+        )?;
+    }
     crate::seccomp::apply(crate::seccomp::Options {
         namespaces: in_namespaces,
         unix_sockets: in_namespaces || abi >= 9,
@@ -288,15 +534,21 @@ pub fn enter(policy: &ValidPolicy) -> Result<(), String> {
     if abi == 0 {
         return Err("Landlock is not enabled on this kernel".into());
     }
-    enter_namespaces(CloneFlags::CLONE_NEWNET)?;
-    landlock(policy, abi, false)
+    enter_namespaces(CloneFlags::CLONE_NEWNET, false)?;
+    landlock(policy, abi, false, landlock::BitFlags::empty())
 }
 
-fn landlock(policy: &ValidPolicy, abi: u8, in_namespaces: bool) -> Result<(), String> {
+fn landlock(
+    policy: &ValidPolicy,
+    abi: u8,
+    in_namespaces: bool,
+    net: landlock::BitFlags<AccessNet>,
+) -> Result<(), String> {
     let level = abi_of(abi).ok_or_else(|| format!("Landlock ABI {abi} is not known"))?;
     let read = AccessFs::from_read(level);
     let all = AccessFs::from_all(level);
-    let mut created = ruleset(level).map_err(|e| format!("Landlock ABI {abi}: {e}"))?;
+    // Network rights handled without a rule are allowed to no port.
+    let mut created = ruleset_with(level, net).map_err(|e| format!("Landlock ABI {abi}: {e}"))?;
     let rule_err = |e: landlock::RulesetError| format!("cannot add a Landlock rule: {e}");
     let mut fixed: Vec<&str> = SYSTEM_READ.to_vec();
     if in_namespaces {
@@ -309,6 +561,11 @@ fn landlock(policy: &ValidPolicy, abi: u8, in_namespaces: bool) -> Result<(), St
         .map_err(rule_err)?
         .add_rules(path_beneath_rules(["/dev/null"], AccessFs::WriteFile))
         .map_err(rule_err)?;
+    if in_namespaces && Path::new(PTS).join("ptmx").exists() {
+        created = created
+            .add_rule(beneath(Path::new(PTS), pts_access(all), all)?)
+            .map_err(rule_err)?;
+    }
     for (roots, access) in [(policy.read(), read), (policy.write(), all)] {
         for root in roots {
             created = created
@@ -365,6 +622,8 @@ mod tests {
             read: vec![base.clone()],
             write: vec![inner.clone()],
             hosts: Vec::new(),
+            listen_loopback: false,
+            keychain: false,
         }
         .validate(None)
         .unwrap();
@@ -374,6 +633,88 @@ mod tests {
         assert!(m[at(&inner)].1);
         assert!(!m[at(&base)].1);
         assert!(m.iter().all(|(p, w)| !w || policy.write().contains(p)));
+    }
+
+    /// SPEC-0347 v3.5 AK-14: Landlock restricts TCP `bind` and `connect` from ABI 4 unless the
+    /// policy has `listen_loopback`.
+    #[test]
+    fn tcp_is_restricted_unless_the_policy_listens_on_loopback() {
+        for abi in 0..4 {
+            assert!(restricted_tcp(abi, false).is_empty(), "{abi}");
+        }
+        for abi in 4..=9 {
+            assert_eq!(
+                restricted_tcp(abi, false),
+                AccessNet::BindTcp | AccessNet::ConnectTcp,
+                "{abi}"
+            );
+            assert!(restricted_tcp(abi, true).is_empty(), "{abi}");
+        }
+    }
+
+    /// SPEC-0347 v3.5 AK-14: the request that brings up `lo` and what counts as its
+    /// acknowledgement.
+    #[test]
+    fn the_link_up_request_sets_only_iff_up_and_needs_an_acknowledgement() {
+        let m = link_up_request(1);
+        let u16_at = |i: usize| u16::from_ne_bytes([m[i], m[i + 1]]);
+        let u32_at = |i: usize| u32::from_ne_bytes([m[i], m[i + 1], m[i + 2], m[i + 3]]);
+        assert_eq!(u32_at(0), 32);
+        assert_eq!(u16_at(4), libc::RTM_NEWLINK);
+        assert_eq!(u16_at(6), (libc::NLM_F_REQUEST | libc::NLM_F_ACK) as u16);
+        assert_eq!(u32_at(8), LINK_UP_SEQ);
+        assert_eq!(u32_at(12), 0);
+        assert_eq!(m[16], libc::AF_UNSPEC as u8);
+        assert_eq!(u16_at(18), 0);
+        assert_eq!(u32_at(20), 1);
+        assert_eq!(u32_at(24), libc::IFF_UP as u32);
+        assert_eq!(u32_at(28), libc::IFF_UP as u32);
+
+        let ack = |kind: u16, seq: u32, error: i32| {
+            let mut r = vec![0u8; 36];
+            r[0..4].copy_from_slice(&36u32.to_ne_bytes());
+            r[4..6].copy_from_slice(&kind.to_ne_bytes());
+            r[8..12].copy_from_slice(&seq.to_ne_bytes());
+            r[16..20].copy_from_slice(&error.to_ne_bytes());
+            r[20..36].copy_from_slice(&m[0..16]);
+            r
+        };
+        let error = libc::NLMSG_ERROR as u16;
+        assert!(link_up_acknowledged(&ack(error, LINK_UP_SEQ, 0)).is_ok());
+        let e = link_up_acknowledged(&ack(error, LINK_UP_SEQ, -libc::EPERM)).unwrap_err();
+        assert!(e.contains("not permitted"), "{e}");
+        assert!(link_up_acknowledged(&ack(error, 7, 0)).is_err());
+        assert!(link_up_acknowledged(&ack(libc::RTM_NEWLINK, LINK_UP_SEQ, 0)).is_err());
+        assert!(link_up_acknowledged(&ack(error, LINK_UP_SEQ, 0)[..12]).is_err());
+        assert!(link_up_acknowledged(&[]).is_err());
+    }
+
+    /// SPEC-0347 v3.9 AK-20: the private `devpts` instance is a new one with `ptmx` open to the
+    /// sandbox and no host group, and below it only reading, writing and, from ABI 5, terminal
+    /// `ioctl`s are allowed: no execute, no create, no remove.
+    #[test]
+    fn the_private_pseudo_terminals_are_a_new_instance_with_terminal_rights_only() {
+        let options: Vec<&str> = PTS_OPTIONS.split(',').collect();
+        assert!(options.contains(&"newinstance"), "{PTS_OPTIONS}");
+        assert!(options.contains(&"ptmxmode=0666"), "{PTS_OPTIONS}");
+        assert!(!PTS_OPTIONS.contains("gid="), "{PTS_OPTIONS}");
+        assert_eq!(PTS, "/dev/pts");
+        let v4 = pts_access(AccessFs::from_all(ABI::V4));
+        assert_eq!(v4, AccessFs::ReadFile | AccessFs::WriteFile);
+        let v5 = pts_access(AccessFs::from_all(ABI::V5));
+        assert_eq!(
+            v5,
+            AccessFs::ReadFile | AccessFs::WriteFile | AccessFs::IoctlDev
+        );
+        for never in [
+            AccessFs::Execute,
+            AccessFs::MakeChar,
+            AccessFs::MakeReg,
+            AccessFs::RemoveFile,
+            AccessFs::ReadDir,
+        ] {
+            assert!(!pts_access(AccessFs::from_all(ABI::V9)).contains(never));
+        }
     }
 
     #[test]

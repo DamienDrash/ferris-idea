@@ -11,6 +11,10 @@ experimental = ["setup-scripts"]
 slow-timeout = { period = "60s" }
 
 [profile.ci]
+# Six test threads, the CPU quota of the server CI's service (CPUQuota 6 of 8 cores, Nice 10): with
+# eight, the group was throttled in 14,234 of 63,530 periods and timing tests such as
+# f084 `ferris_idea_quit_ends_the_running_window` missed their 2 s connect (2026-12-08).
+test-threads = 6
 # Every test, also after a failure, so one run lists all of them.
 fail-fast = false
 # A test that runs longer than five minutes is stopped and counts as failed, instead of holding up
@@ -110,6 +114,10 @@ store-success-output = true
 #   - time budgets and latency: `…within_budget…`, `…within_the_budget…`, `…latency…`.
 # The runner intersects it with `rdeps(…)` of the affected crates and `not (quarantine)`.
 [profile.gate]
+# Six test threads, the CPU quota of the server CI's service (CPUQuota 6 of 8 cores, Nice 10): with
+# eight, the group was throttled in 14,234 of 63,530 periods and timing tests such as
+# f084 `ferris_idea_quit_ends_the_running_window` missed their 2 s connect (2026-12-08).
+test-threads = 6
 fail-fast = false
 retries = 1
 slow-timeout = { period = "60s", terminate-after = 5 }
@@ -133,6 +141,10 @@ path = "junit.xml"
 store-success-output = true
 
 [profile.postmerge]
+# Six test threads, the CPU quota of the server CI's service (CPUQuota 6 of 8 cores, Nice 10): with
+# eight, the group was throttled in 14,234 of 63,530 periods and timing tests such as
+# f084 `ferris_idea_quit_ends_the_running_window` missed their 2 s connect (2026-12-08).
+test-threads = 6
 fail-fast = false
 retries = 1
 slow-timeout = { period = "60s", terminate-after = 5 }
@@ -155,6 +167,10 @@ path = "junit.xml"
 store-success-output = true
 
 [profile.nightly]
+# Six test threads, the CPU quota of the server CI's service (CPUQuota 6 of 8 cores, Nice 10): with
+# eight, the group was throttled in 14,234 of 63,530 periods and timing tests such as
+# f084 `ferris_idea_quit_ends_the_running_window` missed their 2 s connect (2026-12-08).
+test-threads = 6
 fail-fast = false
 retries = 1
 flaky-result = "fail"

@@ -1,6 +1,13 @@
 # SPEC-0363: AI Chat window — sessions, needs-you dock, queue and agent inbox
 
-- **Version:** 1.2 · **Date:** 2026-12-07 (v1.2: behaviour 20 reads the macOS permission again
+- **Version:** 1.5 · **Date:** 2026-12-08 (v1.5: hand test 221 findings d, g and k — the
+  question card keeps every answer the agent offers, a failed tool call reads "Could not run …",
+  a Markdown link in agent text is its label and one to a file of the project opens it; behaviours
+  32, 41, 43, AK-41) · 2026-12-08 (v1.4: an agent with the login keychain is warned of in
+  its sign-in card and its status line, behaviours 31 and 37, AK-40, SPEC-0348 v5.4 behaviour 42)
+  · 2026-12-08 (v1.3: the sign-in card shows the page the agent asks
+  to open, with Open in browser and Copy link, behaviour 31, AK-39, SPEC-0348 v5.3 behaviour 44) ·
+  2026-12-07 (v1.2: behaviour 20 reads the macOS permission again
   when a notification is due, after hand test 221) · 2026-12-04 (v1.1: plan sessions of SPEC-0368 — the + item "Claude
   Agent (your plan)", the kind `claude_plan`, `ai_queue` `add` refuses them; behaviours 3, 73,
   75) · 2026-12-01 (v1: the redesign of the AI Chat tool window after hand
@@ -333,9 +340,16 @@ sessions and tickets is gathered in an agent inbox, without making the tool wind
     as "Try again: <method>"; after success the dock leaves and the transcript says "Signed in to
     Gemini CLI". Signed in without a session becomes an Error "Gemini CLI signed in but did not
     open a session." with **Restart session** (SPEC-0348 v3.1). [Atlas S7, Triage, BP-14, AP-08]
+    **v1.3:** while signing in, when the agent asked to open a page (SPEC-0348 v5.3 behaviour 44),
+    the dock adds "Antigravity wants to open: <host>" with **Open in browser** (primary,
+    `Effect::Trust`, armed like the methods, behaviour 28), **Copy link** and Details, which shows
+    the whole address. Only the person's click opens it in the system browser; a new address arms
+    the buttons again. [SPEC-0348 v5.3]
 32. **Question.** A session that ended its turn with a question shows it in its dock: "Codex asks
     you", the question as plain text (three lines, the rest behind Details, which replaces the
-    three lines with the full text in place). The composer's frame takes the accent colour and its
+    three lines with the full text in place). **v1.5 (hand test 221 finding k):** the line that
+    asks and every answer offered after it ("[1] …", "2. …", "- …") are never behind Details; the
+    three lines are filled from the start of the text only with what room they leave. The composer's frame takes the accent colour and its
     placeholder says "Answer Codex…"; Enter sends the answer. The queue waits (behaviour 52).
     [Atlas S5, BP-05]
 33. **Error.** An error shows in the dock as: a heading that names the session and what happened
@@ -388,6 +402,10 @@ sessions and tickets is gathered in an agent inbox, without making the tool wind
     in the safest mode again; no setting remembers it. The switch is written into the transcript,
     announced, and shown in the warning style in the status line ("Codex · no questions"). The MCP
     tool `agent_host_configure` refuses to switch a session to a mode without questions.
+    **v1.4:** an agent the person gave the login keychain (`keychain = true`, SPEC-0348 v5.4
+    behaviour 42) is warned of the same way, for as long as it is shown: "Antigravity · may read
+    your login keychain" in the warning style in the status line, and "Antigravity may read your
+    login keychain." in the warning style in its sign-in card (behaviour 31).
     [Q3, rule 12, Calm, Triage, ARENA graft]
 38. **Model picker.** A chat's model control lists the endpoint's models (fetched as in SPEC-0138),
     the configured one first, "on this computer" beside models of a loopback endpoint, with a
@@ -417,7 +435,10 @@ sessions and tickets is gathered in an agent inbox, without making the tool wind
     src/parser.rs +6 −2", "Ran cargo test -p parser", "Fetched docs.rs/…", "Deleted …", "Moved …".
     On the right: the running time while it runs, a check when done, "failed" with the warning icon
     when it failed. Enter or a click expands the row to its output, cut at 40 lines with "Show all
-    in agent log". [BP-19]
+    in agent log". **v1.5 (hand test 221 finding g):** the label follows the call's ACP status:
+    "Running sleep 60" while pending or in progress, "Ran sleep 60" with the check only when
+    completed, "Could not run sleep 60" ("Could not read …", "Could not edit …") with "failed"
+    when failed. A call the agent reports as completed is shown as completed. [BP-19]
 42. **Thoughts and plan.** Thoughts are collapsed rows "Thought for 6 s" that expand to the text
     dimmed, in the UI font, not italic; a plan is a checklist entry "Plan · 2 of 4 done" whose items
     tick as the agent reports them. [BP-19]
@@ -427,7 +448,12 @@ sessions and tickets is gathered in an agent inbox, without making the tool wind
     and Rust log lines summarised (SPEC-0357 behaviour 29, kept). Show full text and Show less
     (SPEC-0357 behaviour 29) keep their behaviour inside entries: the full text replaces the summary
     in place. Answers of the person's chat model stay Markdown with links behind the existing
-    confirmation (SPEC-0138). [rule 12, SPEC-0357 behaviour 29]
+    confirmation (SPEC-0138). **v1.5 (hand test 221 finding d):** a Markdown link
+    `[label](address)` in agent text is never shown raw: a `file://` address of an existing file
+    inside the project (after `..` and symbolic links are resolved) is a link with its label that
+    opens the file in the editor on click; any other address is plain text "label (address)",
+    not clickable — web addresses stay unclickable, files outside the project never open. Other
+    Markdown stays plain text. [rule 12, SPEC-0357 behaviour 29, SPEC-0138 v8.1]
 44. **Following.** The transcript follows the newest entry only while the person is at its bottom.
     Scrolling up stops following and shows a small **Newest ↓** button above the dock; opening a
     Details or a full text also pauses following until every opened text is closed or the person
@@ -951,6 +977,21 @@ sessions and tickets is gathered in an agent inbox, without making the tool wind
 - **AK-37** The default keys of behaviour 71 are bound only in the window's key context and clash
   with no binding of the ported keymaps in that context (behaviour 71; unit
   `keymaps::tests::ai_window_keys_do_not_clash`).
+- **AK-39** v1.3: while the fake agent signs in and has asked to open a page, the dock shows
+  "Dock wants to open: example.test", Open in browser with `Effect::Trust`, Copy link, and under
+  Details the whole address (`ai_window::sign_in_in_phases`).
+- **AK-40** v1.4 (macOS): an agent with `keychain = true` shows "Dock may read your login
+  keychain." in its sign-in card and its status line starts with "Dock · may read your login
+  keychain · " (`ai_window::keychain_is_warned_in_the_card_and_the_status_line`).
+- **AK-41** v1.5 (macOS, hand test 221 findings d, g, k): a question with three answers shows all
+  three in the dock without Details; a failed command row reads "Could not run cargo test -p
+  parser" with "failed"; an agent answer with Markdown links shows their labels, never "](", the
+  link to a project file opens it in the editor, a web address and `file:///etc/hosts` are plain
+  text and no link (`ai_window::question_options_and_links_of_an_agent`,
+  `ai_window::one_window_with_a_switcher_starts_agents_from_new`; units
+  `tool_rows::tests::a_failed_call_never_reads_as_done`,
+  `dock::question_tests::every_option_is_shown`,
+  `ai_markdown::tests::agent_links_open_only_project_files`).
 - **AK-38** Hand test 220 repeated with the Project Owner on the release that carries this spec's
   last PR: the window is understandable, every finding of hand test 220 is resolved (hand test 220).
 

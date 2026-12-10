@@ -43,10 +43,12 @@ pub(crate) struct Server {
     /// behaviour 22), and whether that first wait is over.
     lists_files_first: bool,
     listed: AtomicBool,
-    /// The server reads the saved files after starting, over the first opened text, which is then
-    /// sent again (`SPEC-0042` v18 behaviour 34), and whether that is done.
+    /// The server reads the saved files after starting, over the texts sent before, which are then
+    /// sent again (`SPEC-0042` v29 behaviour 34); whether that read has ended (or was waited for in
+    /// vain), and the documents whose text was sent before and not yet again.
     rereads_saved_files: bool,
-    reread: AtomicBool,
+    background_read: AtomicBool,
+    sent_before_read: StdMutex<std::collections::HashSet<String>>,
     /// The candidate's program name (`jdtls`), also when it is started through another program.
     program: &'static str,
     /// Open documents: version and text as the server has them, and the publication number when
@@ -97,9 +99,15 @@ impl Server {
         wait: Duration,
     ) -> Result<bool, LspError> {
         let mut docs = self.docs.lock().await;
-        let before = self.publication(uri);
+        let mut before = self.publication(uri);
+        // Checked before sending: a read that ends meanwhile may still have replaced the text.
+        let reading = self.rereads_saved_files && !self.background_read.load(Ordering::SeqCst);
         let first = match docs.get_mut(uri) {
-            Some((_, known, _)) if known == text => return Ok(false),
+            Some((_, known, _)) if known == text => {
+                drop(docs);
+                self.again_after_background_read(uri, wait).await?;
+                return Ok(false);
+            }
             Some((version, known, sent_at)) => {
                 *version += 1;
                 *known = text.to_owned();
@@ -137,6 +145,9 @@ impl Server {
                 true
             }
         };
+        if reading {
+            lock(&self.sent_before_read).insert(uri.to_owned());
+        }
         drop(docs);
         if first && let Some(loading) = self.loading_text {
             let deadline = tokio::time::Instant::now() + wait;
@@ -154,12 +165,15 @@ impl Server {
                 tokio::time::sleep(Duration::from_millis(250)).await;
             }
         }
+        // The diagnostics to wait for are those of the text sent again.
+        if let Some(again) = self.again_after_background_read(uri, wait).await? {
+            before = again;
+        }
         // The first file opened in a server that lists the project's files first: its
         // diagnostics come after the listing (SPEC-0042 v14 behaviour 22).
         let listing = first && self.lists_files_first && !self.listed.load(Ordering::SeqCst);
         if self.diagnoses_first || listing {
             let list = self.published_after(uri, before, wait).await;
-            let published = list.is_some();
             // jdtls: on opening, a list from its build may come first and the one with exact
             // ranges after it; later questions read the newest list anyway (SPEC-0076 v8
             // behaviour 10).
@@ -172,30 +186,62 @@ impl Server {
                 self.published_after(uri, first_list, refine).await;
             }
             self.listed.store(true, Ordering::SeqCst);
-            // bash-language-server has meanwhile read the saved file over the opened text.
-            if published && self.rereads_saved_files && !self.reread.swap(true, Ordering::SeqCst) {
-                let saved =
-                    crate::insight::uri_to_path(uri).and_then(|p| std::fs::read_to_string(p).ok());
-                if saved.as_deref() != Some(text) {
-                    let mut docs = self.docs.lock().await;
-                    let after = self.publication(uri);
-                    if let Some((version, _, sent_at)) = docs.get_mut(uri) {
-                        *version += 1;
-                        *sent_at = after;
-                        let version = *version;
-                        self.client
-                            .notify(
-                                "textDocument/didChange",
-                                json!({"textDocument": {"uri": uri, "version": version}, "contentChanges": [{"text": text}]}),
-                            )
-                            .await?;
-                    }
-                    drop(docs);
-                    self.published_after(uri, after, wait).await;
-                }
-            }
         }
         Ok(true)
+    }
+
+    /// bash-language-server's background read of the saved files replaces the texts sent before it
+    /// ended, and it may have analysed only the last of the texts it got before its settings; its
+    /// diagnostics do not tell when that read has ended, its log does. When the text of `uri` was
+    /// sent before that end, waits for it (at most `wait`) and sends the text again; returns the
+    /// publication number from which on diagnostics belong to it (`SPEC-0042` v29 behaviour 34).
+    /// `None` when nothing was sent: another server, a text sent after the read, or sent again
+    /// already.
+    async fn again_after_background_read(
+        &self,
+        uri: &str,
+        wait: Duration,
+    ) -> Result<Option<u64>, LspError> {
+        if !self.rereads_saved_files || !lock(&self.sent_before_read).contains(uri) {
+            return Ok(None);
+        }
+        self.until_background_read(wait).await;
+        let mut docs = self.docs.lock().await;
+        if !lock(&self.sent_before_read).remove(uri) {
+            return Ok(None);
+        }
+        let after = self.publication(uri);
+        let Some((version, known, sent_at)) = docs.get_mut(uri) else {
+            return Ok(None);
+        };
+        *version += 1;
+        *sent_at = after;
+        let version = *version;
+        self.client
+            .notify(
+                "textDocument/didChange",
+                json!({"textDocument": {"uri": uri, "version": version}, "contentChanges": [{"text": known}]}),
+            )
+            .await?;
+        Ok(Some(after))
+    }
+
+    /// Waits at most `wait` until the server's background read of the saved files has ended
+    /// (`SPEC-0042` v29 behaviour 34); after a wait in vain it counts as ended, so no later text
+    /// waits again.
+    async fn until_background_read(&self, wait: Duration) {
+        let deadline = tokio::time::Instant::now() + wait;
+        loop {
+            let changed = self.changed.notified();
+            if self.background_read.load(Ordering::SeqCst) {
+                return;
+            }
+            let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if left.is_zero() || tokio::time::timeout(left, changed).await.is_err() {
+                self.background_read.store(true, Ordering::SeqCst);
+                return;
+            }
+        }
     }
 
     /// The diagnostics published for `uri` after publication `after`, waiting at most `wait`; `None`
@@ -298,6 +344,7 @@ impl Server {
             // Opened again, it publishes twice again.
             lock(&self.publication_counts).remove(uri);
             lock(&self.opened_indexed).remove(uri);
+            lock(&self.sent_before_read).remove(uri);
             let _ = self
                 .client
                 .notify(
@@ -339,6 +386,11 @@ impl Server {
             }
             "language/status" if n.params["type"] == "ServiceReady" => {
                 self.ready.store(true, Ordering::SeqCst);
+            }
+            "window/logMessage"
+                if self.rereads_saved_files && crate::lsp::background_read_ended(&n) =>
+            {
+                self.background_read.store(true, Ordering::SeqCst);
             }
             // intelephense up to 1.12 says so instead of a progress (SPEC-0042 v19 behaviour 25).
             crate::lsp::INDEXING_STARTED => {
@@ -618,7 +670,8 @@ impl Pool {
                 resend_on_open: server.candidate.resend_on_open,
                 lists_files_first: server.candidate.lists_files_first,
                 rereads_saved_files: server.candidate.rereads_saved_files,
-                reread: AtomicBool::new(false),
+                background_read: AtomicBool::new(false),
+                sent_before_read: StdMutex::default(),
                 listed: AtomicBool::new(false),
                 program: server.candidate.program,
                 docs: Mutex::default(),

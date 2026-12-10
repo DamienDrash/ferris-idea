@@ -38,6 +38,8 @@ fn end_now(after: Duration) {
         after.as_secs()
     );
     crate::run::end_all_runs(Duration::from_millis(500));
+    // Local model servers Ferris IDEA started end with it (SPEC-0350 v2 behaviour 27).
+    crate::local_model_server::stop_all(Duration::from_millis(500));
     std::process::exit(0);
 }
 

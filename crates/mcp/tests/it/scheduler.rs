@@ -40,7 +40,13 @@ async fn schedule_list_shows_the_empty_schedule_and_its_bounds() {
     assert_eq!(list["problems"], json!([]));
     assert_eq!(list["config"]["max_parallel"], 1);
     assert_eq!(list["bounds"]["budget_cents"], json!([1, 10_000]));
-    assert!(list["host"].as_str().unwrap().contains("M19.5"));
+    assert_eq!(list["host"]["agents"], json!([]), "{list}");
+    assert!(
+        list["host"]["approvals"]
+            .as_str()
+            .unwrap()
+            .contains("never given")
+    );
     assert!(
         list["config_file"]
             .as_str()
@@ -203,4 +209,103 @@ async fn schedule_configure_sets_quiet_hours_and_hard_caps() {
     let list = json_text(&client2.call("schedule_list", json!({})).await);
     assert_eq!(list["enabled"], true, "{list}");
     assert_eq!(list["config"]["quiet_hours"]["to"], "07:00");
+}
+
+/// SPEC-0342 v3 behaviour 23: a task names an agent of `agent-host.toml`; an unknown one is
+/// refused with the configured ids, even in a dry run.
+#[tokio::test]
+async fn schedule_add_names_a_configured_agent() {
+    let (mut client, root) = connect_exact(&[Grant::Settings], |s, _| s).await;
+    let host_file = root.with_extension("agent-host.toml");
+    std::fs::write(
+        &host_file,
+        "[[agent]]\nid = \"fake\"\ncommand = \"/bin/sh\"\n",
+    )
+    .unwrap();
+    let nightly = || with(nightly(), json!({"rights": []}));
+    let refused = client
+        .call("schedule_add", with(nightly(), json!({"agent": "nope"})))
+        .await;
+    assert!(
+        error_message(&refused).contains("`nope` is no agent of")
+            && error_message(&refused).ends_with("configured: `fake`"),
+        "{refused}"
+    );
+    let added = json_text(
+        &client
+            .call(
+                "schedule_add",
+                with(nightly(), json!({"agent": "fake", "dry_run": false})),
+            )
+            .await,
+    );
+    assert_eq!(added["task"]["agent"], "fake", "{added}");
+    let list = json_text(&client.call("schedule_list", json!({})).await);
+    assert_eq!(list["tasks"][0]["agent"], "fake");
+    assert_eq!(list["host"]["default_agent"], "fake", "{list}");
+}
+
+/// SPEC-0342 v4 behaviour 27, AK-12: only the person makes a task unmetered. An MCP client
+/// cannot set `unmetered`, nor raise the day's cap that limits the person's unmetered task;
+/// `schedule_list` shows the task's warning.
+#[tokio::test]
+async fn only_the_person_makes_a_task_unmetered() {
+    let (mut client, root) = connect_exact(&[Grant::Settings, Grant::Run], |s, _| s).await;
+    for dry_run in [true, false] {
+        let r = client
+            .call(
+                "schedule_add",
+                with(nightly(), json!({"unmetered": true, "dry_run": dry_run})),
+            )
+            .await;
+        assert!(
+            is_error(&r) && error_message(&r).contains("only by the person"),
+            "{r}"
+        );
+    }
+    assert!(!config_file(&root).exists());
+    // The person writes it in the file.
+    std::fs::write(
+        config_file(&root),
+        format!(
+            "[[workspace]]\npath = \"{}\"\nmax_runs_per_day = 4\n[[workspace.task]]\nid = \"sub\"\nprompt = \"Review.\"\ntrigger = {{ daily = {{ at = \"02:30\" }} }}\nunmetered = true\nmax_minutes = 20\n",
+            root.display()
+        ),
+    )
+    .unwrap();
+    let list = json_text(&client.call("schedule_list", json!({})).await);
+    assert_eq!(list["problems"], json!([]), "{list}");
+    assert_eq!(
+        list["tasks"][0]["warning"],
+        "unmetered: costs unknown to Ferris IDEA, limited to 20 min and 4 runs a day",
+        "{list}"
+    );
+    let raise = client
+        .call(
+            "schedule_configure",
+            json!({"max_runs_per_day": 5, "dry_run": false}),
+        )
+        .await;
+    assert!(
+        error_message(&raise).contains("only the person raises it"),
+        "{raise}"
+    );
+    json_text(
+        &client
+            .call(
+                "schedule_configure",
+                json!({"max_runs_per_day": 3, "dry_run": false}),
+            )
+            .await,
+    );
+    // Adding a strict task keeps the person's unmetered one as it is.
+    json_text(
+        &client
+            .call("schedule_add", with(nightly(), json!({"dry_run": false})))
+            .await,
+    );
+    let s = load_schedule(&config_file(&root), &root).schedule;
+    assert_eq!(s.max_runs_per_day, 3);
+    assert!(s.task("sub").unwrap().unmetered);
+    assert!(!s.task("nightly").unwrap().unmetered);
 }

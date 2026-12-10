@@ -319,22 +319,16 @@ impl Session {
     /// Waits until no output has arrived for `quiet`, up to `timeout`; returns whether it did. The
     /// end of the output on Windows, where ConPTY keeps the terminal open until the session itself
     /// closes it, so [`Session::output_ended`] never holds while the session lives (`SPEC-0207` v2
-    /// behaviour 3c).
+    /// behaviour 3c). The pause counts only time this wait watched the output: a gap between two
+    /// looks longer than 50 ms (the machine did not run this thread, and most likely
+    /// not the reader either) adds only that much to it (v3).
     pub fn wait_quiet(&self, quiet: Duration, timeout: Duration) -> bool {
-        let start = Instant::now();
-        let (mut seen, mut since) = (self.generation(), Instant::now());
-        loop {
-            let now = self.generation();
-            if now != seen {
-                (seen, since) = (now, Instant::now());
-            } else if since.elapsed() >= quiet {
-                return true;
-            }
-            if start.elapsed() >= timeout {
-                return false;
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        }
+        quiet_pause(
+            || self.generation(),
+            &SystemClock(Instant::now()),
+            quiet,
+            timeout,
+        )
     }
 
     /// Sends input bytes (keys) to the program.
@@ -594,7 +588,8 @@ fn kernel_process_dir(pid: u32) -> Option<std::path::PathBuf> {
     let mut system = System::new();
     system.refresh_processes_specifics(
         ProcessesToUpdate::Some(&[pid]),
-        ProcessRefreshKind::new().with_cwd(UpdateKind::Always),
+        true,
+        ProcessRefreshKind::nothing().with_cwd(UpdateKind::Always),
     );
     system
         .process(pid)?
@@ -603,8 +598,151 @@ fn kernel_process_dir(pid: u32) -> Option<std::path::PathBuf> {
         .map(std::path::Path::to_path_buf)
 }
 
+/// How often a quiet wait looks at the output.
+const QUIET_POLL: Duration = Duration::from_millis(10);
+
+/// The most one look of a quiet wait adds to the pause (`SPEC-0207` v3 behaviour 3c): a longer gap
+/// means the machine did not run the wait, and then most likely not the reader of the output either,
+/// so output can be waiting unread; the gap is not taken as silence of the program.
+const QUIET_STEP_MAX: Duration = Duration::from_millis(50);
+
+/// The time a wait reads and sleeps on, from its start; tests give one of their own.
+trait WaitClock {
+    fn elapsed(&self) -> Duration;
+    fn sleep(&self, d: Duration);
+}
+
+/// The system's clock.
+struct SystemClock(Instant);
+
+impl WaitClock for SystemClock {
+    fn elapsed(&self) -> Duration {
+        self.0.elapsed()
+    }
+    fn sleep(&self, d: Duration) {
+        std::thread::sleep(d);
+    }
+}
+
+/// [`Session::wait_quiet`] on any count of output chunks and any clock.
+fn quiet_pause(
+    mut generation: impl FnMut() -> u64,
+    clock: &impl WaitClock,
+    quiet: Duration,
+    timeout: Duration,
+) -> bool {
+    let mut seen = generation();
+    let mut pause = Duration::ZERO;
+    let mut last = clock.elapsed();
+    loop {
+        clock.sleep(QUIET_POLL);
+        let at = clock.elapsed();
+        let step = at.saturating_sub(last);
+        last = at;
+        let now = generation();
+        if now != seen {
+            (seen, pause) = (now, Duration::ZERO);
+        } else {
+            pause += step.min(QUIET_STEP_MAX);
+            if pause >= quiet {
+                return true;
+            }
+        }
+        if at >= timeout {
+            return false;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+    /// A clock that moves only when the wait sleeps; `stall` makes one sleep at the given time
+    /// last longer, as when the machine does not run the waiting thread.
+    struct TestClock {
+        now: std::cell::Cell<Duration>,
+        stall: Option<(Duration, Duration)>,
+    }
+
+    impl TestClock {
+        fn new(stall: Option<(Duration, Duration)>) -> Self {
+            Self {
+                now: std::cell::Cell::new(Duration::ZERO),
+                stall,
+            }
+        }
+        /// The chunks of output that arrived by now, given their arrival times.
+        fn chunks(&self, at: &[Duration]) -> u64 {
+            at.iter().filter(|t| **t <= self.now.get()).count() as u64
+        }
+    }
+
+    impl super::WaitClock for TestClock {
+        fn elapsed(&self) -> Duration {
+            self.now.get()
+        }
+        fn sleep(&self, d: Duration) {
+            let mut next = self.now.get() + d;
+            if let Some((at, long)) = self.stall
+                && self.now.get() < at
+                && next >= at
+            {
+                next += long;
+            }
+            self.now.set(next);
+        }
+    }
+
+    fn ms(n: u64) -> Duration {
+        Duration::from_millis(n)
+    }
+
+    /// `SPEC-0207` v2 behaviour 3c: output 300 ms apart is not a pause of 600 ms; the pause comes
+    /// 600 ms after the second chunk, once it was seen.
+    #[test]
+    fn output_300_ms_apart_is_not_a_pause_of_600_ms() {
+        let clock = TestClock::new(None);
+        let arrivals = [ms(0), ms(300)];
+        let quiet = super::quiet_pause(|| clock.chunks(&arrivals), &clock, ms(600), ms(10_000));
+        assert!(quiet);
+        assert_eq!(clock.chunks(&arrivals), 2, "the second chunk is there");
+        let end = clock.now.get();
+        assert!(end >= ms(900) && end <= ms(920), "{end:?}");
+    }
+
+    /// Output that keeps coming never gives the pause; the wait ends at its limit.
+    #[test]
+    fn output_that_keeps_coming_never_gives_the_pause() {
+        let clock = TestClock::new(None);
+        let arrivals: Vec<Duration> = (0..100).map(|i| ms(i * 50)).collect();
+        let quiet = super::quiet_pause(|| clock.chunks(&arrivals), &clock, ms(500), ms(1_000));
+        assert!(!quiet);
+        assert!(clock.now.get() >= ms(1_000));
+        assert!(clock.now.get() < ms(1_050));
+    }
+
+    /// `SPEC-0207` v3 behaviour 3c: a time the wait was not run is not silence of the program.
+    /// The wait stalls for 2 s after its first look; the output the reader could not read meanwhile
+    /// arrives just after the stall. The pause comes 500 ms after that output, not at the stall.
+    #[test]
+    fn a_stalled_wait_does_not_take_its_stall_for_a_pause() {
+        let clock = TestClock::new(Some((ms(20), ms(2_000))));
+        let arrivals = [ms(2_040)];
+        let quiet = super::quiet_pause(|| clock.chunks(&arrivals), &clock, ms(500), ms(10_000));
+        assert!(quiet);
+        assert_eq!(clock.chunks(&arrivals), 1, "the late output was seen");
+        assert!(clock.now.get() >= ms(2_540), "{:?}", clock.now.get());
+    }
+
+    /// Without new output, the pause comes after `quiet` of watching.
+    #[test]
+    fn silence_gives_the_pause_after_quiet() {
+        let clock = TestClock::new(None);
+        let quiet = super::quiet_pause(|| 7, &clock, ms(500), ms(10_000));
+        assert!(quiet);
+        assert_eq!(clock.now.get(), ms(500));
+    }
+
     /// `SPEC-0161` v2: the kernel names a process's folder without `lsof`.
     #[cfg(target_os = "macos")]
     #[test]

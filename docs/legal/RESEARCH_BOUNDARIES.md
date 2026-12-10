@@ -58,7 +58,7 @@ Erlaubt, weil Nutzung im Rahmen der Lizenz (§ 69d Abs. 3 UrhG):
   Zustand) für Handtests und den Seite-an-Seite-Vergleich. Nur Verhalten und
   Aufbau beobachten; kein Lesen oder Übernehmen von Code, Klassen oder Daten
   der Installation, kein Zugriff auf Lizenz- oder Testphasendaten.
-  Werkzeuge: `robot.sh` der Referenzumgebung, `irobot.py`.
+  Werkzeuge: das Robot-Skript der Referenzumgebung mit seinem Python-Client.
 - **Ergänzung 2026-11-07:** Fernsteuerung mit JetBrains' Driver (offen in
   `JetBrains/intellij-community`, `platform/remote-driver`, Apache-2.0). Der Projektinhaber auf die
   Frage, ob er statt des Remote Robots genutzt werden soll: „ja wenn das robuster ist dann
@@ -76,11 +76,11 @@ Erlaubt, weil Nutzung im Rahmen der Lizenz (§ 69d Abs. 3 UrhG):
   - Verboten: die freie Aufrufschnittstelle des Drivers für Daten, die der Nutzer nicht sieht
     (Dienste, PSI, Indizes, Modelle, Einstellungen, Lizenz- und Testphasendaten), und die
     Plattform-MBeans der JVM (Threads, Heap, Diagnose; fällt unter Abschnitt 4). Der Client
-    `idriver` bietet deshalb keinen freien Aufruf; neue Befehle halten sich an diese Liste.
+    des Drivers bietet deshalb keinen freien Aufruf; neue Befehle halten sich an diese Liste.
     Der Komponentenbaum, den die IDE liefert, enthält auch gespiegelte private Felder der
-    Komponenten (Aktionsobjekte, Symbolnamen, Schlüssel der Textbündel); `idriver` verwirft
+    Komponenten (Aktionsobjekte, Symbolnamen, Schlüssel der Textbündel); der Client verwirft
     sie vor jeder Suche und Ausgabe und behält nur eine Positivliste sichtbarer Eigenschaften.
-  Werkzeuge: `driver.sh` der Referenzumgebung, `idriver`, `IDriver.java`; der Robot bleibt
+  Werkzeuge: das Driver-Skript der Referenzumgebung mit Client und Java-Hilfsklasse; der Robot bleibt
   als Rückfall installiert.
 - Eigene Testprojekte aus `tests/reference-projects/` öffnen, bearbeiten,
   ausführen, refaktorieren, debuggen.

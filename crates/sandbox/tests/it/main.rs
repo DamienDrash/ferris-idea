@@ -40,6 +40,31 @@ fn run(action: &str) -> Result<(), String> {
                 .map(|_| ())
                 .map_err(|e| e.to_string())
         }
+        // `listen:<ip>`: listen on `<ip>:0`, connect to that port and pass a byte through.
+        "listen" => {
+            let ip: std::net::IpAddr = arg.parse().map_err(|_| "bad address")?;
+            let l = std::net::TcpListener::bind((ip, 0)).map_err(|e| format!("bind: {e}"))?;
+            let port = l.local_addr().map_err(|e| e.to_string())?.port();
+            let to = if ip.is_unspecified() {
+                std::net::SocketAddr::from(([127, 0, 0, 1], port))
+            } else {
+                std::net::SocketAddr::new(ip, port)
+            };
+            let mut c = std::net::TcpStream::connect_timeout(&to, Duration::from_secs(3))
+                .map_err(|e| format!("connect: {e}"))?;
+            let (mut a, _) = l.accept().map_err(|e| format!("accept: {e}"))?;
+            c.write_all(b"x").map_err(|e| e.to_string())?;
+            let mut b = [0u8; 1];
+            a.read_exact(&mut b).map_err(|e| e.to_string())?;
+            Ok(())
+        }
+        // `udp:<ip>`: bind a UDP socket on `<ip>:0`.
+        "udp" => {
+            let ip: std::net::IpAddr = arg.parse().map_err(|_| "bad address")?;
+            std::net::UdpSocket::bind((ip, 0))
+                .map(|_| ())
+                .map_err(|e| e.to_string())
+        }
         // `proxy:<host:port>`: CONNECT through HTTPS_PROXY; ok only for `200`.
         "proxy" => {
             let url = std::env::var("HTTPS_PROXY").map_err(|_| "no HTTPS_PROXY")?;
@@ -59,6 +84,33 @@ fn run(action: &str) -> Result<(), String> {
                 Ok(())
             } else {
                 Err(line)
+            }
+        }
+        // `pty:`: `script` creates a new pseudo-terminal pair and runs `stty` and `tty` in it
+        // (SPEC-0347 v3.9 behaviours 6b and 8h); ok only when both work there.
+        "pty" => {
+            let shell = "stty -a >/dev/null && tty >/dev/null && echo PTY-OK";
+            let mut c = std::process::Command::new("/usr/bin/script");
+            if cfg!(target_os = "macos") {
+                c.args(["-q", "/dev/null", "/bin/sh", "-c", shell]);
+            } else {
+                c.args(["-qec", shell, "/dev/null"]);
+            }
+            let out = c
+                .env("PATH", "/usr/bin:/bin")
+                .env("SHELL", "/bin/sh")
+                .stdin(std::process::Stdio::null())
+                .output()
+                .map_err(|e| e.to_string())?;
+            let text = format!(
+                "{}{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            );
+            if text.contains("PTY-OK") {
+                Ok(())
+            } else {
+                Err(text.split_whitespace().collect::<Vec<_>>().join(" "))
             }
         }
         _ => Err("unknown action".into()),

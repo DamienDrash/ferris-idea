@@ -371,6 +371,8 @@ pub const UNBOUND_ACTIONS: &[&str] = &[
     "FerrisIDEA.Tickets",
     // The Cockpit tool window (SPEC-0351 v2 behaviour 21).
     "FerrisIDEA.Cockpit",
+    // The Change Sets tool window (SPEC-0340 v3 behaviour 35).
+    "FerrisIDEA.ChangeSets",
     "Remote.OpenTerminal",
     // Remote Development… (SPEC-0317 v3 behaviour 1).
     "Remote.OpenProject",

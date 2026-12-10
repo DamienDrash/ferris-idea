@@ -15,7 +15,7 @@ const FORMER_GENERATED_HEADER: &str = "# Machine-local IDECraft state"; // rebra
 pub const LOCAL_STATE_IGNORE: &str = "# Machine-local Ferris IDEA state\nhistory/\nrecent-files\nagent-log.jsonl\nbreakpoints\n\
      generated-requests.http\nvitest.json\njest.json\npytest.xml\nrun/\ntool-windows.json\nbranch-favorites.toml\n\
      commit-messages.toml\nchangelists.toml\neditor-tabs.json\nterminal-sessions.json\nrun-pins.json\n\
-     profiles/\ndeps/\nbrowser-profile/\nchange-sets/\nclaude-code-sessions.json\ninbox-marks.json\n";
+     profiles/\ndeps/\nbrowser-profile/\nchange-sets/\nclaude-code-sessions.json\ninbox-marks.json\nworktrees/\n";
 
 /// `current` with the entries of [`LOCAL_STATE_IGNORE`] it lacks appended, each on a line of its
 /// own; `None` when nothing is missing. Every line of `current` stays as it is and where it is,
@@ -164,7 +164,8 @@ mod tests {
                 "browser-profile/",
                 "change-sets/",
                 "claude-code-sessions.json",
-                "inbox-marks.json"
+                "inbox-marks.json",
+                "worktrees/",
             ]
         );
         // Nothing is missing any more: the file stays byte for byte.

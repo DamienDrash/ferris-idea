@@ -93,8 +93,8 @@ scripts/changelog.sh selftest >/dev/null || { scripts/changelog.sh selftest; exi
 # scripts of the fragments and of the number reservations pass their own tests.
 scripts/traceability.sh check
 scripts/traceability.sh selftest >/dev/null || { scripts/traceability.sh selftest; exit 1; }
-# Roadmap fragments name known items, each once (AGENTS.md rules 4 and 13); their script passes its
-# own tests.
+# Roadmap fragments name known items, each once per fragment (AGENTS.md rules 4 and 13); their
+# script passes its own tests.
 scripts/roadmap.sh check
 scripts/roadmap.sh selftest >/dev/null || { scripts/roadmap.sh selftest; exit 1; }
 scripts/spec-number.sh selftest >/dev/null || { scripts/spec-number.sh selftest; exit 1; }

@@ -3,7 +3,7 @@
 //! 77 and 110 with real key and mouse events where the hand test names them, the public calls of
 //! the workbench where a step has no control to reach headless (the file dialog of Install Plugin
 //! from Disk). Each test names the defect of the hand test it re-checks
-//! (docs/testing/DEFECTS-2026-11-05.md).
+//! (defect list of 2026-11-05).
 //!
 //! What needs eyes on a real window stays in the hand tests: how the rows, popups and the
 //! rectangle are drawn, a real keyboard and trackpad, and the comparison with the reference.

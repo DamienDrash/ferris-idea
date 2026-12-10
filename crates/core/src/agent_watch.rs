@@ -2,8 +2,8 @@
 //! and dead agents, wakes them with the prompt the user wrote or resumes their saved session, and
 //! escalates to the person when a limit is reached.
 //!
-//! Ferris IDEA does not host agents yet (M19.5). The watchdog decides over [`AgentHost`], which the
-//! host implements; time comes from a [`Clock`] and every action goes to a [`WatchLog`] first, so
+//! The watchdog decides over [`AgentHost`], which the ACP agent host implements
+//! (`agent_host::watch`, v3); time comes from a [`Clock`] and every action goes to a [`WatchLog`] first, so
 //! the decisions are deterministic and testable without sleeping. Configuration and the
 //! watchdog's own state live in the user's settings folder beside the grant file (behaviours 14
 //! and 16), never in the workspace.
@@ -110,7 +110,7 @@ pub struct Notice {
     pub reason: String,
 }
 
-/// What the agent host offers the watchdog; the M19.5 host implements it.
+/// What the agent host offers the watchdog (behaviour 19).
 pub trait AgentHost {
     /// The ids of the agents to watch.
     fn agents(&self) -> Vec<String>;
@@ -129,6 +129,10 @@ pub trait AgentHost {
     ) -> Result<(), String>;
     /// Tells the person (the window's notification, a headless host's log).
     fn notify(&mut self, notice: &Notice);
+    /// Stops the agent's process (behaviour 23); a host that cannot stop agents refuses.
+    fn stop(&mut self, agent: &str) -> Result<(), String> {
+        Err(format!("this host cannot stop agent `{agent}`"))
+    }
 }
 
 /// The watchdog's time in seconds (behaviour 2).
@@ -195,6 +199,8 @@ pub struct WatchConfig {
     pub budget_cents: Option<u64>,
     /// Whether a dead agent's saved session is resumed.
     pub resume: bool,
+    /// Whether an escalated agent whose process runs is stopped (behaviour 23, v3).
+    pub stop_when_escalated: bool,
 }
 
 impl Default for WatchConfig {
@@ -210,6 +216,7 @@ impl Default for WatchConfig {
             max_actions: 10,
             budget_cents: None,
             resume: true,
+            stop_when_escalated: false,
         }
     }
 }
@@ -445,7 +452,7 @@ impl AgentRecord {
 pub struct WatchEvent {
     /// The agent.
     pub agent: String,
-    /// `wake`, `resume`, `escalate`, `notice` or `acknowledge`.
+    /// `wake`, `resume`, `escalate`, `stop`, `notice` or `acknowledge`.
     pub action: &'static str,
     /// Why.
     pub reason: String,
@@ -490,10 +497,91 @@ pub fn save_watch_state(
     root: &Path,
     records: &BTreeMap<String, AgentRecord>,
 ) -> Result<(), String> {
+    update_watch_state(file, root, |saved| *saved = records.clone())
+}
+
+/// Reads, changes and writes the records of `root`'s agents under the state file's lock, so that
+/// two writers never lose each other's change (behaviour 21).
+pub fn update_watch_state<T>(
+    file: &Path,
+    root: &Path,
+    change: impl FnOnce(&mut BTreeMap<String, AgentRecord>) -> T,
+) -> Result<T, String> {
+    let name = file
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let guard = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(file.with_file_name(format!("{name}.lock")))
+        .map_err(|e| format!("{}: {e}", file.display()))?;
+    guard
+        .lock()
+        .map_err(|e| format!("{}: {e}", file.display()))?;
     let mut s = read_state_file(file).unwrap_or_default();
-    s.workspaces.insert(state_key(root), records.clone());
-    let text = serde_json::to_string_pretty(&s).map_err(|e| e.to_string())?;
-    crate::write_atomic(file, text).map_err(|e| format!("{}: {e}", file.display()))
+    let records = s.workspaces.entry(state_key(root)).or_default();
+    let before = records.clone();
+    let out = change(records);
+    if *records != before {
+        let text = serde_json::to_string_pretty(&s).map_err(|e| e.to_string())?;
+        crate::write_atomic(file, text).map_err(|e| format!("{}: {e}", file.display()))?;
+    }
+    Ok(out)
+}
+
+/// Saves a round's records, read as `before` and left as `after`, merged by agent id: a record
+/// saved in between (an acknowledgement) is kept, the round's change of every other agent is
+/// written (`SPEC-0341` v3.1 behaviour 21).
+pub fn merge_watch_state(
+    file: &Path,
+    root: &Path,
+    before: &BTreeMap<String, AgentRecord>,
+    after: &BTreeMap<String, AgentRecord>,
+) -> Result<(), String> {
+    update_watch_state(file, root, |saved| {
+        let ids: BTreeSet<&String> = before.keys().chain(after.keys()).collect();
+        for id in ids {
+            if saved.get(id) != before.get(id) {
+                continue;
+            }
+            match after.get(id) {
+                Some(r) => saved.insert(id.clone(), r.clone()),
+                None => saved.remove(id),
+            };
+        }
+    })
+}
+
+/// Acknowledges the escalations of `agents` in the saved state, read and written under its lock,
+/// so that a round saving at the same time loses none (behaviours 10, 21); the agents
+/// acknowledged.
+pub fn acknowledge_saved(
+    file: &Path,
+    root: &Path,
+    config: &WatchConfig,
+    agents: &[String],
+    now: u64,
+    log: &mut dyn WatchLog,
+) -> Result<Vec<String>, String> {
+    update_watch_state(file, root, |records| {
+        let mut dog = Watchdog::new(config.clone(), BTreeSet::new(), std::mem::take(records));
+        let mut done = Vec::new();
+        let mut result = Ok(());
+        for id in agents {
+            match dog.acknowledge(id, now, log) {
+                Ok(true) => done.push(id.clone()),
+                Ok(false) => {}
+                Err(e) => {
+                    result = Err(e);
+                    break;
+                }
+            }
+        }
+        *records = dog.records;
+        result.map(|()| done)
+    })?
 }
 
 /// The watchdog of one workspace.
@@ -563,12 +651,17 @@ impl Watchdog {
         let grew = matches!((obs.progress, rec.progress), (Some(n), Some(o)) if n > o)
             || (obs.progress.is_some() && rec.progress.is_none());
         let changed = obs.state != rec.state;
+        // A change to or from `unknown` is no progress for the attempts in a row, so an agent
+        // that dies after every resume reaches `max_attempts` (v4 behaviour 27).
+        let moved = changed && obs.state != AgentState::Unknown && rec.state != AgentState::Unknown;
         if grew || changed {
             rec.progress_at = now;
-            rec.attempts = 0;
             if changed {
                 rec.unknown_noticed = false;
             }
+        }
+        if grew || moved {
+            rec.attempts = 0;
         }
         rec.progress = obs.progress.or(rec.progress);
         rec.state = obs.state;
@@ -741,8 +834,25 @@ impl Watchdog {
                 events.push(WatchEvent {
                     agent: id.to_owned(),
                     action: "escalate",
-                    reason,
+                    reason: reason.clone(),
                 });
+                // Behaviour 23: stopping only takes away, so a log that cannot be written does
+                // not hold it back.
+                if self.config.stop_when_escalated && obs.process == Liveness::Alive {
+                    let _ = log.record(&json!({
+                        "time": now, "tool": "agent_watch", "agent": id, "action": "stop",
+                        "reason": reason,
+                    }));
+                    let reason = match host.stop(id) {
+                        Ok(()) => "stopped after its escalation".to_owned(),
+                        Err(e) => format!("stopping after its escalation failed: {e}"),
+                    };
+                    events.push(WatchEvent {
+                        agent: id.to_owned(),
+                        action: "stop",
+                        reason,
+                    });
+                }
             }
         }
     }

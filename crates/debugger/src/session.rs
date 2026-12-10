@@ -343,6 +343,11 @@ const LOST_STOP_AFTER: Duration = Duration::from_millis(300);
 /// How long one question for a lost stop may take, and all of them together.
 const LOST_STOP_REQUEST: Duration = Duration::from_secs(2);
 const LOST_STOP_TOTAL: Duration = Duration::from_secs(4);
+/// How long the program's last output may follow java-debug's `exited`: java-debug reports the end
+/// when the VM dies and forwards the program's output from a reader of its own, then sends
+/// `terminated` once that reader is done or after 5 s, whichever comes first (`SPEC-0039` v10
+/// behaviour 3b).
+const JAVA_OUTPUT_AFTER_EXIT: Duration = Duration::from_secs(5);
 
 /// A breakpoint that is still not bound after the program loaded (`SPEC-0039` behaviour 8, IMP-0030).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -2280,10 +2285,21 @@ impl DebugSession {
                 }
                 Event::Stopped(Stopped { reason, thread_id })
             }
-            Some("exited") => Event::Exited(reported_exit_code(
-                &self.adapter_id,
-                event["body"]["exitCode"].as_i64(),
-            )),
+            Some("exited") => {
+                // The program's output that java-debug sends after `exited` belongs to the program:
+                // it ends with `terminated` (`SPEC-0039` v10 behaviour 3b). On a loaded machine the
+                // last line came after the end was reported and was lost.
+                if matches!(self.adapter_id.as_str(), "java" | "java-debug") {
+                    let _ = self
+                        .client
+                        .wait_event(&["terminated"], JAVA_OUTPUT_AFTER_EXIT);
+                    self.collect_output();
+                }
+                Event::Exited(reported_exit_code(
+                    &self.adapter_id,
+                    event["body"]["exitCode"].as_i64(),
+                ))
+            }
             _ => {
                 // `terminated` may come without or before `exited`.
                 let code = self

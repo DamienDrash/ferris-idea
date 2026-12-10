@@ -6,10 +6,16 @@
 //! as a logic template only (no code taken; see `docs/legal/PROVENANCE.md`).
 
 pub mod agent_bench;
+/// Ferris IDEA's Git credential helper, `<executable> vault git-credential <action>`, which the
+/// binaries run before anything else (`SPEC-0353` v4 behaviour 12c).
+pub use ferris_idea_vault::git_credential::helper_main as vault_git_credential;
+// The Change Sets tool window's calls (SPEC-0340 v3 behaviour 39).
+pub use change_sets::{WINDOW_CLIENT, WINDOW_TOOLS, for_window as change_sets_for_window};
 mod agent_config;
 mod agent_control;
 mod agent_host;
 mod agent_watch;
+mod agent_worktrees;
 mod ai_inbox;
 mod ai_queue;
 mod ai_sessions;
@@ -53,6 +59,7 @@ mod ide_status_tools;
 mod inspection_tools;
 mod kube_g_tools;
 mod memory;
+mod model_servers;
 mod models;
 mod navigation_tools;
 pub mod open_files;
@@ -77,7 +84,9 @@ mod server;
 pub mod session_bridge;
 mod session_history;
 mod settings_tools;
+mod subscriptions;
 mod symbol_tools;
+mod tasks;
 mod terminal_tools;
 mod text_tools;
 mod tickets;
@@ -222,6 +231,12 @@ pub struct IdeServer {
     /// Who conducts which hosted agent, at what depth (`SPEC-0349` behaviour 3); shared by every
     /// clone.
     agent_conductors: Arc<ferris_idea_core::agent_control::Conductors>,
+    /// The tasks of the served project (`SPEC-0221` v5 behaviour 17): the stdio connection's, or
+    /// the HTTP route's; shared by every clone, so every request of the route sees them.
+    tasks: Arc<tasks::TaskStore>,
+    /// The open `subscriptions/listen` streams of the served project (`SPEC-0221` v6
+    /// behaviour 23): the stdio connection's, or the HTTP route's; shared by every clone.
+    listeners: Arc<subscriptions::Listeners>,
     tool_router: ToolRouter<Self>,
 }
 
@@ -3292,8 +3307,12 @@ pub struct RebaseTodoArg {
 /// Arguments of `git_fetch`.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct GitFetchArgs {
-    /// Remote to fetch (default: all remotes).
+    /// Remote to fetch (default: all remotes; required with `vault`).
     pub remote: Option<String>,
+    /// A vault handle (`vlt_…`, use `git`) whose value Git gets as the password for the HTTPS
+    /// remote; asked of the person first, never shown to you (`SPEC-0353` behaviour 12c).
+    #[serde(default)]
+    pub vault: Option<String>,
 }
 
 /// Arguments of `clone_repository`.
@@ -3311,6 +3330,11 @@ pub struct CloneRepositoryArgs {
     pub dry_run: Option<bool>,
     /// Seconds before the clone is ended (default 600, at most 3600).
     pub timeout_s: Option<u64>,
+    /// A vault handle (`vlt_…`, use `git`) whose value Git gets as the password for the HTTPS
+    /// address; asked of the person first, never shown to you and never kept in the clone
+    /// (`SPEC-0353` behaviour 12d).
+    #[serde(default)]
+    pub vault: Option<String>,
 }
 
 /// Arguments of `new_project`.
@@ -3340,6 +3364,10 @@ pub struct GitPullArgs {
     /// (default false).
     #[serde(default)]
     pub reset: Option<bool>,
+    /// A vault handle (`vlt_…`, use `git`) whose value Git gets as the password for the HTTPS
+    /// remote; asked of the person first, never shown to you (`SPEC-0353` behaviour 12c).
+    #[serde(default)]
+    pub vault: Option<String>,
 }
 
 /// Arguments of `git_push`.
@@ -3359,6 +3387,10 @@ pub struct GitPushArgs {
     pub target: Option<String>,
     /// Also push the annotated and lightweight tags on the pushed history; current branch only.
     pub tags: Option<bool>,
+    /// A vault handle (`vlt_…`, use `git`) whose value Git gets as the password for the HTTPS
+    /// remote; asked of the person first, never shown to you (`SPEC-0353` behaviour 12c).
+    #[serde(default)]
+    pub vault: Option<String>,
 }
 
 /// Arguments of `merge_three_way`.
@@ -4995,6 +5027,8 @@ impl IdeServer {
             offered: Arc::default(),
             agent_host,
             agent_conductors: Arc::new(ferris_idea_core::agent_control::Conductors::new()),
+            tasks: tasks::TaskStore::new(),
+            listeners: subscriptions::Listeners::for_connection(),
             tool_router: annotated(Self::all_tools()),
         }
     }
@@ -5098,6 +5132,19 @@ impl IdeServer {
         // Nor are the tools one session enabled (SPEC-0006 v58 behaviour 18).
         server.offered = Arc::new(std::sync::Mutex::new(self.tool_offer.clone()));
         server
+    }
+
+    /// Server whose tasks live in `store` (an HTTP route's, `SPEC-0221` v5 behaviour 17).
+    pub(crate) fn with_task_store(mut self, store: Arc<tasks::TaskStore>) -> Self {
+        self.tasks = store;
+        self
+    }
+
+    /// Server whose listen streams live in `listeners` (an HTTP route's, `SPEC-0221` v6
+    /// behaviour 23).
+    pub(crate) fn with_listeners(mut self, listeners: Arc<subscriptions::Listeners>) -> Self {
+        self.listeners = listeners;
+        self
     }
 
     /// Server whose sessions start with `offer` instead of the core set (`SPEC-0006` v58
@@ -8551,11 +8598,11 @@ pub async fn serve_stdio_offering(
     workspace: Workspace,
     offer: groups::Offer,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let service = IdeServer::new(workspace)
+    let server = IdeServer::new(workspace)
         .with_tool_offer(offer)
-        .recording_sessions()
-        .serve(rmcp::transport::stdio())
-        .await?;
+        .recording_sessions();
+    server.start_schedule_beat();
+    let service = server.serve(rmcp::transport::stdio()).await?;
     service.waiting().await?;
     Ok(())
 }

@@ -38,8 +38,14 @@ pub const HOOK_EVENTS: [&str; 7] = [
 pub const MAX_EVENT: usize = 64 * 1024;
 /// How long a session may go without an event before its state is unknown (behaviour 16).
 pub const SILENT: Duration = Duration::from_secs(30);
-/// The most bytes read from the end of Claude Code's transcript (behaviour 16, v5.2).
-const TRANSCRIPT_TAIL: u64 = 64 * 1024;
+/// The most bytes of Claude Code's transcript read for one answer, from its end back to the
+/// request (behaviour 16, v5.3).
+const TRANSCRIPT_READ: u64 = 8 * 1024 * 1024;
+/// The longest transcript line that is parsed; a longer one is skipped unread (behaviour 16,
+/// v5.3).
+const TRANSCRIPT_LINE: usize = 1024 * 1024;
+/// The bytes read from the transcript at a time, from its end backwards.
+const TRANSCRIPT_CHUNK: u64 = 64 * 1024;
 /// Claude Code's note in its transcript that the person refused a tool use.
 const REFUSED: &str = "[Request interrupted by user for tool use]";
 /// The longest title (behaviour 16).
@@ -756,7 +762,7 @@ impl Registry {
         if s.transcript_len.replace(len) == Some(len) {
             return;
         }
-        match answer(&transcript_tail(&file), &tool) {
+        match answer(&since_request(&file, &tool), &tool) {
             Some(Answer::Refused) => {
                 s.asking = None;
                 self.close_turn(s, "declined");
@@ -988,24 +994,72 @@ enum Answer {
     Refused,
 }
 
-/// The last [`TRANSCRIPT_TAIL`] bytes of `file`, from its first whole line.
-fn transcript_tail(file: &Path) -> String {
+/// The lines of `file` from Claude Code's request `tool` (its `tool_use`) to the end, oldest
+/// first (behaviour 16, v5.3). The file is read line by line from its end backwards until that
+/// request, at most [`TRANSCRIPT_READ`] bytes; a line longer than [`TRANSCRIPT_LINE`] (an
+/// attachment, a request blob) is skipped without being kept or parsed, and so is a line
+/// that is no JSON.
+fn since_request(file: &Path, tool: &str) -> String {
     let Ok(mut f) = std::fs::File::open(file) else {
         return String::new();
     };
-    let len = f.metadata().map_or(0, |m| m.len());
-    let from = len.saturating_sub(TRANSCRIPT_TAIL);
-    if f.seek(SeekFrom::Start(from)).is_err() {
-        return String::new();
+    let mut pos = f.metadata().map_or(0, |m| m.len());
+    let floor = pos.saturating_sub(TRANSCRIPT_READ);
+    // The start of a line whose beginning lies before `pos`, and whether it is too long.
+    let mut carry: Vec<u8> = Vec::new();
+    let mut long = false;
+    let mut lines: Vec<String> = Vec::new();
+    let is_request = |v: &Value| {
+        v["type"] == "assistant"
+            && v["message"]["content"]
+                .as_array()
+                .is_some_and(|c| c.iter().any(|p| p["type"] == "tool_use" && p["id"] == tool))
+    };
+    let keep = |line: &[u8], lines: &mut Vec<String>| -> bool {
+        let Ok(v) = serde_json::from_slice::<Value>(line) else {
+            return false;
+        };
+        lines.push(String::from_utf8_lossy(line).trim_end().to_owned());
+        is_request(&v)
+    };
+    while pos > floor {
+        let n = TRANSCRIPT_CHUNK.min(pos - floor);
+        pos -= n;
+        let mut chunk = vec![0; n as usize];
+        if f.seek(SeekFrom::Start(pos)).is_err() || f.read_exact(&mut chunk).is_err() {
+            return String::new();
+        }
+        let mut end = chunk.len();
+        while let Some(i) = chunk[..end].iter().rposition(|b| *b == b'\n') {
+            // `chunk[i + 1..end]` and `carry` form one whole line.
+            let part = &chunk[i + 1..end];
+            if !long && part.len() + carry.len() <= TRANSCRIPT_LINE {
+                let mut line = part.to_vec();
+                line.extend_from_slice(&carry);
+                if keep(&line, &mut lines) {
+                    lines.reverse();
+                    return lines.join("\n");
+                }
+            }
+            carry.clear();
+            long = false;
+            end = i;
+        }
+        if !long && end + carry.len() <= TRANSCRIPT_LINE {
+            let mut start = chunk[..end].to_vec();
+            start.extend_from_slice(&carry);
+            carry = start;
+        } else {
+            carry.clear();
+            long = true;
+        }
     }
-    let mut buf = Vec::new();
-    let _ = f.take(TRANSCRIPT_TAIL).read_to_end(&mut buf);
-    let text = String::from_utf8_lossy(&buf);
-    match (from > 0, text.find('\n')) {
-        (true, Some(i)) => text[i + 1..].to_owned(),
-        (true, None) => String::new(),
-        (false, _) => text.into_owned(),
+    // The file's first line, when it was reached.
+    if pos == 0 && !long && !carry.is_empty() {
+        keep(&carry, &mut lines);
     }
+    lines.reverse();
+    lines.join("\n")
 }
 
 /// The answer to the tool use `tool` in `transcript`: its `tool_result`, and whether Claude
@@ -1663,6 +1717,52 @@ mod tests {
         assert_eq!(answer(&format!("not json\n{asked}"), "toolu_1"), None);
     }
 
+    /// v5.3 (hand test 221 recheck): Claude Code writes an attachment of more than 64 KiB, and
+    /// more lines, between the request's result and its note of a refusal; the answer is still
+    /// read, a line too long to parse is skipped, and nothing before the request is read.
+    #[test]
+    fn a_refusal_is_read_past_a_large_attachment() {
+        let d = dir("large-attachment");
+        std::fs::create_dir_all(&d).unwrap();
+        let file = d.join("s.jsonl");
+        let asked = line(
+            "assistant",
+            json!([{"type": "tool_use", "id": "toolu_1", "name": "Bash"}]),
+        );
+        let attachment =
+            json!({"type": "attachment", "attachment": "a".repeat(133 * 1024)}).to_string();
+        let blob = json!({"type": "api-request-blob", "blob": "b".repeat(TRANSCRIPT_LINE + 10)})
+            .to_string();
+        let small = |kind: &str| json!({"type": kind}).to_string();
+        // An older result of the same id before the request must not be read.
+        let mut lines = vec![result("toolu_1", false), asked, result("toolu_1", true)];
+        lines.extend([attachment, blob.clone(), refused_note()]);
+        for kind in ["last-prompt", "mode", "permission-mode", "tools-used"] {
+            lines.push(small(kind));
+        }
+        lines.push(blob);
+        std::fs::write(&file, lines.join("\n") + "\n").unwrap();
+        assert!(std::fs::metadata(&file).unwrap().len() > 2 * TRANSCRIPT_LINE as u64);
+        let read = since_request(&file, "toolu_1");
+        assert_eq!(answer(&read, "toolu_1"), Some(Answer::Refused));
+        assert_eq!(
+            read.lines().next(),
+            Some(lines[1].as_str()),
+            "starts at the request"
+        );
+        assert!(
+            !read.contains("api-request-blob"),
+            "a line too long is skipped"
+        );
+        assert_eq!(read.lines().count(), 8, "{read:.300}");
+        // A line without its end yet, at the end of the file, is no entry.
+        std::fs::write(&file, format!("{}\n{}\n{{\"type\":", lines[1], lines[2])).unwrap();
+        let read = since_request(&file, "toolu_1");
+        assert_eq!(answer(&read, "toolu_1"), None, "the note may follow");
+        assert_eq!(since_request(&d.join("missing.jsonl"), "toolu_1"), "");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
     /// v5.2 (hand test 221 finding e): a request refused in the terminal leaves Needs approval,
     /// and the turn is closed as declined; a transcript outside Claude Code's folder is never
     /// read.
@@ -1702,9 +1802,20 @@ mod tests {
                 reg.snapshot(&s.id).unwrap().state,
                 AgentState::WaitingForApproval
             );
+            // v5.3: an attachment of more than 64 KiB between the result and the note.
+            let attachment =
+                json!({"type": "attachment", "attachment": "a".repeat(133 * 1024)}).to_string();
             std::fs::write(
                 file,
-                format!("{}\n{}\n", result("toolu_1", true), refused_note()),
+                format!(
+                    "{}\n{}\n{attachment}\n{}\n",
+                    line(
+                        "assistant",
+                        json!([{"type": "tool_use", "id": "toolu_1", "name": "Bash"}])
+                    ),
+                    result("toolu_1", true),
+                    refused_note()
+                ),
             )
             .unwrap();
             reg.poll(0);

@@ -52,6 +52,8 @@ while IFS= read -r line; do
           printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32000,"message":"the sign-in page was closed"}}\n' "$id"
           ;;
         *'"browser"'*)
+          # Inside the sandbox `open` is Ferris IDEA's stand-in (SPEC-0348 behaviour 44).
+          open 'https://example.test/sign-in?state=1' >/dev/null 2>&1
           while [ ! -f .signed ]; do sleep 0.1; done
           signed=yes
           printf '{"jsonrpc":"2.0","id":%s,"result":{}}\n' "$id"

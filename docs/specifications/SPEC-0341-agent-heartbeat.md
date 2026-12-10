@@ -1,6 +1,23 @@
 # SPEC-0341: Heartbeat for agents (watchdog)
 
-- **Version:** 2 · **Date:** 2026-12-04 (v2 2026-12-04, v1 2026-11-17)
+- **Version:** 4 · **Date:** 2026-12-09 (v4 2026-12-09, v3.1 2026-12-09, v3 2026-12-09, v2
+  2026-12-04, v1 2026-11-17)
+- **Changes in v4:** a dead agent's session is resumed through ACP `session/load` when the agent
+  advertised `loadSession`: the beat saves resumable sessions (behaviour 24), the host loads one
+  under the same hosted id without prompting it (behaviour 25, SPEC-0348 v5.8 behaviour 46),
+  saved sessions are resumed after a restart of Ferris IDEA (behaviour 26), a change to or from
+  `unknown` no longer sets the attempts back, so an agent that dies after every resume is
+  escalated (behaviour 27), and hosted ids continue after the saved ones, so no new agent takes a
+  saved session's id (behaviour 28, out of scope's "hosted ids" closed); `agent_watch_status`
+  answers `sessions` (behaviour 17); AK-11.
+- **Changes in v3.1:** the state is read, changed and written under its own lock; a round's save
+  is merged by agent id, so an acknowledgement saved during the round is never lost (behaviour
+  21); AK-10.
+- **Changes in v3:** the beat runs the watchdog's round before the scheduler's over every agent
+  of the agent host, scheduled runs included (behaviour 21, SPEC-0348 open point 5); a hosted
+  agent whose process died by itself is seen as gone (behaviour 19); a woken turn is prompted only
+  once it is idle (behaviour 20); the stop rule `stop_when_escalated` (behaviours 14, 18, 23);
+  `host` of `agent_watch_status` says who runs the rounds (behaviours 17, 22); AK-9.
 - **Changes in v2:** the agent host of SPEC-0348 is the watchdog's host, and a beat runs the rounds
   (behaviours 19–22, AK-8); "Hosting agents" and "The timer" leave Out of scope.
 - **Sources:** `GEN` (watchdogs and supervisors of long-running processes: progress timeouts,
@@ -91,7 +108,7 @@ state and its MCP tools exist now.
     (`agent-watch.toml`), one `[[workspace]]` table per workspace with `path` and the keys
     `enabled` (default false), `wake_prompt` (none), `stall_after` (600), `idle_after` (300),
     `grace` (300), `unknown_after` (900), all in seconds, `max_attempts` (3), `max_actions` (10),
-    `budget_cents` (none) and `resume` (true). Paths are compared after resolving links. A file
+    `budget_cents` (none), `resume` (true) and, v3, `stop_when_escalated` (false; behaviour 23). Paths are compared after resolving links. A file
     inside the workspace is ignored and reported, so a cloned project cannot configure the
     watchdog; unknown keys or values outside the bounds of behaviour 15 make the file a problem and
     leave the watchdog off. [SPEC-0053, GEN]
@@ -111,9 +128,11 @@ state and its MCP tools exist now.
 17. `agent_watch_status` (reads, needs no right) answers the configuration of the workspace (with
     `wake_prompt_set` and the prompt's length, not the prompt), the files consulted, their
     problems, the watched agents with their saved state, and `host`, which says that no agent host
-    is attached yet until M19.5 provides one. [ADR-0008]
+    is attached yet until M19.5 provides one. v4: and `sessions`, the saved resumable sessions
+    (hosted id, definition, when saved, rights, whether it got Ferris IDEA's tools), without the
+    agent's session id, and `sessions_file`. [ADR-0008]
 18. `agent_watch_configure` changes the configuration of the workspace: `enabled`, the times, the
-    limits, `budget_cents`, `resume`, and `acknowledge`, a list of agent ids whose escalation the
+    limits, `budget_cents`, `resume`, `stop_when_escalated` (v3), and `acknowledge`, a list of agent ids whose escalation the
     person acknowledges. It has a dry run (`dry_run`, default true) that answers the configuration
     it would write. `dry_run: false` needs the `settings` right (it changes the user's own
     settings, SPEC-0053 v8) and is logged. It never sets the wake prompt: an argument
@@ -127,13 +146,21 @@ state and its MCP tools exist now.
     agent's state (the same seven names), its process (`gone` once it ended, else `alive`), its
     progress counter (SPEC-0348 behaviour 9) and its spending: 0 cents for an agent whose sandbox
     lists no hosts — it can reach no paid service (SPEC-0348 v4 behaviour 38) — and not reported
-    otherwise, since the host does not count money. The host keeps no resumable session
-    (`session/load` is not supported yet), so a dead agent is escalated (behaviour 7). [SPEC-0348]
+    otherwise, since the host does not count money. v4: the host keeps a resumable session for an
+    agent that advertised `loadSession` (behaviour 24); a dead agent without one is escalated
+    (behaviour 7). v3: the
+    host calls an agent whose process ended by itself with an exit code other than 0 or by a
+    signal `failed` (SPEC-0348 behaviour 7), which would end the watch; the watchdog sees it as
+    died instead: process `gone`, state `unknown` (what it was doing is not known), so it is
+    escalated with one notice. An agent the host or the person stopped, one that ended with exit
+    code 0 and one whose protocol failed end the watch as `done` or `failed`. [SPEC-0348]
 20. **Waking.** An idle agent gets the wake prompt as its next prompt (SPEC-0348 behaviour 6). A
     hung one is `working` with its turn still open, where a prompt would be refused: the host first
     cancels the turn (`session/cancel`), waits up to 10 seconds for it to end, and then sends the
     wake prompt; a turn that does not end makes the wake fail, and the watchdog escalates with that
-    reason (behaviour 10). [GEN, SPEC-0348]
+    reason (behaviour 10). v3: the wake prompt goes only to an agent that is `idle` then; an agent
+    that waits for the person by then, or is in any other state, is not prompted and the wake
+    fails (behaviour 5). [GEN, SPEC-0348]
 21. **The beat.** One round of the watchdog and one of the scheduler (SPEC-0342 v2) run every 15
     seconds in the process that holds the workspace's beat lock: the file
     `agent-beat-<16 hex digits>.lock` beside the grant file, named by the start of the SHA-256 of
@@ -142,11 +169,70 @@ state and its MCP tools exist now.
     run starts twice. Each round reads the configuration, the state and the grants afresh and saves
     the state when it changed. The beat starts with the agent host of an MCP server (the window's
     and `ferris-idea mcp`) and ends with it. Without a known settings folder there is no beat.
-    [GEN, ADR-0023 rule 16]
+    v3: the watchdog's round runs first and watches every agent the agent host lists, the ones a
+    scheduled run started included, so a run sees the woken turn in the same beat. v3.1: every
+    write of the state takes the lock file `<state file>.lock` for its read, change and write. A
+    round merges its records into the saved ones by agent id: a record saved by someone else since
+    the round read it (an acknowledgement of `agent_watch_configure`) is kept, the round's change
+    of every other agent is written; `agent_watch_configure` acknowledges on the records it reads
+    under that lock. [GEN, ADR-0023 rule 16]
 22. **Notices.** A notice of the watchdog (behaviours 6, 10) is recorded in the workspace's
     notifications (SPEC-0061 behaviour 64), an escalation as an error. `agent_watch_status` and
     `schedule_list` answer `host`: whether this process runs the beat, another process holds it,
-    or no settings folder is known. [SPEC-0061, ADR-0008]
+    or no settings folder is known. v3: in `agent_watch_status` it is an object with `kind` (the
+    ACP agent host of the workspace), `rounds` (the sentence of `schedule_list`), `wakes` and
+    `never` (what the watchdog does not do). What a round did stays visible in the records of
+    `agent_watch_status`, the agent log (behaviour 13) and the notifications. [SPEC-0061, ADR-0008]
+23. **Stopping (v3).** With `stop_when_escalated` (default false) an escalated agent whose process
+    still runs is stopped through the host (SPEC-0348 behaviour 5) right after its escalation, and
+    a line with `action` `stop` is written to the agent log. Stopping only takes something away:
+    it is never held back by a log that cannot be written. It never answers a permission request
+    in the person's place other than by cancelling it, which the stop does anyway. An agent that
+    waits for the person is never escalated by the watchdog and so never stopped by it. [GEN,
+    SPEC-0348]
+
+### Resuming through `session/load` (v4)
+24. **Saved sessions.** Once a hosted agent's session is open and the agent advertised the ACP
+    capability `loadSession` in its answer to `initialize`, the beat saves the session in
+    `agent-sessions.json` beside the configuration, per workspace, written through a temporary file
+    and a rename: the hosted id, the definition it was started from, the agent's session id, the
+    rights (the workspace's grants when it was first saved if the agent got Ferris IDEA's tools,
+    else none), its process id and start time, and when it was saved. The file holds no prompt, no
+    output and no credential. An agent without the capability has no saved session. An agent that
+    the person, the host or the watchdog stopped, one that ended with exit code 0 and one whose
+    protocol failed has ended its session, and its entry is removed; one that died (behaviour 19)
+    keeps it, and so does one whose process ended with Ferris IDEA's. At most 32 sessions are kept
+    per workspace, the oldest dropped. [ADR-0023 rule 16, GEN]
+25. **Resuming.** When a resume is due (behaviour 7), the host starts the definition the saved
+    session names, read afresh from `agent-host.toml`, as a manual start does (its sandbox, the
+    cleaned environment, no vault values) under the same hosted id, and after `initialize` sends
+    `session/load` with the saved session id, the workspace and its MCP servers instead of
+    `session/new` (SPEC-0348 v5.8 behaviour 46). The project's shared rules and skills are not
+    passed again: the session had them. Ferris IDEA's tools go to it only when its definition
+    still gives them and the rights of behaviour 12 equal the workspace's grants now, because the
+    IDE's MCP server applies the workspace's grants and a narrower set would be widened; otherwise
+    it is resumed without them. The resume fails, and the watchdog escalates with the reason
+    (behaviour 10), when the definition is gone, `max_agents` agents run already, the sandbox
+    cannot be applied, the agent no longer advertises `loadSession` or answers `session/load`
+    with an error. Neither the handshake nor the history the agent replays while it loads counts
+    as progress. A resumed agent is `waiting_for_input` ("resumed its saved session; waits for your
+    next prompt"), which notifies the person; the watchdog never prompts it (behaviour 5), so the
+    person decides whether its task goes on. [ADR-0023 rules 7, 9, 16]
+26. **After a restart.** Saved sessions whose agents this host does not host are watched too:
+    process `gone`, state `unknown`, no progress, spending not reported. So after a restart of
+    Ferris IDEA or of `ferris-idea mcp` the beat resumes them (behaviour 7) within the limits of
+    behaviour 9; their records, an escalation and the counts included, carry over (behaviour 16).
+    [ADR-0023 rule 16]
+27. **Bounded resuming.** A change of state to or from `unknown` is no progress for the attempts in
+    a row (behaviour 9); it still restarts the clock of the unknown notice (behaviour 6). So an
+    agent that dies again after every resume is escalated after `max_attempts` resumes, and
+    `max_actions` bounds it as before. [GEN]
+28. **Hosted ids across processes.** Each round the beat continues the host's numbering after the
+    highest number among the ids (`<definition>-<n>`) of the workspace's saved sessions and saved
+    records, so a newly started agent never takes the id of a saved session or of an earlier
+    process's record. A saved session applies to a hosted agent of its id only when the process id
+    and the start time match, or the agent is its resume; an agent of the same id started before
+    the beat continued the numbering is never resumed onto that session. [GEN]
 
 ## Acceptance criteria
 - **AK-1** Given a fake host and a fake clock, when a working agent makes no progress for
@@ -181,13 +267,31 @@ state and its MCP tools exist now.
   prompt as its next turn, which it answers; an agent with a listed host reports no spending; a
   second beat lock on the same workspace is refused; the round's state is saved
   (`agent_host::beat::tests`) (behaviours 19–21).
+- **AK-9** v3: given fake ACP agents hosted by the agent host and a beat with a fake clock, then an
+  agent waiting for approval gets nothing however long it waits and its request stays open; an
+  agent whose process crashed is escalated with one error notice in the notifications; with
+  `stop_when_escalated` an escalated hung agent is stopped and the stop is logged; the wake prompt
+  is the only text the watchdog sends, once per `grace` (behaviours 5, 19–23).
+- **AK-10** v3.1: given a round that read the state and an acknowledgement saved before the round
+  saves, then the agent stays acknowledged and the round's other changes are saved; with rounds and
+  acknowledgements writing at the same time, no acknowledgement is lost (behaviours 10, 21).
+- **AK-11** v4: given a fake ACP agent that advertises `loadSession` and crashes, then the beat
+  saves its session, resumes it under the same id with `session/load`, the replayed history is in
+  its output, it is `waiting_for_input` and gets no prompt; when it crashes after every resume it
+  is escalated after `max_attempts` resumes; an agent without `loadSession` is escalated; an agent
+  the person stopped has no saved session; given a saved session and a new host (a restart), the
+  beat resumes it and an agent started then gets a higher number; an agent that no longer
+  advertises `loadSession` fails its resume and is escalated with the reason (behaviours 24–28,
+  `agent_host::beat::tests`); `agent_watch_status` answers `sessions` (behaviour 17).
 
 ## Out of scope
-- Terminal agents with state detection (ROADMAP M11.3) and resuming a dead agent's session
-  (`session/load`; behaviour 19).
+- Terminal agents with state detection (ROADMAP M11.3) and their CLI resume flags.
+- Resuming by hand from the window or an MCP tool; the watchdog resumes (behaviour 25).
 - Agents hosted by another process than the one that holds the beat (behaviour 21).
 - Changing the wake prompt from the window's settings; until then the user edits the file.
 - Per-agent configuration (one configuration per workspace in this version).
+- Sessions saved by a process that does not hold the beat (behaviour 21): only the beat's host
+  saves and resumes sessions.
 
 ## Known deviations from the reference
 The reference has no agent watchdog; nothing is copied. Deviations from common practice, on

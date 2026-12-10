@@ -32,7 +32,7 @@ pub fn what(revision: &Revision) -> String {
 pub fn stamp(time: u64, zone: &jiff::tz::TimeZone) -> String {
     jiff::Timestamp::from_millisecond(time as i64)
         .map(|t| {
-            t.to_zoned(zone.clone())
+            t.to_zoned_datetime(zone.clone())
                 .strftime("%Y-%m-%d %H:%M")
                 .to_string()
         })

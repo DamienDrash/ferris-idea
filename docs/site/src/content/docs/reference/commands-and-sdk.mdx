@@ -23,11 +23,15 @@ ferris-idea <domain> <verb> [--<option> <value>]… [--project <directory>] [--j
 The domain is the part of the capability id before the dot, the verb the part after it with `-`
 for `_`: the capability `workspace.read_file` is `ferris-idea workspace read-file`. The domains
 are `workspace`, `code`, `git`, `execution`, `debug`, `database`, `remote`, `containers`, `web` and
-`ui`; [MCP tools](/reference/mcp-tools/) lists every capability with its arguments.
+`ui`; [MCP tools](/reference/mcp-tools/) lists every capability with its arguments. A tool name
+that starts with its domain drops that word in the id: the tool `git_log` is the capability
+`git.log` and the command `ferris-idea git log`. The older ids and verbs (`git.git_log`,
+`ferris-idea git git-log`) keep working until 2027-06-07 and print a `note:` line on standard
+error.
 
 ```sh
 ferris-idea workspace read-file --path README.md
-ferris-idea git git-log --limit 5 --json
+ferris-idea git log --limit 5 --json
 ferris-idea code search-in-files --pattern TODO --file-mask '*.rs' --project ~/Projects/shop
 ```
 
@@ -133,4 +137,10 @@ input schema.
   (`use ferris_idea::Client`). It has no binary, so `cargo install ferris-idea` never puts a second
   `ferris-idea` before the program on `PATH`.
 
-Pin the exact version while the SDK is a preview: `ferris-idea-sdk = "=0.0.2"`.
+### Version 0.0.3
+
+Version 0.0.3 calls the capabilities by their `domain.verb` ids (for example `git.status` instead
+of `git.git_status`). Version 0.0.2 keeps working: Ferris IDEA accepts the old ids until
+2027-06-07 and adds a `deprecated` note to their answers.
+
+Pin the exact version while the SDK is a preview: `ferris-idea-sdk = "=0.0.3"`.

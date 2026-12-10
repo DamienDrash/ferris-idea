@@ -1,6 +1,6 @@
 //! The model tools `model_providers`, `model_provider_set`, `model_price_set`, `model_assign`,
-//! `model_list`, `model_detect_local`, `model_usage` and `model_usage_record` (`SPEC-0350`
-//! behaviours 15 to 18, ROADMAP M19.7): the provider register, the model of each task, local
+//! `model_list`, `model_detect_local`, `model_usage`, `model_usage_record` and
+//! `model_subscription_set` (`SPEC-0350` behaviours 15 to 18 and 34, ROADMAP M19.7): the provider register, the model of each task, local
 //! servers and the costs booked from reported token counts. Changing needs the `settings` right;
 //! no tool takes or answers a key. Their own tool router, joined in [`IdeServer::all_tools`].
 
@@ -14,7 +14,8 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use ferris_idea_ai::providers::{
-    self as prov, Booking, GroupBy, KeySource, Kind, Price, Provider, Register,
+    self as prov, Booking, GroupBy, KeySource, Kind, Price, Program, Provider, Register,
+    Subscription,
 };
 use ferris_idea_core::Grant;
 
@@ -29,6 +30,7 @@ pub(crate) const TOOL_EFFECTS: &[ToolEffect] = &[
     tool("model_list", &[], Dry::None, &[Reach::Network], &[HTTP]),
     tool("model_price_set", &[Change::Settings], Dry::DryRun(true), &[], &[SETTINGS]),
     tool("model_provider_set", &[Change::Settings], Dry::DryRun(true), &[], &[SETTINGS]),
+    tool("model_subscription_set", &[Change::Settings], Dry::DryRun(true), &[], &[SETTINGS]),
     tool("model_providers", &[], Dry::None, &[], &[]),
     tool("model_usage", &[], Dry::None, &[], &[]),
     tool("model_usage_record", &[Change::Settings], Dry::DryRun(true), &[], &[SETTINGS]),
@@ -84,6 +86,26 @@ pub struct ModelPriceSetArgs {
     pub dry_run: Option<bool>,
 }
 
+/// Arguments of `model_subscription_set`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ModelSubscriptionSetArgs {
+    /// The subscription id: 1 to 64 characters of a-z, 0-9, -, _; no provider has the same.
+    pub id: String,
+    /// claude, codex or gemini: the provider's own program the subscription is used through.
+    /// Needed unless `remove`.
+    pub program: Option<String>,
+    /// Three capital letters (default USD).
+    pub currency: Option<String>,
+    /// The fee per month, a decimal number as text (e.g. "100"). Needed unless `remove`.
+    pub per_month: Option<String>,
+    /// Remove the subscription (refused while a task is assigned to it).
+    #[serde(default)]
+    pub remove: bool,
+    /// Only show what would be written (default true); false needs the `settings` right.
+    pub dry_run: Option<bool>,
+}
+
 /// Arguments of `model_assign`.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -91,7 +113,7 @@ pub struct ModelAssignArgs {
     /// The task: 1 to 64 characters of a-z, 0-9, -, _, .; `default` applies to every task
     /// without its own.
     pub task: String,
-    /// The provider id. Needed unless `remove`.
+    /// The provider or subscription id. Needed unless `remove`.
     pub provider: Option<String>,
     /// The model. Needed unless `remove`.
     pub model: Option<String>,
@@ -133,7 +155,7 @@ pub struct ModelUsageArgs {
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ModelUsageRecordArgs {
-    /// The provider id.
+    /// The provider id, or the subscription id when the call ran through its program.
     pub provider: String,
     /// The model.
     pub model: String,
@@ -167,7 +189,7 @@ fn key_named(name: &str) -> Result<KeySource, McpError> {
         ));
     }
     serde_json::from_value(json!(name)).map_err(|_| {
-        invalid("`key` is `none` or `keychain`; a key itself is never given to a tool")
+        invalid("`key` is `none`, `keychain` or `started` (a local server Ferris IDEA started); a key itself is never given to a tool")
     })
 }
 
@@ -181,7 +203,7 @@ fn provider_json(p: &Provider) -> Value {
         "id": p.id,
         "kind": p.kind.name(),
         "endpoint": p.endpoint,
-        "key": match p.key { KeySource::None => "none", KeySource::Keychain => "keychain" },
+        "key": p.key.name(),
         "models": p.models,
         "enabled": p.enabled,
         "local": p.kind.local(),
@@ -190,7 +212,7 @@ fn provider_json(p: &Provider) -> Value {
 
 impl IdeServer {
     /// The register's and the ledger's files beside the grant file (`SPEC-0350` behaviour 1).
-    fn model_files(&self) -> Result<(PathBuf, PathBuf), McpError> {
+    pub(crate) fn model_files(&self) -> Result<(PathBuf, PathBuf), McpError> {
         let grant_file =
             self.permissions.file.as_ref().ok_or_else(|| {
                 invalid("no settings folder is known, so there is no model register")
@@ -199,7 +221,7 @@ impl IdeServer {
     }
 
     /// The register for a change; refused while the file has a problem.
-    fn register_for_change(&self) -> Result<(PathBuf, Register), McpError> {
+    pub(crate) fn register_for_change(&self) -> Result<(PathBuf, Register), McpError> {
         let (file, _) = self.model_files()?;
         let loaded = prov::load(&file, self.workspace.root());
         if let Some(p) = loaded.problem {
@@ -234,7 +256,7 @@ impl IdeServer {
 #[tool_router(router = models_router, vis = "pub(crate)")]
 impl IdeServer {
     #[tool(
-        description = "The model providers for agents (SPEC-0350, ROADMAP M19.7), read only: `providers` (id, kind openai/anthropic/ollama/llamacpp, endpoint, key `none` or `keychain` — never a key, models, enabled, local), `prices` (per provider and model or `*`, currency, input_per_mtok and output_per_mtok; no price means the cost is unknown, nothing is built in), `assignments` (the model of each task with its earlier choices; `default` applies to tasks without their own), `register_file` and `ledger_file` (in the user's settings folder beside the grant file, never in the workspace), `problems` and `bounds`. Needs no right."
+        description = "The model providers for agents (SPEC-0350, ROADMAP M19.7), read only: `providers` (id, kind openai/anthropic/ollama/llamacpp, endpoint, key `none`, `keychain` or `started` (the in-memory key of a server Ferris IDEA started) — never a key, models, enabled, local), `subscriptions` (id, program claude/codex/gemini, currency, per_month fee; the program keeps its own sign-in), `prices` (per provider and model or `*`, currency, input_per_mtok and output_per_mtok; no price means the cost is unknown, nothing is built in), `assignments` (the model of each task with its earlier choices; `default` applies to tasks without their own), `register_file` and `ledger_file` (in the user's settings folder beside the grant file, never in the workspace), `problems` and `bounds`. Needs no right."
     )]
     async fn model_providers(&self) -> Result<CallToolResult, McpError> {
         let (file, ledger) = self.model_files()?;
@@ -244,11 +266,13 @@ impl IdeServer {
             "providers": r.providers.iter().map(provider_json).collect::<Vec<_>>(),
             "prices": r.prices,
             "assignments": r.assignments,
+            "subscriptions": r.subscriptions,
             "register_file": file,
             "ledger_file": ledger,
             "problems": loaded.problem.into_iter().collect::<Vec<_>>(),
             "bounds": {
                 "providers": prov::MAX_PROVIDERS,
+                "subscriptions": prov::MAX_SUBSCRIPTIONS,
                 "models": prov::MAX_MODELS,
                 "model_chars": prov::MODEL_CHARS,
                 "history": prov::HISTORY,
@@ -335,7 +359,43 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Choose the model of a task, or change it later: `task` (`default` applies to every task without its own), `provider` (registered and enabled), `model` (one of the provider's models when it lists any), or `remove`. The earlier choice is kept in the assignment's history (last 20, with the time of each change). Answers the `previous` choice and the model that now applies. dry_run defaults to true; dry_run=false needs the user-granted `settings` right."
+        description = "Add, replace or `remove` a subscription used through the provider's own program (`program` claude, codex or gemini) with its fee `per_month` (decimal number as text) and `currency` (default USD). It has no endpoint and no key: the program keeps its sign-in and Ferris IDEA never reads it. Tasks can be assigned to it and calls booked against it; their cost is covered by the fee. Removal refused while a task uses it. dry_run defaults to true; dry_run=false needs the user-granted `settings` right."
+    )]
+    async fn model_subscription_set(
+        &self,
+        Parameters(args): Parameters<ModelSubscriptionSetArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        let (file, mut register) = self.register_for_change()?;
+        let answer = if args.remove {
+            let old = register.remove_subscription(&args.id).map_err(refused)?;
+            json!({"removed": old})
+        } else {
+            let name = args
+                .program
+                .as_deref()
+                .ok_or_else(|| invalid("`program` is needed"))?;
+            let program: Program = serde_json::from_value(json!(name))
+                .map_err(|_| invalid(format!("`{name}` is no program: claude, codex or gemini")))?;
+            let subscription = Subscription {
+                id: args.id.clone(),
+                program,
+                currency: args.currency.clone().unwrap_or_else(|| "USD".into()),
+                per_month: args
+                    .per_month
+                    .clone()
+                    .ok_or_else(|| invalid("`per_month` is needed"))?,
+            };
+            let old = register
+                .set_subscription(subscription.clone())
+                .map_err(refused)?;
+            json!({"subscription": subscription, "replaced": old})
+        };
+        self.write_register(&file, &register, args.dry_run, answer)
+            .await
+    }
+
+    #[tool(
+        description = "Choose the model of a task, or change it later: `task` (`default` applies to every task without its own), `provider` (a registered and enabled provider, or a subscription: then `model` is the program's model name), `model` (one of the provider's models when it lists any), or `remove`. The earlier choice is kept in the assignment's history (last 20, with the time of each change). Answers the `previous` choice and the model that now applies. dry_run defaults to true; dry_run=false needs the user-granted `settings` right."
     )]
     async fn model_assign(
         &self,
@@ -397,14 +457,14 @@ impl IdeServer {
         json_result(json!({
             "provider": provider.id,
             "endpoint": provider.endpoint,
-            "key_sent": provider.key == KeySource::Keychain,
+            "key_sent": provider.key != KeySource::None,
             "models": models,
             "not_in_register": unknown,
         }))
     }
 
     #[tool(
-        description = "Find local model servers: asks 127.0.0.1 only, on ports 11434 (Ollama) and 8080 (llama.cpp server) or the `ports` given (at most 16), with `GET /api/tags` (Ollama) and `GET /v1/models` (llama.cpp or another OpenAI-compatible server), 2 seconds each. Answers per server the port, kind, endpoint to register, models and the registered provider using it. Never starts a server, never pulls or downloads a model and never changes the register. Needs no right."
+        description = "Find local model servers: asks 127.0.0.1 only, on ports 11434 (Ollama) and 8080 (llama.cpp server) or the `ports` given (at most 16), with `GET /api/tags` (Ollama) and `GET /v1/models` (llama.cpp or another OpenAI-compatible server), 2 seconds each. Answers per server the port, kind, endpoint to register, models, the registered provider using it and `started_id` when Ferris IDEA started it (model_server_start). Never starts a server, never pulls or downloads a model and never changes the register. Needs no right."
     )]
     async fn model_detect_local(
         &self,
@@ -417,6 +477,15 @@ impl IdeServer {
             .await
             .map_err(|e| McpError::internal_error(e.to_string(), None))?
             .map_err(invalid)?;
+        // Servers Ferris IDEA started itself carry their id (SPEC-0350 v2 behaviour 7).
+        let found: Vec<Value> = found
+            .iter()
+            .map(|s| {
+                let mut v = json!(s);
+                v["started_id"] = json!(ferris_idea_core::local_model_server::started_on(s.port));
+                v
+            })
+            .collect();
         json_result(json!({
             "servers": found,
             "asked": if args.ports.is_empty() { prov::LOCAL_PORTS.to_vec() } else { args.ports },
@@ -424,13 +493,14 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "The costs of model calls, read only: the booked records since `since` (Unix seconds, default all) grouped by `group_by` (provider — default, key, model or task), each with calls, input and output tokens, the cost per currency (six decimal places) and `unpriced_calls` (no price was known at booking; never guessed). Also `records`, `dropped` (over the bound of 20000), `unreadable` and `ledger_file`. Needs no right."
+        description = "The costs of model calls, read only: the booked records since `since` (Unix seconds, default all) grouped by `group_by` (provider — default, key, model or task), each with calls, input and output tokens, the cost per currency (six decimal places), `unpriced_calls` (no price was known at booking; never guessed) and `subscription_calls` (covered by a subscription's fee). Also `subscriptions` (each subscription's fee per month with the calls and tokens booked against it since `since`; the fee is never spread over calls), `records`, `dropped` (over the bound of 20000), `unreadable` and `ledger_file`. Needs no right."
     )]
     async fn model_usage(
         &self,
         Parameters(args): Parameters<ModelUsageArgs>,
     ) -> Result<CallToolResult, McpError> {
-        let (_, ledger_file) = self.model_files()?;
+        let (file, ledger_file) = self.model_files()?;
+        let register = prov::load(&file, self.workspace.root()).register;
         let by: GroupBy = match args.group_by.as_deref() {
             None => GroupBy::Provider,
             Some(name) => serde_json::from_value(json!(name))
@@ -440,6 +510,7 @@ impl IdeServer {
         json_result(json!({
             "group_by": by,
             "groups": prov::summarize(&ledger.records, by, args.since.unwrap_or(0)),
+            "subscriptions": prov::subscription_use(&register, &ledger.records, args.since.unwrap_or(0)),
             "records": ledger.records.len(),
             "dropped": ledger.dropped,
             "unreadable": ledger.unreadable,
@@ -448,7 +519,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Book the token counts a provider reported for one call: `provider` (registered), `model`, `task` (default `default`), `input_tokens` and `output_tokens` (0 to 10^9 each). The cost is computed once from the price in force (exact model, else `*`) in millionths of its currency, or stays unknown without a price; the record names the key as `none` or `keychain:<host>:<port>`, never the key. dry_run defaults to true and answers the record; dry_run=false needs the user-granted `settings` right and appends it to `model-usage.jsonl` in the user's settings folder (mode 0600, at most 20000 records, the oldest dropped)."
+        description = "Book the token counts a provider reported for one call: `provider` (registered; or a subscription, whose fee covers the call: no cost of its own, key `subscription:<id>`), `model`, `task` (default `default`), `input_tokens` and `output_tokens` (0 to 10^9 each). The cost is computed once from the price in force (exact model, else `*`) in millionths of its currency, or stays unknown without a price; the record names the key as `none` or `keychain:<host>:<port>`, never the key. dry_run defaults to true and answers the record; dry_run=false needs the user-granted `settings` right and appends it to `model-usage.jsonl` in the user's settings folder (mode 0600, at most 20000 records, the oldest dropped)."
     )]
     async fn model_usage_record(
         &self,
@@ -506,6 +577,7 @@ pub(crate) const TOOL_GROUPS: &[(&str, crate::groups::Group)] = &[
     ("model_list", crate::groups::Group::Ide),
     ("model_price_set", crate::groups::Group::Ide),
     ("model_provider_set", crate::groups::Group::Ide),
+    ("model_subscription_set", crate::groups::Group::Ide),
     ("model_providers", crate::groups::Group::Ide),
     ("model_usage", crate::groups::Group::Ide),
     ("model_usage_record", crate::groups::Group::Ide),
@@ -518,6 +590,7 @@ pub(crate) const TOOL_CONTENT: &[(&str, &[crate::untrusted::Source])] = &[
     ("model_list", &[]),
     ("model_price_set", &[]),
     ("model_provider_set", &[]),
+    ("model_subscription_set", &[]),
     ("model_providers", &[]),
     ("model_usage", &[]),
     ("model_usage_record", &[]),

@@ -3,7 +3,8 @@
 //! the user for rights its clients lack (`SPEC-0053` v4 behaviours 7–9), quits for `quit_ide`
 //! (`SPEC-0261` v2), reports its tooltips for `ui_tooltips` (`SPEC-0294` behaviour 10), serves
 //! the UI driver (`SPEC-0319`), the editor tabs of `editor_tabs` (`SPEC-0059` v9), the project
-//! tree of `project_tree` (`SPEC-0275` v10) and agents' edits of open files (`SPEC-0220` v2).
+//! tree of `project_tree` (`SPEC-0275` v10), agents' edits of open files (`SPEC-0220` v2) and the
+//! Change Sets tool window's calls (`SPEC-0340` v3).
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -332,6 +333,17 @@ pub fn install(discovery_dir: Option<PathBuf>, cx: &mut App) {
         async move { drop(server) }
     })
     .detach();
+    // The Change Sets tool window calls the change-set tools as the person, writing open files
+    // through their editors over this bridge (SPEC-0340 v3 behaviours 39 and 40).
+    let window: Arc<dyn Window> = bridge.clone();
+    ferris_idea_workbench::set_change_set_source(Arc::new(move |call| {
+        ferris_idea_mcp::change_sets_for_window(
+            &call.root,
+            Some(window.clone()),
+            &call.tool,
+            call.arguments.clone(),
+        )
+    }));
     serve_requests(bridge, cx);
     sync(cx);
 }
@@ -388,6 +400,7 @@ fn add(server: &HttpServer, bridge: &Arc<Bridge>, settings: Option<&Path>, root:
             if let Some(dir) = settings {
                 ide = ide.with_ide_settings_file(dir.join("settings.toml"));
             }
+            ide.start_schedule_beat();
             if let Err(e) = server.add_workspace(ide) {
                 eprintln!("warning: MCP over HTTP: {}: {e}", root.display());
             }

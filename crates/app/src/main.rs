@@ -214,6 +214,20 @@ fn main() -> ExitCode {
     {
         return ferris_idea_http_script::child_main();
     }
+    // Ferris IDEA's Git credential helper (SPEC-0353 v4 behaviour 12c), run by a Git command that
+    // Ferris IDEA started: before anything reads settings or the environment.
+    {
+        let mut raw = std::env::args().skip(1);
+        if raw.next().as_deref() == Some("vault") && raw.next().as_deref() == Some("git-credential")
+        {
+            let rest: Vec<String> = raw.collect();
+            return ExitCode::from(ferris_idea_mcp::vault_git_credential(
+                &rest,
+                std::io::stdin().lock(),
+                std::io::stdout().lock(),
+            ));
+        }
+    }
     let mut args = launch::without_launch_arguments(std::env::args().skip(1).collect());
     // Started from the app bundle (Finder, Dock) there is no command line (SPEC-0282 behaviour 7).
     if args.is_empty() && launch::started_from_bundle() {
@@ -677,6 +691,10 @@ fn mcp(
     ferris_idea_languages::pool::enable();
     let served = runtime.block_on(ferris_idea_mcp::serve_stdio_offering(workspace, offer));
     ferris_idea_languages::pool::shutdown();
+    // Local model servers this process started end with it (SPEC-0350 v2 behaviour 27).
+    ferris_idea_core::local_model_server::stop_all(
+        ferris_idea_core::local_model_server::STOP_GRACE,
+    );
     served.map_err(|e| e.to_string().into())
 }
 
@@ -686,7 +704,7 @@ fn mcp(
 /// `ferris-idea capabilities [--json] [<domain> | <id>]` (`SPEC-0361` behaviour 15): the registry
 /// without a workspace, one line per capability or the JSON of the MCP tool `capabilities`.
 fn capabilities_cli(args: &[String]) -> ExitCode {
-    use ferris_idea_mcp::capabilities::{find, listed, registry};
+    use ferris_idea_mcp::capabilities::{listed, registry, resolve};
     let json = args.iter().any(|a| a == "--json");
     let rest: Vec<&String> = args.iter().filter(|a| *a != "--json").collect();
     let print = |v: serde_json::Value| {
@@ -703,14 +721,21 @@ fn capabilities_cli(args: &[String]) -> ExitCode {
         [] => None,
         [name] if domains.contains(&name.as_str()) => Some(name.as_str()),
         [name] => {
-            let Some(c) = find(name) else {
+            let Some(found) = resolve(name) else {
                 eprintln!(
                     "error: no capability or domain `{name}`; the domains are {}",
                     domains.join(", ")
                 );
                 return ExitCode::from(2);
             };
-            print(listed(c, true));
+            let mut answer = listed(found.capability, true);
+            // An old id: the notice in the answer and on standard error (SPEC-0361 v2
+            // behaviour 19).
+            if let Some(notice) = found.deprecated() {
+                eprintln!("note: {}", found.notice());
+                answer["deprecated"] = notice;
+            }
+            print(answer);
             return ExitCode::SUCCESS;
         }
         _ => {
@@ -769,10 +794,19 @@ fn call_cli(folder: &str, tool: &str, arguments: Option<&str>) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    // A call by an old id, or by a split tool's deprecated id, says so on standard error;
+    // standard output stays the answer (SPEC-0361 v2 behaviour 19, v3 behaviour 27).
+    if let Some(found) = ferris_idea_mcp::capabilities::resolve(tool).filter(|f| f.is_deprecated())
+    {
+        eprintln!("note: {}", found.notice());
+    }
     ferris_idea_languages::pool::enable();
     let server = ferris_idea_mcp::IdeServer::new(workspace);
     let answer = runtime.block_on(call_once(server, tool, arguments));
     ferris_idea_languages::pool::shutdown();
+    ferris_idea_core::local_model_server::stop_all(
+        ferris_idea_core::local_model_server::STOP_GRACE,
+    );
     match answer {
         Ok(Answer::Ok(value)) => {
             println!(

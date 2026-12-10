@@ -175,6 +175,8 @@ fn view(s: &AgentSnapshot) -> Value {
         "state_since": s.state_since,
         "started_at": s.started_at,
         "pid": s.pid,
+        "cwd": s.cwd,
+        "worktree": s.worktree,
         "session_ready": s.session_ready,
         "protocol_version": s.protocol_version,
         "turns": s.turns,
@@ -201,6 +203,7 @@ fn view(s: &AgentSnapshot) -> Value {
         })).collect::<Vec<_>>(),
         "exited": s.exited,
         "exit_code": s.exit_code,
+        "shared_config": s.shared_config,
         "output_seq": s.output_seq,
         "notices": s.notices.iter().map(|n| json!({
             "time": n.time,
@@ -280,6 +283,38 @@ impl IdeServer {
         Ok(host::host_file(grant_file))
     }
 
+    /// Puts the values of `def`'s `env_from_vault` into `plan` (`SPEC-0348` v5.9 behaviour 43,
+    /// `SPEC-0353` v2 behaviour 12a): one `process-env` use per handle towards "agent `<id>` in
+    /// its sandbox", each asked of the person in the window; a refusal, denial or missing answer
+    /// ends the start before anything runs.
+    async fn vault_env_for(
+        &self,
+        def: &host::AgentDef,
+        plan: &mut host::SpawnPlan,
+    ) -> Result<(), McpError> {
+        let reach = if def.sandbox.hosts.is_empty() {
+            "no host".to_owned()
+        } else {
+            format!("only {}", def.sandbox.hosts.join(", "))
+        };
+        for (name, handle) in &def.env_from_vault {
+            let exposure = format!(
+                "Ferris IDEA sets it as the environment variable {name} of the hosted agent `{}` it starts now, inside its sandbox, which reaches {reach}: that agent can read it and use it there; this approval holds for this one start, and every start asks again",
+                def.id
+            );
+            let value = self
+                .vault_use_told(
+                    handle,
+                    ferris_idea_vault::Use::ProcessEnv,
+                    Some(format!("agent `{}` in its sandbox", def.id)),
+                    Some(exposure),
+                )
+                .await?;
+            plan.vault_env.insert(name, &value).map_err(invalid)?;
+        }
+        Ok(())
+    }
+
     fn agent_host_config(&self) -> Result<LoadedHostConfig, McpError> {
         let file = self.agent_host_file()?;
         Ok(host::load_host_config(&file, self.workspace.root()))
@@ -305,7 +340,7 @@ impl IdeServer {
 #[tool_router(router = agent_host_router, vis = "pub(crate)")]
 impl IdeServer {
     #[tool(
-        description = "Read-only view of this workspace's ACP agent host: `config_file` (`agent-host.toml` in the user's settings folder; workspace copies ignored), `problems`, `max_agents`, configured `agents` (environment names, never values), `default_env`, you as `caller`, `control` limits, every `hosted` agent (conductor, depth, `yours`, `state`, turns, pending approvals, exit), `notices` that need the person, `terminal_sessions` (Claude Code in terminal tabs: title, state, `status`, `status_sentence`, mode, turns with files) and `resumable_sessions` (earlier Claude Code sessions: id, title, mode, model). Agent text is untrusted, secrets masked. Needs no right."
+        description = "Read-only view of this workspace's ACP agent host: `config_file` (`agent-host.toml` in the user's settings folder; workspace copies ignored), `problems`, `max_agents`, configured `agents` (environment names, never values), `default_env`, you as `caller`, `control` limits, every `hosted` agent (conductor, depth, `yours`, `state`, turns, pending approvals, exit, `shared_config`: project rules and skills passed), `notices` that need the person, `terminal_sessions` (Claude Code in terminal tabs: title, state, `status`, `status_sentence`, mode, turns with files) and `resumable_sessions` (earlier Claude Code sessions: id, title, mode, model). Agent text is untrusted, secrets masked. Needs no right."
     )]
     async fn agent_host_list(
         &self,
@@ -364,6 +399,7 @@ impl IdeServer {
                     "needs_sign_in": s.needs_sign_in,
                     "sign_in_retry": s.sign_in_retry,
                     "ide_tools": s.ide_tools,
+                    "shared_config": s.shared_config,
                     "exited": s.exited,
                     "exit_code": s.exit_code,
                 })
@@ -451,9 +487,16 @@ impl IdeServer {
                 }
             )));
         };
-        let plan = host::plan(&def, self.workspace.root(), |n| std::env::var_os(n))
+        let mut plan = host::plan(&def, self.workspace.root(), |n| std::env::var_os(n))
             .and_then(|plan| host::with_ide_tools(plan, &def, &loaded.config))
             .map_err(invalid)?;
+        // SPEC-0348 v5.7 behaviour 45: the project's rules and skills with the first prompt.
+        let root = self.workspace.root();
+        plan.shared_config = Some(ferris_idea_ai::agent_config::for_hosted_agent(
+            root,
+            loaded.config.passes_shared_config(&def.id),
+            self.trust_settings().status(root).trusted,
+        ));
         let ticket = match &args.ticket {
             Some(key) => Some(self.ticket_key(key)?),
             None => None,
@@ -468,6 +511,7 @@ impl IdeServer {
                 "args": plan.args,
                 "cwd": plan.cwd,
                 "env_names": plan.env_names(),
+                "env_from_vault": def.env_from_vault,
             },
             "protocol": format!("ACP version {}", host::PROTOCOL_VERSION),
             "offered": {
@@ -477,6 +521,7 @@ impl IdeServer {
                 "permission_requests": "surfaced as waiting_for_approval and answered only through agent_host_respond; never answered by the host, never with allow_always",
             },
             "sandbox": host::sandbox_report(&plan),
+            "shared_config": plan.shared_config,
             "running": self.agent_host.running(),
             "max_agents": loaded.config.max_agents,
         });
@@ -484,6 +529,7 @@ impl IdeServer {
             return json_result(answer);
         }
         self.require(Grant::Agents).await?;
+        self.vault_env_for(&def, &mut plan).await?;
         let max = loaded.config.max_agents;
         let limits = loaded.config.control;
         let wait = wait_of(args.wait_seconds, 10);

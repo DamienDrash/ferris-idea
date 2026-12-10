@@ -5,6 +5,21 @@ use std::process::ExitCode;
 const USAGE: &str = "usage: ferris-idea-serve serve [<folder>] --stdio | --attach <session> | --pair | --wss | --devices | --revoke <fingerprint> | --rights <fingerprint> <list> | --device-log | --access-off; ferris-idea-serve device …; ferris-idea-serve mcp <folder>; ferris-idea-serve --version; ferris-idea-serve <command> --help";
 
 fn main() -> ExitCode {
+    // Ferris IDEA's Git credential helper (SPEC-0353 v4 behaviour 12c), run by a Git command that
+    // Ferris IDEA started: before anything reads settings or the environment.
+    #[cfg(feature = "mcp")]
+    {
+        let mut raw = std::env::args().skip(1);
+        if raw.next().as_deref() == Some("vault") && raw.next().as_deref() == Some("git-credential")
+        {
+            let rest: Vec<String> = raw.collect();
+            return ExitCode::from(ferris_idea_mcp::vault_git_credential(
+                &rest,
+                std::io::stdin().lock(),
+                std::io::stdout().lock(),
+            ));
+        }
+    }
     let args: Vec<String> = std::env::args().skip(1).collect();
     // The settings folder of the product's former name moves once (`SPEC-0356` behaviour 1).
     if let Some(line) = ferris_idea_core::takeover::take_over_user_config().message() {

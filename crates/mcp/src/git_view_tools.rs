@@ -3,6 +3,20 @@
 
 use crate::*;
 
+/// `changelists` split into one capability per operation (`SPEC-0361` v3 behaviours 25, 28): the
+/// list reads.
+#[rustfmt::skip]
+pub(crate) const TOOL_SPLITS: &[crate::capabilities::Split] = &[
+    crate::capabilities::split("changelists", "action", &[
+        crate::capabilities::bound("list", Some("list"), &[], crate::effects::Dry::None, &[], &[]),
+        crate::capabilities::bound("create", Some("create"), &[crate::effects::Change::Files], crate::effects::Dry::DryRun(true), &[], &[crate::effects::WRITE]),
+        crate::capabilities::bound("rename", Some("rename"), &[crate::effects::Change::Files], crate::effects::Dry::DryRun(true), &[], &[crate::effects::WRITE]),
+        crate::capabilities::bound("set_active", Some("set_active"), &[crate::effects::Change::Files], crate::effects::Dry::DryRun(true), &[], &[crate::effects::WRITE]),
+        crate::capabilities::bound("delete", Some("delete"), &[crate::effects::Change::Files], crate::effects::Dry::DryRun(true), &[], &[crate::effects::WRITE]),
+        crate::capabilities::bound("move", Some("move"), &[crate::effects::Change::Files], crate::effects::Dry::DryRun(true), &[], &[crate::effects::WRITE]),
+    ]),
+];
+
 #[tool_router(router = git_view_router, vis = "pub(crate)")]
 impl IdeServer {
     #[tool(

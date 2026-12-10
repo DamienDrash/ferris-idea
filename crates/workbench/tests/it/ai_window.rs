@@ -216,7 +216,11 @@ fn one_window_with_a_switcher_starts_agents_from_new(cx: &mut TestAppContext) {
     });
     let tools = named(cx, "ai-tool-");
     let labels: Vec<&str> = tools.iter().map(|(_, n)| n.as_str()).collect();
-    assert_eq!(labels, ["Read src/parser.rs", "Ran cargo test -p parser"]);
+    // A failed call never reads as done (hand test 221 finding g).
+    assert_eq!(
+        labels,
+        ["Read src/parser.rs", "Could not run cargo test -p parser"]
+    );
     let values: Vec<Option<String>> = cx.update(|window, _| {
         let tree = semantics::tree(semantics::window_id(window)).unwrap();
         tools
@@ -281,6 +285,59 @@ fn one_window_with_a_switcher_starts_agents_from_new(cx: &mut TestAppContext) {
         "the transcript says who stopped it"
     );
     assert_eq!(shown(&bench, cx), codex, "Stop never closes the session");
+    close_and_clean(cx, &root);
+}
+
+/// `SPEC-0363` v1.5 behaviours 32 and 43 (hand test 221 findings k and d): the question card shows
+/// every answer the agent offers; a Markdown link in an answer is its label, never the raw
+/// Markdown; one to a file of the project opens that file, a web address or a file outside the
+/// project is plain text with its address and opens nothing.
+#[gpui::test]
+fn question_options_and_links_of_an_agent(cx: &mut TestAppContext) {
+    let (root, settings) = folders("ai-agent-card", &agent("codex", "Codex"));
+    let (bench, cx) = window(&root, &settings, cx);
+    start(&bench, cx, "codex");
+    prompt(cx, "ask-three");
+    until(cx, 10, "the agent asks", |cx| {
+        node(cx, "ai-dock-question").is_some()
+    });
+    let question = node(cx, "ai-dock-question").unwrap().0;
+    for option in [
+        "[1] (Recommended) ht222.txt",
+        "[2] ht221-2.txt",
+        "[3] second.txt",
+    ] {
+        assert!(question.contains(option), "{option} in {question:?}");
+    }
+    assert!(node(cx, "ai-dock-details").is_none(), "nothing left out");
+
+    prompt(cx, "links");
+    until(cx, 10, "the answer with links", |cx| {
+        transcript_has(cx, "Created notes.txt.")
+    });
+    let all = all_names(cx);
+    assert!(!all.contains("](") && !all.contains("[notes.txt]"), "{all}");
+    assert!(
+        transcript_has(
+            cx,
+            "See the guide (https://example.com/guide) and hosts (file:///etc/hosts)."
+        ),
+        "{all}"
+    );
+    let links = named(cx, "ai-link-");
+    assert_eq!(
+        links.iter().map(|(_, n)| n.as_str()).collect::<Vec<_>>(),
+        ["notes.txt"],
+        "only the project file is a link"
+    );
+    click(cx, &links[0].0.clone());
+    let (name, text) = active_tab(&bench, cx);
+    assert_eq!((name.as_str(), text.as_str()), ("notes.txt", "hello\n"));
+    let chat = bench.read_with(cx, |b, _| b.ai_chat_view()).unwrap();
+    assert_eq!(
+        chat.read_with(cx, |c, _| c.pending_link().map(str::to_owned)),
+        None
+    );
     close_and_clean(cx, &root);
 }
 
@@ -771,6 +828,38 @@ fn approving_stays_the_persons(cx: &mut TestAppContext) {
     close_and_clean(cx, &root);
 }
 
+/// `SPEC-0363` v1.4 AK-40 (macOS, where the key is allowed): an agent the person gave the login
+/// keychain (`keychain = true`) says so in its sign-in card and in the status line, in the warning
+/// style (`SPEC-0348` v5.4 behaviour 42). The fake agent never touches the keychain.
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn keychain_is_warned_in_the_card_and_the_status_line(cx: &mut TestAppContext) {
+    let config = format!("{}[agent.sandbox]\nkeychain = true\n", dock_agent(false));
+    let (root, settings) = folders("ai-keychain-warning", &config);
+    let (bench, cx) = window(&root, &settings, cx);
+    click(cx, "ai-new");
+    bench
+        .read_with(cx, |b, cx| {
+            b.ai_chat_view().and_then(|v| v.read(cx).agents_view())
+        })
+        .unwrap()
+        .update(cx, |v, cx| v.with_folders(Vec::new(), cx));
+    click(cx, "ai-new-agent-dock");
+    until(cx, 10, "the sign-in", |cx| {
+        node(cx, "ai-sign-in-0").is_some()
+    });
+    assert_eq!(
+        name_of(cx, "ai-keychain-warning"),
+        "Dock may read your login keychain."
+    );
+    assert!(
+        status(cx).starts_with("Dock · may read your login keychain · "),
+        "{}",
+        status(cx)
+    );
+    close_and_clean(cx, &root);
+}
+
 /// `SPEC-0363` AK-20: the sign-in shows its sentence, the methods as buttons (the first primary,
 /// at most three, More ways), the description and the reason behind Details; a failure says
 /// "didn't work" with Try again; a click shows the waiting phase with Cancel; success leaves the
@@ -835,6 +924,28 @@ fn sign_in_in_phases(cx: &mut TestAppContext) {
     assert_eq!(
         name_of(cx, "ai-sign-in-waiting"),
         "Signing in with Log in with the browser… Finish it where Dock opened it."
+    );
+    // `SPEC-0363` v1.3 AK-39: the page the agent opened in its sandbox, for the person to open.
+    until(cx, 10, "the address to open", |cx| {
+        node(cx, "ai-sign-in-open-host").is_some()
+    });
+    assert_eq!(
+        name_of(cx, "ai-sign-in-open-host"),
+        "Dock wants to open: example.test"
+    );
+    assert_eq!(
+        name_of(cx, "ai-sign-in-open"),
+        "Open example.test in your browser"
+    );
+    assert_eq!(
+        effects(cx, "ai-sign-in-open"),
+        Some(vec![semantics::Effect::Trust])
+    );
+    assert!(node(cx, "ai-sign-in-copy-link").is_some());
+    click(cx, "ai-dock-details");
+    assert_eq!(
+        name_of(cx, "ai-sign-in-open-url"),
+        "https://example.test/sign-in?state=1"
     );
     click(cx, "ai-sign-in-cancel");
     until(cx, 10, "the methods again", |cx| {

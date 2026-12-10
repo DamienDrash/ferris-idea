@@ -21,6 +21,8 @@ pub fn policy(write: &[PathBuf], hosts: &[String]) -> ValidPolicy {
         read: vec![exe_dir()],
         write: write.to_vec(),
         hosts: hosts.to_vec(),
+        listen_loopback: false,
+        keychain: false,
     }
     .validate(std::env::var_os("HOME").map(PathBuf::from).as_deref())
     .unwrap()
@@ -61,4 +63,54 @@ pub fn run(
         String::from_utf8_lossy(&out.stderr)
     );
     Ok(results)
+}
+
+/// A pseudo-terminal created outside the sandbox, standing in for one of the person's terminals
+/// (SPEC-0347 v3.9 AK-20): the test opens a new pair itself and holds it open while the value
+/// lives; the path is the terminal's name. The descriptors are closed on exec, so no child
+/// inherits them: a sandboxed child reaches the terminal only by its name.
+///
+/// The pair is not made with `script`: its proxy hands the terminal's name over a second
+/// pseudo-terminal hop and a pipe, and on a busy hosted runner the name arrived only when the
+/// shell ended, when the terminal was gone again.
+pub struct OutsideTerminal {
+    #[cfg(target_os = "linux")]
+    _held: nix::pty::PtyMaster,
+    #[cfg(not(target_os = "linux"))]
+    _held: nix::pty::OpenptyResult,
+    pub path: String,
+}
+
+impl OutsideTerminal {
+    /// On Linux the controller is opened with `O_CLOEXEC` in one step.
+    #[cfg(target_os = "linux")]
+    pub fn new() -> Self {
+        use nix::fcntl::OFlag;
+        use nix::pty::{grantpt, posix_openpt, ptsname_r, unlockpt};
+        let master = posix_openpt(OFlag::O_RDWR | OFlag::O_NOCTTY | OFlag::O_CLOEXEC)
+            .expect("a new pseudo-terminal pair");
+        grantpt(&master).expect("grantpt");
+        unlockpt(&master).expect("unlockpt");
+        let path = ptsname_r(&master).expect("the terminal's name");
+        Self {
+            _held: master,
+            path,
+        }
+    }
+
+    /// macOS has no safe `ptsname`; `openpty` names the terminal through its open end, and both
+    /// ends are marked close-on-exec right away.
+    #[cfg(not(target_os = "linux"))]
+    pub fn new() -> Self {
+        use nix::fcntl::{FcntlArg, FdFlag, fcntl};
+        let pair = nix::pty::openpty(None, None).expect("a new pseudo-terminal pair");
+        for fd in [&pair.master, &pair.slave] {
+            fcntl(fd, FcntlArg::F_SETFD(FdFlag::FD_CLOEXEC)).expect("close on exec");
+        }
+        let path = nix::unistd::ttyname(&pair.slave)
+            .expect("the terminal's name")
+            .to_string_lossy()
+            .into_owned();
+        Self { _held: pair, path }
+    }
 }

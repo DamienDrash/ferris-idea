@@ -5,16 +5,17 @@
 //! and 12) and the named reasons of behaviour 33.
 //!
 //! Ferris IDEA never reads Claude Code's credentials — no keychain entry, no `.credentials.json`,
-//! no cookie — never offers `setup-token` and has no sign-in of its own (S1). No key reaches the
-//! program: its environment is an allowlist (S2).
+//! no cookie — and has no sign-in of its own (S1); `setup-token` is offered only typed into a
+//! private terminal tab for the Claude Agent's sign-in token (v2.5 behaviour 12a), never as an
+//! install or sign-in way. No key reaches the program: its environment is an allowlist (S2).
 
 use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 
 /// The program's file name.
@@ -149,6 +150,8 @@ pub enum Reason {
     ProtocolMismatch(Option<Version>),
     /// No answer while a turn runs.
     NoAnswer,
+    /// No answer to `initialize` after the start (behaviour 28, v2.2).
+    NoFirstAnswer,
     /// The process ended during a turn, with its exit code.
     ProgramExited(Option<i32>),
     /// Stopped by the person.
@@ -171,7 +174,7 @@ impl Reason {
             Reason::SessionLimit(_) => "session_limit",
             Reason::BridgeFailed => "bridge_failed",
             Reason::ProtocolMismatch(_) => "protocol_mismatch",
-            Reason::NoAnswer => "no_answer",
+            Reason::NoAnswer | Reason::NoFirstAnswer => "no_answer",
             Reason::ProgramExited(_) => "program_exited",
             Reason::Cancelled => "cancelled",
         }
@@ -208,6 +211,7 @@ impl Reason {
             )
             .replace("Code  answered", "Code answered"),
             Reason::NoAnswer => "Claude Code did not answer for 5 minutes.".into(),
+            Reason::NoFirstAnswer => "Claude Code did not answer after its start.".into(),
             Reason::ProgramExited(code) => format!(
                 "Claude Code stopped (exit {}).",
                 code.map(|c| c.to_string())
@@ -228,7 +232,7 @@ impl Reason {
             Reason::NotAPlan(_) => "Continue for this session",
             Reason::LimitReached { .. } => "Use the API key instead",
             Reason::SessionLimit(_) => "Show",
-            Reason::BridgeFailed | Reason::ProgramExited(_) => "Retry",
+            Reason::BridgeFailed | Reason::ProgramExited(_) | Reason::NoFirstAnswer => "Retry",
             Reason::ProtocolMismatch(_) => "Show log",
             Reason::NoAnswer => "Stop",
             Reason::Cancelled => "",
@@ -488,6 +492,50 @@ pub fn environment(
     }
     out.push(("TERM".into(), "dumb".into()));
     out
+}
+
+/// The sign-in token the Claude Agent got from the vault inside its sandbox (`SPEC-0368` v2.3
+/// behaviour 39): read once by `ferris-idea claude-acp` from its own environment, never by the
+/// window, so a token in the person's shell never reaches Claude Code (behaviour 13).
+static SIGN_IN_TOKEN: OnceLock<String> = OnceLock::new();
+
+/// Takes the sign-in token ([`ferris_idea_core::agent_host::claude_adapter::OAUTH_TOKEN_VAR`])
+/// from this process's environment for the Claude Code it starts; only `ferris-idea claude-acp`,
+/// which the host starts in the sandbox with the token from the vault, calls it.
+pub fn take_sign_in_token() {
+    use ferris_idea_core::agent_host::claude_adapter::OAUTH_TOKEN_VAR;
+    if let Some(t) = std::env::var(OAUTH_TOKEN_VAR)
+        .ok()
+        .filter(|t| !t.is_empty())
+    {
+        let _ = SIGN_IN_TOKEN.set(t);
+    }
+}
+
+/// What Claude Code gets besides [`environment`] when the Claude Agent has its sign-in token
+/// (behaviour 39): the token, and Claude Code's own switches that keep credentials out of the
+/// processes it starts (Bash commands, hooks, MCP servers): `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB`
+/// and `CLAUDE_CODE_MCP_ALLOWLIST_ENV`. Nothing without a token.
+pub fn sign_in_environment(token: Option<&str>) -> Vec<(OsString, OsString)> {
+    use ferris_idea_core::agent_host::claude_adapter::OAUTH_TOKEN_VAR;
+    match token {
+        Some(t) => vec![
+            (OAUTH_TOKEN_VAR.into(), t.into()),
+            ("CLAUDE_CODE_SUBPROCESS_ENV_SCRUB".into(), "1".into()),
+            ("CLAUDE_CODE_MCP_ALLOWLIST_ENV".into(), "1".into()),
+        ],
+        None => Vec::new(),
+    }
+}
+
+/// Whether `claude-acp` took a sign-in token (behaviour 39).
+pub fn has_sign_in_token() -> bool {
+    SIGN_IN_TOKEN.get().is_some()
+}
+
+/// [`sign_in_environment`] of this process.
+pub fn own_sign_in_environment() -> Vec<(OsString, OsString)> {
+    sign_in_environment(SIGN_IN_TOKEN.get().map(String::as_str))
 }
 
 /// [`environment`] of this process.
@@ -982,6 +1030,12 @@ pub fn sign_in_command(program: &Path) -> String {
     terminal_command(program, "auth login")
 }
 
+/// `claude setup-token` for the private terminal tab of the Claude Agent's sign-in token (v2.5
+/// behaviour 12a): the full path in quotes when the program is outside `PATH`.
+pub fn setup_token_command(program: &Path) -> String {
+    terminal_command(program, "setup-token")
+}
+
 /// `claude auth logout` for Sign out (behaviour 12).
 pub fn sign_out_command(program: &Path) -> String {
     terminal_command(program, "auth logout")
@@ -992,10 +1046,47 @@ pub fn update_command(program: &Path) -> String {
     terminal_command(program, "update")
 }
 
+/// The Claude Code a hosted Claude ACP adapter runs (behaviour 37): found as behaviour 8 says
+/// with `configured` as `ai.claude_program`, and of a supported version (behaviour 9).
+pub fn adapter_program_for(
+    configured: &str,
+) -> Result<PathBuf, ferris_idea_core::agent_host::claude_adapter::Unusable> {
+    let unusable = |r: Reason| ferris_idea_core::agent_host::claude_adapter::Unusable {
+        code: r.code(),
+        sentence: r.sentence(),
+    };
+    let program = find(configured).map_err(unusable)?;
+    version(&program.path).map_err(unusable)?;
+    Ok(program.path)
+}
+
+/// [`adapter_program_for`] with `ai.claude_program` of the saved settings: the finder the app
+/// gives the agent host (`ferris_idea_core::agent_host::claude_adapter::set_finder`).
+pub fn adapter_program() -> Result<PathBuf, ferris_idea_core::agent_host::claude_adapter::Unusable>
+{
+    let configured = ferris_idea_core::ide_settings_file()
+        .map(|f| ferris_idea_core::load_ide_settings(&f).ai.claude_program)
+        .unwrap_or_default();
+    adapter_program_for(&configured)
+}
+
+/// A new session folder for a Claude Agent below the system's temporary folder (the person's own
+/// on macOS), not yet created: the name is short so that the bridge socket inside it, resolved,
+/// stays within the 103 bytes of a Unix socket path (`SPEC-0347` behaviour 9c); 60 random bits.
+pub fn session_folder() -> PathBuf {
+    let id: String = ferris_idea_core::random::uuid_v4()
+        .chars()
+        .filter(char::is_ascii_hexdigit)
+        .take(16)
+        .collect();
+    std::env::temp_dir().join(format!("fi-claude-{id}"))
+}
+
 /// What a Claude Agent's process sandbox allows besides the workspace (behaviour S9 with
 /// `SPEC-0347`): its own session folder and Claude Code's own settings (`~/.claude`,
 /// `~/.claude.json`, those that exist) to change, and of the network only Anthropic's API through
-/// the allowlist proxy. Nothing else of the home folder, and no telemetry hosts.
+/// the allowlist proxy. Nothing else of the home folder, and no telemetry hosts; of the Unix
+/// sockets only the bridge's own in the session folder (v2.3 behaviour 39).
 pub fn sandbox(folder: &Path, home: Option<&Path>) -> ferris_idea_core::agent_host::AgentSandbox {
     let mut write = vec![folder.to_path_buf()];
     if let Some(home) = home {
@@ -1011,6 +1102,8 @@ pub fn sandbox(folder: &Path, home: Option<&Path>) -> ferris_idea_core::agent_ho
         hosts: vec!["api.anthropic.com".into()],
         listen_loopback: false,
         keychain: false,
+        // The adapter's bridge socket, the one Unix socket of the sandbox (behaviour 39).
+        unix_socket: Some(folder.join(crate::claude_acp::SOCKET)),
     }
 }
 
@@ -1158,6 +1251,104 @@ mod tests {
         );
     }
 
+    /// AK-19: the adapter gets the configured program only when its version is supported; a
+    /// `claude` of version 2.1.44 (the adapter's bundled copy) keeps it from starting.
+    #[cfg(unix)]
+    #[test]
+    fn the_adapter_gets_a_found_program_of_a_supported_version() {
+        let dir = folder("adapter");
+        let p = program(&dir, "echo '2.1.44 (Claude Code)'", 0o755);
+        let refused = adapter_program_for(p.to_str().unwrap()).unwrap_err();
+        assert_eq!(refused.code, "version_too_old");
+        assert_eq!(
+            refused.sentence,
+            "Claude Code 2.1.44 is older than 2.1.334."
+        );
+        let _ = std::fs::remove_dir_all(dir);
+        let dir = folder("adapter-ok");
+        let p = program(&dir, "echo '2.1.334 (Claude Code)'", 0o755);
+        assert_eq!(adapter_program_for(p.to_str().unwrap()), Ok(p.clone()));
+        let _ = std::fs::remove_dir_all(dir);
+        let missing = adapter_program_for("/nowhere/claude").unwrap_err();
+        assert!(
+            ["not_installed", "unsafe_program"].contains(&missing.code),
+            "{missing:?}"
+        );
+    }
+
+    /// AK-15 (the check's part): each code a stand-in's `--version` or `auth status` answer
+    /// produces, with its sentence and fix; every code of behaviour 33 has both.
+    #[cfg(unix)]
+    #[test]
+    fn each_check_code_comes_from_a_stand_in_with_its_sentence_and_fix() {
+        let auth = |json: &str| {
+            format!(
+                "case \"$1\" in\n--version) echo '2.1.334 (Claude Code)';;\nauth) echo '{json}';;\nesac"
+            )
+        };
+        let cases = [
+            (
+                "echo '2.1.44 (Claude Code)'".to_owned(),
+                "version_too_old",
+                "Update in terminal",
+            ),
+            (
+                "echo 'garbage'".to_owned(),
+                "version_unreadable",
+                "Check again",
+            ),
+            (auth(r#"{"loggedIn":false}"#), "not_signed_in", "Sign in…"),
+            (
+                auth(r#"{"loggedIn":true,"authMethod":"console","apiProvider":"firstParty"}"#),
+                "not_a_plan",
+                "Continue for this session",
+            ),
+            (
+                auth(r#"{"loggedIn":false,"storedClaudeAiLogin":true}"#),
+                "sign_in_not_used",
+                "Check again",
+            ),
+        ];
+        for (script, code, fix) in cases {
+            let dir = folder("codes");
+            let p = program(&dir, &script, 0o755);
+            let reason = Check::run(p.to_str().unwrap()).reason().expect(code);
+            assert_eq!((reason.code(), reason.fix()), (code, fix), "{script}");
+            assert!(!reason.sentence().is_empty());
+            let _ = std::fs::remove_dir_all(dir);
+        }
+        let dir = folder("codes-unsafe");
+        let p = program(&dir, "echo '2.1.334 (Claude Code)'", 0o777);
+        let reason = Check::run(p.to_str().unwrap()).reason().unwrap();
+        assert_eq!(
+            (reason.code(), reason.fix()),
+            ("unsafe_program", "Choose program…")
+        );
+        let _ = std::fs::remove_dir_all(dir);
+        let none = find_in("", None, Some(OsStr::new("")), &[], &[], uid()).unwrap_err();
+        assert_eq!(
+            (none.code(), none.fix()),
+            ("not_installed", "Install Claude Code…")
+        );
+        // The rest come from the stream (`claude_session`, `claude_acp`) and the session limit;
+        // each still has its one sentence and fix, and only Stop has no card.
+        for r in [
+            Reason::SignedOut,
+            Reason::LimitReached {
+                window: "weekly".into(),
+                until: "Mon 10:00".into(),
+            },
+            Reason::SessionLimit(2),
+            Reason::BridgeFailed,
+            Reason::ProtocolMismatch(Some(Version(2, 1, 334))),
+            Reason::NoAnswer,
+            Reason::ProgramExited(Some(1)),
+        ] {
+            assert!(!r.sentence().is_empty() && !r.fix().is_empty(), "{r:?}");
+        }
+        assert_eq!(Reason::Cancelled.fix(), "");
+    }
+
     /// AK-7: the four sentences; no account detail is kept; `planTier` names the plan when
     /// `subscriptionType` is absent; a stored sign-in not found; the ending line.
     #[test]
@@ -1217,6 +1408,56 @@ mod tests {
             odd.sentence(),
             "Claude Code uses another provider — not your plan"
         );
+    }
+
+    /// v2.3 AK-27 (behaviour 39): Claude Code gets the sign-in token and the two scrub switches
+    /// only from a token `claude-acp` took; the allowlist of behaviour 13 still drops one in the
+    /// own environment; the sandbox names the bridge socket of the session folder, whose resolved
+    /// path fits a socket address.
+    #[test]
+    fn the_sign_in_token_reaches_claude_code_only_from_the_agent() {
+        use ferris_idea_core::agent_host::claude_adapter::OAUTH_TOKEN_VAR;
+        assert!(sign_in_environment(None).is_empty());
+        let with = sign_in_environment(Some("dummy-token"));
+        let get = |k: &str| {
+            with.iter()
+                .find(|(n, _)| n == k)
+                .map(|(_, v)| v.to_string_lossy().into_owned())
+        };
+        assert_eq!(get(OAUTH_TOKEN_VAR).as_deref(), Some("dummy-token"));
+        assert_eq!(
+            get("CLAUDE_CODE_SUBPROCESS_ENV_SCRUB").as_deref(),
+            Some("1")
+        );
+        assert_eq!(get("CLAUDE_CODE_MCP_ALLOWLIST_ENV").as_deref(), Some("1"));
+        assert_eq!(with.len(), 3);
+        let own: Vec<(OsString, OsString)> = vec![(OAUTH_TOKEN_VAR.into(), "shell".into())];
+        assert!(
+            !environment(&own, &[], None)
+                .iter()
+                .any(|(k, _)| k == OAUTH_TOKEN_VAR)
+        );
+
+        let folder = session_folder();
+        assert!(!folder.exists());
+        std::fs::create_dir_all(&folder).unwrap();
+        let socket = folder
+            .canonicalize()
+            .unwrap()
+            .join(crate::claude_acp::SOCKET);
+        assert!(
+            // SPEC-0347 behaviour 9c: 103 bytes, `sun_path` with its NUL on macOS.
+            socket.as_os_str().len() <= 103,
+            "{}",
+            socket.display()
+        );
+        let sandbox = sandbox(&folder, None);
+        assert_eq!(
+            sandbox.unix_socket,
+            Some(folder.join(crate::claude_acp::SOCKET))
+        );
+        assert_eq!(sandbox.write, std::slice::from_ref(&folder));
+        let _ = std::fs::remove_dir_all(&folder);
     }
 
     /// AK-9 (environment part): only the allowlist, even with keys in Ferris IDEA's own
@@ -1388,6 +1629,10 @@ mod tests {
         assert_eq!(sign_in_command(&p), "'/nowhere/it'\\''s/claude' auth login");
         assert!(sign_out_command(&p).ends_with(" auth logout"));
         assert!(update_command(&p).ends_with(" update"));
+        assert_eq!(
+            setup_token_command(&p),
+            "'/nowhere/it'\\''s/claude' setup-token"
+        );
         assert!(
             install_ways()
                 .iter()

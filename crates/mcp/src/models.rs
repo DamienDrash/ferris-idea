@@ -256,7 +256,7 @@ impl IdeServer {
 #[tool_router(router = models_router, vis = "pub(crate)")]
 impl IdeServer {
     #[tool(
-        description = "The model providers for agents (SPEC-0350, ROADMAP M19.7), read only: `providers` (id, kind openai/anthropic/ollama/llamacpp, endpoint, key `none`, `keychain` or `started` (the in-memory key of a server Ferris IDEA started) — never a key, models, enabled, local), `subscriptions` (id, program claude/codex/gemini, currency, per_month fee; the program keeps its own sign-in), `prices` (per provider and model or `*`, currency, input_per_mtok and output_per_mtok; no price means the cost is unknown, nothing is built in), `assignments` (the model of each task with its earlier choices; `default` applies to tasks without their own), `register_file` and `ledger_file` (in the user's settings folder beside the grant file, never in the workspace), `problems` and `bounds`. Needs no right."
+        description = "The model providers for agents (SPEC-0350), read only: `providers` (id, kind openai/anthropic/ollama/llamacpp, endpoint, key `none`, `keychain` or `started` (the in-memory key of a server Ferris IDEA started) — never a key, models, enabled, local), `subscriptions` (id, program claude/codex/gemini, currency, per_month fee; the program keeps its own sign-in), `prices` (per provider and model or `*`, currency, input_per_mtok and output_per_mtok; no price means the cost is unknown, nothing is built in), `assignments` (the model of each task with its earlier choices; `default` applies to tasks without their own), `register_file` and `ledger_file` (in the user's settings folder beside the grant file, never in the workspace), `problems` and `bounds`. Needs no right."
     )]
     async fn model_providers(&self) -> Result<CallToolResult, McpError> {
         let (file, ledger) = self.model_files()?;
@@ -325,7 +325,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Set or remove a price row: `provider`, `model` (or `*` for every model of the provider; an exact model wins), `currency` (three capital letters, default USD), `input_per_mtok` and `output_per_mtok` (decimal numbers as text, at most 6 decimal places, 0 to 1000000, per million tokens), or `remove`. Prices are the user's configuration; Ferris IDEA never invents one, and a booking without a matching row keeps its cost unknown. dry_run defaults to true; dry_run=false needs the user-granted `settings` right."
+        description = "Set or remove a price row: `provider`, `model` (or `*` for every model of the provider; an exact model wins), `currency` (three capital letters, default USD), `input_per_mtok` and `output_per_mtok` (decimal numbers as text, at most 6 decimal places, 0 to 1000000, per million tokens), or `remove`. Prices are the user's configuration; Ferris IDEA never invents one, and a booking without a matching row keeps its cost unknown. dry_run defaults to true; dry_run=false needs the `settings` right."
     )]
     async fn model_price_set(
         &self,
@@ -359,7 +359,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Add, replace or `remove` a subscription used through the provider's own program (`program` claude, codex or gemini) with its fee `per_month` (decimal number as text) and `currency` (default USD). It has no endpoint and no key: the program keeps its sign-in and Ferris IDEA never reads it. Tasks can be assigned to it and calls booked against it; their cost is covered by the fee. Removal refused while a task uses it. dry_run defaults to true; dry_run=false needs the user-granted `settings` right."
+        description = "Add, replace or `remove` a subscription used through the provider's own program (`program` claude, codex or gemini) with its fee `per_month` (decimal number as text) and `currency` (default USD). It has no endpoint and no key: the program keeps its sign-in and Ferris IDEA never reads it. Tasks can be assigned to it and calls booked against it; their cost is covered by the fee. Removal refused while a task uses it. dry_run defaults to true; dry_run=false needs the `settings` right."
     )]
     async fn model_subscription_set(
         &self,
@@ -395,7 +395,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Choose the model of a task, or change it later: `task` (`default` applies to every task without its own), `provider` (a registered and enabled provider, or a subscription: then `model` is the program's model name), `model` (one of the provider's models when it lists any), or `remove`. The earlier choice is kept in the assignment's history (last 20, with the time of each change). Answers the `previous` choice and the model that now applies. dry_run defaults to true; dry_run=false needs the user-granted `settings` right."
+        description = "Choose the model of a task, or change it later: `task` (`default` applies to every task without its own), `provider` (a registered and enabled provider, or a subscription: then `model` is the program's model name), `model` (one of the provider's models when it lists any), or `remove`. The earlier choice is kept in the assignment's history (last 20, with the time of each change). Answers the `previous` choice and the model that now applies. dry_run defaults to true; dry_run=false needs the `settings` right."
     )]
     async fn model_assign(
         &self,
@@ -424,7 +424,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "List the models a registered provider offers: asks `GET <endpoint>/models` without following redirects, with the provider's key from the system keychain only when its `key` is `keychain`, and only toward that endpoint; errors have the key and anything secret-looking masked. Changes nothing (add the names with model_provider_set). Needs the user-granted `http` right unless the endpoint is on a loopback address."
+        description = "List the models a registered provider offers: asks `GET <endpoint>/models` without following redirects, with the provider's key from the system keychain only when its `key` is `keychain`, and only toward that endpoint; errors have the key and anything secret-looking masked. Changes nothing (add the names with model_provider_set). Needs the `http` right unless the endpoint is on a loopback address."
     )]
     async fn model_list(
         &self,
@@ -519,7 +519,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Book the token counts a provider reported for one call: `provider` (registered; or a subscription, whose fee covers the call: no cost of its own, key `subscription:<id>`), `model`, `task` (default `default`), `input_tokens` and `output_tokens` (0 to 10^9 each). The cost is computed once from the price in force (exact model, else `*`) in millionths of its currency, or stays unknown without a price; the record names the key as `none` or `keychain:<host>:<port>`, never the key. dry_run defaults to true and answers the record; dry_run=false needs the user-granted `settings` right and appends it to `model-usage.jsonl` in the user's settings folder (mode 0600, at most 20000 records, the oldest dropped)."
+        description = "Book the token counts a provider reported for one call: `provider` (registered; or a subscription, whose fee covers the call: no cost of its own, key `subscription:<id>`), `model`, `task` (default `default`), `input_tokens` and `output_tokens` (0 to 10^9 each). The cost is computed once from the price in force (exact model, else `*`) in millionths of its currency, or stays unknown without a price; the record names the key as `none` or `keychain:<host>:<port>`, never the key. dry_run defaults to true and answers the record; dry_run=false needs the `settings` right and appends it to `model-usage.jsonl` in the user's settings folder (mode 0600, at most 20000 records, the oldest dropped)."
     )]
     async fn model_usage_record(
         &self,
@@ -558,6 +558,19 @@ impl IdeServer {
             prov::MAX_RECORDS,
         )
         .map_err(|e| McpError::internal_error(e, None))?;
+        // The booked cost in the session history (`SPEC-0344` v2 behaviour 7): model, tokens and
+        // cost, never the key.
+        crate::session_history::note_session_event(
+            ferris_idea_core::session_history::Event::Cost {
+                model: crate::session_history::label(&record.model),
+                input_tokens: record.input_tokens,
+                output_tokens: record.output_tokens,
+                cost_micros: record.cost_micro,
+                currency: record.currency.clone(),
+                estimate: false,
+                billed: None,
+            },
+        );
         json_result(json!({
             "dry_run": false,
             "record": record,

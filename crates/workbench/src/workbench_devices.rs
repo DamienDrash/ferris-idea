@@ -1,0 +1,420 @@
+//! Tools › Remote Access › Devices… and the remote access item of the status bar (`SPEC-0376`
+//! behaviours 10, 11): the paired devices of the list `serve --pair` shares with the window, with
+//! their rights, the log and revocation. No key is ever shown.
+
+use std::path::PathBuf;
+
+use ferris_idea_remote::accept::{self, Device};
+use ferris_idea_session::Right;
+use gpui::{AnyElement, Context, FocusHandle, KeyDownEvent, Window, div, prelude::*, px};
+
+use super::{WorkbenchView, c, status_widget};
+use crate::pair_device_model::right_line;
+use crate::palette::Palette;
+use crate::semantics::{Annotated, AxAction, Role, Semantics};
+use crate::tips::Tipped;
+
+/// Log lines shown for a device.
+const LOG_LINES: usize = 20;
+
+/// The open device list.
+pub(crate) struct DevicesDialog {
+    config: PathBuf,
+    devices: Vec<Device>,
+    /// When each device last connected, Unix time by fingerprint (behaviour 11).
+    seen: std::collections::BTreeMap<String, u64>,
+    /// The device whose rights or log are open.
+    open: Option<String>,
+    show_log: bool,
+    /// A revocation waiting for its second click (asks once).
+    revoking: Option<String>,
+    note: Option<String>,
+    focus: FocusHandle,
+}
+
+impl DevicesDialog {
+    fn reload(&mut self) {
+        match accept::store(&self.config).and_then(|s| Ok((s.devices()?, s.last_seen()))) {
+            Ok((d, seen)) => {
+                self.devices = d;
+                self.seen = seen;
+            }
+            Err(e) => self.note = Some(e.to_string()),
+        }
+    }
+}
+
+impl WorkbenchView {
+    /// Tools › Remote Access › Devices… (behaviour 11).
+    pub fn open_devices_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(config) = ferris_idea_core::user_config_dir() else {
+            self.status = Some("There is no settings folder for the device list.".into());
+            cx.notify();
+            return;
+        };
+        let mut d = DevicesDialog {
+            config,
+            devices: Vec::new(),
+            seen: Default::default(),
+            open: None,
+            show_log: false,
+            revoking: None,
+            note: None,
+            focus: cx.focus_handle(),
+        };
+        d.reload();
+        window.focus(&d.focus);
+        self.devices_dialog = Some(d);
+        cx.notify();
+    }
+
+    /// The paired devices the list shows (checks): name, fingerprint and rights.
+    pub fn devices_shown(&self) -> Option<Vec<(String, String, Vec<String>)>> {
+        let d = self.devices_dialog.as_ref()?;
+        Some(
+            d.devices
+                .iter()
+                .map(|x| (x.name.clone(), x.fingerprint.clone(), x.rights.clone()))
+                .collect(),
+        )
+    }
+
+    /// The "last seen" text of a device in the list (checks; behaviour 11).
+    pub fn devices_last_seen(&self, fp: &str) -> Option<String> {
+        let d = self.devices_dialog.as_ref()?;
+        Some(last_seen_text(d.seen.get(fp).copied(), unix_now()))
+    }
+
+    /// Closes the list.
+    pub fn close_devices_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.devices_dialog = None;
+        self.focus_active(window, cx);
+        cx.notify();
+    }
+
+    /// Opens or closes a device's rights (`log`: its log instead).
+    pub fn devices_open(&mut self, fp: &str, log: bool, cx: &mut Context<Self>) {
+        if let Some(d) = self.devices_dialog.as_mut() {
+            let same = d.open.as_deref() == Some(fp) && d.show_log == log;
+            d.open = (!same).then(|| fp.to_owned());
+            d.show_log = log;
+            d.revoking = None;
+        }
+        cx.notify();
+    }
+
+    /// Ticks or clears a right of a device; a narrowing ends its sessions within a second, a
+    /// widening applies at once (`SPEC-0324` behaviour 8).
+    pub fn devices_toggle_right(&mut self, fp: &str, r: Right, cx: &mut Context<Self>) {
+        let Some(d) = self.devices_dialog.as_mut() else {
+            return;
+        };
+        if r == Right::View {
+            return;
+        }
+        let Some(device) = d.devices.iter().find(|x| x.fingerprint == fp) else {
+            return;
+        };
+        let mut rights = device.rights.clone();
+        if let Some(at) = rights.iter().position(|x| x == r.name()) {
+            rights.remove(at);
+        } else {
+            rights.push(r.name().to_owned());
+        }
+        let done = accept::store(&d.config).and_then(|s| s.set_rights(fp, &rights));
+        if let Err(e) = done {
+            d.note = Some(e.to_string());
+        }
+        d.reload();
+        cx.notify();
+    }
+
+    /// Revoke: the first click asks, the second revokes (behaviour 11, `SPEC-0321` behaviour 19).
+    pub fn devices_revoke(&mut self, fp: &str, cx: &mut Context<Self>) {
+        let Some(d) = self.devices_dialog.as_mut() else {
+            return;
+        };
+        if d.revoking.as_deref() != Some(fp) {
+            d.revoking = Some(fp.to_owned());
+            cx.notify();
+            return;
+        }
+        d.revoking = None;
+        match accept::store(&d.config).and_then(|s| s.revoke(fp)) {
+            Ok(_) => d.note = Some("Revoked; its sessions close within a second.".into()),
+            Err(e) => d.note = Some(e.to_string()),
+        }
+        d.reload();
+        cx.notify();
+    }
+
+    fn devices_key(&mut self, k: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if k.keystroke.key == "escape" {
+            self.close_devices_dialog(window, cx);
+            cx.stop_propagation();
+        }
+    }
+
+    /// The remote access item of the status bar while the window accepts devices (behaviour 10).
+    pub(super) fn remote_access_widget(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let on = self.remote_access_state()?;
+        let text = match on.devices.len() {
+            0 => "Remote access: waiting".to_owned(),
+            1 => "Remote access: 1 device connected".to_owned(),
+            n => format!("Remote access: {n} devices connected"),
+        };
+        Some(
+            div()
+                .id("remote-access-status")
+                .relative()
+                .semantics(
+                    Semantics::new(Role::Button)
+                        .name(text.clone())
+                        .test_id("remote-access-status")
+                        .action(AxAction::Click),
+                )
+                .tip_text(
+                    "remote-access-status",
+                    ferris_idea_ui::tooltip::Tip::plain(format!(
+                        "Devices can reach this project on {}{}",
+                        on.addr,
+                        if on.network { " from the network" } else { "" }
+                    )),
+                )
+                .map(status_widget)
+                .on_click(cx.listener(|this, _, window, cx| this.open_devices_dialog(window, cx)))
+                .child(
+                    div()
+                        .id("remote-access-status-text")
+                        .relative()
+                        .semantics(
+                            Semantics::new(Role::Label)
+                                .name(text.clone())
+                                .test_id("remote-access-status-text"),
+                        )
+                        .child(text),
+                )
+                .into_any_element(),
+        )
+    }
+
+    /// The device list, drawn above the window (behaviours 11, 14).
+    pub(super) fn devices_dialog_element(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let d = self.devices_dialog.as_ref()?;
+        let p = Palette::current();
+        let connected = self
+            .remote_access_state()
+            .map(|a| a.devices)
+            .unwrap_or_default();
+        let button = |id: String, label: String, primary: bool| {
+            crate::metrics::button(gpui::SharedString::from(id.clone()), label.clone(), primary)
+                .relative()
+                .semantics(
+                    Semantics::new(Role::Button)
+                        .name(label)
+                        .test_id(id)
+                        .action(AxAction::Click),
+                )
+        };
+        let mut body = div()
+            .id("devices-list")
+            .relative()
+            .semantics(
+                Semantics::new(Role::Dialog)
+                    .name("Paired Devices")
+                    .test_id("devices-list"),
+            )
+            .track_focus(&d.focus)
+            .occlude()
+            .capture_key_down(cx.listener(Self::devices_key))
+            .w(px(620.))
+            .p_3()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .bg(c(p.island))
+            .border_1()
+            .border_color(c(p.separator))
+            .rounded(px(8.))
+            .shadow_lg()
+            .child(
+                div()
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .child("Paired Devices"),
+            );
+        if d.devices.is_empty() {
+            body = body.child(
+                div()
+                    .text_color(c(p.ui_muted))
+                    .child("No device is paired. Use Tools › Remote Access › Pair a Device…"),
+            );
+        }
+        for x in &d.devices {
+            let fp = x.fingerprint.clone();
+            let on = connected
+                .iter()
+                .any(|peer| peer.starts_with(&format!("device:{fp}:")));
+            let summary = format!(
+                "{} ({}) · {} · {} · {}",
+                x.name,
+                fp,
+                x.rights.join(", "),
+                if on { "connected" } else { "not connected" },
+                last_seen_text(d.seen.get(fp.as_str()).copied(), unix_now())
+            );
+            let (f1, f2, f3) = (fp.clone(), fp.clone(), fp.clone());
+            let revoke_label = if d.revoking.as_deref() == Some(fp.as_str()) {
+                "Revoke now: click again"
+            } else {
+                "Revoke"
+            };
+            body = body.child(
+                div()
+                    .id(gpui::SharedString::from(format!("device-row-{fp}")))
+                    .relative()
+                    .semantics(
+                        Semantics::new(Role::Label)
+                            .name(summary.clone())
+                            .test_id(format!("device-row-{fp}")),
+                    )
+                    .flex()
+                    .gap_2()
+                    .items_center()
+                    .child(div().flex_1().min_w_0().child(summary))
+                    .child(
+                        button(format!("device-rights-{fp}"), "Rights".into(), false).on_click(
+                            cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
+                                this.devices_open(&f1, false, cx)
+                            }),
+                        ),
+                    )
+                    .child(
+                        button(format!("device-log-{fp}"), "Log".into(), false).on_click(
+                            cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
+                                this.devices_open(&f2, true, cx)
+                            }),
+                        ),
+                    )
+                    .child(
+                        button(format!("device-revoke-{fp}"), revoke_label.into(), false).on_click(
+                            cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
+                                this.devices_revoke(&f3, cx)
+                            }),
+                        ),
+                    ),
+            );
+            if d.open.as_deref() != Some(fp.as_str()) {
+                continue;
+            }
+            if d.show_log {
+                for line in accept::read_log(&d.config, Some(&fp), LOG_LINES) {
+                    body = body.child(div().pl_3().text_xs().text_color(c(p.ui_muted)).child(
+                        format!(
+                            "{} {} {}",
+                            line["method"].as_str().unwrap_or(""),
+                            line["path"].as_str().unwrap_or(""),
+                            line["outcome"].as_str().unwrap_or("")
+                        ),
+                    ));
+                }
+                continue;
+            }
+            for r in Right::ALL {
+                let granted = x.rights.iter().any(|g| g == r.name());
+                let id = format!("device-right-{fp}-{}", r.name());
+                let fpr = fp.clone();
+                let row = div()
+                    .id(gpui::SharedString::from(id.clone()))
+                    .relative()
+                    .semantics(
+                        Semantics::new(Role::CheckBox)
+                            .name(right_line(r))
+                            .checked(granted)
+                            .test_id(id)
+                            .action(AxAction::Click),
+                    )
+                    .pl_3()
+                    .rounded(px(4.))
+                    .hover(|s| s.bg(c(p.tab_hover)))
+                    .child(format!(
+                        "{} {}",
+                        if granted { "☑" } else { "☐" },
+                        right_line(r)
+                    ));
+                body = body.child(if r == Right::View {
+                    row.text_color(c(p.ui_muted))
+                } else {
+                    row.on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
+                        this.devices_toggle_right(&fpr, r, cx)
+                    }))
+                });
+            }
+        }
+        if let Some(note) = &d.note {
+            body = body.child(div().text_color(c(p.ui_muted)).child(note.clone()));
+        }
+        let has_access = self.remote_access_state().is_some();
+        let mut buttons = div().flex().gap_2().pt_1().child(div().flex_1());
+        if has_access {
+            buttons = buttons.child(
+                button(
+                    "devices-access-off".into(),
+                    "Turn Remote Access Off".into(),
+                    false,
+                )
+                .on_click(
+                    cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.remote_access_off(cx)),
+                ),
+            );
+        }
+        buttons = buttons.child(
+            button("devices-close".into(), "Close".into(), true).on_click(cx.listener(
+                |this, _: &gpui::ClickEvent, window, cx| this.close_devices_dialog(window, cx),
+            )),
+        );
+        Some(body.child(buttons).into_any_element())
+    }
+}
+
+/// Seconds since the Unix epoch.
+fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+/// "last seen …" for a device whose last connection was at `seen` (Unix time), read at `now`.
+pub(crate) fn last_seen_text(seen: Option<u64>, now: u64) -> String {
+    let Some(seen) = seen else {
+        return "never connected".into();
+    };
+    let ago = now.saturating_sub(seen);
+    match ago {
+        0..60 => "last seen just now".into(),
+        60..3600 => format!("last seen {} min ago", ago / 60),
+        3600..86_400 => format!("last seen {} h ago", ago / 3600),
+        86_400..172_800 => "last seen yesterday".into(),
+        _ => format!("last seen {} days ago", ago / 86_400),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::last_seen_text;
+
+    /// SPEC-0376 behaviour 11: the list says when a device last connected.
+    #[test]
+    fn last_seen_reads_as_a_time_ago() {
+        assert_eq!(last_seen_text(None, 1000), "never connected");
+        assert_eq!(last_seen_text(Some(1000), 1030), "last seen just now");
+        assert_eq!(
+            last_seen_text(Some(1000), 1000 + 5 * 60),
+            "last seen 5 min ago"
+        );
+        assert_eq!(last_seen_text(Some(0), 3 * 3600 + 5), "last seen 3 h ago");
+        assert_eq!(last_seen_text(Some(0), 90_000), "last seen yesterday");
+        assert_eq!(last_seen_text(Some(0), 5 * 86_400), "last seen 5 days ago");
+        // A clock that went back does not underflow.
+        assert_eq!(last_seen_text(Some(2000), 1000), "last seen just now");
+    }
+}

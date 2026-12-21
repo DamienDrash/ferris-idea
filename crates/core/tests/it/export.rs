@@ -172,3 +172,90 @@ fn every_board_gives_its_tables() {
     .text(Format::Markdown);
     assert!(!text.contains("/Users/someone"), "no source path: {text}");
 }
+
+/// SPEC-0352 v9 AK-44: a PDF of text pages without scripts, links, forms or dates; ticket text is
+/// escaped, characters outside WinAnsi are counted, long cells are cut, long tables continue with
+/// their header, and too many pages are refused.
+#[test]
+fn pdf_is_text_only_and_the_same_twice() {
+    use ferris_idea_core::tickets::pdf::{MAX_PAGES, pdf};
+    let row = |key: &str, title: &str| vec![key.to_owned(), title.to_owned(), "ready".to_owned()];
+    let export = |rows: Vec<Vec<String>>| Export {
+        title: "Tickets — Kanban".into(),
+        context: vec![
+            ("store".into(), "shared".into()),
+            ("day".into(), "2026-12-14".into()),
+        ],
+        tables: vec![Table {
+            name: "Kanban".into(),
+            headers: vec!["key".into(), "title".into(), "state".into()],
+            rows,
+        }],
+    };
+    let long = "x".repeat(400);
+    let e = export(vec![
+        row("T-1", "close (it) \\ now\nplease"),
+        row("T-2", "中 and é"),
+        row("T-3", &long),
+    ]);
+    let p = pdf(&e).unwrap();
+    assert_eq!(p.pages, 1);
+    assert_eq!(p.unshown, 1);
+    assert_eq!(pdf(&e).unwrap().bytes, p.bytes, "the same bytes twice");
+    let text = String::from_utf8_lossy(&p.bytes).into_owned();
+    assert!(text.starts_with("%PDF-1.4\n"));
+    assert!(text.ends_with("%%EOF\n"));
+    assert!(text.contains("(close \\(it\\) \\\\ now please)"), "{text}");
+    assert!(text.contains("(? and \\351)"), "{text}");
+    assert!(
+        text.contains("\\205)"),
+        "the long title ends in an ellipsis"
+    );
+    assert!(!text.contains(&long));
+    assert!(text.contains("(Page 1 of 1)"));
+    assert!(text.contains("(1 character could not be shown)"));
+    assert!(text.contains("/Title (Tickets \\227 Kanban)"));
+    for word in [
+        "/JavaScript",
+        "/JS",
+        "/URI",
+        "/Launch",
+        "/AcroForm",
+        "/EmbeddedFile",
+        "/OpenAction",
+        "/AA",
+        "/CreationDate",
+        "/ModDate",
+        "/Author",
+        "/Filter",
+        "/Encrypt",
+    ] {
+        assert!(!text.contains(word), "{word}");
+    }
+
+    // 2,000 rows continue over pages, each with the header row again.
+    let many: Vec<Vec<String>> = (0..2000)
+        .map(|i| row(&format!("T-{i}"), "a task"))
+        .collect();
+    let started = std::time::Instant::now();
+    let p = pdf(&export(many)).unwrap();
+    assert!(started.elapsed() < std::time::Duration::from_secs(3));
+    assert!(p.pages > 20, "{}", p.pages);
+    let text = String::from_utf8_lossy(&p.bytes).into_owned();
+    assert_eq!(
+        text.matches("/F2 8 Tf").count() / 3,
+        p.pages,
+        "a header row per page"
+    );
+    assert!(text.contains(&format!("(Page {0} of {0})", p.pages)));
+
+    // Above the page limit the export is refused with its count.
+    let huge: Vec<Vec<String>> = (0..MAX_PAGES * 70)
+        .map(|i| row(&i.to_string(), "t"))
+        .collect();
+    let e = pdf(&export(huge)).unwrap_err();
+    assert!(
+        e.contains("pages") && e.contains(&MAX_PAGES.to_string()),
+        "{e}"
+    );
+}

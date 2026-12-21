@@ -1,6 +1,17 @@
 # SPEC-0357: Agents in the window
 
-- **Version:** 5.3 · **Date:** 2026-12-08 (v5.3: hand test 221 recheck with Claude Code 2.1.339 —
+- **Version:** 5.9 · **Date:** 2026-12-15 (v5.9: the person starts a terminal agent from + in its
+  confined terminal, and its session shows that terminal read-only; behaviour 35, AK-24) ·
+  2026-12-15 (v5.8: the confined terminal exists in the agent host,
+  SPEC-0348 v9.4 behaviours 60–61; its start in the window is still open; behaviour 35) · 2026-12-15 (v5.7: Start in terminal and Continue are reserved for
+  the person, and typing into a terminal tab through the UI driver needs `run`; behaviour 35,
+  AK-22 and AK-23, CLAUDE.md rule 12) · 2026-12-15 (v5.6: which terminal agents stay as they are
+  and which fall under the network rule of ADR-0013 rule 4, behaviour 35, the project owner's decision of
+  2026-12-15) ·
+  2026-12-14 (v5.5: AK-21 for behaviour 2a) · 2026-12-13 (v5.4: no agent starts while **Use AI features** is
+  off, and running agents are told and stopped when it is switched off; behaviour 2a, AK after
+  SPEC-0363 AK-43; the coordinator's decision under CLAUDE.md rule 12 in the AI settings redesign
+  approved by the project owner 2026-12-13) · 2026-12-08 (v5.3: hand test 221 recheck with Claude Code 2.1.339 —
   Claude Code writes an attachment of more than 64 KiB between the request's result and its note
   of a refusal, so the last 64 KiB held only the note; the transcript is read from its end back to
   the request instead, behaviour 16) · 2026-12-07 (v5.2: hand test 221 finding e — a request declined in
@@ -89,6 +100,15 @@ window could show, so a hosted agent could never change anything (OBS-0121 F4).
 2. *(v5: moved into the + menu, SPEC-0363 behaviour 3; content unchanged.)* The tab lists the agents of `agent-host.toml` in the user's settings folder (SPEC-0348
    behaviour 11) by name, with a **Start** button each. A configuration problem is shown in
    words, and nothing can be started then. [SPEC-0348]
+2a. **v5.4: Use AI features gates every agent.** While **Use AI features** (SPEC-0138 v9 behaviour
+   1) is off, no configured agent and no Claude Agent starts: the + items say "AI features are
+   off" and open the switch (SPEC-0363 v1.6 behaviour 3), and the agent host refuses a start from
+   the window or over MCP (`agent_host_start`) with the reason `ai_off` and "AI features are off in
+   Settings › Tools › AI Assistant." When the switch goes off, every running agent session gets the
+   transcript line "AI features were switched off; this session was stopped." and is stopped and
+   closed as Stop and Close session would (its process group ends, SPEC-0348); Claude Code in
+   Terminal is the person's own program in a terminal and is not affected (SPEC-0368 behaviour 7).
+   [rule 12]
 3. *(v5: moved into the + menu and its Find agents dialog, SPEC-0363 behaviour 3; content unchanged.)* Below, **Found on this computer** lists ACP programs that are installed but not configured:
    Gemini CLI (`gemini`, argument `--acp`), Antigravity (`agy`, argument `acp`), the Claude Code
    ACP adapter (`claude-code-acp`) and the Codex ACP adapter (`codex-acp`), looked up in the
@@ -261,6 +281,74 @@ window could show, so a hosted agent could never change anything (OBS-0121 F4).
     Code no longer has ends with Claude Code's own message in its terminal. MCP
     `agent_host_list` answers `resumable_sessions` (session id, masked title, mode, model);
     continuing is done in the window. [OBS-0121 R23, F24]
+
+### Which terminal agents are confined (v5.6, the project owner's decision of 2026-12-15)
+35. **Boundary.** Claude Code (Terminal) that the person starts themselves, by Start (behaviours 13
+    and 14), by Continue (behaviour 25) or by the ways of SPEC-0160 behaviour 7, stays as behaviours
+    13–25 describe it: in the project folder, outside the sandbox, with the person's own rights and
+    network and with the Claude Code link. Reason: it asks in its terminal and the person is there;
+    its modes without questions are not offered (behaviour 13); Accept edits skips the question for
+    edits only, commands still ask. Every other terminal agent, one that is another program or one
+    that the person did not start themselves (a schedule, the watchdog, another agent, a tool
+    call), falls under the full rule of ADR-0013 rule 4 with its amendments, as a headless CLI does
+    (SPEC-0348 behaviours 55–57): no network by default; with a list per agent that only the
+    person writes, exact host names, HTTPS only through the allowlist proxy; every connection
+    logged; its own worktree; no Ferris IDEA tools, which includes the Claude Code link; no vault
+    values. **Such an agent is not offered and not started until a confined terminal exists**;
+    it never runs unconfined instead. Ferris IDEA offers no other program as a terminal agent
+    today. The confined terminal needs:
+    - a new terminal created inside the agent's sandbox, since the sandbox keeps the person's
+      existing terminals closed and opens only a pair the sandboxed process created itself
+      (SPEC-0347 behaviour 6b);
+    - a start in the window (`crates/workbench`) that opens its tab on that terminal instead of
+      typing the command into an ordinary one (behaviour 14).
+
+    A program the person types into an ordinary terminal tab is not an agent of Ferris IDEA, and
+    this behaviour does not touch it. **v5.8:** the first part exists: the agent host runs a
+    terminal agent (`[agent.adapter.terminal]`) in a new pseudo-terminal created inside its
+    sandbox, under the full rule (SPEC-0348 v9.4 behaviours 60–61, AK-28). The start in the window
+    is still open, so such an agent is still not offered there.
+    **v5.9: the start in the window.** In the + menu (SPEC-0363 behaviour 3) a terminal agent's
+    row says "Starts in a confined terminal" and opens **Start <name> in a confined terminal**:
+    its record and limits in words (SPEC-0348 behaviour 59), "It works in its own worktree,
+    without Ferris IDEA's tools. This window shows its terminal and does not type into it.",
+    Cancel and Start. Start declares the effect `trust` and is reserved for the person
+    (decision), as Run of a headless CLI: the UI driver refuses it to every external client. It
+    starts the agent through the host's terminal start at 120 columns and 40 rows (SPEC-0348
+    behaviour 61), closes the dialog and shows its session. The session shows the host's lines and
+    `network` entries as every agent's, and below them the terminal: the host's bytes fed to the
+    terminal emulator of SPEC-0038 at that size, its visible rows drawn as text in the editor
+    font, values that look like credentials masked as in the transcript. The view is read-only:
+    no key, paste or click reaches the agent, and what the emulator would answer to the agent's
+    queries is dropped. In place of the composer a line says "Read-only view of its confined
+    terminal". Stop ends it as every agent. Typing into it, reading it over MCP and changing its
+    size stay open (SPEC-0348 open point 9); a typing path will need the `run` rule of v5.7
+    and the person's keyboard only. [GEN, ADR-0013 rule 4, CLAUDE.md rule 12]
+    **Only the person starts it (v5.7):** **Start in terminal** and the **Continue** of behaviour
+    25 declare the effect `trust` and are reserved for the person (decision). The UI driver refuses
+    them to every external client, whatever its rights (SPEC-0319 behaviour 35), and the question's
+    **Cancel** stays open to it. Before v5.7 both declared only `run`, so a client with `ui` and
+    `run` could start Claude Code without the person. No menu entry, keymap action or MCP tool
+    starts or continues Claude Code. **+** › **Claude Code in Terminal…**, a switcher row of an
+    earlier session and `ai_session_focus` only show the start card or the question.
+
+    **Typing into a terminal tab needs `run` (v5.7, deviation, CLAUDE.md rule 12).** What an
+    external client of the UI driver types into a terminal tab reaches the shell and runs there:
+    text, Return, another key, or a click passed on by mouse reporting. So the terminal tab
+    declares the effect `run`, as starting a program does. It names the keys it sends to the shell
+    before the keymap (Return, Tab, Backspace, Escape, the arrows, Ctrl+C and the like), so those
+    keys carry its effect and not their keymap action's. With `ui` alone the driver answers
+    `not_granted` and nothing reaches the shell. Before v5.7 the tab declared no effect (`none`):
+    a client with `ui` alone could type a command line such as `claude` with its line break, and
+    press Ctrl+C. The person's own keyboard and mouse are unchanged. The other ways in stay as
+    they are:
+    - Paste through the driver is reserved for the person (clipboard).
+    - The private tab of a sign-in token is reserved (secret, SPEC-0368 behaviour 12a).
+    - `type_text` never types into the terminal (SPEC-0319).
+    - `terminal_command` already needs `run`.
+    - Container and SSH terminals are the same terminal tab.
+    - Run consoles take no typed input.
+    [ADR-0013 rule 4, ADR-0023 rule 11, CLAUDE.md rule 12]
 
 ### The tab's layout (v4, hand test 220, IMP-0589)
 26. *(v5: replaced by SPEC-0363 behaviours 1–5, 13–24 and 30.)* The tab has three parts, top to bottom; behaviours 2, 3, 5, 8, 13, 16 and 25 keep their
@@ -479,6 +567,30 @@ window could show, so a hosted agent could never change anything (OBS-0121 F4).
   options row or the block, nothing overlaps the note, and the line above the task field is one
   line (behaviour 34;
   `agents_window::agent_text_is_clean_the_model_choice_explained_and_nothing_overlaps`).
+- **AK-21** v5.5: with Use AI features off a start is refused with `ai_off` before anything runs,
+  and switching it off writes "AI features were switched off; this session was stopped." into
+  each running session and stops it (core
+  `agent_host::tests::use_ai_features_off_stops_and_refuses_agents`; protocol
+  `agent_host_start_is_refused_while_ai_features_are_off`; window
+  `agents_window::switching_ai_features_off_stops_running_agents`) (behaviour 2a).
+- **AK-22** v5.7: an external client with the rights `ui` and `run` pressing **Start in
+  terminal** or **Continue** is refused as `reserved`; the person's click starts and continues
+  Claude Code, and the switcher's keys reach the Continue question (window
+  `claude_code_runs_as_a_terminal_agent_of_the_agents_tab`,
+  `an_earlier_claude_code_session_is_continued_from_the_agents_tab`) (behaviour 35).
+- **AK-23** v5.7: with `ui` alone, typing `claude …` with a line break, typing without it,
+  Return and Ctrl+C into a terminal tab are refused as `not_granted` and nothing reaches the
+  shell; with `ui` and `run` the typed line and Return reach it; the person's own typing and
+  Return reach it unchanged (window
+  `terminal_driver_rights::typing_into_the_terminal_needs_the_run_right`) (behaviour 35).
+- **AK-24** v5.9: given a terminal agent with no hosts, then Settings › Agents names it
+  `Terminal agent, in a confined terminal · no network`; its + row says "Starts in a confined
+  terminal" and opens the dialog; an external client with `ui` and `run` pressing Start is
+  refused as `reserved`; the person's Start runs it on its own `/dev/ttys…` at 40 rows and 120
+  columns, its session shows that output in the read-only view with the read-only line in place
+  of the composer, typing into the chat reaches nothing, and Stop ends it (window
+  `confined_terminal_window::a_terminal_agent_starts_from_plus_and_shows_its_terminal`; unit
+  `agents_view::agents_text::tests::records_and_limits_are_words`) (behaviour 35).
 
 ## Out of scope
 - Context chips for agents (A13), model, effort and mode selection of ACP agents (A14), signing

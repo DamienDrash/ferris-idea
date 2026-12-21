@@ -32,6 +32,22 @@ impl Mark {
     }
 }
 
+/// The help text of the row above it, on a line of its own under the label, wrapped to the page's
+/// width (hand test 223: beside the label it ran off the page's right edge).
+pub(super) fn help_line(test_id: &'static str, text: &'static str) -> gpui::Div {
+    let p = Palette::current();
+    div()
+        .w_full()
+        .min_w_0()
+        .pl(px(30.))
+        .pr_2()
+        .text_xs()
+        .text_color(c(p.ui_dim))
+        .relative()
+        .semantics(Semantics::new(Role::Label).name(text).test_id(test_id))
+        .child(text)
+}
+
 impl SettingsView {
     /// Row `i` of the page shown as an option: the box, the label (framed while the search
     /// matches it) and, after them, whatever the caller adds. `test_id` names the row in the
@@ -136,6 +152,9 @@ impl SettingsView {
             Page::Ai if row == 4 => self.toggle_mcp_http(cx),
             Page::Ai if row == 6 => self.toggle_ui_driver_external(cx),
             Page::Advanced => self.step_advanced(0, cx),
+            Page::DevContainers if row < super::devcontainers_page::SWITCH_ROWS => {
+                self.toggle_devc_switch(row, cx)
+            }
             _ => return false,
         }
         true
@@ -144,12 +163,12 @@ impl SettingsView {
 
 /// Whether option `row` of `page` weakens a protection or lets others in: a classical SSH key
 /// exchange or an own ProxyCommand (ADR-0025), MCP over HTTP, agents operating the window
-/// (`SPEC-0319`). These are the user's own: their row declares the effect reserved for the user,
+/// (`SPEC-0319`), and every row of Dev Containers (`SPEC-0371` v7). These are the user's own: their row declares the effect reserved for the user,
 /// so UI automation cannot switch them (`SPEC-0105` v11 behaviour 17).
 pub(super) fn user_only(page: Page, row: usize) -> bool {
     matches!(
         (page, row),
-        (Page::VersionControl, 3 | 4) | (Page::Ai, 4 | 6)
+        (Page::VersionControl, 3 | 4) | (Page::Ai, 4 | 6) | (Page::DevContainers, _)
     )
 }
 
@@ -183,6 +202,8 @@ mod tests {
         assert!(user_only(Page::VersionControl, 4));
         assert!(user_only(Page::Ai, 4));
         assert!(user_only(Page::Ai, 6));
+        assert!(user_only(Page::DevContainers, 0));
+        assert!(user_only(Page::DevContainers, 1));
         assert!(!user_only(Page::VersionControl, 1));
         assert!(!user_only(Page::Editor, 0));
         assert!(!user_only(Page::Ai, 0));

@@ -159,7 +159,20 @@ impl crate::DockerHost {
         method: &str,
         path: &str,
     ) -> Result<Box<dyn Read + Send>, DockerError> {
-        let mut conn = self.send(method, path, None, false)?;
+        self.open_stream_with(method, path, None)
+    }
+
+    /// [`DockerHost::open_stream`] with a body and its content type (a build context).
+    pub(crate) fn open_stream_with(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<(&str, &[u8])>,
+    ) -> Result<Box<dyn Read + Send>, DockerError> {
+        let mut conn = match body {
+            None => self.send(method, path, None, false)?,
+            Some((kind, bytes)) => self.send_bytes(method, path, Some(kind), bytes, false)?,
+        };
         conn.read_timeout(Some(POLL));
         // The head byte by byte, so no byte of the body is taken with it.
         let mut head = Vec::new();

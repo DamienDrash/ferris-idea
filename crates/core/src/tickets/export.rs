@@ -253,6 +253,124 @@ pub fn kanban_tables(b: &Board<'_>) -> Vec<Table> {
     vec![t]
 }
 
+/// Roadmap: the epics with their spans and progress, then the milestones (v7 behaviour 116).
+pub fn roadmap_tables(r: &super::roadmap::Roadmap<'_>) -> Vec<Table> {
+    let day = |d: Option<super::planning::Day>| d.map(|d| d.to_string()).unwrap_or_default();
+    let late = |n: Option<i64>| n.map(|n| n.to_string()).unwrap_or_default();
+    let mut epics = Table::new(
+        "Epics",
+        &[
+            "key", "title", "kind", "start", "finish", "children", "done", "late by",
+        ],
+    );
+    for e in &r.epics {
+        epics.rows.push(vec![
+            e.key.clone(),
+            e.ticket.item.title.clone(),
+            e.ticket.item.kind.to_string(),
+            day(e.start),
+            day(e.finish),
+            e.children.to_string(),
+            e.done.to_string(),
+            late(e.late_by),
+        ]);
+    }
+    for t in &r.unscheduled {
+        epics.rows.push(vec![
+            t.key.clone(),
+            t.item.title.clone(),
+            t.item.kind.to_string(),
+            String::new(),
+            String::new(),
+            String::new(),
+            String::new(),
+            String::new(),
+        ]);
+    }
+    let mut milestones = Table::new("Milestones", &["key", "title", "day", "late by"]);
+    for m in &r.milestones {
+        milestones.rows.push(vec![
+            m.key.clone(),
+            m.ticket.item.title.clone(),
+            day(m.day),
+            late(m.late_by),
+        ]);
+    }
+    vec![epics, milestones]
+}
+
+/// Lean: the flow numbers, the value stream, the cycle times and the Kaizen board (v7
+/// behaviour 116).
+pub fn lean_tables(l: &super::lean::Lean<'_>) -> Vec<Table> {
+    let days = |secs: Option<u64>| secs.map(|s| format!("{:.2}", s as f64 / 86_400.0));
+    let num = |v: Option<f64>| v.map_or_else(String::new, |v| format!("{v:.2}"));
+    let mut flow = Table::new("Flow", &["measure", "value"]);
+    for (m, v) in [
+        ("throughput", l.flow.throughput.to_string()),
+        (
+            "throughput per week",
+            format!("{:.2}", l.flow.throughput_per_week),
+        ),
+        (
+            "lead time median (days)",
+            days(l.flow.lead_time_median).unwrap_or_default(),
+        ),
+        ("lead time p85 (days)", num(l.lead_p85)),
+        ("cycle time p50 (days)", num(l.cycle_p50)),
+        ("cycle time p85 (days)", num(l.cycle_p85)),
+        ("work in progress", l.flow.wip.len().to_string()),
+        ("blocked", l.flow.blocked.len().to_string()),
+        ("flow efficiency (%)", num(l.flow.flow_efficiency)),
+        ("value stream efficiency (%)", num(l.efficiency)),
+        ("unverified (left out)", l.unverified.to_string()),
+    ] {
+        flow.rows.push(vec![m.to_owned(), v]);
+    }
+    let mut stream = Table::new("Value stream", &["state", "kind", "mean days"]);
+    for s in &l.value_stream {
+        stream.rows.push(vec![
+            s.state.to_string(),
+            s.kind.to_owned(),
+            format!("{:.2}", s.mean_days),
+        ]);
+    }
+    let mut cycles = Table::new("Cycle times", &["key", "finished", "days"]);
+    for c in &l.cycle_times {
+        cycles.rows.push(vec![
+            c.key.clone(),
+            c.finished.to_string(),
+            format!("{:.2}", c.days),
+        ]);
+    }
+    let mut kaizen = Table::new("Kaizen", &["column", "key", "title", "state"]);
+    for (name, cards) in &l.kaizen {
+        for t in cards {
+            kaizen.rows.push(vec![
+                (*name).to_owned(),
+                t.key.clone(),
+                t.item.title.clone(),
+                t.item.state.to_string(),
+            ]);
+        }
+    }
+    vec![flow, stream, cycles, kaizen]
+}
+
+/// Scrumban: the backlog, then the Kanban columns of the iteration (v7 behaviour 116).
+pub fn scrumban_tables(s: &super::scrumban::Scrumban<'_>) -> Vec<Table> {
+    let mut backlog = Table::new("Backlog", &ITEM);
+    for t in &s.backlog {
+        backlog.rows.push(item_cells(t));
+    }
+    let mut out = if s.all { Vec::new() } else { vec![backlog] };
+    let mut columns = kanban_tables(&s.board);
+    if let (Some(c), Some(i)) = (columns.first_mut(), s.iteration) {
+        c.name = format!("Iteration {}", i.name);
+    }
+    out.extend(columns);
+    out
+}
+
 /// Scrum: the backlog, the iteration's items, the days and the velocity.
 pub fn scrum_tables(s: &Scrum<'_>) -> Vec<Table> {
     let mut backlog = Table::new(
@@ -439,6 +557,44 @@ fn plain(v: &Value) -> String {
             .join(", "),
         other => other.to_string(),
     }
+}
+
+/// The portfolio's tables (`SPEC-0351` v6 behaviour 41): a row per project with its values and
+/// hint count, folder names only, and the empty values with their reasons.
+pub fn portfolio_tables(answer: &Value) -> Vec<Table> {
+    let keys: Vec<String> = answer["values"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v.as_str().map(str::to_owned))
+        .collect();
+    let mut headers = vec!["project".to_owned()];
+    headers.extend(keys.iter().cloned());
+    headers.push("hints".to_owned());
+    let mut rows = Table {
+        name: "Portfolio".into(),
+        headers,
+        rows: Vec::new(),
+    };
+    let mut empty = Table::new("Empty values", &["project", "value", "reason"]);
+    for r in answer["rows"].as_array().into_iter().flatten() {
+        let project = plain(&r["project"]);
+        let mut line = vec![project.clone()];
+        line.extend(keys.iter().map(|k| plain(&r["values"][k])));
+        line.push(plain(&r["hints"]));
+        rows.rows.push(line);
+        if let Some(m) = r["missing"].as_str() {
+            empty
+                .rows
+                .push(vec![project.clone(), String::new(), m.to_owned()]);
+        }
+        for (k, why) in r["reasons"].as_object().into_iter().flatten() {
+            empty
+                .rows
+                .push(vec![project.clone(), k.clone(), plain(why)]);
+        }
+    }
+    vec![rows, empty]
 }
 
 /// The project cockpit (`SPEC-0351` v4 behaviour 27) from its answer: values, hints, tiles without

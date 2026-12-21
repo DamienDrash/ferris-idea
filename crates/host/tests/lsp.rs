@@ -122,6 +122,15 @@ fn language_servers_on_the_host_follow_the_session_documents() {
     )
     .unwrap();
     assert!(h["hover"]["text"].as_str().unwrap().contains("add"), "{h}");
+    // The usages of `add` in the document: its declaration and two calls (SPEC-0318 v11).
+    let u = call(
+        &s,
+        "lsp.highlights",
+        json!({ "doc": "main.c", "revision": 2, "line": 7, "character": 13 }),
+    )
+    .unwrap();
+    assert_eq!(u["state"], "found", "{u}");
+    assert_eq!(u["items"].as_array().map(Vec::len), Some(3), "{u}");
     let c = call(
         &s,
         "lsp.complete",

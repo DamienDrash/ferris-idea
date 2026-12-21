@@ -379,6 +379,67 @@ fn the_sdk_runs_typed_verbs() {
     let _ = std::fs::remove_dir_all(&config);
 }
 
+/// SPEC-0221 v7 AK-21: against the built program the SDK speaks `2026-07-28`; a call longer
+/// than two seconds comes back as a task and answers its output; a cancelled one stops its
+/// program through the task.
+#[cfg(unix)]
+#[test]
+fn the_sdk_speaks_2026_07_28_and_waits_through_a_task() {
+    use ferris_idea_sdk::{Client, ErrorCode};
+    let dir = folder("sdk-task");
+    let config = dir.with_extension("config");
+    std::fs::create_dir_all(&config).unwrap();
+    std::fs::write(
+        config.join("agent-permissions.toml"),
+        format!(
+            "[[workspace]]\npath = {:?}\nallow = [\"run\"]\n",
+            dir.canonicalize().unwrap().display().to_string()
+        ),
+    )
+    .unwrap();
+    let mut program = Command::new(env!("CARGO_BIN_EXE_ferris-idea"));
+    program
+        .env("FERRIS_IDEA_CONFIG_DIR", &config)
+        .env("FERRIS_IDEA_TRUST_PROJECTS", "all");
+    let ide = Client::connect_command(program, &dir).unwrap();
+    assert_eq!(ide.protocol_version(), "2026-07-28");
+    let run = |script: &str| json!({"command": ["sh", "-c", script], "dry_run": false});
+    let out = ide
+        .call("run_command", run("sleep 3; echo sdk-late"))
+        .unwrap();
+    assert!(out.to_string().contains("sdk-late"), "{out}");
+    let call = ide
+        .start(
+            "run_command",
+            run("echo up > started.txt; sleep 6; echo late > marker.txt"),
+        )
+        .unwrap();
+    for _ in 0..600 {
+        if dir.join("started.txt").exists() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert!(
+        dir.join("started.txt").exists(),
+        "the program never started"
+    );
+    // Past the two seconds after which the call is a task.
+    std::thread::sleep(std::time::Duration::from_secs(3));
+    assert_eq!(
+        call.cancel().unwrap_err().code(),
+        Some(&ErrorCode::Cancelled)
+    );
+    std::thread::sleep(std::time::Duration::from_secs(6));
+    assert!(
+        !dir.join("marker.txt").exists(),
+        "the cancelled program ran to its end"
+    );
+    assert!(ide.close().unwrap().success());
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&config);
+}
+
 /// SPEC-0366 v2 AK-14: `completions` prints a script per shell that names the domains, verbs and
 /// options and that the shell reads without a syntax error; another shell exits with 2.
 #[test]

@@ -286,7 +286,7 @@ impl WorkbenchView {
 
     /// The project's source folders for the copy rows; a remote project has none.
     fn copy_source_roots(&self) -> Vec<std::path::PathBuf> {
-        if self.remote_project.is_some() {
+        if self.files_elsewhere() {
             Vec::new()
         } else {
             self.tree.source_roots()
@@ -852,7 +852,7 @@ impl WorkbenchView {
     /// `NewScratchFile`: a list of file kinds; the chosen one gets an empty file in the user's
     /// scratches folder, opened in the editor (`SPEC-0059` v9.6 behaviour 28).
     pub(super) fn new_scratch_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.remote_project.is_some() {
+        if self.files_elsewhere() {
             self.status = Some("Scratch files are not available in a remote project yet".into());
             cx.notify();
             return;
@@ -1149,7 +1149,8 @@ impl WorkbenchView {
         let facts = match target {
             Side::File(file) => diff_actions::TargetFacts::of(
                 file,
-                self.remote_project.is_some(),
+                // A `local://` folder's files are this machine's (`SPEC-0317` v15.1 detail 4).
+                self.files_elsewhere(),
                 editor.as_ref().is_some_and(|e| e.read(cx).is_read_only()),
             ),
             Side::Fixed(_) => diff_actions::TargetFacts::default(),
@@ -1425,7 +1426,7 @@ impl WorkbenchView {
             editor.update(cx, |e, cx| e.check_disk(cx));
         }
         self.refresh_branch();
-        if self.remote_project.is_none() {
+        if !self.files_elsewhere() {
             let keys = Repo::discover(&self.root).ok().and_then(|r| {
                 let workdir = r.workdir()?.canonicalize().ok()?;
                 Some(file_status_keys(&workdir, &r.status().ok()?))
@@ -1449,7 +1450,7 @@ impl WorkbenchView {
     /// and that file opened in a tab; the original stays as it is (`SPEC-0059` v9.3 behaviour
     /// 26). False without a local file editor.
     pub(super) fn save_as(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.remote_project.is_some() {
+        if self.files_elsewhere() {
             return false;
         }
         let (Some(editor), Some(path)) = (self.active_editor(), self.active_path()) else {

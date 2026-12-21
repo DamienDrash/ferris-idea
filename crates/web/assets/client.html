@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ferris IDEA</title>
+<link rel="stylesheet" href="{{client.css}}" integrity="{{client.css.integrity}}">
+<script src="{{ot.js}}" integrity="{{ot.js.integrity}}" defer></script>
+<script src="{{client.js}}" integrity="{{client.js.integrity}}" defer></script>
+</head>
+<body>
+<form id="signin" aria-labelledby="signin-title">
+<h1 id="signin-title">Ferris IDEA</h1>
+<label>Credential or room link <input id="credential" type="password" autocomplete="off" required></label>
+<label>Workspace (only when the server serves several) <input id="workspace" type="text" autocomplete="off"></label>
+<button type="submit">Sign in</button>
+<p id="signin-error" role="alert"></p>
+</form>
+<div id="ide" hidden>
+<header id="bar"><span id="project"></span> <span id="room"></span></header>
+<nav id="files" aria-label="Project"><ul id="tree" role="tree" aria-label="Project files"></ul></nav>
+<main id="editor-area" aria-label="Editor">
+<div id="tabs" role="tablist" aria-label="Open files"></div>
+<textarea id="doc" spellcheck="false" readonly aria-readonly="true" aria-roledescription="editor" aria-label="Editor"></textarea>
+</main>
+<aside id="people-area" aria-label="People"><h2>People</h2><ul id="people"></ul></aside>
+</div>
+<script type="application/json" id="keymap">{{keymap}}</script>
+<div id="live" role="status" aria-live="polite"></div>
+</body>
+</html>

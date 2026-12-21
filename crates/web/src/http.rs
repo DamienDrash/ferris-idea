@@ -1,5 +1,6 @@
 //! The HTTP layer of the endpoint (`SPEC-0325` behaviours 7–10): a request head read with limits,
-//! host and origin checks, and the security headers on every answer.
+//! host and origin checks, and the security headers on every answer. `SPEC-0325` v4: the body of
+//! `POST /ticket` and Trusted Types in the policy.
 
 use tokio::io::{AsyncRead, AsyncReadExt};
 
@@ -14,7 +15,8 @@ pub const SECURITY_HEADERS: [(&str, &str); 7] = [
     (
         "Content-Security-Policy",
         "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self'; \
-         base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+         base-uri 'none'; form-action 'none'; frame-ancestors 'none'; \
+         require-trusted-types-for 'script'",
     ),
     ("Cross-Origin-Opener-Policy", "same-origin"),
     ("Cross-Origin-Embedder-Policy", "require-corp"),
@@ -64,8 +66,21 @@ pub enum HeadError {
     Closed,
 }
 
+/// The longest request body (`POST /ticket`, v4).
+pub const MAX_BODY: usize = 4 << 10;
+
 /// Reads one request head; nothing may follow it before the answer.
 pub async fn read_head<R: AsyncRead + Unpin>(reader: &mut R) -> Result<Head, HeadError> {
+    match read_request_head(reader).await? {
+        (head, rest) if rest.is_empty() => Ok(head),
+        _ => Err(HeadError::Malformed),
+    }
+}
+
+/// Reads one request head and returns the bytes that came after it (the start of a body).
+pub async fn read_request_head<R: AsyncRead + Unpin>(
+    reader: &mut R,
+) -> Result<(Head, Vec<u8>), HeadError> {
     let mut buf = Vec::with_capacity(1024);
     let mut chunk = [0u8; 1024];
     loop {
@@ -78,10 +93,8 @@ pub async fn read_head<R: AsyncRead + Unpin>(reader: &mut R) -> Result<Head, Hea
         }
         buf.extend_from_slice(&chunk[..n]);
         if let Some(end) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
-            if end + 4 != buf.len() {
-                return Err(HeadError::Malformed);
-            }
-            return parse(&buf);
+            let rest = buf.split_off(end + 4);
+            return Ok((parse(&buf)?, rest));
         }
         if buf.len() > MAX_HEAD {
             return Err(HeadError::TooLarge);
@@ -119,12 +132,44 @@ fn parse(bytes: &[u8]) -> Result<Head, HeadError> {
     })
 }
 
+/// Reads a body of exactly `length` bytes after `rest`, at most [`MAX_BODY`].
+pub async fn read_body<R: AsyncRead + Unpin>(
+    reader: &mut R,
+    mut rest: Vec<u8>,
+    length: usize,
+) -> Result<Vec<u8>, HeadError> {
+    if length > MAX_BODY || rest.len() > length {
+        return Err(HeadError::TooLarge);
+    }
+    let have = rest.len();
+    rest.resize(length, 0);
+    reader
+        .read_exact(&mut rest[have..])
+        .await
+        .map_err(|_| HeadError::Closed)?;
+    Ok(rest)
+}
+
 /// An answer with the security headers; `strict` adds HSTS (non-loopback listeners).
 pub fn response(status: &str, content_type: &str, body: &[u8], strict: bool) -> Vec<u8> {
+    response_with(status, content_type, &[], body, strict)
+}
+
+/// [`response`] with further header fields.
+pub fn response_with(
+    status: &str,
+    content_type: &str,
+    extra: &[(&str, &str)],
+    body: &[u8],
+    strict: bool,
+) -> Vec<u8> {
     let mut out = format!(
         "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n",
         body.len()
     );
+    for (name, value) in extra {
+        out.push_str(&format!("{name}: {value}\r\n"));
+    }
     push_security(&mut out, strict);
     out.push_str("\r\n");
     let mut bytes = out.into_bytes();
@@ -132,10 +177,10 @@ pub fn response(status: &str, content_type: &str, body: &[u8], strict: bool) -> 
     bytes
 }
 
-/// The `101` answer for an accepted upgrade.
-pub fn switching(accept: &str, strict: bool) -> Vec<u8> {
+/// The `101` answer for an accepted upgrade; it selects `protocol` (v4).
+pub fn switching(accept: &str, protocol: &str, strict: bool) -> Vec<u8> {
     let mut out = format!(
-        "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n"
+        "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\nSec-WebSocket-Protocol: {protocol}\r\n"
     );
     push_security(&mut out, strict);
     out.push_str("\r\n");
@@ -202,6 +247,26 @@ mod tests {
     }
 
     #[test]
+    fn ak16_a_body_after_the_head_is_kept_and_bounded() {
+        let (head, rest) = block_on(read_request_head(
+            &mut &b"POST /ticket HTTP/1.1\r\nContent-Length: 5\r\n\r\nab"[..],
+        ))
+        .unwrap();
+        assert_eq!(head.method, "POST");
+        assert_eq!(rest, b"ab");
+        let body = block_on(read_body(&mut &b"cde"[..], rest, 5)).unwrap();
+        assert_eq!(body, b"abcde");
+        assert_eq!(
+            block_on(read_body(&mut &b""[..], Vec::new(), MAX_BODY + 1)),
+            Err(HeadError::TooLarge)
+        );
+        assert_eq!(
+            block_on(read_body(&mut &b"x"[..], Vec::new(), 3)),
+            Err(HeadError::Closed)
+        );
+    }
+
+    #[test]
     fn a_duplicated_header_counts_as_absent() {
         let h = block_on(head_of(
             b"GET / HTTP/1.1\r\nOrigin: https://a\r\nOrigin: https://b\r\n\r\n",
@@ -216,6 +281,9 @@ mod tests {
         for (name, _) in SECURITY_HEADERS {
             assert!(text.contains(name), "{name}");
         }
+        let csp = SECURITY_HEADERS[0].1;
+        assert!(csp.contains("require-trusted-types-for 'script'"));
+        assert!(!csp.contains("unsafe-") && !csp.contains('*') && !csp.contains("http"));
         assert!(!text.contains("Strict-Transport"));
         let strict = String::from_utf8(response("200 OK", "text/html", b"x", true)).unwrap();
         assert!(strict.contains("Strict-Transport-Security"));

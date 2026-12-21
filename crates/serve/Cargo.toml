@@ -19,7 +19,11 @@ path = "src/main.rs"
 ferris-idea-core.workspace = true
 ferris-idea-editor.workspace = true
 ferris-idea-host.workspace = true
+# The key store, the sealed audit log and the people of SPEC-0385 (behaviours 40, 52).
+ferris-idea-identity.workspace = true
 ferris-idea-languages.workspace = true
+# `selfhost --config`, `export` and `--deprecations` (SPEC-0386, ADR-0045).
+ferris-idea-operations.workspace = true
 ferris-idea-mcp = { workspace = true, optional = true }
 ferris-idea-pairing.workspace = true
 ferris-idea-remote.workspace = true

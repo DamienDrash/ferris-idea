@@ -52,13 +52,13 @@ impl Remote {
         let url = url.trim();
         let Some((scheme, rest)) = url.split_once("://") else {
             return refuse(
-                "only an https:// remote takes a credential from the vault; SSH keys are not in the vault yet".into(),
+                "only an https:// or SSH remote takes a credential from the vault".into(),
             );
         };
         let protocol = scheme.to_ascii_lowercase();
         if protocol != "https" && protocol != "http" {
             return refuse(format!(
-                "only an https:// remote takes a credential from the vault, not {protocol}://"
+                "only an https:// or SSH remote takes a credential from the vault, not {protocol}://"
             ));
         }
         let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();

@@ -48,7 +48,7 @@ pub struct QuickDefinitionArgs {
     pub path: String,
     /// 0-based line.
     pub line: u64,
-    /// 0-based character in the line (Unicode scalar values).
+    /// 0-based character (Unicode scalar values).
     pub character: u64,
 }
 

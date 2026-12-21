@@ -25,7 +25,8 @@ func main() {
 \t_ = os.WriteFile(\"pid\", []byte(fmt.Sprint(os.Getpid())), 0o600)
 \tfor i := 0; i < 6000; i++ {
 \t\tn := i * 2
-\t\t_ = os.WriteFile(\"count\", []byte(fmt.Sprint(i)), 0o600)
+\t\t_ = os.WriteFile(\"count.tmp\", []byte(fmt.Sprint(i)), 0o600)
+\t\t_ = os.Rename(\"count.tmp\", \"count\")
 \t\ttime.Sleep(20 * time.Millisecond)
 \t\t_ = n
 \t}
@@ -33,7 +34,7 @@ func main() {
 ";
 
 /// Line of `time.Sleep(…)` in [`SERVER`].
-const SLEEP: u64 = 14;
+const SLEEP: u64 = 15;
 
 /// The Delve server and the program below it, ended when the test is over.
 struct Server(Child, PathBuf);
@@ -111,7 +112,9 @@ fn delve_server(project: &Path) -> (Server, u16) {
     (server, port)
 }
 
-/// The loop's round, as the program last wrote it.
+/// The loop's round, as the program last wrote it. The program renames a whole file over
+/// `count`: `os.WriteFile` alone truncates before it writes, and a read between the two found an
+/// empty file, round 0, while the program ran on.
 fn round(project: &Path) -> u64 {
     std::fs::read_to_string(project.join("count"))
         .ok()
@@ -249,10 +252,10 @@ async fn an_agent_attaches_to_a_headless_delve_server_on_the_host() {
     );
     let before = round(&project);
     std::thread::sleep(std::time::Duration::from_secs(1));
+    let after = round(&project);
     assert!(
-        round(&project) > before + 5,
-        "the program stood still after Stop: {before} -> {}",
-        round(&project)
+        after > before + 5,
+        "the program stood still after Stop: {before} -> {after}"
     );
 
     // The same server again; then the host's backend is replaced during the stop. The session

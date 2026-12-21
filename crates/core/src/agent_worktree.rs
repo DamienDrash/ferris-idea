@@ -9,7 +9,9 @@ use std::process::{Command, Stdio};
 
 use serde::Serialize;
 
+pub mod integrate;
 mod own_git;
+pub mod queue;
 pub use own_git::{OwnGit, Taken, prepare as prepare_own_git, take_commits};
 
 /// The folder of the agent worktrees, workspace-relative.
@@ -207,6 +209,82 @@ fn ahead_of_head(ws: &Path, branch: &str) -> Option<usize> {
         .trim()
         .parse()
         .ok()
+}
+
+/// The most files and untracked paths [`changes_since`] lists of each.
+pub const MAX_CHANGED: usize = 200;
+
+/// The commit `HEAD` of `workspace` names (`SPEC-0375` v2 behaviour 10).
+pub fn head(workspace: &Path) -> Result<String, String> {
+    git(
+        workspace,
+        &["rev-parse", "--verify", "--end-of-options", "HEAD^{commit}"],
+    )
+    .map(|s| s.trim().to_owned())
+}
+
+/// One file a worktree changed against a base: lines added and removed, `None` for a binary file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct FileChange {
+    /// The path below the worktree's top, as Git names it.
+    pub path: String,
+    /// Lines added.
+    pub added: Option<u64>,
+    /// Lines removed.
+    pub removed: Option<u64>,
+}
+
+/// What the worktree at `dir` changed against commit `base` (`SPEC-0375` v2 behaviour 13):
+/// tracked files, committed or not, with their lines; untracked files by name; its commits since
+/// `base`. Never a file's content.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Changes {
+    /// Tracked files changed, at most [`MAX_CHANGED`].
+    pub files: Vec<FileChange>,
+    /// Untracked files, at most [`MAX_CHANGED`].
+    pub untracked: Vec<String>,
+    /// Commits of its `HEAD` since `base`.
+    pub commits: usize,
+    /// Files and untracked paths past the limits, counted.
+    pub truncated: usize,
+}
+
+/// The changes of the worktree at `dir` against `base`, a full commit id.
+pub fn changes_since(dir: &Path, base: &str) -> Result<Changes, String> {
+    if !(base.len() == 40 || base.len() == 64) || !base.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(format!("{base:?} is no full commit id"));
+    }
+    let numstat = git(dir, &["diff", "--numstat", "--no-renames", base, "--"])?;
+    let mut files: Vec<FileChange> = numstat
+        .lines()
+        .filter_map(|l| {
+            let mut parts = l.splitn(3, '\t');
+            let (a, r, path) = (parts.next()?, parts.next()?, parts.next()?);
+            Some(FileChange {
+                path: path.to_owned(),
+                added: a.parse().ok(),
+                removed: r.parse().ok(),
+            })
+        })
+        .collect();
+    let others = git(dir, &["ls-files", "--others", "--exclude-standard"])?;
+    let mut untracked: Vec<String> = others
+        .lines()
+        .filter(|l| !l.is_empty())
+        .map(str::to_owned)
+        .collect();
+    let truncated =
+        files.len().saturating_sub(MAX_CHANGED) + untracked.len().saturating_sub(MAX_CHANGED);
+    files.truncate(MAX_CHANGED);
+    untracked.truncate(MAX_CHANGED);
+    let range = format!("{base}..HEAD");
+    let commits = count_lines(&git(dir, &["rev-list", &range, "--"])?);
+    Ok(Changes {
+        files,
+        untracked,
+        commits,
+        truncated,
+    })
 }
 
 /// The repository's common Git folder (`git rev-parse --git-common-dir`), resolved.

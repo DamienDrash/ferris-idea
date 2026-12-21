@@ -1,5 +1,6 @@
 //! The listener (`SPEC-0325`): TLS first, then the request head with host and origin checks, then
-//! the credential, then the session protocol's bytes in WebSocket binary messages.
+//! the credential, then the session protocol's bytes in WebSocket binary messages. `SPEC-0325` v4:
+//! the credential buys a ticket at `POST /ticket` and only an upgrade with a ticket switches.
 
 use std::collections::HashMap;
 use std::io::{self, Read, Write};
@@ -20,15 +21,13 @@ use tokio_rustls::TlsAcceptor;
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::handshake::derive_accept_key;
-use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
-use tokio_tungstenite::tungstenite::protocol::{CloseFrame, Role, WebSocketConfig};
+use tokio_tungstenite::tungstenite::protocol::{Role, WebSocketConfig};
 use zeroize::Zeroizing;
 
+use crate::assets;
 use crate::http::{self, Head, HeadError};
+use crate::ticket::{self, Tickets};
 use crate::tls::{normalize_authority, normalize_origin};
-
-const CHECK_HTML: &[u8] = include_bytes!("../assets/check.html");
-const CHECK_JS: &[u8] = include_bytes!("../assets/check.js");
 
 /// A refusal says the same for every reason (behaviour 11).
 const REFUSED: &str = "not authenticated";
@@ -36,15 +35,12 @@ const REFUSED: &str = "not authenticated";
 /// The longest message; a session frame is at most 1 MiB, so this leaves room for overhead.
 pub const MAX_MESSAGE: usize = 2 << 20;
 
-/// The longest credential message.
-const MAX_CREDENTIAL: usize = 4 << 10;
-
 /// Limits of the endpoint (behaviours 7, 11, 14, 15). Tests shorten the times.
 #[derive(Debug, Clone)]
 pub struct Limits {
     /// TLS handshake plus request head.
     pub head: Duration,
-    /// From the upgrade to the credential.
+    /// For the body of `POST /ticket` (v4).
     pub credential: Duration,
     /// Failures per address in `window` before it is blocked.
     pub failures: u32,
@@ -137,7 +133,15 @@ struct Inner {
     pre_auth: Arc<Semaphore>,
     live: Arc<Semaphore>,
     acceptor: TlsAcceptor,
+    tickets: Mutex<Tickets<Admitted>>,
     stop: Notify,
+}
+
+/// What a credential admitted, held by its ticket until the upgrade.
+struct Admitted {
+    peer: Peer,
+    grants: Grants,
+    kind: &'static str,
 }
 
 /// A running endpoint.
@@ -243,6 +247,7 @@ pub fn listen(config: WebConfig, backend: impl Into<WorkspaceSet>) -> Result<Run
         pre_auth: Arc::new(Semaphore::new(limits.unauthenticated)),
         live: Arc::new(Semaphore::new(limits.authenticated)),
         acceptor: TlsAcceptor::from(config.tls),
+        tickets: Mutex::new(Tickets::new(ticket::LIFETIME)),
         stop: Notify::new(),
         limits,
     });
@@ -325,6 +330,10 @@ impl Inner {
         }
     }
 
+    fn lock_tickets(&self) -> std::sync::MutexGuard<'_, Tickets<Admitted>> {
+        self.tickets.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     fn audit(&self, peer: IpAddr, outcome: &str) {
         self.backend
             .audit_event("web.connect", Some(&peer.to_string()), outcome);
@@ -351,28 +360,28 @@ impl Inner {
 
     /// What a credential admits (behaviours 12, 13): the owner every workspace of the set, a
     /// guest only the workspace whose room made its link (`SPEC-0364` v2 behaviour 18).
-    fn identify(&self, credential: &str) -> Option<(Peer, Grants, &'static str)> {
+    fn identify(&self, credential: &str) -> Option<Admitted> {
         if hash(credential) == self.owner_hash {
-            return Some((
-                Peer {
+            return Some(Admitted {
+                peer: Peer {
                     name: "web:owner".into(),
                     rights: self.owner_rights.clone(),
                 },
-                Grants::All,
-                "owner",
-            ));
+                grants: Grants::All,
+                kind: "owner",
+            });
         }
         if let Some(root) = self.backend.anonymous_link_root(credential) {
             let mut random = [0u8; 8];
             SystemRandom::new().fill(&mut random).ok()?;
-            return Some((
-                Peer {
+            return Some(Admitted {
+                peer: Peer {
                     name: format!("web-guest:{}", ferris_idea_session::hello::hex(&random)),
                     rights: vec![Right::View],
                 },
-                Grants::Only(vec![(root, vec![Right::View])]),
-                "guest",
-            ));
+                grants: Grants::Only(vec![(root, vec![Right::View])]),
+                kind: "guest",
+            });
         }
         None
     }
@@ -391,20 +400,21 @@ async fn handle(
         _ => return,
     };
     let mut tls = tls;
-    let head = match tokio::time::timeout(limits.head, http::read_head(&mut tls)).await {
-        Ok(Ok(head)) => head,
-        Ok(Err(HeadError::TooLarge)) => {
-            let _ = refuse(
-                &mut tls,
-                "431 Request Header Fields Too Large",
-                inner.strict,
-            )
-            .await;
-            return;
-        }
-        Ok(Err(_)) | Err(_) => return,
-    };
-    if head.method != "GET" {
+    let (head, rest) =
+        match tokio::time::timeout(limits.head, http::read_request_head(&mut tls)).await {
+            Ok(Ok(read)) => read,
+            Ok(Err(HeadError::TooLarge)) => {
+                let _ = refuse(
+                    &mut tls,
+                    "431 Request Header Fields Too Large",
+                    inner.strict,
+                )
+                .await;
+                return;
+            }
+            Ok(Err(_)) | Err(_) => return,
+        };
+    if head.method != "GET" && head.method != "POST" {
         let _ = refuse(&mut tls, "405 Method Not Allowed", inner.strict).await;
         return;
     }
@@ -412,13 +422,32 @@ async fn handle(
         let _ = refuse(&mut tls, status, inner.strict).await;
         return;
     }
+    if head.method == "POST" {
+        let answer = ticket_answer(&inner, &head, rest, &mut tls, peer.ip()).await;
+        let _ = tls.write_all(&answer).await;
+        let _ = tls.shutdown().await;
+        return;
+    }
+    // A GET carries no body.
+    if !rest.is_empty() {
+        return;
+    }
     if !head.is_upgrade() {
-        let (status, ctype, body): (&str, &str, &[u8]) = match head.path.as_str() {
-            "/" => ("200 OK", "text/html; charset=utf-8", CHECK_HTML),
-            "/check.js" => ("200 OK", "text/javascript; charset=utf-8", CHECK_JS),
-            _ => ("404 Not Found", "text/plain; charset=utf-8", b"not found"),
+        let bytes = match assets::lookup(&head.path) {
+            Some(a) => http::response_with(
+                "200 OK",
+                a.content_type,
+                &[("ETag", &a.etag)],
+                &a.body,
+                inner.strict,
+            ),
+            None => http::response(
+                "404 Not Found",
+                "text/plain; charset=utf-8",
+                b"not found",
+                inner.strict,
+            ),
         };
-        let bytes = http::response(status, ctype, body, inner.strict);
         let _ = tls.write_all(&bytes).await;
         let _ = tls.shutdown().await;
         return;
@@ -426,6 +455,10 @@ async fn handle(
     if !inner.check_origin(&head) {
         inner.audit(peer.ip(), "origin_refused");
         let _ = refuse(&mut tls, "403 Forbidden", inner.strict).await;
+        return;
+    }
+    if head.path != "/" {
+        let _ = refuse(&mut tls, "404 Not Found", inner.strict).await;
         return;
     }
     let key = match (
@@ -438,9 +471,24 @@ async fn handle(
             return;
         }
     };
+    // Nobody reaches the WebSocket layer without a ticket (v4 behaviour 11).
+    let admitted = head
+        .header("sec-websocket-protocol")
+        .and_then(ticket::from_protocols)
+        .and_then(|t| inner.lock_tickets().redeem(t, peer.ip()));
+    let Some(admitted) = admitted else {
+        inner.record_failure(peer.ip());
+        inner.audit(peer.ip(), "ticket_refused");
+        let _ = refuse(&mut tls, "401 Unauthorized", inner.strict).await;
+        return;
+    };
+    let Ok(live) = Arc::clone(&inner.live).try_acquire_owned() else {
+        let _ = refuse(&mut tls, "503 Service Unavailable", inner.strict).await;
+        return;
+    };
     let accept = derive_accept_key(key.as_bytes());
     if tls
-        .write_all(&http::switching(&accept, inner.strict))
+        .write_all(&http::switching(&accept, ticket::SUBPROTOCOL, inner.strict))
         .await
         .is_err()
     {
@@ -450,28 +498,10 @@ async fn handle(
     config.max_message_size = Some(MAX_MESSAGE);
     config.max_frame_size = Some(MAX_MESSAGE);
     let mut ws = WebSocketStream::from_raw_socket(tls, Role::Server, Some(config)).await;
-    let credential = match tokio::time::timeout(limits.credential, first_message(&mut ws)).await {
-        Ok(Some(c)) => c,
-        _ => {
-            inner.record_failure(peer.ip());
-            inner.audit(peer.ip(), "no_credential");
-            let _ = close(&mut ws).await;
-            return;
-        }
-    };
-    let Some((session_peer, grants, kind)) = inner.identify(&credential) else {
-        inner.record_failure(peer.ip());
-        inner.audit(peer.ip(), "credential_refused");
-        let _ = close(&mut ws).await;
-        return;
-    };
-    drop(credential);
-    let Ok(live) = Arc::clone(&inner.live).try_acquire_owned() else {
-        let _ = close(&mut ws).await;
-        return;
-    };
     if ws
-        .send(Message::text(json!({"ok": true, "as": kind}).to_string()))
+        .send(Message::text(
+            json!({"ok": true, "as": admitted.kind}).to_string(),
+        ))
         .await
         .is_err()
     {
@@ -487,42 +517,98 @@ async fn handle(
     );
     let backend = inner.backend.clone();
     std::thread::spawn(move || {
-        backend.serve_device(transport, session_peer, grants);
+        backend.serve_device(transport, admitted.peer, admitted.grants);
         drop(live);
     });
+}
+
+/// `POST /ticket` (v4 behaviours 7, 9, 11): the origin first, then a bounded JSON body, then the
+/// credential. Returns the whole answer.
+async fn ticket_answer<S: AsyncRead + Unpin>(
+    inner: &Inner,
+    head: &Head,
+    rest: Vec<u8>,
+    tls: &mut S,
+    ip: IpAddr,
+) -> Vec<u8> {
+    let strict = inner.strict;
+    let plain =
+        |status: &str| http::response(status, "text/plain; charset=utf-8", b"refused", strict);
+    if head.path != "/ticket" {
+        return plain("404 Not Found");
+    }
+    if !inner.check_origin(head) {
+        inner.audit(ip, "origin_refused");
+        return plain("403 Forbidden");
+    }
+    if head.header("transfer-encoding").is_some() {
+        return plain("400 Bad Request");
+    }
+    let json_type = head.header("content-type").is_some_and(|t| {
+        t.split(';')
+            .next()
+            .is_some_and(|m| m.trim().eq_ignore_ascii_case("application/json"))
+    });
+    if !json_type {
+        return plain("415 Unsupported Media Type");
+    }
+    let Some(length) = head
+        .header("content-length")
+        .and_then(|l| l.parse::<usize>().ok())
+    else {
+        return plain("411 Length Required");
+    };
+    if length > http::MAX_BODY {
+        return plain("413 Content Too Large");
+    }
+    let body =
+        match tokio::time::timeout(inner.limits.credential, http::read_body(tls, rest, length))
+            .await
+        {
+            Ok(Ok(body)) => Zeroizing::new(body),
+            Ok(Err(HeadError::TooLarge)) => return plain("413 Content Too Large"),
+            _ => {
+                inner.record_failure(ip);
+                inner.audit(ip, "no_credential");
+                return not_authenticated(strict);
+            }
+        };
+    let credential = serde_json::from_slice::<Value>(&body).ok().and_then(|v| {
+        v["credential"]
+            .as_str()
+            .map(|s| Zeroizing::new(s.to_owned()))
+    });
+    let Some(admitted) = credential.as_deref().and_then(|c| inner.identify(c)) else {
+        inner.record_failure(ip);
+        inner.audit(ip, "credential_refused");
+        return not_authenticated(strict);
+    };
+    let kind = admitted.kind;
+    match inner.lock_tickets().issue(admitted, ip) {
+        Ok(ticket) => {
+            let ticket = Zeroizing::new(json!({"ticket": ticket, "as": kind}).to_string());
+            inner.audit(ip, "ticket_issued");
+            http::response("200 OK", "application/json", ticket.as_bytes(), strict)
+        }
+        Err(_) => plain("503 Service Unavailable"),
+    }
+}
+
+/// The one refusal of a credential: always the same body (behaviour 11).
+fn not_authenticated(strict: bool) -> Vec<u8> {
+    let body = json!({"error": REFUSED}).to_string();
+    http::response(
+        "401 Unauthorized",
+        "application/json",
+        body.as_bytes(),
+        strict,
+    )
 }
 
 async fn refuse<S: AsyncWrite + Unpin>(tls: &mut S, status: &str, strict: bool) -> io::Result<()> {
     let bytes = http::response(status, "text/plain; charset=utf-8", b"refused", strict);
     tls.write_all(&bytes).await?;
     tls.shutdown().await
-}
-
-async fn close<S: AsyncRead + AsyncWrite + Unpin>(
-    ws: &mut WebSocketStream<S>,
-) -> Result<(), tokio_tungstenite::tungstenite::Error> {
-    ws.close(Some(CloseFrame {
-        code: CloseCode::Policy,
-        reason: REFUSED.into(),
-    }))
-    .await
-}
-
-/// The credential out of the first message; anything else is `None`.
-async fn first_message<S: AsyncRead + AsyncWrite + Unpin>(
-    ws: &mut WebSocketStream<S>,
-) -> Option<Zeroizing<String>> {
-    let message = ws.next().await?.ok()?;
-    let Message::Text(text) = message else {
-        return None;
-    };
-    if text.len() > MAX_CREDENTIAL {
-        return None;
-    }
-    let value: Value = serde_json::from_str(text.as_str()).ok()?;
-    value["credential"]
-        .as_str()
-        .map(|s| Zeroizing::new(s.to_owned()))
 }
 
 /// Puts a WebSocket under a [`Transport`] of the session protocol (behaviour 15): binary messages

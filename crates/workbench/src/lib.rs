@@ -76,6 +76,7 @@ pub mod list_nav;
 mod mouse;
 pub mod nav_model;
 pub mod occurrence_model;
+pub mod pair_device_model;
 pub mod palette;
 pub mod plan_view_model;
 pub mod plugin_run_model;
@@ -104,6 +105,7 @@ pub mod run_list_model;
 pub mod run_model;
 pub mod semantic_model;
 pub mod semantics;
+pub mod session_history_model;
 pub mod settings_model;
 pub mod speed_search;
 pub mod split_model;
@@ -124,6 +126,7 @@ pub mod trust_model;
 pub mod usage_counts_model;
 pub mod usages_model;
 pub mod value_fold_model;
+mod vault_git;
 pub mod vcs_ops_model;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 pub mod x11_wake;
@@ -140,6 +143,7 @@ pub mod bundle_editor;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod change_sets_view;
 pub mod choice_view;
+pub mod claude_token;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod cockpit_view;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -181,6 +185,11 @@ mod import_preview;
 pub mod inbox_view;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod intentions_view;
+pub mod knowledge_model;
+mod knowledge_view;
+pub mod memory_model;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+mod memory_view;
 pub mod menu_bar;
 pub mod merge_session;
 mod merge_view;
@@ -200,6 +209,8 @@ mod report_dialog;
 mod scroll_bar;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod services_view;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+mod session_history_view;
 mod settings_view;
 mod spring_view;
 mod stash_view;
@@ -248,7 +259,10 @@ pub use change_sets_view::ChangeSetsToolView;
 pub use choice_view::{ChoiceEvent, ChoiceView};
 pub use cockpit_model::{CockpitRequest, CockpitSource, set_cockpit_source};
 #[cfg(any(target_os = "macos", target_os = "linux"))]
-pub use cockpit_view::{CockpitEvent, CockpitToolView};
+pub use cockpit_view::{
+    AgentRegister, CockpitEvent, CockpitToolView, NO_DATA, Portfolio, REGISTER_HEADINGS, row_cells,
+    row_detail, source_lines,
+};
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 pub use commit_view::{CommitEvent, CommitView};
 pub use connection_dialog::{
@@ -295,6 +309,9 @@ pub use history_view::{HistoryEvent, HistoryView};
 pub use import_preview::{ImportPreview, ImportPreviewEvent};
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 pub use intentions_view::{IntentionsEvent, IntentionsView};
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub use knowledge_view::{KnowledgeToolView, Pending as KnowledgePending};
+pub use memory_view::MemoryToolView;
 pub use merge_view::{MergeAsk, MergeEvent, MergeView};
 pub use plugin_network_dialog::{PluginNetworkDialog, PluginNetworkDialogEvent};
 pub use plugin_run_dialog::{PluginRunDialog, PluginRunDialogEvent};
@@ -303,7 +320,9 @@ pub use profiler_view::{ProfilerEvent, ProfilerTab, ProfilerView};
 pub use projects_view::{Form as ProjectForm, ProjectsEvent, ProjectsView};
 pub use python_view::{FAILURE_LINES, InstallFailure, PythonEvent, PythonView};
 pub use rebase_view::{RebaseEvent, RebaseView};
-pub use remote_view::{Pending as RemotePending, RemoteEvent, RemoteView};
+pub use remote_view::{
+    Pending as RemotePending, RemoteEvent, RemoteView, THIS_COMPUTER_ROW, this_computer_field,
+};
 pub use rename_preview::{RenamePreview, RenamePreviewEvent};
 pub use report_dialog::{ReportDialog, ReportDialogEvent};
 pub use run_config_dialog::{RunConfigDialog, RunConfigDialogEvent};
@@ -312,7 +331,9 @@ pub use run_view::{RunChooser, RunChooserEvent, RunView, RunViewEvent};
 pub use services_view::{
     ConsoleRun, ResultSet, SchemaDiffTab, ServicesEvent, ServicesView, ToolbarGroup,
 };
-pub use settings_view::{SettingsEvent, SettingsView};
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub use session_history_view::SessionHistoryToolView;
+pub use settings_view::{AiRow, SettingsEvent, SettingsView};
 pub use spring_view::{BeanFilter, SpringEvent, SpringView};
 pub use stash_view::{StashDialog, StashDialogEvent, StashEvent, StashView};
 #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -332,6 +353,6 @@ pub use welcome_view::WelcomeView;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 pub use workbench_view::{
     EditorSelectionState, HiddenBottom, HostKeySource, JoinOpen, JoinOpener, MenuPlace,
-    PluginPanel, RemoteStateDir, WorkbenchView, link_label, open_live_window, queue_opened,
-    take_opened,
+    PluginPanel, RemoteStateDir, WorkbenchView, link_label, open_live_window,
+    open_local_in_process, queue_opened, take_opened,
 };

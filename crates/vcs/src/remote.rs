@@ -199,6 +199,8 @@ pub struct NetworkAuth {
     pub env: Vec<(String, String)>,
     /// Variables removed from it.
     pub env_remove: Vec<String>,
+    /// `-o` options added to the shared `ssh` command of Git (`SPEC-0353` v7 behaviour 12f).
+    pub ssh_options: Vec<String>,
 }
 
 /// Runs git with a time limit; returns (status ok, stdout, stderr, timed out).
@@ -228,7 +230,28 @@ pub(crate) fn apply_auth(cmd: &mut Command, auth: Option<&NetworkAuth>) {
         for k in &auth.env_remove {
             cmd.env_remove(k);
         }
+        if !auth.ssh_options.is_empty() {
+            // The start point's command for Git (ADR-0025 section 1a) puts its shared options,
+            // the post-quantum key exchange among them, before these, and `ssh` keeps the first
+            // value of an option.
+            cmd.env(
+                "GIT_SSH_COMMAND",
+                with_options(
+                    ferris_idea_remote::SshCommand::git_ssh_command(),
+                    &auth.ssh_options,
+                ),
+            );
+        }
     }
+}
+
+/// Git's `ssh` command `command` with `options` after it, each one `-o` and a quoted word; Git
+/// runs the command through the shell.
+fn with_options(mut command: String, options: &[String]) -> String {
+    for o in options {
+        command.push_str(&format!(" -o '{}'", o.replace('\'', r"'\''")));
+    }
+    command
 }
 
 /// [`run_git`] with the credential options `auth`.
@@ -796,7 +819,7 @@ impl Repo {
         })
     }
 
-    fn push_target(
+    pub(crate) fn push_target(
         &self,
         branch: Option<&str>,
         remote: Option<&str>,
@@ -1033,6 +1056,7 @@ mod tests {
             config: vec!["-c".into(), "credential.helper=".into()],
             env: vec![("FERRIS_IDEA_T".into(), "1".into())],
             env_remove: vec!["GIT_TRACE_CURL".into()],
+            ssh_options: Vec::new(),
         };
         let cmd = git_cmd_auth(Path::new("."), &["fetch", "origin"], Some(&auth));
         let args: Vec<_> = cmd.get_args().filter_map(|a| a.to_str()).collect();
@@ -1050,6 +1074,38 @@ mod tests {
         assert!(
             env.iter()
                 .any(|(k, v)| *k == "GIT_TRACE_CURL" && v.is_none())
+        );
+    }
+
+    /// SPEC-0353 v7 behaviour 12f: a vault key's options follow the shared `ssh` command, each
+    /// one quoted.
+    #[test]
+    fn a_vault_key_adds_its_options_to_the_shared_ssh_command() {
+        let auth = NetworkAuth {
+            ssh_options: vec![
+                "IdentityAgent=/tmp/a b/s".into(),
+                "IdentitiesOnly=yes".into(),
+            ],
+            ..NetworkAuth::default()
+        };
+        let cmd = git_cmd_auth(Path::new("."), &["fetch", "origin"], Some(&auth));
+        let ssh = cmd
+            .get_envs()
+            .find(|(k, _)| *k == "GIT_SSH_COMMAND")
+            .and_then(|(_, v)| v)
+            .and_then(|v| v.to_str())
+            .unwrap()
+            .to_owned();
+        let shared = ferris_idea_remote::SshCommand::git_ssh_command();
+        assert_eq!(
+            ssh,
+            format!("{shared} -o 'IdentityAgent=/tmp/a b/s' -o 'IdentitiesOnly=yes'")
+        );
+        let plain = git_cmd_auth(Path::new("."), &["fetch"], Some(&NetworkAuth::default()));
+        assert!(
+            plain
+                .get_envs()
+                .any(|(k, v)| k == "GIT_SSH_COMMAND" && v.and_then(|v| v.to_str()) == Some(&shared))
         );
     }
 

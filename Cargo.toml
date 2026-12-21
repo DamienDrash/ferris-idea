@@ -4,7 +4,7 @@ members = ["crates/*"]
 exclude = ["fuzz", "vendor/gpui"]
 
 [workspace.package]
-version = "1.10.1"
+version = "1.14.0"
 edition = "2024"
 rust-version = "1.89"
 license = "Apache-2.0"
@@ -30,6 +30,8 @@ ferris-idea-remote = { path = "crates/remote" }
 ferris-idea-pairing = { path = "crates/pairing" }
 ferris-idea-web = { path = "crates/web" }
 ferris-idea-serve = { path = "crates/serve" }
+# Operating Ferris IDEA for an organisation (SPEC-0386, ADR-0045).
+ferris-idea-operations = { path = "crates/operations" }
 ferris-idea-session = { path = "crates/session" }
 ferris-idea-host = { path = "crates/host" }
 ferris-idea-terminal = { path = "crates/terminal" }
@@ -41,6 +43,10 @@ ferris-idea-sandbox = { path = "crates/sandbox" }
 ferris-idea-vault = { path = "crates/vault" }
 ferris-idea-claude-link = { path = "crates/claude-link" }
 ferris-idea-win-acl = { path = "crates/win-acl" }
+# Identity and audit of serve (SPEC-0385, ADR-0044).
+ferris-idea-identity = { path = "crates/identity" }
+# Network of web IDE workspaces and previews (SPEC-0387, M18.5).
+ferris-idea-netguard = { path = "crates/netguard" }
 # The localised user interface (SPEC-0369, ADR-0042).
 ferris-idea-i18n = { path = "crates/i18n" }
 # Published to crates.io as a 0.0.x preview (SPEC-0366): a version beside the path.

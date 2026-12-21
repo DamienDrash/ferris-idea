@@ -1135,7 +1135,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "The kinds of objects a schema of a connection can hold, each with its count, and its objects besides tables and views: sequences, functions, procedures and aggregates (PostgreSQL with their arguments, so overloads differ), triggers with their table and when they fire, and types (enum, domain, range, composite) — PostgreSQL; functions, procedures and triggers on MySQL, also sequences on MariaDB; triggers on SQLite; sequences on DuckDB, Oracle and SQL Server. Tables and views are counted here and listed by list_tables. With schema another schema from list_schemas, with kind only that kind. Reads the catalogue only, nothing is changed (needs the read-schema permission)."
+        description = "The kinds of objects a schema of a connection can hold, each with its count, and its objects besides tables and views: sequences, functions, procedures and aggregates (PostgreSQL with their arguments, so overloads differ), triggers with their table and when they fire, and types (enum, domain, range, composite) — PostgreSQL; functions, procedures and triggers on MySQL, also sequences on MariaDB; triggers on SQLite; sequences on DuckDB, Oracle and SQL Server. Tables and views are counted here and listed by list_tables. With schema another schema from list_schemas, with kind only that kind. Reads only the catalogue; needs the read-schema permission."
     )]
     pub(crate) async fn schema_objects(
         &self,

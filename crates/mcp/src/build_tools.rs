@@ -284,7 +284,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Dependency analyzer of the build tools window (SPEC-0100 v3, IMP-0341): for a Maven or Gradle module's resolved tree the artifacts reached in more than one version (`conflict`), the version on the classpath (`chosen`), and every place each is reached with the version asked for there, its status (`used`, `replaced by …`, `omitted for conflict with …`, `omitted for duplicate`), its path from the module and the direct dependency it starts with. `all` adds the artifacts without conflict, `artifact` narrows to one, `diagram` adds the tree as Mermaid text (IMP-0339). `resolve: true` lets the build tool resolve first (`run` right); without a resolution the answer says so."
+        description = "Dependency analyzer of the build tools window (SPEC-0100 v3): for a Maven or Gradle module's resolved tree the artifacts reached in more than one version (`conflict`), the version on the classpath (`chosen`), and every place each is reached with the version asked for there, its status (`used`, `replaced by …`, `omitted for conflict with …`, `omitted for duplicate`), its path from the module and the direct dependency it starts with. `all` adds the artifacts without conflict, `artifact` narrows to one, `diagram` adds the tree as Mermaid text. `resolve: true` lets the build tool resolve first (`run` right); without a resolution the answer says so."
     )]
     pub(crate) async fn dependency_analysis(
         &self,
@@ -562,7 +562,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Run a plugin action in its sandbox (no network or clock, limited memory) and return its output: replacement text or message for `input`; for `edit` on `path` with a selection, its edits and the edited text; `complete` items at `offset`; `status` text; `panel` rows. The plugin reads project files only with the user-granted `project-read`. Secret-looking files (`.env`, `*.pem`, ...) or files outside the project's sources are refused unless `allow_secret_file` true (audited). Nothing is written."
+        description = "Run a plugin action in its sandbox (no network or clock, limited memory) and return its output: replacement text or message for `input`; for `edit` on `path` with a selection, its edits and the edited text; `complete` items at `offset`; `status` text; `panel` rows. The plugin reads project files only with the `project-read`. Secret-looking files (`.env`, `*.pem`, ...) or files outside the project's sources are refused unless `allow_secret_file` true (audited). Nothing is written."
     )]
     pub(crate) async fn run_plugin_action(
         &self,

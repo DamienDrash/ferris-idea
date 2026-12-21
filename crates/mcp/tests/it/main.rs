@@ -1,10 +1,14 @@
 //! The integration tests of `ferris-idea-mcp` as one test program (ADR-0030 item 7): one
 //! program to build and link instead of one per file. Each former file is a module here.
 
+mod agent_adapters;
 mod agent_bench;
+mod agent_compare;
 mod agent_config;
 mod agent_control;
 mod agent_host;
+mod agent_register;
+mod agent_session_env;
 mod agent_watch;
 mod agent_worktrees;
 mod ai_inbox;
@@ -15,11 +19,18 @@ mod claude_link;
 mod cockpit;
 mod containers_g;
 mod context_for;
+mod devcontainer;
+mod device_window;
 mod effects;
+mod emergency_stop;
 mod http;
 mod http_scripts;
+mod hybrid_mode;
+mod identity;
+mod knowledge;
 mod listen;
 mod memory;
+mod merge_queue;
 mod model_servers;
 mod models;
 mod open_files;
@@ -27,6 +38,7 @@ mod own_ssh_hosts;
 mod planning;
 mod protocol;
 #[cfg(unix)]
+mod remote_debug_start;
 mod remote_delve;
 mod room_comment;
 mod room_history;
@@ -35,9 +47,15 @@ mod sandbox;
 mod scheduler;
 mod session_history;
 mod task_graph;
+mod task_runs;
 mod ticket_messages;
 mod ticket_team;
 mod tickets;
+mod trackers;
+mod trackers_gitlab;
+mod trackers_jira;
+mod trackers_linear;
 mod ui_driver;
 mod vault;
 mod welcome;
+mod window_vault;

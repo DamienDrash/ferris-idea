@@ -8,6 +8,7 @@
 //! protocol (`ferris-idea-session`) runs over the SSH channel. A project window holds it as a
 //! [`live::LiveProject`], which reconnects by itself and never lets typing wait (`SPEC-0317` v3).
 
+pub mod accept;
 mod backend;
 pub mod bootstrap;
 mod config;
@@ -22,6 +23,7 @@ mod jump;
 pub mod known_hosts;
 mod launch;
 pub mod live;
+pub mod local;
 mod mirror;
 pub mod own_hosts;
 pub mod paired;
@@ -47,6 +49,7 @@ pub use live::{
     ConnState, DocState, DocSync, Follow, LiveProject, ProjectLink, Restored, Synced, Timing,
     WORKSPACE_CHANGED, Workspace, parse_workspaces,
 };
+pub use local::LocalProject;
 pub use paired::PairedProject;
 pub use recent::{
     MAX_RECENT, RecentRemote, forget_remote, load_recent_remote, recent_remote_file,

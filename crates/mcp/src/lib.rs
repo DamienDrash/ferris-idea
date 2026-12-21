@@ -10,10 +10,16 @@ pub mod agent_bench;
 /// binaries run before anything else (`SPEC-0353` v4 behaviour 12c).
 pub use ferris_idea_vault::git_credential::helper_main as vault_git_credential;
 // The Change Sets tool window's calls (SPEC-0340 v3 behaviour 39).
+pub use change_sets::hybrid::HELD_TOOLS;
 pub use change_sets::{WINDOW_CLIENT, WINDOW_TOOLS, for_window as change_sets_for_window};
+pub use ui_tools::{DEVICE_TOOLS as UI_DEVICE_TOOLS, for_device as ui_for_device};
+// A paired device's agent tools in the window (SPEC-0376 v1.3 behaviour 9a).
+mod agent_adapters;
 mod agent_config;
 mod agent_control;
 mod agent_host;
+mod agent_limits;
+mod agent_register;
 mod agent_watch;
 mod agent_worktrees;
 mod ai_inbox;
@@ -23,6 +29,7 @@ mod ai_settings_sessions;
 mod bookmark_tools;
 mod breakpoint_tools;
 mod build_tools;
+mod builder;
 pub mod call;
 pub mod capabilities;
 mod change_sets;
@@ -37,9 +44,13 @@ mod code_style_tools;
 mod container_g_tools;
 mod container_tools;
 mod context_for;
+mod control;
 mod database_tools;
 mod db_access;
 mod debug_tools;
+mod devcontainer_tools;
+pub mod device_window;
+mod dialog_tools;
 pub mod dialogs;
 mod editor_tools;
 pub mod effects;
@@ -56,7 +67,9 @@ pub mod groups;
 pub mod http;
 mod http_script_tools;
 mod ide_status_tools;
+mod identity_tools;
 mod inspection_tools;
+mod knowledge_tools;
 mod kube_g_tools;
 mod memory;
 mod model_servers;
@@ -94,11 +107,14 @@ pub mod tool_list;
 mod ui_driver_tools;
 mod ui_tools;
 pub mod untrusted;
+mod vault_rotate;
 mod vault_tools;
 mod welcome_tools;
 pub mod window;
+pub mod window_actions;
 mod window_state_tools;
 mod window_tools;
+pub mod window_vault;
 
 /// The tool registry `build.rs` writes from the sources (ADR-0035): every tool
 /// router, and every module's rows of the effects table and the open-files lists.
@@ -174,6 +190,9 @@ pub struct IdeServer {
     /// The Ferris IDEA log folder (SPEC-0270); the user's by default.
     log_dir: Option<std::path::PathBuf>,
     ide_settings_file: Option<std::path::PathBuf>,
+    /// A server of its own process reads **Use AI features** from the settings before an agent
+    /// starts (`SPEC-0357` v5.4 behaviour 2a); inside the window the window sets it.
+    reads_ai_switch: bool,
     /// The connectors folder (SPEC-0300); the user's unless tests set one.
     connectors_dir: Option<std::path::PathBuf>,
     /// The folder plugins are loaded from (SPEC-0104).
@@ -213,10 +232,15 @@ pub struct IdeServer {
     window: Option<Arc<dyn window::Window>>,
     /// The answers of this MCP session (SPEC-0053 v4 behaviours 8 and 9).
     session: Arc<std::sync::Mutex<SessionAnswers>>,
+    /// A paired device's call (`SPEC-0324` v10 behaviour 8b): the agent rights its grants give,
+    /// which are then the only rights; nothing is asked in the window. `None` for everyone else.
+    device: Option<Arc<std::collections::BTreeSet<String>>>,
     /// This session's identity and answers for the vault (`SPEC-0353` behaviours 9 and 13).
     vault_session: Arc<vault_tools::VaultSession>,
     /// The vault's folder and key store; tests set them (`SPEC-0353` behaviours 4 and 6).
     vault_place: vault_tools::VaultPlace,
+    /// The identity data of `ferris-idea serve` (`SPEC-0385` behaviour 49); `None` elsewhere.
+    identity: Option<Arc<ferris_idea_identity::service::Identity>>,
     /// How to cancel the `run_sql` call running on a connection, by connection name
     /// (`SPEC-0093` v3 behaviour 12).
     running_sql: Arc<
@@ -228,6 +252,9 @@ pub struct IdeServer {
     offered: Arc<std::sync::Mutex<groups::Offer>>,
     /// The agents hosted over ACP for this workspace (`SPEC-0348`); shared by every clone.
     agent_host: Arc<ferris_idea_core::agent_host::AgentHost>,
+    /// The calls that changed something per client, for the rate limit (`SPEC-0367` behaviour 7);
+    /// shared by every clone.
+    change_rate: Arc<control::Rate>,
     /// Who conducts which hosted agent, at what depth (`SPEC-0349` behaviour 3); shared by every
     /// clone.
     agent_conductors: Arc<ferris_idea_core::agent_control::Conductors>,
@@ -254,6 +281,8 @@ struct SessionAnswers {
     ui_stop_generation: u64,
     /// The session layer of memory (`SPEC-0343` behaviour 1).
     memory: ferris_idea_core::memory::SessionMemory,
+    /// The change set this session's writes are collected into (`SPEC-0340` v5 behaviour 44).
+    collecting: Option<String>,
 }
 
 /// The client and action of the tool call being served, for the question in the window.
@@ -271,6 +300,9 @@ struct CallInfo {
     /// The database permissions decided during the call, one entry per decision (`SPEC-0012`
     /// v3 behaviour 16); they go into the call's one line of the agent log.
     database: std::sync::Arc<std::sync::Mutex<Vec<serde_json::Value>>>,
+    /// What the call left for the session history beside its own line: context packs, gate
+    /// results, change sets, costs (`SPEC-0344` v2 behaviour 7).
+    events: std::sync::Arc<std::sync::Mutex<Vec<ferris_idea_core::session_history::Event>>>,
     /// Cancelled when the client cancels the call (`notifications/cancelled`) or goes away
     /// (`SPEC-0006` v57 behaviour 15).
     cancel: tokio_util::sync::CancellationToken,
@@ -468,7 +500,8 @@ pub struct RemoteBackendArgs {
 /// Arguments of `remote_project_open` (SPEC-0317).
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct RemoteProjectOpenArgs {
-    /// Host alias from `~/.ssh/config` or `[user@]host[:port]`.
+    /// Host alias from `~/.ssh/config` or `[user@]host[:port]`; `local://` is this computer,
+    /// served in the window's process.
     pub host: String,
     /// Absolute project folder on the host.
     pub folder: String,
@@ -2575,7 +2608,7 @@ pub struct PositionArgs {
     pub path: String,
     /// 0-based line.
     pub line: u64,
-    /// 0-based character in the line (Unicode scalar values).
+    /// 0-based character (Unicode scalar values).
     pub character: u64,
 }
 
@@ -2586,7 +2619,7 @@ pub struct CallHierarchyArgs {
     pub path: String,
     /// 0-based line.
     pub line: u64,
-    /// 0-based character in the line (Unicode scalar values).
+    /// 0-based character (Unicode scalar values).
     pub character: u64,
     /// `callers` (who calls the function) or `callees` (what it calls).
     pub direction: String,
@@ -2601,7 +2634,7 @@ pub struct ExtractClassArgs {
     pub path: String,
     /// 0-based line.
     pub line: u64,
-    /// 0-based character in the line (Unicode scalar values).
+    /// 0-based character (Unicode scalar values).
     pub character: u64,
     /// The name of the new type.
     pub name: String,
@@ -2618,7 +2651,7 @@ pub struct PullMembersArgs {
     pub path: String,
     /// 0-based line.
     pub line: u64,
-    /// 0-based character in the line (Unicode scalar values).
+    /// 0-based character (Unicode scalar values).
     pub character: u64,
     /// The direct supertype to pull into; may be left out when there is only one.
     pub target: Option<String>,
@@ -2637,7 +2670,7 @@ pub struct TypeHierarchyArgs {
     pub path: String,
     /// 0-based line.
     pub line: u64,
-    /// 0-based character in the line (Unicode scalar values).
+    /// 0-based character (Unicode scalar values).
     pub character: u64,
     /// `class` (default: superclass chain down to the type, then its subtypes), `supertypes` or
     /// `subtypes`.
@@ -2682,7 +2715,7 @@ pub struct SymbolLocationsArgs {
     pub path: String,
     /// 0-based line.
     pub line: u64,
-    /// 0-based character in the line (Unicode scalar values).
+    /// 0-based character (Unicode scalar values).
     pub character: u64,
     /// `definition`, `references`, `type_definition` or `implementation`.
     pub kind: String,
@@ -2695,7 +2728,7 @@ pub struct FindUsagesArgs {
     pub path: String,
     /// 0-based line.
     pub line: u64,
-    /// 0-based character in the line (Unicode scalar values).
+    /// 0-based character (Unicode scalar values).
     pub character: u64,
     /// Seconds the search may take, 1–60 (default 20); after that the text occurrences are given.
     pub timeout_s: Option<u64>,
@@ -2721,7 +2754,7 @@ pub struct CompleteCodeArgs {
     pub path: String,
     /// 0-based line.
     pub line: u64,
-    /// 0-based character in the line (Unicode scalar values).
+    /// 0-based character (Unicode scalar values).
     pub character: u64,
     /// Most items returned on this page (default 50, at most 500).
     pub limit: Option<usize>,
@@ -2742,7 +2775,7 @@ pub struct SmartCompleteCodeArgs {
     pub path: String,
     /// 0-based line.
     pub line: u64,
-    /// 0-based character in the line (Unicode scalar values).
+    /// 0-based character (Unicode scalar values).
     pub character: u64,
     /// Most items returned (default 50).
     pub limit: Option<usize>,
@@ -3309,8 +3342,7 @@ pub struct RebaseTodoArg {
 pub struct GitFetchArgs {
     /// Remote to fetch (default: all remotes; required with `vault`).
     pub remote: Option<String>,
-    /// A vault handle (`vlt_…`, use `git`) whose value Git gets as the password for the HTTPS
-    /// remote; asked of the person first, never shown to you (`SPEC-0353` behaviour 12c).
+    /// Vault handle (`vlt_…`, use `git`), see the description (`SPEC-0353` behaviour 12c).
     #[serde(default)]
     pub vault: Option<String>,
 }
@@ -3364,8 +3396,7 @@ pub struct GitPullArgs {
     /// (default false).
     #[serde(default)]
     pub reset: Option<bool>,
-    /// A vault handle (`vlt_…`, use `git`) whose value Git gets as the password for the HTTPS
-    /// remote; asked of the person first, never shown to you (`SPEC-0353` behaviour 12c).
+    /// Vault handle (`vlt_…`, use `git`), see the description (`SPEC-0353` behaviour 12c).
     #[serde(default)]
     pub vault: Option<String>,
 }
@@ -3387,8 +3418,7 @@ pub struct GitPushArgs {
     pub target: Option<String>,
     /// Also push the annotated and lightweight tags on the pushed history; current branch only.
     pub tags: Option<bool>,
-    /// A vault handle (`vlt_…`, use `git`) whose value Git gets as the password for the HTTPS
-    /// remote; asked of the person first, never shown to you (`SPEC-0353` behaviour 12c).
+    /// Vault handle (`vlt_…`, use `git`), see the description (`SPEC-0353` behaviour 12c).
     #[serde(default)]
     pub vault: Option<String>,
 }
@@ -3461,7 +3491,7 @@ pub struct RenameSymbolArgs {
     pub path: String,
     /// 0-based line.
     pub line: u64,
-    /// 0-based character in the line (Unicode scalar values).
+    /// 0-based character (Unicode scalar values).
     pub character: u64,
     /// New name.
     pub new_name: String,
@@ -3574,7 +3604,7 @@ pub struct ChangeSignatureArgs {
     pub path: String,
     /// 0-based line of the function's name (declaration or a call).
     pub line: u64,
-    /// 0-based character in the line (Unicode scalar values).
+    /// 0-based character (Unicode scalar values).
     pub character: u64,
     /// The new parameter list without brackets and without the receiver (Rust `self`, Python
     /// `self`/`cls`), e.g. `b: &str, a: i32, flag: bool = false`. Parameters keep their arguments by
@@ -3918,13 +3948,6 @@ pub struct FindToolsArgs {
     pub describe: Option<String>,
 }
 
-/// Arguments of `dialog_decisions` (`SPEC-0281`).
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct DialogDecisionsArgs {
-    /// One dialog's id (e.g. `delete-file`); all dialogs when left out.
-    pub id: Option<String>,
-}
-
 /// Arguments of `run_command`.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct RunCommandArgs {
@@ -3936,9 +3959,9 @@ pub struct RunCommandArgs {
     pub timeout: Option<u64>,
     /// Only show what would run (default true); false runs it and needs the `run` right.
     pub dry_run: Option<bool>,
-    /// Environment variables Ferris IDEA fills from its vault (`SPEC-0353` behaviour 12): variable
-    /// name to handle (`vlt_…`), at most 16. Each use asks the person in the window; the agent
-    /// never sees a value, and output that prints one comes back redacted.
+    /// Refused when not empty (`SPEC-0353` v8 behaviour 12): `run_command` runs outside the
+    /// sandbox, and vault values go only to processes in it. Give them to a hosted agent instead
+    /// (its `env_from_vault`).
     #[serde(default)]
     pub env_from_vault: std::collections::BTreeMap<String, String>,
 }
@@ -4100,483 +4123,8 @@ struct DebugSessions {
     open: std::collections::HashMap<u64, (ferris_idea_debugger::DebugSession, Option<i64>)>,
 }
 
-/// At most this many debug sessions are open at once.
-const MAX_DEBUG_SESSIONS: usize = 4;
 /// Frames returned per stop.
 const DEBUG_FRAMES: usize = 20;
-
-/// Waits for `session` to stop or end, remembers the stopped thread and describes the state with
-/// the output so far (as `debug_resume` answers).
-fn debug_state(
-    session: &mut ferris_idea_debugger::DebugSession,
-    thread: &mut Option<i64>,
-    wait: std::time::Duration,
-) -> Result<serde_json::Value, String> {
-    let mut state = session
-        .wait_state(wait, DEBUG_FRAMES)
-        .map_err(|e| e.to_string())?;
-    name_exception(session, &mut state);
-    *thread = match &state {
-        ferris_idea_debugger::StopState::Stopped { thread_id, .. } => Some(*thread_id),
-        _ => None,
-    };
-    Ok(serde_json::json!({
-        "state": state,
-        "output": session.output(),
-        "console": session.console(),
-    }))
-}
-
-/// A breakpoint for `debug_start`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct DebugBreakpointArg {
-    /// Workspace-relative source file.
-    pub path: String,
-    /// 1-based line.
-    pub line: u64,
-    /// Stop only when this expression is true.
-    pub condition: Option<String>,
-    /// Stop only on this hit count (adapter syntax, e.g. `3` or `>= 3`).
-    pub hit_condition: Option<String>,
-    /// Log this message (`{expr}` interpolated) instead of stopping.
-    pub log_message: Option<String>,
-    /// false keeps the breakpoint out of the session, like a switched-off one (default true).
-    pub enabled: Option<bool>,
-}
-
-/// A line breakpoint of `debug_breakpoints`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct DebugLineBreakpointArg {
-    /// 1-based line.
-    pub line: u64,
-    /// Stop only when this expression is true.
-    pub condition: Option<String>,
-    /// Stop only on this hit count (adapter syntax, e.g. `3` or `>= 3`).
-    pub hit_condition: Option<String>,
-    /// Log this message (`{expr}` interpolated) instead of stopping.
-    pub log_message: Option<String>,
-    /// false keeps the breakpoint out of the session, like a switched-off one (default true).
-    pub enabled: Option<bool>,
-}
-
-/// Arguments of `debug_breakpoints`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct DebugBreakpointsArgs {
-    /// Session id.
-    pub session: u64,
-    /// Workspace-relative source file whose line breakpoints are replaced; omitted: only list.
-    pub path: Option<String>,
-    /// The file's line breakpoints from now on (empty: none). Needs `path`.
-    pub breakpoints: Option<Vec<DebugLineBreakpointArg>>,
-}
-
-/// The line breakpoint a debugging tool was given; text that is empty counts as not given.
-fn source_breakpoint(
-    line: u64,
-    condition: Option<String>,
-    hit_condition: Option<String>,
-    log_message: Option<String>,
-) -> ferris_idea_debugger::SourceBreakpoint {
-    let text = |s: Option<String>| s.filter(|s| !s.trim().is_empty());
-    ferris_idea_debugger::SourceBreakpoint {
-        line,
-        condition: text(condition),
-        hit_condition: text(hit_condition),
-        log_message: text(log_message),
-        ..Default::default()
-    }
-}
-
-/// The exception and function breakpoints a debugging tool was given (`SPEC-0146` behaviour 6),
-/// on top of `base` (the workspace's saved ones, or none): what is not given stays as in `base`.
-fn special_breakpoints(
-    mut base: ferris_idea_debugger::SpecialBreakpoints,
-    exception_breakpoints: Option<&str>,
-    exception_types: Option<&str>,
-    function_breakpoints: Option<&[String]>,
-) -> Result<ferris_idea_debugger::SpecialBreakpoints, McpError> {
-    match exception_breakpoints {
-        None | Some("") => {}
-        Some("none") => (base.caught, base.uncaught) = (false, false),
-        Some("caught") => (base.caught, base.uncaught) = (true, false),
-        Some("uncaught") => (base.caught, base.uncaught) = (false, true),
-        Some("both") => (base.caught, base.uncaught) = (true, true),
-        Some(other) => {
-            return Err(McpError::invalid_params(
-                format!("exception_breakpoints `{other}`: caught, uncaught, both or none"),
-                None,
-            ));
-        }
-    }
-    if let Some(types) = exception_types {
-        base.exception_condition = types.trim().to_owned();
-    }
-    if let Some(functions) = function_breakpoints {
-        base.functions = functions
-            .iter()
-            .filter(|n| !n.trim().is_empty())
-            .map(|name| ferris_idea_debugger::FunctionBreakpoint {
-                name: name.trim().to_owned(),
-                ..ferris_idea_debugger::FunctionBreakpoint::default()
-            })
-            .collect();
-    }
-    Ok(base)
-}
-
-/// Names the exception of a stop on one (`SPEC-0146` behaviour 5): `exception: <type or
-/// description>` where the adapter can tell.
-fn name_exception(
-    session: &mut ferris_idea_debugger::DebugSession,
-    state: &mut ferris_idea_debugger::StopState,
-) {
-    if let ferris_idea_debugger::StopState::Stopped {
-        reason, thread_id, ..
-    } = state
-        && reason == "exception"
-        && let Some(info) = session.exception_info(*thread_id)
-    {
-        *reason = format!("exception: {info}");
-    }
-}
-
-/// Arguments of `debug_start`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct DebugStartArgs {
-    /// Workspace-relative program built with debug information.
-    pub program: String,
-    /// Program arguments.
-    pub args: Option<Vec<String>>,
-    /// Workspace-relative working directory (default the root).
-    pub cwd: Option<String>,
-    /// Breakpoints set before the program runs.
-    pub breakpoints: Option<Vec<DebugBreakpointArg>>,
-    /// Stop at the program entry (default false).
-    pub stop_on_entry: Option<bool>,
-    /// Path pairs [as built, as on disk] so breakpoints bind when the program was built through a
-    /// symbolic link (see `pending_breakpoints` in the state).
-    pub source_map: Option<Vec<Vec<String>>>,
-    /// Seconds to wait for the first stop or the end (default 30, at most 300).
-    pub wait_seconds: Option<u64>,
-    /// Kotlin (SPEC-0132): the main class (e.g. `demo.MainKt`) of the Gradle or Maven project in the
-    /// folder `program`, debugged with kotlin-debug-adapter; build the project first.
-    pub main_class: Option<String>,
-    /// A script of the `package.json` in the folder `program` (SPEC-0168), run with the package's
-    /// manager (`npm run <script>`) under js-debug; its Node.js child processes are debugged.
-    pub npm_script: Option<String>,
-    /// Go (SPEC-0039 v7): debug the tests of the package `program` (its folder or one of its
-    /// files) with Delve instead of running it. A test function's name (`TestAdd`) runs only that
-    /// one, an empty text all tests of the package; `args` then go to the test binary.
-    pub go_test: Option<String>,
-    /// Stop on exceptions (SPEC-0146): `caught` (every thrown one), `uncaught` or `both`.
-    pub exception_breakpoints: Option<String>,
-    /// Only for these exception types, in the adapter's syntax (e.g. `java.lang.NullPointerException`).
-    pub exception_types: Option<String>,
-    /// Stop on entry of these functions or methods (`main`, `Shapes::area`).
-    pub function_breakpoints: Option<Vec<String>>,
-    /// Also set the workspace's saved breakpoints (`saved_breakpoints`), as the window's Debug
-    /// action does: the line breakpoints with their properties, switched-off ones left out, and
-    /// the saved exception, method and field breakpoints where the arguments above give none
-    /// (default false).
-    pub saved_breakpoints: Option<bool>,
-    /// Only show the launch request (default true); false starts it and needs the `debug` right.
-    pub dry_run: Option<bool>,
-}
-
-/// Whether `program` is debugged as Go (SPEC-0039 v7 behaviour 11): a `.go` file, or a folder
-/// with a `go.mod` or Go files.
-fn is_go_program(program: &std::path::Path) -> bool {
-    if program.extension().is_some_and(|e| e == "go") {
-        return true;
-    }
-    program.join("go.mod").is_file()
-        || std::fs::read_dir(program).is_ok_and(|entries| {
-            entries
-                .flatten()
-                .any(|e| e.path().extension().is_some_and(|x| x == "go"))
-        })
-}
-
-/// The words after `go` that `debug_start` stands for: `run <file or folder> <args>`, or for
-/// `go_test` and a `_test.go` file `test -v [-run ^Name$] <folder> [-args <args>]`.
-fn go_words(program: &std::path::Path, test: Option<&str>, args: &[String]) -> Vec<String> {
-    let file = program.extension().is_some_and(|e| e == "go");
-    let test_file = file
-        && program
-            .file_stem()
-            .is_some_and(|s| s.to_string_lossy().ends_with("_test"));
-    if test.is_none() && !test_file {
-        let mut words = vec!["run".to_owned(), program.display().to_string()];
-        words.extend(args.iter().cloned());
-        return words;
-    }
-    let folder = if file {
-        program.parent().unwrap_or(program)
-    } else {
-        program
-    };
-    let mut words = vec!["test".to_owned(), "-v".to_owned()];
-    if let Some(name) = test.map(str::trim).filter(|n| !n.is_empty()) {
-        // A plain name is that test alone; anything else is go's own pattern.
-        let plain = name.chars().all(|c| c.is_alphanumeric() || c == '_');
-        words.push("-run".into());
-        words.push(if plain {
-            format!("^{name}$")
-        } else {
-            name.to_owned()
-        });
-    }
-    words.push(folder.display().to_string());
-    if !args.is_empty() {
-        words.push("-args".into());
-        words.extend(args.iter().cloned());
-    }
-    words
-}
-
-/// Arguments of `debug_processes`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct DebugProcessesArgs {
-    /// Only processes whose name, command line or id contain this (case-insensitive).
-    pub filter: Option<String>,
-    /// At most this many (default 50).
-    pub limit: Option<usize>,
-}
-
-/// Arguments of `debug_attach`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct DebugAttachArgs {
-    /// `native` (lldb-dap), `python` (debugpy), `node` (js-debug), `java` (java-debug, JDWP) or
-    /// `go` (Delve).
-    pub runtime: String,
-    /// Local process id (native, python, node, go).
-    pub pid: Option<u32>,
-    /// Host of a debug port (default 127.0.0.1 when `port` is given).
-    pub host: Option<String>,
-    /// Debug port: JDWP, `debugpy --listen`, `node --inspect`, a gdb-remote server or a
-    /// `dlv --headless` server (on this machine only).
-    pub port: Option<u16>,
-    /// Breakpoints set right after attaching.
-    pub breakpoints: Option<Vec<DebugBreakpointArg>>,
-    /// Stop on exceptions (SPEC-0146): `caught` (every thrown one), `uncaught` or `both`.
-    pub exception_breakpoints: Option<String>,
-    /// Only for these exception types, in the adapter's syntax.
-    pub exception_types: Option<String>,
-    /// Stop on entry of these functions or methods.
-    pub function_breakpoints: Option<Vec<String>>,
-    /// Seconds to wait for the first stop (default 30, at most 300); the program may go on running.
-    pub wait_seconds: Option<u64>,
-    /// Only show the attach request (default true); false attaches and needs the `debug` right.
-    pub dry_run: Option<bool>,
-}
-
-/// Arguments of `debug_resume`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct DebugResumeArgs {
-    /// Session id from `debug_start`.
-    pub session: u64,
-    /// `continue`, `next`, `step_in`, `step_out`, `force_next` (step over without stopping at
-    /// breakpoints), `step_in_target` (with `target`) or `wait` (resume nothing, wait for the
-    /// next stop of a program that is still running).
-    pub action: String,
-    /// The call to step into for `step_in_target`, an id from `debug_step_targets`.
-    pub target: Option<i64>,
-    /// Seconds to wait for the next stop or the end (default 30, at most 300).
-    pub wait_seconds: Option<u64>,
-}
-
-/// Arguments of `debug_pause`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct DebugPauseArgs {
-    /// Session id.
-    pub session: u64,
-    /// Pause every thread (SPEC-0091 v12): java-debug suspends them all, also the others
-    /// while one is stopped.
-    pub all: Option<bool>,
-    /// Seconds to wait for the stop (default 10, at most 300).
-    pub wait_seconds: Option<u64>,
-}
-
-/// Arguments of `debug_run_to_line`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct DebugRunToLineArgs {
-    /// Session id.
-    pub session: u64,
-    /// Workspace-relative source file.
-    pub path: String,
-    /// Line (1-based).
-    pub line: u64,
-    /// Seconds to wait for the next stop or the end (default 30, at most 300).
-    pub wait_seconds: Option<u64>,
-    /// Force Run to Cursor: no stop at other breakpoints on the way (default false).
-    pub force: Option<bool>,
-}
-
-/// Arguments of `debug_step_targets` and `debug_reset_frame`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct DebugFrameArgs {
-    /// Session id.
-    pub session: u64,
-    /// Frame id (default the top frame of the thread that stopped last).
-    pub frame: Option<i64>,
-}
-
-/// Arguments of `debug_completions`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct DebugCompletionsArgs {
-    /// Session id.
-    pub session: u64,
-    /// The expression typed so far.
-    pub text: String,
-    /// 1-based caret column in `text` (default its end).
-    pub column: Option<usize>,
-    /// Frame id (default the top frame of the thread that stopped last).
-    pub frame: Option<i64>,
-}
-
-/// Arguments of `debug_set_variable`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct DebugSetVariableArgs {
-    /// Session id.
-    pub session: u64,
-    /// Name of the variable (or of the field within `reference`).
-    pub name: String,
-    /// New value in the program's language, e.g. `42`.
-    pub value: String,
-    /// Frame id whose local variable is changed (default the top frame of the thread that stopped
-    /// last).
-    pub frame: Option<i64>,
-    /// Reference of a structured variable whose field `name` is changed instead of a local.
-    pub reference: Option<i64>,
-}
-
-/// Arguments of `debug_evaluate`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct DebugEvaluateArgs {
-    /// Session id.
-    pub session: u64,
-    /// Expression in the program's language; with `fragment` several statements.
-    pub expression: String,
-    /// Frame id (default the top frame of the thread that stopped last).
-    pub frame: Option<i64>,
-    /// `watch` (default) or `repl`, the debug console's context: Python statements run too
-    /// (SPEC-0091 v12).
-    pub context: Option<String>,
-    /// A code fragment of several statements; the last one's value is returned (SPEC-0091 v12).
-    pub fragment: Option<bool>,
-}
-
-/// Arguments of `debug_registers`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct DebugRegistersArgs {
-    /// Session id.
-    pub session: u64,
-}
-
-/// Arguments of `debug_memory`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct DebugMemoryArgs {
-    /// Session id.
-    pub session: u64,
-    /// Start address, hexadecimal with 0x (e.g. a register's or a pointer's value).
-    pub address: String,
-    /// Bytes to read (default 256, at most 4096).
-    #[serde(default)]
-    pub count: Option<u64>,
-}
-
-/// Arguments of `debug_disassemble`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct DebugDisassembleArgs {
-    /// Session id.
-    pub session: u64,
-    /// Address, hexadecimal with 0x; default: where the stopped thread's top frame stands.
-    #[serde(default)]
-    pub address: Option<String>,
-    /// Instructions before the address to start with (default 0, at most 256).
-    #[serde(default)]
-    pub before: Option<u64>,
-    /// Instructions to list (default 32, at most 256).
-    #[serde(default)]
-    pub count: Option<u64>,
-}
-
-/// Arguments of `debug_threads`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct DebugThreadsArgs {
-    /// Session id.
-    pub session: u64,
-    /// Frames per suspended thread (default 20, 0 for none).
-    pub frames: Option<usize>,
-}
-
-/// Arguments of `debug_inspect`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct DebugInspectArgs {
-    /// Session id.
-    pub session: u64,
-    /// Expression whose value is inspected.
-    pub expression: String,
-    /// Frame id (default the top frame of the thread that stopped last).
-    pub frame: Option<i64>,
-    /// The objects that refer to the value instead (Python).
-    pub referring: Option<bool>,
-    /// Show the value as `auto`, `decimal`, `hex`, `binary`, `char`, `text`, `elements` or
-    /// `entries`.
-    pub view: Option<String>,
-}
-
-/// Arguments of `debug_hot_swap`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct DebugHotSwapArgs {
-    /// Session id.
-    pub session: u64,
-    /// Workspace-relative sources that changed.
-    pub files: Vec<String>,
-    /// Seconds the build may take (default 60, at most 300).
-    pub wait_seconds: Option<u64>,
-}
-
-/// Arguments of `debug_field_watch`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct DebugFieldWatchArgs {
-    /// Session id.
-    pub session: u64,
-    /// Reference of the object (from `debug_variables` or the locals) whose field is watched.
-    pub reference: i64,
-    /// The field's name.
-    pub name: String,
-    /// `write` (default), `read` or `readWrite`.
-    pub access: Option<String>,
-}
-
-/// Arguments of `debug_renderers`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct DebugRenderersArgs {
-    /// Type to give a renderer (its name or simple name); omitted: only list them.
-    pub r#type: Option<String>,
-    /// Expression shown in place of the value, `this` (Java) or `self` (Python) being the value;
-    /// empty removes the type's renderer.
-    pub expression: Option<String>,
-    /// Only return what would be saved (default true).
-    pub dry_run: Option<bool>,
-}
-
-/// Arguments of `debug_variables`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct DebugVariablesArgs {
-    /// Session id.
-    pub session: u64,
-    /// Variable reference from a previous answer (non-zero).
-    pub reference: i64,
-}
-
-/// Arguments of `debug_stop`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct DebugStopArgs {
-    /// Session id.
-    pub session: u64,
-}
 
 fn dap_error(e: ferris_idea_debugger::DapError) -> McpError {
     McpError::invalid_params(e.to_string(), None)
@@ -4713,7 +4261,170 @@ struct StatementOut {
     text: String,
 }
 
+/// The crate root's tool router: only `find_tools`, the tool that finds the others; every other
+/// tool is in a module with its own router (ADR-0035, ROADMAP M8.8).
 #[tool_router]
+impl IdeServer {
+    #[tool(
+        description = "Finds IDE tools beyond the small core set this session starts with; every tool belongs to a group. Without arguments: the groups with tool counts. With `query` and/or `group`: matching tools with a one-line summary; `enable` adds them to this session's tools. `describe` returns one tool's full description, input schema and annotations (the tool list cuts long ones: `(More: find_tools.)`). Offering a tool grants no right."
+    )]
+    async fn find_tools(
+        &self,
+        Parameters(args): Parameters<FindToolsArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        let group = match args.group.as_deref().map(str::trim) {
+            None | Some("" | "all") => None,
+            Some(name) => Some(
+                groups::Group::from_name(name)
+                    .ok_or_else(|| McpError::invalid_params(groups::unknown_group(name), None))?,
+            ),
+        };
+        if let Some(name) = args.describe.as_deref().map(str::trim) {
+            return self.describe_tool(name, args.enable == Some(true));
+        }
+        let every = args.group.as_deref().map(str::trim) == Some("all");
+        let query = args
+            .query
+            .as_deref()
+            .map(str::trim)
+            .filter(|q| !q.is_empty());
+        if query.is_none() && group.is_none() && !every {
+            if args.enable == Some(true) {
+                return Err(McpError::invalid_params(
+                    "`enable` needs a `query` or a `group`",
+                    None,
+                ));
+            }
+            let offer = self.offer().clone();
+            let all = self.tool_router.list_all();
+            let list: Vec<serde_json::Value> = groups::Group::ALL
+                .iter()
+                .map(|g| {
+                    let names: Vec<&str> = all
+                        .iter()
+                        .map(|t| t.name.as_ref())
+                        .filter(|n| groups::group_of(n) == Some(*g))
+                        .collect();
+                    serde_json::json!({
+                        "name": g.name(),
+                        "description": g.description(),
+                        "tools": names.len(),
+                        "offered": names.iter().filter(|n| offer.offers(n)).count(),
+                    })
+                })
+                .collect();
+            return json_result(serde_json::json!({
+                "groups": list,
+                "offered": all.iter().filter(|t| offer.offers(&t.name)).count(),
+                "tools": all.len(),
+            }));
+        }
+        let found = self.matching_tools(query, group);
+        let limit = args.limit.unwrap_or(20).clamp(1, 100) as usize;
+        let mut enabled = Vec::new();
+        if args.enable == Some(true) {
+            let mut offer = self.offer();
+            for (t, _) in &found {
+                if offer.enable(&t.name) {
+                    enabled.push(t.name.to_string());
+                }
+            }
+        }
+        let offer = self.offer().clone();
+        let tools: Vec<serde_json::Value> = found
+            .iter()
+            .take(limit)
+            .map(|(t, g)| {
+                serde_json::json!({
+                    "name": t.name,
+                    "group": g.name(),
+                    "summary": groups::summary(t.description.as_deref().unwrap_or_default()),
+                    "offered": offer.offers(&t.name),
+                })
+            })
+            .collect();
+        let mut answer = serde_json::json!({
+            "tools": tools,
+            "more": found.len().saturating_sub(limit),
+        });
+        if args.enable == Some(true) {
+            answer["enabled"] = serde_json::json!(enabled);
+        }
+        json_result(answer)
+    }
+
+    /// What this session is offered now.
+    fn offer(&self) -> std::sync::MutexGuard<'_, groups::Offer> {
+        self.offered.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The tools `find_tools` matches: every word of `query` in the name, group or description,
+    /// within `group` (`SPEC-0006` v58 behaviour 19); those whose name holds the words first.
+    fn matching_tools(
+        &self,
+        query: Option<&str>,
+        group: Option<groups::Group>,
+    ) -> Vec<(rmcp::model::Tool, groups::Group)> {
+        let words: Vec<String> = query
+            .unwrap_or_default()
+            .split_whitespace()
+            .map(str::to_lowercase)
+            .collect();
+        let mut found: Vec<(bool, rmcp::model::Tool, groups::Group)> = self
+            .tool_router
+            .list_all()
+            .into_iter()
+            .filter_map(|t| {
+                let g = groups::group_of(&t.name)?;
+                if group.is_some_and(|wanted| wanted != g) {
+                    return None;
+                }
+                let name = t.name.to_lowercase();
+                // The full description, also where `tools/list` cuts it (v60 behaviour 26).
+                let text = format!(
+                    "{name} {} {}",
+                    g.name(),
+                    tool_list::full_description(&t.name)
+                        .unwrap_or_default()
+                        .to_lowercase()
+                );
+                if !words.iter().all(|w| text.contains(w.as_str())) {
+                    return None;
+                }
+                let in_name = !words.is_empty() && words.iter().all(|w| name.contains(w.as_str()));
+                Some((in_name, t, g))
+            })
+            .collect();
+        found.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.name.cmp(&b.1.name)));
+        found.into_iter().map(|(_, t, g)| (t, g)).collect()
+    }
+
+    /// `find_tools` with `describe` (`SPEC-0006` v60 behaviour 26): one tool in full.
+    fn describe_tool(&self, name: &str, enable: bool) -> Result<CallToolResult, McpError> {
+        let tool = self
+            .tool_router
+            .list_all()
+            .into_iter()
+            .find(|t| t.name == name)
+            .ok_or_else(|| {
+                McpError::invalid_params(
+                    format!("unknown tool {name:?}; find it with `query`"),
+                    None,
+                )
+            })?;
+        let enabled = enable && self.offer().enable(name);
+        json_result(serde_json::json!({
+            "name": tool.name,
+            "group": groups::group_of(name).map(groups::Group::name),
+            "description": tool_list::full_description(name),
+            "input_schema": tool.input_schema,
+            "annotations": tool.annotations,
+            "offered": self.offer().offers(name),
+            "enabled": enabled,
+        }))
+    }
+}
+
 impl IdeServer {
     /// Writes a refactoring's edits as one group the server can undo, labelled in the local
     /// history (SPEC-0193 behaviours 1, 2, 7).
@@ -4759,6 +4470,17 @@ impl IdeServer {
         seen: &[(PathBuf, String)],
     ) -> Result<(), McpError> {
         use ferris_idea_languages::undo_group::{self, Group, Part};
+        // A held refactoring holds its edits; one that moves files is refused (`SPEC-0340` v7
+        // behaviours 63 and 64).
+        if change_sets::hybrid::holding() {
+            if !moves.is_empty() {
+                return Err(change_sets::hybrid::not_held(
+                    "a refactoring that moves files",
+                ));
+            }
+            let writes = self.plan_writes(files, seen)?;
+            return self.hold_writes(writes).await;
+        }
         // A renamed file is written on disk, then renamed (SPEC-0220 v3 behaviour 15).
         self.refuse_unsaved(moves.iter().map(|(from, _)| from.as_path()))?;
         let writes = self.plan_writes(files, seen)?;
@@ -4967,288 +4689,12 @@ impl IdeServer {
         ))
     }
 
-    /// Creates a server for `workspace`.
-    pub fn new(workspace: Workspace) -> Self {
-        let permissions = ferris_idea_core::agent_permissions(workspace.root());
-        Self::with_permissions(workspace, permissions)
-    }
-
-    /// Server with explicitly given agent permissions (tests, embedding).
-    pub fn with_permissions(
-        workspace: Workspace,
-        permissions: ferris_idea_core::AgentPermissions,
-    ) -> Self {
-        // Detection follows the project's file types (SPEC-0004 v5 behaviour 12).
-        ferris_idea_languages::file_types::register(workspace.root());
-        let agent_host = ferris_idea_core::agent_host::shared(workspace.root());
-        Self {
-            permissions: Arc::new(permissions),
-            grant_requested_connections: false,
-            record_sessions: false,
-            trust: None,
-            debug_sessions: Arc::default(),
-            undo_groups: Arc::default(),
-            introduced_name: Arc::default(),
-            workspace: Arc::new(workspace),
-            last_snapshot: Arc::default(),
-            history: Arc::default(),
-            backends: Arc::default(),
-            remote_projects: Arc::default(),
-            theme_file: ferris_idea_core::theme_file(),
-            recent_projects_file: ferris_idea_core::recent_projects_file(),
-            recent_remote_file: ferris_idea_core::user_config_dir()
-                .map(|d| ferris_idea_remote::recent_remote_file(&d.join("remote"))),
-            log_dir: ferris_idea_core::logs::log_dir(),
-            ide_settings_file: ferris_idea_core::ide_settings_file(),
-            connectors_dir: ferris_idea_database::connector::connectors_dir(),
-            keymap_file: ferris_idea_core::keymap_file(),
-            window_layouts_file: ferris_idea_ui::window_layouts::layouts_file(),
-            plugins_dir: ferris_idea_plugins::plugins_dir(),
-            plugin_run_file: ferris_idea_plugins::run_permissions_file(),
-            http_session: ferris_idea_http::HttpSession::new(),
-            script_approvals_file: ferris_idea_core::user_config_dir()
-                .map(|d| ferris_idea_http_script::approval::approvals_file(&d)),
-            script_runner: ferris_idea_http_script::Runner::ide().ok(),
-            docker_host: None,
-            kubectl: None,
-            compose_cli: None,
-            ssh_extra: Vec::new(),
-            package_index: None,
-            test_history: ferris_idea_core::user_config_dir()
-                .map(|d| ferris_idea_core::history_dir(&d)),
-            python_tool_path: None,
-            documents: ferris_idea_editor::documents::DocumentRegistry::global().clone(),
-            window: None,
-            session: Arc::default(),
-            vault_session: Arc::default(),
-            vault_place: vault_tools::VaultPlace::default(),
-            running_sql: Arc::default(),
-            tool_offer: groups::Offer::default(),
-            offered: Arc::default(),
-            agent_host,
-            agent_conductors: Arc::new(ferris_idea_core::agent_control::Conductors::new()),
-            tasks: tasks::TaskStore::new(),
-            listeners: subscriptions::Listeners::for_connection(),
-            tool_router: annotated(Self::all_tools()),
-        }
-    }
-
     /// Every tool of the server: the routers `build.rs` found, joined in the order of their names
     /// (ADR-0035). A tool module adds no line here.
     pub(crate) fn all_tools() -> ToolRouter<Self> {
         registry::ROUTERS
             .iter()
             .fold(ToolRouter::new(), |all, (_, router)| all + router())
-    }
-
-    /// Server of the running window: asks the user for missing rights and can quit (SPEC-0053 v4
-    /// behaviour 7, SPEC-0261 v2).
-    pub fn with_window(mut self, window: Arc<dyn window::Window>) -> Self {
-        self.window = Some(window);
-        self
-    }
-
-    /// Server whose vault lies in `dir` with its key in `keys` instead of the user's settings
-    /// folder and the platform's key store (tests; `SPEC-0353`).
-    pub fn with_vault(
-        mut self,
-        dir: std::path::PathBuf,
-        keys: Arc<dyn ferris_idea_vault::KeyStore>,
-    ) -> Self {
-        self.vault_place = vault_tools::VaultPlace {
-            dir: Some(dir),
-            keys: Some(keys),
-        };
-        self
-    }
-
-    /// Server that talks to this Docker daemon and `kubectl` (tests).
-    pub fn with_containers(
-        mut self,
-        docker: Option<ferris_idea_containers::DockerHost>,
-        kubectl: Option<ferris_idea_containers::Kubectl>,
-    ) -> Self {
-        self.docker_host = docker;
-        self.kubectl = kubectl;
-        self
-    }
-
-    /// Server that reads project trust from `settings` instead of this process's (tests, SPEC-0278).
-    pub fn with_trust(mut self, settings: ferris_idea_core::trust::TrustSettings) -> Self {
-        self.trust = Some(settings);
-        self
-    }
-
-    /// For tests of the database tools only: every permission a connection's entry in the
-    /// project file asks for counts as granted by the user, as long as its database file lies
-    /// inside the workspace. The real server reads the user's grant file (`SPEC-0012` v3
-    /// behaviour 1) and never calls this.
-    #[doc(hidden)]
-    pub fn granting_requested_connection_permissions(mut self) -> Self {
-        self.grant_requested_connections = true;
-        self
-    }
-
-    /// Server that writes every tool call to the session history beside its grant file
-    /// (`SPEC-0344` behaviour 4): the stdio server and the window's HTTP server.
-    pub fn recording_sessions(mut self) -> Self {
-        self.record_sessions = true;
-        self
-    }
-
-    /// Server that keeps the test history in `dir` instead of the user's settings folder (tests).
-    pub fn with_test_history(mut self, dir: std::path::PathBuf) -> Self {
-        self.test_history = Some(dir);
-        self
-    }
-
-    /// Server that runs this Compose CLI instead of the one on `PATH` (tests).
-    pub fn with_compose(mut self, cli: ferris_idea_containers::compose::ComposeCli) -> Self {
-        self.compose_cli = Some(cli);
-        self
-    }
-
-    /// Server that reads open files from `documents` instead of the process's registry (tests).
-    pub fn with_documents(
-        mut self,
-        documents: ferris_idea_editor::documents::DocumentRegistry,
-    ) -> Self {
-        self.documents = documents;
-        self
-    }
-
-    /// The same server with the grant file read again (SPEC-0221 behaviour 5): the file this
-    /// server consults, so a server given its own grant file (the window tests, the self-test)
-    /// never reads or writes the user's file for a new session.
-    pub fn with_current_permissions(&self) -> Self {
-        let mut server = self.clone();
-        let root = self.workspace.root();
-        server.permissions = Arc::new(match &self.permissions.file {
-            Some(file) => ferris_idea_core::load_agent_permissions(file, root),
-            None => ferris_idea_core::agent_permissions(root),
-        });
-        // Answers of one session are not carried into the next (SPEC-0053 v4 behaviour 9).
-        server.session = Arc::default();
-        // Nor are the tools one session enabled (SPEC-0006 v58 behaviour 18).
-        server.offered = Arc::new(std::sync::Mutex::new(self.tool_offer.clone()));
-        server
-    }
-
-    /// Server whose tasks live in `store` (an HTTP route's, `SPEC-0221` v5 behaviour 17).
-    pub(crate) fn with_task_store(mut self, store: Arc<tasks::TaskStore>) -> Self {
-        self.tasks = store;
-        self
-    }
-
-    /// Server whose listen streams live in `listeners` (an HTTP route's, `SPEC-0221` v6
-    /// behaviour 23).
-    pub(crate) fn with_listeners(mut self, listeners: Arc<subscriptions::Listeners>) -> Self {
-        self.listeners = listeners;
-        self
-    }
-
-    /// Server whose sessions start with `offer` instead of the core set (`SPEC-0006` v58
-    /// behaviour 18: `ferris-idea mcp --tools`, Ferris IDEA's own clients, tests).
-    pub fn with_tool_offer(mut self, offer: groups::Offer) -> Self {
-        self.offered = Arc::new(std::sync::Mutex::new(offer.clone()));
-        self.tool_offer = offer;
-        self
-    }
-
-    /// What this session is offered now.
-    fn offer(&self) -> std::sync::MutexGuard<'_, groups::Offer> {
-        self.offered.lock().unwrap_or_else(|e| e.into_inner())
-    }
-
-    /// The tools `find_tools` matches: every word of `query` in the name, group or description,
-    /// within `group` (`SPEC-0006` v58 behaviour 19); those whose name holds the words first.
-    fn matching_tools(
-        &self,
-        query: Option<&str>,
-        group: Option<groups::Group>,
-    ) -> Vec<(rmcp::model::Tool, groups::Group)> {
-        let words: Vec<String> = query
-            .unwrap_or_default()
-            .split_whitespace()
-            .map(str::to_lowercase)
-            .collect();
-        let mut found: Vec<(bool, rmcp::model::Tool, groups::Group)> = self
-            .tool_router
-            .list_all()
-            .into_iter()
-            .filter_map(|t| {
-                let g = groups::group_of(&t.name)?;
-                if group.is_some_and(|wanted| wanted != g) {
-                    return None;
-                }
-                let name = t.name.to_lowercase();
-                // The full description, also where `tools/list` cuts it (v60 behaviour 26).
-                let text = format!(
-                    "{name} {} {}",
-                    g.name(),
-                    tool_list::full_description(&t.name)
-                        .unwrap_or_default()
-                        .to_lowercase()
-                );
-                if !words.iter().all(|w| text.contains(w.as_str())) {
-                    return None;
-                }
-                let in_name = !words.is_empty() && words.iter().all(|w| name.contains(w.as_str()));
-                Some((in_name, t, g))
-            })
-            .collect();
-        found.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.name.cmp(&b.1.name)));
-        found.into_iter().map(|(_, t, g)| (t, g)).collect()
-    }
-
-    /// `find_tools` with `describe` (`SPEC-0006` v60 behaviour 26): one tool in full.
-    fn describe_tool(&self, name: &str, enable: bool) -> Result<CallToolResult, McpError> {
-        let tool = self
-            .tool_router
-            .list_all()
-            .into_iter()
-            .find(|t| t.name == name)
-            .ok_or_else(|| {
-                McpError::invalid_params(
-                    format!("unknown tool {name:?}; find it with `query`"),
-                    None,
-                )
-            })?;
-        let enabled = enable && self.offer().enable(name);
-        json_result(serde_json::json!({
-            "name": tool.name,
-            "group": groups::group_of(name).map(groups::Group::name),
-            "description": tool_list::full_description(name),
-            "input_schema": tool.input_schema,
-            "annotations": tool.annotations,
-            "offered": self.offer().offers(name),
-            "enabled": enabled,
-        }))
-    }
-
-    /// The workspace root.
-    pub fn root(&self) -> &Path {
-        self.workspace.root()
-    }
-
-    /// Server that adds these arguments to every `ssh` call (tests).
-    pub fn with_ssh(mut self, extra: Vec<String>) -> Self {
-        self.ssh_extra = extra;
-        self
-    }
-
-    /// Server that searches this package index and caches its names in `cache` (tests).
-    pub fn with_package_index(mut self, index: String, cache: std::path::PathBuf) -> Self {
-        self.package_index = Some((index, cache));
-        self
-    }
-
-    /// The package index and its name cache: PyPI and the user cache unless set for tests.
-    /// Server that looks for Python installers (`uv`, `poetry`) in the folders of `paths` instead
-    /// of the process's `PATH` (tests).
-    pub fn with_python_tool_path(mut self, paths: impl Into<std::ffi::OsString>) -> Self {
-        self.python_tool_path = Some(paths.into());
-        self
     }
 
     fn package_index(&self) -> Result<(String, std::path::PathBuf), McpError> {
@@ -5290,6 +4736,7 @@ impl IdeServer {
                     ferris_idea_remote::HostSpec::Container { .. } => "container exec",
                     ferris_idea_remote::HostSpec::Pod { .. } => "kubernetes exec",
                     ferris_idea_remote::HostSpec::Wsl { .. } => "wsl",
+                    ferris_idea_remote::HostSpec::Local => "in process",
                     _ => "paired channel",
                 },
                 "would": format!("open {} on {label} as a remote project", args.folder),
@@ -5316,6 +4763,13 @@ impl IdeServer {
         if matches!(spec, ferris_idea_remote::HostSpec::Paired { .. }) {
             return Err(McpError::invalid_params(
                 "a paired host opens in a window; this server has none",
+                None,
+            ));
+        }
+        // This computer's folders are served by this server's own tools (SPEC-0317 v12 detail 6).
+        if spec == ferris_idea_remote::HostSpec::Local {
+            return Err(McpError::invalid_params(
+                "local:// opens in a window; this server has none",
                 None,
             ));
         }
@@ -5604,29 +5058,10 @@ impl IdeServer {
         Ok((chosen.name, namespace))
     }
 
-    /// Server that keeps the user's keymap in `file` instead of the user's settings folder (tests).
-    pub fn with_keymap_file(mut self, file: std::path::PathBuf) -> Self {
-        self.keymap_file = Some(file);
-        self
-    }
-
-    /// Server that keeps the named tool window layouts in `file` instead of the user's settings
-    /// folder (tests).
-    pub fn with_window_layouts_file(mut self, file: std::path::PathBuf) -> Self {
-        self.window_layouts_file = Some(file);
-        self
-    }
-
     /// The platform's keymap with the user's changes, as the windows use it.
     fn user_keymap(&self) -> ferris_idea_ui::keymap::Keymap {
         let user = ferris_idea_ui::keymap::KeymapFile::read_user(self.keymap_file.as_deref());
         ferris_idea_ui::keymap::Keymap::bundled_for_platform().with_overrides(&user)
-    }
-
-    /// Uses `dir` instead of the user's connectors folder (tests).
-    pub fn with_connectors_dir(mut self, dir: std::path::PathBuf) -> Self {
-        self.connectors_dir = Some(dir);
-        self
     }
 
     /// The catalogue of this server's connectors folder; refreshes the process-wide one when that
@@ -5639,65 +5074,6 @@ impl IdeServer {
                 self.connectors_dir.as_deref(),
             ))
         }
-    }
-
-    /// Uses `file` instead of the user's IDE settings (tests).
-    pub fn with_ide_settings_file(mut self, file: std::path::PathBuf) -> Self {
-        self.ide_settings_file = Some(file);
-        self
-    }
-
-    /// Server that reads logs from `dir` instead of the user's log folder (tests).
-    pub fn with_log_dir(mut self, dir: std::path::PathBuf) -> Self {
-        self.log_dir = Some(dir);
-        self
-    }
-
-    /// Server that reads the recent projects from `file` instead of the user's settings folder
-    /// (tests).
-    pub fn with_recent_projects_file(mut self, file: std::path::PathBuf) -> Self {
-        self.recent_projects_file = Some(file);
-        self
-    }
-
-    /// Server that reads the recent remote projects from `file` instead of the user's settings
-    /// folder (tests).
-    pub fn with_recent_remote_file(mut self, file: std::path::PathBuf) -> Self {
-        self.recent_remote_file = Some(file);
-        self
-    }
-
-    /// Server that keeps the chosen theme in `file` instead of the user's settings folder (tests).
-    pub fn with_theme_file(mut self, file: std::path::PathBuf) -> Self {
-        self.theme_file = Some(file);
-        self
-    }
-
-    /// Loads plugins from `dir` instead of the user's plugins folder (tests).
-    pub fn with_plugins_dir(mut self, dir: PathBuf) -> Self {
-        self.plugins_dir = Some(dir);
-        self
-    }
-
-    /// Reads the approvals of response handler scripts from `file` instead of the user's settings
-    /// folder (tests; SPEC-0046 v7 behaviour 13).
-    pub fn with_script_approvals_file(mut self, file: PathBuf) -> Self {
-        self.script_approvals_file = Some(file);
-        self
-    }
-
-    /// Runs approved response handler scripts with `runner` instead of `ferris-idea http-script`
-    /// (tests).
-    pub fn with_script_runner(mut self, runner: ferris_idea_http_script::Runner) -> Self {
-        self.script_runner = Some(runner);
-        self
-    }
-
-    /// Reads "always allow" of plugin commands from `file` instead of the user's settings folder
-    /// (tests).
-    pub fn with_plugin_run_file(mut self, file: PathBuf) -> Self {
-        self.plugin_run_file = Some(file);
-        self
     }
 
     /// The plugins' run configuration types with their suggestions for this workspace
@@ -5793,111 +5169,6 @@ impl IdeServer {
         ferris_idea_plugins::action_list(&self.installed_plugins().0)
     }
 
-    #[tool(
-        description = "The modal dialogs of the IDE and how to make each of their decisions without the window: id, title, spec, whether it is a native alert or drawn by Ferris IDEA, and per answer the MCP tool with the arguments that matter, or why an answer is reserved for the user. Every tool also runs from a shell as `ferris-idea call <folder> <tool> '<json arguments>'`. With `id`, one dialog."
-    )]
-    async fn dialog_decisions(
-        &self,
-        Parameters(args): Parameters<DialogDecisionsArgs>,
-    ) -> Result<CallToolResult, McpError> {
-        let list: Vec<&dialogs::Dialog> = match args.id.as_deref() {
-            None => dialogs::DIALOGS.iter().collect(),
-            Some(id) => vec![dialogs::find(id).ok_or_else(|| {
-                let ids: Vec<&str> = dialogs::DIALOGS.iter().map(|d| d.id).collect();
-                McpError::invalid_params(format!("no dialog {id}; known: {}", ids.join(", ")), None)
-            })?],
-        };
-        json_result(serde_json::json!({ "dialogs": list, "command_line": dialogs::CLI }))
-    }
-
-    #[tool(
-        description = "Finds IDE tools beyond the small core set this session starts with; every tool belongs to a group. Without arguments: the groups with tool counts. With `query` and/or `group`: matching tools with a one-line summary; `enable` adds them to this session's tools. `describe` returns one tool's full description, input schema and annotations (the tool list cuts descriptions over 1200 characters). Offering a tool grants no right."
-    )]
-    async fn find_tools(
-        &self,
-        Parameters(args): Parameters<FindToolsArgs>,
-    ) -> Result<CallToolResult, McpError> {
-        let group = match args.group.as_deref().map(str::trim) {
-            None | Some("" | "all") => None,
-            Some(name) => Some(
-                groups::Group::from_name(name)
-                    .ok_or_else(|| McpError::invalid_params(groups::unknown_group(name), None))?,
-            ),
-        };
-        if let Some(name) = args.describe.as_deref().map(str::trim) {
-            return self.describe_tool(name, args.enable == Some(true));
-        }
-        let every = args.group.as_deref().map(str::trim) == Some("all");
-        let query = args
-            .query
-            .as_deref()
-            .map(str::trim)
-            .filter(|q| !q.is_empty());
-        if query.is_none() && group.is_none() && !every {
-            if args.enable == Some(true) {
-                return Err(McpError::invalid_params(
-                    "`enable` needs a `query` or a `group`",
-                    None,
-                ));
-            }
-            let offer = self.offer().clone();
-            let all = self.tool_router.list_all();
-            let list: Vec<serde_json::Value> = groups::Group::ALL
-                .iter()
-                .map(|g| {
-                    let names: Vec<&str> = all
-                        .iter()
-                        .map(|t| t.name.as_ref())
-                        .filter(|n| groups::group_of(n) == Some(*g))
-                        .collect();
-                    serde_json::json!({
-                        "name": g.name(),
-                        "description": g.description(),
-                        "tools": names.len(),
-                        "offered": names.iter().filter(|n| offer.offers(n)).count(),
-                    })
-                })
-                .collect();
-            return json_result(serde_json::json!({
-                "groups": list,
-                "offered": all.iter().filter(|t| offer.offers(&t.name)).count(),
-                "tools": all.len(),
-            }));
-        }
-        let found = self.matching_tools(query, group);
-        let limit = args.limit.unwrap_or(20).clamp(1, 100) as usize;
-        let mut enabled = Vec::new();
-        if args.enable == Some(true) {
-            let mut offer = self.offer();
-            for (t, _) in &found {
-                if offer.enable(&t.name) {
-                    enabled.push(t.name.to_string());
-                }
-            }
-        }
-        let offer = self.offer().clone();
-        let tools: Vec<serde_json::Value> = found
-            .iter()
-            .take(limit)
-            .map(|(t, g)| {
-                serde_json::json!({
-                    "name": t.name,
-                    "group": g.name(),
-                    "summary": groups::summary(t.description.as_deref().unwrap_or_default()),
-                    "offered": offer.offers(&t.name),
-                })
-            })
-            .collect();
-        let mut answer = serde_json::json!({
-            "tools": tools,
-            "more": found.len().saturating_sub(limit),
-        });
-        if args.enable == Some(true) {
-            answer["enabled"] = serde_json::json!(enabled);
-        }
-        json_result(answer)
-    }
-
     /// A path given to the file-format tools: absolute, or relative to the workspace.
     /// The existing file `path` (workspace-relative, or absolute inside the workspace) as an
     /// absolute path; a path outside the workspace (also through `..` or a link), a folder and a
@@ -5934,16 +5205,6 @@ impl IdeServer {
         } else {
             self.workspace.root().join(p)
         }
-    }
-
-    #[tool(
-        description = "Debug adapters (Debug Adapter Protocol) Ferris IDEA knows: name, languages, start command when installed, and whether this machine lets a debugger run without a password prompt."
-    )]
-    async fn debug_adapters(&self) -> Result<CallToolResult, McpError> {
-        json_result(serde_json::json!({
-            "adapters": ferris_idea_debugger::known_adapters(),
-            "can_debug_unattended": ferris_idea_debugger::can_debug_unattended(),
-        }))
     }
 }
 
@@ -6536,7 +5797,11 @@ impl IdeServer {
     }
 
     fn source(&self, relative: &str) -> Result<(PathBuf, PathBuf), McpError> {
-        let file = self.resolve(relative)?;
+        // A held call also reaches a file its held set would create (`SPEC-0340` v7 behaviour 63).
+        let file = match self.resolve(relative) {
+            Ok(file) => file,
+            Err(e) => self.held_new_file(relative).ok_or(e)?,
+        };
         let root = self
             .workspace
             .root()
@@ -6549,6 +5814,15 @@ impl IdeServer {
     /// (`SPEC-0220` v2 behaviour 8). A tool that computes its change from this text writes it with
     /// [`Self::write_document`].
     fn read_document(&self, file: &Path) -> Result<String, McpError> {
+        // A held call computes on the agent's pending text (`SPEC-0340` v6 behaviour 51).
+        if let Some(held) = self.held_text(file) {
+            return held;
+        }
+        self.read_shown(file)
+    }
+
+    /// The text of `file` as the window shows it, saved or not.
+    fn read_shown(&self, file: &Path) -> Result<String, McpError> {
         match self.documents.get(file) {
             Some(doc) => Ok(doc.text.to_string()),
             None => std::fs::read_to_string(file)
@@ -6631,6 +5905,13 @@ impl IdeServer {
         let applied = !dry_run.unwrap_or(true);
         if applied {
             self.require(ferris_idea_core::Grant::Write).await?;
+            // The ignore file and the profile are not project text a set holds (`SPEC-0340` v7
+            // behaviour 64).
+            if change_sets::hybrid::holding() {
+                return Err(change_sets::hybrid::not_held(
+                    "keeping a finding in the ignore file or the inspection profile",
+                ));
+            }
         }
         let (kept, written) = match &keep {
             Keep::Ignore { rule, text } => {
@@ -6672,6 +5953,25 @@ impl IdeServer {
     /// it had no unsaved changes; one whose shown text is no longer `old` is refused (unsaved
     /// changes, or a change meanwhile). A file not open is written to disk if it still holds `old`.
     async fn write_document(&self, file: &Path, old: &str, new: &str) -> Result<(), McpError> {
+        // While hybrid mode holds the call, nothing is written (`SPEC-0340` v6 behaviour 51).
+        if change_sets::hybrid::holding() {
+            return self
+                .hold_writes(vec![(file.to_path_buf(), old.to_owned(), new.to_owned())])
+                .await;
+        }
+        self.write_document_only(file, old, new).await?;
+        // A session that collects records the write in its change set (`SPEC-0340` v5).
+        self.collect_written(vec![(
+            file.to_path_buf(),
+            Some(old.to_owned()),
+            Some(new.to_owned()),
+        )])
+        .await;
+        Ok(())
+    }
+
+    /// [`Self::write_document`] without collecting it into a change set.
+    async fn write_document_only(&self, file: &Path, old: &str, new: &str) -> Result<(), McpError> {
         let Some(doc) = self.documents.get(file) else {
             return write_unchanged(file, old, new);
         };
@@ -6845,6 +6145,29 @@ impl IdeServer {
         name: Option<&str>,
         save_all: bool,
     ) -> Result<(), McpError> {
+        // While hybrid mode holds the call, nothing is written (`SPEC-0340` v6 behaviour 51).
+        if change_sets::hybrid::holding() {
+            return self.hold_writes(writes.to_vec()).await;
+        }
+        self.write_documents_only(writes, name, save_all).await?;
+        // A session that collects records the change in its change set (`SPEC-0340` v5).
+        self.collect_written(
+            writes
+                .iter()
+                .map(|(p, old, new)| (p.clone(), Some(old.clone()), Some(new.clone())))
+                .collect(),
+        )
+        .await;
+        Ok(())
+    }
+
+    /// [`Self::write_documents_saving`] without collecting it into a change set.
+    async fn write_documents_only(
+        &self,
+        writes: &[(PathBuf, String, String)],
+        name: Option<&str>,
+        save_all: bool,
+    ) -> Result<(), McpError> {
         let mut open = Vec::new();
         let mut on_disk = Vec::new();
         for (path, old, new) in writes {
@@ -6962,6 +6285,11 @@ impl IdeServer {
         writes: &[(PathBuf, String, String)],
         save_all: bool,
     ) -> Result<(), McpError> {
+        // While hybrid mode holds the call, the change is held, not recorded or written
+        // (`SPEC-0340` v7 behaviour 63).
+        if change_sets::hybrid::holding() {
+            return self.hold_writes(writes.to_vec()).await;
+        }
         use ferris_idea_languages::undo_group;
         let changed: Vec<(PathBuf, String, String)> = writes
             .iter()
@@ -7094,7 +6422,7 @@ fn values(map: &BTreeMap<String, serde_json::Value>) -> ferris_idea_database::Va
 /// Opens a session for an agent's call on `profile`, which was read from its workspace
 /// ([`IdeServer::agent_connection`]): what the session reaches through a file database stays
 /// inside that workspace (`SPEC-0012` v3 behaviour 15).
-async fn open_session_with(
+pub(crate) async fn open_session_with(
     profile: &ConnectionProfile,
     credentials: &ferris_idea_database::Credentials,
 ) -> Result<Session, McpError> {
@@ -7797,6 +7125,21 @@ impl IdeServer {
     }
 
     async fn require_unnoted(&self, grant: ferris_idea_core::Grant) -> Result<(), McpError> {
+        // A device's call has its grants only; nothing is asked (SPEC-0324 v10 behaviour 8b).
+        if let Some(device) = &self.device {
+            return if device.contains(grant.name()) {
+                Ok(())
+            } else {
+                Err(McpError::invalid_params(
+                    format!(
+                        "not_granted: the device has no right for `{}` ({})",
+                        grant.name(),
+                        grant.meaning()
+                    ),
+                    Some(serde_json::json!({"code": "not_granted", "right": grant.name()})),
+                ))
+            };
+        }
         if self.permissions.allows(grant) {
             return Ok(());
         }
@@ -7887,6 +7230,7 @@ impl IdeServer {
             action: "(unknown)".into(),
             rights: Default::default(),
             database: Default::default(),
+            events: Default::default(),
             cancel: Default::default(),
         });
         let (reply, answer) = tokio::sync::oneshot::channel();
@@ -8600,6 +7944,7 @@ pub async fn serve_stdio_offering(
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let server = IdeServer::new(workspace)
         .with_tool_offer(offer)
+        .reading_ai_switch()
         .recording_sessions();
     server.start_schedule_beat();
     let service = server.serve(rmcp::transport::stdio()).await?;

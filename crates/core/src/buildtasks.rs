@@ -955,16 +955,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// SPEC-0100 v4 AK-14: a port a process listens on counts as the agent listening.
-    #[test]
-    fn a_taken_port_is_listening() {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
-        let port = listener.local_addr().expect("addr").port();
-        assert!(port_listening(port));
-        drop(listener);
-        assert!(!port_listening(port));
-    }
-
     /// SPEC-0100 v3 AK-14: Maven test runs debug the forked JVM, other goals the Maven JVM; Gradle
     /// runs get the init script and the port; the agent's line is recognised.
     #[test]

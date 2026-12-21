@@ -1,6 +1,12 @@
 # SPEC-0340: Change sets as the unit of an agent's work
 
-- **Version:** 4 · **Date:** 2026-12-09 (v4: plan item 2 completed, a hosted agent commits
+- **Version:** 7.1 · **Date:** 2026-12-20 (v7.1: the attribution records are written under a
+  lock and owner-only, behaviour 56; v7: the other editing tools and creating, deleting
+  and renaming a plain file are held too, behaviours 63–65, AK-16 and AK-17; v6: hybrid mode and attribution, ROADMAP M11.5: while
+  the person's hybrid mode is on, an agent's writes are held as pending files of its held set
+  instead of reaching the disk, and every line an agent wrote keeps its author across undo and
+  save, behaviours 49–62, AK-12 to AK-15; v5: plan item 3, a session's writes by the other
+  editing tools are collected into its change set, behaviours 44–48, AK-10 and AK-11; v4: plan item 2 completed, a hosted agent commits
   from its worktree, SPEC-0348 v7 behaviour 48, and removing takes its commits first, behaviour
   32; v3: the Change Sets tool window, behaviours 35–43, AK-8 and AK-9, item 1 of the plan; v2.1:
   plan item 2, hosted agents in their worktree, done in SPEC-0348 v6 behaviour 47 except committing
@@ -16,7 +22,8 @@
   windows), SPEC-0085 v2 (the colours of diff rows), SPEC-0319 behaviours 33 and 35 (secret
   values and effects in the UI driver's tree). No observation of the reference: the reference has no
   change sets for agents.
-- **Feature matrix rows:** none (ROADMAP M19.4, extends M11.5; harness phase after 1.0).
+- **Feature matrix rows:** none (ROADMAP M19.4, extends M11.5; harness phase after 1.0; since v6
+  ROADMAP M11.5 itself).
 
 ## Purpose
 An agent's edits should not land in the project file by file as they are made. They form a change
@@ -223,6 +230,151 @@ needs no right to write: an agent that may only read can still hand over a finis
 43. While a call runs, the buttons of the window are disabled, so one action is made at a time.
     [GEN]
 
+### Collecting the writes of other tools (v5)
+44. `change_set_begin` with `collect = true`, or `change_set_edit` with `id` and `collect = true`,
+    makes the set the MCP session's collecting set; `change_set_edit` with `collect = false` stops
+    collecting into it. A session collects into one set at a time, the latest named; collecting
+    lasts as long as the session. `change_set_status` without `id` names the session's
+    `collecting` set. Starting and stopping needs no right: it writes nothing but the set's
+    record. [ADR-0023 rule 6]
+45. While a session collects, every file another tool writes for one of its calls is recorded in
+    the set as `applied`: its base is the text before the write, its proposed text the text after,
+    all its hunks applied, the hash of the text written kept (behaviour 14) and no local-history
+    revision of its own (the tool records what it records; undoing writes the base back through
+    the editor or onto the disk, behaviour 18). A file the set already holds as applied and that
+    still has the text the set recorded keeps its base and takes the new text; any other entry of
+    the path is replaced. A file written back to its base leaves the set. The write itself is
+    unchanged: it is not held back for review, and a failure to record it undoes nothing but
+    leaves a line in the agent log. [ADR-0023 rule 6, SPEC-0220]
+46. The writes collected are the ones of the shared write paths, which every tool of the
+    `SPEC-0220` buffer list uses (`replace_text_in_file`, `apply_patch`, `apply_code_action`,
+    `apply_context_action`, `fix_inspection`, `format_file`, `rename_symbol`, `change_signature`,
+    the other refactorings and their undo and redo, `git_line_change`, `git_rollback`,
+    `git_resolve_conflict`, `restore_local_revision`, `safe_delete`, the code-style tools and the
+    rest of that list), and the file tools: `create_file` (a new file), `delete_file` (each plain
+    file deleted, with its text read before) and `rename_file` of a file (the old path deleted,
+    the new one created). The tools' writes of their own records, settings and new folders (the
+    own-files list of `SPEC-0220`), Git operations of the working tree as a whole (`git_merge`,
+    `git_pull`, `git_rebase`, `git_switch_branch`, `git_stash` …: their unit is a commit, taken
+    back through Git), folders deleted, copied or moved whole, the plain transfers of `copy_file`
+    and `move_file` and the exports are not collected. The change-set tools' own writes
+    (applying, undoing) are never collected. [SPEC-0220]
+47. A file is not collected when it lies outside the workspace or in `.ferris-idea/` or `.git/`,
+    when its name commonly holds secrets (its text would be copied into the set's record,
+    SPEC-0053 v6 behaviour 10), when a text is larger than 2 MiB or when the set holds 500 files;
+    such a file is named in an event `not collected <tool>` of the set, never with its text.
+    [ADR-0023 rule 7]
+48. The set notes each collection as an event `collect <tool>` with the caller and the files, so
+    the window (behaviours 35–43) and `change_set_status` show which tool wrote what.
+    [SPEC-0053]
+
+### Hybrid mode (v6)
+49. Hybrid mode is the person's switch that nothing an agent writes reaches the disk before the
+    person accepted it. It is one file `hybrid-mode.json` beside the grant file (SPEC-0053), owner
+    only, holding when and by whom it was turned on and `allow_runs`; it applies to every workspace
+    the agents of that settings folder work in. A missing file is off; a file that cannot be read
+    or parsed counts as on without `allow_runs` (rule 12). Every turn on and off is a line of
+    `hybrid-mode-log.jsonl` beside it. A server without a grant file (the window's own calls,
+    behaviour 40) is never in hybrid mode. [ADR-0023 rule 6, SPEC-0367 behaviour 1]
+50. While hybrid mode is on, a tool call of an MCP client that would change something (its row in
+    the effects table names a change and the call is no dry run) is decided before the tool runs:
+    a **held tool** runs held (behaviour 51); a tool that writes only Ferris IDEA's own records
+    (`OwnRecords`: `change_set_begin`, `change_set_edit`, `change_set_reject`, `local_history`),
+    `hybrid_mode_set` and the stop tools run as usual; a tool that changes only the window, a
+    database or the network runs as usual under its own rights; every other one (files,
+    the repository, settings, a remote host, and processes unless `allow_runs`) is refused with
+    `refused: hybrid_mode: …`, naming `change_set_edit` as the way to propose a file. Accepting
+    and undoing (`change_set_apply`, `change_set_undo` with `dry_run = false`) are therefore the
+    person's, in the window. [ADR-0023 rules 6 and 7]
+51. The held tools of v6 are `replace_text_in_file` and `apply_patch`. A held call computes on the
+    agent's view: a file its held set holds as pending is read as its proposed text, any other as
+    the window shows it. What the tool would write is not written: each file becomes a pending
+    file of the agent's held set, its base the text it has now, its proposed text the tool's
+    result; a file already pending takes the new text on top. A file whose view changed between
+    reading and holding, one outside the workspace or in `.ferris-idea/` or `.git/`, one whose
+    name commonly holds secrets, or a text over 2 MiB refuses the whole call and nothing is held.
+    [SPEC-0220, behaviours 5–7]
+52. The agent's **held set** is the newest set named `Held for review` whose agent is the MCP
+    client (name and version) and that has pending files and holds none of the call's files as
+    applied, rejected or undone; else a new one is begun with that name and agent. Each held call
+    leaves an event `hold <tool>` naming the caller and, when known, its session
+    (`<client> (session <id>)`) and the files. [ADR-0023 rule 6, SPEC-0344]
+53. The answer of a held call is the tool's own, with `_meta["ferris-idea/held"]` and one more
+    content item saying that the change is held for review in the set (`change_set`, `files`):
+    the tool's `applied` means held then. [ADR-0008]
+54. The person reviews a held set as any set (behaviours 35–43): the window accepts or rejects
+    it per hunk, file or set; nothing of it is written before. [ADR-0023 rule 6]
+55. MCP tools: `hybrid_mode` reads whether hybrid mode is on, since when, by whom, `allow_runs`
+    and which tools are held; it needs no right. `hybrid_mode_set` with `on: true` turns it on
+    (right `settings`; an existing switch keeps its `allow_runs`); with `on: false` it asks the
+    person in the window for this call only and turns it off only on their Allow; without a
+    window or an answer it is refused. `allow_runs` is set by the person in the window only, not
+    through a tool. [ADR-0008, SPEC-0053]
+
+### Attribution (v6)
+56. Ferris IDEA keeps who wrote each line an agent wrote: per workspace-relative file a record of
+    the line hashes of the text after the last agent write (the first 16 hex digits of each line's
+    SHA-256, without its line end) with each line's author or none. An author is the `agent`
+    (MCP client name and version, or a set's agent), the `session` when known, the `change_set`
+    when the lines came from a set, and the time. The records are one file
+    `.ferris-idea/attribution.json`, machine-local like the sets; at most 1000 files are kept, the
+    longest unchanged go first. No line text is stored. Since v7.1 the file is owner-only and each
+    write reads, changes and writes it whole under a lock beside it (`attribution.json.lock`,
+    waiting at most 10 s), so writes of calls side by side or of several servers of the workspace
+    lose no record; a write that does not get the lock is a failure of behaviour 59.
+    [ADR-0023 rule 6, GEN]
+57. A file's attribution is computed against its text as the window shows it now: the record's
+    lines are matched to the current lines in order (a line diff of the hashes); a matched line has
+    the author it had, every other line has none. So an undo in the editor that takes an agent's
+    lines away shows them unattributed, and a redo that brings them back shows their author
+    again; saving, closing and reopening the file or the program change nothing; a line the
+    person edits loses its agent author. [SPEC-0044, GEN]
+58. An agent write records its author: a write by a tool of an MCP call through the shared write
+    paths (behaviour 46's list, collected or not) and the file `create_file` makes are attributed
+    to the call's client and session; applying a set's files (behaviours 12–14) to the set's agent and the set,
+    whoever accepts. The lines that stayed the same keep the authors they had; the lines the write
+    added or changed get the new author; a new file is attributed whole. A deletion or an undo
+    records nothing. A file outside the workspace, in `.ferris-idea/` or `.git/`, whose name
+    commonly holds secrets or larger than 2 MiB is not attributed. [ADR-0023 rule 6]
+59. A failure to record an attribution never undoes the write; it leaves a line in the agent log.
+    [SPEC-0053]
+60. MCP tool `change_attribution` (`path`) returns, for the file as the window shows it, its
+    `lines`, the `spans` of consecutive lines with the same author (1-based `start` and `end`,
+    `agent`, `session`, `change_set`, `time`) and the count of `attributed` lines. Read only; a
+    file whose name commonly holds secrets needs `secret-read`. [ADR-0008]
+61. Agents hosted by Ferris IDEA write in their own worktree and reach the project through a set
+    (`agent_worktree_integrate`, SPEC-0365), and the ACP client offers them no file writes: hybrid
+    mode and the attribution cover them through that set. [SPEC-0348 behaviour 47]
+62. Not yet held in v6: the other tools of the `SPEC-0220` buffer list, `create_file`,
+    `delete_file`, `rename_file` (held since v7, behaviour 63); the window's switch and its gutter
+    of authors come with the window's part of ROADMAP M11.5. [GEN]
+
+### More held tools (v7)
+63. Held as well are the tools of the `SPEC-0220` buffer list that change only the text of project
+    files: `apply_code_action`, `change_signature`, `compare_files`, `delegate_methods`,
+    `eslint_file`, `extract_interface`, `extract_superclass`, `fix_inspection`, `format_file`,
+    `generate_code`, `optimize_imports`, `override_methods`, `prettier_file`, `pull_members_up`,
+    `rename_symbol`, `resource_bundle`, `safe_delete`, `suppress_inspection`, `surround_with` and
+    `update_copyright`; and the file tools for a plain file: `create_file` holds the new file with
+    its text or its kind's template, `delete_file` holds each file as deleted, `rename_file` holds
+    the file as deleted and its new name as a new file. Every write of such a call goes through
+    the shared write paths, which hold it (behaviour 51); a writer that would write past them
+    first checks whether the call is held and holds or refuses instead. A file the held set would
+    create and the call deletes leaves the set. [SPEC-0220, behaviour 46]
+64. A held call that would change what a set cannot hold is refused with
+    `refused: hybrid_mode: … cannot be held for review`, nothing written or held: a refactoring
+    that moves files (a renamed Java type), a new folder, deleting or renaming a folder, a link or
+    a file that is not text, a text over 2 MiB, keeping a finding in the ignore file or the
+    inspection profile. A tool that plans on the text the window shows (language-server
+    refactorings, formatting) and changes a file the held set holds as pending is refused as
+    changed since the tool read it; the agent then edits it with the text tools or the person
+    reviews first. [ADR-0023 rule 7]
+65. Still refused while hybrid mode is on, because they change Git, the local history, settings or
+    run programs besides files: `apply_context_action`, `git_line_change`, `git_resolve_conflict`,
+    `git_rollback`, `restore_local_revision`, `undo_refactoring`, `redo_refactoring`, `move_file`,
+    `copy_file`, `file_properties`, `rename_sql_object`, `agent_config_export` and the change-set
+    tools that write. [ADR-0023 rule 6]
+
 ## Acceptance criteria
 - **AK-1** Given a base and a proposed text with three separate changes, when the hunks are read
   and two of them are applied, then the hunks are numbered in file order with their kinds and
@@ -267,6 +419,48 @@ needs no right to write: an agent that may only read can still hand over a finis
   restores the base, a tool other than the change-set tools is refused, and the same apply by the
   client is refused for want of `write` (behaviours 39 and 40).
 
+- **AK-10 (v5)** Given a session that writes `src/app.py` before it collects, then begins a set
+  with `collect = true`, replaces two lines of `src/app.py` in two calls and applies a patch of
+  two files, then no set holds the first write, the set holds three applied files matching what
+  was written, `src/app.py` has one hunk from the text before the first collected write, the
+  events name `collect replace_text_in_file` and `collect apply_patch`, undoing restores all
+  three files, and after `collect = false` a write is no longer collected (behaviours 44–46, 48).
+- **AK-11 (v5)** Given a collecting session with `secret-read`, when it creates a file, renames
+  one, deletes one and edits `.env`, then the set holds the new file, the renamed file as deleted
+  and new, the deleted file, and not `.env`, whose text is nowhere in the set's record but which
+  an event `not collected replace_text_in_file` names; undoing restores every file
+  (behaviours 46 and 47).
+
+- **AK-12 (v6)** Given a grant file without the hybrid file, then with it, and with a broken one,
+  when the switch is read, then it is off, on with its time, `by` and `allow_runs`, and on without
+  `allow_runs`; turning it on and off are lines of the log, the files owner-only (behaviour 49).
+- **AK-13 (v6)** Given hybrid mode on and a client with `write`, when it replaces text in a file
+  twice and applies a patch, then no file changes on disk, the client's held set holds the files
+  pending with the second replacement on top of the first, the answers carry
+  `_meta["ferris-idea/held"]`, `create_file`, `change_set_apply` with `dry_run = false` and a
+  command run are refused naming `hybrid_mode`, `change_set_edit` and dry runs still work, a
+  file named like `.env` refuses the call, and after the window's call applies one hunk the file
+  holds the base with exactly that hunk (behaviours 50–54).
+- **AK-14 (v6)** Given a record of an agent's write over a base, when the attribution is read
+  against the written text, a text with one of the agent's lines changed by the person, the base
+  (an undo) and the written text again (a redo), then the agent's lines carry the agent, the
+  changed line none, the base none, and the redo the agent again; a second agent's write keeps
+  the first agent's untouched lines; with more than 1000 files the oldest record goes
+  (behaviours 56, 57).
+- **AK-15 (v6)** Given a client that writes a file directly and a held set accepted in the window,
+  when `change_attribution` reads the files, then the direct write's lines name the client, the
+  accepted lines name the set's agent and the set, and `hybrid_mode`/`hybrid_mode_set` read and
+  turn on the switch, `on: false` without a window being refused (behaviours 55, 58, 60).
+
+- **AK-16 (v7)** Given hybrid mode on, when a client creates a file, edits it with
+  `replace_text_in_file`, renames another, deletes a third and then deletes the file it created,
+  then no file changes on disk, the held set holds the renamed file as deleted and new and the
+  deleted file, not the created one; a new folder and renaming a folder are refused naming
+  `cannot be held` (behaviours 63 and 64).
+- **AK-17 (v7)** Given the sources of the MCP server, when the code of every held tool is followed
+  through its helpers, then it writes files only through the shared write paths or through a
+  writer that checks first whether the call is held (behaviour 63).
+
 ## Out of scope
 - Since v3 the window has its review view (behaviours 35–43). Not yet: reading the sets again by
   itself when an agent changes one (Refresh does it), and a side-by-side diff of a whole file.
@@ -276,8 +470,9 @@ needs no right to write: an agent that may only read can still hand over a finis
   in the main repository (`.git/worktrees/<name>/`) besides the worktree itself. A set records
   which worktree it was made in (behaviour 3) and is applied there.
 - Integration of an agent's worktree through the merge queue (ADR-0023 rule 6, ROADMAP M12).
-- Collecting a set automatically from other editing tools (`replace_text_in_file`,
-  `apply_code_action`, refactorings); in this version an agent proposes through `change_set_edit`.
+- Since v5 the other editing tools' writes are collected (behaviours 44–48), after they are
+  written. v6 holds the writes of `replace_text_in_file` and `apply_patch` back as pending
+  files while hybrid mode is on (behaviours 49–55); the other tools are refused then (behaviour 62).
 - Binary files: a set holds text only.
 
 ## Plan for the rest of ROADMAP M19.4
@@ -298,7 +493,7 @@ request:
    into a Git folder and object folder of its own, and Ferris IDEA takes the commits into
    `agent/<name>` after each turn, every object checked (SPEC-0348 v7 behaviour 48).
 3. **Collecting sets from other editing tools** (`replace_text_in_file`, `apply_code_action`,
-   refactorings) for an agent working in the main working tree.
+   refactorings) for an agent working in the main working tree. v5: done, behaviours 44–48.
 4. **Integration of an agent's branch** through the merge queue (ADR-0023 rule 6, ROADMAP M12).
 
 ## Known deviations from the reference
@@ -313,3 +508,10 @@ that write at once:
 - **D4** (v3) The review window applies, rejects and undoes through the very tools an agent calls
   (behaviour 39), so a person's Accept is checked against the base exactly as an agent's, and an
   agent operating the window needs the right the tool would need (behaviour 41).
+- **D5** (v5) An agent's direct writes, made through any editing tool, can be reviewed and taken
+  back per file as one unit without the agent proposing them through `change_set_edit`
+  (behaviours 44–46).
+- **D6** (v6) Hybrid mode fails closed: a broken switch counts as on, a tool that cannot be held
+  is refused rather than written, and accepting is the person's (behaviours 49 and 50).
+- **D7** (v6) Authorship of agent lines is kept by line hashes, not by positions or text: it
+  survives undo, redo, save and restart and never stores the code (behaviours 56 and 57).

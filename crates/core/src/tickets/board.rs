@@ -94,11 +94,49 @@ pub enum View {
     Flow,
     /// The to-do list with Gantt bars (v7 behaviour 104).
     Todo,
+    /// Kanban over an iteration with a backlog column (v7 behaviour 98).
+    Scrumban,
+    /// Flow, value stream, cycle times and Kaizen (v7 behaviour 101).
+    Lean,
+    /// Epics and milestones on a time scale (v7 behaviour 109).
+    Roadmap,
+}
+
+/// The roadmap's scale (v7 behaviour 111).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RoadmapScale {
+    /// A column per month.
+    #[default]
+    Months,
+    /// A column per quarter.
+    Quarters,
+}
+
+impl RoadmapScale {
+    /// The name as in the settings file and the tools.
+    pub fn name(self) -> &'static str {
+        match self {
+            RoadmapScale::Months => "months",
+            RoadmapScale::Quarters => "quarters",
+        }
+    }
+
+    /// The choice of a name.
+    pub fn from_name(s: &str) -> Option<Self> {
+        [RoadmapScale::Months, RoadmapScale::Quarters]
+            .into_iter()
+            .find(|v| v.name() == s)
+    }
+}
+
+fn is_months(s: &RoadmapScale) -> bool {
+    *s == RoadmapScale::Months
 }
 
 impl View {
     /// Every choice, in the toolbar's order (v4 behaviour 59).
-    pub const ALL: [View; 7] = [
+    pub const ALL: [View; 10] = [
         View::List,
         View::Board,
         View::Scrum,
@@ -106,6 +144,9 @@ impl View {
         View::Eisenhower,
         View::Flow,
         View::Todo,
+        View::Scrumban,
+        View::Lean,
+        View::Roadmap,
     ];
 
     /// The name as in the settings file and the tools.
@@ -118,6 +159,9 @@ impl View {
             View::Eisenhower => "eisenhower",
             View::Flow => "flow",
             View::Todo => "todo",
+            View::Scrumban => "scrumban",
+            View::Lean => "lean",
+            View::Roadmap => "roadmap",
         }
     }
 
@@ -131,6 +175,9 @@ impl View {
             View::Eisenhower => "Eisenhower",
             View::Flow => "Flow",
             View::Todo => "To do",
+            View::Scrumban => "Scrumban",
+            View::Lean => "Lean",
+            View::Roadmap => "Roadmap",
         }
     }
 
@@ -217,6 +264,14 @@ pub struct BoardSettings {
     pub stages: Vec<Stage>,
     /// The to-do list shows its Gantt bars (v7 behaviour 108).
     pub todo_timeline: bool,
+    /// Scrumban's planning trigger, 0 (off) to [`WIP_MAX`] (v7 behaviour 100).
+    pub ready_trigger: u32,
+    /// The Lean board's period, one of [`super::lean::LEAN_DAYS`] (v7 behaviour 101).
+    pub lean_days: u32,
+    /// The roadmap's scale (v7 behaviour 111).
+    pub roadmap_scale: RoadmapScale,
+    /// The baseline the Gantt board compares with (v7 behaviour 114).
+    pub baseline: Option<String>,
 }
 
 impl Default for BoardSettings {
@@ -230,6 +285,10 @@ impl Default for BoardSettings {
             flow_days: FLOW_DAYS_DEFAULT,
             stages: Vec::new(),
             todo_timeline: true,
+            ready_trigger: 0,
+            lean_days: LEAN_DAYS_DEFAULT,
+            roadmap_scale: RoadmapScale::Months,
+            baseline: None,
         }
     }
 }
@@ -263,6 +322,25 @@ impl BoardSettings {
             self.wip.remove(st);
         }
         self.stages = stages;
+        Ok(())
+    }
+
+    /// Sets Scrumban's planning trigger; refused above [`WIP_MAX`] (v7 behaviour 100).
+    pub fn set_ready_trigger(&mut self, n: u32) -> Result<(), String> {
+        if n > WIP_MAX {
+            return Err(format!("`ready_trigger` is 0 (off) to {WIP_MAX}, not {n}"));
+        }
+        self.ready_trigger = n;
+        Ok(())
+    }
+
+    /// Sets the Lean board's period; refused unless one of [`super::lean::LEAN_DAYS`]
+    /// (v7 behaviour 101).
+    pub fn set_lean_days(&mut self, days: u32) -> Result<(), String> {
+        if !super::lean::LEAN_DAYS.contains(&days) {
+            return Err(format!("`lean_days` is 14, 30 or 90, not {days}"));
+        }
+        self.lean_days = days;
         Ok(())
     }
 
@@ -329,6 +407,32 @@ struct BoardsEntry {
     stage: Vec<Stage>,
     #[serde(default = "yes", skip_serializing_if = "is_yes")]
     todo_timeline: bool,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    ready_trigger: u32,
+    #[serde(
+        default = "default_lean_days",
+        skip_serializing_if = "is_default_lean_days"
+    )]
+    lean_days: u32,
+    #[serde(default, skip_serializing_if = "is_months")]
+    roadmap_scale: RoadmapScale,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    baseline: Option<String>,
+}
+
+/// The Lean board's period without a setting (v7 behaviour 101).
+pub const LEAN_DAYS_DEFAULT: u32 = 30;
+
+fn default_lean_days() -> u32 {
+    LEAN_DAYS_DEFAULT
+}
+
+fn is_default_lean_days(d: &u32) -> bool {
+    *d == LEAN_DAYS_DEFAULT
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
 }
 
 fn yes() -> bool {
@@ -373,6 +477,8 @@ pub fn load_board_settings(file: &Path, root: &Path) -> (BoardSettings, Option<S
         lanes: w.swimlanes,
         estimate_unit: w.estimate_unit,
         todo_timeline: w.todo_timeline,
+        roadmap_scale: w.roadmap_scale,
+        baseline: w.baseline.clone(),
         ..BoardSettings::default()
     };
     let mut problem = None;
@@ -380,6 +486,12 @@ pub fn load_board_settings(file: &Path, root: &Path) -> (BoardSettings, Option<S
         problem = Some(format!("{}: {e}", file.display()));
     }
     if let Err(e) = out.set_flow_days(w.flow_days) {
+        problem = Some(format!("{}: {e}", file.display()));
+    }
+    if let Err(e) = out.set_lean_days(w.lean_days) {
+        problem = Some(format!("{}: {e}", file.display()));
+    }
+    if let Err(e) = out.set_ready_trigger(w.ready_trigger) {
         problem = Some(format!("{}: {e}", file.display()));
     }
     if let Err(e) = out.set_stages(w.stage.clone()) {
@@ -434,6 +546,10 @@ pub fn save_board_settings(
         flow_days: settings.flow_days,
         stage: settings.stages.clone(),
         todo_timeline: settings.todo_timeline,
+        ready_trigger: settings.ready_trigger,
+        lean_days: settings.lean_days,
+        roadmap_scale: settings.roadmap_scale,
+        baseline: settings.baseline.clone(),
     });
     parsed.workspace.sort_by(|a, b| a.path.cmp(&b.path));
     let text = toml::to_string(&parsed).map_err(|e| e.to_string())?;
@@ -486,10 +602,76 @@ pub struct Board<'a> {
     pub grouping: Lanes,
 }
 
+/// What a card dropped on another card does (v7 behaviour 96).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CardDrop {
+    /// The column's state the card moves to; `None` when it stays in its column.
+    pub to: Option<State>,
+    /// The rank changes that put it above the card it was dropped on, as `(id, rank)`; written
+    /// after the move, and only when its state changed. Empty when the two cards are in different
+    /// lanes, where the drop only moves it.
+    pub ranks: Vec<(String, String)>,
+}
+
+impl Board<'_> {
+    /// The drop of the card `id` on the card `onto`: in its own column and lane it takes a rank
+    /// above `onto`; on a card of another column it moves to that column and, in the same lane,
+    /// takes a rank above `onto` there, as computed before the move (a change of state keeps the
+    /// ranks, behaviour 95). `None` when either card is not shown or both are the same.
+    pub fn drop_on_card(&self, id: &str, onto: &str) -> Option<CardDrop> {
+        if id == onto {
+            return None;
+        }
+        let find = |id: &str| {
+            self.columns.iter().find_map(|c| {
+                let t = c.cards.iter().find(|t| t.item.id == id)?;
+                Some((c, *t))
+            })
+        };
+        let (from, moved) = find(id)?;
+        let (col, target) = find(onto)?;
+        let lane = self.grouping.lane_of(target);
+        let to = (from.state != col.state).then_some(col.state);
+        if self.grouping.lane_of(moved) != lane {
+            return Some(CardDrop {
+                to,
+                ranks: Vec::new(),
+            });
+        }
+        let cards: Vec<&Ticket> = col
+            .cards
+            .iter()
+            .copied()
+            .filter(|c| c.item.id != id && self.grouping.lane_of(c) == lane)
+            .collect();
+        let at = cards.iter().position(|c| c.item.id == onto)?;
+        Some(CardDrop {
+            to,
+            ranks: super::rank::place(&cards, moved, at),
+        })
+    }
+}
+
 /// The board of `all` items of the store with the `shown` ones (the list's rows, in its order,
 /// after the filter and Show Closed), under `settings` (behaviours 47, 50, 51).
 pub fn board<'a>(
     all: &'a [Ticket],
+    shown: &[&'a Ticket],
+    show_closed: bool,
+    settings: &BoardSettings,
+) -> Board<'a> {
+    board_of(
+        &all.iter().collect::<Vec<_>>(),
+        shown,
+        show_closed,
+        settings,
+    )
+}
+
+/// [`board`] whose counts and limits take `all`, a part of the store such as one iteration's
+/// items (v7 behaviour 98).
+pub fn board_of<'a>(
+    all: &[&Ticket],
     shown: &[&'a Ticket],
     show_closed: bool,
     settings: &BoardSettings,

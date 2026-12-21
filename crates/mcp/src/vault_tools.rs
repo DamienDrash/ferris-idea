@@ -18,6 +18,7 @@ use serde_json::{Map, Value, json};
 use zeroize::Zeroizing;
 
 use ferris_idea_core::Grant;
+use ferris_idea_vault::password_manager::{Manager, Source};
 use ferris_idea_vault::{
     Agent, AuditRecord, Charset, EntryMeta, KeyStore, Kind, NewEntry, Policy, Scope, Use,
     UseRequest, Vault,
@@ -35,6 +36,8 @@ pub(crate) const TOOL_EFFECTS: &[ToolEffect] = &[
     tool("vault_list", &[], Dry::None, &[], &[VAULT]),
     tool("vault_remove", &[Change::Settings], Dry::None, &[], &[VAULT, ASKS]),
     tool("vault_store", &[Change::Settings], Dry::None, &[], &[VAULT]),
+    tool("vault_reference", &[Change::Settings], Dry::None, &[], &[VAULT]),
+    tool("vault_rotate", &[Change::Settings], Dry::None, &[], &[VAULT, ASKS]),
 ];
 
 /// How long *Allow for This Session* holds at most (`SPEC-0353` behaviour 9).
@@ -72,7 +75,7 @@ pub(crate) struct VaultPlace {
 /// The platform's key store for the vault key (`SPEC-0353` behaviour 6): the macOS Keychain, the
 /// Secret Service on Linux (never the kernel keyring), the Windows Credential Manager. Any other
 /// system has none.
-struct PlatformKeys;
+pub(crate) struct PlatformKeys;
 
 impl PlatformKeys {
     fn reference() -> ferris_idea_database::SecretRef {
@@ -253,7 +256,7 @@ pub struct VaultStoreArgs {
     /// password, token or secret (default secret).
     pub kind: Option<String>,
     /// Where Ferris IDEA may put the value: `database` (a connection's password),
-    /// `process-env` (an environment variable of `run_command`), `http` (a header of
+    /// `process-env` (a hosted agent's environment, in the sandbox), `http` (a header of
     /// `send_http_request`) and/or `git` (the password of `git_fetch`, `git_pull`, `git_push`).
     pub uses: Vec<String>,
     /// For `database`, `http` and `git`: the hosts, `host` (any port) or `host:port`; no
@@ -283,6 +286,40 @@ pub struct VaultGenerateArgs {
     pub hosts: Vec<String>,
     /// Days until the entry expires (1 to 3650); default never.
     pub expires_in_days: Option<u64>,
+}
+
+/// Arguments of `vault_reference`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VaultReferenceArgs {
+    /// The entry's unique name: 1 to 64 characters of A-Z, a-z, 0-9, ., _, -.
+    pub name: String,
+    /// The password manager: `1password` (read through its program `op`) or `keepassxc` (its
+    /// browser-integration socket).
+    pub manager: String,
+    /// The manager's reference of one field, `op://<vault>/<item>/[<section>/]<field>` or
+    /// `keepassxc://by-uuid/<uuid>/<password|username>`.
+    pub reference: String,
+    /// password, token or secret (default secret).
+    pub kind: Option<String>,
+    /// Where Ferris IDEA may put the value: `database`, `process-env`, `http` and/or `git`.
+    pub uses: Vec<String>,
+    /// For `database`, `http` and `git`: the hosts, `host` or `host:port`; no wildcards.
+    #[serde(default)]
+    pub hosts: Vec<String>,
+    /// Days until the entry expires (1 to 3650); default never.
+    pub expires_in_days: Option<u64>,
+}
+
+/// Arguments of `vault_rotate`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VaultRotateArgs {
+    /// The entry's handle (`vlt_…`): the password of `connection`.
+    pub handle: String,
+    /// The connection (PostgreSQL, MySQL or MariaDB) whose profile names the entry as its
+    /// password (save_connection `vault`).
+    pub connection: String,
 }
 
 /// Arguments of `vault_remove`.
@@ -454,13 +491,20 @@ impl IdeServer {
                         "Ferris IDEA puts the value into a header of the HTTP request to {shown} and follows no redirect"
                     ),
                     Use::Git => format!(
-                        "Ferris IDEA's credential helper gives it to this one Git command, once, for the remote {shown} only; the user's own credential helpers neither see nor store it"
+                        "Ferris IDEA gives it to this one Git command for the remote {shown} only: a password once through its credential helper, an SSH key through a private agent that signs once; the user's own credential helpers and agent neither see nor keep it"
                     ),
                     Use::ProcessEnv => "Ferris IDEA sets it as an environment variable of a program started from the project: that program can read it, and no sandbox limits it yet, so every such use asks again".into(),
                 };
                 let exposure = exposure.clone().unwrap_or(exposure_of_form);
+                let from = meta.source.as_ref().map_or(String::new(), |s| {
+                    format!(
+                        ", read now from {} ({}), nothing written there",
+                        s.manager.title(),
+                        s.reference
+                    )
+                });
                 let meaning = format!(
-                    "use the vault entry \"{}\" ({:?}) through the tool {tool}, form {}, destination {shown}; {exposure}. The agent never sees the value.",
+                    "use the vault entry \"{}\" ({:?}){from} through the tool {tool}, form {}, destination {shown}; {exposure}. The agent never sees the value.",
                     meta.name,
                     meta.kind,
                     form.name()
@@ -499,10 +543,23 @@ impl IdeServer {
                 }
             }
         };
-        // The scope is checked again at the moment the value is taken (behaviour 8).
-        let (meta, value) = vault
-            .value_for_use(handle, &request, unix_time())
-            .map_err(vault_error)?;
+        // The scope is checked again at the moment the value is taken (behaviour 8). A reference
+        // entry waits for its password manager, which may ask the person to unlock it (16a).
+        let taken = {
+            let vault = self.vault()?;
+            let handle = handle.to_owned();
+            let request = request.clone();
+            tokio::task::spawn_blocking(move || vault.value_for_use(&handle, &request, unix_time()))
+                .await
+                .map_err(|e| invalid(format!("the vault use stopped: {e}")))?
+        };
+        let (meta, value) = match taken {
+            Ok(taken) => taken,
+            Err(e) => {
+                record("refused", &approval).map_err(vault_error)?;
+                return Err(vault_error(e));
+            }
+        };
         ferris_idea_vault::redact::register(&meta.name, &value);
         // A use that cannot be recorded does not happen (behaviour 20).
         record("used", &approval).map_err(vault_error)?;
@@ -583,20 +640,26 @@ impl IdeServer {
         Ok(())
     }
 
-    /// The credential session of one Git command that contacts the remote at `url` with the vault
-    /// entry `handle` (`SPEC-0353` v4 behaviour 12c): an `https://` URL, or `http://` to this
-    /// machine, is checked before the vault is asked; then one `git` use towards its `host:port`.
+    /// The credential of one Git command that contacts the remote at `url` with the vault entry
+    /// `handle` (`SPEC-0353` v4 behaviour 12c, v7 behaviour 12f): an `https://` URL, `http://` to
+    /// this machine or an SSH URL is checked before the vault is asked; then one `git` use
+    /// towards its `host:port`.
     pub(crate) async fn vault_git_session(
         &self,
         handle: &str,
         url: &str,
-    ) -> Result<ferris_idea_vault::git_credential::Session, McpError> {
-        use ferris_idea_vault::git_credential::{Helper, Remote, Session};
-        let remote = Remote::from_url(url).map_err(vault_error)?;
+    ) -> Result<ferris_idea_vault::git_auth::GitCredential, McpError> {
+        use ferris_idea_vault::git_auth::{GitCredential, GitRemote};
+        let remote = GitRemote::from_url(url).map_err(vault_error)?;
         let value = self
             .vault_use(handle, Use::Git, Some(remote.destination()))
             .await?;
-        Session::start(remote, value, Helper::own().map_err(vault_error)?).map_err(vault_error)
+        GitCredential::start(
+            remote,
+            value,
+            ferris_idea_vault::git_credential::Helper::own,
+        )
+        .map_err(vault_error)
     }
 
     /// Checks that the vault entry `handle` may be bound to `profile` (`SPEC-0353` behaviour 14):
@@ -668,7 +731,7 @@ impl IdeServer {
     }
 }
 
-/// Checks `run_command`'s `env_from_vault` (`SPEC-0353` behaviour 12): at most 16 variables
+/// Checks the form of `run_command`'s `env_from_vault` (`SPEC-0353` behaviour 12): at most 16 variables
 /// with names of `[A-Za-z_][A-Za-z0-9_]*`, each naming a handle.
 pub(crate) fn check_env_from_vault(
     env: &std::collections::BTreeMap<String, String>,
@@ -795,6 +858,8 @@ fn entry_json(meta: &EntryMeta, now: u64, uses: usize, last_used: Option<u64>) -
         "expires_at": meta.expires_at,
         "expired": meta.expired(now),
         "seen_by_agent": meta.seen_by_agent,
+        "version": meta.version,
+        "source": meta.source,
         "use_count": uses,
         "last_used": last_used,
     })
@@ -803,7 +868,7 @@ fn entry_json(meta: &EntryMeta, now: u64, uses: usize, last_used: Option<u64>) -
 #[tool_router(router = vault_router, vis = "pub(crate)")]
 impl IdeServer {
     #[tool(
-        description = "The entries of Ferris IDEA's internal vault usable in this workspace: handle (vlt_…), name, kind, uses (database, process-env, http, git), hosts, created_by, created_at, expires_at and expired, seen_by_agent (the value was once in an agent's context), use_count and last_used (from the audit log); `elsewhere` counts entries of other projects; `key_store` names where the vault key is (macOS Keychain, Secret Service, Windows Credential Manager) and `vault_dir` the folder in the user's settings. Never a value: no tool returns one. Use a handle with run_command `env_from_vault`, save_connection `vault`, `{{vault:<handle>}}` in a header of send_http_request or `vault` of git_fetch, git_pull and git_push. Needs the `vault` right."
+        description = "The entries of Ferris IDEA's internal vault usable in this workspace: handle (vlt_…), name, kind, uses (database, process-env, http, git), hosts, created_by, created_at, expires_at and expired, seen_by_agent (the value was once in an agent's context), use_count and last_used (from the audit log); `elsewhere` counts entries of other projects; `key_store` names where the vault key is (macOS Keychain, Secret Service, Windows Credential Manager) and `vault_dir` the folder in the user's settings. Never a value: no tool returns one. Use a handle with a hosted agent's `env_from_vault`, save_connection `vault`, `{{vault:<handle>}}` in a header of send_http_request or `vault` of git_fetch, git_pull and git_push. Needs the `vault` right."
     )]
     async fn vault_list(&self) -> Result<CallToolResult, McpError> {
         self.require(Grant::Vault).await?;
@@ -836,7 +901,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Store a credential you hold in Ferris IDEA's vault and get its handle; it is encrypted and never readable by any agent. `uses` database (save_connection `vault`, needs `hosts`), process-env (run_command `env_from_vault`), http (`{{vault:<handle>}}` in a header of send_http_request, needs `hosts`) and/or git (`vault` of git_fetch, git_pull, git_push over https, needs `hosts`). Workspace-only and marked seen_by_agent: tell the user to rotate it; prefer vault_generate. Each later use asks the person first. Needs the `vault` right."
+        description = "Store a credential you hold in Ferris IDEA's vault and get its handle; it is encrypted and never readable by any agent. `uses` database (save_connection `vault`, needs `hosts`), process-env (a hosted agent's `env_from_vault`, in the sandbox), http (`{{vault:<handle>}}` in a header of send_http_request, needs `hosts`) and/or git (`vault` of git_fetch, git_pull, git_push over https, needs `hosts`). Workspace-only and marked seen_by_agent: tell the user to rotate it; prefer vault_generate. Each later use asks the person first. Needs the `vault` right."
     )]
     async fn vault_store(
         &self,
@@ -866,7 +931,190 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Generate a password or token inside Ferris IDEA's internal vault and get only its handle: the value is drawn from the system's random source and is never shown to any agent. `name` (unique), `length` (16 to 128, default 24), `charset` (printable: 94 printable ASCII characters, default; alphanumeric), `kind` (default password), `uses` (database, process-env, http, git), `hosts` (required for database, http and git: host or host:port), `expires_in_days`. Use the handle with save_connection `vault`, run_command `env_from_vault` or `{{vault:<handle>}}` in a header of send_http_request; each use asks the person in the Ferris IDEA window first. Needs the `vault` right."
+        description = "Propose an entry of the user's password manager for Ferris IDEA's vault as a read-only reference; the person confirms it in the Ferris IDEA window (Deny is the default, no window: nothing is stored), then you get its handle. The vault keeps only the reference; each use reads the value through the manager's own program (1Password: `op read`; KeePassXC: its browser socket, the person allows it there) and keeps nothing. The manager is never written to, and no agent sees the value. `manager` 1password or keepassxc, `reference` op://<vault>/<item>/[<section>/]<field> or keepassxc://by-uuid/<uuid>/<password|username>, `name`, `kind` (default secret), `uses` (database, process-env, http, git), `hosts` (required for database, http and git), `expires_in_days`. A use fails while the manager is locked or its program is missing. Each use asks the person in the Ferris IDEA window first, naming the reference. Needs the `vault` right."
+    )]
+    async fn vault_reference(
+        &self,
+        Parameters(args): Parameters<VaultReferenceArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        self.require(Grant::Vault).await?;
+        let manager = Manager::from_name(&args.manager).ok_or_else(|| {
+            invalid(format!(
+                "`{}` is no password manager: 1password, keepassxc",
+                args.manager
+            ))
+        })?;
+        let source = Source::new(manager, &args.reference).map_err(vault_error)?;
+        let kind = kind_named(args.kind.as_deref(), Kind::Secret)?;
+        let new = self.vault_new_entry(
+            &args.name,
+            kind,
+            &args.uses,
+            &args.hosts,
+            args.expires_in_days,
+        )?;
+        let vault = self.vault()?;
+        if vault
+            .list()
+            .map_err(vault_error)?
+            .iter()
+            .any(|e| e.name == new.name)
+        {
+            return Err(invalid(format!(
+                "a vault entry `{}` exists; choose another name",
+                new.name
+            )));
+        }
+        // An agent only proposes a reference: the person confirms it in the window, where Deny
+        // is the default (behaviour 16a, v9).
+        let meaning = format!(
+            "add the {} entry {} to the vault as \"{}\" ({:?}) for {} {}: only the reference is kept, and each later use asks again and reads the value then; nothing is written to {}",
+            source.manager.title(),
+            source.reference,
+            new.name,
+            new.kind,
+            args.uses.join(", "),
+            if args.hosts.is_empty() {
+                String::new()
+            } else {
+                format!("to {}", args.hosts.join(", "))
+            },
+            source.manager.title(),
+        );
+        match self.vault_ask_user(&new.name, &meaning).await {
+            Ok(PermissionAnswer::Deny) => {
+                return Err(invalid(format!(
+                    "denied: the user did not confirm the reference `{}`; nothing was stored",
+                    new.name
+                )));
+            }
+            Ok(_) => {}
+            Err(why) => {
+                return Err(invalid(format!(
+                    "not stored: {why}; a password manager reference is stored only after the person confirmed it in the Ferris IDEA window"
+                )));
+            }
+        }
+        let meta = vault
+            .put_reference(new, source, unix_time())
+            .map_err(vault_error)?;
+        vault
+            .record(self.vault_record(&meta, "", "", "stored", "window: reference confirmed"))
+            .map_err(vault_error)?;
+        json_result(json!({
+            "handle": meta.handle,
+            "entry": entry_json(&meta, unix_time(), 0, None),
+        }))
+    }
+
+    #[tool(
+        description = "Prepare the rotation of a database role's password held in Ferris IDEA's vault; the person allows each rotation in the Ferris IDEA window (Deny is the default; no window: refused). `handle` and `connection` (PostgreSQL, MySQL or MariaDB, whose profile uses the entry through save_connection `vault`). Ferris IDEA generates a new password inside the vault, sets it for the logged-in role with the current one (PostgreSQL gets only a SCRAM verifier), checks a new login, and only then keeps it; if the login or the vault write fails, the old password goes back. No agent sees either password. Needs the `vault` right."
+    )]
+    async fn vault_rotate(
+        &self,
+        Parameters(args): Parameters<VaultRotateArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        self.require(Grant::Vault).await?;
+        let vault = self.vault()?;
+        let meta = self.vault_entry_here(&vault, &args.handle)?;
+        let profile = self.profile(&args.connection)?;
+        let engine = crate::vault_rotate::engine_of(&profile).ok_or_else(|| {
+            invalid(format!(
+                "connection `{}` is {:?}: only PostgreSQL, MySQL and MariaDB role passwords are rotated",
+                profile.name, profile.dialect
+            ))
+        })?;
+        if profile.secret.as_ref().map(|r| r.account.as_str()) != Some(meta.handle.as_str())
+            || !is_vault_profile(&profile)
+        {
+            return Err(invalid(format!(
+                "connection `{}` does not use the vault entry `{}` as its password",
+                profile.name, meta.name
+            )));
+        }
+        if profile.read_only {
+            return Err(invalid(format!(
+                "connection `{}` is read-only, and a read-only session cannot change a password",
+                profile.name
+            )));
+        }
+        if meta.source.is_some() {
+            return Err(invalid(format!(
+                "the vault entry `{}` is a password manager reference: rotate it in the manager",
+                meta.name
+            )));
+        }
+        let destination = vault_destination(&profile)?;
+        let request = UseRequest {
+            project: self.vault_project(),
+            form: Use::Database,
+            destination: Some(destination.clone()),
+        };
+        let now = unix_time();
+        ferris_idea_vault::check_use(&meta, &request, now).map_err(vault_error)?;
+        // Every rotation asks; no answer is remembered (SPEC-0370 behaviour 1).
+        let meaning = format!(
+            "rotate the password of the database role of connection `{}` at {destination}, held in the vault entry \"{}\": Ferris IDEA generates a new password in the vault, sets it at the database with the current one, checks a login with it and only then keeps it; if that fails the old password goes back. Programs and people that use the old password elsewhere stop working. The agent never sees either password.",
+            profile.name, meta.name
+        );
+        let record = |result: &str, approval: &str| {
+            vault.record(self.vault_record(&meta, "database", &destination, result, approval))
+        };
+        match self.vault_ask_user(&meta.name, &meaning).await {
+            Ok(PermissionAnswer::Deny) => {
+                record("denied", "window: deny").map_err(vault_error)?;
+                return Err(invalid(format!(
+                    "denied: the user did not allow rotating `{}`; nothing changed",
+                    meta.name
+                )));
+            }
+            Ok(_) => {}
+            Err(why) => {
+                record("unanswered", why).map_err(vault_error)?;
+                return Err(invalid(format!(
+                    "not rotated: {why}; a rotation happens only after the person allowed it in the Ferris IDEA window"
+                )));
+            }
+        }
+        let (_, current) = vault
+            .value_for_use(&meta.handle, &request, unix_time())
+            .map_err(vault_error)?;
+        ferris_idea_vault::redact::register(&meta.name, &current);
+        record("used", "window: rotation").map_err(vault_error)?;
+        let credentials = ferris_idea_database::Credentials::Available(
+            ferris_idea_database::Secret::new(current.as_str()),
+        );
+        let session = crate::open_session_with(&profile, &credentials).await?;
+        let mut target = crate::vault_rotate::Connection { profile, session };
+        let name = meta.name.clone();
+        let rotated = crate::vault_rotate::rotate(
+            &mut target,
+            engine,
+            &vault,
+            &meta.handle,
+            &current,
+            unix_time(),
+            |value| ferris_idea_vault::redact::register(&name, value),
+        )
+        .await;
+        match rotated {
+            Ok(new) => {
+                record("rotated", "window: rotation").map_err(vault_error)?;
+                json_result(json!({
+                    "rotated": true,
+                    "entry": entry_json(&new, unix_time(), 0, None),
+                    "note": "The database role has a new password and the vault holds it; the handle is unchanged.",
+                }))
+            }
+            Err(failed) => {
+                record("refused", "window: rotation").map_err(vault_error)?;
+                Err(invalid(failed.to_string()))
+            }
+        }
+    }
+
+    #[tool(
+        description = "Generate a password or token inside Ferris IDEA's internal vault and get only its handle: the value is drawn from the system's random source and is never shown to any agent. `name` (unique), `length` (16 to 128, default 24), `charset` (printable: 94 printable ASCII characters, default; alphanumeric), `kind` (default password), `uses` (database, process-env, http, git), `hosts` (required for database, http and git: host or host:port), `expires_in_days`. Use the handle with save_connection `vault`, a hosted agent's `env_from_vault` or `{{vault:<handle>}}` in a header of send_http_request; each use asks the person in the Ferris IDEA window first. Needs the `vault` right."
     )]
     async fn vault_generate(
         &self,
@@ -986,6 +1234,8 @@ pub(crate) const TOOL_GROUPS: &[(&str, crate::groups::Group)] = &[
     ("vault_list", crate::groups::Group::Ide),
     ("vault_remove", crate::groups::Group::Ide),
     ("vault_store", crate::groups::Group::Ide),
+    ("vault_reference", crate::groups::Group::Ide),
+    ("vault_rotate", crate::groups::Group::Ide),
 ];
 
 /// Where the untrusted text of this module's tools comes from (`SPEC-0006` v60 behaviour 25).
@@ -995,4 +1245,6 @@ pub(crate) const TOOL_CONTENT: &[(&str, &[crate::untrusted::Source])] = &[
     ("vault_list", &[]),
     ("vault_remove", &[]),
     ("vault_store", &[]),
+    ("vault_reference", &[]),
+    ("vault_rotate", &[]),
 ];

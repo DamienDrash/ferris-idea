@@ -7,7 +7,7 @@ use ferris_idea_core::tickets::planning::Day;
 use ferris_idea_core::tickets::todo;
 use gpui::{AnyElement, Context, SharedString, div, prelude::*, px};
 
-use super::TicketsToolView;
+use super::{CardDrag, TicketsToolView};
 use crate::palette::Palette;
 use crate::semantics::{Annotated, AxAction, Effect, Role, Semantics};
 use crate::tickets_edit::Edit;
@@ -95,6 +95,8 @@ impl TicketsToolView {
         let days = (last.0 - first.0 + 1).clamp(1, 400);
         let x = move |d: Day| px((d.0 - first.0) as f32 * DAY);
         let selected = self.model.selected().map(|t| t.item.id.clone());
+        // The chosen baseline's thin bars, as on the Gantt board (v7 behaviour 114).
+        let base = self.model.chosen_baseline();
         let list: Vec<AnyElement> = rows
             .iter()
             .zip(&bars)
@@ -120,9 +122,30 @@ impl TicketsToolView {
                     }
                     None => String::new(),
                 };
+                let then = base.and_then(|b| b.entry(&t.item.id)).map(|e| {
+                    div()
+                        .absolute()
+                        .left(x(e.start))
+                        .top(px(19.))
+                        .h(px(3.))
+                        .w(px((e.finish.0 - e.start.0).max(1) as f32 * DAY))
+                        .bg(c(p.ui_muted))
+                });
+                if let (Some(b), Some(bar)) = (base, bar) {
+                    let v = b.entry(&t.item.id).map(|e| bar.finish.0 - e.finish.0);
+                    name.push_str(&format!(
+                        ", {}",
+                        ferris_idea_core::tickets::baseline::variance_text(v)
+                    ));
+                }
                 let on = selected.as_deref() == Some(t.item.id.as_str());
                 let id = t.item.id.clone();
                 let tick_id = t.item.id.clone();
+                let onto = t.item.id.clone();
+                let drag = CardDrag {
+                    id: t.item.id.clone(),
+                    title: name.clone(),
+                };
                 let box_id = format!("tickets-todo-tick-{}", t.key);
                 let mark = bar.map(|b| {
                     let colour = if b.critical { p.error_text } else { p.accent };
@@ -144,6 +167,15 @@ impl TicketsToolView {
                     .rounded(px(4.))
                     .when(on, |d| d.bg(c(p.tree_selection)))
                     .when(!on, |d| d.hover(|s| s.bg(c(p.tree_hover))))
+                    .when(!r.done, |d| {
+                        d.drag_over::<CardDrag>(move |st, _, _, _| st.bg(c(p.tree_hover)))
+                            .on_drop(cx.listener(move |this, d: &CardDrag, _, cx| {
+                                this.drop_on_todo(&d.id, &onto, cx)
+                            }))
+                            .on_drag(drag, |d, _, _, cx| {
+                                cx.new(|_| crate::remote_view::DragGhost(d.title.clone()))
+                            })
+                    })
                     .child(
                         div()
                             .id(SharedString::from(box_id.clone()))
@@ -191,6 +223,7 @@ impl TicketsToolView {
                                         .bg(c(p.ui_text)),
                                 )
                                 .children(mark)
+                                .children(then)
                                 .when(bar.is_none() && !plan.is_empty(), |d| {
                                     d.child(div().text_color(c(p.ui_dim)).child(plan.clone()))
                                 }),

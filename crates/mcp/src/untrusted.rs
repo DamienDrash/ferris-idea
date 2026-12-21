@@ -130,7 +130,6 @@ pub(crate) const TOOL_CONTENT: &[(&str, &[Source])] = &[
     ("device_log", &[S::Remote]),
     ("device_restrict", &[]),
     ("device_revoke", &[]),
-    ("dialog_decisions", &[]),
     ("docker_compose", &[S::Process]),
     ("docker_container", &[S::Process]),
     ("docker_exec", &[S::Process]),

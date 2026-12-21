@@ -10,12 +10,18 @@ import androidx.lifecycle.AndroidViewModel
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.File
+import uniffi.ferris_idea_mobile.LocalProject
 import uniffi.ferris_idea_mobile.MobileCore
 import uniffi.ferris_idea_mobile.PairedHostInfo
 import uniffi.ferris_idea_mobile.PairingInProgress
 import uniffi.ferris_idea_mobile.Reconnection
 import uniffi.ferris_idea_mobile.RemoteProject
 import uniffi.ferris_idea_mobile.VaultException
+import uniffi.ferris_idea_mobile.createLocalProject
+import uniffi.ferris_idea_mobile.localProjectNameProblem
+import uniffi.ferris_idea_mobile.localProjects
+import uniffi.ferris_idea_mobile.openNamedLocalProject
 import uniffi.ferris_idea_mobile.pairingLinkFromScan
 
 /** What the app shows (SPEC-0326 behaviours 9 and 24). */
@@ -39,6 +45,25 @@ sealed interface Screen {
         val file: String? = null,
         val line: UInt? = null,
     ) : Screen
+
+    /**
+     * A project on the phone itself (SPEC-0326 v9 behaviour 59): `folders` from its root (`""`) to
+     * the folder shown, `file` an open file.
+     */
+    data class Local(
+        val project: LocalProject,
+        val name: String,
+        val tab: LocalTab = LocalTab.FILES,
+        val folders: List<String> = listOf(""),
+        val file: String? = null,
+        val line: UInt? = null,
+    ) : Screen
+}
+
+enum class LocalTab(val label: String) {
+    FILES("Files"),
+    SEARCH("Search"),
+    RUN("Run"),
 }
 
 enum class Tab(val label: String) {
@@ -61,6 +86,16 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         private set
 
     var notice by mutableStateOf<String?>(null)
+
+    /** The projects on the phone (v9 behaviour 59). */
+    var phoneProjects by mutableStateOf<List<String>>(emptyList())
+        private set
+
+    /** Below the app's files folder, which the backup rules exclude (behaviour 12). */
+    private val projectsFolder = File(application.filesDir, "Projects").path
+
+    /** Beside the projects, never in one (behaviour 41). */
+    private val historyFolder = File(application.filesDir, "LocalHistory").path
 
     /** The open editor asks before it is left with unsaved changes (v4 behaviour 26). */
     var leaveEditor: (() -> Boolean)? = null
@@ -158,6 +193,32 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    suspend fun refreshLocal() {
+        phoneProjects = run { localProjects(projectsFolder) } ?: emptyList()
+    }
+
+    suspend fun createLocal(name: String): Boolean {
+        localProjectNameProblem(name)?.let {
+            error = it
+            return false
+        }
+        run { createLocalProject(projectsFolder, name) } ?: return false
+        refreshLocal()
+        return openLocal(name)
+    }
+
+    suspend fun openLocal(name: String): Boolean {
+        val project = run { openNamedLocalProject(projectsFolder, historyFolder, name) } ?: return false
+        screen = Screen.Local(project, name)
+        return true
+    }
+
+    fun closeLocal() {
+        val s = screen as? Screen.Local ?: return
+        screen = Screen.Pair
+        s.project.close()
+    }
+
     suspend fun forget(address: String) {
         run { core.forgetHost(address) }
         refreshHosts()
@@ -193,6 +254,16 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                         screen = Screen.Pair
                         Thread { s.project.disconnect(); s.project.close() }.start()
                     }
+                }
+            is Screen.Local ->
+                when {
+                    s.file != null -> {
+                        if (leaveEditor?.invoke() == false) return true
+                        screen = s.copy(file = null, line = null)
+                    }
+                    s.tab != LocalTab.FILES -> screen = s.copy(tab = LocalTab.FILES)
+                    s.folders.size > 1 -> screen = s.copy(folders = s.folders.dropLast(1))
+                    else -> closeLocal()
                 }
         }
         error = null

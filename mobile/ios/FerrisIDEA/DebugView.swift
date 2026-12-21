@@ -15,7 +15,7 @@ struct DebugView: View {
     @State private var follower: Task<Void, Never>?
 
     var body: some View {
-        List {
+        PanelList {
             ErrorRow()
             if debug == nil {
                 Section("Breakpoints") {
@@ -48,7 +48,7 @@ struct DebugView: View {
                                 Task { await show(frame: f.id) }
                             } label: {
                                 VStack(alignment: .leading) {
-                                    Text(f.name).font(.body.monospaced())
+                                    Text(f.name).font(Theme.mono(.body))
                                     Text("\(f.path ?? f.hostPath ?? "?"):\(f.line)").font(.caption)
                                 }
                             }
@@ -65,7 +65,7 @@ struct DebugView: View {
             }
             if !output.isEmpty {
                 Section("Output") {
-                    Text(output).font(.caption.monospaced()).textSelection(.enabled)
+                    Text(output).font(Theme.mono(.caption)).textSelection(.enabled)
                 }
             }
         }
@@ -203,10 +203,10 @@ struct VariableRow: View {
     private var label: some View {
         VStack(alignment: .leading) {
             HStack {
-                Text(variable.name).font(.body.monospaced())
-                if let t = variable.typeName { Text(t).font(.caption).foregroundStyle(.secondary) }
+                Text(variable.name).font(Theme.mono(.body))
+                if let t = variable.typeName { Text(t).font(.caption).foregroundStyle(Theme.textMuted) }
             }
-            Text(variable.value).font(.caption.monospaced()).lineLimit(4).textSelection(.enabled)
+            Text(variable.value).font(Theme.mono(.caption)).lineLimit(4).textSelection(.enabled)
         }
     }
 }

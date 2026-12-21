@@ -240,153 +240,61 @@ async fn agents_store_and_generate_but_never_read_back() {
     assert!(!file.contains(&value));
 }
 
-/// SPEC-0353 AK-6: a process environment is asked for on every use, the program's output that
-/// prints the value comes back redacted, a denial holds for the session, and without a window
-/// nothing is used.
+/// SPEC-0353 v8 AK-6: `run_command` runs outside the sandbox, so `env_from_vault` is refused
+/// with the reason, in a dry run too, before anybody is asked or anything runs; the audit log
+/// holds no use; a malformed variable name is still named as such.
 #[tokio::test]
-async fn process_environment_uses_ask_every_time_and_output_is_redacted() {
+async fn run_command_takes_no_vault_value_outside_the_sandbox() {
     let keys = Arc::new(MemoryKeyStore::default());
     let window = Arc::new(ScriptedWindow::default());
     let (mut client, root) =
         connect_vault(&[Grant::Vault, Grant::Run], Some(window.clone()), keys).await;
-    let value = dummy("env");
     let handle = json_text(
         &client
             .call(
-                "vault_store",
-                json!({"name": "api-token", "value": value, "uses": ["process-env"]}),
+                "vault_generate",
+                json!({"name": "api-token", "uses": ["process-env"]}),
             )
             .await,
     )["handle"]
         .as_str()
         .unwrap()
         .to_owned();
-    let run = json!({
-        "command": ["sh", "-c", "echo \"plain $API_TOKEN\"; printf %s \"$API_TOKEN\" | od -An -tx1 | tr -d ' \\n'; echo"],
-        "env_from_vault": {"API_TOKEN": handle},
-        "dry_run": false,
-    });
-
-    // The dry run names the variable and the handle and asks nobody.
-    let dry = json_text(
-        &client
+    let marker = root.join("ran");
+    window.answer(PermissionAnswer::AllowOnce);
+    for dry_run in [true, false] {
+        let refused = client
             .call(
                 "run_command",
-                json!({"command": ["true"], "env_from_vault": {"API_TOKEN": handle}}),
+                json!({"command": ["touch", marker.to_str().unwrap()], "env_from_vault": {"API_TOKEN": handle}, "dry_run": dry_run}),
             )
-            .await,
-    );
-    assert_eq!(dry["would_run"]["env_from_vault"]["API_TOKEN"], handle);
-    assert!(window.asked().is_empty());
-
-    window.answer(PermissionAnswer::AllowOnce);
-    let ran = client.call("run_command", run.clone()).await;
-    assert!(!ran.to_string().contains(&value), "{ran}");
-    let out = json_text(&ran);
-    assert_eq!(out["success"], true, "{out}");
-    let stdout = out["stdout"].as_str().unwrap();
-    assert!(stdout.starts_with("plain «vault:api-token»"), "{stdout}");
-    assert_eq!(
-        stdout.matches("«vault:api-token»").count(),
-        2,
-        "raw and hex: {stdout}"
-    );
-    let asked = window.asked();
-    assert_eq!(asked.len(), 1);
-    assert_eq!(asked[0].scope, Scope::Vault("api-token".into()));
-    assert_eq!(asked[0].right, "vault");
-    assert!(asked[0].meaning.contains("process-env") && asked[0].meaning.contains("asks again"));
-    assert!(!format!("{:?}", asked[0]).contains(&value));
-    assert_eq!(
-        asked[0].answers()[2].0,
-        "Allow for This Session",
-        "the window offers the session grant"
-    );
-
-    // "Allow for This Session" counts once for a process environment: the next run asks again.
-    window.answer(PermissionAnswer::Always);
-    assert!(!is_error(&client.call("run_command", run.clone()).await));
-    window.answer(PermissionAnswer::AllowOnce);
-    assert!(!is_error(&client.call("run_command", run.clone()).await));
-    assert_eq!(window.asked().len(), 3);
-
-    // A denial refuses, and holds for the session without asking again.
-    window.answer(PermissionAnswer::Deny);
-    let denied = client.call("run_command", run.clone()).await;
-    assert!(error_message(&denied).starts_with("denied:"), "{denied}");
-    let denied = client.call("run_command", run.clone()).await;
-    assert!(error_message(&denied).starts_with("denied:"), "{denied}");
-    assert_eq!(window.asked().len(), 4);
-
-    // A handle that is not for process environments is refused before anyone is asked.
-    let db = json_text(
-        &client
-            .call(
-                "vault_generate",
-                json!({"name": "db", "uses": ["database"], "hosts": ["127.0.0.1"]}),
-            )
-            .await,
-    )["handle"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let refused = client
+            .await;
+        let message = error_message(&refused);
+        assert!(
+            message.starts_with("refused:") && message.contains("sandbox"),
+            "{refused}"
+        );
+    }
+    assert!(!marker.exists(), "nothing ran");
+    assert!(window.asked().is_empty(), "nobody was asked");
+    let bad = client
         .call(
             "run_command",
-            json!({"command": ["true"], "env_from_vault": {"DB": db}, "dry_run": false}),
-        )
-        .await;
-    assert!(error_message(&refused).starts_with("refused:"), "{refused}");
-    assert_eq!(window.asked().len(), 4);
-
-    let audit = json_text(&client.call("vault_audit", json!({})).await);
-    assert_eq!(audit["intact"], true);
-    assert_eq!(
-        audit_results(&audit),
-        [
-            "stored",
-            "used",
-            "used",
-            "used",
-            "denied",
-            "denied",
-            "generated",
-            "refused"
-        ]
-    );
-    let first_use = &audit["records"].as_array().unwrap()[6];
-    assert_eq!(first_use["form"], "process-env");
-    assert_eq!(first_use["tool"], "run_command");
-    assert_eq!(first_use["approval"], "window: once");
-    let raw = std::fs::read_to_string(vault_dir(&root).join("audit.jsonl")).unwrap();
-    assert!(!raw.contains(&value));
-
-    // Without a window, nobody can allow the use: refused, and recorded (a new workspace, so a
-    // vault of its own with a key store of its own).
-    let (mut client, _) = connect_vault(&[Grant::Vault, Grant::Run], None, Arc::default()).await;
-    let handle = json_text(
-        &client
-            .call(
-                "vault_generate",
-                json!({"name": "t", "uses": ["process-env"]}),
-            )
-            .await,
-    )["handle"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let refused = client
-        .call(
-            "run_command",
-            json!({"command": ["true"], "env_from_vault": {"T": handle}, "dry_run": false}),
+            json!({"command": ["true"], "env_from_vault": {"1X": handle}}),
         )
         .await;
     assert!(
-        error_message(&refused).starts_with("not granted:"),
-        "{refused}"
+        error_message(&bad).contains("no environment variable name"),
+        "{bad}"
     );
+    let plain = json_text(
+        &client
+            .call("run_command", json!({"command": ["true"]}))
+            .await,
+    );
+    assert_eq!(plain["dry_run"], true, "{plain}");
     let audit = json_text(&client.call("vault_audit", json!({})).await);
-    assert_eq!(audit_results(&audit), ["generated", "unanswered"]);
+    assert_eq!(audit_results(&audit), ["generated"]);
 }
 
 /// SPEC-0353 AK-7: a connection is bound to a vault entry only for a matching host and port,
@@ -785,7 +693,7 @@ async fn git_takes_a_vault_credential_only_for_https_remotes_in_its_scope() {
     let all = client.call("git_fetch", json!({"vault": handle})).await;
     assert!(error_message(&all).contains("name `remote`"), "{all}");
     for (remote, why) in [
-        ("ssh", "only an https:// remote"),
+        ("ssh", "is not for example.test:22"),
         ("plain", "plain http"),
         ("other", "is not for other.example.test:443"),
     ] {
@@ -904,10 +812,22 @@ async fn a_clone_takes_a_vault_credential_only_for_its_address_in_scope() {
         .call("clone_repository", clone(&local, None, true))
         .await;
     assert!(error_message(&plain).contains("Only HTTPS"), "{plain}");
-    for (url, why) in [
-        ("git@example.test:org/repo.git", "only an https:// remote"),
-        ("http://example.test/repo.git", "only from this machine"),
-    ] {
+    // SPEC-0353 v7 behaviour 12f: an SSH address takes a key; outside the scope it is refused.
+    let ssh = "git@example.test:org/repo.git";
+    let dry_ssh = json_text(
+        &client
+            .call("clone_repository", clone(ssh, Some(&handle), true))
+            .await,
+    );
+    assert_eq!(dry_ssh["transport"], "ssh", "{dry_ssh}");
+    let ssh_out = client
+        .call("clone_repository", clone(ssh, Some(&handle), false))
+        .await;
+    assert!(
+        error_message(&ssh_out).contains("is not for example.test:22"),
+        "{ssh_out}"
+    );
+    for (url, why) in [("http://example.test/repo.git", "only from this machine")] {
         let refused = client
             .call("clone_repository", clone(url, Some(&handle), true))
             .await;
@@ -978,4 +898,183 @@ async fn a_clone_takes_a_vault_credential_only_for_its_address_in_scope() {
     assert_eq!(audit["records"][0]["tool"], "clone_repository");
     let log = std::fs::read_to_string(root.join(".ferris-idea/agent-log.jsonl")).unwrap();
     assert!(log.contains(&handle) && !log.contains(&value), "{log}");
+}
+
+/// SPEC-0353 v9 AK-15: a password manager's entry is added as a reference; each use asks the
+/// person, naming the reference, and reads the value through the manager's program, which gets
+/// `read` and never a write; the agent sees neither the value nor the program's output.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_password_manager_entry_is_read_at_use_and_never_written() {
+    use std::os::unix::fs::PermissionsExt;
+    let (port, seen) = echo_server();
+    let keys = Arc::new(MemoryKeyStore::default());
+    let window = Arc::new(ScriptedWindow::default());
+    let (mut client, root) =
+        connect_vault(&[Grant::Vault, Grant::Http], Some(window.clone()), keys).await;
+    let value = dummy("manager");
+    let program = root.with_extension("op");
+    let calls = root.with_extension("calls");
+    std::fs::write(
+        &program,
+        format!(
+            "#!/bin/sh\nprintf '%s ' \"$@\" >> '{}'\nprintf '{value}\\n'\n",
+            calls.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+    ferris_idea_vault::password_manager::use_program_for_tests(Some(program));
+
+    let bad = client
+        .call(
+            "vault_reference",
+            json!({"name": "api-key", "manager": "keepass", "reference": "op://Work/api/key", "uses": ["http"], "hosts": ["127.0.0.1"]}),
+        )
+        .await;
+    assert!(error_message(&bad).contains("no password manager"), "{bad}");
+    let propose = json!({"name": "api-key", "manager": "1password", "reference": "op://Work/api/key", "uses": ["http"], "hosts": ["127.0.0.1"]});
+    // Not confirmed: nothing is stored.
+    window.answer(PermissionAnswer::Deny);
+    let denied = client.call("vault_reference", propose.clone()).await;
+    assert!(
+        error_message(&denied).contains("nothing was stored"),
+        "{denied}"
+    );
+    let asked = window.asked();
+    assert_eq!(asked.len(), 1);
+    assert!(
+        asked[0]
+            .meaning
+            .contains("1Password entry op://Work/api/key"),
+        "{}",
+        asked[0].meaning
+    );
+    let listed = json_text(&client.call("vault_list", json!({})).await);
+    assert_eq!(listed["entries"], json!([]), "{listed}");
+    // Confirmed: stored.
+    window.answer(PermissionAnswer::AllowOnce);
+    let stored = json_text(&client.call("vault_reference", propose).await);
+    let handle = stored["handle"].as_str().unwrap().to_owned();
+    assert_eq!(stored["entry"]["seen_by_agent"], false, "{stored}");
+    assert_eq!(
+        stored["entry"]["source"],
+        json!({"manager": "1password", "reference": "op://Work/api/key"})
+    );
+    assert!(!calls.exists(), "adding a reference reads nothing");
+
+    std::fs::write(
+        root.join("api.http"),
+        format!("### echo\nGET http://127.0.0.1:{port}/echo\nX-Api-Key: {{{{vault:{handle}}}}}\n"),
+    )
+    .unwrap();
+    let send = json!({"path": "api.http", "request": "echo", "dry_run": false});
+
+    // Allowed once: the server gets the manager's value, the agent its redacted echo.
+    window.answer(PermissionAnswer::AllowOnce);
+    let sent = client.call("send_http_request", send.clone()).await;
+    assert!(!sent.to_string().contains(&value), "{sent}");
+    assert_eq!(json_text(&sent)["body"], "got «vault:api-key»");
+    assert_eq!(seen.recv().unwrap().1, value);
+    let asked = window.asked();
+    assert!(
+        asked[2]
+            .meaning
+            .contains("read now from 1Password (op://Work/api/key), nothing written there"),
+        "{}",
+        asked[0].meaning
+    );
+    let read_once = "read --no-newline -- op://Work/api/key ";
+    assert_eq!(std::fs::read_to_string(&calls).unwrap(), read_once);
+
+    // Denied: the manager is not asked.
+    window.answer(PermissionAnswer::Deny);
+    let denied = client.call("send_http_request", send).await;
+    assert!(is_error(&denied), "{denied}");
+    assert_eq!(std::fs::read_to_string(&calls).unwrap(), read_once);
+    ferris_idea_vault::password_manager::use_program_for_tests(None);
+
+    let audit = json_text(&client.call("vault_audit", json!({})).await);
+    assert_eq!(
+        audit_results(&audit),
+        ["stored", "used", "denied"],
+        "{audit}"
+    );
+}
+
+/// SPEC-0370 AK-1, AK-2: every rotation asks the person; denied, unanswered or for an entry the
+/// connection does not use, nothing changes; an allowed rotation that cannot reach the database
+/// leaves the entry as it was.
+#[tokio::test]
+async fn a_rotation_asks_every_time_and_changes_nothing_without_the_database() {
+    let keys = Arc::new(MemoryKeyStore::default());
+    let window = Arc::new(ScriptedWindow::default());
+    let (mut client, _root) =
+        connect_vault(&[Grant::Vault, Grant::Write], Some(window.clone()), keys).await;
+    let generate =
+        |name: &str| json!({"name": name, "uses": ["database"], "hosts": ["127.0.0.1:9"]});
+    let handle = json_text(&client.call("vault_generate", generate("pg-agent")).await)["handle"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let other = json_text(&client.call("vault_generate", generate("pg-other")).await)["handle"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let saved = json_text(
+        &client
+            .call(
+                "save_connection",
+                json!({"name": "pg", "dialect": "postgresql", "host": "127.0.0.1", "port": 9,
+                       "database": "shop", "user": "agent", "ssl": "disable", "vault": handle,
+                       "dry_run": false}),
+            )
+            .await,
+    );
+    let id = saved["id"].as_str().unwrap().to_owned();
+    let rotate = |h: &str| json!({"handle": h, "connection": id});
+    let version = |listed: &Value| listed["entries"][0]["version"].clone();
+    let before = json_text(&client.call("vault_list", json!({})).await);
+
+    // An entry the connection does not use: refused before anybody is asked.
+    let wrong = client.call("vault_rotate", rotate(&other)).await;
+    assert!(error_message(&wrong).contains("does not use"), "{wrong}");
+    assert!(window.asked().is_empty());
+
+    // Denied: nothing changes.
+    window.answer(PermissionAnswer::Deny);
+    let denied = client.call("vault_rotate", rotate(&handle)).await;
+    assert!(
+        error_message(&denied).contains("nothing changed"),
+        "{denied}"
+    );
+    let asked = window.asked();
+    assert_eq!(asked.len(), 1);
+    assert!(
+        asked[0]
+            .meaning
+            .contains("rotate the password of the database role of connection `pg` at 127.0.0.1:9"),
+        "{}",
+        asked[0].meaning
+    );
+
+    // Allowed for the session counts once: the next rotation asks again. Nothing listens on
+    // port 9, so the database is never changed and neither is the entry.
+    window.answer(PermissionAnswer::Always);
+    let failed = client.call("vault_rotate", rotate(&handle)).await;
+    assert!(is_error(&failed), "{failed}");
+    window.answer(PermissionAnswer::Deny);
+    let again = client.call("vault_rotate", rotate(&handle)).await;
+    assert!(is_error(&again), "{again}");
+    assert_eq!(window.asked().len(), 3, "every rotation asks");
+    let after = json_text(&client.call("vault_list", json!({})).await);
+    assert_eq!(version(&after), version(&before), "{after}");
+
+    let audit = json_text(&client.call("vault_audit", json!({})).await);
+    let results = audit_results(&audit);
+    assert_eq!(
+        results[results.len() - 3..],
+        ["denied", "used", "denied"],
+        "{audit}"
+    );
 }

@@ -7,8 +7,9 @@ impl WorkbenchView {
     /// Reads `.ferris-idea/run.toml` again; the selection stays if the configuration still exists,
     /// else the first one is selected (SPEC-0087 behaviour 1).
     pub(super) fn reload_run_configs(&mut self) {
-        // A remote project's configurations are the host's (SPEC-0318 v2 detail 3).
-        if self.remote_project.is_some() {
+        // The configurations of a project on another machine are the host's (SPEC-0318 v2
+        // detail 3); a `local://` window reads this machine's files (SPEC-0317 v15.3 detail 6).
+        if self.files_elsewhere() {
             self.remote_take_run_configs(true);
             return;
         }
@@ -227,7 +228,7 @@ impl WorkbenchView {
 
     /// Why each configuration cannot start, for the warning signs of the list (v6 behaviour 14).
     pub(super) fn run_blockers(&self) -> HashMap<String, String> {
-        if self.remote_project.is_some() {
+        if self.files_elsewhere() {
             return HashMap::new();
         }
         self.run_configs
@@ -276,7 +277,7 @@ impl WorkbenchView {
         // The instance rule, for runs on this machine (a remote project's host keeps one run
         // per configuration).
         let mut how = how;
-        if how == RunStart::ByRule && self.remote_project.is_none() {
+        if how == RunStart::ByRule && !self.files_elsewhere() {
             let running = self
                 .run_view
                 .as_ref()
@@ -308,7 +309,7 @@ impl WorkbenchView {
                 _ => {}
             }
         }
-        if self.remote_project.is_none()
+        if !self.files_elsewhere()
             && let Some(reason) = self.run_blocker(name)
         {
             self.refuse_run(name, &reason, window, cx);
@@ -317,7 +318,7 @@ impl WorkbenchView {
         if !self.save_before_launch(cx) {
             return;
         }
-        if self.remote_project.is_some() {
+        if self.files_elsewhere() {
             self.remote_start_run(
                 ferris_idea_remote::RunTarget::Name(name.to_owned()),
                 window,
@@ -463,7 +464,7 @@ impl WorkbenchView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.remote_project.is_some() {
+        if self.files_elsewhere() {
             return self.remote_run_context(debug, window, cx);
         }
         let Some(editor) = self.active_editor() else {
@@ -577,7 +578,7 @@ impl WorkbenchView {
     /// (SPEC-0061 v17 behaviour 66): no editor or a file outside the project offers nothing, an
     /// HTML page opens in the browser; a remote project's host decides, so it counts as runnable.
     pub fn current_file_runnable(&self, cx: &gpui::App) -> bool {
-        if self.remote_project.is_some() {
+        if self.files_elsewhere() {
             return true;
         }
         let (Some(editor), Some(path)) = (self.active_editor(), self.active_path()) else {

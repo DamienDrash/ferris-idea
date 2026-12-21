@@ -1,12 +1,13 @@
 import SwiftUI
 
-/// A file of the host in an editor (SPEC-0326 v4 behaviours 16 to 18, 24).
+/// A file of the host in an editor tab (SPEC-0326 v4 behaviours 16 to 18, 24; SPEC-0382
+/// behaviour 5).
 struct EditorView: View {
     @EnvironmentObject private var model: AppModel
-    @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject private var shell: Shell
     let project: RemoteProject
-    let path: String
-    var line: UInt32?
+    let file: OpenFile
+    private var path: String { file.path }
     @State private var editor: RemoteEditor?
     @State private var text = ""
     @State private var sent = ""
@@ -14,16 +15,21 @@ struct EditorView: View {
     @State private var pause: Task<Void, Never>?
     @State private var modified = false
     @State private var conflict = false
-    @State private var leaving = false
+    @State private var showingProblems = false
 
     var body: some View {
-        Group {
+        VStack(spacing: 0) {
+            EditorBar(file: file) { actions }
             if let editor, !editor.isReadOnly() {
                 TextEditor(text: $text)
-                    .font(.body.monospaced())
+                    .font(Theme.mono(.body))
                     .autocorrectionDisabled()
                     .textInputAutocapitalization(.never)
                     .accessibilityIdentifier("editor")
+                    .foregroundStyle(Theme.editorText)
+                    .scrollContentBackground(.hidden)
+                    .background(Theme.editorBackground)
+                    .editorFocus()
                     .onChange(of: text) { _, now in
                         guard now != sent else { return }
                         modified = true
@@ -36,7 +42,7 @@ struct EditorView: View {
             } else {
                 ScrollView {
                     Text(other ?? text)
-                        .font(.body.monospaced())
+                        .font(Theme.mono(.body))
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding()
@@ -44,30 +50,14 @@ struct EditorView: View {
                 }
             }
         }
-        .navigationTitle(line.map { "\(path):\($0)" } ?? path)
-        .navigationBarTitleDisplayMode(.inline)
-        .navigationBarBackButtonHidden(modified)
-        .toolbar {
-            if modified {
-                ToolbarItem(placement: .topBarLeading) { Button("Back") { leaving = true } }
-            }
-            if let editor, !editor.isReadOnly() {
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    Button { Task { await step(undo: true) } } label: {
-                        Image(systemName: "arrow.uturn.backward")
-                    }
-                    .accessibilityLabel("Undo")
-                    Button { Task { await step(undo: false) } } label: {
-                        Image(systemName: "arrow.uturn.forward")
-                    }
-                    .accessibilityLabel("Redo")
-                    Button("Save") { Task { await save(overwrite: false) } }
-                }
-            }
+        .background(Theme.editorBackground)
+        .onChange(of: modified) { _, now in shell.mark(path, modified: now) }
+        .sheet(isPresented: $showingProblems) {
+            if let editor { ProblemsView(editor: editor) }
         }
         .safeAreaInset(edge: .top) {
             if let error = model.error {
-                Text(error).foregroundStyle(.red).font(.footnote).padding(.horizontal)
+                Text(error).foregroundStyle(Theme.error).font(.footnote).padding(.horizontal)
             }
         }
         .confirmationDialog(
@@ -77,20 +67,45 @@ struct EditorView: View {
             Button("Reload") { Task { await reload() } }
             Button("Cancel", role: .cancel) {}
         }
-        .confirmationDialog("Unsaved changes", isPresented: $leaving, titleVisibility: .visible) {
+        .confirmationDialog(
+            "Unsaved changes in \(file.name)", isPresented: shell.closing(path),
+            titleVisibility: .visible
+        ) {
             Button("Save") {
                 Task {
-                    if await save(overwrite: false) { dismiss() }
+                    if await save(overwrite: false) { shell.close(path) }
                 }
             }
-            Button("Discard", role: .destructive) { dismiss() }
+            Button("Discard", role: .destructive) { shell.close(path) }
             Button("Cancel", role: .cancel) {}
         }
-        .task { await open() }
+        .task {
+            await open()
+            await countProblems()
+        }
         .onDisappear {
             pause?.cancel()
             if let editor { Task.detached { try? editor.closeDocument() } }
         }
+    }
+
+    @ViewBuilder private var actions: some View {
+        if let editor, !editor.isReadOnly() {
+            Button("Undo") { Task { await step(undo: true) } }
+            Button("Redo") { Task { await step(undo: false) } }
+            Button("Save") { Task { await save(overwrite: false) } }
+        }
+        if editor != nil {
+            Button { showingProblems = true } label: { Icon("tw.problems", size: 20) }
+                .accessibilityLabel("Problems")
+        }
+    }
+
+    /// The problems of the file for the status line (behaviour 5).
+    private func countProblems() async {
+        guard let editor else { return }
+        let found = try? await Task.detached { try editor.problems() }.value
+        shell.problems[path] = found?.items.filter { $0.severity != .weak }.count
     }
 
     private func show(_ now: String) {
@@ -153,6 +168,7 @@ struct EditorView: View {
         case .saved:
             if overwrite, let now = await model.run({ try editor.text() }) { show(now) }
             modified = false
+            await countProblems()
             return true
         case .conflict:
             conflict = true
@@ -184,7 +200,7 @@ struct SearchView: View {
     @State private var result: SearchResult?
 
     var body: some View {
-        List {
+        PanelList {
             ErrorRow()
             Section {
                 TextField("Text to find", text: $query)
@@ -200,13 +216,11 @@ struct SearchView: View {
                 ) {
                     ForEach(result.files, id: \.path) { file in
                         ForEach(Array(file.matches.enumerated()), id: \.offset) { _, m in
-                            NavigationLink {
-                                EditorView(project: project, path: file.path, line: m.line)
-                            } label: {
+                            OpenRow(path: file.path, line: m.line) {
                                 VStack(alignment: .leading) {
                                     Text("\(file.path):\(m.line)").font(.caption)
                                     Text(m.text.trimmingCharacters(in: .whitespaces))
-                                        .font(.body.monospaced()).lineLimit(2)
+                                        .font(Theme.mono(.body)).lineLimit(2)
                                 }
                             }
                         }
@@ -231,16 +245,17 @@ struct SearchView: View {
 /// v5 behaviour 31).
 struct RunView: View {
     @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var shell: Shell
     let project: RemoteProject
-    @State private var configs: RunConfigurations?
-    @State private var run: RemoteRun?
+    private var configs: RunConfigurations? { shell.configs }
+    private var run: RemoteRun? { shell.run }
     @State private var output = ""
     @State private var state = ""
     @State private var finished = ""
     @State private var report: TestReport?
 
     var body: some View {
-        List {
+        PanelList {
             ErrorRow()
             if let configs {
                 if !configs.trusted {
@@ -252,17 +267,19 @@ struct RunView: View {
                         Button {
                             Task { await start(name) }
                         } label: {
-                            Label(
-                                name,
-                                systemImage: configs.tests.contains(name) ? "checklist" : "play")
+                            HStack(spacing: 8) {
+                                Icon("run")
+                                Text(name)
+                                if configs.tests.contains(name) { Text("tests").font(.caption) }
+                            }
                         }
-                        .disabled(!project.rights().contains("run") || run != nil)
+                        .disabled(!shell.rights.contains("run") || run != nil)
                     }
                 }
             }
             if let run {
                 Section("\(run.name()) \(state)") {
-                    Text(output).font(.caption.monospaced()).textSelection(.enabled)
+                    Text(output).font(Theme.mono(.caption)).textSelection(.enabled)
                     Button("Stop", role: .destructive) {
                         Task { _ = await model.run({ try run.stop() }) }
                     }
@@ -271,24 +288,30 @@ struct RunView: View {
             if let report { TestReportView(report: report) }
             if !finished.isEmpty {
                 Section(state) {
-                    Text(finished).font(.caption.monospaced()).textSelection(.enabled)
+                    Text(finished).font(Theme.mono(.caption)).textSelection(.enabled)
                 }
             }
         }
         .navigationTitle("Run")
         .refreshable { await load() }
-        .task { await load() }
+        .whenShown(.run) { await load() }
+        // The header's Run button (behaviour 5).
+        .onChange(of: shell.starting, initial: true) { _, name in
+            guard let name, run == nil else { return }
+            shell.starting = nil
+            Task { await start(name) }
+        }
     }
 
     private func load() async {
         let project = self.project
-        configs = await model.run { try project.runConfigurations() }
+        shell.configs = await model.run { try project.runConfigurations() } ?? shell.configs
     }
 
     private func start(_ name: String) async {
         let project = self.project
         guard let started = await model.run({ try project.startRun(name: name) }) else { return }
-        run = started
+        shell.run = started
         output = ""
         finished = ""
         report = nil
@@ -310,7 +333,7 @@ struct RunView: View {
             if report == nil { try? await Task.sleep(for: .milliseconds(200)) }
         }
         finished = output
-        run = nil
+        shell.run = nil
         if state == "running" { state = "lost; reconnect and look again" }
     }
 }
@@ -318,20 +341,21 @@ struct RunView: View {
 /// Changed files and a commit (v4 behaviour 21), branches, fetch, pull and push (v5).
 struct GitView: View {
     @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var shell: Shell
     let project: RemoteProject
     @State private var status: GitStatus?
     @State private var message = ""
     @State private var done: String?
 
     var body: some View {
-        List {
+        PanelList {
             ErrorRow()
             if let status {
                 Section("Branch \(status.branch ?? "(detached)")") {
                     if status.files.isEmpty { Text("No changes") }
                     ForEach(status.files, id: \.path) { f in
                         HStack {
-                            Text(f.path).font(.body.monospaced())
+                            Text(f.path).font(Theme.mono(.body))
                             Spacer()
                             Text([f.staged, f.unstaged].compactMap { $0 }.joined(separator: " / "))
                                 .font(.caption)
@@ -346,11 +370,14 @@ struct GitView: View {
                 }
             }
             if let done { Text("Committed \(done)") }
-            BranchesSection(project: project) { await load() }
+            BranchesSection(project: project) {
+                await load()
+                await shell.load()
+            }
         }
-        .navigationTitle("Git")
+        .navigationTitle("Commit")
         .refreshable { await load() }
-        .task { await load() }
+        .whenShown(.commit) { await load() }
     }
 
     private func load() async {

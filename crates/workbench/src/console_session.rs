@@ -102,6 +102,20 @@ pub fn cancel_in_background(handle: CancelHandle) -> std::sync::mpsc::Receiver<R
     rx
 }
 
+/// Runs `work` on a thread of its own; the answer comes through a channel the window awaits
+/// without holding a thread of its executor while the statement runs, so Cancel can end it
+/// (`SPEC-0093` v3 behaviour 12) also where the executor has a single thread (the test harness,
+/// ROADMAP M5.16).
+pub fn off_thread<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+) -> async_channel::Receiver<T> {
+    let (tx, rx) = async_channel::bounded(1);
+    std::thread::spawn(move || {
+        let _ = tx.send_blocking(work());
+    });
+    rx
+}
+
 /// Whether statements run from the editor of `path` go into the connection's query history: a
 /// console's and a bound project `.sql` file's alike (`SPEC-0093` v4 behaviour 14).
 pub fn keeps_history(path: &std::path::Path) -> bool {

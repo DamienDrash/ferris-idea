@@ -1,5 +1,6 @@
-// The references that come from the program itself: the MCP tools (`tools/list` of
-// `ferris-idea mcp`), their capability records (`ferris-idea capabilities --json`) and the command
+// The references that come from the program itself: the MCP tools (their names from `tools/list` of
+// `ferris-idea mcp`, their full texts and schemas from `find_tools` with `describe`, because the
+// list cuts long ones), their capability records (`ferris-idea capabilities --json`) and the command
 // line (`ferris-idea --help`). The program is FERRIS_IDEA_BIN, or the latest public release (or
 // FERRIS_IDEA_RELEASE), downloaded once into .cache/ and checked against the release's SHA256SUMS.
 import { spawn, execFileSync } from 'node:child_process';
@@ -72,8 +73,60 @@ function cliReference(bin) {
   return { forms, commands, details };
 }
 
-// `tools/list` over stdio, as an MCP client sees it, on an empty folder with a throwaway settings
-// folder, all tool groups offered.
+// --- the tools' texts ----------------------------------------------------------------------------
+
+// What a text cut by `tools/list` points with; in backticks it is only quoted.
+const CUT = /(?<!`)\(More: find_tools\b/;
+
+// References to the specifications in brackets say nothing to a reader of the site.
+const SPEC = '`?SPEC-\\d{4}`?(?: v\\d+)?(?:\\s+behaviours? \\d+(?:(?:, | and )\\d+)*)?';
+const SPEC_REFERENCES = [
+  [new RegExp(` ?\\(${SPEC}\\)`, 'g'), ''],
+  [new RegExp(`\\(${SPEC}(?:, |; )`, 'g'), '('],
+  [new RegExp(`(?:, |; )${SPEC}\\)`, 'g'), ')'],
+];
+const readable = (text) => SPEC_REFERENCES.reduce((t, [pattern, by]) => t.replace(pattern, by), text.replaceAll('\n', ' '));
+
+// A schema without what repeats its type or its `required` list: a `minimum` of 0 on an integer, a
+// `default` of null, the null type of an optional property.
+function readableSchema(node) {
+  if (Array.isArray(node)) return node.map(readableSchema);
+  if (!node || typeof node !== 'object') return node;
+  const out = {};
+  for (const [key, value] of Object.entries(node)) {
+    if (key === 'minimum' && value === 0 && [node.type].flat().includes('integer')) continue;
+    if (key === 'default' && value === null) continue;
+    if (key === 'properties') {
+      out[key] = Object.fromEntries(Object.entries(value).map(([name, p]) => {
+        const property = readableSchema(p);
+        if (Array.isArray(property?.type) && !node.required?.includes(name)) {
+          const types = property.type.filter((t) => t !== 'null');
+          if (types.length) property.type = types.length === 1 ? types[0] : types;
+        }
+        return [name, property];
+      }));
+    } else if (key === '$defs' || key === 'definitions') {
+      out[key] = Object.fromEntries(Object.entries(value).map(([name, d]) => [name, readableSchema(d)]));
+    } else {
+      // Values, not schemas: kept as they are.
+      out[key] = ['default', 'const', 'enum', 'examples'].includes(key) ? value : readableSchema(value);
+    }
+  }
+  return out;
+}
+
+// No page may show a cut text: every string of the tool is checked.
+function checkWhole(tool) {
+  const visit = (value, where) => {
+    if (typeof value === 'string' && CUT.test(value)) throw new Error(`${where} is cut: "${value.slice(0, 120)}"`);
+    if (value && typeof value === 'object') for (const [k, v] of Object.entries(value)) visit(v, `${where}.${k}`);
+  };
+  visit(tool, tool.name);
+  return tool;
+}
+
+// Every tool over stdio, as an MCP client sees it, on an empty folder with a throwaway settings
+// folder, all tool groups offered: the list for the names, `find_tools` for each tool in full.
 async function mcpTools(bin) {
   const scratch = mkdtempSync(join(tmpdir(), 'ferris-idea-docs-'));
   const workspace = join(scratch, 'workspace');
@@ -117,7 +170,16 @@ async function mcpTools(bin) {
       tools.push(...page.tools);
       cursor = page.nextCursor;
     } while (cursor);
-    return tools;
+    const whole = [];
+    for (const { name, annotations } of tools) {
+      const answer = await call('tools/call', { name: 'find_tools', arguments: { describe: name } });
+      const text = answer.content?.find((c) => c.type === 'text')?.text;
+      if (answer.isError || !text) throw new Error(`find_tools does not describe ${name}: ${text ?? 'no text'}`);
+      const full = JSON.parse(text);
+      if (full.name !== name || !full.description || !full.input_schema) throw new Error(`find_tools describes ${name} without its text or schema`);
+      whole.push(checkWhole({ name, annotations, description: readable(full.description), inputSchema: readableSchema(full.input_schema) }));
+    }
+    return whole;
   } finally {
     child.stdin.end();
     child.kill();

@@ -6,7 +6,7 @@ use crate::*;
 #[tool_router(router = text_router, vis = "pub(crate)")]
 impl IdeServer {
     #[tool(
-        description = "Apply a unified diff to workspace text files as the window shows them, saved or not. Hunks must match exactly (offsets reported); if any fails nothing changes and the error names file, hunk and line. New files, deletions and renames are refused: use `create_file`, `delete_file`, `move_file`. Returns per file hunks, added, removed, offsets. Dry run by default; dry_run=false needs the user-granted `write` right."
+        description = "Apply a unified diff to workspace text files as the window shows them, saved or not. Hunks must match exactly (offsets reported); if any fails nothing changes and the error names file, hunk and line. New files, deletions and renames are refused: use `create_file`, `delete_file`, `move_file`. Returns per file hunks, added, removed, offsets. Dry run by default; dry_run=false needs the `write` right."
     )]
     pub(crate) async fn apply_patch(
         &self,
@@ -63,7 +63,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Replace text in a workspace text file as the window shows it, saved or not. `old_text` must occur exactly once unless `replace_all` is true; none or several occurrences are an error naming the count and the 1-based lines, and nothing changes. `case_sensitive` defaults to true. Returns `replacements`, the 1-based `lines` of the replaced places and `applied`. dry_run defaults to true; dry_run=false needs the user-granted `write` right and writes through the open editor as one undo step, or to the disk when the file is not open."
+        description = "Replace text in a workspace text file as the window shows it, saved or not. `old_text` must occur exactly once unless `replace_all` is true; none or several occurrences are an error naming the count and the 1-based lines, and nothing changes. `case_sensitive` defaults to true. Returns `replacements`, the 1-based `lines` of the replaced places and `applied`. dry_run defaults to true; dry_run=false needs the `write` right and writes through the open editor as one undo step, or to the disk when the file is not open."
     )]
     pub(crate) async fn replace_text_in_file(
         &self,

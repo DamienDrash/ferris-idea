@@ -40,6 +40,8 @@ pub enum PieceKind {
     Test,
     /// A project rules file.
     Rule,
+    /// A memory entry relevant to the target (`SPEC-0343` behaviour 10a).
+    Memory,
     /// A further reference.
     Usage,
     /// A recent commit.
@@ -48,7 +50,7 @@ pub enum PieceKind {
 
 impl PieceKind {
     /// Every kind, in priority order.
-    pub const ALL: [PieceKind; 11] = [
+    pub const ALL: [PieceKind; 12] = [
         PieceKind::Symbol,
         PieceKind::Outline,
         PieceKind::Signature,
@@ -58,6 +60,7 @@ impl PieceKind {
         PieceKind::Implementation,
         PieceKind::Test,
         PieceKind::Rule,
+        PieceKind::Memory,
         PieceKind::Usage,
         PieceKind::Change,
     ];
@@ -74,6 +77,7 @@ impl PieceKind {
             PieceKind::Implementation => "implementation",
             PieceKind::Test => "test",
             PieceKind::Rule => "rule",
+            PieceKind::Memory => "memory",
             PieceKind::Usage => "usage",
             PieceKind::Change => "change",
         }
@@ -93,8 +97,9 @@ impl PieceKind {
             PieceKind::Implementation => 3,
             PieceKind::Test => 4,
             PieceKind::Rule => 5,
-            PieceKind::Usage => 6,
-            PieceKind::Change => 7,
+            PieceKind::Memory => 6,
+            PieceKind::Usage => 7,
+            PieceKind::Change => 8,
         }
     }
 }
@@ -234,6 +239,21 @@ pub struct Assembled {
 /// `sha256:` and the first 16 hex digits of the SHA-256 of `bytes` (`SPEC-0339` behaviour 12).
 pub fn content_version(bytes: &[u8]) -> String {
     hex16(&Sha256::digest(bytes))
+}
+
+/// The UTC date `YYYY-MM-DD` of `seconds` since the Unix epoch.
+pub fn date(seconds: i64) -> String {
+    // Days to the civil date (proleptic Gregorian), after Howard Hinnant's algorithm.
+    let z = seconds.div_euclid(86_400) + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!("{year:04}-{month:02}-{day:02}")
 }
 
 fn hex16(digest: &[u8]) -> String {

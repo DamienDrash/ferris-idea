@@ -7,7 +7,7 @@ impl WorkbenchView {
     /// Debugs the selected run configuration with lldb-dap, with the breakpoints of the open editors
     /// (`Debug`, SPEC-0091 behaviour 2).
     pub fn debug_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.remote_project.is_some() {
+        if self.files_elsewhere() {
             match self.run_selected.clone() {
                 Some(name) => {
                     self.remote_debug(ferris_idea_remote::RunTarget::Name(name), window, cx);
@@ -212,7 +212,7 @@ impl WorkbenchView {
 
     /// Opens the Attach to Process dialog (`XDebugger.AttachToProcess`, ⌥⇧F5; `SPEC-0147`).
     pub fn open_attach(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.remote_project.is_some() {
+        if self.files_elsewhere() {
             self.remote_open_attach(window, cx);
             return;
         }
@@ -273,7 +273,7 @@ impl WorkbenchView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.remote_project.is_some() {
+        if self.files_elsewhere() {
             let attach = crate::debug_remote::host_attach(&target);
             self.remote_attach(runtime, attach, None, label, window, cx);
             return;
@@ -328,7 +328,7 @@ impl WorkbenchView {
             return v.clone();
         }
         let root = self.root.clone();
-        let remote = self.remote_project.is_some();
+        let remote = self.files_elsewhere();
         let view = cx.new(|cx| {
             let mut v = DebugView::new(cx);
             v.set_workspace(root);
@@ -484,8 +484,9 @@ impl WorkbenchView {
         for e in self.editors.values() {
             e.update(cx, |e, cx| e.set_execution_line(None, cx));
         }
-        // The files of a remote project are on the host: its stand-in folder holds none of them.
-        if self.remote_project.is_some() {
+        // The files of a project on another machine are on the host: its stand-in folder holds
+        // none of them.
+        if self.files_elsewhere() {
             self.remote_show_execution_point(path, line, window, cx);
             cx.notify();
             return;

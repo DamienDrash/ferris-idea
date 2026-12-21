@@ -64,6 +64,35 @@ pub fn parse_page(text: &str) -> Result<Vec<Pull>, String> {
 /// Asks GitHub for the open pull requests of `github` with the token from `store`
 /// (behaviour 15); errors never hold the token.
 pub fn fetch(github: &GitHub, store: &dyn SecretStore, now: u64) -> Result<Snapshot, String> {
+    let mut pulls = Vec::new();
+    for page in 1..=PAGES {
+        let text = get_with(
+            github,
+            &format!("pulls?state=open&per_page=100&page={page}"),
+            store,
+        )?;
+        let got = parse_page(&text)?;
+        let full = got.len() == 100;
+        pulls.extend(got);
+        if !full {
+            break;
+        }
+    }
+    Ok(Snapshot {
+        repository: github.repository.clone(),
+        fetched: now,
+        pulls,
+    })
+}
+
+/// Asks GitHub for `path` below the repository of `github` with the token from the system keychain
+/// (`SPEC-0342` v7 behaviour 30); the answer's text. Errors never hold the token.
+pub fn get(github: &GitHub, path: &str) -> Result<String, String> {
+    get_with(github, path, &ferris_idea_database::SystemStore)
+}
+
+/// [`get`] with the token from `store`, read for this request only (behaviour 15).
+fn get_with(github: &GitHub, path: &str, store: &dyn SecretStore) -> Result<String, String> {
     github.check()?;
     let r = SecretRef {
         service: KEY_SERVICE.into(),
@@ -83,49 +112,33 @@ pub fn fetch(github: &GitHub, store: &dyn SecretStore, now: u64) -> Result<Snaps
         follow_redirects: false,
         accept_codings: true,
     };
-    let mut pulls = Vec::new();
-    for page in 1..=PAGES {
-        let request = ResolvedRequest {
-            name: None,
-            line: 0,
-            method: "GET".into(),
-            url: format!(
-                "{API}/repos/{}/pulls?state=open&per_page=100&page={page}",
-                github.repository
-            ),
-            headers: vec![
-                ("Accept".into(), "application/vnd.github+json".into()),
-                ("Authorization".into(), format!("Bearer {}", token.expose())),
-                ("User-Agent".into(), "ferris-idea".into()),
-                ("X-GitHub-Api-Version".into(), "2022-11-28".into()),
-            ],
-            body: String::new(),
-            unresolved: Vec::new(),
-        };
-        let response = send_with(&request, &options).map_err(|e| {
-            format!(
-                "GitHub could not be asked: {}",
-                mask(&e.to_string(), token.expose())
-            )
-        })?;
-        if !(200..300).contains(&response.status) {
-            return Err(format!(
-                "GitHub answered {} {} for {}",
-                response.status, response.reason, github.repository
-            ));
-        }
-        let got = parse_page(response.text.as_deref().unwrap_or(""))?;
-        let full = got.len() == 100;
-        pulls.extend(got);
-        if !full {
-            break;
-        }
+    let request = ResolvedRequest {
+        name: None,
+        line: 0,
+        method: "GET".into(),
+        url: format!("{API}/repos/{}/{path}", github.repository),
+        headers: vec![
+            ("Accept".into(), "application/vnd.github+json".into()),
+            ("Authorization".into(), format!("Bearer {}", token.expose())),
+            ("User-Agent".into(), "ferris-idea".into()),
+            ("X-GitHub-Api-Version".into(), "2022-11-28".into()),
+        ],
+        body: String::new(),
+        unresolved: Vec::new(),
+    };
+    let response = send_with(&request, &options).map_err(|e| {
+        format!(
+            "GitHub could not be asked: {}",
+            mask(&e.to_string(), token.expose())
+        )
+    })?;
+    if !(200..300).contains(&response.status) {
+        return Err(format!(
+            "GitHub answered {} {} for {}",
+            response.status, response.reason, github.repository
+        ));
     }
-    Ok(Snapshot {
-        repository: github.repository.clone(),
-        fetched: now,
-        pulls,
-    })
+    Ok(response.text.unwrap_or_default())
 }
 
 fn mask(text: &str, token: &str) -> String {

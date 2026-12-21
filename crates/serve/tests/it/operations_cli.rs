@@ -1,0 +1,209 @@
+//! SPEC-0386 v2 AK-12 to AK-14: `ferris-idea-serve selfhost --config`, `export` and
+//! `--deprecations` as real processes.
+
+#[cfg(unix)]
+use std::io::{BufRead, BufReader};
+#[cfg(unix)]
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+#[cfg(unix)]
+use std::time::{Duration, Instant};
+
+#[cfg(unix)]
+use crate::wss_serve::{Certs, certs, free_port};
+
+fn serve(args: &[&str]) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_ferris-idea-serve"))
+        .args(args)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn ak14_the_deprecation_register_is_listed() {
+    let out = serve(&["--deprecations"]);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "no removals are announced\n"
+    );
+}
+
+#[cfg(unix)]
+fn mode(path: &Path, mode: u32) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+}
+
+/// A data folder with one project, and an owner-only configuration file pointing at it.
+#[cfg(unix)]
+fn setup(root: &Path, c: &Certs, port: u16, extra: &str) -> (PathBuf, PathBuf) {
+    let data = root.join("data");
+    std::fs::create_dir_all(data.join("projects/demo")).unwrap();
+    mode(&data, 0o700);
+    std::fs::write(data.join("projects/demo/a.txt"), "hello\n").unwrap();
+    let file = root.join("selfhost.toml");
+    std::fs::write(
+        &file,
+        format!(
+            "[server]\nlisten = \"127.0.0.1:{port}\"\ndata_dir = \"{}\"\ntls_cert = \"{}\"\n\
+             tls_key = \"{}\"\n\n[organisation]\nid = \"acme\"\n{extra}",
+            data.display(),
+            c.cert.display(),
+            c.key.display()
+        ),
+    )
+    .unwrap();
+    mode(&file, 0o600);
+    (data, file)
+}
+
+#[cfg(unix)]
+#[test]
+fn ak12_a_file_with_problems_does_not_start_and_never_echoes_a_value() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let c = certs(&root);
+    let (_, file) = setup(
+        &root,
+        &c,
+        free_port(),
+        "ai_key = \"sk-not-a-reference\"\ncolour = 1\n",
+    );
+    let out = serve(&["selfhost", "--config", file.to_str().unwrap()]);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(2), "{err}");
+    assert!(err.contains("organisation.ai_key"), "{err}");
+    assert!(err.contains("organisation.colour"), "{err}");
+    assert!(!err.contains("sk-not-a-reference"), "{err}");
+    // Readable by others: refused naming the mode.
+    let (_, file) = setup(&root, &c, free_port(), "");
+    mode(&file, 0o644);
+    let out = serve(&["selfhost", "--config", file.to_str().unwrap()]);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(2), "{err}");
+    assert!(err.contains("0644"), "{err}");
+}
+
+#[cfg(unix)]
+#[test]
+fn ak12_selfhost_serves_the_projects_of_the_data_folder() {
+    use ferris_idea_session::{ClientSession, ErrorCode};
+    use ferris_idea_web::client::connect;
+    use serde_json::json;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let c = certs(&root);
+    let port = free_port();
+    let (data, file) = setup(&root, &c, port, "");
+    let mut child = Kill(
+        Command::new(env!("CARGO_BIN_EXE_ferris-idea-serve"))
+            .args(["selfhost", "--config"])
+            .arg(&file)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    let mut err = BufReader::new(child.0.stderr.take().unwrap());
+    let (mut said, mut line) = (String::new(), String::new());
+    let t0 = Instant::now();
+    while !line.starts_with("Web access secret written to ") {
+        assert!(t0.elapsed() < Duration::from_secs(20), "no start: {said}");
+        line.clear();
+        if err.read_line(&mut line).unwrap() == 0 {
+            panic!("the process ended: {said}");
+        }
+        said.push_str(&line);
+    }
+    std::thread::spawn(move || {
+        let mut sink = String::new();
+        while matches!(err.read_line(&mut sink), Ok(n) if n > 0) {
+            sink.clear();
+        }
+    });
+    // The start summary, without secrets (behaviour 10).
+    assert!(said.contains("server.listen = 127.0.0.1:"), "{said}");
+    assert!(said.contains("organisation.ai = off (default)"), "{said}");
+    // What is checked but has no effect yet is named (behaviour 10a).
+    assert!(
+        said.contains("not enforced yet: workspaces.isolation"),
+        "{said}"
+    );
+    // The owner secret lies in the data folder, owner-only (behaviour 6).
+    let secret_file = data.join("secrets/owner-secret");
+    use std::os::unix::fs::PermissionsExt;
+    let m = std::fs::metadata(&secret_file)
+        .unwrap()
+        .permissions()
+        .mode();
+    assert_eq!(m & 0o777, 0o600);
+    let secret = std::fs::read_to_string(&secret_file).unwrap();
+    assert!(!said.contains(secret.trim()), "the secret is not logged");
+    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+    let origin = format!("https://localhost:{port}");
+    let (transport, answer) = connect(addr, "localhost", &c.ca, &origin, secret.trim()).unwrap();
+    assert_eq!(answer["as"], "owner");
+    let project = data.join("projects/demo");
+    let mut session =
+        ClientSession::open(transport, &project.display().to_string(), "t", "h", None).unwrap();
+    assert_eq!(session.open_doc("a.txt").unwrap().text(), "hello\n");
+    // View-only: no change and no terminal (behaviour 10a).
+    for (method, params) in [
+        ("fs.write", json!({"path": "a.txt", "text": "x"})),
+        ("term.open", json!({"cols": 80, "rows": 24})),
+    ] {
+        let denied = session.call(method, params).unwrap_err();
+        assert_eq!(denied.code, ErrorCode::NotGranted, "{method}: {denied}");
+    }
+    // The session audit log lies in `audit/`, which the export carries.
+    assert!(data.join("audit/remote/audit.jsonl").is_file());
+}
+
+/// Ends the server when the test ends, passed or failed.
+#[cfg(unix)]
+struct Kill(std::process::Child);
+
+impl Drop for Kill {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn ak13_export_writes_a_verified_archive_without_secrets() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let c = certs(&root);
+    let (data, file) = setup(&root, &c, free_port(), "");
+    std::fs::create_dir_all(data.join("secrets")).unwrap();
+    std::fs::write(data.join("secrets/owner-secret"), "s\n").unwrap();
+    let archive = root.join("acme.tar");
+    let (config, out_arg) = (file.to_str().unwrap(), archive.to_str().unwrap());
+    let out = serve(&["export", "--config", config, "--out", out_arg]);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{err}");
+    assert!(err.contains("left out: secrets (secret)"), "{err}");
+    let manifest = ferris_idea_operations::export::verify(&archive).unwrap();
+    assert_eq!(manifest.organisation, "acme");
+    assert_eq!(manifest.product_version, ferris_idea_core::release::VERSION);
+    assert!(
+        manifest
+            .entries
+            .iter()
+            .any(|e| e.path == "projects/demo/a.txt")
+    );
+    assert!(
+        !manifest
+            .entries
+            .iter()
+            .any(|e| e.path.starts_with("secrets"))
+    );
+    // An existing archive is never overwritten.
+    let again = serve(&["export", "--config", config, "--out", out_arg]);
+    assert_eq!(again.status.code(), Some(1), "{again:?}");
+}

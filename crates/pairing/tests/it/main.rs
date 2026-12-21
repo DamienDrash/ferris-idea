@@ -2,6 +2,8 @@
 //! program to build and link instead of one per file. Each former file is a module here.
 
 mod listener;
+mod pairing_window;
 mod paths;
+mod relay;
 mod secret_service;
 mod workspaces;

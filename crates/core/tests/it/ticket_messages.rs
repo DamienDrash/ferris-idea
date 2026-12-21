@@ -327,3 +327,54 @@ fn later_decisions_supersede_earlier_ones() {
         "who decided is the line's sender"
     );
 }
+
+/// Behaviour 15: a decision supersedes at most 20 decisions.
+#[test]
+fn a_decision_supersedes_at_most_twenty() {
+    let (store, _) = store("twenty");
+    let ids: Vec<String> = (0..21)
+        .map(|i| {
+            post(
+                &store,
+                None,
+                decision(&format!("d{i}"), "why", &[]),
+                &ada(),
+                i,
+            )
+            .unwrap()
+        })
+        .collect();
+    let all: Vec<&String> = ids.iter().collect();
+    let e = post(&store, None, decision("all", "why", &all), &ada(), 100).unwrap_err();
+    assert!(e.contains("at most 20"), "{e}");
+    post(
+        &store,
+        None,
+        decision("twenty", "why", &all[..20]),
+        &ada(),
+        101,
+    )
+    .unwrap();
+}
+
+/// Behaviour 13: a repository store written before messages gets their `merge=union` line in its
+/// existing `.gitattributes`, once, beside the lines that are there.
+#[test]
+fn an_existing_gitattributes_gets_the_messages_line_once() {
+    let root = temp("attributes").join("work");
+    std::fs::create_dir_all(&root).unwrap();
+    let before = "*.png binary\nevents.jsonl merge=union";
+    std::fs::write(root.join(".gitattributes"), before).unwrap();
+    let store = Store::new(&root, StoreKind::Repository);
+    for _ in 0..2 {
+        let loaded = store.load();
+        let plan = store
+            .plan_create(&loaded, NewItem::new(Kind::Task, "Work"), &ada(), NOW)
+            .unwrap();
+        store.apply(&plan, false).unwrap();
+    }
+    assert_eq!(
+        std::fs::read_to_string(root.join(".gitattributes")).unwrap(),
+        format!("{before}\nmessages.jsonl merge=union\n")
+    );
+}

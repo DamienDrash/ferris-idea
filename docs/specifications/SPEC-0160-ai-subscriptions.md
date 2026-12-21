@@ -1,6 +1,11 @@
 # SPEC-0160: AI Assistant with a chat subscription
 
-- **Version:** 3 · **Date:** 2026-12-04 (v3: for Claude, behaviours 1, 2, 5 and 6 are replaced by
+- **Version:** 5 · **Date:** 2026-12-14 (v5: `ai_assistant.setup.completion` with only stored
+  values; the chat's two Claude buttons of behaviour 6 are gone with the Provider cycle; Entscheidung Koordinator (Autopilot) 2026-12-14) · 2026-12-13 (v4: the AI settings redesign after hand test 223,
+  approved by the project owner 2026-12-13 — the Provider cycle and the Sign in row are replaced by the
+  **Chat uses** combo box, sign-in moves into each service's status block, "Claude — Anthropic API
+  key" is one state, `ai_assistant` answers `chat_uses` and `setup`; behaviours 1, 5, AK-11,
+  AK-12; SPEC-0368 v2.5) · 2026-12-04 (v3: for Claude, behaviours 1, 2, 5 and 6 are replaced by
   SPEC-0368 v1 behaviours 1–6 — a switch between the Anthropic API key, the default, and the
   person's own Claude plan through their installed Claude Code with native chat and agent
   sessions; inline completion never uses the plan; AK-1's Claude part, AK-2's
@@ -36,6 +41,29 @@ holds for Codex and Gemini CLI, and behaviour 7 for Claude too.)*
    the program is installed and signed in (yes or no only). The Sign in row shows that state; Enter
    on it opens a terminal tab running the program's sign-in (`claude auth login`, `codex login`,
    `gemini`). [GEN]
+   **v4: Chat uses.** The Provider cycle and the Sign in row are gone. The section **Chat** of
+   Settings › Tools › AI Assistant has a combo box **Chat uses** with, in this order: "Claude — your
+   plan", "Claude — Anthropic API key", "ChatGPT — your plan (Codex)", "Gemini — your Google
+   account", "OpenAI-compatible API…", and "Not set up" while nothing is chosen. A click opens the
+   list; nothing changes until an item is chosen (no cycling through every value, no sign-in
+   check per step). The choices write:
+   - "Claude — your plan": `ai.subscription = claude`; the backend is not switched by this
+     choice. While Claude's **Connect with** is the Anthropic API key, the item is disabled with
+     "Switch Claude to your plan first" and a link to the Claude section, since switching the
+     backend stays the person's Trust action (SPEC-0368 behaviour 1);
+   - "Claude — Anthropic API key": in one step `ai.subscription = claude`, `ai.claude_backend =
+     api_key` and the endpoint set to the Anthropic template (SPEC-0143), keeping a model and key
+     already stored; a saved Anthropic template without a subscription is shown as this item too,
+     so "Claude via the API key, not set up" no longer exists;
+   - "ChatGPT — your plan (Codex)" and "Gemini — your Google account": `ai.subscription = codex` or
+     `gemini`;
+   - "OpenAI-compatible API…": `ai.subscription` empty, and the section **OpenAI-compatible API**
+     (SPEC-0143 v2) is shown for the endpoint, key and model.
+   Signing in moves into each service's status block: Claude's (SPEC-0368 behaviour 3), and one
+   line under Chat uses for Codex and Gemini CLI ("Signed in." / "Not signed in." with **Sign
+   in…**, which runs behaviour 1's command in a terminal tab). Endpoint, Model and API key are shown
+   only while Chat uses or Completion uses (SPEC-0157 v4) uses them; with a subscription the note
+   that they are not used becomes a dim line under Chat uses. [hand test 223]
 2. **Asking:** with a subscription, every chat answer, Explain Code and inline completion runs the
    program once in an empty temporary folder that is removed afterwards, as a plain chat (ADR-0017),
    with the model field as its model when not empty. The conversation goes in as one prompt: the
@@ -51,6 +79,12 @@ holds for Codex and Gemini CLI, and behaviour 7 for Claude too.)*
    sign-in state and sign-in command; agents still cannot change the settings or ask through it.
    **v2:** it also reports `claude_plan_mode` (`chat` or `terminal`); in Terminal mode with Claude
    chosen, `ready` is true only with the Anthropic API template, a model and a stored key. [ADR-0008]
+   **v4:** It also answers `chat_uses` (`claude_plan` | `claude_api_key` | `codex` | `gemini` |
+   `endpoint` | `not_set_up`) and `setup`, the per-feature lines and the next step of SPEC-0368
+   behaviour 3 for chat, Claude Agent and inline completion; read only, with no setter, since the
+   choices stay the person's. **v5:** inline completion's part, `setup.completion`, holds only what
+   the settings store: `on` (`ai.inline_completion`) and `request_style` (`chat` | `fim`); no
+   state is derived for it (Entscheidung Koordinator (Autopilot) 2026-12-14).
 6. **v2: Claude plan mode** (`ai.claude_plan_mode`, row "Claude plan" on the AI Assistant page, Enter
    or a click switches): [DOC]
    - **Chat** (the default; also for settings saved before v2): behaviours 1–4 as in v1. The page
@@ -63,10 +97,9 @@ holds for Codex and Gemini CLI, and behaviour 7 for Claude too.)*
      Otherwise they send nothing — no program runs and the endpoint beside it is not asked either
      (no silent fallback) — and the chat says, in plain words, that Claude with the plan is set to
      run in the Terminal as Claude Code, that Claude in AI Chat then needs the user's own Anthropic
-     API key, and that nothing was sent. Two actions follow the message: "Use the Anthropic API…"
-     opens Settings › Tools › AI Assistant with the Anthropic template filled in (model and key wait
-     for the user; the mode and the provider stay), and "Open Claude Code in the Terminal" does what
-     behaviour 7 does. The question stays in the field. Sign in opens Claude Code (behaviour 7); the
+     API key, and that nothing was sent. **v5:** No action follows the message (v2 had "Use the
+     Anthropic API…" and "Open Claude Code in the Terminal"; Chat uses and the Claude section of
+     SPEC-0368 v2.5 now reach both). The question stays in the field. Sign in opens Claude Code (behaviour 7); the
      hint under the fields and the chat header say the same.
 7. **v2: Claude Code in the Terminal:** opens a new terminal tab of the project and types `claude`
    with Enter — the user's own installed program, signed in by the user there (its own prompt or
@@ -103,14 +136,20 @@ holds for Codex and Gemini CLI, and behaviour 7 for Claude too.)*
   (`tests::claude_plan_in_the_terminal_sends_nothing_without_an_api_key`).
 - **AK-8** v2: window test: the Claude plan row switches Chat to Terminal; Sign in then types Claude
   Code into a new terminal tab; a question sends nothing (no program, not the endpoint) and shows
-  the message; "Open Claude Code in the Terminal" types Claude Code into a new terminal tab; "Use the
-  Anthropic API…" opens the settings on the Anthropic template and keeps the mode
+  the message, with no button after it (v5)
   (`ai_assistant_handtests::hand_test_86_claude_plan_in_the_terminal_sends_nothing_from_the_chat`).
 - **AK-9** v2: Claude Code outside `PATH` is typed as its quoted full path; the message names the
   Terminal, Claude Code and the Anthropic API key
   (`subscription::tests::claude_code_is_found_for_the_terminal`).
 - **AK-10** v2: `ai.claude_plan_mode` survives a restart (`ide_settings` tests,
   `every_setting_survives_a_restart`).
+- **AK-11** v4: each item of Chat uses writes exactly the keys of behaviour 1; a configuration with
+  the Anthropic template and no subscription reads as "Claude — Anthropic API key"; the plan item
+  is disabled with its reason while Connect with is the API key; there is no Provider or Sign in
+  row (`ai_settings_apply` tests; settings search finds "Chat uses", "Connect with" and "Claude
+  Agent").
+- **AK-12** v4: `ai_assistant` answers `chat_uses` and `setup` for the plan, the API key, Codex and
+  an endpoint (protocol test `ai_assistant_reports_setup_state`).
 
 ## Out of scope
 The programs' tools and editing the project through them (M11, ACP), choosing among a program's

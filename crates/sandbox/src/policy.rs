@@ -34,7 +34,25 @@ pub struct Policy {
     /// call.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub keychain: bool,
+    /// The one Unix socket the process may bind and connect to, by its literal path below a write
+    /// root (behaviour 9c, v3.10; the Claude Agent's own bridge socket). On macOS every other
+    /// Unix socket stays closed; on Linux the write roots already decide which socket files can be
+    /// made and reached. Never set by a tool call or a configuration file of the person: only the
+    /// launch of the Claude Agent sets it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unix_socket: Option<PathBuf>,
+    /// The one Unix socket of the agent host the process may connect to, and only connect to
+    /// (behaviour 9d, v3.11; the owner's decision of 2026-12-16 for SPEC-0349's start link): an
+    /// existing socket outside every read and write root, so the process can neither bind nor
+    /// replace nor remove it. Separate from `unix_socket`. Never set by a tool call or a
+    /// configuration file of the person: only the agent host sets it when it starts an agent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connect_socket: Option<PathBuf>,
 }
+
+/// Longest path of a Unix socket, in bytes: `sun_path` holds 104 on macOS (108 on Linux), with
+/// the closing NUL.
+pub const MAX_SOCKET_PATH: usize = 103;
 
 /// One problem of a policy: the entry it is about and what is wrong.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -113,6 +131,10 @@ pub struct ValidPolicy {
     listen_loopback: bool,
     /// The keychain folder (`<home>/Library/Keychains`, real path) with `keychain`.
     keychain: Option<PathBuf>,
+    /// The one Unix socket (folder resolved, below a write root) with `unix_socket`.
+    unix_socket: Option<PathBuf>,
+    /// The host's socket (resolved, outside every root) with `connect_socket`.
+    connect_socket: Option<PathBuf>,
 }
 
 impl ValidPolicy {
@@ -141,6 +163,16 @@ impl ValidPolicy {
         self.keychain.as_deref()
     }
 
+    /// The one Unix socket the process may bind and connect to (behaviour 9c).
+    pub fn unix_socket(&self) -> Option<&Path> {
+        self.unix_socket.as_deref()
+    }
+
+    /// The one socket of the host the process may only connect to (behaviour 9d).
+    pub fn connect_socket(&self) -> Option<&Path> {
+        self.connect_socket.as_deref()
+    }
+
     /// The policy in its given form with the resolved values, as the Linux launcher reads it.
     pub fn to_policy(&self) -> Policy {
         Policy {
@@ -149,6 +181,8 @@ impl ValidPolicy {
             hosts: self.hosts.iter().map(ToString::to_string).collect(),
             listen_loopback: self.listen_loopback,
             keychain: self.keychain.is_some(),
+            unix_socket: self.unix_socket.clone(),
+            connect_socket: self.connect_socket.clone(),
         }
     }
 }
@@ -214,6 +248,26 @@ impl Policy {
                 }),
             }
         }
+        let mut unix_socket = None;
+        if let Some(path) = &self.unix_socket {
+            match socket_path(path, &write) {
+                Ok(s) => unix_socket = Some(s),
+                Err(m) => problems.push(Problem {
+                    entry: path.display().to_string(),
+                    message: m,
+                }),
+            }
+        }
+        let mut connect_socket = None;
+        if let Some(path) = &self.connect_socket {
+            match connect_path(path, &write, &read) {
+                Ok(s) => connect_socket = Some(s),
+                Err(m) => problems.push(Problem {
+                    entry: path.display().to_string(),
+                    message: m,
+                }),
+            }
+        }
         if problems.is_empty() {
             Ok(ValidPolicy {
                 read,
@@ -221,6 +275,8 @@ impl Policy {
                 hosts,
                 listen_loopback: self.listen_loopback,
                 keychain,
+                unix_socket,
+                connect_socket,
             })
         } else {
             Err(problems)
@@ -245,6 +301,97 @@ fn keychain_folder(home: Option<&Path>) -> Result<PathBuf, String> {
     {
         return Err(format!(
             "{} contains a control character, `\"` or `\\`",
+            real.display()
+        ));
+    }
+    Ok(real)
+}
+
+/// The host's socket of `connect_socket` (behaviour 9d): an absolute path, resolved whole, that
+/// exists and is a Unix socket, lies outside every resolved read and write root (so the process
+/// can neither make, replace nor remove it, and on Linux it is bound alone into the new root),
+/// holds nothing a Seatbelt string cannot hold, and fits `sun_path`.
+fn connect_path(p: &Path, write: &[PathBuf], read: &[PathBuf]) -> Result<PathBuf, String> {
+    let bad = |t: &str| t.chars().any(|c| c.is_control() || c == '"' || c == '\\');
+    if bad(&p.to_string_lossy()) {
+        return Err("a socket path must not contain a control character, `\"` or `\\`".into());
+    }
+    if !p.is_absolute() {
+        return Err("a socket path must be absolute".into());
+    }
+    let real =
+        std::fs::canonicalize(p).map_err(|e| format!("the socket cannot be resolved: {e}"))?;
+    if !is_socket(&real) {
+        return Err(format!("{} is not a Unix socket", real.display()));
+    }
+    if bad(&real.to_string_lossy()) {
+        return Err(format!(
+            "resolves to {}, which contains a control character, `\"` or `\\`",
+            real.display()
+        ));
+    }
+    if write.iter().chain(read).any(|r| real.starts_with(r)) {
+        return Err(format!(
+            "{} lies in a read or write root; the host's socket lies outside every root",
+            real.display()
+        ));
+    }
+    if real.as_os_str().len() > MAX_SOCKET_PATH {
+        return Err(format!(
+            "{} is longer than the {MAX_SOCKET_PATH} bytes a Unix socket path can have",
+            real.display()
+        ));
+    }
+    Ok(real)
+}
+
+#[cfg(unix)]
+fn is_socket(p: &Path) -> bool {
+    use std::os::unix::fs::FileTypeExt;
+    std::fs::metadata(p).is_ok_and(|m| m.file_type().is_socket())
+}
+
+#[cfg(not(unix))]
+fn is_socket(_: &Path) -> bool {
+    false
+}
+
+/// The Unix socket of `unix_socket` (behaviour 9c): an absolute path whose folder exists and
+/// resolves below one of the resolved `write` roots, a plain file name, nothing a Seatbelt string
+/// cannot hold, and short enough for `sun_path`. The folder is resolved, the name kept: the socket
+/// itself need not exist yet.
+fn socket_path(p: &Path, write: &[PathBuf]) -> Result<PathBuf, String> {
+    let bad = |t: &str| t.chars().any(|c| c.is_control() || c == '"' || c == '\\');
+    if bad(&p.to_string_lossy()) {
+        return Err("a socket path must not contain a control character, `\"` or `\\`".into());
+    }
+    if !p.is_absolute() {
+        return Err("a socket path must be absolute".into());
+    }
+    let (Some(folder), Some(name)) = (p.parent(), p.file_name()) else {
+        return Err("a socket path names a file".into());
+    };
+    if name == ".." || name == "." {
+        return Err("a socket path names a file".into());
+    }
+    let folder = std::fs::canonicalize(folder)
+        .map_err(|e| format!("the socket's folder cannot be resolved: {e}"))?;
+    let real = folder.join(name);
+    if bad(&real.to_string_lossy()) {
+        return Err(format!(
+            "resolves to {}, which contains a control character, `\"` or `\\`",
+            real.display()
+        ));
+    }
+    if !write.iter().any(|w| real.starts_with(w) && real != *w) {
+        return Err(format!(
+            "{} is not below a write root; the only socket allowed lies below one",
+            real.display()
+        ));
+    }
+    if real.as_os_str().len() > MAX_SOCKET_PATH {
+        return Err(format!(
+            "{} is longer than the {MAX_SOCKET_PATH} bytes a Unix socket path can have",
             real.display()
         ));
     }
@@ -303,6 +450,9 @@ fn host_rule(entry: &str) -> Result<HostRule, String> {
             .split_once(']')
             .ok_or("an IPv6 address needs its closing `]`")?;
         let ip: std::net::Ipv6Addr = addr.parse().map_err(|_| "not an IPv6 address")?;
+        if crate::proxy::is_metadata(IpAddr::V6(ip)) {
+            return Err(crate::proxy::METADATA_REFUSED.into());
+        }
         let port = match after {
             "" => 443,
             p => port(p.strip_prefix(':').ok_or("expected `:port` after `]`")?)?,
@@ -320,12 +470,18 @@ fn host_rule(entry: &str) -> Result<HostRule, String> {
         None => (e, 443),
     };
     if let Ok(ip) = name.parse::<std::net::Ipv4Addr>() {
+        if crate::proxy::is_metadata(IpAddr::V4(ip)) {
+            return Err(crate::proxy::METADATA_REFUSED.into());
+        }
         return Ok(HostRule {
             name: HostName::Ip(IpAddr::V4(ip)),
             port,
         });
     }
     let lower = name.trim_end_matches('.').to_ascii_lowercase();
+    if crate::proxy::is_metadata_name(&lower) {
+        return Err(crate::proxy::METADATA_REFUSED.into());
+    }
     let (wild, domain) = match lower.strip_prefix("*.") {
         Some(d) => (true, d.to_string()),
         None => (false, lower.clone()),
@@ -379,6 +535,89 @@ mod tests {
         p.validate(home).expect_err("refused")
     }
 
+    /// SPEC-0347 v3.10 AK-21: the one Unix socket lies below a write root, its folder resolved;
+    /// a relative path, a path outside every write root, a write root itself and a path too long
+    /// for `sun_path` are refused.
+    #[test]
+    fn the_unix_socket_lies_below_a_write_root() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = std::fs::canonicalize(dir.path()).unwrap();
+        let (w, r) = (base.join("w"), base.join("r"));
+        std::fs::create_dir_all(w.join("deep")).unwrap();
+        std::fs::create_dir_all(&r).unwrap();
+        let with = |socket: &Path| Policy {
+            read: vec![r.clone()],
+            write: vec![w.clone()],
+            unix_socket: Some(socket.to_path_buf()),
+            ..Policy::default()
+        };
+        let ok = with(&w.join("deep/../a.sock")).validate(None).unwrap();
+        assert_eq!(ok.unix_socket(), Some(w.join("a.sock").as_path()));
+        assert_eq!(ok.to_policy().unix_socket, Some(w.join("a.sock")));
+        for bad in [
+            PathBuf::from("a.sock"),
+            r.join("a.sock"),
+            base.join("a.sock"),
+            w.join("missing/a.sock"),
+            w.join(".."),
+            w.join("x".repeat(MAX_SOCKET_PATH)),
+        ] {
+            assert_eq!(problems(&with(&bad), None).len(), 1, "{}", bad.display());
+        }
+        assert!(
+            Policy::default()
+                .validate(None)
+                .unwrap()
+                .unix_socket()
+                .is_none()
+        );
+    }
+
+    /// SPEC-0347 v3.11 AK-22: the host's socket is taken resolved whole when it exists, is a Unix
+    /// socket and lies outside every read and write root; a relative path, a missing socket, a
+    /// plain file, a socket in a write root and one in a read root are refused. It is separate
+    /// from `unix_socket` and round-trips through the launcher's form.
+    #[cfg(unix)]
+    #[test]
+    fn the_host_socket_exists_and_lies_outside_every_root() {
+        let dir = tempfile::tempdir_in("/tmp").unwrap();
+        let base = std::fs::canonicalize(dir.path()).unwrap();
+        let (w, r, host) = (base.join("w"), base.join("r"), base.join("h"));
+        for d in [&w, &r, &host] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        let socket = host.join("s");
+        let _l = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        let in_w = w.join("s");
+        let _lw = std::os::unix::net::UnixListener::bind(&in_w).unwrap();
+        let in_r = r.join("s");
+        let _lr = std::os::unix::net::UnixListener::bind(&in_r).unwrap();
+        let file = host.join("f");
+        std::fs::write(&file, "").unwrap();
+        let with = |s: &Path| Policy {
+            read: vec![r.clone()],
+            write: vec![w.clone()],
+            connect_socket: Some(s.to_path_buf()),
+            ..Policy::default()
+        };
+        let named = dir.path().join("w/../h/s");
+        let ok = with(&named).validate(None).unwrap();
+        assert_eq!(ok.connect_socket(), Some(socket.as_path()));
+        assert_eq!(ok.unix_socket(), None);
+        assert_eq!(ok.to_policy().connect_socket, Some(socket.clone()));
+        let json = serde_json::to_string(&ok.to_policy()).unwrap();
+        let back: Policy = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.validate(None).unwrap(), ok);
+        for bad in [PathBuf::from("h/s"), host.join("missing"), file, in_w, in_r] {
+            assert_eq!(problems(&with(&bad), None).len(), 1, "{}", bad.display());
+        }
+        assert!(
+            !serde_json::to_string(&Policy::default())
+                .unwrap()
+                .contains("connect_socket")
+        );
+    }
+
     /// SPEC-0347 AK-1: roots are refused with their entry; links are resolved, duplicates merged.
     #[test]
     fn roots_are_checked_and_resolved() {
@@ -401,6 +640,8 @@ mod tests {
             hosts: vec![],
             listen_loopback: false,
             keychain: false,
+            unix_socket: None,
+            connect_socket: None,
         };
         let found = problems(&bad, Some(&home));
         let entries: Vec<&str> = found.iter().map(|p| p.entry.as_str()).collect();
@@ -426,6 +667,8 @@ mod tests {
                 hosts: vec![],
                 listen_loopback: false,
                 keychain: false,
+                unix_socket: None,
+                connect_socket: None,
             }
             .validate(Some(&home))
             .unwrap();
@@ -437,6 +680,33 @@ mod tests {
             ..Policy::default()
         };
         assert!(problems(&many, None)[0].message.contains("at most 32"));
+    }
+
+    /// SPEC-0387 AK-1: no entry names a cloud metadata address.
+    #[test]
+    fn metadata_entries_are_refused() {
+        for bad in [
+            "169.254.169.254",
+            "169.254.169.254:80",
+            "100.100.100.200:80",
+            "169.254.170.2:80",
+            "[fd00:ec2::254]",
+            "[fd00:ec2::254]:80",
+            "metadata",
+            "metadata.google.internal:80",
+            "Metadata.Google.Internal.",
+        ] {
+            let p = Policy {
+                hosts: vec![bad.into()],
+                ..Policy::default()
+            };
+            let found = problems(&p, None);
+            assert_eq!(found.len(), 1, "{bad}");
+            assert!(
+                found[0].message.contains("cloud metadata address"),
+                "{bad}: {found:?}"
+            );
+        }
     }
 
     /// SPEC-0347 AK-1: host entries.

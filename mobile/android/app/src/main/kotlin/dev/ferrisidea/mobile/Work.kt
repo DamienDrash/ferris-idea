@@ -62,6 +62,7 @@ internal fun EditorScreen(model: AppModel, project: RemoteProject, path: String,
     var modified by remember(project, path) { mutableStateOf(false) }
     var conflict by remember(project, path) { mutableStateOf(false) }
     var leaving by remember(project, path) { mutableStateOf(false) }
+    var showingProblems by remember(project, path) { mutableStateOf(false) }
 
     fun show(now: String) {
         sent = now
@@ -132,8 +133,11 @@ internal fun EditorScreen(model: AppModel, project: RemoteProject, path: String,
 
     Column(Modifier.fillMaxSize()) {
         Title(if (line != null) "$path:$line" else path) {
-            if (!readOnly) {
-                Row {
+            Row {
+                if (editor != null) {
+                    TextButton(onClick = { showingProblems = true }) { Text("Problems") }
+                }
+                if (!readOnly) {
                     TextButton(onClick = { scope.launch { step(true) } }) { Text("Undo") }
                     TextButton(onClick = { scope.launch { step(false) } }) { Text("Redo") }
                     TextButton(onClick = { scope.launch { save(false) } }, Modifier.testTag("save")) {
@@ -171,6 +175,7 @@ internal fun EditorScreen(model: AppModel, project: RemoteProject, path: String,
             }
         }
     }
+    editor?.let { e -> if (showingProblems) ProblemsDialog(model, e) { showingProblems = false } }
     if (conflict) {
         AlertDialog(
             onDismissRequest = { conflict = false },

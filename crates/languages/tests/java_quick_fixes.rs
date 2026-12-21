@@ -5,6 +5,10 @@
 //! (behaviour 10); a primitive assigned to a String gets Ferris IDEA's Wrap using 'String.valueOf()'
 //! (behaviour 11), and an unused local in a method with an error, which JDT does not check, gets
 //! Ferris IDEA's removal (behaviour 12). Skipped without `jdtls`.
+//!
+//! The questions of a test go to one jdtls through the pool, as in the product: a cold jdtls per
+//! question (six in the first test) took longer than the test's limit on the loaded build server.
+//! A test binary of its own, because the pool is switched on for the whole process.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -44,6 +48,7 @@ fn project(tag: &str, name: &str, text: &str) -> Option<(PathBuf, PathBuf)> {
         eprintln!("skipped: jdtls not installed");
         return None;
     }
+    ferris_idea_languages::pool::enable();
     let root = std::env::temp_dir().join(format!("ferris-idea-java-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(root.join("src/main/java/lab")).unwrap();

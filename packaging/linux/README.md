@@ -39,7 +39,9 @@ sha256sum -c --ignore-missing ferris-idea-<version>-linux-<arch>.sha256
 
 ## Privacy
 
-Ferris IDEA sends no telemetry and does not look for updates by itself.
+Ferris IDEA sends no telemetry and does not look for updates by itself. The AppImage names its
+release place for update tools you run yourself (AppImageUpdate, AppManager); the archive and the
+Debian package carry no update information.
 
 Licence: `share/doc/ferris-idea/copyright` (Apache License 2.0), with `NOTICE`,
 `THIRD-PARTY-NOTICES.md` and `LICENSES/` beside it.

@@ -36,6 +36,9 @@ pub enum Page {
     VersionControl,
     /// Build, Execution, Deployment › Build Tools: JDKs, Maven and Gradle.
     BuildTools,
+    /// Build, Execution, Deployment › Dev Containers: the person's switches of this project and
+    /// their allow list of feature registries (`SPEC-0371` v7 behaviours 27 and 35).
+    DevContainers,
     /// Appearance & Behavior › Trusted Locations: projects and folders whose code may run
     /// (`SPEC-0278` v3 behaviour 8).
     TrustedLocations,
@@ -51,7 +54,7 @@ pub enum Page {
 
 impl Page {
     /// Every page, in the order of the page list.
-    pub const ALL: [Page; 19] = [
+    pub const ALL: [Page; 20] = [
         Page::Appearance,
         Page::SystemSettings,
         Page::Notifications,
@@ -67,6 +70,7 @@ impl Page {
         Page::Plugins,
         Page::VersionControl,
         Page::BuildTools,
+        Page::DevContainers,
         Page::Languages,
         Page::Terminal,
         Page::Ai,
@@ -91,6 +95,7 @@ impl Page {
             Page::Plugins => "Plugins",
             Page::VersionControl => "Version Control",
             Page::BuildTools => "Build Tools",
+            Page::DevContainers => "Dev Containers",
             Page::TrustedLocations => "Trusted Locations",
             Page::Languages => "Languages & Frameworks",
             Page::Terminal => "Terminal",
@@ -139,6 +144,9 @@ impl Page {
                 "version control vcs git push force protected branches update merge rebase ssh azure devops key exchange post-quantum proxycommand proxyjump jump host bastion"
             }
             Page::BuildTools => "build execution deployment jdk java maven gradle sdk",
+            Page::DevContainers => {
+                "dev container devcontainer workspace docker features registry allow list debugger ptrace sudo hardening"
+            }
             Page::TrustedLocations => {
                 "trust trusted safe mode security project folder locations untrusted"
             }
@@ -198,18 +206,34 @@ impl Page {
             ],
             Page::Terminal => &["Shell path"],
             Page::Ai => &[
-                "Enable AI Assistant",
-                "Provider",
+                "Use AI features",
+                "Claude",
+                "Connect with",
+                "My Claude plan",
+                "Anthropic API key",
+                "Chat",
+                "Chat uses",
+                "OpenAI-compatible API",
+                "Service",
                 "Endpoint",
                 "Model",
                 "API key",
                 "Inline completion",
-                "Sign in",
+                "Suggest code at the caret",
+                "Request style",
+                "Completion uses",
+                "Agents",
+                "Find Agents on This Computer…",
+                "Edit Agent Configuration",
+                "Automation",
                 "Serve MCP to local agents over HTTP",
-                "Terminal lines to attach",
                 "Allow agents and scripts to operate the window",
-                "Claude",
-                "My Claude plan",
+                "Terminal lines to attach",
+            ],
+            Page::DevContainers => &[
+                "Debugger: add SYS_PTRACE for this project",
+                "sudo: leave out no-new-privileges for this project",
+                "Feature registries",
             ],
             Page::Grammar => &[
                 "Commit messages",
@@ -268,7 +292,7 @@ impl Page {
             | Page::Inspections
             | Page::NaturalLanguages
             | Page::Grammar => Some("Editor"),
-            Page::BuildTools => Some("Build, Execution, Deployment"),
+            Page::BuildTools | Page::DevContainers => Some("Build, Execution, Deployment"),
             Page::Terminal | Page::Ai => Some("Tools"),
             _ => None,
         }
@@ -294,6 +318,10 @@ impl Page {
             Page::Keymap => (Scope::Ide, "IDE · keymaps/FerrisIDEA.toml"),
             Page::Plugins => (Scope::Ide, "IDE · plugins folder"),
             Page::TrustedLocations => (Scope::Ide, "IDE · trusted-projects.toml"),
+            Page::DevContainers => (
+                Scope::Ide,
+                "IDE · devcontainer-hardening.json (per project) and devcontainer-features.json, never in the project",
+            ),
             Page::Grammar => (
                 Scope::Ide,
                 "IDE · settings.toml for the scope; the rules are kept in the project's inspection profile",
@@ -593,6 +621,7 @@ pub fn copy_page(
         | Page::Inspections
         | Page::BuildTools
         | Page::Languages
+        | Page::DevContainers
         | Page::TrustedLocations => return false,
     }
     true

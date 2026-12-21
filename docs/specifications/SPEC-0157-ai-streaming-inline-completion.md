@@ -1,6 +1,10 @@
 # SPEC-0157: Streamed answers and inline completion
 
-- **Version:** 3 · **Date:** 2026-11-26 (v1 2026-11-03; v2 2026-11-15: secrets around the caret
+- **Version:** 5 · **Date:** 2026-12-14 (v5: "Tab accepts" is a dim line, not a tooltip; AK-8;
+  Entscheidung Koordinator (Autopilot) 2026-12-14) · 2026-12-13 (v4: inline completion is a section of its own —
+  Suggest code at the caret, Completion uses, Request style — and with the Claude plan a disabled
+  reason replaces the note; behaviours 6, 7; AI settings redesign after hand test 223, approved by
+  the project owner 2026-12-13) · 2026-11-26 (v1 2026-11-03; v2 2026-11-15: secrets around the caret
   are masked, Tab and Escape while the completion list is open too — found by the re-check of hand
   test 83 without a screen; v3: a model and an endpoint of its own for inline completion, and the
   fill-in-the-middle form of the completions API for code models — OBS-0130 A25)
@@ -66,6 +70,16 @@ without leaving the editor.
    the chat form (OBS-0130 F7; the reference sent only the code before it, R11). Alternatives
    (SPEC-0162 behaviour 2) in this form ask again with `temperature` 0.8 and drop repeats.
    [STD, OBS-0130]
+8. **(v4) A section of its own.** Behaviours 3, 6 and 7 are shown together in the section
+   **Inline completion** of the AI settings, apart from the chat's rows: **Suggest code at the
+   caret** (the switch of behaviour 3, with the dim line "Tab accepts" under it like the page's
+   other lines — v5, Entscheidung Koordinator (Autopilot) 2026-12-14; v4 said tooltip), **Completion uses** (Same as chat ·
+   OpenAI-compatible API · Other endpoint…, which writes `ai.completion_endpoint` and
+   `ai.completion_model`) and **Request style** (Chat | Fill in the middle, a segmented control in
+   place of the Enter-cycled row of behaviour 7). With the chat on the Claude plan, "Same as chat"
+   is disabled with the line "Inline completion never uses your Claude plan. Choose an API to
+   switch it on." (SPEC-0368 behaviour 6) in place of the earlier note. The settings keys and the
+   requests are unchanged. [hand test 223]
 
 ## Acceptance criteria
 - **AK-1** Streaming piece by piece, stopping, event parsing across chunk borders; inline
@@ -96,6 +110,12 @@ without leaving the editor.
   `prompt` and `suffix` to `/completions` and shows `choices[0].text`. `ai_assistant` reports
   the four values, empty and `chat` by default (`crates/mcp/tests/it/protocol.rs`:
   `ide_settings_tools`).
+- **AK-8** (v5) Window tests without a screen: with the chat on an API Completion uses reads "Same
+  as chat", "OpenAI-compatible API" is disabled, "Other endpoint…" shows the Completion endpoint
+  field and "Same as chat" empties `ai.completion_endpoint`; on the Claude plan "Same as chat" is
+  disabled with the line of SPEC-0368 behaviour 6 and the OpenAI-compatible API section is shown
+  (`ai_assistant_handtests::{completion_uses_follows_the_chat, completion_uses_never_the_plan}`)
+  (behaviour 8).
 
 ## Out of scope
 Several suggestions requested at once, provider-specific fill-in-the-middle paths other than

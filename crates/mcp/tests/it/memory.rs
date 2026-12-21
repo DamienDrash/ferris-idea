@@ -1,4 +1,4 @@
-//! SPEC-0343 AK-3 and AK-6: the memory tools over MCP.
+//! SPEC-0343 AK-3, AK-6 and v7 behaviours 26–28: the memory tools over MCP.
 
 use ferris_idea_core::Grant;
 use serde_json::json;
@@ -102,7 +102,8 @@ async fn memory_tools() {
     for bad in [
         json!({"layer": "project", "text": "x", "colour": "red"}),
         json!({"layer": "project", "text": "x", "trust": "user"}),
-        json!({"layer": "team", "text": "x"}),
+        // An unknown layer (`team` is one since SPEC-0343 v7).
+        json!({"layer": "everyone", "text": "x"}),
         json!({"layer": "task", "text": "x"}),
     ] {
         assert!(
@@ -238,4 +239,121 @@ async fn secrets_are_refused() {
         }
     }
     assert!(!root.with_extension("memory.toml").exists());
+}
+
+/// AK-9: a real write or forget of a project or task entry keeps its `memory` node in the
+/// knowledge graph (behaviour 13a); a dry run, the session and the user layer touch no graph.
+#[tokio::test]
+async fn memory_entries_become_knowledge_nodes() {
+    let (mut client, root) = connect_custom(&[], |s, _| s).await;
+    let graph = root.with_extension("knowledge");
+    let mut call =
+        async |tool: &str, args: serde_json::Value| json_text(&client.call(tool, args).await);
+    let dry = call(
+        "memory_write",
+        json!({"layer": "project", "text": "Builds need lld"}),
+    )
+    .await;
+    assert!(dry["knowledge"].is_null(), "{dry}");
+    let user = call(
+        "memory_write",
+        json!({"layer": "user", "text": "Answer in German", "dry_run": false}),
+    )
+    .await;
+    assert!(user["knowledge"].is_null(), "{user}");
+    assert!(!graph.exists());
+    let p = call(
+        "memory_write",
+        json!({"layer": "project", "kind": "pitfall", "text": "Builds need lld", "dry_run": false}),
+    )
+    .await;
+    assert_eq!(p["knowledge"]["added"], json!(["n1"]), "{p}");
+    let node = call(
+        "knowledge_get",
+        json!({"kind": "memory", "key": format!("project/{}", p["entry"]["id"].as_str().unwrap())}),
+    )
+    .await;
+    let record = &node["record"];
+    assert_eq!(record["label"], "Builds need lld");
+    assert_eq!(record["trust"]["level"], "inferred");
+    assert_eq!(record["provenance"]["actor"]["name"], "test 0");
+    let id = p["entry"]["id"].clone();
+    let changed = call(
+        "memory_write",
+        json!({"id": id, "text": "Builds need mold", "dry_run": false}),
+    )
+    .await;
+    assert_eq!(changed["knowledge"]["changed"], json!(["n1"]), "{changed}");
+    let gone = call("memory_forget", json!({"ids": [id], "dry_run": false})).await;
+    assert_eq!(gone["knowledge"]["ended"], json!(["n1"]), "{gone}");
+    let node = call("knowledge_get", json!({"id": "n1"})).await;
+    assert!(node["record"]["validity"]["until"].is_u64(), "{node}");
+    assert_eq!(node["record"]["provenance"]["actor"]["name"], "memory");
+    let _ = std::fs::remove_dir_all(&graph);
+}
+
+/// SPEC-0343 v7 behaviours 26–28: `memory_write` and `memory_forget` with the team layer change
+/// the project's team file under the `write` right; recall answers what the file holds as the
+/// person's with trust `team`.
+#[tokio::test]
+async fn the_team_layer_over_mcp() {
+    let team = |root: &std::path::Path| root.join(".ferris-idea/memory/team.toml");
+    let new = json!({"layer": "team", "kind": "convention", "text": "Commit messages in English", "dry_run": false});
+    // Without `write`: refused, and the dry run writes nothing.
+    let (mut client, root) = connect_exact(&[], |s, _| s).await;
+    let refused = client.call("memory_write", new.clone()).await;
+    assert!(error_message(&refused).contains("write"), "{refused}");
+    let mut dry = new.clone();
+    dry.as_object_mut().unwrap().remove("dry_run");
+    let dry = json_text(&client.call("memory_write", dry).await);
+    assert_eq!(dry["dry_run"], true, "{dry}");
+    assert!(
+        dry["entry"]["id"].as_str().unwrap().starts_with('t'),
+        "{dry}"
+    );
+    assert!(!team(&root).exists());
+
+    // With it: the entry lands in the project file, is recalled and forgotten.
+    let (mut client, root) = connect_custom(&[Grant::Write], |s, _| s).await;
+    let written = json_text(&client.call("memory_write", new).await);
+    let id = written["entry"]["id"].as_str().unwrap().to_owned();
+    let text = std::fs::read_to_string(team(&root)).unwrap();
+    assert!(text.contains(&format!("id = \"{id}\"")), "{text}");
+    // A team member's entry, as the file holds it after a merge.
+    std::fs::write(
+        team(&root),
+        format!(
+            "{text}\n[[entry]]\nid = \"t0000000a\"\nlayer = \"team\"\nkind = \"decision\"\ntext = \"Releases on Tuesdays\"\nby = \"user\"\ntrust = \"user\"\ncreated = 1\nupdated = 1\n"
+        ),
+    )
+    .unwrap();
+    let recalled = json_text(
+        &client
+            .call("memory_recall", json!({"layers": ["team"]}))
+            .await,
+    );
+    let trust: Vec<(String, String)> = recalled["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| {
+            (
+                e["id"].as_str().unwrap().into(),
+                e["trust"].as_str().unwrap().into(),
+            )
+        })
+        .collect();
+    assert!(
+        trust.contains(&("t0000000a".into(), "team".into())),
+        "{recalled}"
+    );
+    assert!(trust.contains(&(id.clone(), "agent".into())), "{recalled}");
+    let gone = json_text(
+        &client
+            .call("memory_forget", json!({"ids": [id], "dry_run": false}))
+            .await,
+    );
+    assert_eq!(gone["dry_run"], false, "{gone}");
+    let text = std::fs::read_to_string(team(&root)).unwrap();
+    assert!(!text.contains(&id) && text.contains("t0000000a"), "{text}");
 }

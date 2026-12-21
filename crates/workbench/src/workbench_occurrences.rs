@@ -60,10 +60,6 @@ impl WorkbenchView {
 
     /// Sends the question of `editor` that is due, if any.
     fn drive_occurrences(&mut self, editor: &Entity<EditorView>, cx: &mut Context<Self>) {
-        // A remote document's language services are the host's (SPEC-0318); not covered yet.
-        if self.remote_project.is_some() {
-            return;
-        }
         let Some(path) = editor.read(cx).file_path().map(PathBuf::from) else {
             return;
         };
@@ -114,11 +110,17 @@ impl WorkbenchView {
             .and_then(|_| self.step_symbol.take())
             .unwrap_or_default();
         let root = self.root.clone();
+        // A document of the window's backend is asked there, on the backend's text and through
+        // its language servers (`SPEC-0318` v11 behaviour 10, `SPEC-0317` v15.5 detail 8).
+        let backend = self.remote_ask(&path);
         let weak = editor.downgrade();
         cx.spawn(async move |this, cx| {
             let stop = std::sync::Arc::clone(&request.stop);
             let result = cx
                 .background_spawn(async move {
+                    if let Some(ask) = backend {
+                        return ask.highlights(at.line, at.column).map_err(LspError::Io);
+                    }
                     let rt = tokio::runtime::Builder::new_current_thread()
                         .enable_all()
                         .build()
@@ -177,12 +179,6 @@ impl WorkbenchView {
         let Some(editor) = self.active_editor() else {
             return;
         };
-        if self.remote_project.is_some() {
-            self.status =
-                Some("Highlight Usages in File is not available in a remote project yet".into());
-            cx.notify();
-            return;
-        }
         let (symbol, path, large) = {
             let e = editor.read(cx);
             (
@@ -233,12 +229,6 @@ impl WorkbenchView {
                 return;
             }
             StepNow::Ask => {}
-        }
-        if self.remote_project.is_some() {
-            self.status =
-                Some("The usages in the file are not available in a remote project yet".into());
-            cx.notify();
-            return;
         }
         let (symbol, path, large) = {
             let e = editor.read(cx);

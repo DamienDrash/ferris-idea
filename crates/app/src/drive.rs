@@ -604,6 +604,10 @@ fn print(json_out: bool, verb: &str, result: &Value) {
 #[derive(Debug, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Step {
+    /// A capability by its id (`SPEC-0361` v5 behaviour 35), called with `arguments`.
+    capability: Option<String>,
+    /// The arguments of `capability`, without the ones it binds.
+    arguments: Option<serde_json::Map<String, Value>>,
     locator: Option<String>,
     action: Option<String>,
     /// A window command (`ui_command`): `open_file`, `tool_window`, `settings`, …
@@ -664,10 +668,64 @@ fn read_script(path: &Path) -> Result<Vec<Step>, Failure> {
     Ok(script.step)
 }
 
+/// A step that names a capability (`SPEC-0361` v5 behaviour 35): resolved through the registry,
+/// as `(capability id, its tool, the arguments with the bound ones set, the notice of an old or
+/// deprecated id)`; `Err` for an unknown id, a step that also names a tool's fields, or a bound
+/// argument given again.
+fn capability_call(step: &Step) -> Result<Option<(String, String, Value, String)>, String> {
+    let Some(name) = &step.capability else {
+        if step.arguments.is_some() {
+            return Err("`arguments` belongs to a `capability` step".into());
+        }
+        return Ok(None);
+    };
+    if step.action.is_some() || step.expect.is_some() || step.command.is_some() {
+        return Err("a `capability` step names no `action`, `expect` or `command`".into());
+    }
+    let found = ferris_idea_mcp::capabilities::resolve(name)
+        .ok_or_else(|| format!("no capability `{name}`; `ferris-idea capabilities` lists them"))?;
+    let c = found.capability;
+    let arguments = Value::Object(step.arguments.clone().unwrap_or_default());
+    let arguments =
+        ferris_idea_mcp::capabilities::bound_arguments(c, arguments).map_err(|given| {
+            format!(
+                "`{}` sets {} itself; leave {} out",
+                c.id,
+                given.join(", "),
+                if given.len() == 1 { "it" } else { "them" }
+            )
+        })?;
+    let notice = if found.is_deprecated() {
+        found.notice()
+    } else {
+        String::new()
+    };
+    Ok(Some((c.id.clone(), c.tool.clone(), arguments, notice)))
+}
+
 fn run_script(options: &Options, path: &Path) -> Result<(), Failure> {
     let steps = read_script(path)?;
     let mut client = connect(options)?;
     for (i, step) in steps.iter().enumerate() {
+        let named = capability_call(step)
+            .map_err(|e| Failure::Usage(format!("{}: step {}: {e}", path.display(), i + 1)))?;
+        if let Some((id, tool, arguments, notice)) = named {
+            if !notice.is_empty() {
+                eprintln!("note: step {}: {notice}", i + 1);
+            }
+            match client.call_capability(&id, &tool, arguments) {
+                Ok(_) if !options.json => println!("step {}: ok", i + 1),
+                Ok(_) => {}
+                Err(e) => {
+                    let f = Failure::of_tool(format!("step {}: {e}", i + 1));
+                    return Err(match f {
+                        Failure::Usage(t) | Failure::Failed(t) => Failure::Failed(t),
+                        other => other,
+                    });
+                }
+            }
+            continue;
+        }
         let mut args = serde_json::Map::new();
         if let Some(l) = &step.locator {
             args.insert("locator".into(), json!(l));
@@ -863,6 +921,49 @@ mod tests {
         let other = dir.join("other.toml");
         std::fs::write(&other, "[ferris-idea]\nkind = \"run\"\nformat = 1\n").unwrap();
         assert!(read_script(&other).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// SPEC-0361 v5 AK-23: a step names a capability id; the driver resolves it through the
+    /// registry, sets its bound arguments, says the notice of a deprecated id and refuses an
+    /// unknown id, a bound argument given again and a step that also names a tool's fields.
+    #[test]
+    fn script_steps_name_capability_ids() {
+        let dir =
+            std::env::temp_dir().join(format!("ferris-idea-drive-cap-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("steps.toml");
+        std::fs::write(
+            &file,
+            "[ferris-idea]\nkind = \"ui-script\"\nformat = 1\n\n\
+             [[step]]\ncapability = \"git.stash_list\"\n\n\
+             [[step]]\ncapability = \"git.stash\"\narguments = { action = \"list\" }\n\n\
+             [[step]]\ncapability = \"git.stash_list\"\narguments = { action = \"drop\" }\n\n\
+             [[step]]\ncapability = \"no.such_thing\"\n\n\
+             [[step]]\ncapability = \"git.stash_list\"\ncommand = \"list\"\n",
+        )
+        .unwrap();
+        let steps = read_script(&file).unwrap();
+        let (id, tool, arguments, notice) = capability_call(&steps[0]).unwrap().unwrap();
+        assert_eq!(
+            (id.as_str(), tool.as_str()),
+            ("git.stash_list", "git_stash")
+        );
+        assert_eq!(arguments, json!({"action": "list"}));
+        assert!(notice.is_empty());
+        let (id, _, arguments, notice) = capability_call(&steps[1]).unwrap().unwrap();
+        assert_eq!(id, "git.stash");
+        assert_eq!(arguments, json!({"action": "list"}));
+        assert!(notice.contains("git.stash_list"), "{notice}");
+        let bound = capability_call(&steps[2]).unwrap_err();
+        assert!(bound.contains("action"), "{bound}");
+        assert!(
+            capability_call(&steps[3])
+                .unwrap_err()
+                .contains("no capability")
+        );
+        assert!(capability_call(&steps[4]).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

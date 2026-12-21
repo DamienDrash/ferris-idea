@@ -472,3 +472,173 @@ fn the_window_reviews_through_the_same_tools() {
     }
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// The files of set `id` by path, from `change_set_status`.
+async fn set_files(client: &mut super::protocol::Client, id: &str) -> Value {
+    let status = json_text(&client.call("change_set_status", json!({"id": id})).await);
+    let mut by_path = serde_json::Map::new();
+    for f in status["files"].as_array().unwrap() {
+        by_path.insert(f["path"].as_str().unwrap().to_owned(), f.clone());
+    }
+    Value::Object(by_path)
+}
+
+/// SPEC-0340 v5 AK-10: a session that collects records what the text tools write (one file
+/// through `write_document`, several through `write_documents`) as applied files of its set,
+/// whose diff is against the text before the first write and which undo takes back.
+#[tokio::test]
+async fn text_tools_are_collected_into_the_session_set() {
+    let (mut client, root) = connect_custom(&[], |s, _| s).await;
+    // Without collecting, a write leaves no set behind.
+    let r = client
+        .call(
+            "replace_text_in_file",
+            json!({"path": "src/app.py", "old_text": "a = 1", "new_text": "a = 0", "dry_run": false}),
+        )
+        .await;
+    assert!(!is_error(&r), "{r}");
+    std::fs::write(root.join("src/app.py"), APP).unwrap();
+    let list = json_text(&client.call("change_set_status", json!({})).await);
+    assert_eq!(list["sets"], json!([]), "{list}");
+    assert_eq!(list["collecting"], Value::Null);
+    let id = begin(&mut client, json!({"collect": true})).await;
+    let list = json_text(&client.call("change_set_status", json!({})).await);
+    assert_eq!(list["collecting"], id.as_str(), "{list}");
+    // Two writes of one file: one entry, its base the text before the first.
+    for (old, new) in [("b = 2", "b = 20"), ("c = 3", "c = 30")] {
+        let r = client
+            .call(
+                "replace_text_in_file",
+                json!({"path": "src/app.py", "old_text": old, "new_text": new, "dry_run": false}),
+            )
+            .await;
+        assert!(!is_error(&r), "{r}");
+    }
+    // A patch of two files goes through `write_documents`.
+    std::fs::write(root.join("a.txt"), "one\ntwo\nthree\n").unwrap();
+    std::fs::write(root.join("b.txt"), "x\ny\n").unwrap();
+    let patch = "--- a/a.txt\n+++ b/a.txt\n@@ -1,3 +1,3 @@\n one\n-two\n+TWO\n three\n--- a/b.txt\n+++ b/b.txt\n@@ -1,2 +1,2 @@\n x\n-y\n+Y\n";
+    let r = client
+        .call("apply_patch", json!({"patch": patch, "dry_run": false}))
+        .await;
+    assert!(!is_error(&r), "{r}");
+    let files = set_files(&mut client, &id).await;
+    assert_eq!(files.as_object().unwrap().len(), 3, "{files}");
+    for path in ["src/app.py", "a.txt", "b.txt"] {
+        assert_eq!(files[path]["status"], "applied", "{files}");
+        assert_eq!(files[path]["matches_written"], true, "{files}");
+    }
+    assert_eq!(files["src/app.py"]["hunks"], 1, "{files}");
+    let diff = json_text(
+        &client
+            .call("change_set_diff", json!({"id": id, "path": "src/app.py"}))
+            .await,
+    );
+    let hunk = &diff["files"][0]["hunks"][0];
+    assert_eq!(hunk["old_lines"], json!(["b = 2", "c = 3"]), "{diff}");
+    assert_eq!(hunk["new_lines"], json!(["b = 20", "c = 30"]), "{diff}");
+    let status = json_text(&client.call("change_set_status", json!({"id": id})).await);
+    let events: Vec<&str> = status["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["action"].as_str().unwrap())
+        .collect();
+    assert!(
+        events.contains(&"collect replace_text_in_file"),
+        "{events:?}"
+    );
+    assert!(events.contains(&"collect apply_patch"), "{events:?}");
+    // Undo takes every collected file back; the undo itself is not collected.
+    let undone = json_text(
+        &client
+            .call("change_set_undo", json!({"id": id, "dry_run": false}))
+            .await,
+    );
+    assert_eq!(undone["undone"].as_array().unwrap().len(), 3, "{undone}");
+    assert_eq!(read(&root, "src/app.py"), APP);
+    assert_eq!(read(&root, "a.txt"), "one\ntwo\nthree\n");
+    assert_eq!(read(&root, "b.txt"), "x\ny\n");
+    let files = set_files(&mut client, &id).await;
+    assert!(
+        files
+            .as_object()
+            .unwrap()
+            .values()
+            .all(|f| f["status"] == "undone"),
+        "{files}"
+    );
+    // Stopped, the session collects no more.
+    let stop = json_text(
+        &client
+            .call("change_set_edit", json!({"id": id, "collect": false}))
+            .await,
+    );
+    assert_eq!(stop["collecting"], Value::Null, "{stop}");
+    let r = client
+        .call(
+            "replace_text_in_file",
+            json!({"path": "src/app.py", "old_text": "a = 1", "new_text": "a = 5", "dry_run": false}),
+        )
+        .await;
+    assert!(!is_error(&r), "{r}");
+    assert_eq!(
+        set_files(&mut client, &id).await["src/app.py"]["status"],
+        "undone"
+    );
+}
+
+/// SPEC-0340 v5 AK-11: creating, renaming and deleting files is collected as new and deleted
+/// files and undone; a file whose name commonly holds secrets is never copied into the set.
+#[tokio::test]
+async fn file_tools_are_collected_and_secret_files_are_not() {
+    let (mut client, root) = connect_custom(&[ferris_idea_core::Grant::SecretRead], |s, _| s).await;
+    std::fs::write(root.join(".env"), "TOKEN=a\n").unwrap();
+    let id = begin(&mut client, json!({"collect": true})).await;
+    for (tool, args) in [
+        (
+            "create_file",
+            json!({"dir": "src", "name": "new.py", "text": "x = 1\n", "dry_run": false}),
+        ),
+        (
+            "rename_file",
+            json!({"path": "src/app.py", "new_name": "main.py"}),
+        ),
+        (
+            "delete_file",
+            json!({"path": "README.md", "dry_run": false}),
+        ),
+        (
+            "replace_text_in_file",
+            json!({"path": ".env", "old_text": "a", "new_text": "b", "dry_run": false}),
+        ),
+    ] {
+        let r = client.call(tool, args).await;
+        assert!(!is_error(&r), "{tool}: {r}");
+    }
+    let files = set_files(&mut client, &id).await;
+    assert_eq!(files["src/new.py"]["new_file"], true, "{files}");
+    assert_eq!(files["src/app.py"]["delete"], true, "{files}");
+    assert_eq!(files["src/main.py"]["new_file"], true, "{files}");
+    assert_eq!(files["README.md"]["delete"], true, "{files}");
+    assert!(files.get(".env").is_none(), "{files}");
+    let stored = read(&root, &format!(".ferris-idea/change-sets/{id}.json"));
+    assert!(
+        !stored.contains("TOKEN="),
+        "a secret file's text stays out of the set"
+    );
+    assert!(
+        stored.contains("not collected replace_text_in_file"),
+        "{stored}"
+    );
+    let undone = json_text(
+        &client
+            .call("change_set_undo", json!({"id": id, "dry_run": false}))
+            .await,
+    );
+    assert_eq!(undone["undone"].as_array().unwrap().len(), 4, "{undone}");
+    assert!(!root.join("src/new.py").exists());
+    assert!(!root.join("src/main.py").exists());
+    assert_eq!(read(&root, "src/app.py"), APP);
+    assert_eq!(read(&root, "README.md"), "#");
+}

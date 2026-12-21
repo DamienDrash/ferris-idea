@@ -170,15 +170,12 @@ pub enum AiChatEvent {
     OpenLink(String),
     /// Open this workspace file in the editor (`SPEC-0357` behaviour 11).
     OpenFile(PathBuf),
-    /// Open Settings › Tools › AI Assistant on the Anthropic API template (`SPEC-0160` v2
-    /// behaviour 6).
-    UseAnthropicApi,
-    /// Open a terminal tab of the project running the user's own Claude Code (`SPEC-0160` v2
-    /// behaviour 7).
-    OpenClaudeCode,
-    /// Switch Claude to the person's plan where the first switch is asked: the settings
-    /// (`SPEC-0368` behaviours 1 and 3).
-    SwitchClaudeToPlan,
+    /// Open Settings › Tools › AI Assistant with this row selected: the fix of an item the +
+    /// menu or the chat cannot offer now (`SPEC-0363` v1.6 behaviours 2 and 3).
+    OpenAiSettings(crate::AiRow),
+    /// Run Claude Code's own sign-in in a terminal tab from the Claude section of the settings, or
+    /// show its install ways there when it is not installed (`SPEC-0368` behaviours 10 and 12).
+    ClaudeSignIn,
     /// What the Agents tab asks of the window (`SPEC-0357` v2): Claude Code sessions.
     Agents(crate::agents_view::AgentsEvent),
     /// Open the agent log of hosted agent `id` named `name` as a read-only tab (`SPEC-0363`
@@ -324,6 +321,9 @@ pub struct AiChatView {
     content: (String, usize, usize),
     /// The entry seq of each drawn transcript row, in order (keeps the reader's place).
     keys: Vec<u64>,
+    /// The row at the top of the view when old rows left and where it stood, checked against the
+    /// next layout.
+    anchor: Option<(u64, gpui::Pixels)>,
     /// Entries whose full text or thought is open, by session and seq.
     opened: std::collections::HashSet<(String, u64)>,
     /// The composer's text of each session not shown.
@@ -333,6 +333,8 @@ pub struct AiChatView {
     dock: dock::Dock,
     /// The prompt queue's state (`SPEC-0363` behaviours 49–52).
     queue: queue::QueueUi,
+    /// The prompt of a headless CLI started from + (`SPEC-0348` v9.3 behaviour 59).
+    headless_field: Entity<EditorView>,
     /// The count, the notifications and the inbox's number (`SPEC-0363` behaviours 16–20, 59).
     telling: needs_you::Telling,
     _look: gpui::Task<()>,
@@ -347,6 +349,15 @@ impl AiChatView {
     /// An empty conversation of the workspace at `root`.
     pub fn new(root: PathBuf, cx: &mut Context<Self>) -> Self {
         let input = cx.new(EditorView::field);
+        // Use AI features switched off stops an answer that is arriving (`SPEC-0138` v9
+        // behaviour 1); the off panel follows from the settings.
+        cx.observe_global::<crate::appearance::CurrentIdeSettings>(|this: &mut Self, cx| {
+            if !crate::appearance::ide_settings(cx).ai.enabled {
+                this.stop(cx);
+            }
+            cx.notify();
+        })
+        .detach();
         // `@` typed at the field's start or after a space chooses a file; the `@` stays as typed
         // and goes once a file is chosen (`SPEC-0313` v3 behaviour 11).
         cx.observe(&input, |this: &mut Self, input, cx| {
@@ -391,6 +402,7 @@ impl AiChatView {
             info: None,
             stop: Default::default(),
             input,
+            headless_field: cx.new(EditorView::field),
             typed: String::new(),
             scroll: gpui::ScrollHandle::new(),
             focus: cx.focus_handle(),
@@ -421,6 +433,7 @@ impl AiChatView {
             wheel: false,
             content: Default::default(),
             keys: Vec::new(),
+            anchor: None,
             opened: Default::default(),
             drafts: HashMap::new(),
             _agents_seen: None,
@@ -470,6 +483,11 @@ impl AiChatView {
 
     /// Focus handle of the question field.
     pub fn focus(&self, cx: &gpui::App) -> FocusHandle {
+        // While the chat is not ready its field is not drawn: the window's own focus keeps the
+        // keys (⇧Escape, Escape) working (`SPEC-0363` v1.6 behaviour 2).
+        if self.shown == self.chat_id && not_ready(cx).is_some() {
+            return self.focus.clone();
+        }
         self.input.read(cx).focus()
     }
 
@@ -2059,44 +2077,195 @@ impl AiChatView {
     }
 }
 
-/// The chat's model in the header and the details of its tooltip (`SPEC-0138` v4 behaviour 10).
+/// The chat's state in the header and the details of its tooltip (`SPEC-0363` v1.6 behaviour 2):
+/// one state, never "Off" beside a connection.
 fn chat_model(cx: &App) -> (String, Vec<String>) {
+    use ferris_idea_ai::setup::ChatUses;
     let ai = crate::appearance::ide_settings(cx).ai;
+    let not_set_up = || {
+        (
+            "Not set up".to_owned(),
+            vec!["Choose what chat uses.".to_owned()],
+        )
+    };
     if !ai.enabled {
-        (
+        return (
             "Off".into(),
-            vec!["Switch it on in Settings › Tools › AI Assistant".into()],
-        )
-    } else if ferris_idea_ai::claude_in_terminal(&ai)
-        && ferris_idea_ai::provider_of(&ai.endpoint) != Some("Anthropic")
-    {
-        (
-            ferris_idea_ai::CLAUDE_TERMINAL_NAME.into(),
-            vec![ferris_idea_ai::subscription::CLAUDE_PLAN_MESSAGE.into()],
-        )
-    } else if let Some(cli) = ferris_idea_ai::subscription::Cli::from_id(&ai.subscription)
-        .filter(|_| !ferris_idea_ai::claude_in_terminal(&ai))
-    {
-        let m = ai.model.trim();
-        (
-            if m.is_empty() {
-                cli.name().to_owned()
-            } else {
-                m.to_owned()
-            },
-            vec![format!("Through {}", cli.name())],
-        )
-    } else if ai.endpoint.trim().is_empty() || ai.model.trim().is_empty() {
-        (
-            "Not set up".into(),
-            vec!["Name an endpoint and a model in Settings › Tools › AI Assistant".into()],
-        )
-    } else {
-        (
-            ai.model.trim().to_owned(),
-            vec![ai.endpoint.trim().to_owned()],
+            vec!["AI features are off in Settings › Tools › AI Assistant.".into()],
+        );
+    }
+    let model = ai.model.trim().to_owned();
+    let endpoint = ai.endpoint.trim().to_owned();
+    match ChatUses::of(&ai) {
+        ChatUses::NotSetUp => not_set_up(),
+        ChatUses::ClaudePlan => {
+            let check = ferris_idea_ai::claude_plan::latest(&ai.claude_program).map(|s| s.check);
+            let plan = check
+                .as_ref()
+                .and_then(|c| c.sign_in.as_ref())
+                .and_then(|s| match &s.state {
+                    ferris_idea_ai::claude_plan::SignInState::Plan(name) => Some(name.clone()),
+                    _ => None,
+                });
+            match (&check, plan) {
+                (Some(c), Some(name)) => {
+                    let version = match &c.version {
+                        Some(Ok(v)) => format!(" {v}"),
+                        _ => String::new(),
+                    };
+                    let plan = name.map(|n| format!(" ({n})")).unwrap_or_default();
+                    (
+                        "Claude · your plan".into(),
+                        vec![format!(
+                            "Through Claude Code{version} with your Claude plan{plan}"
+                        )],
+                    )
+                }
+                (Some(_), None) => (
+                    "Claude ⚠".into(),
+                    vec!["Claude Code is not signed in.".into()],
+                ),
+                (None, _) => (
+                    "Claude · your plan".into(),
+                    vec!["Through Claude Code with your Claude plan".into()],
+                ),
+            }
+        }
+        ChatUses::ClaudeApiKey
+            if ferris_idea_ai::provider_of(&endpoint) == Some("Anthropic") && !model.is_empty() =>
+        {
+            (format!("{model} · API key"), vec![endpoint])
+        }
+        ChatUses::ClaudeApiKey => not_set_up(),
+        ChatUses::Codex | ChatUses::Gemini => {
+            let cli = ferris_idea_ai::subscription::Cli::from_id(&ai.subscription);
+            let name = cli.map_or("", |c| c.name());
+            (
+                if model.is_empty() {
+                    name.to_owned()
+                } else {
+                    model
+                },
+                vec![format!("Through {name}")],
+            )
+        }
+        ChatUses::Endpoint if model.is_empty() => not_set_up(),
+        ChatUses::Endpoint => {
+            let local = ferris_idea_ai::providers::endpoint_is_loopback(&endpoint);
+            (
+                if local {
+                    format!("{model} · local")
+                } else {
+                    model
+                },
+                vec![endpoint],
+            )
+        }
+    }
+}
+
+impl AiChatView {
+    /// The panel of [`not_ready`]: a heading, a sentence and one button.
+    fn not_ready_panel(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (heading, sentence, button, _) = not_ready(cx)?;
+        let p = Palette::current();
+        Some(
+            div()
+                .p_3()
+                .flex_none()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .relative()
+                .semantics(
+                    Semantics::new(Role::Group)
+                        .name(heading)
+                        .test_id("ai-chat-not-ready"),
+                )
+                .child(div().font_weight(FontWeight::SEMIBOLD).child(heading))
+                .when_some(sentence, |d, s| {
+                    d.child(div().text_color(c(p.ui_muted)).child(s))
+                })
+                .child(
+                    div().flex().child(
+                        crate::metrics::button("ai-chat-not-ready-fix", button, true)
+                            .relative()
+                            .semantics(button_semantics(
+                                button,
+                                "ai-chat-not-ready-fix".into(),
+                                Effect::None,
+                            ))
+                            .on_click(cx.listener(move |_, _: &gpui::ClickEvent, _, cx| {
+                                if let Some((_, _, _, e)) = not_ready(cx) {
+                                    cx.emit(e);
+                                }
+                            })),
+                    ),
+                )
+                .into_any_element(),
         )
     }
+}
+
+impl AiChatView {
+    /// The sheet Connect the Claude Agent over the window, while open (`SPEC-0368` v2.5
+    /// behaviour 39a).
+    fn token_sheet(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let sheet = self
+            .agents
+            .clone()
+            .and_then(|a| a.update(cx, |a, cx| a.claude_token_card(cx)))?;
+        Some(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .p_3()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(gpui::rgba(0x0000_0066))
+                .occlude()
+                .child(sheet)
+                .into_any_element(),
+        )
+    }
+}
+
+/// What replaces the composer of a chat that cannot answer now (`SPEC-0363` v1.6 behaviour 2):
+/// the heading, the sentence, the button and what it does.
+fn not_ready(
+    cx: &App,
+) -> Option<(
+    &'static str,
+    Option<&'static str>,
+    &'static str,
+    AiChatEvent,
+)> {
+    let ai = crate::appearance::ide_settings(cx).ai;
+    if !ai.enabled {
+        return Some((
+            "AI features are off.",
+            Some("Nothing is sent to an AI service while they are off."),
+            "Open AI Settings",
+            AiChatEvent::OpenAiSettings(crate::AiRow::UseAiFeatures),
+        ));
+    }
+    if AiChatView::chat_blocked(&ai).is_some() || chat_model(cx).0 == "Not set up" {
+        return Some((
+            "Choose what chat uses.",
+            None,
+            "Open AI Settings",
+            AiChatEvent::OpenAiSettings(crate::AiRow::ChatUses),
+        ));
+    }
+    (chat_model(cx).0 == "Claude ⚠").then_some((
+        "Sign in to Claude Code to chat with your Claude plan.",
+        None,
+        "Sign in…",
+        AiChatEvent::ClaudeSignIn,
+    ))
 }
 
 impl Render for AiChatView {
@@ -2127,6 +2296,8 @@ impl Render for AiChatView {
                 .children(status)
                 .children(queued)
                 .child(composer)
+                .relative()
+                .children(self.token_sheet(cx))
                 .into_any_element();
         }
         let p = Palette::current();
@@ -2369,52 +2540,6 @@ impl Render for AiChatView {
                     .when(!busy_now && messages.last().is_some_and(|m| m.role == "user"), |d| {
                         d.child(div().flex().child(self.regenerate_button(cx)))
                     })
-                    .when(self.error.as_deref() == Some(ferris_idea_ai::AiError::ClaudePlan.to_string().as_str()), |d| {
-                        // The two ways on with Claude's plan in the Terminal (SPEC-0160 v2
-                        // behaviour 6).
-                        d.child(
-                            div()
-                                .flex()
-                                .flex_wrap()
-                                .gap_1()
-                                .child(
-                                    small_button("ai-plan-api", "Use the Anthropic API…")
-                                        .relative()
-                                        .semantics(button_semantics(
-                                            "Use the Anthropic API…",
-                                            "ai-plan-api".into(),
-                                            Effect::None,
-                                        ))
-                                        .tip_text(
-                                            "ai-plan-api-tip",
-                                            ferris_idea_ui::tooltip::Tip::plain(
-                                                "Opens Settings › AI Assistant on the Anthropic API template; your API key goes to the keychain",
-                                            ),
-                                        )
-                                        .on_click(cx.listener(|_, _: &gpui::ClickEvent, _, cx| {
-                                            cx.emit(AiChatEvent::UseAnthropicApi)
-                                        })),
-                                )
-                                .child(
-                                    small_button("ai-plan-terminal", "Open Claude Code in the Terminal")
-                                        .relative()
-                                        .semantics(button_semantics(
-                                            "Open Claude Code in the Terminal",
-                                            "ai-plan-terminal".into(),
-                                            Effect::None,
-                                        ))
-                                        .tip_text(
-                                            "ai-plan-terminal-tip",
-                                            ferris_idea_ui::tooltip::Tip::plain(
-                                                "Runs your own Claude Code (claude) in a new terminal tab of the project; it uses your plan and signs in by itself",
-                                            ),
-                                        )
-                                        .on_click(cx.listener(|_, _: &gpui::ClickEvent, _, cx| {
-                                            cx.emit(AiChatEvent::OpenClaudeCode)
-                                        })),
-                                ),
-                        )
-                    })
                     .map(|d| self.transcript(vec![d.into_any_element()], cx)),
             )
             .when_some(self.pending_link.clone(), |d, url| {
@@ -2500,9 +2625,12 @@ impl Render for AiChatView {
             .children(self.status_line(cx))
             // The prompt queue (`SPEC-0363` behaviour 50).
             .children(self.queue_list(cx))
+            // While the chat cannot answer, a panel with the fix in place of the composer, so
+            // there is no Send that cannot send (`SPEC-0363` v1.6 behaviour 2).
+            .children(self.not_ready_panel(cx))
             // The field: chips, the question over several lines, Send (`SPEC-0138` v4
             // behaviour 11).
-            .child(
+            .when(not_ready(cx).is_none(), |d| d.child(
                 div().p_2().flex_none().child(
                     div()
                         .w_full()
@@ -2553,7 +2681,9 @@ impl Render for AiChatView {
                                 ),
                         ),
                 ),
-            )
+            ))
+            .relative()
+            .children(self.token_sheet(cx))
             .into_any_element()
     }
 }

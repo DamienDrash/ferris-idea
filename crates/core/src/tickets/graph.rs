@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use serde_json::Value;
 
+use super::across::{self, Across, Reading, Reference};
 use super::{Event, Item, Loaded, Priority, State, Ticket};
 
 /// What the event log of one item rebuilds (behaviours 10, 11).
@@ -132,7 +133,10 @@ pub fn added_by(ticket: &Ticket, on: &str) -> Option<String> {
 
 /// The shortest cycle from `start` back to it along `next` (which lists in a fixed order), as
 /// the nodes with `start` first and last (behaviour 3).
-fn shortest_cycle<T: Ord + Clone>(start: &T, next: impl Fn(&T) -> Vec<T>) -> Option<Vec<T>> {
+pub(super) fn shortest_cycle<T: Ord + Clone>(
+    start: &T,
+    next: impl Fn(&T) -> Vec<T>,
+) -> Option<Vec<T>> {
     let mut back: BTreeMap<T, T> = BTreeMap::new();
     let mut queue = VecDeque::from([start.clone()]);
     while let Some(v) = queue.pop_front() {
@@ -163,11 +167,12 @@ fn unfinished(s: State) -> bool {
 }
 
 /// The open dependencies of `item` in `loaded`, as `KEY (state)` or `id (missing)`, sorted by
-/// key (behaviours 2, 5).
+/// key (behaviours 2, 5); references to other projects are left to `SPEC-0373`.
 pub fn open_dependencies(loaded: &Loaded, item: &Item) -> Vec<String> {
     let mut open: Vec<String> = item
         .depends_on
         .iter()
+        .filter(|d| !across::is_reference(d))
         .filter_map(|d| match loaded.tickets.iter().find(|t| &t.item.id == d) {
             Some(t) if t.item.state == State::Done => None,
             Some(t) => Some(format!("{} ({})", t.key, t.item.state)),
@@ -204,8 +209,14 @@ pub struct Node<'a> {
     pub graph_state: State,
     /// Dependencies that exist and are not done, by index.
     pub open: Vec<usize>,
-    /// Dependencies not in the store, by id.
+    /// Dependencies not in the store, by id; references to other projects are not among them.
     pub missing: Vec<String>,
+    /// The references to items of other projects with their readings, by text (`SPEC-0373`).
+    pub references: Vec<(Reference, Reading)>,
+    /// The references that block, by index into `references` (`SPEC-0373` behaviour 5).
+    pub open_references: Vec<usize>,
+    /// The cycle through other projects it is on, as keys (`SPEC-0373` behaviour 9).
+    pub cross_cycle: Option<Vec<String>>,
     /// Items that depend on it, by index.
     pub blocks: Vec<usize>,
     /// The cycle it is in, by index into [`Graph::cycles`].
@@ -223,10 +234,14 @@ pub struct Node<'a> {
 pub enum Reason {
     /// It is in this cycle (indices, first again at the end).
     Cycle(Vec<usize>),
+    /// It is on this cycle through other projects (keys, first again at the end; `SPEC-0373`).
+    CrossCycle(Vec<String>),
     /// It waits for this item.
     Dependency(usize),
     /// It depends on an id that is not in the store.
     Missing(String),
+    /// It waits for an item of another project, by reference text (`SPEC-0373` behaviour 7).
+    Reference(String, Reading),
     /// Its stored state is `blocked`.
     StoredBlocked,
 }
@@ -238,6 +253,8 @@ pub enum Root {
     Item(usize),
     /// An id not in the store.
     Missing(String),
+    /// A reference to another project's item that blocks, by text (`SPEC-0373` behaviour 7).
+    Reference(String),
 }
 
 /// The graph of a store (behaviour 1).
@@ -251,12 +268,21 @@ pub struct Graph<'a> {
     pub ready: Vec<usize>,
     /// The critical path from the item to do first (behaviour 7).
     pub critical_path: Vec<usize>,
+    /// The time the references were judged at (`SPEC-0373` behaviour 4).
+    pub now: u64,
     index: BTreeMap<&'a str, usize>,
 }
 
 impl<'a> Graph<'a> {
-    /// Reads the graph of `loaded` (behaviours 1–7, 10).
+    /// Reads the graph of `loaded` (behaviours 1–7, 10) without a snapshot of the portfolio:
+    /// every reference to another project reads `not_read` and blocks (`SPEC-0373` behaviour 6).
     pub fn build(loaded: &'a Loaded) -> Self {
+        Self::build_across(loaded, None, 0)
+    }
+
+    /// Reads the graph of `loaded`, resolving references to other projects in `across` and
+    /// judging them at `now` (`SPEC-0373` behaviours 4–7, 9).
+    pub fn build_across(loaded: &'a Loaded, across: Option<&Across>, now: u64) -> Self {
         let tickets = &loaded.tickets;
         let index: BTreeMap<&str, usize> = tickets
             .iter()
@@ -395,6 +421,10 @@ impl<'a> Graph<'a> {
             })
             .collect();
 
+        // A cycle through another project passes a reference of this store (SPEC-0373).
+        let any_references = tickets
+            .iter()
+            .any(|t| t.item.depends_on.iter().any(|d| across::is_reference(d)));
         let nodes: Vec<Node> = tickets
             .iter()
             .enumerate()
@@ -409,13 +439,34 @@ impl<'a> Graph<'a> {
                     .item
                     .depends_on
                     .iter()
-                    .filter(|d| !index.contains_key(d.as_str()))
+                    .filter(|d| !index.contains_key(d.as_str()) && !across::is_reference(d))
                     .cloned()
                     .collect();
+                let references: Vec<(Reference, Reading)> = across::references(&t.item)
+                    .into_iter()
+                    .map(|r| {
+                        let reading = across::reading(across, &r);
+                        (r, reading)
+                    })
+                    .collect();
+                let open_references: Vec<usize> = (0..references.len())
+                    .filter(|&k| !references[k].1.satisfied(now))
+                    .collect();
+                let cross_cycle = match across {
+                    Some(a) if any_references && cycle_of[i].is_none() => {
+                        a.cycle_through(loaded, &t.item)
+                    }
+                    _ => None,
+                };
                 let stored = t.item.state;
                 let graph_state = if !stored.is_open() {
                     stored
-                } else if cycle_of[i].is_some() || !open.is_empty() || !missing.is_empty() {
+                } else if cycle_of[i].is_some()
+                    || cross_cycle.is_some()
+                    || !open.is_empty()
+                    || !missing.is_empty()
+                    || !open_references.is_empty()
+                {
                     State::Blocked
                 } else {
                     stored
@@ -425,6 +476,9 @@ impl<'a> Graph<'a> {
                     graph_state,
                     open,
                     missing,
+                    references,
+                    open_references,
+                    cross_cycle,
                     blocks: blocks[i].clone(),
                     cycle: cycle_of[i],
                     depth: depth[i],
@@ -439,6 +493,7 @@ impl<'a> Graph<'a> {
             cycles,
             ready: Vec::new(),
             critical_path: Vec::new(),
+            now,
             index,
         };
         let mut ready: Vec<usize> = (0..n)
@@ -494,10 +549,17 @@ impl<'a> Graph<'a> {
         if let Some(c) = n.cycle {
             out.push(Reason::Cycle(self.cycles[c].clone()));
         }
+        if let Some(c) = &n.cross_cycle {
+            out.push(Reason::CrossCycle(c.clone()));
+        }
         let mut open = n.open.clone();
         open.sort_by(|a, b| self.nodes[*a].ticket.key.cmp(&self.nodes[*b].ticket.key));
         out.extend(open.into_iter().map(Reason::Dependency));
         out.extend(n.missing.iter().cloned().map(Reason::Missing));
+        out.extend(n.open_references.iter().map(|&k| {
+            let (r, reading) = &n.references[k];
+            Reason::Reference(r.text(), reading.clone())
+        }));
         if n.ticket.item.state == State::Blocked {
             out.push(Reason::StoredBlocked);
         }
@@ -508,11 +570,19 @@ impl<'a> Graph<'a> {
     pub fn root_blockers(&self, i: usize) -> Vec<Root> {
         let mut roots: BTreeSet<usize> = BTreeSet::new();
         let mut missing: BTreeSet<String> = BTreeSet::new();
+        let mut references: BTreeSet<String> = BTreeSet::new();
+        let refs_of = |n: &Node| -> Vec<String> {
+            n.open_references
+                .iter()
+                .map(|&k| n.references[k].0.text())
+                .collect()
+        };
         let mut seen: BTreeSet<usize> = BTreeSet::from([i]);
         let mut stack: Vec<usize> = Vec::new();
         let start = &self.nodes[i];
         stack.extend(start.open.iter().copied());
         missing.extend(start.missing.iter().cloned());
+        references.extend(refs_of(start));
         while let Some(v) = stack.pop() {
             if !seen.insert(v) {
                 continue;
@@ -523,7 +593,8 @@ impl<'a> Graph<'a> {
                 continue;
             }
             missing.extend(n.missing.iter().cloned());
-            if n.open.is_empty() && n.missing.is_empty() {
+            references.extend(refs_of(n));
+            if n.open.is_empty() && n.missing.is_empty() && n.open_references.is_empty() {
                 roots.insert(v);
             } else {
                 stack.extend(n.open.iter().copied());
@@ -535,6 +606,7 @@ impl<'a> Graph<'a> {
             .into_iter()
             .map(Root::Item)
             .chain(missing.into_iter().map(Root::Missing))
+            .chain(references.into_iter().map(Root::Reference))
             .collect()
     }
 }

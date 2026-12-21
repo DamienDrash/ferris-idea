@@ -13,9 +13,17 @@ use serde::Serialize;
 use crate::agent_host::{AgentDef, HostConfig};
 
 /// A known ACP program: its file name, its id, its name and the argument that starts ACP.
-pub const KNOWN: [(&str, &str, &str, &[&str]); 4] = [
+/// `claude-agent-acp` and its name up to adapter 0.16.2, `claude-code-acp`, are both found
+/// (`SPEC-0368` behaviour 37).
+pub const KNOWN: [(&str, &str, &str, &[&str]); 5] = [
     ("gemini", "gemini", "Gemini CLI", &["--acp"]),
     ("agy", "antigravity", "Antigravity", &["acp"]),
+    (
+        "claude-agent-acp",
+        "claude",
+        "Claude Agent (ACP adapter)",
+        &[],
+    ),
     (
         "claude-code-acp",
         "claude",
@@ -139,6 +147,7 @@ pub fn add(file: &Path, found: &Found) -> Result<String, String> {
         sandbox: Default::default(),
         env_from_vault: Default::default(),
         worktree: true,
+        adapter: Default::default(),
     };
     let mut checked = current.clone();
     checked.agent.push(def.clone());
@@ -224,6 +233,8 @@ mod tests {
         program(&bin, "gemini", 0o755);
         program(&bin, "agy", 0o755);
         program(&bin, "codex-acp", 0o644);
+        program(&bin, "claude-agent-acp", 0o755);
+        program(&bin, "claude-code-acp", 0o755);
         let folders = vec![bin.clone()];
         let found = detect(&folders, &HostConfig::default());
         let names: Vec<(&str, &str, Vec<String>)> = found
@@ -235,6 +246,8 @@ mod tests {
             vec![
                 ("gemini", "Gemini CLI", vec!["--acp".to_owned()]),
                 ("antigravity", "Antigravity", vec!["acp".to_owned()]),
+                ("claude", "Claude Agent (ACP adapter)", vec![]),
+                ("claude", "Claude Code (ACP adapter)", vec![]),
             ]
         );
         let settings = dir("settings");

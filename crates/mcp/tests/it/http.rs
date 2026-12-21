@@ -1122,6 +1122,50 @@ async fn a_client_of_2026_07_28_is_served_without_a_session() {
     let _ = std::fs::remove_dir_all(config);
 }
 
+/// SPEC-0221 v7 AK-22: the window client of the command line discovers `2026-07-28` at the
+/// window's server and calls without a session; the window's question names it.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_window_client_speaks_2026_07_28() {
+    let root = temp_dir("own-client");
+    std::fs::write(root.join("a.txt"), "hello").unwrap();
+    let window = std::sync::Arc::new(AllowingWindow::default());
+    let w: std::sync::Arc<dyn ferris_idea_mcp::window::Window> = window.clone();
+    let server = HttpServer::start(None).unwrap();
+    let permissions = ferris_idea_core::AgentPermissions {
+        allow: Default::default(),
+        file: Some(root.join("agent-permissions.toml")),
+        problem: None,
+    };
+    let ide = IdeServer::with_permissions(Workspace::open(&root).unwrap(), permissions)
+        .with_plugins_dir(root.join(".test-plugins"))
+        .with_documents(DocumentRegistry::default())
+        .with_window(w);
+    server.add_workspace(ide).unwrap();
+    let running = ferris_idea_mcp::client::RunningWindow {
+        pid: std::process::id(),
+        port: server.port(),
+        token: server.token().to_owned(),
+        projects: vec![root.display().to_string()],
+    };
+    let created = root.join("b.txt");
+    tokio::task::spawn_blocking(move || {
+        let mut client = ferris_idea_mcp::client::Client::connect(&running, "own-client").unwrap();
+        assert_eq!(client.protocol_version(), "2026-07-28");
+        let text = client.call("read_file", json!({"path": "a.txt"})).unwrap();
+        assert!(text.to_string().contains("hello"), "{text}");
+        let args = json!({"dir": "", "name": "b.txt", "dry_run": false});
+        client.call("create_file", args).unwrap();
+    })
+    .await
+    .unwrap();
+    assert!(created.exists());
+    let clients = window.clients.lock().unwrap().clone();
+    assert_eq!(clients.len(), 1, "{clients:?}");
+    assert!(clients[0].starts_with("own-client "), "{clients:?}");
+    server.stop();
+    let _ = std::fs::remove_dir_all(root);
+}
+
 /// SPEC-0221 v4 AK-10: over stdio, a client of revision `2026-07-28` starts with
 /// `server/discover` or a request, without `initialize`, and names its groups per request.
 #[tokio::test]

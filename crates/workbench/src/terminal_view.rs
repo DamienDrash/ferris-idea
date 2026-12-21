@@ -106,6 +106,22 @@ pub struct TerminalView {
     /// Kept as long as the terminal lives: the guard of a Claude Code session ends that session
     /// when the terminal goes (`SPEC-0357` v2 behaviour 16).
     held: Vec<Box<dyn std::any::Any>>,
+    /// A private tab (`SPEC-0368` behaviour 12a): never shared, attached, saved or read by a
+    /// tool, masked in screenshots, and its screen and scrollback are overwritten when it closes.
+    private: Option<Wiper>,
+}
+
+/// Overwrites the screen of a private tab when the view goes (`SPEC-0368` behaviour 12a).
+type Shared = std::sync::Arc<std::sync::Mutex<ferris_idea_terminal::Terminal>>;
+#[derive(Default)]
+struct Wiper(std::cell::RefCell<Option<Shared>>);
+
+impl Drop for Wiper {
+    fn drop(&mut self) {
+        if let Some(t) = self.0.borrow_mut().take() {
+            t.lock().unwrap_or_else(|e| e.into_inner()).wipe();
+        }
+    }
 }
 
 /// Input kept for a program that has not started yet, at most.
@@ -238,6 +254,7 @@ impl TerminalView {
             close_on_exit: false,
             pending: Vec::new(),
             held: Vec::new(),
+            private: None,
         }
     }
 
@@ -297,6 +314,9 @@ impl TerminalView {
 
     /// The last up to `max` history lines (`SPEC-0205` behaviour 6).
     pub fn history_lines(&self, max: usize) -> Vec<String> {
+        if self.is_private() {
+            return Vec::new();
+        }
         self.session
             .as_ref()
             .map(|s| s.with_terminal(|t| t.screen.history_lines(max)))
@@ -330,16 +350,32 @@ impl TerminalView {
         self.label.borrow().as_ref().map(|(_, n)| n.clone())
     }
 
+    /// Makes the tab private (`SPEC-0368` behaviour 12a), before its program starts.
+    pub fn make_private(&mut self) {
+        self.private = Some(Wiper::default());
+        self.shared = false;
+        self.history.clear();
+    }
+
+    /// Whether the tab is private.
+    pub fn is_private(&self) -> bool {
+        self.private.is_some()
+    }
+
     fn register(&self) {
         let (Some(session), Some((root, name))) = (&self.session, self.label.borrow().clone())
         else {
             return;
         };
-        let r = ferris_idea_terminal::TerminalRegistry::global().register(
-            &root,
-            &name,
-            session.terminal_handle(),
-        );
+        let registry = ferris_idea_terminal::TerminalRegistry::global();
+        if let Some(w) = &self.private {
+            *w.0.borrow_mut() = Some(session.terminal_handle().clone());
+        }
+        let r = if self.private.is_some() {
+            registry.register_private(&root, &name, session.terminal_handle())
+        } else {
+            registry.register(&root, &name, session.terminal_handle())
+        };
         r.set_shared(self.shared);
         *self.registration.borrow_mut() = Some(r);
     }
@@ -351,6 +387,9 @@ impl TerminalView {
 
     /// Shares the tab with the AI chat or stops sharing it.
     pub fn set_shared(&mut self, shared: bool, cx: &mut Context<Self>) {
+        if self.is_private() {
+            return;
+        }
         self.shared = shared;
         if let Some(r) = self.registration.borrow().as_ref() {
             r.set_shared(shared);
@@ -368,6 +407,9 @@ impl TerminalView {
     /// The last command the shell marked, with its output and exit status (`SPEC-0313`
     /// behaviour 2).
     pub fn last_command(&self) -> Option<ferris_idea_ai::context::CommandText> {
+        if self.is_private() {
+            return None;
+        }
         let c = self
             .session
             .as_ref()?
@@ -389,6 +431,9 @@ impl TerminalView {
         budget: usize,
     ) -> Option<ferris_idea_ai::Attachment> {
         use ferris_idea_ai::context::{Source, attachment, terminal_attachment};
+        if self.is_private() {
+            return None;
+        }
         let name = self.label().unwrap_or_else(|| "Local".to_owned());
         match kind {
             Source::TerminalSelection => {
@@ -1506,6 +1551,34 @@ fn exit_note(code: u32) -> String {
     format!("Process finished with exit code {code}")
 }
 
+/// Keys the terminal sends to its shell before the keymap sees them (`on_key_down`).
+const SHELL_KEYS: &[&str] = &[
+    "enter",
+    "tab",
+    "shift-tab",
+    "backspace",
+    "delete",
+    "escape",
+    "up",
+    "down",
+    "left",
+    "right",
+    "home",
+    "end",
+    "pageup",
+    "pagedown",
+    "ctrl-a",
+    "ctrl-c",
+    "ctrl-d",
+    "ctrl-e",
+    "ctrl-k",
+    "ctrl-l",
+    "ctrl-r",
+    "ctrl-u",
+    "ctrl-w",
+    "ctrl-z",
+];
+
 impl Render for TerminalView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let entity = cx.entity();
@@ -1518,13 +1591,26 @@ impl Render for TerminalView {
             .flex()
             .flex_col()
             .relative()
-            .semantics(
-                crate::semantics::Semantics::new(crate::semantics::Role::Terminal)
-                    .name("Terminal")
+            .semantics({
+                // What reaches the shell runs there: typing, Return and the other keys and a
+                // click (mouse reporting) need `run`, as starting a program does (`SPEC-0357`
+                // v5.7 behaviour 35). The keys the shell takes before the keymap are
+                // named so that their effect is the terminal's, not their keymap action's.
+                let s = crate::semantics::Semantics::new(crate::semantics::Role::Terminal)
                     .test_id("terminal-view")
                     .action(crate::semantics::AxAction::Click)
-                    .effects(&[crate::semantics::Effect::None]),
-            )
+                    .effects(&[crate::semantics::Effect::Run])
+                    .handles_keys(SHELL_KEYS);
+                // A private tab is always masked and typing into it stays the person's
+                // (`SPEC-0368` behaviour 12a).
+                if self.is_private() {
+                    s.name("Terminal (private)")
+                        .secret()
+                        .reserved(crate::semantics::Reserved::Secret)
+                } else {
+                    s.name("Terminal")
+                }
+            })
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key_down))
             .when(self.hover_link.is_some(), |d| d.cursor_pointer())

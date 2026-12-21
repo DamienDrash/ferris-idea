@@ -13859,8 +13859,19 @@ async fn tool_windows_layout() {
             .unwrap()
     };
     // SPEC-0061 v7: Structure and the former panels outside the layout are tool windows too;
-    // v14: Notifications; SPEC-0352 v2: Tickets; SPEC-0351 v2: Cockpit; SPEC-0340 v3: Change Sets.
-    assert_eq!(listed["windows"].as_array().unwrap().len(), 27);
+    // v14: Notifications; SPEC-0352 v2: Tickets; SPEC-0351 v2: Cockpit; SPEC-0340 v3: Change Sets;
+    // SPEC-0344 v3: Session History; SPEC-0343 v2: Memory; SPEC-0372 v1.3: Knowledge.
+    assert_eq!(listed["windows"].as_array().unwrap().len(), 30);
+    for id in ["session_history", "memory", "knowledge"] {
+        assert!(
+            listed["windows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|w| w["id"] == id),
+            "{id}"
+        );
+    }
     assert_eq!(listed["stripes"], true);
     assert_eq!(side(&listed, "project"), (json!("left"), json!(0)));
     assert_eq!(side(&listed, "terminal"), (json!("bottom"), json!(2)));
@@ -14081,7 +14092,10 @@ async fn tool_windows_modes_split_and_remove() {
         .iter()
         .map(|e| e["title"].as_str().unwrap())
         .collect();
-    assert_eq!(more.len(), 27);
+    assert_eq!(more.len(), 30);
+    assert!(more.contains(&"Session History"), "{more:?}");
+    assert!(more.contains(&"Memory"), "{more:?}");
+    assert!(more.contains(&"Knowledge"), "{more:?}");
     let mut sorted = more.clone();
     sorted.sort_by_key(|t| t.to_lowercase());
     assert_eq!(more, sorted, "by title");
@@ -16903,7 +16917,7 @@ async fn terminal_read_needs_its_right_and_masks() {
     let tabs = json_text(&client.call("terminal_read", json!({})).await);
     assert_eq!(
         tabs["tabs"],
-        json!([{"index": 0, "name": "Local", "shared": false, "marks_prompts": true}])
+        json!([{"index": 0, "name": "Local", "shared": false, "marks_prompts": true, "private": false}])
     );
     let refused = client.call("terminal_read", json!({"tab": "Local"})).await;
     assert!(
@@ -16947,6 +16961,31 @@ async fn terminal_read_needs_its_right_and_masks() {
     assert!(is_error(
         &client.call("terminal_read", json!({"tab": "9"})).await
     ));
+    // A private tab (the sign-in token, SPEC-0368 behaviour 12a) is listed, never read, even
+    // with the right granted.
+    let private = std::sync::Arc::new(std::sync::Mutex::new(ferris_idea_terminal::Terminal::new(
+        5, 60,
+    )));
+    private
+        .lock()
+        .unwrap()
+        .feed(concat!("sk-ant-", "oat01-fake-not-a-secret\r\n").as_bytes());
+    let registration3 = ferris_idea_terminal::TerminalRegistry::global().register_private(
+        &root2,
+        "Sign-in token (private)",
+        &private,
+    );
+    let tabs = json_text(&client.call("terminal_read", json!({})).await);
+    assert_eq!(tabs["tabs"][1]["private"], true);
+    assert_eq!(tabs["tabs"][1]["marks_prompts"], false);
+    for tab in ["1", "Sign-in token (private)"] {
+        let refused = client
+            .call("terminal_read", json!({"tab": tab, "mode": "lines"}))
+            .await;
+        assert!(error_message(&refused).contains("private tab"), "{refused}");
+        assert!(!refused.to_string().contains("fake-not-a-secret"));
+    }
+    drop(registration3);
     // The Run tool window: nothing without a window, then a published tab.
     let runs = json_text(&client.call("run_output", json!({})).await);
     assert_eq!(runs["tabs"], json!([]));
@@ -27279,7 +27318,8 @@ async fn find_tools_describes_a_tool() {
     assert_eq!(enabled["enabled"], true);
     let names = listed_names(&mut client).await;
     assert!(names.contains(&"editor_action".to_owned()), "{names:?}");
-    // No description is long enough to be cut now: the list shows the same text.
+    // The list cuts this one (v63): it points here, keeps what the call does not do, and leaves out
+    // what only `describe` says.
     let list = client.request("tools/list", json!({})).await;
     let shown = list["result"]["tools"]
         .as_array()
@@ -27290,7 +27330,15 @@ async fn find_tools_describes_a_tool() {
         .as_str()
         .unwrap()
         .to_owned();
-    assert_eq!(shown, description);
+    assert!(shown.contains(ferris_idea_mcp::tool_list::MORE), "{shown}");
+    assert!(shown.len() < description.len(), "{shown}");
+    for (text, listed) in [
+        ("the file is not written", true),
+        ("Some actions add fields", false),
+    ] {
+        assert!(description.contains(text), "{description}");
+        assert_eq!(shown.contains(text), listed, "{text}: {shown}");
+    }
 }
 
 /// SPEC-0006 v58 AK-20: a tool the session is not offered is served and makes the same checks.
@@ -27978,4 +28026,79 @@ async fn an_http_run_configuration_needs_the_http_right() {
     let stdout = step["stdout"].as_str().unwrap();
     assert!(stdout.contains("HTTP 200 OK"), "{stdout}");
     assert!(stdout.contains("pong"), "{stdout}");
+}
+
+/// SPEC-0160 AK-12 (v4, behaviour 5): `ai_assistant` answers what chat uses and the setup lines
+/// of SPEC-0368 behaviour 3 for the plan, the API key, Codex and an endpoint; read only.
+#[tokio::test]
+async fn ai_assistant_reports_setup_state() {
+    let (mut client, root) = connect_exact(&[], |s, _| s).await;
+    let settings = root.join(".test-settings.toml");
+    // A program that is never found, so no earlier check of another test answers here.
+    let program = root.join(".no-claude");
+    let cases = [
+        (
+            "subscription = \"claude\"\nclaude_backend = \"plan\"",
+            "claude_plan",
+        ),
+        (
+            "endpoint = \"https://api.anthropic.com/v1\"\nmodel = \"m\"",
+            "claude_api_key",
+        ),
+        ("subscription = \"codex\"", "codex"),
+        (
+            "endpoint = \"http://127.0.0.1:9/v1\"\nmodel = \"m\"",
+            "endpoint",
+        ),
+        ("", "not_set_up"),
+    ];
+    for (ai, uses) in cases {
+        std::fs::write(
+            &settings,
+            format!("[ai]\n{ai}\nclaude_program = \"{}\"\n", program.display()),
+        )
+        .unwrap();
+        let answer = json_text(&client.call("ai_assistant", json!({})).await);
+        assert_eq!(answer["chat_uses"], uses, "{answer}");
+        let setup = &answer["setup"];
+        assert!(setup["agent_sign_in"].is_string(), "{answer}");
+        // Claude Code was not checked yet: no line and no step.
+        assert!(setup["features"]["chat"].is_null(), "{answer}");
+        assert!(setup["features"]["agent"].is_null(), "{answer}");
+        assert!(setup["next_step"].is_null(), "{answer}");
+        // Inline completion: only what the settings store (off and the chat form by default).
+        assert_eq!(
+            setup["completion"],
+            json!({"on": false, "request_style": "chat"}),
+            "{answer}"
+        );
+    }
+    // After a check that finds no Claude Code, the step is Install and the chat line follows
+    // what the chat uses.
+    std::fs::write(
+        &settings,
+        format!(
+            "[ai]\nsubscription = \"codex\"\ninline_completion = true\ncompletion_api = \"fim\"\nclaude_program = \"{}\"\n",
+            program.display()
+        ),
+    )
+    .unwrap();
+    let checked = json_text(&client.call("claude_plan_check", json!({})).await);
+    assert_eq!(checked["next_step"], "install", "{checked}");
+    let answer = json_text(&client.call("ai_assistant", json!({})).await);
+    assert_eq!(answer["setup"]["next_step"], "install", "{answer}");
+    assert_eq!(
+        answer["setup"]["features"]["chat"]["state"], "not_used",
+        "{answer}"
+    );
+    assert_eq!(
+        answer["setup"]["features"]["chat"]["line"],
+        "Not used: chat uses ChatGPT — your plan (Codex).",
+        "{answer}"
+    );
+    assert_eq!(
+        answer["setup"]["completion"],
+        json!({"on": true, "request_style": "fim"}),
+        "{answer}"
+    );
 }

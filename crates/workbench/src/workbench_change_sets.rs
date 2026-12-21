@@ -40,7 +40,7 @@ impl WorkbenchView {
                 tool
             }
         };
-        let remote = self.remote_project.is_some();
+        let remote = self.files_elsewhere();
         tool.update(cx, |v, cx| {
             v.set_remote(remote, cx);
             v.refresh(cx);

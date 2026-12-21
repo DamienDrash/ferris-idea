@@ -17,7 +17,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::permissions::{GRANT_FILE, inside_workspace};
+
+pub mod conflicts;
+pub mod ticket_status;
 use crate::{AGENT_LOG, Grant};
+pub use conflicts::MergeConflictSource;
+pub use ticket_status::TicketStatusSource;
 
 /// Name of the configuration file in the user's settings folder (behaviour 20).
 pub const SCHEDULE_FILE: &str = "agent-schedule.toml";
@@ -297,6 +302,10 @@ pub struct Schedule {
     pub enabled: bool,
     /// The workspace's time as an offset from UTC in minutes.
     pub utc_offset_minutes: i32,
+    /// The workspace's named time zone (`Europe/Berlin`), which follows daylight saving time and
+    /// takes the place of `utc_offset_minutes` (v6 behaviour 20a).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub time_zone: Option<String>,
     /// When no run starts.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub quiet_hours: Option<QuietHours>,
@@ -317,6 +326,7 @@ impl Default for Schedule {
         Self {
             enabled: false,
             utc_offset_minutes: 0,
+            time_zone: None,
             quiet_hours: None,
             max_parallel: 1,
             max_queue: 50,
@@ -446,6 +456,8 @@ impl TaskDef {
     }
 }
 
+pub mod zone;
+
 impl Schedule {
     /// The task `id`.
     pub fn task(&self, id: &str) -> Option<&TaskDef> {
@@ -462,6 +474,15 @@ impl Schedule {
     /// and 20).
     pub fn check(&self) -> Result<(), String> {
         in_bounds("utc_offset_minutes", self.utc_offset_minutes, OFFSET_BOUNDS)?;
+        if let Some(name) = &self.time_zone {
+            if self.utc_offset_minutes != 0 {
+                return Err(
+                    "give `time_zone` or `utc_offset_minutes`, not both: the zone sets the offset"
+                        .into(),
+                );
+            }
+            zone::load(name)?;
+        }
         in_bounds("max_parallel", self.max_parallel, PARALLEL_BOUNDS)?;
         in_bounds("max_queue", self.max_queue, QUEUE_BOUNDS)?;
         in_bounds(
@@ -560,8 +581,19 @@ impl Schedule {
         self.limits.get(resource).copied().unwrap_or(1)
     }
 
+    /// The offset from UTC in seconds at `t`: the named zone's (v6 behaviour 20a), else the fixed
+    /// one. A zone whose file went away since the check falls back to the fixed offset.
+    fn offset(&self, t: i64) -> i64 {
+        self.time_zone
+            .as_deref()
+            .and_then(|n| zone::load(n).ok())
+            .map_or(i64::from(self.utc_offset_minutes) * 60, |z| {
+                i64::from(z.offset_at(t))
+            })
+    }
+
     fn local(&self, now: u64) -> i64 {
-        now as i64 + i64::from(self.utc_offset_minutes) * 60
+        now as i64 + self.offset(now as i64)
     }
 
     /// The day of `now` in the workspace's time.
@@ -577,15 +609,26 @@ impl Schedule {
             .is_some_and(|q| q.contains(minute))
     }
 
-    /// The first time at or after `after` that is `HH:MM` in the workspace's time.
+    /// The first time at or after `after` that is `HH:MM` in the workspace's time, once per day
+    /// of that time (v6 behaviour 5a): a time the change to summer time skips is the first moment
+    /// after the gap, a time the change back repeats counts at its first occurrence only.
     pub fn next_daily(&self, minute: u32, after: u64) -> u64 {
-        let local = self.local(after);
-        let day_start = local.div_euclid(DAY) * DAY;
-        let mut at = day_start + i64::from(minute) * 60;
-        if at < local {
-            at += DAY;
+        let after = after as i64;
+        let mut day = self.local(after as u64).div_euclid(DAY);
+        loop {
+            let wall = day * DAY + i64::from(minute) * 60;
+            let before = wall - self.offset(wall - DAY);
+            let later = wall - self.offset(wall + DAY);
+            let at = [before, later]
+                .into_iter()
+                .filter(|t| t + self.offset(*t) == wall)
+                .min()
+                .unwrap_or(before);
+            if at >= after {
+                return at.max(0) as u64;
+            }
+            day += 1;
         }
-        (at - i64::from(self.utc_offset_minutes) * 60).max(0) as u64
     }
 }
 

@@ -1,0 +1,34 @@
+[package]
+name = "ferris-idea-netguard"
+description = "Network of web IDE workspaces: egress gateway with an allowlist, preview hosts per workspace and port, the authenticating forwarding proxy, secrets as files and short-lived OIDC credentials (SPEC-0387, ROADMAP M18.5)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+# Only crates already in the tree, the crypto one pinned exactly as in ferris-idea-identity:
+# `ring` gives HMAC-SHA-256 for preview tickets and cookies, ECDSA P-256 signing for the OIDC
+# credentials, SHA-256 and randomness; `data-encoding` the base64url of JWTs and tokens. No HTTP,
+# JWT or async crate: the proxy and the token format are own code over std and these primitives.
+[dependencies]
+data-encoding = "2"
+# The egress entries of the self-host configuration (`workspaces.egress_allow`, SPEC-0386 b8).
+ferris-idea-operations.workspace = true
+# The allowlist proxy and its address checks (SPEC-0347 behaviour 9).
+ferris-idea-sandbox.workspace = true
+ring = "=0.17.14"
+serde.workspace = true
+serde_json = "1"
+thiserror.workspace = true
+
+# The owner check of the signing key file (ADR-0025 §3a).
+[target.'cfg(unix)'.dependencies]
+nix = { version = "0.32", default-features = false, features = ["user"] }
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

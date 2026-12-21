@@ -1,8 +1,26 @@
 # SPEC-0361: Capability registry — stable ids, versioned schemas, effects, rights, error codes, cancellation
 
-- **Version:** 3 · **Date:** 2026-12-09 (v3: phase 2 of M10.2 for the Git tools: a tool that
-  picks its operation with an argument carries one capability per value, the coarse id stays
-  answered as a deprecated capability; behaviours 1, 12, 25 to 29, AK-14 to AK-17); 2026-12-09
+- **Version:** 5 · **Date:** 2026-12-16 (v5: phase 4 of M10.2, the UI driver: a step of a UI
+  script names a capability id, resolved through the registry with its notice, and the agent log
+  records the id and version of the capability a call names; behaviours 22, 24, 35, 36, AK-23,
+  AK-24); 2026-12-16
+  (v4: phase 3 of M10.2: the window's actions on the
+  allow list are capabilities `ui.action_*` carried by `ui_command`, listed apart as needing the
+  window; `ui_command`, `ui_act` and `editor_action` split; behaviours 24, 27, 29, 33, 34,
+  AK-21, AK-22); 2026-12-16 (v3.3: phase 2 of M10.2 for the window tools
+  `editor_tabs`, `project_tree`, `window_layouts`, `welcome` and the agent tools `ai_inbox`,
+  `ai_queue`, `ai_session_focus`: one capability per operation; `keymap_lookup` and
+  `set_shortcut` take an action id and stay whole; behaviours 27, 29, 32, AK-20); 2026-12-16
+  (v3.2: phase 2 of M10.2 for `debug_resume`,
+  `run_configuration_edit`, `room_comment`, `room_runs`, `generate_code`, `file_operation_undo`,
+  `file_properties` and `file_type`: one capability per operation; behaviours 27, 29, 31,
+  AK-19); 2026-12-16
+  (v3.1: phase 2 of M10.2 for the container tools:
+  `docker_compose`, `docker_container`, `docker_image`, `docker_network`, `docker_volume`,
+  `kubernetes_object`, `kubernetes_port_forward` and `kubernetes_workload` split into one
+  capability per operation; behaviours 27, 29, 30, AK-18); 2026-12-09 (v3: phase 2 of M10.2
+  for the Git tools: a tool that picks its operation with an argument carries one capability
+  per value, the coarse id stays answered as a deprecated capability; behaviours 1, 12, 25 to 29, AK-14 to AK-17); 2026-12-09
   (v2: the plan of ROADMAP M10.2 in phases, and its first
   phase: ids `domain.verb`, old ids answered as aliases for a transition period with a
   deprecation notice, `ferris-idea serve` calling through the registry; behaviours 2, 17 to 24,
@@ -199,8 +217,9 @@ fails when a contract changes in a way that breaks existing callers.
 23. **After the phases.** Aliases are dropped at the version cut after their day (behaviour 20);
     the remaining open points of M10.1 (preview → apply as one protocol, deadlines and progress,
     per-tool error codes) stay with M10.1.
-24. The UI driver and the window's actions are not callers or capabilities in v2; until phase 4
-    the driver calls tools by name as before.
+24. The UI driver calls through the registry since v5 (behaviour 35); a step that names a tool's
+    fields still calls that tool by name. The window's actions are capabilities since v4
+    (behaviour 34).
 
 ### Split tools (v3)
 25. **One capability per value.** A tool module declares the split of a tool that picks its
@@ -223,7 +242,11 @@ fails when a contract changes in a way that breaks existing callers.
 27. **The coarse capability is deprecated.** The tool's own capability keeps its id, version and
     contract, so existing callers keep working. `scripts/capabilities.sh update` marks it
     `deprecated: {until}` at the first version cut that finds the tool split, 180 days on
-    (behaviour 18); v3 marks the six Git tools of behaviour 28 until 2027-06-07. Named by its id it
+    (behaviour 18); v3 marks the six Git tools of behaviour 28 until 2027-06-07, v3.1 the container
+    tools of behaviour 30 until 2027-06-14 (`kubernetes_object`, not pinned yet, at its first
+    pinning), v3.2 the tools of behaviour 31 until 2027-06-14 (`room_runs` likewise), v3.3 the tools
+    of behaviour 32 until 2027-06-14 (the agent tools likewise), v4 the three tools of behaviour 33
+    until 2027-06-14. Named by its id it
     answers the notice of behaviour 19 with `split`, the ids that replace it, in place of `use`
     (`deprecated: {id, split, until, message}`, the command line a `note:`); named by its tool's
     name it carries no notice. `capabilities` lists it with `deprecated: {until, split}`; the help
@@ -244,15 +267,102 @@ fails when a contract changes in a way that breaks existing callers.
     copy-patch — need no right, as the tools' code already decides.
 29. **What is left of phase 2.** A test lists every tool whose input has an argument `action` or
     `operation`, or `kind` as an enum, and names each as split or as still coarse; a new tool of
-    that kind fails it until it is one or the other. Still coarse after v3: the container tools
-    (`docker_compose`, `docker_container`, `docker_image`, `docker_network`, `docker_volume`,
-    `kubernetes_object`, `kubernetes_port_forward`, `kubernetes_workload`), `debug_resume`,
-    `run_configuration_edit`, `room_comment`, `room_runs`, `generate_code`, the agent tools
-    (`ai_inbox`, `ai_queue`, `ai_session_focus`), the file tools (`file_operation_undo`, `file_properties`,
-    `file_type`) and the window tools (`editor_tabs`, `project_tree`, `window_layouts`,
-    `keymap_lookup`, `set_shortcut`, `welcome`); `ui_act`, `ui_command`, `editor_action` and
-    `run_plugin_action` take the window's open-ended action ids and go with phase 3. `tools/list`
-    stays as it is (behaviour 21).
+    that kind fails it until it is one or the other. Since v3.3 and v4 none is still coarse.
+    `keymap_lookup` and `set_shortcut` (v3.3) and `run_plugin_action` (v4) are named apart: their
+    `action` is the id of a window or plugin action they look up, bind or run, not an operation of
+    the tool, so they are never split. `tools/list` stays as it is (behaviour 21).
+30. **The container tools of v3.1.** `docker_compose` (`containers.docker_compose_services`,
+    `_logs`, `_up`, `_down`, `_scale`), `docker_container` (`containers.docker_container_logs`,
+    `_inspect`, `_top`, `_files`, `_read_file`, `_start`, `_stop`, `_restart`, `_remove`,
+    `_pause`, `_unpause`), `docker_image` (`containers.docker_image_pull`, `_remove`, `_inspect`),
+    `docker_network` and `docker_volume` (`_list` for the call without `action`, `_inspect`,
+    `_remove`), `kubernetes_object` (`containers.kubernetes_object_yaml`, `_describe`),
+    `kubernetes_port_forward` (`_list`, `_start`, `_stop`) and `kubernetes_workload` (`_logs`,
+    `_restart`). The reading values change nothing and need no right, except `files` and
+    `read_file` of a container, which read inside it and need `run` as the tool decides; the
+    changing values need `run` and keep the tool's dry run, except stopping a forward, which has
+    none. Each value reaches what its tool reaches; listing and stopping the forwards reach
+    nothing, they are the process's own.
+31. **The debug, run-configuration, room, generation and file tools of v3.2.** `debug_resume`
+    (`debug.resume_continue`, `_next`, `_step_in`, `_step_out`, `_force_next`, `_step_in_target`,
+    `_step_out_block`, `_resume_all`, `_wait`), `run_configuration_edit`
+    (`execution.run_configuration_edit_add`, `_update`, `_copy`, `_remove`, `_move`,
+    `_save_temporary`, `_set_folder`, `_rename_folder`, `_remove_folder`, `_set_template`),
+    `room_comment` (`remote.room_comment_list` for the call without `action`, `_add`, `_reply`,
+    `_resolve`, `_reopen`, `_delete`), `room_runs` (`remote.room_runs_list` without `action`,
+    `_stop`), `generate_code` by its `kind` (`code.generate_code_constructor`, `_getters`,
+    `_setters`, `_getters_and_setters`, `_equals_hash_code`, `_to_string`), `file_operation_undo`
+    (`workspace.file_operation_undo_list` without `action`, `_undo`, `_redo`), `file_properties`
+    (`workspace.file_properties_get` without `action`, `_set_line_separator`, `_convert_encoding`,
+    `_reload_encoding`, `_set_read_only`) and `file_type` (`workspace.file_type_get` without
+    `action`, `_list`, `_override`, `_revert`, `_associate`, `_dissociate`). The listing and
+    reading values change nothing and need no right; every value of `debug_resume` needs `debug`,
+    as the tool checks it first, and `_wait` changes nothing; the operations of
+    `run_configuration_edit` and the kinds of `generate_code` keep their tool's row;
+    `_reload_encoding` writes nothing and keeps the tool's dry run and `write`.
+32. **The window and agent tools of v3.3.** `editor_tabs` (`ui.editor_tabs_list` for the call
+    without `action`, `_open`, `_activate`, `_close`, `_close_others`, `_close_all`, `_pin`,
+    `_unpin`, `_reopen_closed`, `_split_right`, `_split_down`, `_move_to_group`, `_unsplit_all`),
+    `project_tree` (`workspace.project_tree_list` without `action`, `_expand`, `_collapse`,
+    `_select`, `_expand_all`, `_collapse_all`, `_compact`), `window_layouts`
+    (`ui.window_layouts_list` without `action`, `_save`, `_rename`, `_delete`, `_apply`,
+    `_restore`), `welcome` (`ui.welcome_list_recent` without `action`, `_remove_recent`,
+    `_open_recent`, `_show`, `_list_ssh`, `_remove_ssh`, `_open_ssh`), `ai_inbox` (`_list` without
+    `action`, `_open`, `_dismiss`, `_restore`), `ai_queue` (`_list`, `_add`, `_move`, `_edit`,
+    `_remove`, `_pause`, `_resume`) and `ai_session_focus` (`_show`, `_next_needs_you`,
+    `_previous_needs_you`, `_open_switcher`, `_close_popup`). The listing values change nothing
+    and need no right, except `welcome`'s, which name folders of the user's list and need
+    `recent-projects`, and `ai_queue`'s, which needs `agents` as the tool checks it first; opening
+    an inbox item and every value of `ai_session_focus` only change the view and need no right;
+    changing the tabs and the tree's view needs `ui`, compacting the tree and the named layouts
+    `settings`, applying and restoring a layout `write` and `settings`; `welcome`'s values take the
+    rights its description names, `_show` only `ui`.
+
+### Window actions (v4)
+33. **The window's tools.** `ui_command` by its `command` (`ui.command_open_file`,
+    `_tool_window`, `_settings`, `_close_settings`, `_invoke`, `_type_text`, `_popup`, `_choose`,
+    `_dismiss`, `_list`), `ui_act` by its `action` (`ui.act_click`, `_context_click`, `_hover`,
+    `_drag`, `_scroll`, `_scroll_into_view`, `_press`, `_type`, `_focus`, `_select`, `_expand`,
+    `_collapse`, `_invoke`, `_show_context_menu`, `_increment`, `_decrement`, `_set_value`) and
+    `editor_action` by its `action` (`ui.editor_action_duplicate` and the 44 other previews its
+    description names) carry one capability per value as behaviour 25 says, within their tool's
+    row: `_popup` and `_list` read, every other value of the two window tools changes the window
+    and needs `ui`, the editor actions only preview and need no right. The coarse ids are
+    deprecated until 2027-06-14 (behaviour 27).
+34. **The window's actions.** Every action of the bundled keymaps (the default keymap and the
+    macOS one) that the UI driver's allow list lets external clients invoke (`SPEC-0319` behaviour
+    49: its effects declared, each of them none, write, run or debug, and no denied id or word) is
+    a capability `ui.action_<name>`, `<name>` the action id in snake case (`EditorDuplicate` →
+    `ui.action_editor_duplicate`, `$SelectAll` → `ui.action_select_all`). It is carried by
+    `ui_command` with `binds: {command: "invoke", action: <id>}`; its input is `ui_command`'s without
+    `command` and `action`; it changes the window (`ide`) and, by its declared effects, the files
+    (write) or processes (run, debug); its rights are `ui` and the right of each effect, as the
+    driver checks them. It needs the window: `capabilities` marks it `window: true` and lists the
+    whole set apart, under `window_actions` (id, action, changes, rights) beside the main list, so
+    a headless caller sees which need the window; a call without the window answers as
+    `ui_command` does. Window actions are no rows of the snapshot: the set follows the bundled
+    keymaps and the allow list, and each contract is that of `ui.command_invoke` without
+    `action`. An action that is not on the allow list is no capability and stays the user's.
+
+### The UI driver (v5)
+35. **Steps by capability id.** A step of a UI script (`ferris-idea drive run`, `SPEC-0319` behaviour 30) may name
+    a capability by its id (`capability = "git.stash_list"`) with its arguments as a table
+    (`arguments = { … }`). The driver resolves the id through the registry as `ferris-idea call`
+    does (behaviours 16, 19, 26): an old id or a deprecated coarse capability is called with its
+    notice on standard error (`note: step N: …`), the bound arguments are set, and giving one of
+    them again, an id the registry does not know, `arguments` without `capability`, or a
+    `capability` step that also names `action`, `expect` or `command` ends the script with a usage
+    error before anything is called. The call goes to the capability's tool with the arguments
+    and names the capability (behaviour 36). [ADR-0027, ADR-0037]
+36. **The agent log names the capability.** A `tools/call` request may name the capability it calls
+    in its `_meta` under `ferris-idea/capability`. The server resolves that name through the
+    registry and, when the capability is carried by the called tool, adds `capability: {id,
+    version}` to the call's line in the agent log, the id and version taken from the registry
+    (an old id is logged as the capability it names); a name the registry does not know, or a
+    capability of another tool, is left out and never written as given, so a client cannot write
+    an id or version into the log that the call did not run. `ferris-idea call`, `ferris-idea
+    serve` and the UI driver name the capability when they call by id. (Rule 12: the log stays
+    attributable to what ran.)
 
 ## Acceptance criteria
 - **AK-1** Given the server's routers, when the registry is generated, then every MCP tool is
@@ -308,10 +418,46 @@ fails when a contract changes in a way that breaks existing callers.
   with the note on standard error. (behaviour 27)
 - **AK-17** Given the server's tools, then every tool with an operation argument is split or named
   as still coarse, and no split's row claims more than its tool's. (behaviours 25, 29)
+- **AK-18** Given the registry, then every value of behaviour 30 is one capability, the reading
+  ones without right or change, the changing ones with `run`; `containers.kubernetes_port_forward_list`
+  answers as `kubernetes_port_forward` with `action: list`; `containers.docker_volume_remove` with
+  `action` is refused with `unknown_argument`; `capabilities` with `containers.docker_container`
+  answers `deprecated` with its eleven values and 2027-06-14. (behaviours 26, 27, 30)
+
+- **AK-19** Given the registry, then every value of behaviour 31 is one capability, the listing
+  and reading ones without right or change, the others with their tool's right;
+  `workspace.file_type_get` and `_list` answer as `file_type` without `action` and with
+  `action: list`; `workspace.file_properties_set_read_only` with `action` is refused with
+  `unknown_argument` and the file stays writable; `capabilities` with `workspace.file_type` answers
+  `deprecated` with its six values and 2027-06-14. (behaviours 26, 27, 31)
+- **AK-20** Given the registry, then every value of behaviour 32 is one capability with the rights
+  that behaviour names; `ai_inbox`'s value without `action` answers as `ai_inbox`; an `ai_queue`
+  value given `action` is refused with `unknown_argument`; `capabilities` with `ui.welcome`
+  answers `deprecated` with its seven values and 2027-06-14. (behaviours 26, 27, 32)
+- **AK-21** Given the registry, then `ui_command`, `ui_act` and `editor_action` carry one
+  capability per value within their rows, and `capabilities` with `ui.command` answers
+  `deprecated` with its ten values and 2027-06-14. (behaviour 33)
+- **AK-22** Given the bundled keymaps, then every action on the allow list is exactly one
+  capability `ui.action_<name>` with `window: true`, `ui` first among its rights and the right of
+  each declared effect (`ui.action_editor_duplicate`: `ui`, `write`); `ShowSettings`, `Exit`,
+  `Vcs.Push` and `RunAnything` are none; `capabilities` with `domain: ui` lists them apart under
+  `window_actions` and never in the main list; without a window `ui.action_editor_duplicate`
+  answers as `ui_command` with `invoke` and `EditorDuplicate`, and giving `action` is refused with
+  `unknown_argument`. (behaviour 34)
+- **AK-23** Given a UI script whose steps name `git.stash_list`, the coarse `git.stash` with
+  `action = "list"`, `git.stash_list` with `action = "drop"`, an unknown id and `git.stash_list`
+  with `command`, then the first calls `git_stash` with `action: list` and no notice, the second
+  the same with the notice naming `git.stash_list`, and the other three are usage errors.
+  (behaviour 35)
+- **AK-24** Given a workspace, when `workspace.create_file` is called by its id, then its line in
+  the agent log carries `capability` with that id and the registry's version; when a request
+  calls `create_file` naming `git.stash_push`, then its line has no `capability`. (behaviour 36)
 
 ## Out of scope
-- The rest of phase 2 (behaviour 29), retiring a coarse capability after its day, and phases 3
-  and 4 of behaviour 22: UI actions, the UI driver (later versions).
+- Retiring a coarse capability after its day.
+- A version of the capability pinned in a step of a UI script (a step names the id only).
+- Actions of menus that the keymaps do not name, and plugin actions (`run_plugin_action`): no
+  window-action capabilities in v4.
 - Renaming MCP tools (behaviour 21).
 - Preview → apply as one protocol for every changing capability, deadlines and progress per
   capability, audit with actor beyond today's agent log, and per-tool error codes (M10.1, later

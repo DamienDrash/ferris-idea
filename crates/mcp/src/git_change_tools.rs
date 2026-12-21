@@ -221,7 +221,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Roll files back to HEAD, as Rollback in the Commit tool window: a file in HEAD gets its HEAD content in the working tree and the index (a file open in the window gets HEAD's text in its editor, which is saved, as one undo step: Undo gives back the earlier text, unsaved changes included, SPEC-0220 v5); a file added since HEAD leaves the index and stays on disk as unversioned, or is deleted with delete_added=true (refused while it has unsaved changes in an editor). Untracked files are refused. dry_run defaults to true and returns restored/unstaged/deleted; dry_run=false rolls back (needs the user-granted `vcs-write` right)."
+        description = "Roll files back to HEAD, as Rollback in the Commit tool window: a file in HEAD gets its HEAD content in the working tree and the index (a file open in the window gets HEAD's text in its editor, which is saved, as one undo step: Undo gives back the earlier text, unsaved changes included, SPEC-0220 v5); a file added since HEAD leaves the index and stays on disk as unversioned, or is deleted with delete_added=true (refused while it has unsaved changes in an editor). Untracked files are refused. dry_run defaults to true and returns restored/unstaged/deleted; dry_run=false rolls back (needs the `vcs-write` right)."
     )]
     pub(crate) async fn git_rollback(
         &self,

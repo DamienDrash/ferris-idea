@@ -67,7 +67,7 @@ impl WorkbenchView {
             cx.notify();
             return;
         };
-        if self.remote_project.is_some() || self.remote_ask(&path).is_some() {
+        if self.files_elsewhere() {
             self.status = Some(keymap_actions::SAFE_DELETE_REMOTE.into());
             cx.notify();
             return;
@@ -296,7 +296,7 @@ impl WorkbenchView {
         }
         let paths = self.tree.selected_paths();
         let files: Vec<PathBuf> = paths.iter().filter(|p| p.is_file()).cloned().collect();
-        if self.remote_project.is_some() || files.is_empty() {
+        if self.files_elsewhere() || files.is_empty() {
             self.ask_delete(&paths, window, cx);
             return;
         }
@@ -529,7 +529,9 @@ impl WorkbenchView {
     /// markers and the run configurations read again.
     pub fn force_refresh(&mut self, cx: &mut Context<Self>) {
         self.synchronize(cx);
-        if self.remote_project.is_some() {
+        // A `local://` window's files are here: they are compared as in a local window; a
+        // document of the store follows the disk through the backend (SPEC-0317 v16.2 detail 15).
+        if self.files_elsewhere() {
             self.status = Some(
                 "Force Refresh: the host's files were read again; their Git state comes through the session"
                     .into(),
@@ -547,7 +549,13 @@ impl WorkbenchView {
         }
         let paths: Vec<PathBuf> = editors.into_iter().map(|(p, _)| p).collect();
         let n = paths.len();
-        self.load_bases(paths, cx);
+        let (store, disk): (Vec<PathBuf>, Vec<PathBuf>) = paths
+            .into_iter()
+            .partition(|p| self.remote_doc_name(p).is_some());
+        if !store.is_empty() {
+            self.remote_load_bases(store, cx);
+        }
+        self.load_bases(disk, cx);
         self.reload_run_configs();
         self.status = Some(format!(
             "Force Refresh: {n} open file{} compared with the disk, Git state and run configurations read again",

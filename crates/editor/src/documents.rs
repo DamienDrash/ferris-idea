@@ -4,6 +4,9 @@
 //! text the user sees (readiness decision A2). An agent's change of an open file reaches the window as
 //! a [`DocumentEdit`], which the window applies to the editor as one undo step ([`apply_edit`],
 //! `SPEC-0220` v2 behaviours 7 and 8).
+//!
+//! An entry can also be held by the document store of a backend in this process (`SPEC-0317` v13
+//! detail 1): the store is then its only writer, and the entry's revision is the store's.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -95,6 +98,8 @@ struct Entry {
     modified: bool,
     /// Editor views showing the file; the entry goes with the last one.
     views: usize,
+    /// A document store holds the file (`SPEC-0317` v13 detail 1): it alone writes the entry.
+    store: bool,
 }
 
 /// Open files by resolved path. Cloning shares the registry.
@@ -122,6 +127,7 @@ impl DocumentRegistry {
     pub fn open(&self, key: &Path, text: TextSnapshot, modified: bool) {
         let mut entries = self.entries();
         match entries.get_mut(key) {
+            Some(e) if e.store => e.views += 1,
             Some(e) => {
                 e.views += 1;
                 if e.text != text {
@@ -138,15 +144,17 @@ impl DocumentRegistry {
                         revision: 1,
                         modified,
                         views: 1,
+                        store: false,
                     },
                 );
             }
         }
     }
 
-    /// The text of an open file changed or was saved; unknown files are ignored.
+    /// The text of an open file changed or was saved; unknown files and files a store holds are
+    /// ignored.
     pub fn publish(&self, key: &Path, text: TextSnapshot, modified: bool) {
-        if let Some(e) = self.entries().get_mut(key) {
+        if let Some(e) = self.entries().get_mut(key).filter(|e| !e.store) {
             if e.text != text {
                 e.text = text;
                 e.revision += 1;
@@ -159,11 +167,48 @@ impl DocumentRegistry {
     pub fn close(&self, key: &Path) {
         let mut entries = self.entries();
         if let Some(e) = entries.get_mut(key) {
-            e.views -= 1;
+            e.views = e.views.saturating_sub(1);
+            if e.views == 0 && !e.store {
+                entries.remove(key);
+            }
+        }
+    }
+
+    /// A document store holds the file at `key` with `text` at the store's `revision`
+    /// (`SPEC-0317` v13 details 1 and 2): from now on the entry shows exactly that, and editor
+    /// views' publishes are ignored until the store lets go ([`DocumentRegistry::release`]).
+    pub fn mirror(&self, key: &Path, text: TextSnapshot, revision: u64, modified: bool) {
+        let mut entries = self.entries();
+        let e = entries.entry(key.to_path_buf()).or_insert(Entry {
+            text: text.clone(),
+            revision,
+            modified,
+            views: 0,
+            store: true,
+        });
+        e.text = text;
+        e.revision = revision;
+        e.modified = modified;
+        e.store = true;
+    }
+
+    /// The store let go of the file at `key`; the entry goes unless editor views still show it.
+    pub fn release(&self, key: &Path) {
+        let mut entries = self.entries();
+        if let Some(e) = entries.get_mut(key) {
+            e.store = false;
             if e.views == 0 {
                 entries.remove(key);
             }
         }
+    }
+
+    /// Whether a document store holds the open file at `path` (`SPEC-0317` v13 detail 1): an
+    /// agent's edit of it goes to that store, not to an editor view.
+    pub fn held_by_store(&self, path: &Path) -> bool {
+        self.entries()
+            .get(&Self::key(path))
+            .is_some_and(|e| e.store)
     }
 
     /// The open file at `path`, if any.
@@ -281,6 +326,39 @@ mod tests {
                 .unwrap_err()
                 .contains("no longer open")
         );
+    }
+
+    /// SPEC-0317 v13 AK-16: a store's entry carries the store's revision, views' publishes do not
+    /// touch it, and it stays until the store and every view let go.
+    #[test]
+    fn a_store_holds_its_entry_alone() {
+        let reg = DocumentRegistry::default();
+        let key = PathBuf::from("/nowhere/ferris-idea-held.txt");
+        reg.mirror(&key, TextSnapshot::from_text("a"), 7, false);
+        assert!(reg.held_by_store(&key));
+        assert_eq!(reg.get(&key).unwrap().revision, 7);
+        reg.open(&key, TextSnapshot::from_text("view"), false);
+        reg.publish(&key, TextSnapshot::from_text("view typed"), true);
+        let doc = reg.get(&key).unwrap();
+        assert_eq!(
+            (doc.text.to_string(), doc.revision, doc.modified),
+            ("a".into(), 7, false)
+        );
+        reg.mirror(&key, TextSnapshot::from_text("ab"), 9, true);
+        assert_eq!(reg.get(&key).unwrap().revision, 9);
+        reg.release(&key);
+        assert!(!reg.held_by_store(&key));
+        assert!(reg.get(&key).is_some(), "a view still shows the file");
+        reg.close(&key);
+        assert!(reg.get(&key).is_none());
+        reg.mirror(&key, TextSnapshot::from_text("a"), 1, false);
+        reg.close(&key);
+        assert!(
+            reg.get(&key).is_some(),
+            "a closing view does not end the store's entry"
+        );
+        reg.release(&key);
+        assert!(reg.list().is_empty());
     }
 
     #[test]

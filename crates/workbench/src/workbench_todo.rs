@@ -125,7 +125,7 @@ impl WorkbenchView {
             Some(tool) => tool,
             None => {
                 let root = self.root.clone();
-                let remote = self.remote_project.is_some();
+                let remote = self.files_elsewhere();
                 let tool = cx.new(|cx| TodoToolView::new(root, remote, cx));
                 self.todo._events = Some(cx.subscribe_in(
                     &tool,
@@ -163,7 +163,7 @@ impl WorkbenchView {
 
     /// Whether the window scans at all: shown, and not on a remote project (behaviour 23).
     fn todo_scans(&self) -> bool {
-        self.todo.shown && self.todo.tool.is_some() && self.remote_project.is_none()
+        self.todo.shown && self.todo.tool.is_some() && !self.files_elsewhere()
     }
 
     /// Every half second while the window lives.

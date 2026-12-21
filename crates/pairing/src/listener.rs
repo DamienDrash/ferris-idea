@@ -5,20 +5,21 @@
 use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use ferris_idea_session::{Grants, Peer, Right, WorkspaceSet};
 use zeroize::Zeroizing;
 
-use crate::channel::{Channel, Limits};
+use crate::channel::{Channel, Limits, Pipe};
 use crate::client::{NOT_STORED, STORED};
 use crate::code;
 use crate::keys::{Device, KeyError, Store, WorkspaceGrant};
 use crate::noise::{
-    Accept, Finished, HandshakeError, Identity, Kind, fingerprint, pairing_key, prologue, respond,
+    Finished, HandshakeError, Identity, Kind, fingerprint, pairing_key, prologue, respond_claiming,
     sas,
 };
+use crate::relay::{RelayRoute, host_wait};
 
 /// The time and rate limits of `ADR-0025` §8, adjustable for tests.
 #[derive(Debug, Clone, Copy)]
@@ -58,6 +59,11 @@ pub trait Console: Send + Sync {
     fn confirm(&self, device: &str, fingerprint: &str, digits: &str) -> bool;
     /// The rights for the new device (`view` is always among them).
     fn rights(&self, device: &str, offered: &[Right]) -> Vec<Right>;
+    /// The rights, or `None` when the user cancels: nothing is stored and the device is told
+    /// `not-stored` (`SPEC-0376` behaviour 7). A console that cannot cancel answers [`Self::rights`].
+    fn rights_or_cancel(&self, device: &str, offered: &[Right]) -> Option<Vec<Right>> {
+        Some(self.rights(device, offered))
+    }
     /// The workspaces the new device may open, from the ids of a set of several (`SPEC-0364`
     /// behaviour 13); none unless the user names them.
     fn workspaces(&self, _device: &str, _offered: &[String]) -> Vec<String> {
@@ -105,6 +111,26 @@ pub enum ListenError {
 
 type Closer = Arc<dyn Fn() + Send + Sync>;
 
+/// Waiting hops the host keeps at a relay (`SPEC-0324` behaviour 7g).
+const RELAY_WAITING: usize = 2;
+
+/// Where a connection came from, for the rate limit: an address, or a relay as one source
+/// (`SPEC-0324` behaviour 7g).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Source {
+    Ip(IpAddr),
+    Relay,
+}
+
+impl std::fmt::Display for Source {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Ip(ip) => write!(f, "{ip}"),
+            Self::Relay => f.write_str("the relay"),
+        }
+    }
+}
+
 struct Rate {
     start: Instant,
     count: u32,
@@ -127,11 +153,37 @@ struct Inner {
     addr: SocketAddr,
     timing: Timing,
     limits: Limits,
-    rates: Mutex<HashMap<IpAddr, Rate>>,
+    rates: Mutex<HashMap<Source, Rate>>,
     pairing: Mutex<Option<PairingWindow>>,
     live: Mutex<HashMap<String, Vec<(u64, Closer)>>>,
+    /// The waiting hops at a relay, each slot ended when the listener stops.
+    relay_hops: Mutex<Vec<Arc<Mutex<Option<Closer>>>>>,
+    /// The attached relay and what happened there (`SPEC-0324` v7 behaviour 7i).
+    relay: Mutex<Option<RelayStatus>>,
     next_conn: AtomicU64,
     stop: AtomicBool,
+    /// Set once the accept loop has ended and its socket is closed, so a stop returns only when
+    /// nothing listens on the address any more.
+    accept_ended: (Mutex<bool>, Condvar),
+}
+
+/// How long a stop waits for the accept loop to close its socket.
+const CLOSE_WAIT: Duration = Duration::from_secs(2);
+
+/// The relay a listener is attached to, for its status (`SPEC-0324` v7 behaviour 7i). Holds no key,
+/// code or device name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RelayStatus {
+    /// `host:port` of the relay.
+    pub address: String,
+    /// The fingerprint of the relay's key.
+    pub key_fingerprint: String,
+    /// Hops waiting at the relay now.
+    pub waiting: usize,
+    /// Sessions joined through the relay since the attachment.
+    pub joined: u64,
+    /// The last failure of a hop, cleared by the next join.
+    pub last_error: Option<String>,
 }
 
 /// A running listener.
@@ -147,6 +199,12 @@ impl Running {
         self.inner.shut_down("stopped");
     }
 
+    /// Stops accepting and ends every device session with `why` in the audit log, such as
+    /// `window-closed` (`SPEC-0376` behaviour 12).
+    pub fn stop_because(&self, why: &str) {
+        self.inner.shut_down(why);
+    }
+
     /// Whether the listener has ended (remote access was switched off).
     pub fn stopped(&self) -> bool {
         self.inner.stop.load(Ordering::SeqCst)
@@ -156,6 +214,53 @@ impl Running {
     pub fn pairing_open(&self) -> bool {
         let g = self.inner.pairing.lock().unwrap_or_else(|e| e.into_inner());
         g.as_ref().is_some_and(|p| p.deadline > Instant::now())
+    }
+
+    /// The attached relay's status, `None` without one (`SPEC-0324` v7 behaviour 7i).
+    pub fn relay_status(&self) -> Option<RelayStatus> {
+        let mut status = self
+            .inner
+            .relay
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()?;
+        status.waiting = self
+            .inner
+            .relay_hops
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .filter(|slot| slot.lock().unwrap_or_else(|e| e.into_inner()).is_some())
+            .count();
+        Some(status)
+    }
+
+    /// Also accepts connections through the relay at `route` (`SPEC-0324` behaviour 7g): keeps two
+    /// waiting hops there and opens a new one for each that is joined; after a failure it waits
+    /// 1 s, doubling to 5 minutes. Nothing new listens. Joined connections go through the same
+    /// handshakes, pairing window, rights and revocation as any other.
+    pub fn attach_relay(&self, route: RelayRoute) {
+        self.inner.console.show(&format!(
+            "accepting paired devices through the relay {} as well",
+            route.address
+        ));
+        *self.inner.relay.lock().unwrap_or_else(|e| e.into_inner()) = Some(RelayStatus {
+            address: route.address.clone(),
+            key_fingerprint: fingerprint(&route.key),
+            waiting: 0,
+            joined: 0,
+            last_error: None,
+        });
+        for _ in 0..RELAY_WAITING {
+            let slot = Arc::new(Mutex::new(None));
+            self.inner
+                .relay_hops
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push(Arc::clone(&slot));
+            let (inner, route) = (Arc::clone(&self.inner), route.clone());
+            std::thread::spawn(move || inner.relay_worker(&route, &slot));
+        }
     }
 }
 
@@ -231,8 +336,11 @@ pub fn listen(
         rates: Mutex::new(HashMap::new()),
         pairing: Mutex::new(pairing),
         live: Mutex::new(HashMap::new()),
+        relay_hops: Mutex::new(Vec::new()),
+        relay: Mutex::new(None),
         next_conn: AtomicU64::new(0),
         stop: AtomicBool::new(false),
+        accept_ended: (Mutex::new(false), Condvar::new()),
     });
     {
         let inner = Arc::clone(&inner);
@@ -246,6 +354,14 @@ pub fn listen(
 }
 
 fn accept_loop(listener: TcpListener, inner: Arc<Inner>) {
+    accept_until_stopped(listener, &inner);
+    // The socket is closed now (dropped above); a stop waiting for it may return.
+    let (ended, cv) = &inner.accept_ended;
+    *ended.lock().unwrap_or_else(|e| e.into_inner()) = true;
+    cv.notify_all();
+}
+
+fn accept_until_stopped(listener: TcpListener, inner: &Arc<Inner>) {
     for conn in listener.incoming() {
         if inner.stop.load(Ordering::SeqCst) {
             return;
@@ -254,12 +370,18 @@ fn accept_loop(listener: TcpListener, inner: Arc<Inner>) {
         let Ok(peer) = stream.peer_addr() else {
             continue;
         };
-        if !inner.admit(peer.ip()) {
+        if !inner.admit(Source::Ip(peer.ip())) {
             // Refused without a byte (`SPEC-0321` behaviour 21).
             continue;
         }
-        let inner = Arc::clone(&inner);
-        std::thread::spawn(move || inner.handle(stream, peer));
+        let inner = Arc::clone(inner);
+        std::thread::spawn(move || {
+            let limit = inner.timing.handshake;
+            let _ = stream.set_write_timeout(Some(limit));
+            inner.handle(stream, Source::Ip(peer.ip()), |s: &TcpStream| {
+                let _ = s.set_write_timeout(Some(Duration::from_secs(60)));
+            });
+        });
     }
 }
 
@@ -293,6 +415,10 @@ fn revocation_loop(inner: Arc<Inner>) {
             }
             inner.backend.end_sessions_of(&peer_name_prefix(&fp));
             if announced.insert(fp.clone()) {
+                // Through the server's sealed audit log when it has one (`SPEC-0385` behaviour 52).
+                inner
+                    .backend
+                    .audit_event("device.revoked", Some(&fp), "sessions_ended");
                 inner
                     .backend
                     .post_notice("device", &format!("Device revoked: {fp}"), None);
@@ -337,9 +463,75 @@ impl Inner {
                 .collect()
         };
         conns.iter().for_each(|close| close());
+        let hops: Vec<Closer> = self
+            .relay_hops
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .filter_map(|slot| slot.lock().unwrap_or_else(|e| e.into_inner()).clone())
+            .collect();
+        hops.iter().for_each(|close| close());
         self.backend.end_sessions_why("device:", why);
         let _ = TcpStream::connect_timeout(&self.wake_address(), Duration::from_secs(1));
+        // The accept loop closes the socket when it wakes; return only once it has, so that
+        // nothing listens on the address after a stop (`SPEC-0376` behaviour 12).
+        let (ended, cv) = &self.accept_ended;
+        let guard = ended.lock().unwrap_or_else(|e| e.into_inner());
+        let _ = cv.wait_timeout_while(guard, CLOSE_WAIT, |ended| !*ended);
         self.console.show(&format!("remote access closed: {why}"));
+    }
+
+    /// One waiting hop at a relay, renewed until the listener stops (`SPEC-0324` behaviour 7g).
+    fn relay_worker(self: Arc<Self>, route: &RelayRoute, slot: &Mutex<Option<Closer>>) {
+        let mut wait = self.timing.backoff;
+        while !self.stop.load(Ordering::SeqCst) {
+            let keep = |c: Closer| *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(c);
+            let joined = host_wait(route, &self.identity, &keep);
+            *slot.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            if self.stop.load(Ordering::SeqCst) {
+                if let Ok(pipe) = joined {
+                    pipe.shut();
+                }
+                return;
+            }
+            match joined {
+                Ok(pipe) => {
+                    wait = self.timing.backoff;
+                    self.relay_event(None);
+                    if !self.admit(Source::Relay) {
+                        pipe.shut();
+                        continue;
+                    }
+                    let inner = Arc::clone(&self);
+                    std::thread::spawn(move || inner.handle(pipe, Source::Relay, |_| {}));
+                }
+                Err(e) => {
+                    self.relay_event(Some(e.to_string()));
+                    self.console
+                        .show(&format!("relay: {e}; trying again in {} s", wait.as_secs()));
+                    let until = Instant::now() + wait;
+                    while Instant::now() < until && !self.stop.load(Ordering::SeqCst) {
+                        std::thread::sleep(Duration::from_millis(50));
+                    }
+                    wait = wait.saturating_mul(2).min(self.timing.backoff_cap);
+                }
+            }
+        }
+    }
+
+    /// A join (`None`) or a failure at the relay, for [`Running::relay_status`].
+    fn relay_event(&self, failure: Option<String>) {
+        if let Some(s) = self
+            .relay
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_mut()
+        {
+            if failure.is_none() {
+                s.joined += 1;
+            }
+            s.last_error = failure;
+        }
     }
 
     /// An address that reaches the accept loop, also for a wildcard bind.
@@ -417,7 +609,7 @@ impl Inner {
         Some(grants)
     }
 
-    fn admit(&self, ip: IpAddr) -> bool {
+    fn admit(&self, ip: Source) -> bool {
         let mut rates = self.rates.lock().unwrap_or_else(|e| e.into_inner());
         let now = Instant::now();
         let r = rates.entry(ip).or_insert(Rate {
@@ -437,7 +629,7 @@ impl Inner {
         r.count <= self.timing.attempts_per_minute
     }
 
-    fn record(&self, ip: IpAddr, ok: bool) {
+    fn record(&self, ip: Source, ok: bool) {
         let mut rates = self.rates.lock().unwrap_or_else(|e| e.into_inner());
         let Some(r) = rates.get_mut(&ip) else {
             return;
@@ -497,12 +689,12 @@ impl Inner {
         *self.pairing.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
 
-    fn handle(self: Arc<Self>, mut stream: TcpStream, peer: SocketAddr) {
-        let ip = peer.ip();
-        let _ = stream.set_read_timeout(Some(self.timing.handshake));
-        let _ = stream.set_write_timeout(Some(self.timing.handshake));
+    /// Runs the handshake over a TCP connection or a joined relay pipe, then the pairing or the
+    /// session; `after` adjusts the pipe once the handshake is done.
+    fn handle<P: Pipe>(self: Arc<Self>, mut stream: P, ip: Source, after: impl FnOnce(&P)) {
+        let _ = stream.limit_reads(self.timing.handshake);
         // A stalled peer cannot hold the connection past the limit as a whole.
-        let deadline_guard = stream.try_clone().ok();
+        let deadline_guard = stream.duplicate().ok();
         let done = Arc::new(AtomicBool::new(false));
         if let Some(guard) = deadline_guard {
             let (done, limit) = (Arc::clone(&done), self.timing.handshake);
@@ -515,29 +707,33 @@ impl Inner {
                     std::thread::sleep(Duration::from_millis(20));
                 }
                 if !done.load(Ordering::SeqCst) {
-                    let _ = guard.shutdown(std::net::Shutdown::Both);
+                    guard.shut();
                 }
             });
         }
-        let key = self.claim_pairing();
-        let accept_key = key.as_deref();
+        // The pairing window is claimed only for a message 1 that could be a pairing, so a silent
+        // connection or a paired device does not hold it (`SPEC-0321` behaviour 17).
+        let claimed = AtomicBool::new(false);
+        let claim = || {
+            let key = self.claim_pairing();
+            claimed.store(key.is_some(), Ordering::SeqCst);
+            key
+        };
         let store = &self.store;
         let pinned = |p: &[u8; 32]| matches!(store.device_for(p), Ok(Some(_)));
-        let accept = Accept {
-            pairing: accept_key,
-            pinned: &pinned,
-        };
-        let outcome = respond(
+        let outcome = respond_claiming(
             &mut stream,
             &self.identity,
-            &accept,
+            &claim,
+            &pinned,
             &prologue("window", "serve"),
         );
         done.store(true, Ordering::SeqCst);
+        let claimed = claimed.load(Ordering::SeqCst);
         let (finished, kind) = match outcome {
             Ok(x) => x,
             Err(e) => {
-                if key.is_some() {
+                if claimed {
                     match e {
                         HandshakeError::Noise => self.pairing_failed(),
                         _ => self.release_pairing(),
@@ -546,23 +742,23 @@ impl Inner {
                 self.record(ip, false);
                 self.console
                     .show(&format!("refused a connection from {ip}: {e}"));
-                let _ = stream.shutdown(std::net::Shutdown::Both);
+                stream.shut();
                 return;
             }
         };
         // A later connection must not leave the pairing window claimed.
-        if kind == Kind::Known && key.is_some() {
+        if kind == Kind::Known && claimed {
             self.release_pairing();
         }
         self.record(ip, true);
-        let _ = stream.set_write_timeout(Some(Duration::from_secs(60)));
+        after(&stream);
         match kind {
             Kind::Pair => self.run_pairing(stream, finished),
             Kind::Known => self.run_session(stream, finished),
         }
     }
 
-    fn run_pairing(&self, stream: TcpStream, done: Finished) {
+    fn run_pairing<P: Pipe>(&self, stream: P, done: Finished) {
         let fp = fingerprint(&done.peer);
         let digits = sas(&done.hash, &self.identity.public, &done.peer, &done.device);
         // The code has been used: from here on the pairing window closes however the
@@ -604,12 +800,14 @@ impl Inner {
                 return;
             }
         }
-        let rights: Vec<String> = self
-            .console
-            .rights(&done.device, &Right::ALL)
-            .iter()
-            .map(|r| r.name().to_owned())
-            .collect();
+        let Some(rights) = self.console.rights_or_cancel(&done.device, &Right::ALL) else {
+            let _ = channel.write_line(NOT_STORED);
+            channel.close();
+            self.console
+                .show("pairing cancelled at the rights; nothing was stored");
+            return;
+        };
+        let rights: Vec<String> = rights.iter().map(|r| r.name().to_owned()).collect();
         // The window pins this host only on `stored`, sent once the device and its rights are
         // durably stored, so a connection made right after pairing is accepted (`SPEC-0321`
         // behaviour 17).
@@ -619,6 +817,11 @@ impl Inner {
             .add_device_with(&done.peer, &done.device, &rights, workspaces)
         {
             Ok(()) => {
+                self.backend.audit_event(
+                    "device.pair",
+                    Some(&format!("{fp} {} rights {}", done.device, rights.join(","))),
+                    "ok",
+                );
                 let told = channel.write_line(STORED).is_ok();
                 channel.close();
                 self.console.show(&format!(
@@ -646,7 +849,7 @@ impl Inner {
         }
     }
 
-    fn run_session(&self, stream: TcpStream, done: Finished) {
+    fn run_session<P: Pipe>(&self, stream: P, done: Finished) {
         let fp = fingerprint(&done.peer);
         let Ok(Some(device)) = self.store.device_for(&done.peer) else {
             return;
@@ -660,6 +863,9 @@ impl Inner {
             Ok(c) => c,
             Err(_) => return,
         };
+        // Shown in the window's device list (SPEC-0376 behaviour 11); a failure only leaves it
+        // out of date.
+        let _ = self.store.mark_seen(&fp);
         let closer = channel.closer();
         let id = self.next_conn.fetch_add(1, Ordering::SeqCst);
         self.live

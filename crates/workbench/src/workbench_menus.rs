@@ -287,7 +287,8 @@ impl WorkbenchView {
                     selection: v.is_some_and(|v| v.selection_text().is_some()),
                     command: v.is_some_and(|v| v.last_command().is_some()),
                     shared: v.is_some_and(|v| v.shared()),
-                    ai: ai.enabled,
+                    // A private tab offers nothing to the chat (`SPEC-0368` behaviour 12a).
+                    ai: ai.enabled && !v.is_some_and(|v| v.is_private()),
                     lines: ferris_idea_ai::context::terminal_lines(ai.terminal_lines),
                 })
             }
@@ -1104,8 +1105,10 @@ impl WorkbenchView {
             cx.notify();
             return;
         }
-        // New and Rename in a remote project act on the host (SPEC-0317 v3 behaviour 7).
-        if self.remote_project.is_some() {
+        // New and Rename in a project on another machine act on the host (SPEC-0317 v3
+        // behaviour 7); a `local://` window's files are here and change as in a local window
+        // (SPEC-0317 v16 detail 11).
+        if self.files_elsewhere() {
             let changed = match &kind {
                 PromptKind::New(kind, dir) => {
                     self.remote_project_create(dir, &name, *kind == NewKind::Directory, window, cx)
@@ -1207,6 +1210,7 @@ impl WorkbenchView {
     /// After a file was created or renamed: the tree shows and selects it, a file opens in the
     /// editor (behaviour 4) unless a tab already shows it (a renamed file's tabs followed).
     fn after_file_change(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        self.relist(&[path.to_path_buf()]);
         self.tree = self.tree.reloaded();
         let canonical = path.canonicalize().unwrap_or(path.to_path_buf());
         let root = self.root.canonicalize().unwrap_or(self.root.clone());
@@ -1255,13 +1259,7 @@ impl WorkbenchView {
     /// `$Cut`, `$Copy` or `$Paste` on the project tree's selection (⌘X, ⌘C, ⌘V there, also from
     /// the menu bar).
     pub fn tree_clipboard_action(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        // Moving and copying files on the host come with a later step (SPEC-0317 v3).
-        if self.remote_project.is_some() {
-            self.status = Some(
-                "Cut, copy and paste of files are not available in remote projects yet; use Rename"
-                    .into(),
-            );
-            cx.notify();
+        if self.transfer_elsewhere(cx) {
             return;
         }
         let paths = self.tree.selected_paths();
@@ -1292,6 +1290,9 @@ impl WorkbenchView {
     /// Cut (`Transfer::Move`) or Copy of project tree paths: remembered for Paste, their paths as
     /// text on the system clipboard (v2 behaviours 17 and 18, v3 behaviour 25).
     pub fn cut_or_copy_files(&mut self, paths: &[PathBuf], mode: Transfer, cx: &mut Context<Self>) {
+        if self.transfer_elsewhere(cx) {
+            return;
+        }
         if paths.is_empty() || paths.iter().any(|p| self.is_project_folder(p)) {
             self.status = Some("The project folder itself cannot be cut or copied".into());
             cx.notify();
@@ -1308,6 +1309,9 @@ impl WorkbenchView {
     /// the status bar, opens the name field with a free name proposed for one item, or pastes
     /// several at once (v2 behaviours 19, 20; v3 behaviour 25).
     pub fn start_paste(&mut self, target: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        if self.transfer_elsewhere(cx) {
+            return;
+        }
         let Some(clip) = self.pastable_files(cx) else {
             self.status =
                 Some("Nothing to paste: Cut or Copy a file in the project tree first".into());
@@ -1346,7 +1350,10 @@ impl WorkbenchView {
                 None => return false,
             }
         };
-        if self.remote_project.is_some() || self.is_project_folder(&from) {
+        if self.transfer_elsewhere(cx) {
+            return true;
+        }
+        if self.is_project_folder(&from) {
             self.status = Some(crate::keymap_actions::ONE_TO_COPY.into());
             cx.notify();
             return true;
@@ -1556,6 +1563,7 @@ impl WorkbenchView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.relist(pasted);
         self.tree = self.tree.reloaded();
         let root = self.root.canonicalize().unwrap_or(self.root.clone());
         let in_tree: Vec<PathBuf> = pasted
@@ -1658,8 +1666,9 @@ impl WorkbenchView {
         if self.delete_in_alert {
             return;
         }
-        // A remote project's files are deleted on the host (SPEC-0317 v3 behaviour 7).
-        let plans = if self.remote_project.is_some() {
+        // The files of a project on another machine are deleted on the host (SPEC-0317 v3
+        // behaviour 7); a `local://` window's as in a local window (v16 detail 11).
+        let plans = if self.files_elsewhere() {
             Ok(self.remote_delete_plans(paths))
         } else {
             file_ops::delete_plans(&self.root, paths)
@@ -1708,7 +1717,7 @@ impl WorkbenchView {
         };
         if yes {
             let mut deleted = Vec::new();
-            let remote = self.remote_project.is_some();
+            let remote = self.files_elsewhere();
             // What the undo store keeps (v16 behaviour 41): how many of the items, and why one
             // is not kept.
             let (mut kept, mut not_kept) = (0, None);
@@ -1755,6 +1764,7 @@ impl WorkbenchView {
             }
             // Several deleted items are one step (v16 behaviour 37).
             self.file_undo.join_last(kept);
+            self.relist(&deleted);
             self.tree = self.tree.reloaded();
         }
         window.focus(&self.tree_focus);

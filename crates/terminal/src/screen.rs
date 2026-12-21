@@ -305,6 +305,51 @@ impl Screen {
         self.bells
     }
 
+    /// Overwrites and forgets the content; see [`Terminal::wipe`].
+    fn wipe(&mut self) {
+        fn blank(rows: &mut [Row]) {
+            for row in rows {
+                for cell in row.iter_mut() {
+                    let marks = cell.combining.len();
+                    cell.combining.clear();
+                    cell.combining.extend(std::iter::repeat_n('\0', marks));
+                    *cell = Cell::default();
+                }
+            }
+        }
+        blank(&mut self.grid);
+        let (front, back) = self.scrollback.as_mut_slices();
+        blank(front);
+        blank(back);
+        if let Some(saved) = self.alternate.as_mut() {
+            blank(&mut saved.grid);
+        }
+        self.scrollback.clear();
+        self.alternate = None;
+        for text in [&mut self.title]
+            .into_iter()
+            .chain(self.links.iter_mut())
+            .chain(self.cwd.iter_mut())
+        {
+            // Overwritten in place (the capacity holds `len` bytes), then emptied.
+            let len = text.len();
+            text.clear();
+            text.extend(std::iter::repeat_n('\0', len));
+            text.clear();
+        }
+        self.links.clear();
+        self.link_bytes = 0;
+        self.cwd = None;
+        self.responses.fill(0);
+        self.responses.clear();
+        self.prompts.clear();
+        self.command_start = None;
+        self.command_wraps.clear();
+        self.last_printed = None;
+        self.cursor = (0, 0);
+        self.wrap_pending = false;
+    }
+
     /// Whether the alternate screen is shown.
     pub fn alternate(&self) -> bool {
         self.alternate.is_some()
@@ -1536,6 +1581,16 @@ impl Terminal {
         self.parser.advance(&mut self.screen, &bytes[from..]);
     }
 
+    /// Overwrites what the terminal showed and kept, and forgets it: every cell of the screen, of
+    /// the saved primary screen and of the scrollback, the title, the hyperlinks, the reported
+    /// folder, pending answers and a half-read sequence. A private tab does this when it closes
+    /// (`SPEC-0368` behaviour 12a), so that a sign-in token printed there does not stay in memory.
+    pub fn wipe(&mut self) {
+        self.parser = vte::Parser::new();
+        self.scan = Scan::Text;
+        self.screen.wipe();
+    }
+
     /// Writes saved history lines as plain text, so a new shell's first prompt follows them
     /// (`SPEC-0205` behaviour 6). Control characters in the lines are dropped.
     pub fn restore(&mut self, lines: &[String]) {
@@ -1657,6 +1712,33 @@ mod tests {
         assert_eq!(r.screen.cursor(), (2, 2));
         t.feed(b"x");
         assert_eq!(t.screen.history_lines(1), ["x"]);
+    }
+
+    #[test]
+    fn wipe_forgets_screen_scrollback_and_the_saved_screen() {
+        let mut t = term(
+            3,
+            12,
+            "\x1b]0;secret title\x07\x1b]7;file:///s\x07one\r\ntwo\r\nthree\r\nfour\r\nsk-token",
+        );
+        t.feed(b"\x1b[?1049hfull screen");
+        t.feed(b"\x1b]8;;https://x.test/k\x07link\x1b]8;;\x07\x1b[");
+        t.wipe();
+        assert_eq!(t.screen.text().trim(), "");
+        assert!(t.screen.scrollback().is_empty());
+        assert!(!t.screen.alternate());
+        assert_eq!(t.screen.title(), "");
+        assert_eq!(t.screen.reported_dir(), None);
+        assert_eq!(t.screen.link_uri(1), None);
+        assert!(
+            t.screen
+                .history_lines(100)
+                .iter()
+                .all(|l| l.trim().is_empty())
+        );
+        // The half-read sequence went with it: new output prints from the start.
+        t.feed(b"after");
+        assert_eq!(t.screen.text().trim(), "after");
     }
 
     #[test]

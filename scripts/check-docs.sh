@@ -115,6 +115,8 @@ python3 -I scripts/version.py check
 python3 -I scripts/mcpb/launcher_test.py >/dev/null 2>&1 || { python3 -I scripts/mcpb/launcher_test.py; exit 1; }
 # The server CI gate's selection of affected crates (scripts/ci-affected.py) on its own examples.
 python3 -I scripts/ci-affected.py selftest >/dev/null || { python3 -I scripts/ci-affected.py selftest; exit 1; }
+# The mobile apps' result file: a failed step fails, a missing mode is never a pass (SPEC-0378).
+python3 -I scripts/mobile-selftest.py selftest >/dev/null || { python3 -I scripts/mobile-selftest.py selftest; exit 1; }
 # The crate diagram in ARCHITECTURE.md matches the workspace.
 scripts/crate-graph.sh --check >/dev/null
 # Every feature-matrix row must be rated in docs/research/PARITY.md.

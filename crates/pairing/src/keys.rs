@@ -117,11 +117,11 @@ const APPLICATION: &str = "ferris-idea";
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 const FORMER_APPLICATION: &str = "idecraft"; // rebrand:keep
 
-fn hex(bytes: &[u8]) -> String {
+pub(crate) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-fn unhex32(s: &str) -> Option<[u8; 32]> {
+pub(crate) fn unhex32(s: &str) -> Option<[u8; 32]> {
     if s.len() != 64 || !s.is_ascii() {
         return None;
     }
@@ -130,6 +130,15 @@ fn unhex32(s: &str) -> Option<[u8; 32]> {
         *slot = u8::from_str_radix(s.get(i * 2..i * 2 + 2)?, 16).ok()?;
     }
     Some(out)
+}
+
+/// The file of the devices' last connections (`SPEC-0376` behaviour 11).
+const SEEN_FILE: &str = "last-seen.toml";
+
+/// The body of [`SEEN_FILE`].
+#[derive(Serialize, Deserialize, Default)]
+struct Seen {
+    seen: std::collections::BTreeMap<String, u64>,
 }
 
 fn now() -> u64 {
@@ -687,6 +696,37 @@ impl Store {
         Ok(known)
     }
 
+    /// Where the times of the devices' last connections are kept (`SPEC-0376` behaviour 11).
+    fn seen_path(&self) -> PathBuf {
+        self.dir.join(SEEN_FILE)
+    }
+
+    /// Records that the device `fp` connected now (`SPEC-0376` behaviour 11). The time goes to a
+    /// file of its own beside the list, so a connection never rewrites the list of keys and
+    /// rights: a narrowing or a revocation made at the same moment cannot be lost to it.
+    pub fn mark_seen(&self, fp: &str) -> Result<(), KeyError> {
+        static WRITING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _one = WRITING.lock().unwrap_or_else(|e| e.into_inner());
+        let mut seen = self.last_seen();
+        seen.insert(fp.to_owned(), now());
+        let text = toml::to_string(&Seen { seen }).map_err(|e| KeyError(e.to_string()))?;
+        let path = self.seen_path();
+        #[cfg(unix)]
+        return unix_files::replace_private(&path, text.as_bytes());
+        #[cfg(not(unix))]
+        std::fs::write(&path, text).map_err(|e| KeyError(format!("{}: {e}", path.display())))
+    }
+
+    /// When each device last connected, as Unix time by fingerprint; empty when nothing was
+    /// recorded or the file cannot be read (it only informs the device list).
+    pub fn last_seen(&self) -> std::collections::BTreeMap<String, u64> {
+        std::fs::read_to_string(self.seen_path())
+            .ok()
+            .and_then(|t| toml::from_str::<Seen>(&t).ok())
+            .map(|s| s.seen)
+            .unwrap_or_default()
+    }
+
     /// Replaces a device's rights (`SPEC-0324` behaviour 8); `false` when it is not paired.
     pub fn set_rights(&self, fp: &str, rights: &[String]) -> Result<bool, KeyError> {
         let mut list = self.load()?;
@@ -962,7 +1002,7 @@ mod secret_service {
 }
 
 #[cfg(unix)]
-mod unix_files {
+pub(crate) mod unix_files {
     //! The file store's checks: open without following links, `fstat` on the open descriptor, no
     //! repairs (`ADR-0025` §3a).
 
@@ -1190,6 +1230,34 @@ mod tests {
         let dir = t.path().join("remote");
         std::fs::set_permissions(t.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
         (t, dir)
+    }
+
+    /// SPEC-0376 behaviour 11: a connection's time goes to its own private file, never into the
+    /// list, so a revocation made at the same time stays.
+    #[test]
+    fn the_last_connection_is_kept_beside_the_list() {
+        let (_t, dir) = root();
+        let store = Store::open(Side::Serve, &dir, false).unwrap();
+        store.identity().unwrap();
+        store
+            .add_device(&[9; 32], "phone", &["view".into()])
+            .unwrap();
+        let fp = fingerprint(&[9; 32]);
+        assert!(store.last_seen().is_empty());
+        let list = std::fs::read(store.list_path()).unwrap();
+        store.mark_seen(&fp).unwrap();
+        assert_eq!(std::fs::read(store.list_path()).unwrap(), list);
+        let seen = store.last_seen()[&fp];
+        assert!(now().saturating_sub(seen) < 5);
+        let mode = std::fs::metadata(dir.join(SEEN_FILE))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600);
+        store.revoke(&fp).unwrap();
+        store.mark_seen(&fp).unwrap();
+        assert!(store.devices().unwrap().is_empty());
+        assert!(store.revoked().unwrap().contains(&fp));
     }
 
     /// Pairing tests run real backends; none of them may reach the login keychain or the Secret

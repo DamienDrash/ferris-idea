@@ -12,6 +12,8 @@ fn help_of_the_backend_program() {
         (&["serve", "--stdio", "-h"][..], "--state-dir <dir>"),
         (&["device", "-h"][..], "ferris-idea device pair"),
         (&["mcp", "--help"][..], "ferris-idea-serve mcp <folder>"),
+        (&["selfhost", "--help"][..], "--config <file>"),
+        (&["export", "-h"][..], "--out <archive>"),
     ] {
         let out = Command::new(env!("CARGO_BIN_EXE_ferris-idea-serve"))
             .args(args)

@@ -362,11 +362,11 @@ fn follow(handle: ferris_idea_core::RunHandle, run: &Run, session: &SessionHandl
                 }
                 // The notice first: a window that hears `finished` finds it in `notice.list`
                 // (`SPEC-0324` v3 behaviour 13).
-                let title = if outcome.success() {
-                    format!("{} finished", outcome.name)
-                } else {
-                    format!("{} failed", outcome.name)
-                };
+                let title = notice_title(
+                    &outcome.name,
+                    outcome.success(),
+                    outcome.report.as_ref().map(|r| &r.totals),
+                );
                 session.post_notice("run", &title, None);
                 session.notify("run.event", v);
                 tell_room(
@@ -389,5 +389,49 @@ fn follow(handle: ferris_idea_core::RunHandle, run: &Run, session: &SessionHandl
     run.stderr.end("done");
     if let Ok(mut s) = run.stop.lock() {
         s.take();
+    }
+}
+
+/// The notice of a finished run (`SPEC-0324` behaviour 13): with a test report and failures, how
+/// many of how many tests failed (v9), else whether the run finished or failed.
+fn notice_title(name: &str, success: bool, totals: Option<&ferris_idea_core::Totals>) -> String {
+    match totals {
+        Some(t) if t.failed + t.errors > 0 => {
+            format!(
+                "{name}: {} of {} tests failed",
+                t.failed + t.errors,
+                t.tests
+            )
+        }
+        _ if success => format!("{name} finished"),
+        _ => format!("{name} failed"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ferris_idea_core::Totals;
+
+    /// SPEC-0324 v9 AK-23: a run with failing tests says how many of how many failed.
+    #[test]
+    fn a_failing_test_run_names_its_failures() {
+        let t = |tests, failed, errors| Totals {
+            tests,
+            passed: tests - failed - errors,
+            failed,
+            errors,
+            skipped: 0,
+        };
+        assert_eq!(
+            notice_title("unit", false, Some(&t(12, 2, 1))),
+            "unit: 3 of 12 tests failed"
+        );
+        assert_eq!(
+            notice_title("unit", true, Some(&t(12, 0, 0))),
+            "unit finished"
+        );
+        assert_eq!(notice_title("build", false, None), "build failed");
+        assert_eq!(notice_title("build", true, None), "build finished");
     }
 }

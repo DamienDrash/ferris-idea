@@ -1,6 +1,13 @@
 # SPEC-0347: Sandbox for agent processes on the desktop
 
-- **Version:** 3.9 · **Date:** 2026-12-08 (v3.9 2026-12-08: the owner's decision "Ja, nur neue" —
+- **Version:** 3.11 · **Date:** 2026-12-16 (v3.11 2026-12-16: the owner's decision of 2026-12-16
+  „Sandbox Erweiterung ist okay“ (relayed by the coordinator, his answer to whether one connect-only
+  path for M13.1 is fine) — `connect_socket`, the agent host's one socket, which a sandboxed
+  process may connect to and nothing else: no bind, no file right, outside every root, set by the
+  host alone; behaviours 9d, 12d, AK-22; v3.10 2026-12-10: the owner's decision D-1 of
+  2026-12-10, revised the same day — one Unix socket by its literal path below a write root, set
+  only by the launch of the Claude Agent, every other socket still denied, and no keychain;
+  behaviours 9c, 12c, AK-21; v3.9 2026-12-08: the owner's decision "Ja, nur neue" —
   a sandboxed process may create new pseudo-terminal pairs of its own and use them, never an
   existing terminal of the person; on macOS through the kernel's per-pair sandbox extension, on
   Linux through a private `devpts` instance in the new root; behaviours 6b, 8h, AK-20; hand test
@@ -396,9 +403,57 @@ applied. The policy can be shown and checked over MCP before any agent uses it.
       `/usr/bin/security` or every application, in every keychain file of that folder — and add,
       change or delete such items. Items that ask the person first still ask. The key does not
       widen files, network or programs beyond that.
+9c. v3.10: **One Unix socket (the owner's decision D-1 of 2026-12-10).** A policy may carry
+    `unix_socket`, the absolute path of one Unix socket. Validation resolves its folder, which
+    must exist and lie below one of the resolved write roots (not be one); the name must be a
+    plain file name; neither may contain a control character, a `"` or a `\`; and the resolved
+    path must fit the 103 bytes of a socket address (`sun_path` with its closing NUL on macOS).
+    Otherwise the entry is a problem (behaviour 4). The socket itself need not exist yet.
+    - **macOS:** the profile gains exactly `(allow network-bind (local unix-socket (path-literal
+      "<path>")))` and `(allow network-outbound (remote unix-socket (path-literal "<path>")))` for
+      the resolved path; every other Unix socket stays denied by `(deny default)`, those of other
+      processes included. Seatbelt matches the resolved path, so the socket named through a link
+      (`/tmp`, `/var`) is the same one (own tests 2026-12-10, macOS 27). Creating the socket file
+      is a write below its root already.
+    - **Linux:** the write roots already decide which socket files the process can make and reach
+      (behaviour 8); the key changes nothing there.
+    - **Who sets it:** only the launch of the Claude Agent, for its bridge socket in its session
+      folder (SPEC-0368 v2.3 behaviour 39). The agent host never reads it from or writes it to
+      `agent-host.toml`, no tool call sets it, and the host refuses it for every other agent.
+    - **No keychain:** the decision first allowed reading Claude Code's one keychain item; it was
+      revised the same day, because Seatbelt cannot narrow the keychain to one item (the security
+      server hands out every item it trusts the caller with, behaviour 9b K1). The sign-in comes
+      from a token in the vault instead (SPEC-0368 behaviour 39); `unix_socket` adds no keychain
+      rule.
+9d. v3.11: **Connect only, to the host's one socket (the owner's decision of 2026-12-16,
+    „Sandbox Erweiterung ist okay“, relayed by the coordinator).** A policy may carry
+    `connect_socket`, the absolute path of one existing Unix socket of the agent host, through
+    which a hosted agent asks its conductor's host to start an agent (SPEC-0349 v3). This widens
+    the sandbox by exactly one connect path; it is separate from `unix_socket` (behaviour 9c) and
+    never takes its place.
+    - **Validation:** the whole path is resolved (so a link cannot later point elsewhere); it must
+      exist and be a Unix socket, lie outside every resolved read and write root (so the process
+      can neither make, replace nor remove it), contain no control character, `"` or `\`, and fit
+      the 103 bytes of a socket address. Otherwise the entry is a problem (behaviour 4).
+    - **macOS:** the profile gains exactly `(allow network-outbound (remote unix-socket
+      (path-literal "<path>")))`: no `network-bind`, and no file right on the socket or its
+      folder. Every other socket stays denied by `(deny default)`.
+    - **Linux:** with the namespaces layer the socket alone is bound read-only into the new root
+      at its path (a read-only mount does not stop `connect`; nothing else of its folder is
+      there). From Landlock ABI 9 the socket alone gets `LANDLOCK_ACCESS_FS_RESOLVE_UNIX`. With
+      neither, the seccomp filter allows no Unix socket (behaviour 8), so the socket stays closed
+      and the agent cannot delegate; the launch itself is not refused for it.
+    - **Who sets it:** only the agent host, when it starts an agent; never `agent-host.toml`, a
+      configuration file of the person, a tool call (the `sandbox_*` tools build their policy
+      without it) or the agent. [owner's decision 2026-12-16]
 12b. v3.7: The summary of behaviour 12 carries `keychain`; the agent host says "may read your
     login keychain" in the start entry and shows a warning wherever the agent is shown (SPEC-0348
     v5.4 behaviour 42, SPEC-0363 v1.4). [GEN]
+12c. v3.10: The summary of behaviour 12 carries `unix_socket` when set; the agent host's start
+    entry says `its own Unix socket <path>` (SPEC-0348 behaviour 41). [GEN]
+12d. v3.11: The summary carries `connect_socket` as whether only, never its path; the start entry
+    says `may connect to the host's one socket`. The path, which names a one-time socket, goes
+    into no summary, log or answer. [GEN]
 
 ### Launch
 11. A launch takes a validated policy, the program, its arguments, its working folder and its
@@ -562,6 +617,29 @@ applied. The policy can be shown and checked over MCP before any agent uses it.
   namespaces layer a sandboxed `script` works in a new pair while a terminal created outside and
   `/dev/tty` cannot be opened; with Landlock alone no pair can be created
   (`linux::new_pseudo_terminals_only_in_the_private_devpts`) (behaviours 6b, 8h).
+- **AK-21** v3.10: validation takes a socket below a write root with its folder resolved and
+  refuses a relative one, one outside every write root, one in a read root, one whose folder is
+  missing and one too long (`policy::tests::the_unix_socket_lies_below_a_write_root`); the profile
+  gains exactly the two rules for the literal path and nothing of the keychain
+  (`seatbelt::tests::unix_socket_adds_only_its_one_path`); on macOS a sandboxed process binds,
+  connects to and passes a byte through exactly that socket, also named through the `/tmp` link,
+  while another socket in the same root, a socket another process listens on outside and a
+  keychain file stay closed, and without the key the named socket is closed too
+  (`macos::unix_socket_opens_exactly_one_socket_and_no_keychain`) (behaviour 9c).
+
+- **AK-22** v3.11: validation takes the host's socket resolved whole when it exists, is a socket and
+  lies outside every root, refuses a relative path, a missing socket, a plain file and a socket in
+  a write or a read root, and keeps it through the launcher's JSON form
+  (`policy::tests::the_host_socket_exists_and_lies_outside_every_root`); the profile gains exactly
+  the one connect rule, no bind and no file right
+  (`seatbelt::tests::connect_socket_adds_only_a_connect_to_its_one_path`); on macOS a sandboxed
+  process connects to that socket, also named through the `/tmp` link, cannot remove or bind its
+  path nor reach another socket listening in the same folder, the socket is still there
+  afterwards, and without the key it is closed
+  (`macos::connect_socket_reaches_only_the_host_socket_and_cannot_replace_it`); on Linux the same
+  with the namespaces layer or Landlock ABI 9, and closed without both
+  (`linux::connect_socket_reaches_only_the_host_socket_and_cannot_replace_it`) (behaviours 9d,
+  12d).
 
 ## Out of scope
 - Choosing a policy per agent in the window (the agent host's start in the sandbox and its summary

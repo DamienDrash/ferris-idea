@@ -43,6 +43,36 @@ impl WorkbenchView {
         cx.notify();
     }
 
+    /// Opens a private tab (`SPEC-0368` behaviour 12a) with a local shell and types `command`
+    /// into it without running it: the person presses Return. The tab is never shared, attached,
+    /// saved or read by a tool, is masked in screenshots, and its screen and scrollback are
+    /// overwritten when it closes.
+    pub fn open_private_terminal(
+        &mut self,
+        command: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.restore_terminals(window, cx);
+        let root = self.root.clone();
+        let view = cx.new(|cx| {
+            let mut v = TerminalView::new(root, cx);
+            v.make_private();
+            v.send_text(command);
+            v
+        });
+        self.add_terminal_tab(
+            Some(view),
+            Some(crate::claude_token::PRIVATE_TAB.to_owned()),
+            window,
+            cx,
+        );
+        self.show_terminal = true;
+        self.focus_terminal(window, cx);
+        self.save_terminals(cx);
+        cx.notify();
+    }
+
     /// Adds a tab with one shell (`view`, else the user's shell in the project folder) and shows
     /// it; `name` instead of the next "Local (n)" (a container's exec, SPEC-0240).
     pub(super) fn add_terminal_tab(
@@ -57,8 +87,10 @@ impl WorkbenchView {
         let view = view.or_else(|| self.remote_terminal_view(".", cx));
         let view = view.unwrap_or_else(|| cx.new(|cx| TerminalView::new(root, cx)));
         let name = name.unwrap_or_else(|| match self.remote_project() {
-            Some((host, _)) => remote_host::host_tab_name(&host, &self.terminal_tabs()),
-            None => ferris_idea_terminal::next_tab_name(&self.terminal_tabs()),
+            Some((host, _)) if self.files_elsewhere() => {
+                remote_host::host_tab_name(&host, &self.terminal_tabs())
+            }
+            _ => ferris_idea_terminal::next_tab_name(&self.terminal_tabs()),
         });
         let pane = self.terminal_pane(view, window, cx);
         self.terminals.push(TerminalTab {
@@ -256,7 +288,31 @@ impl WorkbenchView {
             self.focus_terminal(window, cx);
         }
         self.save_terminals(cx);
+        // Once no private tab is left, the Connect sheet knows it, and Settings that stepped
+        // aside for the tab comes back.
+        if !self
+            .terminals
+            .iter()
+            .any(|t| t.panes.iter().any(|p| p.view.read(cx).is_private()))
+        {
+            if let Some(agents) = self.ai_chat.as_ref().and_then(|c| c.read(cx).agents_view()) {
+                agents.update(cx, |a, _| a.claude_token_tab_closed());
+            }
+            self.restore_settings(window, cx);
+        }
         cx.notify();
+    }
+
+    /// Closes every private tab (Close Tab in the Connect sheet, `SPEC-0368` behaviour 12a); their
+    /// screens are overwritten as their views go.
+    pub fn close_private_terminals(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        while let Some(i) = self
+            .terminals
+            .iter()
+            .position(|t| t.panes.iter().any(|p| p.view.read(cx).is_private()))
+        {
+            self.close_terminal_tab(i, window, cx);
+        }
     }
 
     /// Turns the name of tab `i` into a field with the name selected (double click,
@@ -336,7 +392,8 @@ impl WorkbenchView {
                                 .any(|(_, w)| w.upgrade().is_some_and(|v| v == p.view))
                         })
                         .map(|p| (p.view.read(cx), p.group))
-                        .filter(|(v, _)| v.is_local())
+                        // A private tab is never saved (`SPEC-0368` behaviour 12a).
+                        .filter(|(v, _)| v.is_local() && !v.is_private())
                         .map(|(v, group)| ferris_idea_terminal::SavedShell {
                             group: Some(group),
                             ..ferris_idea_terminal::SavedShell::new(
@@ -360,7 +417,7 @@ impl WorkbenchView {
     pub(super) fn save_terminals(&self, cx: &gpui::App) {
         self.sync_terminal_labels(cx);
         // Host terminals live with their session; their text is not written here.
-        if self.terminals_restored && self.remote_project.is_none() {
+        if self.terminals_restored && !self.files_elsewhere() {
             let saved = self.saved_terminals(cx);
             // The shells' last lines are state of one user and may hold secrets: the generated
             // ignore file lists them before they are written (`SPEC-0069` behaviour 3a).

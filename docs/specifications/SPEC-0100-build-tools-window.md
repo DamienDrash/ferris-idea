@@ -281,8 +281,8 @@ in one place.
   hamcrest as boxes and keeps the Mermaid file, Escape closes it; unlink and link again; a recorded
   shortcut runs the task.
 - **AK-18** (v4) Analyzer rows with all artifacts and their paths (`build_tools_model::tests::
-  analyzer_rows`); a port a process listens on counts as listening (`buildtasks::tests::
-  a_taken_port_is_listening`); Before/After Sync chains in their own tabs
+  analyzer_rows`); a port a process listens on counts as listening (`port_listening::
+  a_taken_port_is_listening`, its own test binary); Before/After Sync chains in their own tabs
   (`buildtasks::tests::triggers_and_build_project_chain`); MCP `build_task` takes `before_sync` and
   `after_sync`.
 - **AK-19** (v4) By hand next to the reference (OBS-0024, re-check 2): check marks, shortcut

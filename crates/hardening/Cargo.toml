@@ -15,6 +15,7 @@ ferris-idea-database.workspace = true
 ferris-idea-debugger.workspace = true
 ferris-idea-editor.workspace = true
 ferris-idea-http.workspace = true
+ferris-idea-identity.workspace = true
 ferris-idea-languages.workspace = true
 ferris-idea-mcp.workspace = true
 ferris-idea-plugins.workspace = true

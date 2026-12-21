@@ -1,6 +1,11 @@
 # SPEC-0221: MCP over HTTP for the running window
 
-- **Version:** 6 · **Date:** 2026-12-09 (v6: `subscriptions/listen` for requests without a session — a stream of `notifications/tools/list_changed` per project, bound to the token that opened it, at most 8 per token and project, one hour long; behaviours 15, 21–24, AK-14 to AK-16; ROADMAP M11.1); 2026-12-09 (v5: the Tasks extension `io.modelcontextprotocol/tasks` for requests without a session — a long tool call answers with a task handle the client polls and cancels; tasks kept per project, bound to the token, bounded in number and lifetime; behaviours 16–20, AK-11 to AK-13; ROADMAP M11.1); 2026-12-09 (v4: clients of revision `2026-07-28` without `initialize` and without a session, over HTTP and stdio — `server/discover`, the client named in each request's `_meta`, the groups of a request, refused versions; behaviours 8, 13–15, AK-9, AK-10; ROADMAP M11.1); 2026-11-16 (v1 2026-11-03, behaviours 9 and 10 made precise before the implementation; v2 2026-11-04: a call that needs a missing right waits for the user's answer in the window, behaviours 7 and 11, SPEC-0053 v4; quitting, behaviour 12, SPEC-0261 v2; v3: off by default, only the user switches it on in Settings, an agent can only switch it off — security decision of the project owner of 2026-11-16, PO-STATUS question 46 (c), rule 12; behaviours 1 and 9, AK-4, AK-5, new AK-8)
+- **Version:** 7 · **Date:** 2026-12-14 (v7: Ferris IDEA's own MCP clients speak `2026-07-28` —
+  the SDK, the in-process call of the command line, the client of a running window and the remote
+  backend send no `initialize`, name themselves in each request's `_meta`, discover the server
+  first and fall back to a session only when it does not offer the revision; the SDK waits
+  through task handles and cancels through the task; behaviours 25–29, AK-17 to AK-23; ROADMAP
+  M11.1); 2026-12-09 (v6: `subscriptions/listen` for requests without a session — a stream of `notifications/tools/list_changed` per project, bound to the token that opened it, at most 8 per token and project, one hour long; behaviours 15, 21–24, AK-14 to AK-16; ROADMAP M11.1); 2026-12-09 (v5: the Tasks extension `io.modelcontextprotocol/tasks` for requests without a session — a long tool call answers with a task handle the client polls and cancels; tasks kept per project, bound to the token, bounded in number and lifetime; behaviours 16–20, AK-11 to AK-13; ROADMAP M11.1); 2026-12-09 (v4: clients of revision `2026-07-28` without `initialize` and without a session, over HTTP and stdio — `server/discover`, the client named in each request's `_meta`, the groups of a request, refused versions; behaviours 8, 13–15, AK-9, AK-10; ROADMAP M11.1); 2026-11-16 (v1 2026-11-03, behaviours 9 and 10 made precise before the implementation; v2 2026-11-04: a call that needs a missing right waits for the user's answer in the window, behaviours 7 and 11, SPEC-0053 v4; quitting, behaviour 12, SPEC-0261 v2; v3: off by default, only the user switches it on in Settings, an agent can only switch it off — security decision of the project owner of 2026-11-16, PO-STATUS question 46 (c), rule 12; behaviours 1 and 9, AK-4, AK-5, new AK-8)
 - **Sources:** STD (Model Context Protocol, transport "Streamable HTTP", revision `2026-07-28` with the
   earlier session-based revisions still accepted; its security notes: validate `Origin`, bind to
   localhost, authenticate), STD (MCP Tasks extension `io.modelcontextprotocol/tasks`, revision
@@ -170,6 +175,48 @@ programs without the token, or web pages drive the IDE.
     listen again), when the project is no longer served (its window closed, behaviour 1) and when
     the server stops (behaviour 9). [STD, GEN]
 
+25. **(v7) Our own clients without a session:** Ferris IDEA's own MCP clients — the SDK
+    `ferris-idea-sdk` (stdio to `ferris-idea mcp`, SPEC-0366), the in-process call of
+    `ferris-idea call`, `ferris-idea <domain> <verb>` and the tool list of `ferris-idea serve`
+    (`call.rs`), the client of a running window (`client.rs`: `ferris-idea quit`, `ferris-idea
+    open` of a file, `ferris-idea drive`) and the remote backend (`ferris-idea mcp` on an SSH host) — send no
+    `initialize` and keep no session. Each request carries `io.modelcontextprotocol/protocolVersion`
+    `2026-07-28`, its client capabilities and its `clientInfo` (the name it gave in `initialize`
+    before) in `_meta` (behaviour 13); over HTTP also `MCP-Protocol-Version`, `Mcp-Method` and, for
+    `tools/call`, `Mcp-Name`, and never `Mcp-Session-Id`. Groups a client asked for in
+    `initialize` before (the remote backend: `all`) go into the capabilities of each request
+    (behaviour 14). [STD]
+26. **(v7) Discovery and fallback:** a client of a program it was not built with (the SDK, the
+    window client, the remote backend) sends `server/discover` first. When the answer lists
+    `2026-07-28` it goes on without a session. When the answer is an error or lists only earlier
+    revisions it sends `initialize` of the revision it spoke before (`2025-06-18`; the remote
+    backend `2025-03-26`) on the same connection and keeps that session exactly as before. A
+    connection that fails or a program that ends during discovery is an error as before; it is
+    never retried with weaker settings. The SDK says which revision it speaks
+    (`Client::protocol_version`, an addition to its public API that needs no new version line
+    under SPEC-0366 behaviour 10). [STD]
+27. **(v7) Tasks in the SDK:** the SDK declares the Tasks extension. A `tools/call` answered with
+    a task handle stays one call for its caller: the SDK polls `tasks/get` with its `_meta` at the
+    interval the handle suggests (bounded to 10 ms … 60 s) and answers what a direct answer would
+    have carried — `completed` its result, `failed` its error with the stable code (SPEC-0366
+    behaviour 12), `cancelled` `ErrorCode::Cancelled`, an error of `tasks/get` itself as the call's
+    error. Cancelling the call, its timeout and dropping it send `tasks/cancel` for its task
+    instead of `notifications/cancelled`, and polling stops. The other clients do not declare the
+    extension and get their answers directly, within their own limits, as before (behaviour 16).
+    [STD]
+28. **(v7) In-process calls** serve the server of their own build over an in-memory pipe and send
+    their one request without `server/discover` or fallback: that server always speaks the
+    revision. The client name in `_meta` is the one of their `initialize` before
+    (`ferris-idea-call`, `ferris-idea-serve`, the Change Sets window's), so the action log and the
+    session history name the same caller. [GEN]
+29. **(v7) Left on the session revision on purpose:** test clients whose subject is the session
+    revision itself — the window self-test (AK-5), the soak run of the hardening crate, the
+    container smoke test and the MCP bundle's conformance script — keep `initialize`; so do the
+    window tests of hand tests 202–204, which check what a session keeps (a denial not asked
+    again in the same session, SPEC-0053), through `Client::connect_session`. Without a session
+    nothing is kept between requests: a call after a denial is asked again, never allowed
+    silently. The MCP bundle launcher answers as a server and is no client. [GEN, rule 12]
+
 ## Open for ROADMAP M11.1 (later versions)
 - `notifications/tasks` on a listen stream, once the revision's filter names tasks.
 - `io.modelcontextprotocol/serverInfo` in the `_meta` of every result (a SHOULD of the revision);
@@ -180,8 +227,6 @@ programs without the token, or web pages drive the IDE.
   behaviour 17 already keeps their tasks apart).
 - Cancelling a request without a session when its client closes the connection (the session-based
   path of SPEC-0053 v12 behaviour 8) proven by a test.
-- Client side: Ferris IDEA's own clients (`client.rs`, `call.rs`, the remote backend) still speak
-  `2025-06-18` with `initialize`.
 
 ## Acceptance criteria
 - **AK-1** Protocol over HTTP: without `Authorization` and with a wrong token → 401, nothing reaches MCP;
@@ -242,6 +287,33 @@ programs without the token, or web pages drive the IDE.
   against them, a closed stream frees its place; a stream ends at its lifetime and at shutdown;
   `tools/list_changed` reaches the listeners of a stdio connection and none of an HTTP route
   (unit tests).
+
+- **AK-17** *(v7)* SDK against a stand-in server of `2026-07-28`: the first request is
+  `server/discover`, no `initialize` or `notifications/initialized` follows, and every request
+  carries `_meta` with `2026-07-28`, the client `ferris-idea-sdk` and the Tasks extension;
+  `protocol_version()` is `2026-07-28` (unit test).
+- **AK-18** *(v7)* SDK fallback: a stand-in answering `server/discover` with `-32601`, and one
+  listing only `2025-11-25` and `2025-06-18`, each get `initialize` of `2025-06-18`, then
+  `notifications/initialized`, and tool calls without `_meta`; `protocol_version()` is
+  `2025-06-18` (unit test).
+- **AK-19** *(v7)* SDK task round trip: a call answered with a handle is polled until
+  `completed` and answers the result's text; a `failed` task answers its stable code
+  (`not_found`); every poll carries `_meta`; a cancelled and a timed-out call each send one
+  `tasks/cancel` with their task id, no `notifications/cancelled`, and polling stops (unit test).
+- **AK-20** *(v7)* In-process call: a refused `create_file` of client `sessionless-test` leaves
+  `"caller":"mcp:sessionless-test"` in the action log without any `initialize`; the tool list of
+  `ferris-idea serve` still lists every tool (unit test).
+- **AK-21** *(v7)* SDK against the built program (trusted project, `run` granted):
+  `protocol_version()` is `2026-07-28`; a `run_command` of three seconds answers its output; one
+  cancelled three seconds after it started (a task by then) never writes its last file
+  (integration test).
+- **AK-22** *(v7)* Window client over HTTP: against the window's server it discovers
+  `2026-07-28`, sends `MCP-Protocol-Version`, `Mcp-Method` and `Mcp-Name`, gets no
+  `Mcp-Session-Id` and its calls answer as before; against a stand-in that refuses
+  `server/discover` it keeps a session of `2025-06-18` (protocol test).
+- **AK-23** *(v7)* Remote backend: against `ferris-idea mcp` it lists every tool without
+  `initialize`, the groups `all` in each request's capabilities; against a stand-in without the
+  revision it keeps a session of `2025-03-26` (test).
 
 ## Out of scope
 A Unix-socket transport (the token covers the same threat on loopback; considered again for Linux

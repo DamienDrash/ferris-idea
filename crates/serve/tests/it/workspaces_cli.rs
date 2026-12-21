@@ -186,7 +186,12 @@ fn a_running_listener_gets_and_loses_workspaces_through_its_control_socket() {
             entries
                 .filter_map(Result::ok)
                 .map(|e| e.path())
-                .find(|p| p.extension().is_some_and(|x| x == "sock"))
+                // The control socket, not a session's reattach socket in the same folder.
+                .find(|p| {
+                    p.file_name()
+                        .and_then(|n| n.to_str())
+                        .is_some_and(|n| n.starts_with("serve-") && n.ends_with(".sock"))
+                })
         });
         if let Some(p) = found {
             break p;

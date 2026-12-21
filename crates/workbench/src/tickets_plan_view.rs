@@ -37,7 +37,7 @@ const ROW_GAP: f32 = 2.;
 const NAMES: f32 = 220.;
 
 /// A panel of a board: a frame on the window's background with a muted heading (behaviour 73).
-fn panel(title: String) -> Div {
+pub(super) fn panel(title: String) -> Div {
     let p = Palette::current();
     div()
         .p_1()
@@ -51,7 +51,7 @@ fn panel(title: String) -> Div {
 }
 
 /// A text line in the warning colour.
-fn warning(text: String) -> Div {
+pub(super) fn warning(text: String) -> Div {
     let p = Palette::current();
     div()
         .px_1()
@@ -440,7 +440,12 @@ impl TicketsToolView {
     }
 
     /// A card of the Scrum and Eisenhower boards: key, kind and estimate, title, a note.
-    fn plan_card(&self, t: &Ticket, extra: Option<String>, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn plan_card(
+        &self,
+        t: &Ticket,
+        extra: Option<String>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let p = Palette::current();
         let on = self
             .model
@@ -516,7 +521,14 @@ impl TicketsToolView {
             .iter()
             .map(|r| {
                 let from = r.carried_from.as_ref().map(|n| format!("from {n}"));
-                self.plan_card(r.ticket, from, cx)
+                let onto = r.ticket.item.id.clone();
+                div()
+                    .on_drop(cx.listener(move |this, d: &CardDrag, _, cx| {
+                        cx.stop_propagation();
+                        this.drop_on_backlog(&d.id, &onto, cx)
+                    }))
+                    .child(self.plan_card(r.ticket, from, cx))
+                    .into_any_element()
             })
             .collect();
         let backlog = panel(format!(
@@ -765,6 +777,10 @@ impl TicketsToolView {
             );
         }
         let selected = self.model.selected().map(|t| t.item.id.clone());
+        // The chosen baseline: a thin bar under each bar and its variance in words (v7
+        // behaviour 114).
+        let base = self.model.chosen_baseline();
+        let variances = base.map(|b| ferris_idea_core::tickets::baseline::variances(b, &sch));
         let line = |d: Day| {
             div()
                 .absolute()
@@ -803,6 +819,13 @@ impl TicketsToolView {
                     .collect();
                 if !after.is_empty() {
                     name.push_str(&format!(", after {}", after.join(", ")));
+                }
+                let then = base.and_then(|b| b.entry(&t.item.id));
+                if let Some(v) = &variances {
+                    let text = ferris_idea_core::tickets::baseline::variance_text(
+                        v.get(&t.item.id).copied(),
+                    );
+                    name.push_str(&format!(", {text}"));
                 }
                 let colour = if b.critical {
                     p.error_text
@@ -855,6 +878,17 @@ impl TicketsToolView {
                             .h_full()
                             .child(line(today))
                             .child(mark)
+                            .when_some(then, |d, e| {
+                                d.child(
+                                    div()
+                                        .absolute()
+                                        .left(x(e.start))
+                                        .top(px(19.))
+                                        .h(px(3.))
+                                        .w(px((e.finish.0 - e.start.0).max(1) as f32 * DAY))
+                                        .bg(c(p.ui_muted)),
+                                )
+                            })
                             .when(b.slack > 0 && !b.done, |d| {
                                 d.child(
                                     div()
@@ -921,6 +955,7 @@ impl TicketsToolView {
             .flex_col()
             .gap_0p5()
             .child(div().px_1().text_color(c(p.ui_muted)).child(head))
+            .child(self.baseline_bar(sch.finish, cx))
             .children(
                 sch.cycles
                     .iter()

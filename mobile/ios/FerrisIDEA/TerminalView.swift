@@ -26,7 +26,7 @@ struct TerminalView: View {
                 ScrollViewReader { scroller in
                     ScrollView {
                         Text(text)
-                            .font(.caption.monospaced())
+                            .font(Theme.mono(.caption))
                             .textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(6)
@@ -48,7 +48,7 @@ struct TerminalView: View {
                     .padding(.horizontal, 6)
                 }
                 TextField("Command", text: $line)
-                    .font(.body.monospaced())
+                    .font(Theme.mono(.body))
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .submitLabel(.send)
@@ -132,13 +132,13 @@ struct TestReportView: View {
             ForEach(Array(ordered.enumerated()), id: \.offset) { _, t in
                 DisclosureGroup {
                     if let m = t.message {
-                        Text(m).font(.caption.monospaced()).textSelection(.enabled)
+                        Text(m).font(Theme.mono(.caption)).textSelection(.enabled)
                     }
                 } label: {
                     HStack {
-                        Image(systemName: icon(t.status)).foregroundStyle(color(t.status))
+                        Icon(icon(t.status)).accessibilityHidden(false).accessibilityLabel(said(t.status))
                         VStack(alignment: .leading) {
-                            Text(t.name).font(.body.monospaced()).lineLimit(2)
+                            Text(t.name).font(Theme.mono(.body)).lineLimit(2)
                             if !t.suite.isEmpty { Text(t.suite).font(.caption) }
                         }
                     }
@@ -155,18 +155,19 @@ struct TestReportView: View {
 
     private func icon(_ s: TestStatus) -> String {
         switch s {
-        case .passed: "checkmark.circle"
-        case .failed: "xmark.circle"
-        case .error: "exclamationmark.triangle"
-        case .skipped: "minus.circle"
+        case .passed: "test.passed"
+        case .failed: "test.failed"
+        case .error: "test.error"
+        case .skipped: "test.ignored"
         }
     }
 
-    private func color(_ s: TestStatus) -> Color {
+    private func said(_ s: TestStatus) -> String {
         switch s {
-        case .passed: .green
-        case .failed, .error: .red
-        case .skipped: .secondary
+        case .passed: "passed"
+        case .failed: "failed"
+        case .error: "error"
+        case .skipped: "skipped"
         }
     }
 }

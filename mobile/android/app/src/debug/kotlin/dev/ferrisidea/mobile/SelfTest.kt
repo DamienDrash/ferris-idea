@@ -33,12 +33,15 @@ object SelfTest {
         val file: String,
         val search: String,
         val branch: String,
+        /** A local project's name: the local self-test, without a host (v9 behaviour 61). */
+        val local: String? = null,
     )
 
     private const val TAG = "FerrisIDEASelfTest"
 
     fun request(intent: Intent?): Request? {
         val extras = intent?.extras ?: return null
+        extras.getString("selftest_local")?.let { return Request("", "", "", "", "", local = it) }
         return Request(
             extras.getString("selftest_address") ?: return null,
             extras.getString("selftest_code") ?: return null,
@@ -54,6 +57,7 @@ object SelfTest {
 
     suspend fun run(model: AppModel, request: Request, context: Context) {
         fun fail(step: String) = say("FAIL $step ${model.error ?: "?"}")
+        request.local?.let { return LocalSelfTest.run(model, it, ::say) }
         model.begin(request.address, request.code)
         val pairing = (model.screen as? Screen.Digits)?.pairing ?: return fail("pair")
         say("digits=${pairing.digits()} host=${pairing.hostFingerprint()}")
@@ -109,9 +113,23 @@ object SelfTest {
         say("saved after resume")
         if (!terminalAndTests(model, project)) return
         if (!gitAndDebug(model, project, request.branch)) return
+        if (!noticesAndProblems(model, project)) return fail("v10")
         // Leave the file on screen for the screenshot.
         model.screen = files.copy(file = request.file)
         say("PASS")
+    }
+
+    /** v10 (behaviour 65): the host's notice of the push, and the problems of a file. */
+    private suspend fun noticesAndProblems(model: AppModel, project: RemoteProject): Boolean {
+        val notices = model.run { project.notices(0uL) } ?: return false
+        val editor = model.run { project.openEditor("selftest_problems.py") } ?: return false
+        val problems = model.run { editor.problems() } ?: return false
+        val push = notices.any { it.kind == "git" && it.title == "Push finished" }
+        val line = problems.items.firstOrNull { "except" in it.message }?.line ?: 0u
+        say("notices push=$push problems bare-except-line=$line")
+        model.run { editor.closeDocument() }
+        editor.close()
+        return true
     }
 
     /** v5 (behaviour 40): a terminal on the host and a test run with its report. */

@@ -129,6 +129,9 @@ fn prelogin_answer() -> Vec<u8> {
 
 /// The stand-in server's TLS: TLS 1.2 only, as SQL Server speaks it inside TDS 7 pre-login.
 fn tls_config(authority: &Authority) -> Arc<rustls::ServerConfig> {
+    // Test server only; ring's provider is deprecated in rustls 0.23.48 for lacking
+    // post-quantum groups, which this handshake test does not exercise.
+    #[allow(deprecated)]
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let config = rustls::ServerConfig::builder_with_provider(provider)
         .with_protocol_versions(&[&rustls::version::TLS12])

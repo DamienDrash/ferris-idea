@@ -5,12 +5,24 @@
 #   max-tokens      ends the turn with stop reason max_tokens
 #   ask-question    asks through its own question tool, as Antigravity does, and ends the turn
 #   fs              asks the host for fs/read_text_file and reports whether it was refused
-#   env             reports whether variables of the test process reached it
+#   env-of <NAME>   reports whether the variable NAME of the test process reached it
+#   claude-token    says whether CLAUDE_CODE_OAUTH_TOKEN reached it (never its value)
 #   vault-env       prints API_TOKEN as it is and in hex (a dummy value from the vault's tests)
+#   claude-env      prints CLAUDE_CODE_EXECUTABLE and whether ANTHROPIC_BASE_URL reached it
+#   session-env     prints its runtime folder, CARGO_TARGET_DIR, test database, DATABASE_URL and
+#                   whether PGHOST reached it (SPEC-0365 v3)
+#   db-write        appends bytes to its test database
 #   shared-config   reports what of the project's shared agent configuration came with the prompt
+#   usage           ends the turn with its use per model in `_meta` (`ferris-idea/usage`)
+#   usage-usd       ends the turn reporting 4500 millionths of a US dollar in one entry
+#   write-and-pay   writes notes.txt in its working folder, then ends as usage-usd
 #   garbage         writes a line that is no JSON-RPC and leaves the turn open
 #   hang            leaves the turn open without a sign of progress until `session/cancel`
 #   crash           exits with code 3
+#   link-calls      runs the Ferris IDEA server the host offered it in session/new, with its
+#                   arguments (the link of SPEC-0349 v3), sends it each line of link-calls.jsonl of
+#                   its working folder as a tools/call, one after the other, and writes the
+#                   server's output to link-out.jsonl there
 #   anything else   echoes the prompt
 # The host's request ids are numbers and no other key of its requests is named `id`, so the
 # `"id":` of a line is the request's id.
@@ -40,6 +52,7 @@ while IFS= read -r line; do
       printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":false},"authMethods":[]}}\n' "$id"
       ;;
     *'"method":"session/new"'*)
+      offered=$line
       printf '{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"s1"}}\n' "$id"
       ;;
     *'"method":"session/prompt"'*)
@@ -68,6 +81,20 @@ while IFS= read -r line; do
           say "asked twice"; answer "$id" end_turn
           ;;
         max-tokens) say "partial"; answer "$id" max_tokens ;;
+        run-tool)
+          # A made-up credential, put together at run time so no token-shaped text is in this file.
+          fake="not-a-real-""credential-""value"
+          printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"tool_call","toolCallId":"t5","title":"Run curl","kind":"execute","status":"pending","rawInput":{"command":["curl","-H","Authorization: %s %s"]}}}}\n' "Bearer" "$fake"
+          printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"tool_call_update","toolCallId":"t5","status":"completed"}}}\n'
+          say "ran"; answer "$id" end_turn
+          ;;
+        calls-then-hang)
+          printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"tool_call","toolCallId":"t7","title":"Edit a.txt","kind":"edit","status":"completed","locations":[{"path":"a.txt"}]}}}\n'
+          printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"tool_call","toolCallId":"t8","title":"Edit b.txt","kind":"edit","status":"completed","locations":[{"path":"b.txt"}]}}}\n'
+          while IFS= read -r reply; do
+            case "$reply" in *'"session/cancel"'*) answer "$id" cancelled; break ;; esac
+          done
+          ;;
         ask-question)
           printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"tool_call","toolCallId":"q1","title":"Run ask_question","kind":"other","status":"pending","rawInput":{"questions":[{"options":["a.txt","b.txt"],"question":"Which file name?"}]}}}}\n'
           say "Which file name do you want?\\n- [1] a.txt\\n- [2] b.txt\\n"
@@ -82,8 +109,28 @@ while IFS= read -r line; do
           esac
           answer "$id" end_turn
           ;;
-        env)
-          say "cargo=${CARGO_MANIFEST_DIR:-unset} home=${HOME:+set}"
+        env-of\ *)
+          name=${text#env-of }
+          case "$name" in
+            '' | [0-9]* | *[!A-Za-z0-9_]*) say "no variable name" ;;
+            *) eval "v=\${$name+set}"; say "$name=${v:-unset}" ;;
+          esac
+          answer "$id" end_turn
+          ;;
+        session-env)
+          say "dir=${FERRIS_IDEA_SESSION_DIR:-unset} target=${CARGO_TARGET_DIR:-unset} db=${FERRIS_IDEA_TEST_DATABASE:-unset} url=${DATABASE_URL:-unset} pg=${PGHOST:+set}"
+          answer "$id" end_turn
+          ;;
+        db-write)
+          if printf changed >> "$FERRIS_IDEA_TEST_DATABASE"; then say "db-written"; else say "db-denied"; fi
+          answer "$id" end_turn
+          ;;
+        claude-env)
+          say "claude=${CLAUDE_CODE_EXECUTABLE:-unset} base=${ANTHROPIC_BASE_URL:+set}"
+          answer "$id" end_turn
+          ;;
+        claude-token)
+          say "token=${CLAUDE_CODE_OAUTH_TOKEN:+set}"
           answer "$id" end_turn
           ;;
         vault-env)
@@ -99,6 +146,16 @@ while IFS= read -r line; do
           say "rules=$r skills=$s ghp=$k hook=$h"
           answer "$id" end_turn
           ;;
+        usage)
+          printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn","_meta":{"ferris-idea/usage":[{"model":"claude-sonnet-5-5","input_tokens":12,"output_tokens":3,"cost_micros":4500,"currency":"USD","estimate":false,"billed":false},{"model":"x\\u0007 <b>","input_tokens":1,"output_tokens":2,"cost_micros":9,"currency":"dollars","billed":true},7]}}}\n' "$id"
+          ;;
+        usage-usd)
+          printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn","_meta":{"ferris-idea/usage":[{"model":"m","input_tokens":1,"output_tokens":1,"cost_micros":4500,"currency":"USD"}]}}}\n' "$id"
+          ;;
+        write-and-pay)
+          printf 'hello\n' > notes.txt
+          printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn","_meta":{"ferris-idea/usage":[{"model":"m","input_tokens":1,"output_tokens":1,"cost_micros":4500,"currency":"USD"}]}}}\n' "$id"
+          ;;
         garbage) echo "this is not json" ;;
         hang)
           while IFS= read -r reply; do
@@ -106,6 +163,27 @@ while IFS= read -r line; do
           done
           ;;
         crash) exit 3 ;;
+        link-calls)
+          cmd=$(printf '%s' "$offered" | sed -n 's/.*"command":"\([^"]*\)".*/\1/p')
+          args=$(printf '%s' "$offered" | sed -n 's/.*"args":\[\([^]]*\)\].*/\1/p' | tr -d '"' | tr ',' ' ')
+          : > link-out.jsonl
+          n=1
+          {
+            printf '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"fake-agent","version":"0"}}}\n'
+            printf '{"jsonrpc":"2.0","method":"notifications/initialized"}\n'
+            while IFS= read -r call; do
+              n=$((n + 1))
+              printf '{"jsonrpc":"2.0","id":%s,"method":"tools/call","params":%s}\n' "$n" "$call"
+              # One call at a time: the next goes once this one is answered (at most 60 s).
+              i=0
+              until grep -q "\"id\":$n," link-out.jsonl || [ $i -ge 600 ]; do
+                sleep 0.1
+                i=$((i + 1))
+              done
+            done < link-calls.jsonl
+          } | $cmd $args > link-out.jsonl 2>/dev/null
+          say "link-calls done"; answer "$id" end_turn
+          ;;
         *) say "echo: $text"; answer "$id" end_turn ;;
       esac
       ;;

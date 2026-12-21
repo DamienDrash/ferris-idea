@@ -130,6 +130,11 @@ pub struct ScheduleConfigureArgs {
     pub enabled: Option<bool>,
     /// The workspace's time as an offset from UTC in minutes (-720 to 840).
     pub utc_offset_minutes: Option<i32>,
+    /// The workspace's named time zone, e.g. `Europe/Berlin`, which follows daylight saving time
+    /// and takes the place of `utc_offset_minutes`.
+    pub time_zone: Option<String>,
+    /// Remove the named time zone (the fixed offset holds again).
+    pub no_time_zone: Option<bool>,
     /// Start of the quiet hours, `HH:MM` (with `quiet_to`).
     pub quiet_from: Option<String>,
     /// End of the quiet hours, `HH:MM` (with `quiet_from`); before the start spans midnight.
@@ -157,11 +162,20 @@ impl IdeServer {
         if let Some(grant_file) = &self.permissions.file {
             // SPEC-0342 v3.1 behaviour 23: scheduled runs get the project's rules and skills
             // as a manual start does, with the workspace's trust read at each start.
-            let trust = self.trust_settings();
-            let shared: beat::SharedConfigFn = std::sync::Arc::new(move |root, on| {
-                ferris_idea_ai::agent_config::for_hosted_agent(root, on, trust.status(root).trusted)
-            });
-            beat::spawn(&self.agent_host, grant_file, Some(shared));
+            // SPEC-0346 v3.1 behaviour 19b: hooks only while the project is trusted explicitly.
+            let shared = ferris_idea_ai::agent_config::for_scheduled_runs(self.trust_settings());
+            // SPEC-0342 v7 behaviour 30: failed CI runs and pull request comments of the
+            // cockpit's GitHub connection, asked only for an enabled task with the `http` right.
+            let github = crate::cockpit::github_events::GitHubEvents::new(
+                grant_file.clone(),
+                self.workspace.root().to_path_buf(),
+            );
+            beat::spawn(
+                &self.agent_host,
+                grant_file,
+                Some(shared),
+                vec![Box::new(github)],
+            );
         }
     }
 
@@ -322,6 +336,7 @@ impl IdeServer {
                 "max_minutes": sched::MINUTES_BOUNDS,
                 "every": sched::EVERY_BOUNDS,
                 "utc_offset_minutes": sched::OFFSET_BOUNDS,
+                "time_zone_chars": sched::zone::NAME_MAX_CHARS,
                 "max_parallel": sched::PARALLEL_BOUNDS,
                 "max_queue": sched::QUEUE_BOUNDS,
                 "max_runs_per_day": sched::RUNS_PER_DAY_BOUNDS,
@@ -340,7 +355,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Add a task to this workspace's scheduler: `id`, `prompt` (the agent's only instruction; event data is passed separately as untrusted data) and exactly one trigger: `at`, `every` (seconds, 300 to 2592000), `daily` (`HH:MM`, workspace time) or `event` (ci_failed, pr_comment, merge_conflict, file_changed, ticket_status); `agent`: an agent of `agent-host.toml` (default the first). A run starts it in its sandbox without Ferris IDEA's tools and never approves its requests. Dry run by default: returns the task it would write; dry_run=false needs the `settings` right, and each of `rights` must be granted by the workspace's grant file (a run gets the intersection with the grants in force at its start). Out-of-bounds values, unknown dependencies and cycles are refused; `unmetered` (no cost budget) is refused, only the person sets it in the file. Logged in `.ferris-idea/agent-log.jsonl`."
+        description = "Add a task to this workspace's scheduler: `id`, `prompt` (the agent's only instruction; event data is passed separately as untrusted data) and exactly one trigger: `at`, `every` (seconds, 300 to 2592000), `daily` (`HH:MM`, workspace time) or `event` (ci_failed, pr_comment, merge_conflict, file_changed, ticket_status); `agent`: an agent of `agent-host.toml` (default the first). A run starts it in its sandbox without Ferris IDEA's tools and never approves its requests. Dry run by default: returns the task it would write; dry_run=false needs the `settings` right, and each of `rights` must be granted by the workspace's grant file (a run gets the intersection with the grants in force at its start). Out-of-bounds values, unknown dependencies and cycles are refused; `unmetered` (no cost budget) is refused, only the person sets it in the file. Logged."
     )]
     async fn schedule_add(
         &self,
@@ -460,7 +475,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Remove a task from the scheduler of this workspace: `id`. Refused while other tasks depend on it (they are named). Its queued run is skipped and its running run stopped at the scheduler's next round. dry_run defaults to true; dry_run=false needs the user-granted `settings` right, writes `agent-schedule.toml` in the user's settings folder and is logged in `.ferris-idea/agent-log.jsonl`."
+        description = "Remove a task from the scheduler of this workspace: `id`. Refused while other tasks depend on it (they are named). Its queued run is skipped and its running run stopped at the scheduler's next round. dry_run defaults to true; dry_run=false needs the `settings` right, writes `agent-schedule.toml` in the user's settings folder and is logged."
     )]
     async fn schedule_remove(
         &self,
@@ -489,7 +504,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Change the scheduler of this workspace: `enabled`, `utc_offset_minutes` (-720 to 840), quiet hours `quiet_from` and `quiet_to` (`HH:MM`; to before from spans midnight; no run starts in them) or `no_quiet_hours`, the hard caps `max_parallel` (1 to 8), `max_queue` (1 to 200), `max_runs_per_day` (1 to 500), and `limits` (runs at once per resource, 1 to 16; a resource not named has the limit 1). dry_run defaults to true and answers the configuration it would write; dry_run=false needs the user-granted `settings` right, writes `agent-schedule.toml` in the user's settings folder and is logged in `.ferris-idea/agent-log.jsonl`. Values out of bounds are refused."
+        description = "Change the scheduler of this workspace: `enabled`, `utc_offset_minutes` (-720 to 840) or a named `time_zone` such as Europe/Berlin that follows daylight saving time (`no_time_zone` removes it), quiet hours `quiet_from` and `quiet_to` (`HH:MM`; to before from spans midnight; no run starts in them) or `no_quiet_hours`, the hard caps `max_parallel` (1 to 8), `max_queue` (1 to 200), `max_runs_per_day` (1 to 500), and `limits` (runs at once per resource, 1 to 16; a resource not named has the limit 1). dry_run defaults to true and answers the configuration it would write; dry_run=false needs the `settings` right, writes `agent-schedule.toml` in the user's settings folder and is logged. Values out of bounds are refused."
     )]
     async fn schedule_configure(
         &self,
@@ -499,6 +514,20 @@ impl IdeServer {
         let before = schedule.clone();
         if let Some(v) = args.enabled {
             schedule.enabled = v;
+        }
+        match (args.time_zone.clone(), args.no_time_zone.unwrap_or(false)) {
+            (Some(_), true) => {
+                return Err(invalid(
+                    "`no_time_zone` and `time_zone` contradict each other",
+                ));
+            }
+            (Some(zone), false) => {
+                schedule.time_zone = Some(zone);
+                // The zone sets the offset (SPEC-0342 v6 behaviour 20a).
+                schedule.utc_offset_minutes = 0;
+            }
+            (None, true) => schedule.time_zone = None,
+            (None, false) => {}
         }
         if let Some(v) = args.utc_offset_minutes {
             schedule.utc_offset_minutes = v;

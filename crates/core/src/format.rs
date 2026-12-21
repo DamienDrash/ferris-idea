@@ -930,6 +930,7 @@ pub fn read_with(
             (m.apply)(&mut body);
         }
     }
+    drop_retired(kind.id, &mut body);
     if let Some(shape) = kind.body {
         check(&toml::Value::Table(body.clone()), shape, "", &mut problems);
     }
@@ -943,6 +944,32 @@ pub fn read_with(
         body,
         migrated_from: (format < kind.current).then_some(format),
     })
+}
+
+/// Keys that older versions wrote and no version reads any more, by kind: a file that still has
+/// one is read without it instead of being refused for an unknown key.
+const RETIRED_KEYS: &[(&str, &[&str])] = &[
+    // SPEC-0317 v19 detail 19.
+    (
+        "settings",
+        &["settings", "system", "local_projects_in_process"],
+    ),
+];
+
+/// Removes the [`RETIRED_KEYS`] of `kind` from `body`.
+fn drop_retired(kind: &str, body: &mut toml::Table) {
+    for (_, path) in RETIRED_KEYS.iter().filter(|(k, _)| *k == kind) {
+        let Some((key, parents)) = path.split_last() else {
+            continue;
+        };
+        let mut table = Some(&mut *body);
+        for parent in parents {
+            table = table.and_then(|t| t.get_mut(*parent)?.as_table_mut());
+        }
+        if let Some(table) = table {
+            table.remove(*key);
+        }
+    }
 }
 
 /// The format of a project file of `kind` from its text: 0 without envelope; problems for another
@@ -1433,6 +1460,29 @@ mod tests {
                 Use::Exchange
             )),
             ["run: missing"]
+        );
+    }
+
+    /// SPEC-0317 AK-32: a settings bundle with the retired `system.local_projects_in_process` is
+    /// read without it; any other unknown key is still refused.
+    #[test]
+    fn a_settings_bundle_with_the_retired_key_is_read() {
+        let text = "[ferris-idea]\nkind = \"settings\"\nformat = 1\n[settings.system]\nconfirm_quit = true\nlocal_projects_in_process = true\n";
+        let doc = read(text, Some("settings"), Use::Exchange).unwrap();
+        let system = doc.body["settings"]["system"].as_table().unwrap();
+        assert_eq!(
+            system.get("confirm_quit"),
+            Some(&toml::Value::Boolean(true))
+        );
+        assert_eq!(system.len(), 1, "{system:?}");
+        let other = text.replace("local_projects_in_process", "local_projects_elsewhere");
+        let refused = read(&other, Some("settings"), Use::Exchange).unwrap_err();
+        assert_eq!(
+            refused,
+            [Problem::new(
+                "settings.system.local_projects_elsewhere",
+                "unknown key"
+            )]
         );
     }
 

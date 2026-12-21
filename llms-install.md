@@ -1,7 +1,7 @@
 # Installing the Ferris IDEA MCP server (instructions for AI agents)
 
 Ferris IDEA is an open-source (Apache-2.0), Rust-native IDE for code and databases. Its program
-`ferris-idea` is also an MCP server: `ferris-idea mcp <project folder>` serves more than 400 of the
+`ferris-idea` is also an MCP server: `ferris-idea mcp <project folder>` serves more than 500 of the
 IDE's operations as typed tools over stdio (rename a symbol, set a breakpoint, run SQL, Git,
 tests). Every tool that changes something checks a right the user grants; reading the project's
 files and previews need none. Stage: 1.0 for two workflows; details in the

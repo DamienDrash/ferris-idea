@@ -50,7 +50,7 @@ jobs:
       - run: rustup show
       # Tests that need a language server, a debug adapter or a database return early without
       # them, so a green run does not prove those.
-      - run: cargo test --workspace
+      - run: cargo test --workspace --no-fail-fast
 
   build-macos:
     runs-on: macos-latest

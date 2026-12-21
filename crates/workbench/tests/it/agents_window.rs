@@ -49,7 +49,7 @@ fn folders() -> (PathBuf, PathBuf, PathBuf) {
     )
 }
 
-fn window(
+pub(crate) fn window(
     root: &Path,
     settings: &Path,
     cx: &mut TestAppContext,
@@ -58,7 +58,10 @@ fn window(
     cx.update(|cx| {
         cx.set_global(IdeSettingsFile(settings.join("settings.toml")));
         cx.set_global(ThemeFile(settings.join("theme")));
-        cx.set_global(CurrentIdeSettings(ferris_idea_core::IdeSettings::default()));
+        // Agents start only with "Use AI features" on (SPEC-0368 v2.5 behaviour 1).
+        let mut ide = ferris_idea_core::IdeSettings::default();
+        ide.ai.enabled = true;
+        cx.set_global(CurrentIdeSettings(ide));
     });
     let at = root.to_path_buf();
     let window = cx.add_window(move |_, cx| WorkbenchView::new(&at, cx));
@@ -69,12 +72,12 @@ fn window(
     (bench, cx)
 }
 
-fn draw(cx: &mut VisualTestContext) {
+pub(crate) fn draw(cx: &mut VisualTestContext) {
     cx.run_until_parked();
     cx.update(|window, cx| window.draw(cx).clear());
 }
 
-fn until(
+pub(crate) fn until(
     cx: &mut VisualTestContext,
     secs: u64,
     what: &str,
@@ -93,7 +96,10 @@ fn until(
 }
 
 /// The node with test id `name` in the semantic tree of the frame just drawn.
-fn node(cx: &mut VisualTestContext, name: &str) -> Option<ferris_idea_uidriver::tree::UiNode> {
+pub(crate) fn node(
+    cx: &mut VisualTestContext,
+    name: &str,
+) -> Option<ferris_idea_uidriver::tree::UiNode> {
     draw(cx);
     cx.update(|window, _| {
         let tree = semantics::tree(semantics::window_id(window))?;
@@ -104,7 +110,7 @@ fn node(cx: &mut VisualTestContext, name: &str) -> Option<ferris_idea_uidriver::
     })
 }
 
-fn click(cx: &mut VisualTestContext, name: &str) {
+pub(crate) fn click(cx: &mut VisualTestContext, name: &str) {
     let n = node(cx, name).unwrap_or_else(|| panic!("{name} is drawn and in view"));
     let r = n.visible_bounds.unwrap();
     cx.simulate_click(
@@ -126,7 +132,7 @@ fn show(cx: &mut VisualTestContext, id: &str) {
     click(cx, &format!("ai-session-{id}"));
 }
 
-fn agents(bench: &Bench, cx: &mut VisualTestContext) -> Entity<AgentsView> {
+pub(crate) fn agents(bench: &Bench, cx: &mut VisualTestContext) -> Entity<AgentsView> {
     bench.read_with(cx, |b, cx| {
         b.ai_chat_view()
             .and_then(|v| v.read(cx).agents_view())
@@ -144,7 +150,7 @@ fn prompt(cx: &mut VisualTestContext, text: &str) {
 }
 
 /// Ends the shown agent session from ⋯ (`SPEC-0363` behaviour 4; was its card's Stop).
-fn close(cx: &mut VisualTestContext) {
+pub(crate) fn close(cx: &mut VisualTestContext) {
     click(cx, "ai-more");
     click(cx, "ai-more-close");
 }
@@ -153,7 +159,7 @@ fn texts(bench: &Bench, cx: &mut VisualTestContext) -> String {
     agents(bench, cx).read_with(cx, |v, _| v.texts().join("\n"))
 }
 
-fn state(bench: &Bench, cx: &mut VisualTestContext) -> String {
+pub(crate) fn state(bench: &Bench, cx: &mut VisualTestContext) -> String {
     agents(bench, cx).read_with(cx, |v, _| {
         v.rows().last().map(|r| r.1.clone()).unwrap_or_default()
     })
@@ -423,7 +429,7 @@ fn names_with(cx: &mut VisualTestContext, prefix: &str) -> Vec<(String, String)>
 }
 
 /// A workspace and settings folder of its own with `agents` as `agent-host.toml`.
-fn own_folders(name: &str, agents: &str) -> (PathBuf, PathBuf) {
+pub(crate) fn own_folders(name: &str, agents: &str) -> (PathBuf, PathBuf) {
     let base = std::env::temp_dir().join(format!("ferris-idea-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     let (root, settings) = (base.join("ws"), base.join("settings"));
@@ -472,7 +478,7 @@ fn the_plus_menu_starts_agents_and_the_switcher_shows_them(cx: &mut TestAppConte
     assert!(node(cx, "ai-new-chat").is_some());
     assert!(node(cx, "ai-new-agent-fake").is_some());
     let find = node(cx, "ai-new-find").expect("Find agents is offered");
-    assert_eq!(find.name(), Some("Find agents on this computer… (1)"));
+    assert_eq!(find.name(), Some("Find Agents on This Computer… (1)"));
 
     click(cx, "ai-new-agent-fake");
     until(cx, 10, "the agent waits for its first prompt", |cx| {
@@ -1103,4 +1109,356 @@ fn switcher_groups_rows_and_holds_them_under_focus(cx: &mut TestAppContext) {
         close(cx);
     }
     let _ = std::fs::remove_dir_all(root.parent().unwrap());
+}
+
+/// SPEC-0368 v2.5 behaviour 1, SPEC-0363 v1.6 behaviour 3, SPEC-0357 v5.4 behaviour 2a: with "Use
+/// AI features" off a configured agent stays in the + menu with "AI features are off"; a click
+/// opens Settings with the switch selected and starts nothing.
+#[gpui::test]
+fn with_ai_features_off_nothing_starts(cx: &mut TestAppContext) {
+    let (root, settings) = own_folders(
+        "agents-off",
+        &format!(
+            "[[agent]]\nid = \"fake\"\nname = \"Fake agent\"\ncommand = \"/bin/sh\"\nargs = [\"{FAKE}\"]\n"
+        ),
+    );
+    let (bench, cx) = window(&root, &settings, cx);
+    cx.update(|_, cx| cx.set_global(CurrentIdeSettings(ferris_idea_core::IdeSettings::default())));
+    bench.update_in(cx, |b, window, cx| {
+        b.menu_action("FerrisIDEA.AiChat", window, cx)
+    });
+    draw(cx);
+    click(cx, "ai-new");
+    let row = node(cx, "ai-new-agent-fake").expect("the configured agent stays listed");
+    assert_eq!(row.name(), Some("Fake agent"));
+    assert_eq!(row.raw_value(), Some("AI features are off"));
+    click(cx, "ai-new-agent-fake");
+    draw(cx);
+    assert_eq!(
+        bench.read_with(cx, |b, cx| b
+            .settings_dialog()
+            .map(|v| v.read(cx).selected())),
+        Some(0),
+        "Settings opens with Use AI features selected"
+    );
+    let started = Instant::now() + Duration::from_millis(600);
+    while Instant::now() < started {
+        draw(cx);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(
+        agents(&bench, cx).read_with(cx, |v, _| v.rows().is_empty()),
+        "no agent started"
+    );
+    assert!(
+        ferris_idea_core::agent_host::shared(&root)
+            .list()
+            .is_empty(),
+        "nothing reached the agent host"
+    );
+}
+
+/// SPEC-0357 v5.4 behaviour 2a, SPEC-0138 v9 behaviour 1: switching Use AI features off tells the
+/// running agent session in its transcript and stops it; the host then refuses a start with
+/// `ai_off`; switched on again, the agent starts.
+#[gpui::test]
+fn switching_ai_features_off_stops_running_agents(cx: &mut TestAppContext) {
+    let (root, settings) = own_folders(
+        "agents-switched-off",
+        &format!(
+            "[[agent]]\nid = \"fake\"\nname = \"Fake agent\"\ncommand = \"/bin/sh\"\nargs = [\"{FAKE}\"]\n"
+        ),
+    );
+    let (bench, cx) = window(&root, &settings, cx);
+    bench.update_in(cx, |b, window, cx| {
+        b.menu_action("FerrisIDEA.AiChat", window, cx)
+    });
+    draw(cx);
+    start(cx, "fake");
+    until(cx, 10, "the agent waits for its first prompt", |cx| {
+        state(&bench, cx) == "Needs input"
+    });
+    let host = ferris_idea_core::agent_host::shared(&root);
+    assert_eq!(host.running(), 1);
+
+    let on = cx.update(|_, cx| ferris_idea_workbench::appearance::ide_settings(cx));
+    let mut off = on.clone();
+    off.ai.enabled = false;
+    cx.update(|_, cx| cx.set_global(CurrentIdeSettings(off)));
+    until(cx, 10, "the agent is stopped", |_| host.running() == 0);
+    until(cx, 5, "the transcript says why", |cx| {
+        texts(&bench, cx).contains(ferris_idea_core::agent_host::AI_OFF_STOPPED)
+    });
+    assert!(host.ai_off());
+
+    // Nothing starts while it is off, whoever asks.
+    let loaded =
+        ferris_idea_core::agent_host::load_host_config(&settings.join("agent-host.toml"), &root);
+    let def = loaded
+        .config
+        .get("fake")
+        .cloned()
+        .expect("the agent is configured");
+    let plan = ferris_idea_core::agent_host::plan(&def, &root, |n| std::env::var_os(n)).unwrap();
+    let err = host.start(&def, plan, 2).unwrap_err();
+    assert!(err.starts_with("ai_off: "), "{err}");
+
+    // On again: agents start.
+    cx.update(|_, cx| cx.set_global(CurrentIdeSettings(on)));
+    draw(cx);
+    assert!(!host.ai_off());
+    start(cx, "fake");
+    until(cx, 10, "a new agent starts", |_| host.running() == 1);
+    close(cx);
+}
+
+/// Scrolls the settings page down by `by` pixels over the row `over`.
+pub(crate) fn scroll_settings(cx: &mut VisualTestContext, over: &str, by: f32) {
+    let r = node(cx, over)
+        .unwrap_or_else(|| panic!("{over} is drawn"))
+        .visible_bounds
+        .unwrap();
+    cx.simulate_event(gpui::ScrollWheelEvent {
+        position: point(px(r.x + 10.), px(r.y + r.h / 2.)),
+        delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-by))),
+        modifiers: Modifiers::none(),
+        touch_phase: gpui::TouchPhase::Moved,
+    });
+    draw(cx);
+}
+
+/// SPEC-0138 v9 behaviour 1, Agents: the AI settings list each configured agent with its state,
+/// then Find Agents on This Computer…, which opens the AI Chat window's Find dialog, and Edit
+/// Agent Configuration, which opens `agent-host.toml`.
+#[gpui::test]
+fn settings_agents_section_lists_and_opens(cx: &mut TestAppContext) {
+    let (root, settings) = own_folders(
+        "settings-agents",
+        &format!(
+            "[[agent]]\nid = \"fake\"\nname = \"Fake agent\"\ncommand = \"/bin/sh\"\nargs = [\"{FAKE}\"]\n"
+        ),
+    );
+    let (bench, cx) = window(&root, &settings, cx);
+    let open = |bench: &Bench, cx: &mut VisualTestContext| {
+        bench.update_in(cx, |b, window, cx| {
+            b.open_settings(ferris_idea_workbench::settings_model::Page::Ai, window, cx)
+        });
+        crate::ai_assistant_handtests::ai_page_settled(bench, cx);
+        scroll_settings(cx, "settings-ai-0", 3000.);
+    };
+    open(&bench, cx);
+    let agent = node(cx, "settings-ai-agents-agent-fake").expect("the agent is listed");
+    assert_eq!(agent.name(), Some("Fake agent"));
+    // Its record and limits in words (`SPEC-0348` v9.3 behaviour 59).
+    assert_eq!(agent.raw_value(), Some("ACP agent"));
+    assert!(node(cx, "settings-ai-agents-problem").is_none());
+
+    click(cx, "settings-ai-agents-edit-config");
+    assert!(bench.read_with(cx, |b, _| b.settings_dialog().is_none()));
+    assert_eq!(
+        bench.read_with(cx, |b, _| b.active_file()),
+        Some(settings.join("agent-host.toml"))
+    );
+
+    open(&bench, cx);
+    click(cx, "settings-ai-agents-find");
+    assert!(bench.read_with(cx, |b, _| b.settings_dialog().is_none()));
+    until(cx, 5, "the Find dialog is open", |cx| {
+        node(cx, "ai-find-agents").is_some()
+    });
+}
+
+const HEADLESS: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../core/tests/fixtures/fake-headless-cli.sh"
+);
+
+/// `SPEC-0348` v9.3 AK-27 (behaviour 59): Settings › AI › Agents names a headless CLI by its
+/// record and network; its + row opens Run once, whose Run is reserved for the person and starts
+/// nothing with an empty prompt; with a prompt typed, Run starts it with that prompt and shows its
+/// session.
+#[gpui::test]
+fn a_headless_cli_runs_once_from_plus_with_its_prompt(cx: &mut TestAppContext) {
+    let (root, settings) = own_folders(
+        "headless-plus",
+        &format!(
+            "[[agent]]\nid = \"cli\"\nname = \"Quick CLI\"\ncommand = \"/bin/sh\"\nargs = [\"{HEADLESS}\"]\n[agent.adapter.headless]\nhosts = [\"api.example.com\"]\n"
+        ),
+    );
+    let (bench, cx) = window(&root, &settings, cx);
+    bench.update_in(cx, |b, window, cx| {
+        b.open_settings(ferris_idea_workbench::settings_model::Page::Ai, window, cx)
+    });
+    crate::ai_assistant_handtests::ai_page_settled(&bench, cx);
+    scroll_settings(cx, "settings-ai-0", 3000.);
+    let row = node(cx, "settings-ai-agents-agent-cli").expect("the agent is listed");
+    assert_eq!(
+        row.raw_value(),
+        Some("Headless CLI, runs one prompt · HTTPS to api.example.com")
+    );
+    cx.simulate_keystrokes("escape");
+    draw(cx);
+    assert!(bench.read_with(cx, |b, _| b.settings_dialog().is_none()));
+
+    bench.update_in(cx, |b, window, cx| {
+        b.menu_action("FerrisIDEA.AiChat", window, cx)
+    });
+    draw(cx);
+    click(cx, "ai-new");
+    let row = node(cx, "ai-new-agent-cli").expect("the headless CLI is listed");
+    assert_eq!(row.raw_value(), Some("Runs one prompt"));
+    click(cx, "ai-new-agent-cli");
+    let dialog = node(cx, "ai-headless").expect("Run once is open");
+    assert_eq!(dialog.name(), Some("Run Quick CLI once"));
+    let run = node(cx, "ai-headless-run").expect("Run is drawn");
+    // It cannot ask before it acts: an agent operating the window cannot press Run.
+    let answer = {
+        use ferris_idea_uidriver::security::{Actor, Grants, authorize};
+        let driver = Actor::External {
+            client: "test".into(),
+            session: "s".into(),
+        };
+        let press: ferris_idea_uidriver::action::Action =
+            serde_json::from_value(serde_json::json!({"action": "click"})).unwrap();
+        authorize(
+            &driver,
+            &press,
+            Some(&run),
+            &[],
+            &Grants::of(&["ui", "run"]),
+        )
+        .map_err(|e| e.code)
+    };
+    assert_eq!(
+        answer,
+        Err(ferris_idea_uidriver::error::ErrorCode::Reserved),
+        "{run:?}"
+    );
+    click(cx, "ai-headless-run");
+    assert!(
+        agents(&bench, cx).read_with(cx, |v, _| v.rows().is_empty()),
+        "an empty prompt starts nothing"
+    );
+
+    // The field has the focus: typing goes there, and Enter sends nothing.
+    cx.simulate_input("hello there");
+    cx.simulate_keystrokes("enter");
+    draw(cx);
+    assert!(node(cx, "ai-headless").is_some(), "Enter does not run it");
+    assert!(agents(&bench, cx).read_with(cx, |v, _| v.rows().is_empty()));
+    click(cx, "ai-headless-run");
+    let (rows, note) = agents(&bench, cx).read_with(cx, |v, _| (v.rows().len(), v.note()));
+    assert_eq!(rows, 1, "Run started it: {note:?}");
+    until(cx, 10, "the headless CLI ran its prompt", |cx| {
+        state(&bench, cx) == "Done"
+    });
+    assert!(node(cx, "ai-headless").is_none(), "the dialog closed");
+    assert!(
+        texts(&bench, cx).contains("prompt: hello there"),
+        "{}",
+        texts(&bench, cx)
+    );
+    let chat = bench.read_with(cx, |b, _| b.ai_chat_view()).unwrap();
+    let id = agents(&bench, cx).read_with(cx, |v, _| v.rows()[0].0.clone());
+    assert_eq!(chat.read_with(cx, |v, _| v.shown_session().to_owned()), id);
+    let _ = std::fs::remove_dir_all(root.parent().unwrap());
+}
+
+/// Waits up to ten seconds for `done`, without a window (the host runs on its own threads).
+fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
+    let end = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < end {
+        if done() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    panic!("timed out: {what}");
+}
+
+/// `SPEC-0348` v9.8 AK-32 (behaviour 67): Settings › AI › Agents shows the budget across agents as
+/// the host keeps it: the total's cap and sum, a conductor's cap and sum and the latest refusal,
+/// read only; `agent-host.toml` stays as it was.
+#[gpui::test]
+fn settings_agents_section_shows_the_budget_across_agents(cx: &mut TestAppContext) {
+    use ferris_idea_core::agent_host::{self as host, AgentState};
+    let agents = format!(
+        "[[agent]]\nid = \"fake\"\nname = \"Fake agent\"\ncommand = \"/bin/sh\"\nargs = [\"{FAKE}\"]\n[agent.adapter]\ndeclares = [\"usage\"]\n"
+    );
+    let (root, settings) = own_folders("settings-budget", &agents);
+    let file = settings.join("agent-host.toml");
+    // The person's file read once without a cap makes the sums file at 0 (behaviour 66); then
+    // the person sets the caps.
+    host::load_host_config(&file, &root);
+    std::fs::write(
+        &file,
+        format!(
+            "[budget]\ntotal_micros = 10000\nper_conductor_micros = 4000\nsession_calls = 50\n\n{agents}"
+        ),
+    )
+    .unwrap();
+    let before = std::fs::read(&file).unwrap();
+
+    // An agent an MCP caller started reports 4500 millionths of a US dollar; its next prompt is
+    // over the caller's cap and refused.
+    let shared = host::shared(&root);
+    let loaded = host::load_host_config(&file, &root);
+    let def = loaded.config.get("fake").expect("the fake agent").clone();
+    let plan = host::plan(&def, &root, |n| std::env::var_os(n)).unwrap();
+    let id = shared.start(&def, plan, 4).unwrap();
+    let state = |id: &str| shared.snapshot(id).map(|s| s.state).ok();
+    wait_for("the agent waits", || {
+        state(&id) == Some(AgentState::WaitingForInput)
+    });
+    shared.conducted_by(&id, "mcp:one");
+    shared.prompt(&id, "usage-usd").unwrap();
+    wait_for("the turn's use is counted", || {
+        shared.budget_view()["spent_micros"] == 4500
+    });
+    // The use is counted when the turn's answer comes, before the host has recorded what the
+    // turn changed; until then the agent is working and takes no prompt for that reason. The
+    // prompt goes once the turn has ended, so only the budget can refuse it.
+    wait_for("the turn has ended", || {
+        state(&id) == Some(AgentState::Idle)
+    });
+    let refused = shared.prompt(&id, "hello").unwrap_err();
+    assert!(refused.contains("used up"), "{refused}");
+
+    let (bench, cx) = window(&root, &settings, cx);
+    bench.update_in(cx, |b, window, cx| {
+        b.open_settings(ferris_idea_workbench::settings_model::Page::Ai, window, cx)
+    });
+    crate::ai_assistant_handtests::ai_page_settled(&bench, cx);
+    scroll_settings(cx, "settings-ai-0", 3000.);
+    let value = |cx: &mut VisualTestContext, id: &str| {
+        node(cx, id)
+            .unwrap_or_else(|| panic!("{id} is shown"))
+            .raw_value()
+            .map(str::to_owned)
+            .unwrap_or_default()
+    };
+    assert_eq!(
+        value(cx, "settings-ai-agents-budget-total"),
+        "$0.0045 of $0.01 spent"
+    );
+    let conductor = node(cx, "settings-ai-agents-budget-conductor-mcp:one").expect("the conductor");
+    assert_eq!(conductor.name(), Some("mcp:one"));
+    assert_eq!(conductor.raw_value(), Some("$0.0045 of $0.004 spent"));
+    let last = value(cx, "settings-ai-agents-budget-refusal");
+    assert!(
+        last.contains(&format!("prompt of {id}")) && last.contains("`mcp:one` started is used up"),
+        "{last}"
+    );
+    // SPEC-0367 v2 AK-7: the stop, the rate limit and the session budgets beside it.
+    assert_eq!(value(cx, "settings-ai-agents-stop"), "Not set");
+    assert_eq!(
+        value(cx, "settings-ai-agents-rate"),
+        "120 changes per minute for each MCP client"
+    );
+    assert_eq!(
+        value(cx, "settings-ai-agents-session-caps"),
+        "50 tool calls"
+    );
+    assert_eq!(std::fs::read(&file).unwrap(), before, "read only");
+    let _ = shared.stop(&id);
 }

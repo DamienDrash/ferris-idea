@@ -14,7 +14,6 @@ mod colour_roles;
 mod frameworks;
 mod html_css;
 mod java_generate;
-mod java_quick_fixes;
 mod java_source_roots;
 mod js_imports;
 mod js_tools;

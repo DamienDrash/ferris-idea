@@ -25,7 +25,8 @@ window's toolbar, SPEC-0194 v3) are own drawings too, until the open platform ic
 labels of the Git log, SPEC-0086 v7) is an own drawing as well, and so are the Git icons
 `ferris-idea/{vcsUpdate,vcsCommit,vcsPush,tag,rollback,diff,groupBy}*.svg` (branch popup, SPEC-0068 v5; Commit window
 toolbar, SPEC-0063 v7), and so are the favourite stars `ferris-idea/{star,starOutline}*.svg` (branch popup and the
-branches pane of the Git log, SPEC-0068 v8, SPEC-0086 v10). The search icons `ferris-idea/{filter,preview,openInFind,newLine,pin,history,preserveCase}*.svg`
+branches pane of the Git log, SPEC-0068 v8, SPEC-0086 v10), and the lock `ferris-idea/lock*.svg` of a private terminal tab
+(SPEC-0368 behaviour 12a). The search icons `ferris-idea/{filter,preview,openInFind,newLine,pin,history,preserveCase}*.svg`
 (Search Everywhere, find bar and Find in Files, SPEC-0067 v5, SPEC-0065 v4, SPEC-0066 v3) are own drawings as well. So are `ferris-idea/{execute,offline,skipTests}*.svg` (the build tools window's toolbar, SPEC-0100 v2), the folder roles
 `ferris-idea/{sourceRoot,testRoot,resourcesRoot,testResourcesRoot,excludedRoot}*.svg` and the POM icon `ferris-idea/maven*.svg`
 (project tree, SPEC-0048 v3), and `ferris-idea/{download,dependencyAnalyzer,diagram,remove}*.svg` (sources, dependency

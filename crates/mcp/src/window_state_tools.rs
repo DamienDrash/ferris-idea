@@ -8,6 +8,19 @@ use crate::groups::Group;
 use crate::untrusted::Source as S;
 use crate::*;
 
+/// The tools of this module split into one capability per operation (`SPEC-0361` v3.2
+/// behaviours 25, 31): `list` is the call without `action` and needs no right.
+#[rustfmt::skip]
+pub(crate) const TOOL_SPLITS: &[crate::capabilities::Split] = {
+    use crate::capabilities::{bound, split};
+    const STEP: &[Change] = &[Change::Files, Change::Ide];
+    &[split("file_operation_undo", "action", &[
+        bound("list", None, &[], Dry::None, &[], &[]),
+        bound("undo", Some("undo"), STEP, Dry::None, &[], &[WRITE]),
+        bound("redo", Some("redo"), STEP, Dry::None, &[], &[WRITE]),
+    ])]
+};
+
 /// The rows of these tools in the effects table (`SPEC-0053` v8 behaviour 13).
 #[rustfmt::skip]
 pub(crate) const TOOL_EFFECTS: &[ToolEffect] = &[

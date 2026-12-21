@@ -90,6 +90,12 @@ pub struct Entry {
     pub author: String,
     /// Undo group.
     pub group: u64,
+    /// The group this entry's group takes back, for a `room.undo` (`SPEC-0323` v16 behaviour 82).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub undo_of: Option<u64>,
+    /// The group this entry's group brings back, for a `room.redo` (v16 behaviour 82).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub redo_of: Option<u64>,
     /// The change.
     #[serde(flatten)]
     pub body: Body,
@@ -281,13 +287,35 @@ pub(crate) struct Room {
     undo: BTreeMap<String, Vec<u64>>,
     redo: BTreeMap<String, Vec<u64>>,
     typing: HashMap<(String, String), (u64, u64)>,
-    origins: HashMap<u64, Origin>,
+    /// Undo and redo groups with the step each takes back or brings back.
+    origins: HashMap<u64, (Origin, u64)>,
     recent: HashMap<String, u64>,
     max_entries: usize,
+    /// The last journal position an earlier backend wrote: revisions of entries up to it belong
+    /// to that backend's document store (`SPEC-0323` v16 behaviour 82).
+    loaded_seq: u64,
     pub(crate) out: Vec<Out>,
 }
 
+/// An undo or redo planned: the new group, its changes, the step it reverses, and the documents
+/// whose newest entry an earlier backend wrote, with the hash their text must have now.
+type Plan = (u64, Vec<SetChange>, u64, Stale);
+
+/// Documents whose newest entry an earlier backend wrote, with that entry's text hash.
+type Stale = Vec<(String, String)>;
+
+/// A journal entry's actor, group, and the step its group takes back or brings back.
+type Step = (String, u64, Option<(Origin, u64)>);
+
+/// The team memory file (`SPEC-0343` v7 behaviour 23): the one file of `.ferris-idea/` the room
+/// shares (`SPEC-0323` v14 behaviour 76).
+pub(crate) const TEAM_MEMORY_FILE: &str = ".ferris-idea/memory/team.toml";
+
+/// Whether a change from outside at `path` stays local (`SPEC-0323` v14 behaviour 76).
 fn is_noise(path: &str) -> bool {
+    if path == TEAM_MEMORY_FILE {
+        return false;
+    }
     path.contains(".ferris-idea-save-")
         || path.contains(".ferris-idea-write-")
         || [".git", "target", "node_modules", ".ferris-idea"]
@@ -332,6 +360,7 @@ impl Room {
             origins: HashMap::new(),
             recent: HashMap::new(),
             max_entries,
+            loaded_seq: 0,
             out: Vec::new(),
         }
     }
@@ -425,12 +454,19 @@ impl Room {
     fn append(&mut self, actor: (String, String), group: u64, body: Body, now: u64) -> u64 {
         self.meta.next_seq += 1;
         let seq = self.meta.next_seq;
+        let (undo_of, redo_of) = match self.origins.get(&group) {
+            Some((Origin::Undo, step)) => (Some(*step), None),
+            Some((Origin::Redo, step)) => (None, Some(*step)),
+            None => (None, None),
+        };
         self.push_entry(Entry {
             seq,
             time: now,
             actor: actor.0,
             author: actor.1,
             group,
+            undo_of,
+            redo_of,
             body,
         });
         seq
@@ -522,13 +558,50 @@ impl Room {
         if person == "disk" {
             return;
         }
-        match self.origins.get(&group) {
+        match self.origins.get(&group).map(|o| o.0) {
             Some(Origin::Undo) => push_once(self.redo.entry(person.into()).or_default(), group),
             Some(Origin::Redo) => push_once(self.undo.entry(person.into()).or_default(), group),
             None => {
                 push_once(self.undo.entry(person.into()).or_default(), group);
                 self.redo.entry(person.into()).or_default().clear();
             }
+        }
+    }
+
+    /// Rebuilds every person's undo and redo steps from a loaded journal, as they stood when the
+    /// entries were made (`SPEC-0323` v16 behaviour 82): an undo or redo group first takes the
+    /// step it reversed off its stack, then every group goes where [`Room::track`] puts it.
+    fn replay_steps(&mut self) {
+        let steps: Vec<Step> = self
+            .journal
+            .iter()
+            .map(|e| {
+                let reversal = e
+                    .undo_of
+                    .map(|s| (Origin::Undo, s))
+                    .or(e.redo_of.map(|s| (Origin::Redo, s)));
+                (e.actor.clone(), e.group, reversal)
+            })
+            .collect();
+        for (actor, group, reversal) in steps {
+            if actor == "disk" {
+                continue;
+            }
+            if let Some((origin, step)) = reversal
+                && !self.origins.contains_key(&group)
+            {
+                let stack = match origin {
+                    Origin::Undo => &mut self.undo,
+                    Origin::Redo => &mut self.redo,
+                };
+                if let Some(list) = stack.get_mut(&actor)
+                    && let Some(i) = list.iter().rposition(|g| *g == step)
+                {
+                    list.remove(i);
+                }
+                self.origins.insert(group, (origin, step));
+            }
+            self.track(&actor, group);
         }
     }
 
@@ -550,8 +623,10 @@ impl Room {
         doc
     }
 
-    /// The change set that takes back `group`, against everything since (`SPEC-0323` behaviour 8).
-    fn plan_reversal(&self, group: u64) -> Result<Vec<SetChange>, RpcError> {
+    /// The change set that takes back `group`, against everything since (`SPEC-0323` behaviour 8),
+    /// and the documents whose newest entry an earlier backend wrote, with that entry's hash: their
+    /// edits must be based on the revision the document has now (v16 behaviour 82).
+    fn plan_reversal(&self, group: u64) -> Result<(Vec<SetChange>, Stale), RpcError> {
         let positions: Vec<usize> = self
             .journal
             .iter()
@@ -562,7 +637,8 @@ impl Room {
         if positions.is_empty() {
             return Err(invalid("that change is no longer in the history"));
         }
-        let mut totals: BTreeMap<String, (TextOp, u64)> = BTreeMap::new();
+        type Total = (TextOp, u64, Option<String>);
+        let mut totals: BTreeMap<String, Total> = BTreeMap::new();
         let mut files = Vec::new();
         for &pos in positions.iter().rev() {
             let e = &self.journal[pos];
@@ -595,26 +671,28 @@ impl Room {
                                 ops,
                                 base_len,
                                 revision,
+                                hash,
                                 ..
                             } if *d == name => {
                                 let l = TextOp::from_ops(*base_len, ops)?;
                                 op = TextOp::transform(&l, &op)?.1;
-                                newest = Some(*revision);
+                                newest = Some((*revision, later.seq, hash.clone()));
                             }
                             _ => {}
                         }
                     }
-                    let base = newest.unwrap_or(match &e.body {
-                        Body::Text { revision, .. } => *revision,
-                        _ => 0,
+                    let (base, seq, hash) = newest.unwrap_or_else(|| match &e.body {
+                        Body::Text { revision, hash, .. } => (*revision, e.seq, hash.clone()),
+                        _ => (0, e.seq, String::new()),
                     });
+                    let stale = (seq <= self.loaded_seq).then_some(hash);
                     match totals.remove(&name) {
-                        Some((total, b)) => {
+                        Some((total, b, s)) => {
                             let next = TextOp::transform(&total, &op)?.1;
-                            totals.insert(name, (total.compose(&next)?, b));
+                            totals.insert(name, (total.compose(&next)?, b, s));
                         }
                         None => {
-                            totals.insert(name, (op, base));
+                            totals.insert(name, (op, base, stale));
                         }
                     }
                 }
@@ -648,8 +726,12 @@ impl Room {
             }
         }
         let mut out = files;
-        for (name, (op, base)) in totals {
+        let mut stale_docs = Vec::new();
+        for (name, (op, base, stale)) in totals {
             if !op.is_noop() {
+                if let Some(hash) = stale {
+                    stale_docs.push((name.clone(), hash));
+                }
                 out.push(SetChange::Edit {
                     path: name,
                     base: Some(base),
@@ -657,26 +739,22 @@ impl Room {
                 });
             }
         }
-        Ok(out)
+        Ok((out, stale_docs))
     }
 
     /// Pops the next step of `person`; returns the new group and its changes.
-    fn plan_undo(
-        &mut self,
-        person: &str,
-        redo: bool,
-    ) -> Result<Option<(u64, Vec<SetChange>, u64)>, RpcError> {
+    fn plan_undo(&mut self, person: &str, redo: bool) -> Result<Option<Plan>, RpcError> {
         let stack = if redo { &mut self.redo } else { &mut self.undo };
         let Some(group) = stack.get_mut(person).and_then(Vec::pop) else {
             return Ok(None);
         };
         let plan = self.plan_reversal(group);
         match plan {
-            Ok(changes) => {
+            Ok((changes, stale)) => {
                 let new = self.next_group();
-                self.origins
-                    .insert(new, if redo { Origin::Redo } else { Origin::Undo });
-                Ok(Some((new, changes, group)))
+                let origin = if redo { Origin::Redo } else { Origin::Undo };
+                self.origins.insert(new, (origin, group));
+                Ok(Some((new, changes, group, stale)))
             }
             Err(e) => {
                 let stack = if redo { &mut self.redo } else { &mut self.undo };
@@ -855,7 +933,7 @@ impl Room {
                 .map(|l| {
                     json!({
                         "id": l.id, "role": l.role.name(), "audience": l.audience.name(),
-                        "by": l.by, "created": l.created, "expires": l.expires,
+                        "by": l.by, "created": l.created, "expires": l.end(),
                         "revoked": l.revoked, "live": self.meta.access.link_live(&l.id, now),
                     })
                 })
@@ -998,9 +1076,36 @@ impl Files {
         }
         let mut room = Room::new(meta, journal, max_entries);
         room.prune(now, retention_ms);
+        room.replay_steps();
+        room.loaded_seq = room.meta.next_seq;
         Some(room)
     }
 }
 
 /// A handle kept by the store's sink.
 pub(crate) type Handle = Arc<Rooms>;
+
+#[cfg(test)]
+mod noise_tests {
+    use super::{TEAM_MEMORY_FILE, is_noise};
+
+    /// `SPEC-0323` v14 AK-48: the team memory file is a room change from outside; the rest of
+    /// `.ferris-idea/`, the tools' folders and the editors' temporary files stay local.
+    #[test]
+    fn the_team_memory_file_is_shared() {
+        assert!(!is_noise(TEAM_MEMORY_FILE));
+        assert!(!is_noise("src/main.rs"));
+        for local in [
+            ".ferris-idea",
+            ".ferris-idea/settings.toml",
+            ".ferris-idea/memory/other.toml",
+            ".ferris-idea/memory/team.toml.bak",
+            ".git/HEAD",
+            "target/debug/x",
+            "node_modules/a/index.js",
+            "src/.ferris-idea-save-1",
+        ] {
+            assert!(is_noise(local), "{local}");
+        }
+    }
+}

@@ -1,4 +1,5 @@
-//! `ferris-idea serve --pair`, `--devices` and `--revoke` (`SPEC-0321` behaviours 13, 17–20).
+//! `ferris-idea serve --pair`, `--devices` and `--revoke` (`SPEC-0321` behaviours 13, 17–20), and
+//! `--relay`/`--relay-key` (`SPEC-0324` v6 behaviour 7g).
 
 use std::io::{BufRead, IsTerminal, Write};
 use std::net::SocketAddr;
@@ -6,8 +7,10 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 
+use ferris_idea_pairing::relay::RelayRoute;
 use ferris_idea_pairing::{
-    Console, EXIT_REFUSED, Limits, ListenError, ListenOptions, Side, Store, Timing, listen,
+    Console, EXIT_REFUSED, Limits, ListenError, ListenOptions, Side, Store, Timing, fingerprint,
+    listen,
 };
 use ferris_idea_session::{Right, WorkspaceSet};
 
@@ -196,6 +199,92 @@ pub struct PairOptions {
     pub has_folder: bool,
     /// The run folder of the control socket (`SPEC-0364` v2 behaviour 19).
     pub run_dir: Option<PathBuf>,
+    /// `--relay` with `--relay-key` (`SPEC-0324` v6 behaviour 7g).
+    pub relay: Option<RelayRoute>,
+}
+
+/// `--relay` and `--relay-key` as a route (`SPEC-0324` v6 behaviour 7g): both or neither, only
+/// with `--pair`. There is no default relay. Errors never repeat the key.
+pub fn relay_route(
+    address: Option<&str>,
+    key: Option<&str>,
+    pair: bool,
+) -> Result<Option<RelayRoute>, String> {
+    let (address, key) = match (address, key) {
+        (None, None) => return Ok(None),
+        (Some(_), None) => {
+            return Err(
+                "--relay needs --relay-key <hex>, the relay's public key as \
+                        `ferris-idea-relay key` prints it"
+                    .into(),
+            );
+        }
+        (None, Some(_)) => return Err("--relay-key needs --relay <host>:<port>".into()),
+        (Some(a), Some(k)) => (a, k),
+    };
+    if !pair {
+        return Err(
+            "--relay and --relay-key need --pair: only the paired listener uses a relay".into(),
+        );
+    }
+    let port_ok = address
+        .rsplit_once(':')
+        .is_some_and(|(host, port)| !host.is_empty() && port.parse::<u16>().is_ok_and(|p| p > 0));
+    if !port_ok {
+        return Err(format!("--relay takes <host>:<port>, not {address}"));
+    }
+    let key = parse_key(key).ok_or(
+        "--relay-key takes the relay's public key as 64 hex digits (`ferris-idea-relay key` \
+         prints it)",
+    )?;
+    Ok(Some(RelayRoute {
+        address: address.to_owned(),
+        key,
+    }))
+}
+
+fn parse_key(text: &str) -> Option<[u8; 32]> {
+    let text = text.trim().as_bytes();
+    if text.len() != 64 {
+        return None;
+    }
+    let mut key = [0u8; 32];
+    for (byte, pair) in key.iter_mut().zip(text.chunks(2)) {
+        let pair = std::str::from_utf8(pair).ok()?;
+        *byte = u8::from_str_radix(pair, 16).ok()?;
+    }
+    Some(key)
+}
+
+/// The relay status file in the key store folder (`SPEC-0324` v7 behaviour 7i).
+pub const RELAY_STATUS_FILE: &str = "relay-status.json";
+const STATUS_REFRESH: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Writes `status` owner-only and atomically: a temporary file, then a rename.
+fn write_relay_status(
+    path: &Path,
+    status: &ferris_idea_pairing::RelayStatus,
+) -> std::io::Result<()> {
+    let updated = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let text = serde_json::json!({
+        "relay": status.address,
+        "relay_key_fingerprint": status.key_fingerprint,
+        "waiting_hops": status.waiting,
+        "joined": status.joined,
+        "last_error": status.last_error,
+        "updated": updated,
+    })
+    .to_string();
+    let tmp = path.with_extension("json.tmp");
+    let _ = std::fs::remove_file(&tmp);
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.open(&tmp)?.write_all(text.as_bytes())?;
+    std::fs::rename(&tmp, path)
 }
 
 /// `link` as a QR code in block characters (`ADR-0025` §2); the link is printed beside it.
@@ -377,8 +466,29 @@ pub fn run(set: Option<WorkspaceSet>, state: &Path, o: PairOptions) -> ExitCode 
         Ok(running) => {
             let _control =
                 crate::control_socket(o.run_dir.as_deref(), running.addr.port(), control_set);
+            let status_file = store_dir(state).join(RELAY_STATUS_FILE);
+            if let Some(route) = o.relay {
+                eprintln!(
+                    "relay {}: relay key fingerprint {}",
+                    route.address,
+                    fingerprint(&route.key)
+                );
+                running.attach_relay(route);
+            }
+            let (mut written, mut at) = (None, std::time::Instant::now());
             while !running.stopped() {
+                if let Some(now) = running.relay_status()
+                    && (written.as_ref() != Some(&now) || at.elapsed() >= STATUS_REFRESH)
+                {
+                    if let Err(e) = write_relay_status(&status_file, &now) {
+                        eprintln!("relay status not written: {e}");
+                    }
+                    (written, at) = (Some(now), std::time::Instant::now());
+                }
                 std::thread::sleep(std::time::Duration::from_millis(200));
+            }
+            if written.is_some() {
+                let _ = std::fs::remove_file(&status_file);
             }
             ExitCode::SUCCESS
         }
@@ -402,6 +512,42 @@ mod tests {
             [Right::View, Right::Edit, Right::Run]
         );
         assert!(parse_rights("root").unwrap_err().contains("unknown right"));
+    }
+
+    #[test]
+    fn relay_options_come_in_pairs_with_pair_and_a_64_digit_key() {
+        let key = "ab".repeat(32);
+        assert_eq!(relay_route(None, None, false), Ok(None));
+        let route = relay_route(Some("relay.example:47200"), Some(&key.to_uppercase()), true)
+            .unwrap()
+            .unwrap();
+        assert_eq!(route.key, [0xab; 32]);
+        assert!(
+            relay_route(Some("r:1"), None, true)
+                .unwrap_err()
+                .contains("--relay-key")
+        );
+        assert!(
+            relay_route(None, Some(&key), true)
+                .unwrap_err()
+                .contains("--relay ")
+        );
+        assert!(
+            relay_route(Some("r:1"), Some(&key), false)
+                .unwrap_err()
+                .contains("--pair")
+        );
+        for bad in ["ab12", &"zz".repeat(32), &"a".repeat(65), &"é".repeat(32)] {
+            let e = relay_route(Some("r:1"), Some(bad), true).unwrap_err();
+            assert!(e.contains("64 hex digits") && !e.contains(bad), "{e}");
+        }
+        for bad in ["relay", ":47200", "relay:0", "relay:port"] {
+            assert!(
+                relay_route(Some(bad), Some(&key), true)
+                    .unwrap_err()
+                    .contains("<host>:<port>")
+            );
+        }
     }
 
     #[test]

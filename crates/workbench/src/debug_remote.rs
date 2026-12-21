@@ -12,6 +12,7 @@ use ferris_idea_debugger::{
 };
 use ferris_idea_remote::LiveProject;
 use ferris_idea_remote::host_debug::{HostLink, java_exception_types, java_host, start_host_debug};
+use ferris_idea_session::RpcError;
 use serde_json::{Value, json};
 
 use crate::debug_model::{Launch, Update};
@@ -91,6 +92,16 @@ pub fn host_attach_refusal(runtime: Runtime, attach: &Value) -> Option<String> {
     })
 }
 
+/// What the window says when the host does not start the adapter: its code and reason, and the
+/// host's fix when it gives one, such as `-p 127.0.0.1:<port>:<port>` for a container port
+/// published on every interface (`SPEC-0322` behaviour 12).
+fn host_refusal(e: &RpcError) -> String {
+    match &e.hint {
+        Some(fix) => format!("{}: {}; {fix}", e.code.as_str(), e.message),
+        None => format!("{}: {}", e.code.as_str(), e.message),
+    }
+}
+
 /// Starts the adapter on the host and launches or attaches.
 pub fn start(
     launch: &Launch,
@@ -127,8 +138,7 @@ pub fn start(
         send(Update::Output(format!("$ {}\n", launch.prepare)));
         params["prepare"] = json!(launch.prepare);
     }
-    let debug = start_host_debug(&link, adapter, params, paths)
-        .map_err(|e| format!("{}: {}", e.code.as_str(), e.message))?;
+    let debug = start_host_debug(&link, adapter, params, paths).map_err(|e| host_refusal(&e))?;
     if let Some(text) = debug.adapter.prepared.as_deref().filter(|t| !t.is_empty()) {
         send(Update::Output(text.to_owned()));
     }

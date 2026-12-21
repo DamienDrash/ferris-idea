@@ -528,3 +528,244 @@ async fn stages_join_columns_under_the_settings_right() {
     assert_eq!(col["wip_limit"], 2);
     assert_eq!(board["columns"].as_array().unwrap().len(), 7);
 }
+
+/// AK-40 (v8, behaviours 117–120; MCP part): `ticket_attach` answers a dry run, needs
+/// `ticket-write`, refuses a text file with a secret, asks a person for a file that is not text,
+/// and `ticket_show` lists the attachments without their content.
+#[tokio::test]
+async fn files_are_attached_with_the_right_and_a_person_for_binaries() {
+    let allow = Answering::new(PermissionAnswer::Always);
+    let w: Arc<dyn Window> = allow.clone();
+    let (mut client, root) =
+        connect_exact(&[Grant::TicketWrite], move |s, _| s.with_window(w)).await;
+    std::fs::write(root.join("crash.log"), "panic at save\n").unwrap();
+    std::fs::write(root.join("token.txt"), "password=hunter2-very-secret\n").unwrap();
+    std::fs::write(root.join("shot.png"), [0x89, b'P', 0xff, 0xfe]).unwrap();
+    let made = json_text(
+        &client
+            .call(
+                "ticket_create",
+                json!({"kind": "bug", "title": "Crash", "dry_run": false}),
+            )
+            .await,
+    );
+    let key = made["key"].as_str().unwrap().to_owned();
+    let attach = |path: &str| json!({"key": key, "path": path});
+
+    let dry = json_text(&client.call("ticket_attach", attach("crash.log")).await);
+    assert_eq!(dry["dry_run"], true, "{dry}");
+    assert_eq!(dry["bytes"], 14);
+    assert_eq!(dry["text"], true);
+    assert_eq!(dry["approval_needed"], json!([]));
+    let r = client.call("ticket_attach", attach("token.txt")).await;
+    assert!(error_message(&r).contains("secret"), "{r}");
+    assert!(!error_message(&r).contains("hunter2"), "{r}");
+    let r = client.call("ticket_attach", attach("../crash.log")).await;
+    assert!(error_message(&r).contains("inside the workspace"), "{r}");
+
+    let done = json_text(
+        &client
+            .call(
+                "ticket_attach",
+                with(attach("crash.log"), json!({"dry_run": false})),
+            )
+            .await,
+    );
+    assert_eq!(done["dry_run"], false, "{done}");
+    assert!(
+        allow.asked.lock().unwrap().is_empty(),
+        "a text file asks nobody"
+    );
+    let png = json_text(
+        &client
+            .call(
+                "ticket_attach",
+                with(attach("shot.png"), json!({"dry_run": false})),
+            )
+            .await,
+    );
+    assert_eq!(png["approved_by"], "person:window", "{png}");
+    assert_eq!(allow.asked.lock().unwrap().len(), 1);
+
+    let shown = json_text(&client.call("ticket_show", json!({"key": key})).await);
+    let names: Vec<_> = shown["attachments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| a["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["crash.log", "shot.png"], "{shown}");
+    assert!(!shown.to_string().contains("panic at save"), "no content");
+
+    // Without the right only the dry run answers.
+    let (mut client, root) = connect_exact(&[], |s, _| s).await;
+    std::fs::write(root.join("a.txt"), "a").unwrap();
+    let (store, _) = workspace_store(&grant_file(&root), &root);
+    let loaded = store.load();
+    let person = ferris_idea_core::tickets::Actor::person("ada");
+    let new = ferris_idea_core::tickets::NewItem::new(ferris_idea_core::tickets::Kind::Task, "A");
+    let plan = store.plan_create(&loaded, new, &person, 1).unwrap();
+    store.apply(&plan, false).unwrap();
+    let key = store.load().tickets[0].key.clone();
+    let dry = json_text(
+        &client
+            .call("ticket_attach", json!({"key": key, "path": "a.txt"}))
+            .await,
+    );
+    assert_eq!(dry["dry_run"], true, "{dry}");
+    let r = client
+        .call(
+            "ticket_attach",
+            json!({"key": key, "path": "a.txt", "dry_run": false}),
+        )
+        .await;
+    assert!(error_message(&r).contains("ticket-write"), "{r}");
+    let t = &store.load().tickets[0];
+    assert!(store.attachments(t).0.is_empty());
+}
+
+/// AK-41 and AK-42 (v8, behaviours 121–128; MCP part): `ticket_finding` files once per
+/// fingerprint and comments the open item instead; `link_session` links the calling session on a
+/// recording server, once, and is refused on one that records nothing; `ticket_show` answers the
+/// session's numbers under `costs`.
+#[tokio::test]
+async fn findings_are_filed_once_and_link_the_session() {
+    let (mut client, _) = connect_exact(&[Grant::TicketWrite], |s, _| s).await;
+    let finding = json!({"title": "Unused variable", "source": "inspection",
+                         "fingerprint": "unused src/main.rs x", "dry_run": false});
+    let r = client
+        .call(
+            "ticket_finding",
+            with(finding.clone(), json!({"link_session": true})),
+        )
+        .await;
+    assert!(
+        error_message(&r).contains("does not record sessions"),
+        "{r}"
+    );
+    let dry = json_text(
+        &client
+            .call(
+                "ticket_finding",
+                with(finding.clone(), json!({"dry_run": true})),
+            )
+            .await,
+    );
+    assert_eq!(dry["outcome"], "would_create", "{dry}");
+    let made = json_text(&client.call("ticket_finding", finding.clone()).await);
+    assert_eq!(made["outcome"], "created", "{made}");
+    let labels = made["item"]["labels"].as_array().unwrap();
+    assert!(
+        labels
+            .iter()
+            .any(|l| l.as_str().unwrap().starts_with("fp-"))
+    );
+    assert!(labels.contains(&json!("source-inspection")));
+    let again = json_text(&client.call("ticket_finding", finding.clone()).await);
+    assert_eq!(again["outcome"], "found_again", "{again}");
+    assert_eq!(again["found"], made["key"]);
+    let quiet = json_text(&client.call("ticket_finding", finding).await);
+    assert!(
+        quiet["note"]
+            .as_str()
+            .unwrap()
+            .contains("within the last hour"),
+        "{quiet}"
+    );
+    let list = json_text(&client.call("ticket_list", json!({})).await);
+    assert_eq!(list["total"], 1, "{list}");
+
+    // A recording server links the calling session once; the show answers its numbers.
+    let (mut client, _) = connect_exact(&[Grant::TicketWrite], |s, _| s.recording_sessions()).await;
+    json_text(&client.call("ticket_list", json!({})).await);
+    let made = json_text(
+        &client
+            .call(
+                "ticket_create",
+                json!({"kind": "task", "title": "Do", "link_session": true, "dry_run": false}),
+            )
+            .await,
+    );
+    let key = made["key"].as_str().unwrap().to_owned();
+    let links = made["item"]["links"].as_array().unwrap();
+    assert_eq!(links.len(), 1, "{made}");
+    assert_eq!(links[0]["kind"], "agent-session");
+    let again = client
+        .call(
+            "ticket_update",
+            json!({"key": key, "link_session": true, "dry_run": false}),
+        )
+        .await;
+    assert!(
+        error_message(&again).contains("nothing would change"),
+        "{again}"
+    );
+    let shown = json_text(&client.call("ticket_show", json!({"key": key})).await);
+    let costs = &shown["costs"];
+    assert_eq!(costs["sessions"], 1, "{shown}");
+    assert_eq!(costs["unpriced"], 0);
+    assert_eq!(costs["cost"], json!({}), "no cost is recorded, none shown");
+    assert!(
+        costs["session_links"][0]["result"]["resolved"]["tool_calls"]
+            .as_u64()
+            .unwrap()
+            >= 1
+    );
+    let r = client
+        .call(
+            "ticket_update",
+            json!({"key": key, "add_links": [{"kind": "test-run", "target": "cargo test@last"}]}),
+        )
+        .await;
+    assert!(error_message(&r).contains("no run of `cargo test`"), "{r}");
+
+    // `ticket_comment` comments and links the session in one write, once (behaviour 122).
+    let other = json_text(
+        &client
+            .call(
+                "ticket_create",
+                json!({"kind": "task", "title": "Other", "dry_run": false}),
+            )
+            .await,
+    );
+    let other = other["key"].as_str().unwrap().to_owned();
+    let comment = |key: &str| {
+        json!({"key": key, "text": "Looked at it", "link_session": true,
+                                     "dry_run": false})
+    };
+    let first = json_text(&client.call("ticket_comment", comment(&other)).await);
+    let links = first["item"]["links"].as_array().unwrap();
+    assert_eq!(links.len(), 1, "{first}");
+    assert_eq!(links[0]["kind"], "agent-session");
+    let second = json_text(&client.call("ticket_comment", comment(&other)).await);
+    assert_eq!(second["item"]["links"], first["item"]["links"], "{second}");
+    let shown = json_text(&client.call("ticket_show", json!({"key": other})).await);
+    assert_eq!(shown["comments"].as_array().unwrap().len(), 2, "{shown}");
+}
+
+/// `ticket_comment` with `link_session` on a server that records nothing is refused and writes
+/// no comment (v8 behaviour 122).
+#[tokio::test]
+async fn a_comment_without_a_recorded_session_writes_nothing() {
+    let (mut client, root) = connect_exact(&[Grant::TicketWrite], |s, _| s).await;
+    let made = json_text(
+        &client
+            .call(
+                "ticket_create",
+                json!({"kind": "task", "title": "Do", "dry_run": false}),
+            )
+            .await,
+    );
+    let r = client
+        .call(
+            "ticket_comment",
+            json!({"key": made["key"], "text": "Hi", "link_session": true, "dry_run": false}),
+        )
+        .await;
+    assert!(
+        error_message(&r).contains("does not record sessions"),
+        "{r}"
+    );
+    let (store, _) = workspace_store(&grant_file(&root), &root);
+    assert!(store.load().tickets[0].comments.is_empty());
+}

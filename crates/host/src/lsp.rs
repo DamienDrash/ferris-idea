@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use ferris_idea_languages::insight::{self, LocationKind, Range};
-use ferris_idea_languages::{LanguageId, actions, pool, rename, semantic};
+use ferris_idea_languages::{LanguageId, actions, occurrences, pool, rename, semantic};
 use ferris_idea_session::{Backend, Call, ErrorCode, Op, Right, RpcError};
 use serde_json::{Value, json};
 
@@ -139,6 +139,38 @@ pub fn bind(backend: &Backend, options: &HostOptions) {
         .map_err(lsp_error)?;
         Ok(json!({ "revision": c.revision, "items": items }))
     });
+    // The usages of the symbol at a position in the document (SPEC-0295 behaviours 2, 3, 11).
+    add(
+        backend,
+        "lsp",
+        "lsp.highlights",
+        Right::View,
+        false,
+        |call| {
+            let (_, c) = ctx(call)?;
+            let (line, ch) = position(call)?;
+            let h = block_on(occurrences::document_highlights_in(
+                &c.root,
+                &c.file,
+                c.text.as_deref(),
+                line,
+                ch,
+                WAIT,
+                None,
+                true,
+            ))?
+            .map_err(lsp_error)?;
+            let (state, program, items) = match h {
+                occurrences::Highlights::Found(items) => ("found", None, items),
+                occurrences::Highlights::NotOffered(p) => ("not_offered", Some(p), Vec::new()),
+                occurrences::Highlights::NotReady(p) => ("not_ready", Some(p), Vec::new()),
+                occurrences::Highlights::TooLarge => ("too_large", None, Vec::new()),
+            };
+            Ok(
+                json!({ "revision": c.revision, "state": state, "program": program, "items": items }),
+            )
+        },
+    );
     add(backend, "lsp", "lsp.hover", Right::View, false, |call| {
         let (_, c) = ctx(call)?;
         let (line, ch) = position(call)?;

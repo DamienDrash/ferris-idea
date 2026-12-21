@@ -1,6 +1,9 @@
 # SPEC-0359: Task graph over work items — dependencies, derived states, replay, agent tools
 
-- **Version:** 1 · **Date:** 2026-11-24 (v1: the first slice of ROADMAP M12.2 after GO-5)
+- **Version:** 2 · **Date:** 2026-12-16 (v2: the run state — leases, attempts, retries with
+  backoff up to the `failed` result, recovery after a crash from the run log, the artefacts of an
+  attempt, MCP `task_claim`, `task_renew`, `task_release`, `task_end`, `task_runs`, behaviours
+  19–28, AK-9–AK-14; v1 2026-11-24: the first slice of ROADMAP M12.2 after GO-5)
 - **Sources:** `GEN` (task graphs and issue trackers: dependencies as a directed acyclic graph,
   "blocked by" and "blocks", a ready queue of work whose dependencies are finished, the critical
   path as the longest chain of remaining work, event sourcing where the state is rebuilt by
@@ -20,8 +23,9 @@ the engine that reads those items as one graph: which items wait for others, whi
 picked up, which chain of remaining work is the longest, and why an item cannot start. It adds a
 guard to the transition table so work cannot start before its dependencies are done, rebuilds the
 graph from the event logs alone so a merged or hand-edited store can be checked, and gives agents
-MCP tools to read the graph and to add or remove dependencies under the rights of SPEC-0352. Later
-slices of M12.2 add deadlines, estimates, leases, retries and escalations (Out of scope).
+MCP tools to read the graph and to add or remove dependencies under the rights of SPEC-0352. v2
+adds the run state: who works on an item now, each attempt and its result, retries and when work
+has failed for good.
 
 ## Behaviour
 
@@ -135,6 +139,57 @@ slices of M12.2 add deadlines, estimates, leases, retries and escalations (Out o
     never on text. Nothing in an item makes the engine start, assign or move work. [ADR-0023 rule
     7, ADR-0034 decision 6]
 
+### Run state (v2)
+19. **The run log.** The engine keeps the run state in its own local log `runs.jsonl` in the
+    workspace's private ticket folder (SPEC-0352 behaviour 15), owner-only (0600 on Unix), also when
+    the items lie in the repository store: run state is the engine's, not the items' (ADR-0034
+    decision 1), and never shared through version control. Each line is one change: time, item id,
+    actor, attempt, the lease's end, and the change. Lines are only appended. [ADR-0034 decision 1,
+    rule 12]
+20. **Claim and lease.** An identity claims an item for a lease of 60 to 3600 seconds (default 900);
+    the claim starts the next attempt and moves the item to `in_progress` through `plan_update`, so
+    the start guard (behaviour 5), the transition table and the roles hold. A claim is refused
+    while another identity holds a live lease, while the item is assigned to someone else, and as
+    behaviours 22 and 23 say. Only the holder renews its lease (from now, the same bounds),
+    releases it or ends the attempt. [GEN: work queues with visibility timeouts; ADR-0014 rule 2]
+21. **Release.** The holder gives the item back without a result: the attempt ends `released`,
+    does not count as failed, and the item moves back to `ready`.
+22. **Result and retry.** The holder ends its attempt `succeeded`, which moves the item to
+    `in_review` (the review of SPEC-0352 and M12.1 decides `done`), or `failed`, which moves it
+    back to `ready`. After a failed attempt the next claim waits 60 seconds, doubled after each
+    further failure, at most one hour. [GEN: retries with exponential backoff]
+23. **The `failed` result.** The third failed attempt in a row moves the item to `failed`. No
+    claim is taken then until a person reopens the item (`failed` → `ready` or `in_progress`); the
+    next claim starts the count from zero. The engine never retries on its own and never reopens.
+    [rule 12, vision §3.2]
+24. **Artefacts.** An attempt's end names at most 20 artefacts as links of SPEC-0352 behaviour 6
+    (commit, branch, pull request, change set, test run, attachment), checked as links are, and a
+    reason of at most 500 characters. They are kept with the attempt and answered with it; they
+    are untrusted data (behaviour 18).
+25. **Run states.** Replaying an item's lines in log order gives its run state at a moment:
+    `leased` (holder, attempt, until), `waiting` (failed attempts, not before), `failed` (behaviour
+    23), `succeeded` (the last attempt succeeded) or `idle`; and every attempt with its holder,
+    start, end, result (`running`, `succeeded`, `failed`, `released`, `expired`), reason and
+    artefacts.
+26. **Recovery after a crash.** Nothing of the run state is kept only in memory: after a crash of
+    the holder or of Ferris IDEA the log alone gives it. A lease that ran out is an `expired`
+    attempt that counts as failed from the lease's end, so its item waits for the backoff and may
+    then be claimed again by anyone; the item keeps its stored state until then. A line that
+    cannot be read is named as a problem and skipped; the others count. [GEN: leases instead of
+    locks held by a process]
+27. **One change at a time.** A change of the run state holds an advisory lock on the log while it
+    reads the log, plans the change again, writes the item and appends its line; the system frees
+    the lock when its process ends. So two claims at once, from one or two processes, take one
+    lease. [rule 12]
+28. **MCP.** `task_claim` (`key`, `lease`), `task_renew` (`key`, `lease`), `task_release` (`key`)
+    and `task_end` (`key`, `result`, `reason`, `artefacts`) answer the line, the run state and the
+    item's state afterwards and `approval_needed`; `dry_run` defaults to true and writes nothing;
+    `dry_run: false` needs `ticket-write` and, when the model asks for one, the person's
+    confirmation for that call. `task_runs` answers one item's run state with every attempt, or
+    every item that has a run, newest change first, at most 100, with the problems of the log; it
+    needs no right. Every answer carries `untrusted_data`; each tool has its row in the effect
+    table and its call is logged. [ADR-0008]
+
 ## Acceptance criteria
 - **AK-1** Given items with dependencies in several states, when the graph is read, then items
   with an open, cancelled, failed or missing dependency are `blocked`, items stored `ready` with
@@ -168,18 +223,45 @@ slices of M12.2 add deadlines, estimates, leases, retries and escalations (Out o
   a person's dependency without a window or on Deny and write it on Allow Once (behaviours
   12–18).
 
+- **AK-9** v2: given an item waiting for an open dependency, when it is claimed, then the claim is
+  refused by the start guard; given a ready item, then a claim takes a lease and moves it to
+  `in_progress`, another identity's claim and renewal are refused, the holder renews, a lease of
+  10 seconds is refused, an item assigned to someone else is refused, and the log is 0600
+  (`task_runs::a_claim_takes_a_lease_under_the_start_guard`) (behaviours 19, 20).
+- **AK-10** v2: given three failed attempts in a row, then each waits 60 and 120 seconds before the
+  next claim (refused before), the item goes back to `ready`, the third makes it `failed` and
+  claims are refused until a person reopens it, after which the count starts again
+  (`task_runs::failures_retry_with_backoff_until_the_item_fails`) (behaviours 22, 23).
+- **AK-11** v2: given a claim whose holder ends without a word, when the lease ran out, then the
+  log alone gives an `expired` attempt counted as failed, the backoff, and a claim by another
+  identity afterwards; the old holder cannot end it; a broken line is named and the others count
+  (`task_runs::a_crash_loses_only_the_lease`) (behaviours 25, 26).
+- **AK-12** v2: given a release, then the item is `ready` and nothing counts as failed; given a
+  succeeded end with a commit and a branch, then the item is `in_review` and the attempt keeps
+  them, a commit that is no hash is refused, and a further claim is refused
+  (`task_runs::results_keep_their_artefacts`) (behaviours 21, 22, 24).
+- **AK-13** v2: given eight claims of one item at once from separate handles of the log, then
+  exactly one lease is taken and one line written (`task_runs::many_claims_at_once_take_one_lease`)
+  (behaviour 27).
+- **AK-14** v2: given an MCP client, then `task_runs` needs no right and carries
+  `untrusted_data`, a dry-run claim writes nothing, `dry_run: false` needs `ticket-write`, and with
+  it a claim, a second claim refused, a renewal and a failed end with an artefact are answered
+  and kept (`it::task_runs::runs_are_claimed_and_ended_over_mcp` in `crates/mcp`) (behaviour 28).
+
 ## Out of scope
-- Deadlines, estimates, durations and the critical path method with slack, dependency types
-  (finish-to-start and the others) and lag: with the Gantt board (ROADMAP M20.3) and the next
-  slice of M12.2; until then every item counts as one step.
-- Run state of the engine (leases, attempts, retries with backoff, recovery after a crash),
-  escalations to the owner role, handoffs and artefacts, the decision log: next slices of M12.2
-  and M12.3 (ADR-0034 decision 1: run state lives in the engine's local state, not in the items).
+- Deadlines, estimates, durations and the critical path method with slack: the planning fields
+  and the Gantt board of SPEC-0352 v4 (ROADMAP M20.3). Dependency types other than
+  finish-to-start and lag: ROADMAP M20.3 (coordinator's decision of 2026-12-16); here every item
+  counts as one step.
+- Escalations to the owner role, handoffs and the decision log: messages of SPEC-0360 (ROADMAP
+  M12.3); an attempt's handoff is written there and may name the attempt's artefacts.
+- A lease per identity across workspaces, and retries scheduled by the engine itself: the engine
+  only refuses an early claim; who claims again stays with the agents and people.
 - Moving stored states automatically (for example `blocked` back to `ready` when the last
   dependency is done): reading never writes; an explicit command for a person may follow.
 - A review by another identity as a guard of `done` (vision §3.2): with the identities of M12.1.
-- Showing the graph in the window (dependencies in the Tickets window, a graph view, the Gantt
-  board): ROADMAP M20.3.
+- Showing the graph and the run state in the window (graph state, ready set and reasons in the
+  Tickets window, a graph view): ROADMAP M20.3 (coordinator's decision of 2026-12-16).
 - Dependencies across stores and projects: ROADMAP M13.2.
 
 ## Known deviations from common trackers
@@ -191,3 +273,6 @@ slices of M12.2 add deadlines, estimates, leases, retries and escalations (Out o
   that call (behaviour 13).
 - **D4** The graph is checked by replaying its event log, so a hand edit or a merge shows as
   unverified instead of being taken as fact (behaviour 10).
+- **D5** A lease that runs out counts as a failed attempt, and after three the work stops until a
+  person looks at it, instead of being handed to the next worker without end (behaviours 23,
+  26).

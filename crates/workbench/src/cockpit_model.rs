@@ -16,7 +16,7 @@ use serde_json::Value;
 
 /// The tiles in the order of SPEC-0351 behaviour 3 and v2, with their titles (the choice in
 /// Customize; the MCP crate's `cockpit::TILES`).
-pub const TILES: [(&str, &str); 10] = [
+pub const TILES: [(&str, &str); 11] = [
     ("tests", "Test health"),
     ("build", "Build health"),
     ("coverage", "Coverage"),
@@ -26,6 +26,7 @@ pub const TILES: [(&str, &str); 10] = [
     ("delivery", "Delivery (DORA)"),
     ("flow", "Flow"),
     ("agents", "Agents"),
+    ("databases", "Databases"),
     ("pull_requests", "Open pull requests"),
 ];
 
@@ -44,6 +45,9 @@ pub struct CockpitRequest {
     pub settings: PathBuf,
     /// The person pressed Refresh: connected pull requests are fetched first (behaviour 15).
     pub refresh: bool,
+    /// The portfolio row of `root` as of this time is asked for instead of the cockpit
+    /// (SPEC-0351 v6 behaviour 38).
+    pub portfolio_as_of: Option<u64>,
 }
 
 /// Computes the cockpit as `project_cockpit` answers it, with series.
@@ -154,15 +158,23 @@ pub fn main_value(id: &str, values: &Value) -> Option<String> {
             shown(v("throughput")?),
             shown(v("wip").unwrap_or(0.0))
         ),
-        "agents" => match v("waiting_approvals").filter(|n| *n > 0.0) {
-            Some(n) => format!(
-                "{} sessions, {} approvals waiting",
-                shown(v("sessions")?),
-                shown(n)
-            ),
-            None => format!("{} sessions", shown(v("sessions")?)),
-        },
+        "agents" => {
+            // The success rate follows the sessions when it is known (SPEC-0351 v8 behaviour 46).
+            let mut text = format!("{} sessions", shown(v("sessions")?));
+            if let Some(rate) = v("success_rate") {
+                text.push_str(&format!(", {} % success", shown(rate)));
+            }
+            if let Some(n) = v("waiting_approvals").filter(|n| *n > 0.0) {
+                text.push_str(&format!(", {} approvals waiting", shown(n)));
+            }
+            text
+        }
         "pull_requests" => format!("{} open", shown(v("open")?)),
+        "databases" => format!(
+            "{} statements, {} slow",
+            shown(v("statements")?),
+            shown(v("slow").unwrap_or(0.0))
+        ),
         _ => return None,
     })
 }
@@ -174,6 +186,7 @@ pub fn series_key(id: &str) -> Option<&'static str> {
         "flow" => "throughput",
         "agents" => "sessions",
         "delivery" => "deployments",
+        "databases" => "statements",
         _ => return None,
     })
 }
@@ -366,19 +379,23 @@ pub struct ThresholdDraft {
 }
 
 /// The values whose thresholds are shares or per cent values: at most 100 (v4 behaviour 25).
-const PER_CENT: [&str; 3] = [
+const PER_CENT: [&str; 5] = [
     "tests.green_share",
     "coverage.line_coverage_percent",
     "delivery.change_failure_rate",
+    "agents.budget_share",
+    "agents.success_rate",
 ];
 /// The values that are counts: whole numbers.
-const COUNTS: [&str; 6] = [
+const COUNTS: [&str; 8] = [
     "dependencies.affected",
     "flow.wip",
     "flow.blocked",
     "agents.errors",
     "agents.waiting_approvals",
     "pull_requests.open",
+    "databases.slow",
+    "databases.failed",
 ];
 
 /// The number of a threshold row, or why not (v4 behaviour 25).
@@ -646,6 +663,21 @@ impl CockpitModel {
     pub fn set_period(&mut self, days: u32) {
         self.settings.period_days = (days != 30).then_some(days);
     }
+
+    /// Sets or removes the project's budget (`SPEC-0351` v5 behaviour 32).
+    pub fn set_budget(&mut self, budget: Option<ferris_idea_core::cockpit_settings::Budget>) {
+        self.settings.budget = budget;
+    }
+}
+
+/// The Budget row's amount as typed: a number; why not otherwise (v5 behaviour 32). The rest is
+/// checked by [`ferris_idea_core::cockpit_settings::Budget::new`].
+pub fn budget_amount(text: &str) -> Result<f64, String> {
+    let t = text.trim();
+    t.parse::<f64>()
+        .ok()
+        .filter(|n| n.is_finite())
+        .ok_or_else(|| format!("the budget's amount `{t}` is no number"))
 }
 
 #[cfg(test)]
@@ -697,9 +729,9 @@ mod tests {
     #[test]
     fn customize_toggles_tiles_and_sets_the_period() {
         let mut m = CockpitModel::default();
-        assert_eq!(m.chosen().len(), 10);
+        assert_eq!(m.chosen().len(), TILES.len());
         m.toggle_tile("build");
-        assert_eq!(m.chosen().len(), 9);
+        assert_eq!(m.chosen().len(), TILES.len() - 1);
         assert!(!m.chosen().contains(&"build".to_owned()));
         m.toggle_tile("build");
         assert_eq!(m.chosen().last().map(String::as_str), Some("build"));
@@ -785,5 +817,32 @@ mod tests {
             main_value("agents", &json!({"sessions": 2, "waiting_approvals": 1})).as_deref(),
             Some("2 sessions, 1 approvals waiting")
         );
+    }
+
+    /// SPEC-0351 v8 AK-23: the agents' success rate on the tile and its threshold row.
+    #[test]
+    fn agents_main_value_shows_the_success_rate() {
+        assert_eq!(
+            main_value("agents", &json!({"sessions": 3, "success_rate": 75.0})).as_deref(),
+            Some("3 sessions, 75 % success")
+        );
+        assert_eq!(
+            main_value(
+                "agents",
+                &json!({"sessions": 3, "success_rate": null, "waiting_approvals": 0})
+            )
+            .as_deref(),
+            Some("3 sessions")
+        );
+        assert_eq!(
+            main_value(
+                "agents",
+                &json!({"sessions": 3, "success_rate": 66.67, "waiting_approvals": 2})
+            )
+            .as_deref(),
+            Some("3 sessions, 66.7 % success, 2 approvals waiting")
+        );
+        assert_eq!(threshold_number("agents.success_rate", "80"), Ok(80.0));
+        assert!(threshold_number("agents.success_rate", "120").is_err());
     }
 }

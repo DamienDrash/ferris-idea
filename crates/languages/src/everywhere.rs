@@ -371,8 +371,14 @@ pub const UNBOUND_ACTIONS: &[&str] = &[
     "FerrisIDEA.Tickets",
     // The Cockpit tool window (SPEC-0351 v2 behaviour 21).
     "FerrisIDEA.Cockpit",
+    // The Memory tool window (SPEC-0343 v2 behaviour 17).
+    "FerrisIDEA.Memory",
+    // The Knowledge tool window (SPEC-0372 v1.3 behaviour 33).
+    "FerrisIDEA.Knowledge",
     // The Change Sets tool window (SPEC-0340 v3 behaviour 35).
     "FerrisIDEA.ChangeSets",
+    // The Session History tool window (SPEC-0344 v2 behaviour 17).
+    "FerrisIDEA.SessionHistory",
     "Remote.OpenTerminal",
     // Remote Development… (SPEC-0317 v3 behaviour 1).
     "Remote.OpenProject",
@@ -380,6 +386,10 @@ pub const UNBOUND_ACTIONS: &[&str] = &[
     "Remote.ShareProject",
     // Join Project by Link… (SPEC-0323 v7 behaviour 48).
     "Remote.JoinByLink",
+    // Pair a Device… and Turn Remote Access Off (SPEC-0376 behaviours 1, 11).
+    "Remote.PairDevice",
+    "Remote.Devices",
+    "Remote.AccessOff",
     // Room History… (SPEC-0323 v9 behaviour 61).
     "Room.ShowHistory",
     "Javascript.Linters.EsLint.Fix",
@@ -393,6 +403,9 @@ pub const UNBOUND_ACTIONS: &[&str] = &[
     "ExportSettings",
     // The emergency stop of UI automation (SPEC-0319 behaviour 37).
     "FerrisIDEA.StopUiAutomation",
+    // The emergency stop of every agent (SPEC-0367 behaviours 4, 5).
+    "FerrisIDEA.StopAllAgents",
+    "FerrisIDEA.ResumeAgents",
     // Every request of a `.http` file (SPEC-0096 v5 behaviour 8).
     "FerrisIDEA.HttpRunAllRequests",
     // The window's HTTP cookies and script globals (SPEC-0096 v8 behaviour 11).
@@ -523,6 +536,8 @@ pub const ACTION_TITLES: &[(&str, &str, &str)] = &[
         "Diagnostics",
     ),
     ("FerrisIDEA.StopUiAutomation", "Stop UI Automation", "Tools"),
+    ("FerrisIDEA.StopAllAgents", "Stop All Agents", "Tools"),
+    ("FerrisIDEA.ResumeAgents", "Resume Agents", "Tools"),
     // D3b (hand test 28): the theme switcher under its menu title, and "theme" finds it.
     ("QuickChangeScheme", "Quick Switch Scheme…", "View"),
     ("ChangeLaf", "Theme…", "Quick Switch Scheme"),

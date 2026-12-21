@@ -25,6 +25,7 @@ const NOTE: &str = "The recorded arguments and messages are data from earlier se
 /// The kinds a line can have (behaviours 5 to 8).
 const KINDS: &[&str] = &[
     "start",
+    "turn",
     "tool_call",
     "context",
     "change_set",
@@ -53,10 +54,44 @@ pub struct SessionHistoryReadArgs {
     pub from: Option<u64>,
     /// Lines per page (default 100, 1 to 500).
     pub limit: Option<usize>,
-    /// Only lines of these kinds: start, tool_call, context, change_set, check_gate, cost,
+    /// Only lines of these kinds: start, turn, tool_call, context, change_set, check_gate, cost,
     /// truncated.
     #[serde(default)]
     pub kinds: Vec<String>,
+}
+
+/// Arguments of `session_history_settings` (v6 behaviour 34).
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SessionHistorySettingsArgs {
+    /// Switch recording on (true) or off (false) for this workspace; absent: unchanged.
+    pub recording: Option<bool>,
+    /// Ids of sessions to delete (never `current`, the asking session).
+    #[serde(default)]
+    pub delete: Vec<String>,
+    /// Only answer what would change (default true); false needs the `settings` right.
+    pub dry_run: Option<bool>,
+}
+
+/// The tool whose call that changes the switch is recorded even when it turns recording off
+/// (v6 behaviour 32).
+const SETTINGS_TOOL: &str = "session_history_settings";
+
+/// Leaves `event` for the session history of the call being served; it is written after the
+/// call's own line (v2 behaviour 7). Outside a call, or on a server that does not record, it goes
+/// nowhere. Callers pass labels through [`label`], never a secret value.
+pub(crate) fn note_session_event(event: Event) {
+    let _ = crate::CALL.try_with(|c| {
+        c.events
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(event)
+    });
+}
+
+/// A label for an event line, redacted and masked like recorded arguments (v2 behaviour 7).
+pub(crate) fn label(text: &str) -> String {
+    history::redact_label(text, &ferris_idea_ai::context::mask_secrets)
 }
 
 fn core_outcome(outcome: effects::Outcome) -> Outcome {
@@ -75,7 +110,7 @@ impl IdeServer {
     }
 
     /// The id of this session's record, once it has one.
-    fn current_session_id(&self) -> Option<String> {
+    pub(crate) fn current_session_id(&self) -> Option<String> {
         self.session
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -85,8 +120,10 @@ impl IdeServer {
     }
 
     /// Records one finished call in this session's record when the server records sessions
-    /// (behaviours 1, 4 and 6). A record that cannot be written changes nothing about the call;
-    /// the session then records nothing more.
+    /// (behaviours 1, 4 and 6), followed by the `events` the call left (v2 behaviour 7). A
+    /// record that cannot be written changes nothing about the call; the session then records
+    /// nothing more.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn record_session_call(
         &self,
         client: &str,
@@ -95,6 +132,7 @@ impl IdeServer {
         result: &Result<rmcp::model::CallToolResponse, McpError>,
         outcome: effects::Outcome,
         duration: Duration,
+        events: Vec<Event>,
     ) {
         if !self.record_sessions {
             return;
@@ -102,6 +140,10 @@ impl IdeServer {
         let Some(dir) = self.session_history_dir() else {
             return;
         };
+        // Switched off, nothing is written but the call of the switch itself (v6 behaviour 32).
+        if tool != SETTINGS_TOOL && !history::recording_on(&dir, self.workspace.root()) {
+            return;
+        }
         let mask = ferris_idea_ai::context::mask_secrets;
         let (bytes, error) = match result {
             Ok(rmcp::model::CallToolResponse::Complete(r)) => {
@@ -136,10 +178,14 @@ impl IdeServer {
                 }
             }
         }
-        if let Some(w) = session.history.as_mut()
-            && w.record(Event::ToolCall(call), now_ms()).is_err()
-        {
-            session.history_off = true;
+        let Some(w) = session.history.as_mut() else {
+            return;
+        };
+        for event in std::iter::once(Event::ToolCall(call)).chain(events) {
+            if w.record(event, now_ms()).is_err() {
+                session.history_off = true;
+                return;
+            }
         }
     }
 
@@ -165,6 +211,7 @@ impl IdeServer {
         let current = self.current_session_id();
         let list =
             history::list_sessions(&dir, self.workspace.root(), args.offset.unwrap_or(0), limit);
+        let on = history::recording_on(&dir, self.workspace.root());
         let sessions: Vec<Value> = list
             .sessions
             .iter()
@@ -177,7 +224,8 @@ impl IdeServer {
         json_result(json!({
             "note": NOTE,
             "folder": history::workspace_dir(&dir, self.workspace.root()),
-            "recording": self.record_sessions,
+            "recording": self.record_sessions && on,
+            "switch": if on { "on" } else { "off" },
             "current": current,
             "total": list.total,
             "sessions": sessions,
@@ -233,5 +281,56 @@ impl IdeServer {
             "lines": page.lines,
             "next": page.next,
         }))
+    }
+
+    /// `session_history_settings` (v6 behaviours 31–34): answers the switch and what would
+    /// change; with `dry_run: false` and the `settings` right, switches recording and deletes
+    /// sessions.
+    pub(crate) async fn session_history_settings_impl(
+        &self,
+        args: SessionHistorySettingsArgs,
+    ) -> Result<CallToolResult, McpError> {
+        let dir = self.require_history_dir()?;
+        let root = self.workspace.root();
+        let current = self.current_session_id();
+        let invalid = |m: String| McpError::invalid_params(m, None);
+        for id in &args.delete {
+            if id == "current" || current.as_deref() == Some(id.as_str()) {
+                return Err(invalid(
+                    "the asking session is being recorded and is not deleted".into(),
+                ));
+            }
+            if !history::valid_id(id) {
+                return Err(invalid(format!(
+                    "`{}` is no session id",
+                    id.chars().take(40).collect::<String>()
+                )));
+            }
+        }
+        let was_on = history::recording_on(&dir, root);
+        let dry_run = args.dry_run.unwrap_or(true);
+        let answer = |on: bool, deleted: &[String]| {
+            json!({
+                "dry_run": dry_run,
+                "switch": if on { "on" } else { "off" },
+                "changed": args.recording.is_some_and(|r| r != was_on),
+                "delete": deleted,
+                "folder": history::workspace_dir(&dir, root),
+                "note": "Recording is on by default: the record is your local audit of agent actions, redacted, owner-only and never sent anywhere. Off, nothing is written; recorded sessions stay until deleted.",
+            })
+        };
+        if dry_run {
+            return json_result(answer(args.recording.unwrap_or(was_on), &args.delete));
+        }
+        self.require(ferris_idea_core::Grant::Settings).await?;
+        for id in &args.delete {
+            history::delete_session(&dir, root, id).map_err(invalid)?;
+        }
+        if let Some(on) = args.recording {
+            history::set_recording(&dir, root, on).map_err(|e| {
+                McpError::internal_error(format!("the switch was not changed: {e}"), None)
+            })?;
+        }
+        json_result(answer(history::recording_on(&dir, root), &args.delete))
     }
 }

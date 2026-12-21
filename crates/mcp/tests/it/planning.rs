@@ -337,7 +337,7 @@ async fn the_flow_reads_without_a_right() {
         .await;
     assert!(!is_error(&r), "{r}");
     let r = client
-        .call("ticket_board", json!({"set_view": "roadmap"}))
+        .call("ticket_board", json!({"set_view": "portfolio"}))
         .await;
     assert!(error_message(&r).contains("flow"), "{r}");
 }
@@ -362,6 +362,9 @@ async fn board_export_answers_text_without_a_right() {
         "eisenhower",
         "flow",
         "cockpit",
+        "scrumban",
+        "lean",
+        "roadmap",
     ] {
         for format in ["csv", "markdown"] {
             let r = json_text(
@@ -394,9 +397,27 @@ async fn board_export_answers_text_without_a_right() {
             }
         }
     }
+    // SPEC-0352 v9 AK-45: PDF as Base64 of the file the core writes, without a right.
+    let r = json_text(
+        &client
+            .call(
+                "board_export",
+                json!({"board": "list", "format": "pdf", "today": "2026-11-25"}),
+            )
+            .await,
+    );
+    let b64 = r["pdf_base64"].as_str().unwrap_or_default();
+    assert!(b64.starts_with("JVBERi0xLjQK"), "%PDF-1.4: {r}");
+    assert_eq!(r["pages"], 1, "{r}");
+    assert_eq!(r["rows"], 2, "{r}");
+    assert_eq!(
+        r["bytes"].as_u64().unwrap().div_ceil(3) * 4,
+        b64.len() as u64
+    );
+    assert!(r.get("text").is_none() && r["untrusted_data"].is_string());
     for (args, why) in [
-        (json!({"board": "roadmap", "format": "csv"}), "no board"),
-        (json!({"board": "list", "format": "pdf"}), "no format"),
+        (json!({"board": "timesheet", "format": "csv"}), "no board"),
+        (json!({"board": "list", "format": "docx"}), "no format"),
         (
             json!({"board": "flow", "format": "csv", "days": 3}),
             "`days`",
@@ -583,4 +604,106 @@ async fn ranking_needs_a_person() {
         assert_eq!(if arg == "rank_before" { j - 1 } else { j + 1 }, i, "{o:?}");
     }
     assert_eq!(allow.asked.lock().unwrap().len(), 2);
+}
+
+/// SPEC-0352 v7 AK-34 (MCP part): `set_ready_trigger` is a dry run without `settings` and refused
+/// above 99; with view scrumban `ticket_board` answers the iteration's columns, the backlog,
+/// `planning_due` and the days left.
+#[tokio::test]
+async fn scrumban_answers_the_backlog_and_the_planning_trigger() {
+    let (mut client, root) = connect_exact(&[Grant::Settings], |s, _| s).await;
+    let store = store_of(&root);
+    let it = ferris_idea_core::tickets::planning::Iteration {
+        name: "S1".into(),
+        start: ferris_idea_core::tickets::planning::Day::parse("2026-12-01").unwrap(),
+        end: ferris_idea_core::tickets::planning::Day::parse("2026-12-14").unwrap(),
+        goal: String::new(),
+    };
+    ferris_idea_core::tickets::planning::save_iteration(store.root(), &it).unwrap();
+    let _open = create(&store, "Not planned");
+    let r = client
+        .call("ticket_board", json!({"set_ready_trigger": 100}))
+        .await;
+    assert!(error_message(&r).contains("ready_trigger"), "{r}");
+    let dry = json_text(
+        &client
+            .call("ticket_board", json!({"set_ready_trigger": 2}))
+            .await,
+    );
+    assert_eq!(dry["dry_run"], true, "{dry}");
+    let set = json_text(
+        &client
+            .call(
+                "ticket_board",
+                json!({"set_ready_trigger": 2, "set_view": "scrumban", "dry_run": false}),
+            )
+            .await,
+    );
+    assert_eq!(set["ready_trigger"], 2, "{set}");
+    let b = json_text(
+        &client
+            .call("ticket_board", json!({"today": "2026-12-10"}))
+            .await,
+    );
+    assert_eq!(b["view"], "scrumban", "{b}");
+    assert_eq!(b["iteration"], "S1");
+    assert_eq!(b["backlog"][0]["title"], "Not planned");
+    assert_eq!(b["backlog_total"], 1);
+    assert_eq!(b["planning_due"], json!({"ready": 0, "trigger": 2}));
+    assert_eq!(b["days_left"], 5);
+    let r = client
+        .call("ticket_board", json!({"iteration": "S9"}))
+        .await;
+    assert!(error_message(&r).contains("S9"), "{r}");
+}
+
+/// SPEC-0352 v7 behaviour 101 (MCP part): `set_lean_days` takes 14, 30 or 90 under `settings`,
+/// and `ticket_lean` without `days` answers that period.
+#[tokio::test]
+async fn the_lean_period_is_a_board_setting() {
+    let (mut client, _) = connect_exact(&[Grant::Settings], |s, _| s).await;
+    let r = client
+        .call("ticket_board", json!({"set_lean_days": 45}))
+        .await;
+    assert!(error_message(&r).contains("lean_days"), "{r}");
+    let set = json_text(
+        &client
+            .call(
+                "ticket_board",
+                json!({"set_lean_days": 90, "set_view": "lean", "dry_run": false}),
+            )
+            .await,
+    );
+    assert_eq!(
+        (set["lean_days"].as_u64(), set["view"].as_str()),
+        (Some(90), Some("lean")),
+        "{set}"
+    );
+    let l = json_text(&client.call("ticket_lean", json!({})).await);
+    assert_eq!(l["period_days"], 90, "{l}");
+}
+
+/// SPEC-0352 v7 behaviour 111 (MCP part): `set_roadmap_scale` takes months or quarters under
+/// `settings`; `set_view` takes `roadmap`.
+#[tokio::test]
+async fn the_roadmap_scale_is_a_board_setting() {
+    let (mut client, _) = connect_exact(&[Grant::Settings], |s, _| s).await;
+    let r = client
+        .call("ticket_board", json!({"set_roadmap_scale": "weeks"}))
+        .await;
+    assert!(error_message(&r).contains("months or quarters"), "{r}");
+    let set = json_text(
+        &client
+            .call(
+                "ticket_board",
+                json!({"set_roadmap_scale": "quarters", "set_view": "roadmap", "dry_run": false}),
+            )
+            .await,
+    );
+    assert_eq!(set["roadmap_scale"], "quarters", "{set}");
+    let b = json_text(&client.call("ticket_board", json!({})).await);
+    assert_eq!(
+        (b["view"].as_str(), b["roadmap_scale"].as_str()),
+        (Some("roadmap"), Some("quarters"))
+    );
 }

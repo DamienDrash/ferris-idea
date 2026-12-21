@@ -1,5 +1,6 @@
-// The connection check (SPEC-0325 behaviour 16): authenticates and says hello over the session
-// protocol's frames. Results are written to the page only; the credential goes nowhere else.
+// The connection check (SPEC-0325 behaviour 16): buys a single-use ticket with the credential
+// (v4 behaviour 11), opens the WebSocket with it and says hello over the session protocol's frames.
+// Results are written to the page as text only; the credential goes nowhere but POST /ticket.
 const out = document.getElementById("out");
 const log = (line) => { out.textContent += line + "\n"; };
 
@@ -14,16 +15,39 @@ function frame(json) {
   return bytes;
 }
 
-document.getElementById("form").addEventListener("submit", (event) => {
+async function ticket() {
+  const answer = await fetch("/ticket", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ credential: document.getElementById("credential").value }),
+    cache: "no-store",
+    credentials: "omit",
+  });
+  const body = await answer.json();
+  if (!answer.ok) {
+    throw new Error(answer.status + " " + (body.error || ""));
+  }
+  return body;
+}
+
+document.getElementById("form").addEventListener("submit", async (event) => {
   event.preventDefault();
   out.textContent = "";
   const started = performance.now();
-  const ws = new WebSocket("wss://" + location.host + "/");
+  let granted;
+  try {
+    granted = await ticket();
+  } catch (error) {
+    log("refused: " + error.message);
+    return;
+  }
+  log("ticket as " + granted.as + " after " + Math.round(performance.now() - started) + " ms");
+  const ws = new WebSocket("wss://" + location.host + "/",
+    ["ferris-idea-session", "ferris-idea-ticket." + granted.ticket]);
   ws.binaryType = "arraybuffer";
   let authed = false;
   ws.onopen = () => {
     log("TLS and WebSocket open after " + Math.round(performance.now() - started) + " ms");
-    ws.send(JSON.stringify({ credential: document.getElementById("credential").value }));
   };
   ws.onmessage = (message) => {
     if (!authed) {

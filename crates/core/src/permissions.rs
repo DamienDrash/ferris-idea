@@ -71,6 +71,13 @@ pub enum Grant {
     /// for each call (behaviour 19).
     #[serde(rename = "ticket-write")]
     TicketWrite,
+    /// Read the main cockpit values of the other projects of the person's portfolio, each named
+    /// by its folder (`SPEC-0351` v7 behaviour 40, `SPEC-0053` v14). Off by default.
+    Portfolio,
+    /// Read the records of a server's audit log, which name people and source addresses
+    /// (`SPEC-0385` behaviour 49). Off by default.
+    #[serde(rename = "audit-read")]
+    AuditRead,
 }
 
 impl Grant {
@@ -95,6 +102,8 @@ impl Grant {
             Grant::Agents => "agents",
             Grant::Vault => "vault",
             Grant::TicketWrite => "ticket-write",
+            Grant::Portfolio => "portfolio",
+            Grant::AuditRead => "audit-read",
         }
     }
 
@@ -134,6 +143,12 @@ impl Grant {
             }
             Grant::TicketWrite => {
                 "create tickets, comment on them and move them along; closing, cancelling, priority and other people's text still need your confirmation each time"
+            }
+            Grant::AuditRead => {
+                "read the records of this server's audit log, which name people and the addresses they came from"
+            }
+            Grant::Portfolio => {
+                "read the main cockpit values of every project of your portfolio, named by folder, never by path"
             }
         }
     }

@@ -3,12 +3,17 @@
 //! and the window's messages. Free of the UI toolkit; the view is [`crate::tickets_view`], the
 //! store is [`ferris_idea_core::tickets`].
 
+use ferris_idea_core::tickets::attachments::Attachment;
+use ferris_idea_core::tickets::baseline::Baseline;
 use ferris_idea_core::tickets::board::View;
 use ferris_idea_core::tickets::board::{self, Board, BoardSettings};
 use ferris_idea_core::tickets::cfd::{self, Cfd};
 use ferris_idea_core::tickets::export::{self, Export};
+use ferris_idea_core::tickets::lean::{self, Lean};
 use ferris_idea_core::tickets::plan_boards::{self, Quadrant, Schedule, Scrum};
 use ferris_idea_core::tickets::planning::{Day, Iteration};
+use ferris_idea_core::tickets::roadmap::{self, Roadmap};
+use ferris_idea_core::tickets::scrumban::{self, Scrumban};
 use ferris_idea_core::tickets::todo::{self, Row as TodoRow};
 use ferris_idea_core::tickets::{
     Filter, ItemChange, Loaded, Priority, State, StoreKind, Ticket, rfc3339, search,
@@ -91,6 +96,12 @@ pub struct TicketsModel {
     today: Option<Day>,
     /// The iteration chosen on the Scrum board; `None` is the default (v4 behaviour 62).
     iteration: Option<String>,
+    /// The selected item's files, costs and test runs as last read (v8).
+    extras: Option<ItemExtras>,
+    /// Scrumban shows every item instead of one iteration (v7 behaviour 98).
+    all_items: bool,
+    /// The store's baselines as last read (v7 behaviour 113).
+    baselines: Vec<Baseline>,
 }
 
 impl TicketsModel {
@@ -181,6 +192,30 @@ impl TicketsModel {
         ))
     }
 
+    /// Scrumban over one iteration or, with `all`, every item (v7 behaviour 98).
+    pub fn set_all_items(&mut self, all: bool) {
+        self.all_items = all;
+    }
+
+    /// The Scrumban board of the rows shown, over the iteration chosen as on the Scrum board
+    /// (v7 behaviours 98–100).
+    pub fn scrumban(&self) -> Option<Result<Scrumban<'_>, String>> {
+        let (loaded, shown) = self.shown()?;
+        let chosen = self
+            .iteration
+            .as_deref()
+            .filter(|n| loaded.iteration(n).is_some());
+        Some(scrumban::scrumban(
+            loaded,
+            &shown,
+            chosen,
+            self.all_items,
+            self.show_closed,
+            &self.settings,
+            self.today(),
+        ))
+    }
+
     /// The Gantt schedule of the store (v4 behaviours 66–69).
     pub fn schedule(&self) -> Option<Schedule<'_>> {
         Some(plan_boards::schedule(self.loaded.as_ref()?, self.today()))
@@ -189,19 +224,72 @@ impl TicketsModel {
     /// The cumulative flow diagram of the items under the typed filter, closed ones included so
     /// `done` counts; `failed` and `cancelled` only with Show Closed (v6 behaviour 82).
     pub fn flow(&self) -> Option<Cfd> {
+        let items = self.typed()?;
+        Some(cfd::cfd(
+            &items,
+            self.today(),
+            self.settings.flow_days,
+            self.show_closed,
+        ))
+    }
+
+    /// The items under the typed filter, closed ones included.
+    fn typed(&self) -> Option<Vec<&Ticket>> {
         let loaded = self.loaded.as_ref()?;
-        let items: Vec<&Ticket> = if self.query.trim().is_empty() {
+        Some(if self.query.trim().is_empty() {
             loaded.tickets.iter().collect()
         } else {
             search(&loaded.tickets, &self.query, &Filter::default())
                 .into_iter()
                 .map(|h| h.ticket)
                 .collect()
+        })
+    }
+
+    /// The Lean board of the items under the typed filter for the setting's period, closed ones
+    /// included so finished items count (v7 behaviour 101).
+    pub fn lean(&self) -> Option<Lean<'_>> {
+        let items = self.typed()?;
+        Some(lean::lean(&items, self.today(), self.settings.lean_days))
+    }
+
+    /// Sets the store's baselines as read.
+    pub fn set_baselines(&mut self, baselines: Vec<Baseline>) {
+        self.baselines = baselines;
+    }
+
+    /// The store's baselines by day saved.
+    pub fn baselines(&self) -> &[Baseline] {
+        &self.baselines
+    }
+
+    /// The baseline the setting chooses, when the store has it (v7 behaviour 114).
+    pub fn chosen_baseline(&self) -> Option<&Baseline> {
+        let name = self.settings.baseline.as_deref()?;
+        self.baselines.iter().find(|b| b.name == name)
+    }
+
+    /// The items whose `parent` is `id`, by key.
+    pub fn children(&self, id: &str) -> Vec<&Ticket> {
+        let Some(loaded) = self.loaded.as_ref() else {
+            return Vec::new();
         };
-        Some(cfd::cfd(
-            &items,
+        let mut kids: Vec<&Ticket> = loaded
+            .tickets
+            .iter()
+            .filter(|t| t.item.parent.as_deref() == Some(id))
+            .collect();
+        kids.sort_by(|a, b| a.key.cmp(&b.key));
+        kids
+    }
+
+    /// The roadmap of the rows shown over the whole store (v7 behaviours 109–111).
+    pub fn roadmap(&self) -> Option<Roadmap<'_>> {
+        let (loaded, shown) = self.shown()?;
+        Some(roadmap::roadmap(
+            loaded,
+            &shown,
             self.today(),
-            self.settings.flow_days,
             self.show_closed,
         ))
     }
@@ -229,6 +317,9 @@ impl TicketsModel {
             View::Eisenhower => export::matrix_tables(&self.matrix()?),
             View::Flow => export::flow_tables(&self.flow()?),
             View::Todo => export::todo_tables(&self.todo()?, &self.schedule()?),
+            View::Scrumban => export::scrumban_tables(&self.scrumban()?.ok()?),
+            View::Lean => export::lean_tables(&self.lean()?),
+            View::Roadmap => export::roadmap_tables(&self.roadmap()?),
         };
         Some(Export {
             title: format!("Tickets — {}", view.label()),
@@ -288,6 +379,25 @@ impl TicketsModel {
             .iter()
             .find(|t| t.item.id == id)?;
         board::refusal(t, to)
+    }
+
+    /// Where a drop of `id` on the column of `to` moves it: the state, or why not (`""` for its
+    /// own column); a stage's column takes the first of its states the table allows (v7
+    /// behaviour 92).
+    pub fn drop_target(&self, id: &str, to: State) -> Option<Result<State, String>> {
+        let t = self
+            .loaded
+            .as_ref()?
+            .tickets
+            .iter()
+            .find(|t| t.item.id == id)?;
+        Some(match self.settings.stage_of(to) {
+            Some(stage) => ferris_idea_core::tickets::stages::target(t, &stage.states),
+            None => match board::refusal(t, to) {
+                None => Ok(to),
+                Some(why) => Err(why),
+            },
+        })
     }
 
     /// Whether the store was read at least once.
@@ -498,6 +608,46 @@ impl TicketsModel {
                 })
                 .collect()
         })
+    }
+
+    /// Sets what the last read found about the selected item's files, costs and test runs.
+    pub fn set_extras(&mut self, extras: Option<ItemExtras>) {
+        self.extras = extras;
+    }
+
+    /// The selected item's files, costs and test runs, when the last read was for it.
+    pub fn extras(&self) -> Option<&ItemExtras> {
+        let id = &self.selected()?.item.id;
+        self.extras.as_ref().filter(|e| &e.id == id)
+    }
+}
+
+/// The selected item's attachments, costs and test runs (`SPEC-0352` v8 behaviours 120, 124),
+/// read beside the store because they come from other folders.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ItemExtras {
+    /// The item's id.
+    pub id: String,
+    /// The folder of its attachments, for Reveal and Copy Path.
+    pub folder: std::path::PathBuf,
+    /// Its attachments by name.
+    pub attachments: Vec<Attachment>,
+    /// The Cost and tests section in words.
+    pub cost_lines: Vec<String>,
+    /// Its references to items of other projects, each as the guard names it and whether it
+    /// blocks (`SPEC-0373` behaviour 16).
+    pub references: Vec<(String, bool)>,
+}
+
+impl ItemExtras {
+    /// One attachment's line: name, size and whether it is text (behaviour 120).
+    pub fn attachment_line(a: &Attachment) -> String {
+        let kind = if a.text { "text" } else { "binary" };
+        let mut line = format!("{} · {} bytes · {kind}", a.name, a.bytes);
+        if !a.recorded {
+            line.push_str(" · unrecorded");
+        }
+        line
     }
 }
 

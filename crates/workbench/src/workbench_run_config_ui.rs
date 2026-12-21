@@ -178,7 +178,7 @@ impl WorkbenchView {
             self._run_chooser_events = None;
         }
         // A remote project's configurations live on its host (SPEC-0318).
-        let read_only = if self.remote_project.is_some() {
+        let read_only = if self.files_elsewhere() {
             Some("The configurations of a remote project are kept on its host; they are shown read-only here.".to_owned())
         } else if !ferris_idea_core::trust::allows_project_code(&self.root) {
             Some("Safe mode: this project is not trusted, so its configurations are read-only and nothing starts (Trust Project… in the banner).".to_owned())

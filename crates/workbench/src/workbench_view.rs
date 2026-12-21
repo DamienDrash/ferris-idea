@@ -87,10 +87,18 @@ mod profile_lines;
 #[path = "workbench_todo.rs"]
 mod todo;
 
+#[path = "workbench_agents_stop.rs"]
+mod agents_stop;
 #[path = "workbench_change_sets.rs"]
 mod change_sets;
 #[path = "workbench_cockpit.rs"]
 mod cockpit;
+#[path = "workbench_knowledge.rs"]
+mod knowledge;
+#[path = "workbench_memory.rs"]
+mod memory;
+#[path = "workbench_session_history.rs"]
+mod session_history;
 #[path = "workbench_tickets.rs"]
 mod tickets;
 
@@ -137,6 +145,8 @@ mod keymap_tenth_impl;
 pub(crate) mod keymap_thirteenth_impl;
 #[path = "workbench_layouts.rs"]
 mod layouts;
+#[path = "workbench_local_store.rs"]
+mod local_store;
 #[path = "workbench_project_popup.rs"]
 pub(crate) mod project_popup;
 #[path = "workbench_run_anything.rs"]
@@ -152,6 +162,10 @@ mod workbench_ts;
 
 #[path = "workbench_build.rs"]
 mod build_actions;
+#[path = "workbench_devices.rs"]
+mod devices;
+#[path = "workbench_pair_device.rs"]
+mod pair_device;
 #[path = "workbench_tree.rs"]
 mod project_tree_view;
 #[path = "workbench_remote_conflict.rs"]
@@ -225,6 +239,7 @@ mod terminal_tabs;
 #[path = "workbench_toolbar_render.rs"]
 mod toolbar_render;
 pub use import::{queue_opened, take_opened};
+pub use local_store::open_local_in_process;
 use popups::Popup;
 pub use remote_project::{
     RemoteStateDir, STOPPED, open_already, open_live_window, recent_file, start_remote_open,
@@ -700,8 +715,14 @@ pub struct WorkbenchView {
     tickets: tickets::TicketsState,
     /// The Cockpit tool window (SPEC-0351 v2).
     cockpit: cockpit::CockpitState,
+    /// The Memory tool window (SPEC-0343 v2).
+    memory: memory::MemoryState,
+    /// The Knowledge tool window (SPEC-0372 v1.3).
+    knowledge: knowledge::KnowledgeState,
     /// The Change Sets tool window (SPEC-0340 v3).
     change_sets: change_sets::ChangeSetsState,
+    /// The Session History tool window (SPEC-0344 v2).
+    session_history: session_history::SessionHistoryState,
     /// The Notifications tool window (SPEC-0061 v17 behaviour 64).
     notifications: notifications::NotificationsState,
     /// Build Project or a build tool task ran in this window (SPEC-0061 v17 behaviour 65).
@@ -949,6 +970,10 @@ pub struct WorkbenchView {
     remote_opening: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     /// The open Join Project by Link dialog (`SPEC-0323` v7 behaviour 48).
     room_join: Option<room_join::JoinDialog>,
+    /// The open "Pair a Device" dialog (`SPEC-0376`).
+    pair_dialog: Option<pair_device::PairDialog>,
+    /// The open device list (`SPEC-0376` behaviour 11).
+    devices_dialog: Option<devices::DevicesDialog>,
     /// Profiler tool window (SPEC-0120).
     profiler: Option<Entity<crate::ProfilerView>>,
     show_profiler: bool,
@@ -1225,6 +1250,9 @@ pub struct WorkbenchView {
     _themes_events: Option<gpui::Subscription>,
     /// The Settings dialog (SPEC-0105).
     settings: Option<Entity<crate::SettingsView>>,
+    /// Settings stepped aside while the private terminal tab of the Connect sheet is in front;
+    /// it comes back, sheet and all, when that tab closes, and goes with this window.
+    settings_aside: Option<Entity<crate::SettingsView>>,
     _settings_events: Option<gpui::Subscription>,
     _branches_events: Option<gpui::Subscription>,
     /// Where a rename was started (SPEC-0074).
@@ -1387,6 +1415,18 @@ impl WorkbenchView {
         ferris_idea_core::takeover::take_over_project_folder(root);
         // Quitting finds every workbench, also one wrapped in another root view (SPEC-0261 v3).
         crate::project_windows::register_workbench(cx.weak_entity(), cx);
+        // Use AI features gates every agent of the project: switched off, running agents are
+        // told and stopped and none starts (SPEC-0357 v5.4 behaviour 2a).
+        let host = ferris_idea_core::agent_host::shared(root);
+        host.set_ai_features(crate::appearance::ide_settings(cx).ai.enabled);
+        // The person's emergency stop holds for every agent of the project (SPEC-0367).
+        if let Some(grant) = crate::inbox_view::grant_file(cx) {
+            host.watch_stop(ferris_idea_core::agent_stop::files(&grant).0);
+        }
+        cx.observe_global::<crate::appearance::CurrentIdeSettings>(move |_, cx| {
+            host.set_ai_features(crate::appearance::ide_settings(cx).ai.enabled);
+        })
+        .detach();
         // Its terminals may start the Claude Code link from the first frame on (SPEC-0358).
         ferris_idea_claude_link::add_project(root);
         // No `claude` inside an open project is used for the Claude plan (SPEC-0368 behaviour 8).
@@ -1660,7 +1700,10 @@ impl WorkbenchView {
             todo: todo::TodoState::default(),
             tickets: tickets::TicketsState::default(),
             cockpit: cockpit::CockpitState::default(),
+            memory: memory::MemoryState::default(),
+            knowledge: knowledge::KnowledgeState::default(),
             change_sets: change_sets::ChangeSetsState::default(),
+            session_history: session_history::SessionHistoryState::default(),
             notifications: Default::default(),
             build_ran: false,
             has_build_files: false,
@@ -1822,6 +1865,8 @@ impl WorkbenchView {
             remote_open_line: None,
             remote_home: None,
             room_join: None,
+            pair_dialog: None,
+            devices_dialog: None,
             remote_extra: Vec::new(),
             remote_files: HashMap::new(),
             remote_project: None,
@@ -1956,6 +2001,7 @@ impl WorkbenchView {
             themes: None,
             _themes_events: None,
             settings: None,
+            settings_aside: None,
             _settings_events: None,
             _branches_events: None,
             rename_at: None,
@@ -2253,7 +2299,10 @@ impl WorkbenchView {
             ToolWindow::Todo => self.todo.shown,
             ToolWindow::Tickets => self.tickets.shown,
             ToolWindow::Cockpit => self.cockpit.shown,
+            ToolWindow::Memory => self.memory.shown,
+            ToolWindow::Knowledge => self.knowledge.shown,
             ToolWindow::ChangeSets => self.change_sets.shown,
+            ToolWindow::SessionHistory => self.session_history.shown,
             ToolWindow::Notifications => self.notifications.shown,
         }
     }
@@ -2292,7 +2341,10 @@ impl WorkbenchView {
             ToolWindow::Todo => self.hide_todo_tool(),
             ToolWindow::Tickets => self.tickets.shown = false,
             ToolWindow::Cockpit => self.cockpit.shown = false,
+            ToolWindow::Memory => self.memory.shown = false,
+            ToolWindow::Knowledge => self.knowledge.shown = false,
             ToolWindow::ChangeSets => self.change_sets.shown = false,
+            ToolWindow::SessionHistory => self.session_history.shown = false,
             ToolWindow::Notifications => self.notifications.shown = false,
         }
         self.auto_hide.forget(w);
@@ -2393,7 +2445,10 @@ impl WorkbenchView {
             ToolWindow::Todo => self.toggle_todo_tool(window, cx),
             ToolWindow::Tickets => self.toggle_tickets_tool(window, cx),
             ToolWindow::Cockpit => self.toggle_cockpit_tool(window, cx),
+            ToolWindow::Memory => self.toggle_memory_tool(window, cx),
+            ToolWindow::Knowledge => self.toggle_knowledge_tool(window, cx),
             ToolWindow::ChangeSets => self.toggle_change_sets_tool(window, cx),
+            ToolWindow::SessionHistory => self.toggle_session_history_tool(window, cx),
             ToolWindow::Notifications => self.toggle_notifications(cx),
         }
     }
@@ -2445,7 +2500,14 @@ impl WorkbenchView {
             ToolWindow::Todo => self.todo.tool.as_ref().map(|v| v.read(cx).focus()),
             ToolWindow::Tickets => self.tickets.tool.as_ref().map(|v| v.read(cx).focus()),
             ToolWindow::Cockpit => self.cockpit.tool.as_ref().map(|v| v.read(cx).focus()),
+            ToolWindow::Memory => self.memory.tool.as_ref().map(|v| v.read(cx).focus()),
+            ToolWindow::Knowledge => self.knowledge.tool.as_ref().map(|v| v.read(cx).focus()),
             ToolWindow::ChangeSets => self.change_sets.tool.as_ref().map(|v| v.read(cx).focus()),
+            ToolWindow::SessionHistory => self
+                .session_history
+                .tool
+                .as_ref()
+                .map(|v| v.read(cx).focus()),
             ToolWindow::Notifications => None,
         }
     }
@@ -3143,8 +3205,18 @@ impl WorkbenchView {
                 ToolWindow::Tickets => self.tickets.shown = self.tickets.tool.is_some(),
                 // Shown again only with its view; it computes when the action shows it.
                 ToolWindow::Cockpit => self.cockpit.shown = self.cockpit.tool.is_some(),
+                // Shown again only with its view; it reads the entries when the action shows it.
+                ToolWindow::Memory => self.memory.shown = self.memory.tool.is_some(),
+                // Shown again only with its view; it reads the records when the action shows it.
+                ToolWindow::Knowledge => {
+                    self.knowledge.shown = self.knowledge.tool.is_some();
+                }
                 // Shown again only with its view; it reads the sets when the action shows it.
                 ToolWindow::ChangeSets => self.change_sets.shown = self.change_sets.tool.is_some(),
+                // Shown again only with its view; it reads the sessions when the action shows it.
+                ToolWindow::SessionHistory => {
+                    self.session_history.shown = self.session_history.tool.is_some()
+                }
                 ToolWindow::Notifications => self.notifications.shown = true,
                 ToolWindow::Git => {
                     if self.git_log.is_none() {
@@ -3199,7 +3271,11 @@ impl WorkbenchView {
             if self.commit.is_none() {
                 let view = cx.new(|cx| CommitView::new(&root, cx));
                 if let Some(host) = self.remote_host_call() {
-                    view.update(cx, |v, cx| v.set_remote(host, cx));
+                    let here = !self.files_elsewhere();
+                    view.update(cx, |v, cx| {
+                        v.set_remote(host, cx);
+                        v.set_files_here(here);
+                    });
                 }
                 self._commit_events = Some(cx.subscribe_in(
                     &view,
@@ -3612,7 +3688,7 @@ impl WorkbenchView {
     /// editor check its unused declarations again (`SPEC-0098` v12 behaviour 26, `SPEC-0316`
     /// behaviour 2); runs once more when asked while running. Not for a remote project.
     pub fn refresh_reference_index(&mut self, cx: &mut Context<Self>) {
-        if self.remote_project.is_some() {
+        if self.files_elsewhere() {
             return;
         }
         self.reference_index_asked = true;
@@ -4072,8 +4148,8 @@ impl WorkbenchView {
     /// last edit.
     fn lint_js(&mut self, path: &Path, later: bool, cx: &mut Context<Self>) {
         // The project's ESLint is project code: not in safe mode (SPEC-0278 behaviour 5), and
-        // never on this machine for a remote project (SPEC-0318 v2 detail 1).
-        if self.safe_mode || self.remote_project.is_some() {
+        // never on this machine for a project whose files are elsewhere (SPEC-0318 v2 detail 1).
+        if self.safe_mode || self.files_elsewhere() {
             return;
         }
         let Some(tool) = ferris_idea_languages::js_tools::find_eslint(&self.root, path) else {
@@ -4229,7 +4305,7 @@ impl WorkbenchView {
         let lang = ferris_idea_languages::jvm::Jvm::of(&path.to_string_lossy());
         // Tests of Vitest and Jest (SPEC-0045 v4 behaviour 12); a remote project's host decides.
         let js_tests = ferris_idea_core::is_js_test_file(&path.to_string_lossy())
-            && (self.remote_project.is_some()
+            && (self.files_elsewhere()
                 || ferris_idea_languages::js_tests::has_test_runner(&self.root, path));
         // Tests of pytest, Go and Rust (SPEC-0045 v5 behaviour 13) and the `main` of a Go program
         // or a Rust binary (SPEC-0097 v3 behaviour 8).
@@ -4513,8 +4589,9 @@ impl WorkbenchView {
             }
             return;
         }
-        // What runs is decided on the host (SPEC-0318 v2 detail 4).
-        if self.remote_project.is_some() {
+        // What runs is decided on the host of a project on another machine (SPEC-0318 v2
+        // detail 4); a `local://` window decides here (SPEC-0317 v15.3 detail 6).
+        if self.files_elsewhere() {
             self.remote_marker_menu(path, marker, window, cx);
             return;
         }
@@ -5487,9 +5564,10 @@ impl WorkbenchView {
     /// Reads the project's trust again; on a change the project's language servers restart with
     /// the matching options (`SPEC-0278` behaviours 7–8).
     pub fn refresh_trust(&mut self, cx: &mut Context<Self>) {
-        // A remote project's trust is the host's (SPEC-0318 v2 detail 12): this machine's trust
-        // list is never consulted for its stand-in folder.
-        if self.remote_project.is_some() {
+        // The trust of a project on another machine is the host's (SPEC-0318 v2 detail 12): this
+        // machine's trust list is never consulted for its stand-in folder. A `local://` window's
+        // root is the folder, whose trust is this machine's (SPEC-0317 v15.3 detail 6).
+        if self.files_elsewhere() {
             return;
         }
         let safe = !ferris_idea_core::trust::allows_project_code(&self.root);
@@ -5584,7 +5662,7 @@ impl WorkbenchView {
         if let Some(banner) = self.remote_trust_banner(cx) {
             return Some(banner);
         }
-        if !self.safe_mode || self.remote_project.is_some() {
+        if !self.safe_mode || self.files_elsewhere() {
             return None;
         }
         let p = Palette::current();
@@ -6087,14 +6165,14 @@ impl WorkbenchView {
             self.close_editor_popups();
         }
         // A remote project's file opens through the session (SPEC-0317 v3 behaviour 8).
-        if self.remote_project.is_some() && !self.editors.contains_key(path) {
+        if self.store_document(path) && !self.editors.contains_key(path) {
             self.remote_open_doc(path, window, cx);
             return;
         }
         // The file is read in its encoding (SPEC-0336 behaviour 11); one that is not text is
         // not opened.
         let mut encoding = None;
-        let text = if self.remote_project.is_some() {
+        let text = if self.store_document(path) {
             String::new()
         } else {
             match ferris_idea_core::file_properties::read_text(path, None) {
@@ -6129,7 +6207,10 @@ impl WorkbenchView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let remote = self.remote_project.is_some();
+        let remote = self.store_document(path);
+        // The project's files are here: its index of unused declarations reads them
+        // (`SPEC-0317` v15.6).
+        let files_here = !self.files_elsewhere();
         let modified: Vec<PathBuf> = self
             .editors
             .keys()
@@ -6226,7 +6307,7 @@ impl WorkbenchView {
                         e.set_unchecked(true);
                     }
                     // Unused declarations from the project's index (SPEC-0098 v12 behaviour 26).
-                    if !remote && !library {
+                    if files_here && !library {
                         e.set_project_root(&root, cx);
                     }
                     e
@@ -7731,7 +7812,7 @@ impl WorkbenchView {
                             this.focus_active(window, cx);
                             cx.notify();
                         }
-                        FindInFilesEvent::Replace { .. } if this.remote_project.is_some() => {
+                        FindInFilesEvent::Replace { .. } if this.files_elsewhere() => {
                             this.status = Some(
                                 "Replace in Files is not available for a remote project yet".into(),
                             );
@@ -8106,7 +8187,7 @@ impl WorkbenchView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.remote_project.is_some() {
+        if self.files_elsewhere() {
             self.remote_open_push(branch, up_to, window, cx);
             return;
         }
@@ -8131,11 +8212,13 @@ impl WorkbenchView {
                 if let crate::PushEvent::Push = event {
                     let count = view.read(cx).outgoing().map_or(0, |o| o.commits.len());
                     let options = view.read(cx).options(cx);
-                    if this.remote_project.is_some() {
+                    if this.files_elsewhere() {
                         this.remote_push(options, count, cx);
                     } else {
+                        let target = crate::vault_git::VaultTarget::Push(options.branch.clone());
                         this.remote_operation(
                             "Push".into(),
+                            target,
                             move |r| {
                                 let done = r.push_with(&options, ferris_idea_vcs::REMOTE_TIMEOUT);
                                 crate::vcs_ops_model::push_report(&done, count)
@@ -8194,7 +8277,7 @@ impl WorkbenchView {
     /// Opens the interactive rebase dialog for the commits since `onto` (`SPEC-0145`); without
     /// `onto`, since the current branch's upstream.
     pub fn open_rebase(&mut self, onto: &str, window: &mut Window, cx: &mut Context<Self>) {
-        if self.remote_project.is_some() {
+        if self.files_elsewhere() {
             if onto.is_empty() {
                 self.status = Some(ferris_idea_ui::keymap::local_keys(
                     "Interactive rebase: start from a commit in the Git log (⌥I)",
@@ -8268,7 +8351,7 @@ impl WorkbenchView {
             |this, _, event: &crate::RebaseEvent, window, cx| {
                 if let crate::RebaseEvent::Start(onto, entries) = event {
                     let (onto, entries) = (onto.clone(), entries.clone());
-                    if this.remote_project.is_some() {
+                    if this.files_elsewhere() {
                         this.remote_rebase(onto, entries, cx);
                     } else {
                         this.git_operation(
@@ -8304,12 +8387,13 @@ impl WorkbenchView {
         method: ferris_idea_core::UpdateMethod,
         cx: &mut Context<Self>,
     ) {
-        if self.remote_project.is_some() {
+        if self.files_elsewhere() {
             self.remote_pull(method == ferris_idea_core::UpdateMethod::Rebase, cx);
             return;
         }
         self.update_operation(
             "Update".into(),
+            crate::vault_git::VaultTarget::Upstream,
             move |r| {
                 let done = match method {
                     ferris_idea_core::UpdateMethod::Merge => {
@@ -8329,23 +8413,34 @@ impl WorkbenchView {
 
     /// Runs a fetch, pull or push in the background and puts its report into the status bar; open
     /// editors pick up changed files (SPEC-0109 behaviour 4).
-    pub fn remote_operation(
+    /// A vault entry of the project that fits the remote of `target` is offered first; the
+    /// person's question decides whether Git takes it (`SPEC-0353` v6 behaviour 12e).
+    pub(crate) fn remote_operation(
         &mut self,
         label: String,
+        target: crate::vault_git::VaultTarget,
         op: impl FnOnce(&Repo) -> String + Send + 'static,
         cx: &mut Context<Self>,
     ) {
         let root = self.root.clone();
         self.status = Some(format!("{label}…"));
         cx.notify();
-        let task = cx.background_executor().spawn(async move {
-            match Repo::discover(&root) {
-                Ok(r) => op(&r),
-                Err(e) => format!("{label} failed: {e}"),
-            }
-        });
         cx.spawn(async move |this, cx| {
-            let report = task.await;
+            let (lease, note) =
+                crate::vault_git::lease(root.clone(), target, label.clone(), cx).await;
+            let report = cx
+                .background_executor()
+                .spawn(async move {
+                    let report = match Repo::discover(&root) {
+                        Ok(r) => match &lease {
+                            Some(l) => op(&r.with_network_auth(l.auth.clone())),
+                            None => op(&r),
+                        },
+                        Err(e) => format!("{label} failed: {e}"),
+                    };
+                    crate::vault_git::with_note(report, lease.as_ref(), note)
+                })
+                .await;
             let _ = this.update(cx, |this, cx| {
                 this.status = Some(report);
                 this.close_merge_next = this.merge.is_some();
@@ -8403,6 +8498,10 @@ impl WorkbenchView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // Settings that stepped aside for the private tab comes back as it was.
+        if self.restore_settings(window, cx) {
+            return;
+        }
         let extra = ferris_idea_languages::everywhere::UNBOUND_ACTIONS.to_vec();
         let plugins_dir = self.plugins_dir.clone();
         let root = self.root.clone();
@@ -8453,6 +8552,12 @@ impl WorkbenchView {
                         }
                     }
                     crate::SettingsEvent::Close => {
+                        if view.read(cx).token_sheet_open(cx)
+                            && let Some(chat) = this.ai_chat.clone()
+                            && let Some(agents) = chat.read(cx).agents_view()
+                        {
+                            agents.update(cx, |a, cx| a.close_claude_token_card(cx));
+                        }
                         this.settings = None;
                         this.focus_active(window, cx);
                     }
@@ -8473,9 +8578,27 @@ impl WorkbenchView {
                             t.update(cx, |t, _| t.send_text(command));
                         }
                     }
-                    crate::SettingsEvent::OpenClaudeCode => {
+                    // The sheet opens over the AI Chat window (`SPEC-0368` v2.5 behaviour 39a).
+                    // The project owner, 2026-12-14: the sheet opens over Settings, which stays open.
+                    crate::SettingsEvent::ConnectClaudeAgent => {
+                        let chat = this.ensure_ai_chat(window, cx);
+                        let agents = chat.update(cx, |c, cx| c.ensure_agents(cx));
+                        agents.update(cx, |a, cx| a.open_claude_token_card_over_settings(cx));
+                        view.update(cx, |v, cx| v.show_token_sheet(agents, cx));
+                    }
+                    crate::SettingsEvent::FindAgents => {
                         this.settings = None;
-                        this.open_claude_code_terminal(window, cx);
+                        let chat = this.ensure_ai_chat(window, cx);
+                        this.show_ai_chat = true;
+                        chat.update(cx, |c, cx| c.open_find_agents(window, cx));
+                    }
+                    crate::SettingsEvent::EditAgentConfiguration(file) => {
+                        this.settings = None;
+                        if file.is_file() {
+                            this.open(file, window, cx);
+                        } else {
+                            this.status = Some(format!("{} does not exist yet", file.display()));
+                        }
                     }
                 }
                 cx.notify();
@@ -8660,6 +8783,33 @@ impl WorkbenchView {
         self.settings.clone()
     }
 
+    /// Whether Settings stepped aside for the Connect sheet's private terminal tab.
+    pub fn settings_stepped_aside(&self) -> bool {
+        self.settings_aside.is_some()
+    }
+
+    /// Settings steps aside while the Connect sheet over it opens its private terminal tab, so
+    /// the tab is in front (the project owner, 2026-12-14, way (a)).
+    pub(crate) fn step_settings_aside(&mut self, cx: &mut Context<Self>) {
+        if let Some(view) = self.settings.as_ref()
+            && view.read(cx).token_sheet_open(cx)
+        {
+            self.settings_aside = self.settings.take();
+            cx.notify();
+        }
+    }
+
+    /// Brings Settings back with its sheet; `false` when it had not stepped aside.
+    pub(crate) fn restore_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(view) = self.settings_aside.take() else {
+            return false;
+        };
+        window.focus(&view.read(cx).focus());
+        self.settings = Some(view);
+        cx.notify();
+        true
+    }
+
     /// The theme popup, if it is open.
     pub fn themes_popup(&self) -> Option<Entity<crate::ThemesView>> {
         self.themes.clone()
@@ -8802,7 +8952,7 @@ impl WorkbenchView {
     /// Opens the branch popup under the branch widget (SPEC-0068 behaviour 1).
     pub fn open_branches(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // The host repository's branches (SPEC-0318 v2 detail 7).
-        if self.remote_project.is_some() {
+        if self.files_elsewhere() {
             self.remote_open_branches(window, cx);
             return;
         }
@@ -9128,7 +9278,12 @@ impl WorkbenchView {
 
     /// Reads the branch, ahead/behind and the waiting operation again (v3 behaviour 10).
     pub fn refresh_branch(&mut self) {
-        if let Some(r) = &self.remote_project {
+        // A `local://` folder's repository is this machine's (`SPEC-0317` v15.4 detail 7).
+        if let Some(r) = self
+            .remote_project
+            .as_ref()
+            .filter(|_| self.files_elsewhere())
+        {
             self.branch = r.host.branch.clone();
             return;
         }
@@ -9546,7 +9701,7 @@ impl WorkbenchView {
                 return;
             }
             // F6 moves the tree's selection, a file or a folder (SPEC-0275 v22 behaviour 49).
-            if actions.iter().any(|a| a == "Move") && self.remote_project.is_none() {
+            if actions.iter().any(|a| a == "Move") && !self.files_elsewhere() {
                 if root || paths.len() > 1 {
                     self.status = Some(menus::ONE_TO_MOVE.into());
                     cx.notify();
@@ -9837,9 +9992,24 @@ impl WorkbenchView {
             self.toggle_tool_window(ToolWindow::Cockpit, window, cx);
             return true;
         }
+        // The Knowledge tool window (SPEC-0372 v1.3 behaviour 33).
+        if id == "FerrisIDEA.Knowledge" {
+            self.toggle_tool_window(ToolWindow::Knowledge, window, cx);
+            return true;
+        }
+        // The Memory tool window (SPEC-0343 v2 behaviour 17).
+        if id == "FerrisIDEA.Memory" {
+            self.toggle_tool_window(ToolWindow::Memory, window, cx);
+            return true;
+        }
         // The Change Sets tool window (SPEC-0340 v3 behaviour 35).
         if id == "FerrisIDEA.ChangeSets" {
             self.toggle_tool_window(ToolWindow::ChangeSets, window, cx);
+            return true;
+        }
+        // The Session History tool window (SPEC-0344 v2 behaviour 17).
+        if id == "FerrisIDEA.SessionHistory" {
+            self.toggle_tool_window(ToolWindow::SessionHistory, window, cx);
             return true;
         }
         // The Notifications tool window (SPEC-0061 v17 behaviour 64).
@@ -10014,6 +10184,10 @@ impl WorkbenchView {
             "Remote.ShareProject" => self.open_share_dialog(window, cx),
             // SPEC-0323 v7 behaviour 48.
             "Remote.JoinByLink" => self.open_join_dialog(window, cx),
+            // SPEC-0376 behaviours 1, 11.
+            "Remote.PairDevice" => self.open_pair_dialog(window, cx),
+            "Remote.AccessOff" => self.remote_access_off(cx),
+            "Remote.Devices" => self.open_devices_dialog(window, cx),
             // SPEC-0323 v9 behaviour 61.
             "Room.ShowHistory" => self.open_room_history(window, cx),
             // SPEC-0323 v8 behaviour 54.
@@ -10192,6 +10366,9 @@ impl WorkbenchView {
             "FerrisIDEA.StopUiAutomation" => {
                 crate::semantics::emergency_stop(ferris_idea_uidriver::StopSource::Menu, window, cx)
             }
+            // The person's emergency stop of every agent (SPEC-0367 behaviours 4, 5).
+            "FerrisIDEA.StopAllAgents" => self.set_agents_stop(true, cx),
+            "FerrisIDEA.ResumeAgents" => self.set_agents_stop(false, cx),
             "About" => self.show_about(window, cx),
             "UpdateCopyright" => self.update_copyright_dialog(window, cx),
             "ChangeSignature" => self.open_change_signature(window, cx),
@@ -11709,9 +11886,24 @@ impl WorkbenchView {
                 let v = self.cockpit.tool.clone()?;
                 self.headed(w, Vec::new(), Vec::new(), v, focused, cx)
             }
+            // What agents keep between sessions (SPEC-0343 v2 behaviour 17).
+            ToolWindow::Memory => {
+                let v = self.memory.tool.clone()?;
+                self.headed(w, Vec::new(), Vec::new(), v, focused, cx)
+            }
+            // The project's knowledge graph (SPEC-0372 v1.3 behaviour 33).
+            ToolWindow::Knowledge => {
+                let v = self.knowledge.tool.clone()?;
+                self.headed(w, Vec::new(), Vec::new(), v, focused, cx)
+            }
             // An agent's change sets to review (SPEC-0340 v3 behaviour 35).
             ToolWindow::ChangeSets => {
                 let v = self.change_sets.tool.clone()?;
+                self.headed(w, Vec::new(), Vec::new(), v, focused, cx)
+            }
+            // The agents' recorded sessions (SPEC-0344 v2 behaviour 17).
+            ToolWindow::SessionHistory => {
+                let v = self.session_history.tool.clone()?;
                 self.headed(w, Vec::new(), Vec::new(), v, focused, cx)
             }
             // The status bar's notes with Clear All (SPEC-0061 v17 behaviour 64).
@@ -11824,6 +12016,12 @@ impl WorkbenchView {
             .map(|(i, field, _)| (*i, field.clone()));
         let ai_on = crate::appearance::ide_settings(cx).ai.enabled;
         let shared = self.shared_terminal_tabs(cx);
+        // A private tab shows a lock before its name (SPEC-0368 behaviour 12a).
+        let private: Vec<bool> = self
+            .terminals
+            .iter()
+            .map(|t| t.panes.iter().any(|p| p.view.read(cx).is_private()))
+            .collect();
         // A content tab per shell in the shared header (SPEC-0061 v4 behaviours 9 and 10).
         let mut tabs: Vec<gpui::AnyElement> = self
             .terminal_tab_labels(cx)
@@ -11832,6 +12030,18 @@ impl WorkbenchView {
             .map(|(i, name)| {
                 let on = i == shown;
                 crate::metrics::header_tab(("terminal-tab", i), on, focused)
+                    .when(private.get(i).copied().unwrap_or(false), |d| {
+                        d.child(
+                            div()
+                                .relative()
+                                .semantics(
+                                    crate::semantics::Semantics::new(crate::semantics::Role::Image)
+                                        .name("Private")
+                                        .test_id(format!("terminal-tab-private-{i}")),
+                                )
+                                .child(icon("ferris-idea/lock")),
+                        )
+                    })
                     .map(|d| match &renaming {
                         Some((r, field)) if *r == i => d.child(
                             div()
@@ -11991,6 +12201,10 @@ impl WorkbenchView {
         }
         // The host and the connection of a remote project (SPEC-0317 v3 behaviour 6).
         if let Some(widget) = self.remote_widget(cx) {
+            bar = bar.child(widget);
+        }
+        // Devices may reach this project (SPEC-0376 behaviour 10).
+        if let Some(widget) = self.remote_access_widget(cx) {
             bar = bar.child(widget);
         }
         // Sessions that need the person while the AI Chat window is hidden (SPEC-0363
@@ -13126,6 +13340,30 @@ impl Render for WorkbenchView {
                     div()
                         .absolute()
                         .top(px(toolbar_height() + 100.))
+                        .left_0()
+                        .right_0()
+                        .flex()
+                        .justify_center()
+                        .child(dialog),
+                )
+            })
+            .when_some(self.devices_dialog_element(cx), |d, dialog| {
+                d.child(
+                    div()
+                        .absolute()
+                        .top(px(toolbar_height() + 60.))
+                        .left_0()
+                        .right_0()
+                        .flex()
+                        .justify_center()
+                        .child(dialog),
+                )
+            })
+            .when_some(self.pair_dialog_element(cx), |d, dialog| {
+                d.child(
+                    div()
+                        .absolute()
+                        .top(px(toolbar_height() + 60.))
                         .left_0()
                         .right_0()
                         .flex()

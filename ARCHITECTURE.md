@@ -108,6 +108,7 @@ graph TD
   host --> languages
   host --> vcs
   http-script --> sandbox
+  identity --> win-acl
   languages --> debugger
   languages --> ui
   mcp --> ai
@@ -116,6 +117,7 @@ graph TD
   mcp --> formats
   mcp --> http-script
   mcp --> languages
+  mcp --> netguard
   mcp --> nosql
   mcp --> plugins
   mcp --> profiler
@@ -124,6 +126,8 @@ graph TD
   mcp --> vcs
   mcp --> web
   mobile --> pairing
+  netguard --> operations
+  netguard --> sandbox
   nosql --> database
   pairing --> session
   plugins --> core
@@ -137,6 +141,7 @@ graph TD
   ui --> core
   vault --> win-acl
   vcs --> remote
+  web --> identity
   web --> session
   workbench --> ai
   workbench --> claude-link
@@ -178,6 +183,7 @@ graph TD
 | `crates/mobile` | `ferris-idea-mobile` | shared core of the mobile apps (ADR-0029, `SPEC-0326`): pair with a machine running `ferris-idea serve --pair`, list and read the files of its project; keys go through the platform keychain | `uniffi` bindings for Swift and Kotlin; allows `unsafe` for the generated bindings. Besides it, `unsafe` is only in `crates/win-acl` (Windows access lists, ADR-0036 D3) and in the binary crate `crates/app`, which does not apply the workspace lints (process start-up and macOS AppKit calls, six files); `crates/win-acl/tests/no_unsafe_elsewhere.rs` keeps it so |
 | `crates/win-acl` | `ferris-idea-win-acl` | owner-only files and folders on Windows (ADR-0036 decision 3.1, D3): creates them with a protected access control list that has one entry for the current user, restricts existing ones, checks a file the user brings (TLS key); empty on other systems | `windows-sys` (pinned); the only crate whose own code may use `unsafe`, in one module, every block with a `SAFETY:` comment |
 | `crates/uidriver` | `ferris-idea-uidriver` | UI driver (ADR-0027, `SPEC-0319`): semantic tree in AccessKit's schema, locators by role, name and test id, waits on presented frames, actions, assertions, traces and audit without content, the security rules of external driving (right `ui`, effects, reserved elements, emergency stop) | toolkit-free; the window feeds it trees and delivers its input |
+| `crates/operations` | `ferris-idea-operations` | operating Ferris IDEA for an organisation (`SPEC-0386`, ADR-0045): the self-host configuration with secure defaults; later the export, compute budgets, AI per organisation and the provider control plane | `toml`; owner checks through `nix` |
 | `crates/sandbox` | `ferris-idea-sandbox` | sandbox for agent processes (`SPEC-0347`, M19.9): policy of read and write roots and hosts, Seatbelt profile for `sandbox-exec` on macOS, the Linux launcher `ferris-idea-sandbox-launch` (user and network namespace, Landlock ABI 9), the allowlist proxy for `CONNECT`; refuses to start a process it cannot sandbox | `landlock` (Linux), `nix` |
 | `crates/profiler` | `ferris-idea-profiler` | CPU and memory profiles as call trees (`SPEC-0120`, `SPEC-0250`–`SPEC-0252`) | `/usr/bin/sample` (macOS), `perf` (Linux), `cProfile`, JDK Flight Recorder |
 | `crates/plugins` | `ferris-idea-plugins` | plugins as sandboxed WebAssembly modules (`SPEC-0104`, ADR-0016) | `wasmi` with fuel and memory limits; host functions only as granted: read the project (`SPEC-0156`), connect to the picked profile's host and port (`SPEC-0314`, ADR-0024) |

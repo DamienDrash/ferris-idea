@@ -592,3 +592,105 @@ fn kubernetes_g_live() {
     assert!(out.output.contains("sleep 3600"), "{out:?}");
     kube_run(&k, &["delete", "namespace", ns, "--wait=false"], None);
 }
+
+/// SPEC-0371 AK-8: a small image-based dev container starts on the real engine, its
+/// `postCreateCommand` runs in the workspace folder and sees the project, and a second start gives
+/// a new container. The project lives below the home folder, which VM engines such as Lima share.
+#[test]
+fn devcontainer_live() {
+    use ferris_idea_containers::devcontainer::up::{Isolation, down, up};
+    let Some(host) = engine() else {
+        eprintln!("skipped: FERRIS_IDEA_TEST_DOCKER not set or not reachable");
+        return;
+    };
+    let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
+        eprintln!("skipped: no HOME");
+        return;
+    };
+    let project = home
+        .join(".cache")
+        .join(format!("ferris-idea-live-devc-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&project);
+    std::fs::create_dir_all(project.join(".devcontainer")).unwrap();
+    std::fs::write(project.join("marker.txt"), "here\n").unwrap();
+    let file = project.join(".devcontainer/devcontainer.json");
+    std::fs::write(
+        &file,
+        r#"{
+          // SPEC-0371 AK-8
+          "image": "busybox:1.36.1",
+          "forwardPorts": [8080],
+          "postCreateCommand": "pwd && cat marker.txt",
+        }"#,
+    )
+    .unwrap();
+    let plan = ferris_idea_containers::devcontainer::plan(&project, &file).unwrap();
+    let first = up(&host, &plan, Isolation::Prefer).unwrap();
+    let out = &first.steps[0].output;
+    assert!(
+        out.contains(&plan.workspace_folder) && out.contains("here"),
+        "{out}"
+    );
+    assert_eq!(first.ports.len(), 1);
+    assert!(
+        first.ports[0].starts_with("127.0.0.1:"),
+        "{:?}",
+        first.ports
+    );
+    let second = up(&host, &plan, Isolation::Prefer).unwrap();
+    assert_ne!(first.container, second.container);
+    assert!(down(&host, &plan).unwrap());
+    let _ = std::fs::remove_dir_all(&project);
+}
+
+/// SPEC-0371 v4 AK-10 live: a dev container from `build.dockerfile` is built on the real engine
+/// from a context without its ignored files, and its command sees what the Dockerfile copied.
+#[test]
+fn devcontainer_build_live() {
+    use ferris_idea_containers::devcontainer::up::{Isolation, down, up};
+    let Some(host) = engine() else {
+        eprintln!("skipped: FERRIS_IDEA_TEST_DOCKER not set or not reachable");
+        return;
+    };
+    let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
+        eprintln!("skipped: no HOME");
+        return;
+    };
+    let project = home
+        .join(".cache")
+        .join(format!("ferris-idea-live-devb-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&project);
+    std::fs::create_dir_all(project.join(".devcontainer")).unwrap();
+    std::fs::create_dir_all(project.join("target")).unwrap();
+    std::fs::write(project.join("target/secret"), "never sent\n").unwrap();
+    std::fs::write(project.join("baked.txt"), "baked\n").unwrap();
+    std::fs::write(project.join(".dockerignore"), "target\n").unwrap();
+    std::fs::write(
+        project.join(".devcontainer/Dockerfile"),
+        "FROM busybox:1.36.1\nCOPY . /ctx/\nRUN test ! -e /ctx/target/secret\n",
+    )
+    .unwrap();
+    let file = project.join(".devcontainer/devcontainer.json");
+    std::fs::write(
+        &file,
+        r#"{"build": {"dockerfile": "Dockerfile", "context": ".."},
+            "postCreateCommand": "cat /ctx/baked.txt"}"#,
+    )
+    .unwrap();
+    let plan = ferris_idea_containers::devcontainer::plan(&project, &file).unwrap();
+    let started = up(&host, &plan, Isolation::Prefer).unwrap();
+    assert!(started.steps[0].output.contains("baked"), "{started:?}");
+    // SPEC-0371 v8 AK-15: the build ran in the engine's default runtime, and the start says so.
+    // Without gVisor the container's runtime is that default too.
+    let built = started
+        .build_runtime
+        .clone()
+        .expect("a build names its runtime");
+    assert!(!built.is_empty(), "{started:?}");
+    if started.runtime != "runsc" {
+        assert_eq!(built, started.runtime, "{started:?}");
+    }
+    assert!(down(&host, &plan).unwrap());
+    let _ = host.remove_image(&started.name);
+    let _ = std::fs::remove_dir_all(&project);
+}

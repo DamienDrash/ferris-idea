@@ -378,9 +378,148 @@ pub fn safe_start_mode(offered: &[Offer], current: Option<&str>) -> Option<Strin
         .filter(|id| Some(id.as_str()) != current)
 }
 
+/// A configured agent's adapter record and limits in words (`SPEC-0348` v9.3 behaviour 59):
+/// how it is connected, a headless CLI's or terminal agent's network (v9.5), the features it denies, its tool kinds when
+/// restricted and its budget.
+pub fn record_words(def: &ferris_idea_core::agent_host::AgentDef) -> String {
+    use ferris_idea_core::agent_host::adapter::{self, Connection, Effective};
+    let record = adapter::record(def);
+    let effective = Effective::of(def);
+    let mut parts = vec![match record.connection {
+        Connection::HeadlessCli => "Headless CLI, runs one prompt".to_owned(),
+        Connection::ConfinedTerminal => "Terminal agent, in a confined terminal".to_owned(),
+        _ => "ACP agent".to_owned(),
+    }];
+    if let Some(h) = def.adapter.confined() {
+        parts.push(if h.hosts.is_empty() {
+            "no network".to_owned()
+        } else {
+            format!("HTTPS to {}", h.hosts.join(", "))
+        });
+    }
+    let denied: Vec<String> = record
+        .features
+        .iter()
+        .filter(|f| !effective.allows(**f))
+        .map(|f| f.to_string().replace('_', " "))
+        .collect();
+    if !denied.is_empty() {
+        parts.push(format!("without {}", denied.join(", ")));
+    }
+    if effective.tool_kinds.is_some() {
+        let kinds = effective.kinds_words();
+        parts.push(if kinds == "no tool calls" {
+            kinds
+        } else {
+            format!("tools: {kinds}")
+        });
+    }
+    if let Some(b) = effective.budget_micros {
+        parts.push(format!("budget {}", dollars(b)));
+    }
+    parts.join(" · ")
+}
+
+/// Millionths of a US dollar as dollars, with at least two decimals and no trailing zeros
+/// beyond them.
+pub(crate) fn dollars(micros: u64) -> String {
+    let mut text = format!("{}.{:06}", micros / 1_000_000, micros % 1_000_000);
+    while text.ends_with('0') && text.len() > text.find('.').unwrap_or(0) + 3 {
+        text.pop();
+    }
+    format!("${text}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `SPEC-0348` v9.3 AK-27: a configured agent's record and limits in words.
+    #[test]
+    fn records_and_limits_are_words() {
+        use ferris_idea_core::agent_host::adapter::{AdapterSettings, Feature};
+        use ferris_idea_core::agent_host::headless::HeadlessSettings;
+        let def =
+            |command: &str, adapter: AdapterSettings| ferris_idea_core::agent_host::AgentDef {
+                id: "a".into(),
+                name: None,
+                command: command.into(),
+                args: vec![],
+                env: vec![],
+                sandbox: Default::default(),
+                env_from_vault: Default::default(),
+                worktree: true,
+                adapter,
+            };
+        let headless = |hosts: &[&str]| {
+            Some(HeadlessSettings {
+                hosts: hosts.iter().map(|h| (*h).to_owned()).collect(),
+            })
+        };
+        let words: Vec<String> = [
+            def(
+                "/bin/sh",
+                AdapterSettings {
+                    deny: vec![Feature::Modes, Feature::IdeTools],
+                    tool_kinds: Some(vec!["read".into(), "search".into()]),
+                    budget_micros: Some(5000),
+                    ..Default::default()
+                },
+            ),
+            def(
+                "/bin/sh",
+                AdapterSettings {
+                    tool_kinds: Some(vec![]),
+                    budget_micros: Some(2_500_000),
+                    ..Default::default()
+                },
+            ),
+            def("/bin/sh", AdapterSettings::default()),
+            def(
+                "/opt/bin/codex",
+                AdapterSettings {
+                    headless: headless(&["api.example.com", "auth.example.com"]),
+                    ..Default::default()
+                },
+            ),
+            def(
+                "/opt/bin/claude",
+                AdapterSettings {
+                    headless: headless(&[]),
+                    ..Default::default()
+                },
+            ),
+            def(
+                "/bin/sh",
+                AdapterSettings {
+                    terminal: headless(&[]),
+                    ..Default::default()
+                },
+            ),
+            def(
+                "/opt/bin/agent",
+                AdapterSettings {
+                    terminal: headless(&["api.example.com"]),
+                    ..Default::default()
+                },
+            ),
+        ]
+        .iter()
+        .map(record_words)
+        .collect();
+        assert_eq!(
+            words,
+            [
+                "ACP agent · without modes, ide tools · tools: read, search · budget $0.005",
+                "ACP agent · no tool calls · budget $2.50",
+                "ACP agent",
+                "Headless CLI, runs one prompt · HTTPS to api.example.com, auth.example.com",
+                "Headless CLI, runs one prompt · no network",
+                "Terminal agent, in a confined terminal · no network",
+                "Terminal agent, in a confined terminal · HTTPS to api.example.com",
+            ]
+        );
+    }
 
     fn offers(list: &[(&str, &str)]) -> Vec<Offer> {
         list.iter()

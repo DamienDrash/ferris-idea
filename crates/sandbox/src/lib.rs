@@ -24,7 +24,7 @@ pub mod seatbelt;
 #[cfg(target_os = "linux")]
 pub mod seccomp;
 
-pub use policy::{HostName, HostRule, Policy, Problem, ValidPolicy};
+pub use policy::{HostName, HostRule, MAX_SOCKET_PATH, Policy, Problem, ValidPolicy};
 pub use proxy::{AllowlistProxy, Decision};
 
 /// Exit code of the Linux launcher when it refuses (behaviour 8).
@@ -228,6 +228,13 @@ pub struct Summary {
     /// Whether the process may use the person's login keychain (behaviour 9b, v3.7).
     #[serde(default)]
     pub keychain: bool,
+    /// The one Unix socket the process may bind and connect to (behaviour 9c, v3.10).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unix_socket: Option<PathBuf>,
+    /// Whether the process may connect to the host's one socket (behaviour 9d, v3.11). Only
+    /// whether: the path never goes into the summary, the start entry or a log.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub connect_socket: bool,
     /// The proxy's decisions so far.
     pub decisions: Vec<Decision>,
     /// On Linux the layers the launcher applied and the protections each gives (v3 behaviour
@@ -478,6 +485,8 @@ impl SandboxedChild {
             proxy_port: self.proxy.as_ref().map(AllowlistProxy::port),
             listen_loopback: self.policy.listen_loopback(),
             keychain: self.policy.keychain().is_some(),
+            unix_socket: self.policy.unix_socket().map(Path::to_path_buf),
+            connect_socket: self.policy.connect_socket().is_some(),
             decisions: self
                 .proxy
                 .as_ref()

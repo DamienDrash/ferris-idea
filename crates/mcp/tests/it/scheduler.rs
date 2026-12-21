@@ -309,3 +309,51 @@ async fn only_the_person_makes_a_task_unmetered() {
     assert!(s.task("sub").unwrap().unmetered);
     assert!(!s.task("nightly").unwrap().unmetered);
 }
+
+/// SPEC-0342 v6 AK-8a: `schedule_configure` sets and removes a named time zone; an unknown or
+/// malformed zone and contradicting arguments are refused.
+#[tokio::test]
+async fn schedule_configure_sets_a_named_time_zone() {
+    let (mut client, root) = connect_exact(&[Grant::Settings], |s, _| s).await;
+    for (args, says) in [
+        (json!({"time_zone": "../etc/passwd"}), "no time zone name"),
+        (
+            json!({"time_zone": "Nowhere/Atlantis"}),
+            "no time zone file",
+        ),
+        (
+            json!({"time_zone": "UTC", "no_time_zone": true}),
+            "contradict",
+        ),
+        (
+            json!({"time_zone": "UTC", "utc_offset_minutes": 60}),
+            "not both",
+        ),
+    ] {
+        let r = client.call("schedule_configure", args.clone()).await;
+        assert!(
+            is_error(&r) && error_message(&r).contains(says),
+            "{args}: {r}"
+        );
+    }
+    if ferris_idea_core::scheduler::zone::load("Europe/Berlin").is_err() {
+        return; // a system without zone files (Windows)
+    }
+    let set = json!({"time_zone": "Europe/Berlin", "dry_run": false});
+    json_text(&client.call("schedule_configure", set).await);
+    let s = load_schedule(&config_file(&root), &root).schedule;
+    assert_eq!(s.time_zone.as_deref(), Some("Europe/Berlin"));
+    assert_eq!(s.utc_offset_minutes, 0);
+    let list = json_text(&client.call("schedule_list", json!({})).await);
+    assert_eq!(list["config"]["time_zone"], "Europe/Berlin", "{list}");
+    json_text(
+        &client
+            .call(
+                "schedule_configure",
+                json!({"no_time_zone": true, "utc_offset_minutes": 60, "dry_run": false}),
+            )
+            .await,
+    );
+    let s = load_schedule(&config_file(&root), &root).schedule;
+    assert_eq!((s.time_zone, s.utc_offset_minutes), (None, 60));
+}

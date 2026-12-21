@@ -133,6 +133,9 @@ pub struct CommitView {
     author: Entity<EditorView>,
     /// The repository of a remote project's host (`SPEC-0318` v2 detail 7).
     remote: Option<crate::workbench_view::HostCall>,
+    /// The repository is the backend's, but its files are on this machine (`SPEC-0317` v15
+    /// detail 2): changelists and the message history are kept here as in a local project.
+    files_here: bool,
     /// A refresh of the host's status is due.
     refresh_wanted: bool,
     /// The open list of Commit Message History (v10 behaviour 22).
@@ -222,6 +225,7 @@ impl CommitView {
             lists: Changelists::default(),
             lists_problem: None,
             lists_stamp: None,
+            files_here: false,
             current_list: None,
             list_strip: None,
             list_name,
@@ -271,6 +275,10 @@ impl CommitView {
                             this.last = last;
                             this.list = CommitList::from_status(&status, Some(&this.list))
                                 .with_unsaved(&this.unsaved, Some(&this.list));
+                            // The changelists of files on this machine follow the status.
+                            if this.files_here {
+                                this.read_lists(&[]);
+                            }
                         }
                         Err(e) => this.note = Some((e, false)),
                     }
@@ -283,6 +291,19 @@ impl CommitView {
         })
         .detach();
         cx.notify();
+    }
+
+    /// Keeps changelists and the commit message history of a repository the backend reads, for
+    /// a project whose files are on this machine (`SPEC-0317` v15 detail 2).
+    pub fn set_files_here(&mut self, on: bool) {
+        self.files_here = on;
+        self.refresh_wanted = true;
+    }
+
+    /// Whether the project's files are on another machine: no changelists or message history
+    /// there yet (`SPEC-0335` behaviour 18).
+    fn files_elsewhere(&self) -> bool {
+        self.remote.is_some() && !self.files_here
     }
 
     /// Whether the view shows a remote project's host repository.
@@ -366,7 +387,7 @@ impl CommitView {
             cx.notify();
             return;
         }
-        if self.remote.is_some() {
+        if self.files_elsewhere() {
             cx.emit(CommitEvent::Status(
                 crate::commit_model::NO_REMOTE_MESSAGE_HISTORY.into(),
             ));
@@ -469,7 +490,7 @@ impl CommitView {
     fn rows_folded(&self, folded: &BTreeSet<String>) -> Vec<Row> {
         let modules = &self.modules;
         let module_of = |p: &str| modules.get(p).cloned().unwrap_or_default();
-        if self.remote.is_some() {
+        if self.files_elsewhere() {
             return self
                 .list
                 .rows(self.group_by, &module_of, &self.root_name(), folded);
@@ -798,7 +819,7 @@ impl CommitView {
         let paths = self.list.selected();
         // The message joins the history before the commit runs, so a commit a hook blocks or
         // Git refuses keeps it (v10 behaviour 22). The message itself is never logged or shown.
-        if self.remote.is_none()
+        if !self.files_elsewhere()
             && crate::commit_model::remembers_message(self.amend, paths.len())
             && crate::goto_model::refresh_local_state_ignore(&self.root)
             && let Err(e) =
@@ -964,7 +985,7 @@ impl CommitView {
             };
             bar = bar.child(self.tool(control, key, on, cx));
         }
-        if self.remote.is_none() {
+        if !self.files_elsewhere() {
             bar = bar.child(self.tool(
                 declared!(COMMIT_TOOLBAR, "commit-tool-changelists"),
                 "general/moreVertical",

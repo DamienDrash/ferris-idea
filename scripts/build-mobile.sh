@@ -26,14 +26,27 @@ bindgen() {
     --library "$target_dir/debug/libferris_idea_mobile.dylib" --language "$1" --out-dir "$2"
 }
 
+fonts() {
+  # JetBrains Mono for code in the apps, the desktop's own copy with its licence (OFL-1.1,
+  # SPEC-0382 behaviour 3). $1: folder for the font files, $2: folder for the licence.
+  local src=crates/workbench/fonts
+  mkdir -p "$1" "$2"
+  cp "$src/JetBrainsMono-Regular.ttf" "$1/jetbrains_mono_regular.ttf"
+  cp "$src/JetBrainsMono-Bold.ttf" "$1/jetbrains_mono_bold.ttf"
+  cp "$src/OFL.txt" "$2/JetBrainsMono-OFL.txt"
+}
+
 ios() {
   local out=mobile/ios/Generated
   rm -rf "$out"
   mkdir -p "$out/headers"
+  fonts "$out/Fonts" "$out/Fonts"
   for t in aarch64-apple-ios aarch64-apple-ios-sim; do
     cargo build -p ferris-idea-mobile ${flag[@]+"${flag[@]}"} --target "$t"
   done
   bindgen swift "$out"
+  # The desktop's New UI icons as an asset catalogue (SPEC-0382 behaviour 4).
+  python3 -I scripts/mobile-icons.py "$out/Icons.xcassets"
   cp "$out"/ferris_idea_mobileFFI.h "$out/headers/"
   cp "$out"/ferris_idea_mobileFFI.modulemap "$out/headers/module.modulemap"
   xcodebuild -create-xcframework \
@@ -68,11 +81,14 @@ android() {
   cargo build -p ferris-idea-mobile ${flag[@]+"${flag[@]}"} --target aarch64-linux-android "$@"
   cp "$target_dir/aarch64-linux-android/$profile/libferris_idea_mobile.so" "$out/jniLibs/arm64-v8a/"
   bindgen kotlin "$out/kotlin"
+  # CPython for the local mode (SPEC-0379): the pinned python.org release, checked by digest.
+  scripts/fetch-android-python.sh
   echo "built: aarch64-linux-android -> $out"
 }
 
 android_apk() {
-  # The app needs Gradle 8.9 or later and JDK 17; nothing is downloaded but its dependencies.
+  # The app needs Gradle 8.9 or later and JDK 17; nothing is downloaded but its dependencies and
+  # the pinned CPython release (scripts/fetch-android-python.sh).
   local gradle="${GRADLE:-gradle}"
   command -v "$gradle" >/dev/null || { echo "no gradle on PATH (8.9 or later)" >&2; exit 1; }
   android

@@ -1,12 +1,509 @@
-//! The debugger tools of the MCP server: sessions, stepping, breakpoints, variables, memory,
-//! threads and hot swap. Moved out of `lib.rs` without a change (ROADMAP M8.8).
+//! The debugger tools of the MCP server: the known debug adapters, sessions, stepping, breakpoints,
+//! variables, memory, threads and hot swap. Moved out of `lib.rs` without a change (ROADMAP M8.8).
 
 use crate::*;
+
+/// The tools of this module split into one capability per operation (`SPEC-0361` v3.2
+/// behaviours 25, 31): every value needs the `debug` right, as the tool checks it first; `wait`
+/// resumes nothing.
+#[rustfmt::skip]
+pub(crate) const TOOL_SPLITS: &[crate::capabilities::Split] = {
+    use crate::capabilities::{bound, split};
+    use crate::effects::{Change as C, DEBUG, Dry};
+    const RESUMES: &[C] = &[C::Ide, C::Processes];
+    &[split("debug_resume", "action", &[
+        bound("continue", Some("continue"), RESUMES, Dry::None, &[], &[DEBUG]),
+        bound("next", Some("next"), RESUMES, Dry::None, &[], &[DEBUG]),
+        bound("step_in", Some("step_in"), RESUMES, Dry::None, &[], &[DEBUG]),
+        bound("step_out", Some("step_out"), RESUMES, Dry::None, &[], &[DEBUG]),
+        bound("force_next", Some("force_next"), RESUMES, Dry::None, &[], &[DEBUG]),
+        bound("step_in_target", Some("step_in_target"), RESUMES, Dry::None, &[], &[DEBUG]),
+        bound("step_out_block", Some("step_out_block"), RESUMES, Dry::None, &[], &[DEBUG]),
+        bound("resume_all", Some("resume_all"), RESUMES, Dry::None, &[], &[DEBUG]),
+        bound("wait", Some("wait"), &[], Dry::None, &[], &[DEBUG]),
+    ])]
+};
+
+/// At most this many debug sessions are open at once.
+const MAX_DEBUG_SESSIONS: usize = 4;
+
+/// Waits for `session` to stop or end, remembers the stopped thread and describes the state with
+/// the output so far (as `debug_resume` answers).
+fn debug_state(
+    session: &mut ferris_idea_debugger::DebugSession,
+    thread: &mut Option<i64>,
+    wait: std::time::Duration,
+) -> Result<serde_json::Value, String> {
+    let mut state = session
+        .wait_state(wait, DEBUG_FRAMES)
+        .map_err(|e| e.to_string())?;
+    name_exception(session, &mut state);
+    *thread = match &state {
+        ferris_idea_debugger::StopState::Stopped { thread_id, .. } => Some(*thread_id),
+        _ => None,
+    };
+    Ok(serde_json::json!({
+        "state": state,
+        "output": session.output(),
+        "console": session.console(),
+    }))
+}
+
+/// A breakpoint for `debug_start`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct DebugBreakpointArg {
+    /// Workspace-relative source file.
+    pub path: String,
+    /// 1-based line.
+    pub line: u64,
+    /// Stop only when this expression is true.
+    pub condition: Option<String>,
+    /// Stop only on this hit count (adapter syntax, e.g. `3` or `>= 3`).
+    pub hit_condition: Option<String>,
+    /// Log this message (`{expr}` interpolated) instead of stopping.
+    pub log_message: Option<String>,
+    /// false keeps the breakpoint out of the session, like a switched-off one (default true).
+    pub enabled: Option<bool>,
+}
+
+/// A line breakpoint of `debug_breakpoints`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct DebugLineBreakpointArg {
+    /// 1-based line.
+    pub line: u64,
+    /// Stop only when this expression is true.
+    pub condition: Option<String>,
+    /// Stop only on this hit count (adapter syntax, e.g. `3` or `>= 3`).
+    pub hit_condition: Option<String>,
+    /// Log this message (`{expr}` interpolated) instead of stopping.
+    pub log_message: Option<String>,
+    /// false keeps the breakpoint out of the session, like a switched-off one (default true).
+    pub enabled: Option<bool>,
+}
+
+/// Arguments of `debug_breakpoints`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct DebugBreakpointsArgs {
+    /// Session id.
+    pub session: u64,
+    /// Workspace-relative source file whose line breakpoints are replaced; omitted: only list.
+    pub path: Option<String>,
+    /// The file's line breakpoints from now on (empty: none). Needs `path`.
+    pub breakpoints: Option<Vec<DebugLineBreakpointArg>>,
+}
+
+/// The line breakpoint a debugging tool was given; text that is empty counts as not given.
+fn source_breakpoint(
+    line: u64,
+    condition: Option<String>,
+    hit_condition: Option<String>,
+    log_message: Option<String>,
+) -> ferris_idea_debugger::SourceBreakpoint {
+    let text = |s: Option<String>| s.filter(|s| !s.trim().is_empty());
+    ferris_idea_debugger::SourceBreakpoint {
+        line,
+        condition: text(condition),
+        hit_condition: text(hit_condition),
+        log_message: text(log_message),
+        ..Default::default()
+    }
+}
+
+/// The exception and function breakpoints a debugging tool was given (`SPEC-0146` behaviour 6),
+/// on top of `base` (the workspace's saved ones, or none): what is not given stays as in `base`.
+fn special_breakpoints(
+    mut base: ferris_idea_debugger::SpecialBreakpoints,
+    exception_breakpoints: Option<&str>,
+    exception_types: Option<&str>,
+    function_breakpoints: Option<&[String]>,
+) -> Result<ferris_idea_debugger::SpecialBreakpoints, McpError> {
+    match exception_breakpoints {
+        None | Some("") => {}
+        Some("none") => (base.caught, base.uncaught) = (false, false),
+        Some("caught") => (base.caught, base.uncaught) = (true, false),
+        Some("uncaught") => (base.caught, base.uncaught) = (false, true),
+        Some("both") => (base.caught, base.uncaught) = (true, true),
+        Some(other) => {
+            return Err(McpError::invalid_params(
+                format!("exception_breakpoints `{other}`: caught, uncaught, both or none"),
+                None,
+            ));
+        }
+    }
+    if let Some(types) = exception_types {
+        base.exception_condition = types.trim().to_owned();
+    }
+    if let Some(functions) = function_breakpoints {
+        base.functions = functions
+            .iter()
+            .filter(|n| !n.trim().is_empty())
+            .map(|name| ferris_idea_debugger::FunctionBreakpoint {
+                name: name.trim().to_owned(),
+                ..ferris_idea_debugger::FunctionBreakpoint::default()
+            })
+            .collect();
+    }
+    Ok(base)
+}
+
+/// Names the exception of a stop on one (`SPEC-0146` behaviour 5): `exception: <type or
+/// description>` where the adapter can tell.
+fn name_exception(
+    session: &mut ferris_idea_debugger::DebugSession,
+    state: &mut ferris_idea_debugger::StopState,
+) {
+    if let ferris_idea_debugger::StopState::Stopped {
+        reason, thread_id, ..
+    } = state
+        && reason == "exception"
+        && let Some(info) = session.exception_info(*thread_id)
+    {
+        *reason = format!("exception: {info}");
+    }
+}
+
+/// Arguments of `debug_start`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct DebugStartArgs {
+    /// Workspace-relative program built with debug information.
+    pub program: String,
+    /// Program arguments.
+    pub args: Option<Vec<String>>,
+    /// Workspace-relative working directory (default the root).
+    pub cwd: Option<String>,
+    /// Breakpoints set before the program runs.
+    pub breakpoints: Option<Vec<DebugBreakpointArg>>,
+    /// Stop at the program entry (default false).
+    pub stop_on_entry: Option<bool>,
+    /// Path pairs [as built, as on disk] so breakpoints bind when the program was built through a
+    /// symbolic link (see `pending_breakpoints` in the state).
+    pub source_map: Option<Vec<Vec<String>>>,
+    /// Seconds to wait for the first stop or the end (default 30, at most 300).
+    pub wait_seconds: Option<u64>,
+    /// Kotlin (SPEC-0132): the main class (e.g. `demo.MainKt`) of the Gradle or Maven project in the
+    /// folder `program`, debugged with kotlin-debug-adapter; build the project first.
+    pub main_class: Option<String>,
+    /// A script of the `package.json` in the folder `program` (SPEC-0168), run with the package's
+    /// manager (`npm run <script>`) under js-debug; its Node.js child processes are debugged.
+    pub npm_script: Option<String>,
+    /// Go (SPEC-0039 v7): debug the tests of the package `program` (its folder or one of its
+    /// files) with Delve instead of running it. A test function's name (`TestAdd`) runs only that
+    /// one, an empty text all tests of the package; `args` then go to the test binary.
+    pub go_test: Option<String>,
+    /// Stop on exceptions (SPEC-0146): `caught` (every thrown one), `uncaught` or `both`.
+    pub exception_breakpoints: Option<String>,
+    /// Only for these exception types, in the adapter's syntax (e.g. `java.lang.NullPointerException`).
+    pub exception_types: Option<String>,
+    /// Stop on entry of these functions or methods (`main`, `Shapes::area`).
+    pub function_breakpoints: Option<Vec<String>>,
+    /// Also set the workspace's saved breakpoints (`saved_breakpoints`), as the window's Debug
+    /// action does: the line breakpoints with their properties, switched-off ones left out, and
+    /// the saved exception, method and field breakpoints where the arguments above give none
+    /// (default false).
+    pub saved_breakpoints: Option<bool>,
+    /// Only show the launch request (default true); false starts it and needs the `debug` right.
+    pub dry_run: Option<bool>,
+}
+
+/// Whether `program` is debugged as Go (SPEC-0039 v7 behaviour 11): a `.go` file, or a folder
+/// with a `go.mod` or Go files.
+fn is_go_program(program: &std::path::Path) -> bool {
+    if program.extension().is_some_and(|e| e == "go") {
+        return true;
+    }
+    program.join("go.mod").is_file()
+        || std::fs::read_dir(program).is_ok_and(|entries| {
+            entries
+                .flatten()
+                .any(|e| e.path().extension().is_some_and(|x| x == "go"))
+        })
+}
+
+/// The words after `go` that `debug_start` stands for: `run <file or folder> <args>`, or for
+/// `go_test` and a `_test.go` file `test -v [-run ^Name$] <folder> [-args <args>]`.
+fn go_words(program: &std::path::Path, test: Option<&str>, args: &[String]) -> Vec<String> {
+    let file = program.extension().is_some_and(|e| e == "go");
+    let test_file = file
+        && program
+            .file_stem()
+            .is_some_and(|s| s.to_string_lossy().ends_with("_test"));
+    if test.is_none() && !test_file {
+        let mut words = vec!["run".to_owned(), program.display().to_string()];
+        words.extend(args.iter().cloned());
+        return words;
+    }
+    let folder = if file {
+        program.parent().unwrap_or(program)
+    } else {
+        program
+    };
+    let mut words = vec!["test".to_owned(), "-v".to_owned()];
+    if let Some(name) = test.map(str::trim).filter(|n| !n.is_empty()) {
+        // A plain name is that test alone; anything else is go's own pattern.
+        let plain = name.chars().all(|c| c.is_alphanumeric() || c == '_');
+        words.push("-run".into());
+        words.push(if plain {
+            format!("^{name}$")
+        } else {
+            name.to_owned()
+        });
+    }
+    words.push(folder.display().to_string());
+    if !args.is_empty() {
+        words.push("-args".into());
+        words.extend(args.iter().cloned());
+    }
+    words
+}
+
+/// Arguments of `debug_processes`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct DebugProcessesArgs {
+    /// Only processes whose name, command line or id contain this (case-insensitive).
+    pub filter: Option<String>,
+    /// At most this many (default 50).
+    pub limit: Option<usize>,
+}
+
+/// Arguments of `debug_attach`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct DebugAttachArgs {
+    /// `native` (lldb-dap), `python` (debugpy), `node` (js-debug), `java` (java-debug, JDWP) or
+    /// `go` (Delve).
+    pub runtime: String,
+    /// Local process id (native, python, node, go).
+    pub pid: Option<u32>,
+    /// Host of a debug port (default 127.0.0.1 when `port` is given).
+    pub host: Option<String>,
+    /// Debug port: JDWP, `debugpy --listen`, `node --inspect`, a gdb-remote server or a
+    /// `dlv --headless` server (on this machine only).
+    pub port: Option<u16>,
+    /// Breakpoints set right after attaching.
+    pub breakpoints: Option<Vec<DebugBreakpointArg>>,
+    /// Stop on exceptions (SPEC-0146): `caught` (every thrown one), `uncaught` or `both`.
+    pub exception_breakpoints: Option<String>,
+    /// Only for these exception types, in the adapter's syntax.
+    pub exception_types: Option<String>,
+    /// Stop on entry of these functions or methods.
+    pub function_breakpoints: Option<Vec<String>>,
+    /// Seconds to wait for the first stop (default 30, at most 300); the program may go on running.
+    pub wait_seconds: Option<u64>,
+    /// Only show the attach request (default true); false attaches and needs the `debug` right.
+    pub dry_run: Option<bool>,
+}
+
+/// Arguments of `debug_resume`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct DebugResumeArgs {
+    /// Session id from `debug_start`.
+    pub session: u64,
+    /// `continue`, `next`, `step_in`, `step_out`, `force_next` (step over without stopping at
+    /// breakpoints), `step_in_target` (with `target`) or `wait` (resume nothing, wait for the
+    /// next stop of a program that is still running).
+    pub action: String,
+    /// The call to step into for `step_in_target`, an id from `debug_step_targets`.
+    pub target: Option<i64>,
+    /// Seconds to wait for the next stop or the end (default 30, at most 300).
+    pub wait_seconds: Option<u64>,
+}
+
+/// Arguments of `debug_pause`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct DebugPauseArgs {
+    /// Session id.
+    pub session: u64,
+    /// Pause every thread (SPEC-0091 v12): java-debug suspends them all, also the others
+    /// while one is stopped.
+    pub all: Option<bool>,
+    /// Seconds to wait for the stop (default 10, at most 300).
+    pub wait_seconds: Option<u64>,
+}
+
+/// Arguments of `debug_run_to_line`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct DebugRunToLineArgs {
+    /// Session id.
+    pub session: u64,
+    /// Workspace-relative source file.
+    pub path: String,
+    /// Line (1-based).
+    pub line: u64,
+    /// Seconds to wait for the next stop or the end (default 30, at most 300).
+    pub wait_seconds: Option<u64>,
+    /// Force Run to Cursor: no stop at other breakpoints on the way (default false).
+    pub force: Option<bool>,
+}
+
+/// Arguments of `debug_step_targets` and `debug_reset_frame`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct DebugFrameArgs {
+    /// Session id.
+    pub session: u64,
+    /// Frame id (default the top frame of the thread that stopped last).
+    pub frame: Option<i64>,
+}
+
+/// Arguments of `debug_completions`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct DebugCompletionsArgs {
+    /// Session id.
+    pub session: u64,
+    /// The expression typed so far.
+    pub text: String,
+    /// 1-based caret column in `text` (default its end).
+    pub column: Option<usize>,
+    /// Frame id (default the top frame of the thread that stopped last).
+    pub frame: Option<i64>,
+}
+
+/// Arguments of `debug_set_variable`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct DebugSetVariableArgs {
+    /// Session id.
+    pub session: u64,
+    /// Name of the variable (or of the field within `reference`).
+    pub name: String,
+    /// New value in the program's language, e.g. `42`.
+    pub value: String,
+    /// Frame id whose local variable is changed (default the top frame of the thread that stopped
+    /// last).
+    pub frame: Option<i64>,
+    /// Reference of a structured variable whose field `name` is changed instead of a local.
+    pub reference: Option<i64>,
+}
+
+/// Arguments of `debug_evaluate`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct DebugEvaluateArgs {
+    /// Session id.
+    pub session: u64,
+    /// Expression in the program's language; with `fragment` several statements.
+    pub expression: String,
+    /// Frame id (default the top frame of the thread that stopped last).
+    pub frame: Option<i64>,
+    /// `watch` (default) or `repl`, the debug console's context: Python statements run too
+    /// (SPEC-0091 v12).
+    pub context: Option<String>,
+    /// A code fragment of several statements; the last one's value is returned (SPEC-0091 v12).
+    pub fragment: Option<bool>,
+}
+
+/// Arguments of `debug_registers`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct DebugRegistersArgs {
+    /// Session id.
+    pub session: u64,
+}
+
+/// Arguments of `debug_memory`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct DebugMemoryArgs {
+    /// Session id.
+    pub session: u64,
+    /// Start address, hexadecimal with 0x (e.g. a register's or a pointer's value).
+    pub address: String,
+    /// Bytes to read (default 256, at most 4096).
+    #[serde(default)]
+    pub count: Option<u64>,
+}
+
+/// Arguments of `debug_disassemble`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct DebugDisassembleArgs {
+    /// Session id.
+    pub session: u64,
+    /// Address, hexadecimal with 0x; default: where the stopped thread's top frame stands.
+    #[serde(default)]
+    pub address: Option<String>,
+    /// Instructions before the address to start with (default 0, at most 256).
+    #[serde(default)]
+    pub before: Option<u64>,
+    /// Instructions to list (default 32, at most 256).
+    #[serde(default)]
+    pub count: Option<u64>,
+}
+
+/// Arguments of `debug_threads`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct DebugThreadsArgs {
+    /// Session id.
+    pub session: u64,
+    /// Frames per suspended thread (default 20, 0 for none).
+    pub frames: Option<usize>,
+}
+
+/// Arguments of `debug_inspect`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct DebugInspectArgs {
+    /// Session id.
+    pub session: u64,
+    /// Expression whose value is inspected.
+    pub expression: String,
+    /// Frame id (default the top frame of the thread that stopped last).
+    pub frame: Option<i64>,
+    /// The objects that refer to the value instead (Python).
+    pub referring: Option<bool>,
+    /// Show the value as `auto`, `decimal`, `hex`, `binary`, `char`, `text`, `elements` or
+    /// `entries`.
+    pub view: Option<String>,
+}
+
+/// Arguments of `debug_hot_swap`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct DebugHotSwapArgs {
+    /// Session id.
+    pub session: u64,
+    /// Workspace-relative sources that changed.
+    pub files: Vec<String>,
+    /// Seconds the build may take (default 60, at most 300).
+    pub wait_seconds: Option<u64>,
+}
+
+/// Arguments of `debug_field_watch`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct DebugFieldWatchArgs {
+    /// Session id.
+    pub session: u64,
+    /// Reference of the object (from `debug_variables` or the locals) whose field is watched.
+    pub reference: i64,
+    /// The field's name.
+    pub name: String,
+    /// `write` (default), `read` or `readWrite`.
+    pub access: Option<String>,
+}
+
+/// Arguments of `debug_renderers`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct DebugRenderersArgs {
+    /// Type to give a renderer (its name or simple name); omitted: only list them.
+    pub r#type: Option<String>,
+    /// Expression shown in place of the value, `this` (Java) or `self` (Python) being the value;
+    /// empty removes the type's renderer.
+    pub expression: Option<String>,
+    /// Only return what would be saved (default true).
+    pub dry_run: Option<bool>,
+}
+
+/// Arguments of `debug_variables`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct DebugVariablesArgs {
+    /// Session id.
+    pub session: u64,
+    /// Variable reference from a previous answer (non-zero).
+    pub reference: i64,
+}
+
+/// Arguments of `debug_stop`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct DebugStopArgs {
+    /// Session id.
+    pub session: u64,
+}
 
 #[tool_router(router = debug_router, vis = "pub(crate)")]
 impl IdeServer {
     #[tool(
-        description = "Start a debug session: native programs with lldb-dap, Go with Delve (`go_test` for tests), Python with debugpy, Node.js/TypeScript scripts or an `npm_script` with js-debug, or a Kotlin `main_class`. Breakpoints are set first, then it waits for the first stop or the end. Dry run (returns the launch request) unless `dry_run` false, which needs the user-granted `debug` right and returns a session id, the placed breakpoints (`verified`, moved `line`, `reason` if unbound; change with debug_breakpoints) and the state (stop reason, thread, frames, locals, or exit code). Logged in `.ferris-idea/agent-log.jsonl`. At most 4 sessions."
+        description = "Start a debug session: native programs with lldb-dap, Go with Delve (`go_test` for tests), Python with debugpy, Node.js/TypeScript scripts or an `npm_script` with js-debug, or a Kotlin `main_class`. Breakpoints are set first, then it waits for the first stop or the end. Dry run (returns the launch request) unless `dry_run` false, which needs the `debug` right and returns a session id, the placed breakpoints (`verified`, moved `line`, `reason` if unbound; change with debug_breakpoints) and the state (stop reason, thread, frames, locals, or exit code). Logged. At most 4 sessions."
     )]
     pub(crate) async fn debug_start(
         &self,
@@ -341,7 +838,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Attach a debugger to a running program: native (lldb-dap), python (debugpy), node (js-debug), java (JDWP) or go (Delve), by `pid` or debug `port`. Breakpoints are set right after attaching, then it waits for the first stop. Dry run unless `dry_run` false, which needs the user-granted `debug` right and returns a session for debug_resume, debug_variables and debug_evaluate; debug_stop detaches and the program keeps running. Logged in `.ferris-idea/agent-log.jsonl`. Counts towards the 4 sessions."
+        description = "Attach a debugger to a running program: native (lldb-dap), python (debugpy), node (js-debug), java (JDWP) or go (Delve), by `pid` or debug `port`. Breakpoints are set right after attaching, then it waits for the first stop. Dry run unless `dry_run` false, which needs the `debug` right and returns a session for debug_resume, debug_variables and debug_evaluate; debug_stop detaches and the program keeps running. Logged. Counts towards the 4 sessions."
     )]
     pub(crate) async fn debug_attach(
         &self,
@@ -856,7 +1353,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Change a local variable (or, with `reference`, a field of a structured variable) in a stopped debug session and return the value as the debugger now shows it. Refused when the debug adapter cannot change values. Logged in `.ferris-idea/agent-log.jsonl`. Needs the `debug` right."
+        description = "Change a local variable (or, with `reference`, a field of a structured variable) in a stopped debug session and return the value as the debugger now shows it. Refused when the debug adapter cannot change values. Logged. Needs the `debug` right."
     )]
     pub(crate) async fn debug_set_variable(
         &self,
@@ -911,7 +1408,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Evaluate an expression in a stopped debug session (default: top frame of the thread that stopped last). Expressions can call functions and change the program; each one is logged in `.ferris-idea/agent-log.jsonl`. Needs the `debug` right."
+        description = "Evaluate an expression in a stopped debug session (default: top frame of the thread that stopped last). Expressions can call functions and change the program; each one is logged. Needs the `debug` right."
     )]
     pub(crate) async fn debug_evaluate(
         &self,
@@ -1139,7 +1636,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Inspect a value of a stopped debug session: the expression's value with its type, reference and first level of children, optionally in a view (`hex`, `binary`, `char`, `decimal` of an integer; `text`, `elements`, `entries` evaluated as Java `String.valueOf`/`toArray()`/`entrySet().toArray()` or Python `str`/`list`), or with `referring` the objects that refer to it (Python's gc; refused by java-debug, which offers no such request). The expression is evaluated in the program and can call functions and change it, like debug_evaluate; each one is logged in `.ferris-idea/agent-log.jsonl`. Needs the `debug` right."
+        description = "Inspect a value of a stopped debug session: the expression's value with its type, reference and first level of children, optionally in a view (`hex`, `binary`, `char`, `decimal` of an integer; `text`, `elements`, `entries` evaluated as Java `String.valueOf`/`toArray()`/`entrySet().toArray()` or Python `str`/`list`), or with `referring` the objects that refer to it (Python's gc; refused by java-debug, which offers no such request). The expression is evaluated in the program and can call functions and change it, like debug_evaluate; each one is logged. Needs the `debug` right."
     )]
     pub(crate) async fn debug_inspect(
         &self,
@@ -1221,7 +1718,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Hot swap (Reload Changed Classes, SPEC-0091 v12): builds the changed workspace sources `files` for a Java debug session (java-debug in jdtls) and reloads the changed classes into the running program; returns their names. Refused for adapters that cannot reload code (debugpy, lldb-dap, js-debug). Logged in `.ferris-idea/agent-log.jsonl`. Needs the `debug` right."
+        description = "Hot swap (Reload Changed Classes, SPEC-0091 v12): builds the changed workspace sources `files` for a Java debug session (java-debug in jdtls) and reloads the changed classes into the running program; returns their names. Refused for adapters that cannot reload code (debugpy, lldb-dap, js-debug). Logged. Needs the `debug` right."
     )]
     pub(crate) async fn debug_hot_swap(
         &self,
@@ -1370,6 +1867,16 @@ impl IdeServer {
             answer["ended"] = serde_json::json!(why);
         }
         json_result(answer)
+    }
+
+    #[tool(
+        description = "Debug adapters (Debug Adapter Protocol) Ferris IDEA knows: name, languages, start command when installed, and whether this machine lets a debugger run without a password prompt."
+    )]
+    async fn debug_adapters(&self) -> Result<CallToolResult, McpError> {
+        json_result(serde_json::json!({
+            "adapters": ferris_idea_debugger::known_adapters(),
+            "can_debug_unattended": ferris_idea_debugger::can_debug_unattended(),
+        }))
     }
 }
 

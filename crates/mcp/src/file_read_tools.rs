@@ -9,6 +9,24 @@ use crate::groups::Group;
 use crate::untrusted::Source as S;
 use crate::*;
 
+/// The tools of this module split into one capability per operation (`SPEC-0361` v3.2
+/// behaviours 25, 31): `get` is the call without `action`; `get` and `list` need no right.
+#[rustfmt::skip]
+pub(crate) const TOOL_SPLITS: &[crate::capabilities::Split] = {
+    use crate::capabilities::{Bound, bound, split};
+    const fn set(verb: &'static str) -> Bound {
+        bound(verb, Some(verb), &[Change::Files], Dry::DryRun(true), &[], &[WRITE])
+    }
+    &[split("file_type", "action", &[
+        bound("get", None, &[], Dry::None, &[], &[]),
+        bound("list", Some("list"), &[], Dry::None, &[], &[]),
+        set("override"),
+        set("revert"),
+        set("associate"),
+        set("dissociate"),
+    ])]
+};
+
 /// The rows of these tools in the effects table (`SPEC-0053` v8 behaviour 13).
 #[rustfmt::skip]
 pub(crate) const TOOL_EFFECTS: &[ToolEffect] = &[

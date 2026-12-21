@@ -4,8 +4,9 @@
 use std::path::PathBuf;
 
 use ferris_idea_core::session_history::{
-    Event, Outcome, REDACTED, Retention, SessionWriter, ToolCall, history_dir, list_sessions,
-    no_mask, prune, read_session, redact_arguments, valid_id, workspace_dir,
+    Event, Outcome, RECORDING_OFF, REDACTED, Retention, SessionWriter, ToolCall, delete_session,
+    history_dir, list_sessions, no_mask, prune, read_session, recording_on, redact_arguments,
+    redact_label, set_recording, valid_id, workspace_dir,
 };
 use serde_json::{Map, Value, json};
 
@@ -175,7 +176,10 @@ fn a_session_is_written_and_read_back_in_order() {
             model: "m".into(),
             input_tokens: 10,
             output_tokens: 5,
-            cost_micros: 7,
+            cost_micros: Some(7),
+            currency: Some("EUR".into()),
+            estimate: false,
+            billed: None,
         },
     ] {
         assert!(w.record(e, 1_000_060).unwrap());
@@ -433,5 +437,118 @@ fn limits_prune_and_truncate() {
         matches!(&page.lines.last().unwrap().line.event, Event::Truncated { reason } if reason == "bytes")
     );
     assert!(std::fs::metadata(w.path()).unwrap().len() < 800);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// SPEC-0344/AK-7 (v2 behaviour 7): labels of event lines are redacted, masked and cut; a cost
+/// without a price has no `cost_micros`, and a cost line of version 1 still reads.
+#[test]
+fn event_labels_are_redacted_and_v1_cost_lines_read() {
+    let label = redact_label("src/a.rs Bearer abcdefghijklmnop", &no_mask);
+    assert_eq!(label, format!("src/a.rs Bearer {REDACTED}"));
+    let masked = redact_label("model m1", &|t: &str| (t.replace("m1", "‹masked›"), 1));
+    assert_eq!(masked, "model ‹masked›");
+    assert!(redact_label(&"x".repeat(5000), &no_mask).chars().count() < 400);
+
+    let (base, root, dir) = base("v2");
+    let mut w = SessionWriter::start(&dir, &root, "c", 1_000, Retention::default()).unwrap();
+    let unpriced = Event::Cost {
+        model: "m".into(),
+        input_tokens: 1,
+        output_tokens: 2,
+        cost_micros: None,
+        currency: None,
+        estimate: false,
+        billed: None,
+    };
+    assert!(w.record(unpriced.clone(), 1_001).unwrap());
+    {
+        use std::io::Write;
+        let mut f = std::fs::OpenOptions::new()
+            .append(true)
+            .open(w.path())
+            .unwrap();
+        writeln!(
+            f,
+            r#"{{"seq":2,"time":1002,"kind":"cost","model":"m","input_tokens":3,"output_tokens":4,"cost_micros":5}}"#
+        )
+        .unwrap();
+    }
+    let text = std::fs::read_to_string(w.path()).unwrap();
+    assert!(
+        !text.lines().nth(1).unwrap().contains("cost_micros"),
+        "{text}"
+    );
+    let page = read_session(&dir, &root, w.id(), 0, 10, &[]).unwrap();
+    assert_eq!(page.session.unreadable, 0);
+    assert_eq!(page.lines[1].line.event, unpriced);
+    assert_eq!(
+        page.lines[2].line.event,
+        Event::Cost {
+            model: "m".into(),
+            input_tokens: 3,
+            output_tokens: 4,
+            cost_micros: Some(5),
+            currency: None,
+            estimate: false,
+            billed: None,
+        }
+    );
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// SPEC-0344/AK-14 (v6 behaviours 31 and 33): recording is on by default; the switch is an
+/// owner-only file that pruning keeps; a session is deleted by id and nothing else is.
+#[test]
+fn recording_switch_and_delete() {
+    let (base, root, dir) = base("switch");
+    assert!(recording_on(&dir, &root));
+    // Switching on what is on, before any folder exists, changes nothing.
+    set_recording(&dir, &root, true).unwrap();
+    assert!(!dir.exists());
+    let first = SessionWriter::start(&dir, &root, "c", 5_000, Retention::default()).unwrap();
+    let second = SessionWriter::start(&dir, &root, "c", 6_000, Retention::default()).unwrap();
+    set_recording(&dir, &root, false).unwrap();
+    set_recording(&dir, &root, false).unwrap();
+    assert!(!recording_on(&dir, &root));
+    let folder = workspace_dir(&dir, &root);
+    let marker = folder.join(RECORDING_OFF);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&marker).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+    }
+    // Another workspace is not switched off.
+    let other = base.join("other");
+    std::fs::create_dir_all(&other).unwrap();
+    assert!(recording_on(&dir, &other));
+    // Pruning never deletes the switch.
+    let keep_one = Retention {
+        max_sessions: 2,
+        ..Retention::default()
+    };
+    prune(&folder, 7_000, &keep_one);
+    assert!(marker.exists());
+    set_recording(&dir, &root, true).unwrap();
+    assert!(recording_on(&dir, &root) && !marker.exists());
+
+    // Deleting: bad ids and missing sessions are refused, a session goes, other files stay.
+    std::fs::write(folder.join("notes.txt"), "kept").unwrap();
+    assert!(
+        delete_session(&dir, &root, "../notes")
+            .unwrap_err()
+            .contains("no session id")
+    );
+    assert!(
+        delete_session(&dir, &root, "0000000000001-abcdef01")
+            .unwrap_err()
+            .contains("no session")
+    );
+    assert!(!first.path().exists(), "pruned above");
+    delete_session(&dir, &root, second.id()).unwrap();
+    assert!(!second.path().exists());
+    assert!(folder.join("notes.txt").exists());
+    assert_eq!(list_sessions(&dir, &root, 0, 10).total, 0);
     let _ = std::fs::remove_dir_all(&base);
 }

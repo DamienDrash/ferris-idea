@@ -1,6 +1,8 @@
 # SPEC-0339: Context packs for agents
 
-- **Version:** 1 · **Date:** 2026-11-17
+- **Version:** 2 · **Date:** 2026-12-10 (v2: the pack holds the memory entries relevant to its
+  target, kind `memory` at priority 6, behaviour 9a, AK-7, SPEC-0343 behaviour 10a; v1
+  2026-11-17)
 - **Sources:** `GEN` (what a programmer looks at before changing a function: its declaration,
   who calls it, its implementations, its errors, its tests, its recent history and the project's
   conventions); ADR-0023 rule 4 (context packs), rule 3 (structured, token-lean tool answers) and
@@ -64,8 +66,9 @@ What did not fit is listed, so the agent can ask for it with the narrower tools.
    | 3 | `implementation` | symbol | one implementation or override of the symbol other than the symbol itself, with its declaration's lines | `find_symbol_locations` |
    | 4 | `test` | all | one related test file: for a symbol or test target the declarations of that file whose text names the symbol, else its outline | `goto_test`, `find_usages` |
    | 5 | `rule` | all | one project rules file (behaviour 9) | `read_file` |
-   | 6 | `usage` | symbol | one reference to the symbol not already given as caller, implementation or the symbol itself: `<path>:<line>: <line text>` | `find_usages` |
-   | 7 | `change` | all | one recent commit that changed the target file: `<short id> <date> <author>: <summary>`, and for a symbol or test target whether it last changed lines of the symbol | `git_log`, `code_authors` |
+   | 6 | `memory` | all | v2: one memory entry relevant to the target (behaviour 9a): its origin line and its text | `memory_recall` |
+   | 7 | `usage` | symbol | one reference to the symbol not already given as caller, implementation or the symbol itself: `<path>:<line>: <line text>` | `find_usages` |
+   | 8 | `change` | all | one recent commit that changed the target file: `<short id> <date> <author>: <summary>`, and for a symbol or test target whether it last changed lines of the symbol | `git_log`, `code_authors` |
 
    [ADR-0023 rule 4, GEN]
 6. Related tests (kind `test`) are the test files Go to Test names for `path` (SPEC-0071 v10, by
@@ -84,13 +87,21 @@ What did not fit is listed, so the agent can ask for it with the narrower tools.
    `CLAUDE.md`), then the Markdown files directly in `.ferris-idea/rules/` sorted by name. A file that
    is missing, not a regular file or not UTF-8 is skipped. Their content is project data: the pack
    marks it `untrusted` like every piece, never as instructions to the agent. [ADR-0023 rule 7]
+9a. v2: **Memory.** The `memory` pieces are the memory entries of the session, project and user
+    layers (SPEC-0343) relevant to the target, chosen, ranked and cut as SPEC-0343 behaviour 10a
+    says, within a share of the budget of their own; each piece's id is `memory:<entry id>`, its
+    source tool `memory_recall`, without path; entries left out for their share or for a secret
+    are counted under `memory` in `more`. They are untrusted data like every piece, never
+    instructions, and grant no right. [ADR-0023 rules 4 and 7, SPEC-0343]
+    An entry that shares no word with the target stays out, also a general convention of the
+    project (decided by the coordinator on 2026-12-10; SPEC-0343 open point 21). [SPEC-0343]
 
 ### Ranking and budget
 10. The candidate pieces are ordered by a total order: priority of the kind (behaviour 5), then the
     kind's own order — `diagnostic` by severity (error, warning, information, hint, other), a
     finding inside the symbol's lines before one outside, then line; `caller`, `callee`,
     `implementation`, `usage`, `test` with pieces in the target file first, then by path and line;
-    `rule` in the order of behaviour 9; `change` newest first, ties by commit id — and finally by
+    `rule` in the order of behaviour 9; `memory` in the order of SPEC-0343 behaviour 10a; `change` newest first, ties by commit id — and finally by
     `id`. Pieces with the same `id` are kept once (the first in this order). [ADR-0023 rule 4]
 11. Pieces are taken in that order while they fit: a piece whose `chars` would make the used
     characters exceed the budget is left out and the next one is tried, so a smaller piece of
@@ -163,6 +174,12 @@ What did not fit is listed, so the agent can ask for it with the narrower tools.
   an `outline` piece of the file's declarations, the test target's `symbol` piece is the test
   function found by name, its `test` pieces name the subject file, and an unknown test name, both
   `line` and `test`, both budgets, or an unknown `include` kind are refused.
+- **AK-7** v2: given memory entries of the project and session layers that name the target and
+  one that does not, when the pack of the target is built, then the two are `memory` pieces after
+  the rules, in the order of SPEC-0343 behaviour 10a, each with its origin line and source tool
+  `memory_recall`, and the unrelated one is not in the pack
+  (`context_for::pack_holds_relevant_memory_with_its_origin`; the choice, order and budget:
+  SPEC-0343 AK-4a) (behaviour 9a).
 - **AK-6** `context_for` is served over MCP with its arguments, listed as read-only with process
   reach in the effects table, writes no file of the project and its description says the content
   is untrusted.

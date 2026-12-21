@@ -13,6 +13,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use ferris_idea_ai::claude_plan::{self, SignInState, Status, TESTED_VERSION};
+use ferris_idea_ai::setup;
 
 use crate::effects::{AGENTS, Change, Dry, Reach, ToolEffect, tool};
 use crate::{IdeServer, json_result};
@@ -90,7 +91,44 @@ fn status_json(s: Option<&Status>) -> (Value, Value, Value) {
     (program, sign_in, error)
 }
 
+/// One feature's line (behaviour 35): its state and sentence, or `null` where the table has none.
+fn line_json(l: Option<&setup::Line>) -> Value {
+    l.map_or(
+        Value::Null,
+        |l| json!({"state": l.state.id(), "line": l.text}),
+    )
+}
+
+/// The function of behaviour 3 as MCP answers it: `agent_sign_in`, `features` and `next_step`;
+/// never the assigned entry's handle or name.
+pub(crate) fn setup_json(s: &setup::Setup) -> Value {
+    json!({
+        "agent_sign_in": s.agent_sign_in.id(),
+        "features": {"chat": line_json(s.chat.as_ref()), "agent": line_json(s.agent.as_ref())},
+        "next_step": s.next.map(|n| n.id()),
+    })
+}
+
 impl IdeServer {
+    /// The state of Claude and its features from the settings, the latest check and the token
+    /// assigned beside the settings file (behaviour 3); `key_stored` is whether a key is stored
+    /// for the chat's endpoint.
+    pub(crate) fn claude_setup(
+        &self,
+        ai: &ferris_idea_core::AiSettings,
+        status: Option<&Status>,
+        key_stored: bool,
+    ) -> setup::Setup {
+        let dir = self.ide_settings_file.as_deref().and_then(|f| f.parent());
+        setup::state(
+            ai,
+            status.map(|s| &s.check),
+            setup::token_state(dir),
+            setup::TOKEN_REQUIRED,
+            key_stored,
+        )
+    }
+
     fn claude_plan_answer(&self, status: Option<&Status>) -> Value {
         let settings = self
             .ide_settings_file
@@ -119,7 +157,13 @@ impl IdeServer {
             let f = ferris_idea_ai::claude_config::read(level, &root);
             json!({"entries": f.entries.len(), "has_configuration": !f.entries.is_empty()})
         };
-        json!({
+        let key_stored = !settings.ai.endpoint.is_empty()
+            && ferris_idea_ai::stored_key(
+                &ferris_idea_database::SystemStore,
+                &settings.ai.endpoint,
+            )
+            .is_some();
+        let mut answer = json!({
             "backend": settings.ai.claude_backend().id(),
             "program": program,
             "sign_in": sign_in,
@@ -128,14 +172,19 @@ impl IdeServer {
             "user_config": kinds(ferris_idea_ai::claude_config::Level::Mine),
             "sessions": sessions,
             "last_error": last_error,
-        })
+        });
+        let setup = setup_json(&self.claude_setup(&settings.ai, status, key_stored));
+        if let (Some(a), Value::Object(s)) = (answer.as_object_mut(), setup) {
+            a.extend(s);
+        }
+        answer
     }
 }
 
 #[tool_router(router = claude_plan_router, vis = "pub(crate)")]
 impl IdeServer {
     #[tool(
-        description = "Claude on the person's own plan (SPEC-0368), read only: backend, program, sign-in (no account details), sessions, last error."
+        description = "Claude on the person's own plan (SPEC-0368), read only: backend, program, sign-in (no account details), sessions, last error, the Claude Agent's sign-in token state (`agent_sign_in`, never the entry), per-feature `features` lines and `next_step`."
     )]
     async fn claude_plan(&self) -> Result<CallToolResult, McpError> {
         let program = self

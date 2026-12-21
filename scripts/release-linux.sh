@@ -24,7 +24,9 @@
 # `--unsigned` builds without one and puts `-unsigned` into every file name.
 #
 # Other settings: FERRIS_IDEA_RELEASE_TOOLS (folder for the pinned tools, default
-# <target>/release-tools), FERRIS_IDEA_DEB_MAINTAINER (the Debian Maintainer field), SOURCE_DATE_EPOCH
+# <target>/release-tools), FERRIS_IDEA_DEB_MAINTAINER (the Debian Maintainer field),
+# FERRIS_IDEA_RELEASE_REPO (owner/name of the GitHub repository whose releases carry the packages:
+# homepage and the AppImage's update information, default DamienDrash/ferris-idea), SOURCE_DATE_EPOCH
 # (default: the commit's time), CARGO_TARGET_DIR.
 set -eu
 # Variables under the former name (IDECRAFT_*) still count while today's is not set. rebrand:keep
@@ -50,7 +52,8 @@ pinned_sums() { # sets tool_sum and runtime_sum for the architecture $1
   esac
 }
 RESVG_VERSION=0.45.1
-HOMEPAGE=https://github.com/DamienDrash/ferris-idea
+# The repository whose releases carry the packages (behaviour 11): a fork names its own.
+RELEASE_REPO="${FERRIS_IDEA_RELEASE_REPO:-DamienDrash/ferris-idea}"
 
 usage() {
   echo "usage: $0 --out DIR [--arch x86_64|aarch64] [--unsigned] [--check] | $0 --sign DIR" >&2
@@ -58,6 +61,13 @@ usage() {
 }
 fail() { echo "error: $*" >&2; exit 1; }
 step() { printf '\n== %s\n' "$*"; }
+
+case "$RELEASE_REPO" in
+  */*/* | /* | */ | .* | */.* | *[!A-Za-z0-9._/-]*) fail "FERRIS_IDEA_RELEASE_REPO must be owner/name: $RELEASE_REPO" ;;
+  */*) ;;
+  *) fail "FERRIS_IDEA_RELEASE_REPO must be owner/name: $RELEASE_REPO" ;;
+esac
+HOMEPAGE="https://github.com/$RELEASE_REPO"
 
 out=""; arch=""; unsigned=0; check_only=0; sign_dir=""
 while [ $# -gt 0 ]; do
@@ -80,8 +90,35 @@ check_list() { # check_list <checksum list> (in the current folder)
   if command -v sha256sum >/dev/null 2>&1; then sha256sum --quiet --strict -c "$1"
   else shasum -a 256 --quiet --strict -c "$1"; fi
 }
+sha1() {
+  if command -v sha1sum >/dev/null 2>&1; then sha1sum "$1" | awk '{print $1}'
+  else shasum -a 1 "$1" | awk '{print $1}'; fi
+}
 file_mode() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
 file_size() { wc -c <"$1" | tr -d ' '; }
+
+# The .zsync file of an AppImage (behaviour 11). Its header is text up to the first empty line;
+# the block checksums after it are binary and stay byte for byte.
+zsync_header() { # zsync_header <zsync> <AppImage file name> [<MTime>]: Filename and URL name the AppImage
+  zhead=$(sed '/^$/q' "$1" | wc -c | tr -d ' ')
+  { sed '/^$/q' "$1" | awk -v n="$2" -v t="${3:-}" '
+      /^Filename: / { print "Filename: " n; next }
+      /^URL: / { print "URL: " n; next }
+      /^MTime: / && t != "" { print "MTime: " t; next }
+      { print }'
+    tail -c +"$((zhead + 1))" "$1"
+  } >"$1.new" || fail "cannot rewrite $(basename "$1")"
+  mv "$1.new" "$1"
+}
+check_zsync() { # check_zsync <AppImage> <zsync>: it names the AppImage and has its length and SHA-1
+  [ -f "$2" ] || fail "$(basename "$2") is missing (appimagetool -u writes it)"
+  zfile=$2
+  zfield() { sed '/^$/q' "$zfile" | sed -n "s/^$1: //p"; }
+  [ "$(zfield Filename)" = "$(basename "$1")" ] && [ "$(zfield URL)" = "$(basename "$1")" ] ||
+    fail "$(basename "$2") does not name $(basename "$1") in Filename and URL"
+  [ "$(zfield Length)" = "$(file_size "$1")" ] || fail "$(basename "$2"): Length is not the AppImage's size"
+  [ "$(zfield SHA-1)" = "$(sha1 "$1")" ] || fail "$(basename "$2"): SHA-1 is not the AppImage's"
+}
 
 # The signing key (behaviour 3): exactly one kind, checked before anything is built.
 choose_key() {
@@ -145,10 +182,17 @@ if [ -n "$sign_dir" ]; then
       new=$(printf '%s' "$f" | sed 's/-unsigned//')
       [ ! -e "$new" ] || fail "$new exists already"
     done
+    awk '{print $2}' "$list" | while IFS= read -r f; do
+      mv "$f" "$(printf '%s' "$f" | sed 's/-unsigned//')"
+    done
+    # The .zsync file names its AppImage, so it follows the new name (behaviour 16).
+    for z in $(awk '{print $2}' "$list" | sed 's/-unsigned//' | grep '\.AppImage\.zsync$' || true); do
+      zsync_header "$z" "${z%.zsync}"
+      check_zsync "${z%.zsync}" "$z"
+    done
     : >"$signed_list.new"
     awk '{print $2}' "$list" | while IFS= read -r f; do
       new=$(printf '%s' "$f" | sed 's/-unsigned//')
-      mv "$f" "$new"
       printf '%s  %s\n' "$(sha256 "$new")" "$new" >>"$signed_list.new"
     done
     LC_ALL=C sort -k2 "$signed_list.new" >"$signed_list"
@@ -173,7 +217,7 @@ case "$arch" in
 esac
 [ "$arch" = "$host_arch" ] ||
   fail "--arch $arch on this $host_arch machine: the packages are built natively, not cross-compiled"
-for tool in cargo rustc git tar gzip sha256sum md5sum dpkg-deb strip readelf curl find sort du; do
+for tool in cargo rustc git tar gzip sha256sum sha1sum md5sum dpkg-deb strip readelf curl find sort du; do
   command -v "$tool" >/dev/null 2>&1 || fail "$tool not found"
 done
 
@@ -374,38 +418,58 @@ mkdir -p "$work/check-deb"
 dpkg-deb -x "$deb" "$work/check-deb"
 [ "$("$work/check-deb/usr/bin/ferris-idea" --version)" = "$said" ] || fail "the Debian package's binary does not start"
 
-# AppImage (behaviour 11): pinned appimagetool and runtime, no update information.
+# AppImage (behaviour 11): pinned appimagetool and runtime, update information for update tools the
+# user runs (AppImageUpdate, AppManager) and its .zsync file; Ferris IDEA itself never reads them.
 step "AppImage"
 a="$work/AppDir"
 mkdir -p "$a/usr"
 cp -R "$p/." "$a/usr/"
 cp packaging/linux/AppRun "$a/AppRun"
 chmod 755 "$a/AppRun"
-cp "$p/share/applications/ferris-idea.desktop" "$a/ferris-idea.desktop"
+{
+  cat "$p/share/applications/ferris-idea.desktop"
+  printf 'X-AppImage-Name=Ferris IDEA\nX-AppImage-Version=%s\nX-AppImage-Arch=%s\n' "$version" "$arch"
+  printf 'X-AppImage-Homepage=%s\nX-AppImage-UpdateURL=%s\n' "$HOMEPAGE" "$HOMEPAGE"
+} >"$a/ferris-idea.desktop"
+chmod 644 "$a/ferris-idea.desktop"
+if command -v desktop-file-validate >/dev/null 2>&1; then
+  desktop-file-validate "$a/ferris-idea.desktop" || fail "desktop-file-validate rejects the AppImage's desktop entry"
+fi
 cp "$svg" "$a/ferris-idea.svg"
 cp "$p/share/icons/hicolor/256x256/apps/ferris-idea.png" "$a/.DirIcon"
 stamp "$a"
 appimage="$out/ferris-idea-$version-$arch$sfx.AppImage"
 rm -f "$appimage"
-# A clean environment: no GITHUB_* or other variable from which appimagetool would derive update
+zsync="$appimage.zsync"
+rm -f "$zsync"
+# The pattern matches this architecture's .zsync with and without -unsigned, so --sign keeps it right.
+update_info="gh-releases-zsync|${RELEASE_REPO%%/*}|${RELEASE_REPO#*/}|latest|ferris-idea-*-$arch*.AppImage.zsync"
+# A clean environment: no GITHUB_* or other variable from which appimagetool would guess other update
 # information, no network use (the runtime is given), the tool runs without FUSE.
 if ! (cd "$work" && env -i PATH="$PATH" HOME="$HOME" TMPDIR="$work" ARCH="$arch" VERSION="$version" \
   SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH" APPIMAGE_EXTRACT_AND_RUN=1 \
-  "$appimagetool" --no-appstream --runtime-file "$runtime" "$a" "$appimage") >"$work/appimagetool.log" 2>&1; then
+  "$appimagetool" --no-appstream --runtime-file "$runtime" -u "$update_info" "$a" "$appimage") >"$work/appimagetool.log" 2>&1; then
   tail -30 "$work/appimagetool.log" >&2
   fail "appimagetool failed"
 fi
 chmod 755 "$appimage"
-[ ! -e "$appimage.zsync" ] || fail "appimagetool wrote a zsync file"
-update_info=$("$appimage" --appimage-updateinformation 2>/dev/null || true)
-[ -z "$update_info" ] || fail "the AppImage carries update information: $update_info"
+# appimagetool writes the .zsync into its working folder.
+[ -f "$work/$(basename "$zsync")" ] || fail "appimagetool wrote no .zsync file"
+mv "$work/$(basename "$zsync")" "$zsync"
+said_info=$("$appimage" --appimage-updateinformation 2>/dev/null || true)
+[ "$said_info" = "$update_info" ] ||
+  fail "the AppImage's update information is '$said_info', expected '$update_info'"
+zsync_header "$zsync" "$(basename "$appimage")" "$(LC_ALL=C date -u -d "@$SOURCE_DATE_EPOCH" '+%a, %d %b %Y %H:%M:%S +0000')"
+chmod 644 "$zsync"
+touch -d "@$SOURCE_DATE_EPOCH" "$zsync"
+check_zsync "$appimage" "$zsync"
 [ "$(cd "$work" && TMPDIR="$work" "$appimage" --appimage-extract-and-run --version)" = "$said" ] ||
   fail "the AppImage's binary does not start"
 
 # Checksums and signature (behaviour 14).
 step "checksums"
 sums="$out/ferris-idea-$version-linux-$arch$sfx.sha256"
-(cd "$out" && for f in "$(basename "$tarball")" "$(basename "$appimage")" "$(basename "$deb")"; do
+(cd "$out" && for f in "$(basename "$tarball")" "$(basename "$appimage")" "$(basename "$zsync")" "$(basename "$deb")"; do
   printf '%s  %s\n' "$(sha256 "$f")" "$f"
 done) | LC_ALL=C sort -k2 >"$sums"
 if [ "$unsigned" = 0 ]; then
@@ -416,7 +480,7 @@ rm -rf "$work"
 
 step "done"
 printf 'Ferris IDEA %s for Linux %s from commit %s (%s)\n' "$version" "$arch" "$commit" "$tag_note"
-for f in "$tarball" "$appimage" "$deb" "$sums"; do
+for f in "$tarball" "$appimage" "$zsync" "$deb" "$sums"; do
   printf '  %-48s %10s bytes  %s\n' "$(basename "$f")" "$(file_size "$f")" "$(sha256 "$f")"
 done
 if [ "$unsigned" = 0 ]; then

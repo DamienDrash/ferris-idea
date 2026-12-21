@@ -94,7 +94,32 @@ pub fn profile(policy: &ValidPolicy, proxy_port: Option<u16>) -> String {
     if let Some(dir) = policy.keychain() {
         p.push_str(&keychain_rules(dir));
     }
+    if let Some(socket) = policy.unix_socket() {
+        p.push_str(&socket_rules(socket));
+    }
+    if let Some(socket) = policy.connect_socket() {
+        p.push_str(&connect_rules(socket));
+    }
     p
+}
+
+/// The rule of `connect_socket` (behaviour 9d, v3.11): connecting to exactly the host's one
+/// socket, written literally; no bind, no file right on it or its folder.
+pub fn connect_rules(socket: &Path) -> String {
+    let s = quoted(socket);
+    format!(
+        "; the host's socket: connect only, exactly this one path (connect_socket, SPEC-0347 behaviour 9d)\n(allow network-outbound (remote unix-socket (path-literal {s})))\n"
+    )
+}
+
+/// The rules of `unix_socket` (behaviour 9c, v3.10): binding and connecting to exactly this one
+/// path, written literally; every other Unix socket stays denied, and no rule names the keychain
+/// or its security server. Creating the socket file is a write below its write root already.
+pub fn socket_rules(socket: &Path) -> String {
+    let s = quoted(socket);
+    format!(
+        "; Unix socket: exactly this one path (unix_socket, SPEC-0347 behaviour 9c)\n(allow network-bind (local unix-socket (path-literal {s})))\n(allow network-outbound (remote unix-socket (path-literal {s})))\n"
+    )
 }
 
 /// The rules of `keychain` (behaviour 9b, v3.7): the security server, and reading and writing
@@ -177,6 +202,8 @@ mod tests {
             hosts: vec![],
             listen_loopback: false,
             keychain: false,
+            unix_socket: None,
+            connect_socket: None,
         }
         .validate(None)
         .unwrap();
@@ -312,6 +339,77 @@ mod tests {
         for l in listen {
             assert!(!l.contains(" ip ") && !l.contains("udp"), "TCP only: {l}");
         }
+    }
+
+    /// SPEC-0347 v3.10 AK-21: `unix_socket` adds exactly the bind and connect rules for its one
+    /// literal path, and nothing of the keychain; without it the profile names no Unix socket.
+    #[test]
+    fn unix_socket_adds_only_its_one_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let w = std::fs::canonicalize(dir.path()).unwrap();
+        let text = |socket: Option<PathBuf>| {
+            let p = Policy {
+                write: vec![w.clone()],
+                hosts: vec!["api.anthropic.com".into()],
+                unix_socket: socket,
+                ..Policy::default()
+            }
+            .validate(None)
+            .unwrap();
+            profile(&p, Some(4321))
+        };
+        let off = text(None);
+        assert!(!off.contains("unix-socket"), "{off}");
+        let on = text(Some(w.join("adapter.sock")));
+        let added: Vec<&str> = on.lines().filter(|l| !off.contains(*l)).collect();
+        let s = w.join("adapter.sock").display().to_string();
+        assert_eq!(
+            added[1..],
+            [
+                format!("(allow network-bind (local unix-socket (path-literal \"{s}\")))"),
+                format!("(allow network-outbound (remote unix-socket (path-literal \"{s}\")))"),
+            ]
+        );
+        assert!(
+            !on.contains("SecurityServer") && !on.contains("Keychains"),
+            "{on}"
+        );
+    }
+
+    /// SPEC-0347 v3.11 AK-22: `connect_socket` adds exactly one connect rule for its literal
+    /// path: no bind, no file right; without it the profile names no Unix socket.
+    #[cfg(unix)]
+    #[test]
+    fn connect_socket_adds_only_a_connect_to_its_one_path() {
+        let dir = tempfile::tempdir_in("/tmp").unwrap();
+        let base = std::fs::canonicalize(dir.path()).unwrap();
+        let w = base.join("w");
+        std::fs::create_dir_all(&w).unwrap();
+        let socket = base.join("h.sock");
+        let _l = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        let text = |connect: Option<PathBuf>| {
+            let p = Policy {
+                write: vec![w.clone()],
+                connect_socket: connect,
+                ..Policy::default()
+            }
+            .validate(None)
+            .unwrap();
+            profile(&p, None)
+        };
+        let off = text(None);
+        assert!(!off.contains("unix-socket"), "{off}");
+        let on = text(Some(socket.clone()));
+        let added: Vec<&str> = on.lines().filter(|l| !off.contains(*l)).collect();
+        let s = socket.display().to_string();
+        assert_eq!(
+            added[1..],
+            [format!(
+                "(allow network-outbound (remote unix-socket (path-literal \"{s}\")))"
+            )]
+        );
+        assert!(!on.contains("network-bind"), "{on}");
+        assert!(!on.contains(&format!("(literal \"{s}\")")), "{on}");
     }
 
     /// SPEC-0347 v3.7 AK-17: `keychain` adds exactly the security server and the login

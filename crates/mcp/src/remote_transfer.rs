@@ -75,7 +75,7 @@ fn invalid(e: impl ToString) -> McpError {
 #[tool_router(router = remote_transfer_router, vis = "pub(crate)")]
 impl IdeServer {
     #[tool(
-        description = "Upload a file or folder of the workspace into a folder of an SSH host under its own name, as dropping it from the Project tree on the Remote Host list does. Refused before anything is written when the name is taken on the host, a file is over 10 MiB or the copy holds over 1000 entries; links are left out, nothing is replaced. dry_run (default true) lists the steps; dry_run=false needs the user-granted `ssh` right and is logged."
+        description = "Upload a file or folder of the workspace into a folder of an SSH host under its own name, as dropping it from the Project tree on the Remote Host list does. Refused before anything is written when the name is taken on the host, a file is over 10 MiB or the copy holds over 1000 entries; links are left out, nothing is replaced. dry_run (default true) lists the steps; dry_run=false needs the `ssh` right and is logged."
     )]
     async fn remote_upload(
         &self,
@@ -121,7 +121,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Download a file or folder of an SSH host into a folder of the workspace under its own name, as dropping it from the Remote Host list on a folder of the Project tree does. Refused before anything is written when the name is taken in the workspace or the copy holds over 1000 entries; links are left out, nothing is replaced. dry_run (default true) lists the steps; dry_run=false needs the user-granted `ssh` and `write` rights and is logged."
+        description = "Download a file or folder of an SSH host into a folder of the workspace under its own name, as dropping it from the Remote Host list on a folder of the Project tree does. Refused before anything is written when the name is taken in the workspace or the copy holds over 1000 entries; links are left out, nothing is replaced. dry_run (default true) lists the steps; dry_run=false needs the `ssh` and `write` rights and is logged."
     )]
     async fn remote_download(
         &self,

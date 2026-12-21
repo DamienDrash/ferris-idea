@@ -1,0 +1,29 @@
+/* SPEC-0383 behaviour 26: the desktop's dark theme tokens (FerrisIDEADark, ADR-0009). */
+:root {
+  --bg: #2e3440; --bg-1: #3b4252; --bg-2: #434c5e; --border: #4c566a;
+  --text: #d8dee9; --muted: #abb5c6; --accent: #88c0d0; --error: #de8c93;
+  font: 13px/1.4 system-ui, sans-serif; color: var(--text); background: var(--bg);
+}
+body { margin: 0; height: 100vh; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+button, input { font: inherit; color: var(--text); background: var(--bg-1); border: 1px solid var(--border); padding: 4px 8px; }
+#signin { max-width: 28rem; margin: 15vh auto; display: grid; gap: 12px; }
+#signin label { display: grid; gap: 4px; color: var(--muted); }
+#signin-error { color: var(--error); min-height: 1.4em; margin: 0; }
+#ide { display: grid; height: 100vh; grid-template: "bar bar bar" auto "files editor people" 1fr / 16rem 1fr 12rem; }
+#ide[hidden] { display: none; }
+#bar { grid-area: bar; padding: 4px 8px; background: var(--bg-1); border-bottom: 1px solid var(--border); }
+#room { color: var(--muted); }
+#files { grid-area: files; overflow: auto; border-right: 1px solid var(--border); }
+#tree, #tree ul, #people { list-style: none; margin: 0; padding: 0; }
+[role="treeitem"] > span { display: block; padding: 1px 4px; cursor: default; white-space: nowrap; }
+[role="treeitem"][aria-selected="true"] > span { background: var(--bg-2); }
+#editor-area { grid-area: editor; display: grid; grid-template-rows: auto 1fr; min-width: 0; }
+#tabs { display: flex; overflow-x: auto; background: var(--bg-1); }
+[role="tab"] { border: 0; border-bottom: 2px solid transparent; background: none; }
+[role="tab"][aria-selected="true"] { border-bottom-color: var(--accent); }
+#doc { resize: none; border: 0; margin: 0; padding: 8px; color: var(--text); background: var(--bg);
+  font: 13px/1.5 "JetBrains Mono", ui-monospace, monospace; tab-size: 4; white-space: pre; }
+#people-area { grid-area: people; border-left: 1px solid var(--border); padding: 0 8px; }
+#people-area h2 { font-size: 12px; color: var(--muted); }
+#live { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }

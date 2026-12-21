@@ -8,10 +8,12 @@
 //! ([`events`]), followed and searched logs ([`logs`]) and container details with secret-looking
 //! values masked ([`details`], [`secrets`]); v6 images ([`images`]); v7 networks, volumes and
 //! prune ([`networks`]), processes and files of a container ([`files`]), Kubernetes sections, YAML,
-//! describe and debug containers ([`kube_more`], [`yaml`]).
+//! describe and debug containers ([`kube_more`], [`yaml`]). `SPEC-0371` reads `devcontainer.json`
+//! into a hardened start plan ([`devcontainer`]).
 
 pub mod compose;
 pub mod details;
+pub mod devcontainer;
 mod docker;
 mod engines;
 pub mod events;

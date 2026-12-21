@@ -488,6 +488,9 @@ key**:
   appears inside the session.
 - What a relay can still learn (addresses, timing, sizes) is stated in the M16 spec; padding is not
   planned.
+- Amended by [ADR-0040](0040-self-hosted-relay.md) (2026-12-14): the hop to the relay is itself a
+  hybrid `XKpsk3` channel with the relay's key pinned, the relay admits endpoints by their keys on
+  its allow list instead of a token, and the rendezvous is the host's key instead of a rotating id.
 
 ### 8. Replay protection, time and rate limits
 

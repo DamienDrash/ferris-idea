@@ -4,6 +4,8 @@
 mod capabilities_stdio;
 mod every_host;
 mod help_cli;
+mod operations_cli;
+mod relay_serve;
 mod room_stdio;
 mod workspaces_cli;
 mod wss_serve;

@@ -294,7 +294,7 @@ fn profile_json(run: &ferris_idea_profiler::ProfileRun, shape: &ProfileShape) ->
 #[tool_router(router = profile_router, vis = "pub(crate)")]
 impl IdeServer {
     #[tool(
-        description = "Profile a run configuration from `.ferris-idea/run.toml` for CPU (default) or memory: before-launch configurations run normally, then the configuration runs once under a profiler (cProfile/tracemalloc for Python, JDK Flight Recorder for Java, `sample`/`leaks` on macOS, `perf`/Massif on Linux; Java memory refused). Dry run by default: returns profiler and command. dry_run=false needs the user-granted `run` right, runs within the configuration's timeout and returns exit code, duration, the 25 hottest functions by self cost and the call tree pruned to nodes of at least 1 %; nodes carry `in_project`. Java profiles also have `time: total` (wall time, waits included), a `timeline` per thread and, with `events: true`, the recording's events (GC, sleeps, waits, I/O, threads). Kept in `.ferris-idea/profiles/`, shown in the Profiler tool window, logged in the agent log."
+        description = "Profile a run configuration from `.ferris-idea/run.toml` for CPU (default) or memory: after its before-launch configurations it runs once under a profiler (cProfile/tracemalloc for Python, JDK Flight Recorder for Java, `sample`/`leaks` on macOS, `perf`/Massif on Linux; Java memory refused). Dry run by default: returns profiler and command. dry_run=false needs the `run` right, runs within the configuration's timeout and returns exit code, duration, the 25 hottest functions by self cost and the call tree (nodes of at least 1 %); nodes carry `in_project`. Java profiles also have `time: total` (wall time, waits included), a `timeline` per thread and, with `events: true`, the recording's events (GC, sleeps, waits, I/O, threads). Kept in `.ferris-idea/profiles/`, shown in the Profiler tool window, logged in the agent log."
     )]
     async fn profile_run(
         &self,
@@ -445,7 +445,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Attach the profiler to one of the user's running processes without restarting it: `cpu` samples from outside (macOS `sample`, Linux `perf`), `memory` takes a heap snapshot by class (macOS `heap`). Nothing is loaded into the process; JetBrains IDEs are refused. Dry run by default: returns tool and command. dry_run=false needs the user-granted `run` right, is logged, keeps the profile in `.ferris-idea/profiles/` and returns it as `profile_run` does."
+        description = "Attach the profiler to one of the user's running processes without restarting it: `cpu` samples from outside (macOS `sample`, Linux `perf`), `memory` takes a heap snapshot by class (macOS `heap`). Nothing is loaded into the process; JetBrains IDEs are refused. Dry run by default: returns tool and command. dry_run=false needs the `run` right, is logged, keeps the profile in `.ferris-idea/profiles/` and returns it as `profile_run` does."
     )]
     async fn profile_attach(
         &self,

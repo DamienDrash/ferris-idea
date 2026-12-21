@@ -28,7 +28,7 @@ impl WorkbenchView {
             .run_marker_info
             .get(path)
             .is_some_and(|ms| ms.iter().any(|m| m.line == line));
-        if self.remote_project.is_some() || !marked {
+        if self.files_elsewhere() || !marked {
             return Vec::new();
         }
         let Ok(rel) = path.strip_prefix(&self.root) else {

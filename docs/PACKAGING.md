@@ -14,6 +14,7 @@ has these files. `<v>` is the version without the `v`.
 | `FerrisIDEA-<v>-macos-arm64.dmg` and its `.sha256` | macOS on Apple silicon | the maintainer's Mac: `scripts/release-macos.sh` ([RELEASE_MACOS.md](RELEASE_MACOS.md)) | Developer ID, notarized and stapled |
 | `ferris-idea-<v>-linux-x86_64-unsigned.tar.gz`, `…-aarch64-unsigned.tar.gz` | Linux, glibc 2.39 or later | the Release workflow: `scripts/release-linux.sh --unsigned` | none (see below) |
 | `ferris-idea-<v>-x86_64-unsigned.AppImage`, `…-aarch64-unsigned.AppImage` | the same | the same | none |
+| `ferris-idea-<v>-x86_64-unsigned.AppImage.zsync`, `…-aarch64-unsigned.AppImage.zsync` | update tools for the AppImage (see below) | the same | none |
 | `ferris-idea_<v>_amd64-unsigned.deb`, `…_arm64-unsigned.deb` | Debian 13, Ubuntu 24.04 or later | the same | none |
 | `ferris-idea-<v>-linux-<arch>-unsigned.sha256` | — | the same, one list per architecture | none |
 | `ferris-idea-mcp-<v>.mcpb` and its `.sha256` | MCP clients (launches the installed Ferris IDEA) | the Release workflow: `scripts/mcpb/build.py` | none (see below) |
@@ -41,6 +42,16 @@ gh attestation verify SHA256SUMS --repo DamienDrash/ferris-idea --bundle SHA256S
 shows that the file was built by that workflow from the tagged commit. A maintainer holding the key
 can still sign a build later with `scripts/release-linux.sh --sign <folder>` (SPEC-0354
 behaviour 16); the files then lose `-unsigned` and get a `.minisig`.
+
+**AppImage updates.** Each AppImage carries the update information
+`gh-releases-zsync|DamienDrash|ferris-idea|latest|ferris-idea-*-<arch>*.AppImage.zsync` and the
+`X-AppImage-*` keys in its desktop entry, and its `.zsync` file is on the release. Update tools you
+run yourself, such as AppImageUpdate or AppManager, use them to find the newest release and
+download only the changed blocks over HTTPS; AppImageUpdate checks the whole new file against the
+SHA-1 in the `.zsync` file. Ferris IDEA itself never looks for updates
+([SPEC-0354](specifications/SPEC-0354-linux-packages.md) behaviour 11). The AppImage has no
+embedded signature yet (open point: it needs the maintainer's key, which never enters CI); check
+the new file with `SHA256SUMS` and its attestation as above.
 
 **Not in a release yet:**
 

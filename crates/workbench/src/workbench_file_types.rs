@@ -104,7 +104,7 @@ impl WorkbenchView {
         cx: &mut Context<Self>,
     ) {
         let files: Vec<PathBuf> = files.into_iter().filter(|p| !p.is_dir()).collect();
-        if self.remote_project.is_some() {
+        if self.files_elsewhere() {
             return self.tell(REMOTE, cx);
         }
         if files.is_empty() {
@@ -292,7 +292,7 @@ impl WorkbenchView {
     /// the language's name, Plain Text without one; nothing without an editor or in a remote
     /// project.
     pub fn status_file_type(&self, cx: &gpui::App) -> Option<String> {
-        if self.remote_project.is_some() {
+        if self.files_elsewhere() {
             return None;
         }
         let editor = self.active_editor()?;

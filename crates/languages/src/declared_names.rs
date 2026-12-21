@@ -113,7 +113,10 @@ pub fn names_in(path: &Path, text: &str) -> HashSet<String> {
 /// Most project files read for [`project_names`].
 pub const MAX_PROJECT_FILES: usize = 2000;
 
-/// Longest time [`project_names`] reads files; what it has read by then is the answer.
+/// Longest time [`project_names`] reads files, counted from the first file after the project's
+/// files are listed; what it has read by then is the answer. At least one file not yet known is
+/// read every time, so a slow listing or a loaded machine fills the cache over the next questions
+/// instead of never (`SPEC-0072` v24 behaviour 56).
 pub const PROJECT_BUDGET: Duration = Duration::from_millis(300);
 
 /// The names a file declared when it had this modification time and size.
@@ -125,11 +128,16 @@ fn cache() -> &'static Mutex<HashMap<PathBuf, Cached>> {
 }
 
 /// The names declared in the project's files with the extension of `file`, `file` itself left
-/// out: at most [`MAX_PROJECT_FILES`] files, read for at most [`PROJECT_BUDGET`]; each file's
+/// out: at most [`MAX_PROJECT_FILES`] files, read for at most [`PROJECT_BUDGET`] but at least one
+/// file not yet known; each file's
 /// names are kept in memory by its modification time and size, so a second question reads only
 /// the files changed since.
 pub fn project_names(root: &Path, file: &Path) -> HashSet<String> {
-    let started = Instant::now();
+    project_names_within(root, file, PROJECT_BUDGET)
+}
+
+/// [`project_names`] reading for at most `budget`.
+fn project_names_within(root: &Path, file: &Path, budget: Duration) -> HashSet<String> {
     let mut out = HashSet::new();
     let Ok(workspace) = ferris_idea_core::Workspace::open(root) else {
         return out;
@@ -141,12 +149,14 @@ pub fn project_names(root: &Path, file: &Path) -> HashSet<String> {
     let canonical = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
     let own = canonical(file);
     let files = workspace.files().unwrap_or_default();
+    let started = Instant::now();
+    let mut read = 0usize;
     for relative in files
         .into_iter()
         .filter(|r| r.extension().map(|e| e.to_os_string()) == extension)
         .take(MAX_PROJECT_FILES)
     {
-        if started.elapsed() > PROJECT_BUDGET {
+        if read > 0 && started.elapsed() > budget {
             break;
         }
         let path = canonical(&workspace.root().join(&relative));
@@ -172,6 +182,7 @@ pub fn project_names(root: &Path, file: &Path) -> HashSet<String> {
         let names = match known {
             Some(names) => names,
             None => {
+                read += 1;
                 let text = std::fs::read_to_string(&path).unwrap_or_default();
                 let names = Arc::new(names_in(&path, &text));
                 if let Ok(mut c) = cache().lock() {
@@ -224,6 +235,28 @@ mod tests {
         }
         assert!(!names.contains("string"));
         assert!(names_in(Path::new("notes.txt"), "greet").is_empty());
+    }
+
+    /// SPEC-0072 v24 AK-42: with the time used up before the first file, every question still
+    /// reads one file it did not know, so the names come in over the next questions.
+    #[test]
+    fn a_used_up_budget_still_reads_one_new_file() {
+        let root =
+            std::env::temp_dir().join(format!("ferris-idea-declared-slow-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("lib")).unwrap();
+        let root = root.canonicalize().unwrap();
+        std::fs::write(root.join("index.php"), "<?php\nfunction here() {}\n").unwrap();
+        std::fs::write(root.join("lib/a.php"), "<?php\nfunction from_a() {}\n").unwrap();
+        std::fs::write(root.join("lib/b.php"), "<?php\nfunction from_b() {}\n").unwrap();
+        let index = root.join("index.php");
+        let wanted = ["from_a", "from_b"];
+        let found = |names: &HashSet<String>| wanted.iter().filter(|n| names.contains(**n)).count();
+        let first = project_names_within(&root, &index, Duration::ZERO);
+        assert_eq!(found(&first), 1, "{first:?}");
+        let second = project_names_within(&root, &index, Duration::ZERO);
+        assert_eq!(found(&second), 2, "{second:?}");
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// SPEC-0072 v21 AK-42: the project's names come from the other files of the same extension,

@@ -10,7 +10,8 @@ use ferris_idea_session::room::RoomConfig;
 use ferris_idea_session::{
     Backend, BackendConfig, ClientSession, ErrorCode, Right, Transport, WorkspaceSet,
 };
-use ferris_idea_web::client::connect;
+use ferris_idea_web::assets::{asset_path, check_script_path};
+use ferris_idea_web::client::{connect, ticket, upgrade as upgrade_with};
 use ferris_idea_web::http::SECURITY_HEADERS;
 use ferris_idea_web::tls::{client_config, client_config_with, load_server_config, provider};
 use ferris_idea_web::{Limits, Running, WebConfig, WebError, check_endpoint, listen};
@@ -178,6 +179,9 @@ fn ak1_only_the_hybrid_over_tls13_gets_through() {
             .unwrap()
             .map(Result::unwrap),
     );
+    // A TLS 1.2 test client the endpoint must refuse; ring's provider is deprecated in rustls
+    // 0.23.48 only for lacking post-quantum groups, which this refusal test does not need.
+    #[allow(deprecated)]
     let tls12 =
         ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
             .with_protocol_versions(&[&rustls::version::TLS12])
@@ -218,7 +222,7 @@ fn ak3_no_setting_drops_tls() {
     }
     // The request head is only read after the TLS accept.
     let accept = server.find("inner.acceptor.accept").unwrap();
-    let head = server.find("http::read_head").unwrap();
+    let head = server.find("http::read_request_head").unwrap();
     assert!(accept < head);
 }
 
@@ -286,9 +290,9 @@ fn ak5_origin_and_host_are_checked_before_any_credential() {
         ))
         .unwrap();
     assert!(answer.starts_with("HTTP/1.1 421"), "{answer}");
-    // A POST or an upgrade with a wrong version never gets further either.
-    let post = format!("POST / HTTP/1.1\r\nHost: localhost:{port}\r\n\r\n");
-    let answer = rt.block_on(raw(addr, Arc::clone(&config), &post)).unwrap();
+    // Another method never gets further either.
+    let put = format!("PUT / HTTP/1.1\r\nHost: localhost:{port}\r\n\r\n");
+    let answer = rt.block_on(raw(addr, Arc::clone(&config), &put)).unwrap();
     assert!(answer.starts_with("HTTP/1.1 405"), "{answer}");
 }
 
@@ -300,7 +304,13 @@ fn ak6_every_answer_has_the_security_headers() {
     let port = addr.port();
     let rt = rt();
     let config = client_config(&f.ca).unwrap();
-    for (path, status) in [("/", "200"), ("/check.js", "200"), ("/nope", "404")] {
+    for (path, status) in [
+        ("/", "200"),
+        ("/check", "200"),
+        (check_script_path(), "200"),
+        (asset_path("client.css"), "200"),
+        ("/nope", "404"),
+    ] {
         let answer = rt
             .block_on(raw(
                 addr,
@@ -323,49 +333,29 @@ fn ak7_wrong_credentials_close_alike_and_reach_nothing() {
     let f = fixture();
     let (running, backend) = start_with(&f, vec![Right::View], limits());
     let origin = origin_of(&running);
+    let port = running.addr().port();
     let wrong = connect(running.addr(), "localhost", &f.ca, &origin, "wrong")
         .map(|_| ())
         .unwrap_err();
     assert!(
-        wrong.contains("1008") && wrong.contains("not authenticated"),
+        wrong.contains("401") && wrong.contains(r#"{"error":"not authenticated"}"#),
         "{wrong}"
     );
-    // No credential within the limit.
-    let silent = rt().block_on(async {
-        use tokio_tungstenite::client_async;
-        use tokio_tungstenite::tungstenite::http::Request;
-        let tcp = TcpStream::connect(running.addr()).await.unwrap();
-        let tls = TlsConnector::from(client_config(&f.ca).unwrap())
-            .connect(
-                rustls::pki_types::ServerName::try_from("localhost").unwrap(),
-                tcp,
-            )
-            .await
-            .unwrap();
-        let request = Request::builder()
-            .uri(format!("wss://localhost:{}/", running.addr().port()))
-            .header("Host", format!("localhost:{}", running.addr().port()))
-            .header("Origin", origin.as_str())
-            .header("Connection", "Upgrade")
-            .header("Upgrade", "websocket")
-            .header("Sec-WebSocket-Version", "13")
-            .header(
-                "Sec-WebSocket-Key",
-                tokio_tungstenite::tungstenite::handshake::client::generate_key(),
-            )
-            .body(())
-            .unwrap();
-        let (mut ws, _) = client_async(request, tls).await.unwrap();
-        use futures_util::StreamExt;
-        ws.next().await
-    });
-    match silent {
-        Some(Ok(tokio_tungstenite::tungstenite::Message::Close(Some(f)))) => {
-            assert_eq!(u16::from(f.code), 1008);
-            assert_eq!(f.reason.as_str(), "not authenticated");
-        }
-        other => panic!("{other:?}"),
-    }
+    // No credential within the limit: the same answer (v4: at `POST /ticket`).
+    let silent = rt()
+        .block_on(raw(
+            running.addr(),
+            client_config(&f.ca).unwrap(),
+            &format!(
+                "POST /ticket HTTP/1.1\r\nHost: localhost:{port}\r\nOrigin: {origin}\r\nContent-Type: application/json\r\nContent-Length: 40\r\n\r\n"
+            ),
+        ))
+        .unwrap();
+    assert!(silent.starts_with("HTTP/1.1 401"), "{silent}");
+    assert!(
+        silent.ends_with(r#"{"error":"not authenticated"}"#),
+        "{silent}"
+    );
     assert_eq!(backend.sessions(), 0);
     // The audit log names outcomes, never the secret.
     let log = std::fs::read_to_string(backend.audit_file().unwrap()).unwrap();
@@ -436,7 +426,7 @@ fn ak7_an_organisation_link_is_refused_at_the_door() {
     let refused = connect(running.addr(), "localhost", &f.ca, &origin, &link)
         .map(|_| ())
         .unwrap_err();
-    assert!(refused.contains("1008"), "{refused}");
+    assert!(refused.contains("401"), "{refused}");
     assert_eq!(backend.sessions(), sessions);
 }
 
@@ -466,7 +456,7 @@ fn ak9_a_guest_joins_by_link_is_a_viewer_and_leaves_with_it() {
     let refused = connect(running.addr(), "localhost", &f.ca, &origin, &link)
         .map(|_| ())
         .unwrap_err();
-    assert!(refused.contains("1008"), "{refused}");
+    assert!(refused.contains("401"), "{refused}");
     // The guest's session ends within a second or two (the room's tick).
     let t0 = Instant::now();
     while guest.call("room.status", json!({})).is_ok() {
@@ -526,10 +516,22 @@ fn ak11_text_after_authentication_closes_and_message_boundaries_mean_nothing() {
             )
             .await
             .unwrap();
+        let (ticket, _) = {
+            let (ca, origin, secret) = (ca.to_owned(), origin.to_owned(), secret.to_owned());
+            tokio::task::spawn_blocking(move || {
+                ticket(addr, "localhost", &ca, &origin, &secret).unwrap()
+            })
+            .await
+            .unwrap()
+        };
         let request = Request::builder()
             .uri(format!("wss://localhost:{}/", addr.port()))
             .header("Host", format!("localhost:{}", addr.port()))
             .header("Origin", origin)
+            .header(
+                "Sec-WebSocket-Protocol",
+                format!("ferris-idea-session, ferris-idea-ticket.{ticket}"),
+            )
             .header("Connection", "Upgrade")
             .header("Upgrade", "websocket")
             .header("Sec-WebSocket-Version", "13")
@@ -540,9 +542,6 @@ fn ak11_text_after_authentication_closes_and_message_boundaries_mean_nothing() {
             .body(())
             .unwrap();
         let (mut ws, _) = tokio_tungstenite::client_async(request, tls).await.unwrap();
-        ws.send(Message::text(json!({"credential": secret}).to_string()))
-            .await
-            .unwrap();
         assert!(matches!(ws.next().await, Some(Ok(Message::Text(_)))));
         ws
     }
@@ -593,6 +592,28 @@ fn ak12_the_check_tool_reports_the_real_endpoint() {
     assert!(report.plain_refused);
     assert!(report.foreign_origin_refused);
     assert!(report.headers_missing.is_empty(), "{report:?}");
+    // `SPEC-0383` AK-6: the client it serves, its assets intact, and the shortcut table.
+    assert!(report.client.served);
+    let paths: Vec<&str> = report
+        .client
+        .assets
+        .iter()
+        .map(|(p, _)| p.as_str())
+        .collect();
+    assert_eq!(
+        paths,
+        [
+            asset_path("client.css"),
+            asset_path("ot.js"),
+            asset_path("client.js")
+        ]
+    );
+    assert!(report.client.assets.iter().all(|(_, ok)| *ok), "{report:?}");
+    assert_eq!(report.client.keymap, ferris_idea_web::keymap::to_json());
+    assert_eq!(
+        report.to_json()["client"]["shortcuts"]["mac"][0]["class"],
+        "caught"
+    );
     assert_eq!(backend.sessions(), 0);
 }
 
@@ -681,4 +702,204 @@ fn ak10_v2_one_endpoint_serves_two_workspaces_and_a_guest_only_its_own() {
     assert_eq!(to_beta.message, to_other.message);
     assert!(!to_beta.to_string().contains("beta"), "{to_beta}");
     drop(owner);
+}
+
+/// `SPEC-0325` v4 AK-16: nothing upgrades without a ticket; a ticket opens one session once.
+#[test]
+fn ak16_no_upgrade_without_a_ticket_and_a_ticket_only_once() {
+    let f = fixture();
+    let (running, backend) = start_with(&f, vec![Right::View], limits());
+    let (addr, origin) = (running.addr(), origin_of(&running));
+    let secret = running.take_owner_secret().unwrap();
+    let port = addr.port();
+
+    // A raw upgrade without any ticket: 401, never 101.
+    let answer = rt()
+        .block_on(raw(
+            addr,
+            client_config(&f.ca).unwrap(),
+            &upgrade(port, "localhost", Some(&origin)),
+        ))
+        .unwrap();
+    assert!(answer.starts_with("HTTP/1.1 401"), "{answer}");
+    assert!(!answer.contains("101 Switching"), "{answer}");
+    for bad in [None, Some("0".repeat(64))] {
+        let e = upgrade_with(addr, "localhost", &f.ca, &origin, bad.as_deref())
+            .map(|_| ())
+            .unwrap_err();
+        assert!(e.contains("401"), "{e}");
+    }
+    assert_eq!(backend.sessions(), 0);
+
+    // A good credential buys a ticket that opens one session, and only one.
+    let (good, kind) = ticket(addr, "localhost", &f.ca, &origin, &secret).unwrap();
+    assert_eq!((good.len(), kind.as_str()), (64, "owner"));
+    let (transport, answer) = upgrade_with(addr, "localhost", &f.ca, &origin, Some(&good)).unwrap();
+    assert_eq!(answer["as"], "owner");
+    let mut session = open(transport, &f).unwrap();
+    assert_eq!(session.open_doc("a.txt").unwrap().text(), "hello\n");
+    let again = upgrade_with(addr, "localhost", &f.ca, &origin, Some(&good))
+        .map(|_| ())
+        .unwrap_err();
+    assert!(again.contains("401"), "{again}");
+    // A ticket is not a credential.
+    let e = ticket(addr, "localhost", &f.ca, &origin, &good).unwrap_err();
+    assert!(e.contains("401"), "{e}");
+    let log = std::fs::read_to_string(backend.audit_file().unwrap()).unwrap();
+    assert!(log.contains("ticket_issued") && log.contains("ticket_refused"));
+    assert!(!log.contains(&good) && !log.contains(&secret));
+}
+
+/// `SPEC-0325` v4 AK-16 with AK-10: failed upgrades count towards the block too.
+#[test]
+fn ak16_upgrades_without_a_ticket_count_towards_the_block() {
+    let f = fixture();
+    let limits = Limits {
+        failures: 2,
+        window: Duration::from_secs(30),
+        block: Duration::from_secs(30),
+        ..limits()
+    };
+    let (running, _b) = start_with(&f, vec![Right::View], limits);
+    let (addr, origin) = (running.addr(), origin_of(&running));
+    let secret = running.take_owner_secret().unwrap();
+    for _ in 0..2 {
+        upgrade_with(addr, "localhost", &f.ca, &origin, None)
+            .map(|_| ())
+            .unwrap_err();
+    }
+    std::thread::sleep(Duration::from_millis(50));
+    let e = ticket(addr, "localhost", &f.ca, &origin, &secret).unwrap_err();
+    assert!(e.contains("TLS"), "{e}");
+}
+
+/// `SPEC-0325` v4 AK-17: the ticket door checks origin, type and length before any credential.
+#[test]
+fn ak17_the_ticket_request_is_checked_before_its_body() {
+    let f = fixture();
+    let (running, _b) = start_with(&f, vec![Right::View], limits());
+    let addr = running.addr();
+    let port = addr.port();
+    let origin = origin_of(&running);
+    let config = client_config(&f.ca).unwrap();
+    let rt = rt();
+    let post = |origin: Option<&str>, ctype: &str, length: Option<usize>| {
+        let origin = origin.map_or(String::new(), |o| format!("Origin: {o}\r\n"));
+        let length = length.map_or(String::new(), |l| format!("Content-Length: {l}\r\n"));
+        format!(
+            "POST /ticket HTTP/1.1\r\nHost: localhost:{port}\r\n{origin}Content-Type: {ctype}\r\n{length}\r\n"
+        )
+    };
+    let other =
+        format!("POST /other HTTP/1.1\r\nHost: localhost:{port}\r\nOrigin: {origin}\r\n\r\n");
+    let elsewhere = upgrade(port, "localhost", Some(&origin)).replacen("GET / ", "GET /x ", 1);
+    for (request, status) in [
+        (
+            post(Some("https://evil.example"), "application/json", Some(2)),
+            "403",
+        ),
+        (post(None, "application/json", Some(2)), "403"),
+        (post(Some(&origin), "text/plain", Some(2)), "415"),
+        (post(Some(&origin), "application/json", None), "411"),
+        (post(Some(&origin), "application/json", Some(5000)), "413"),
+        (other, "404"),
+        (elsewhere, "404"),
+    ] {
+        let answer = rt
+            .block_on(raw(addr, Arc::clone(&config), &request))
+            .unwrap();
+        assert!(
+            answer.starts_with(&format!("HTTP/1.1 {status}")),
+            "{request}: {answer}"
+        );
+        for (name, value) in SECURITY_HEADERS {
+            assert!(answer.contains(&format!("{name}: {value}")), "{name}");
+        }
+    }
+}
+
+/// `SPEC-0325` v4 AK-18: the page and its script come from this binary, the script under its hash.
+#[test]
+fn ak18_the_page_and_its_script_are_one_build() {
+    let f = fixture();
+    let (running, _b) = start_with(&f, vec![Right::View], limits());
+    let addr = running.addr();
+    let port = addr.port();
+    let config = client_config(&f.ca).unwrap();
+    let rt = rt();
+    let get = |path: &str| {
+        rt.block_on(raw(
+            addr,
+            Arc::clone(&config),
+            &format!("GET {path} HTTP/1.1\r\nHost: localhost:{port}\r\n\r\n"),
+        ))
+        .unwrap()
+    };
+    let script = check_script_path();
+    let hex = script.split('/').nth(2).unwrap();
+    assert_eq!(hex.len(), 64);
+    let page = get("/check");
+    assert!(
+        page.contains(&format!("<script src=\"{script}\" integrity=\"sha256-")),
+        "{page}"
+    );
+    let js = get(script);
+    assert!(js.starts_with("HTTP/1.1 200"), "{js}");
+    assert!(js.contains(&format!("ETag: \"sha256-{hex}\"")), "{js}");
+    assert!(js.contains("text/javascript"));
+    for stale in [
+        "/check.js".to_owned(),
+        format!("/assets/{}/check.js", "0".repeat(64)),
+    ] {
+        assert!(get(&stale).starts_with("HTTP/1.1 404"), "{stale}");
+    }
+}
+
+/// `SPEC-0383` AK-4: the web client's steps over the real endpoint. A guest with a room link says
+/// hello without naming a project, joins with the link, lists the tree and opens a file, and is
+/// refused an edit; the owner says hello without a project and edits.
+#[test]
+fn spec0383_ak4_the_clients_steps_work_for_a_guest_and_the_owner() {
+    let f = fixture();
+    std::fs::create_dir(f.project.join("src")).unwrap();
+    std::fs::write(f.project.join("src/m.rs"), "fn main() {}\n").unwrap();
+    let (running, _b) = start_with(&f, Right::ALL.to_vec(), limits());
+    let origin = origin_of(&running);
+    let secret = running.take_owner_secret().unwrap();
+    let (_owner, link, _) = anonymous_link(&f, &running, &secret);
+
+    let (transport, answer) = connect(running.addr(), "localhost", &f.ca, &origin, &link).unwrap();
+    assert_eq!(answer["as"], "guest");
+    let guest = ClientSession::open(transport, "", "web", "web", None).unwrap();
+    assert_eq!(
+        guest.call("room.join", json!({"link": link})).unwrap()["role"],
+        "viewer"
+    );
+    let status = guest.call("room.status", json!({})).unwrap();
+    assert_eq!(status["name"], "web");
+    let root = guest.call("fs.list", json!({"path": "."})).unwrap();
+    let names: Vec<&str> = root["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["src", "a.txt"]);
+    let sub = guest.call("fs.list", json!({"path": "src"})).unwrap();
+    assert_eq!(sub["entries"][0]["path"], "src/m.rs");
+    let doc = guest.call("doc.open", json!({"path": "src/m.rs"})).unwrap();
+    assert_eq!(doc["text"], "fn main() {}\n");
+    let edit = json!({"doc": "src/m.rs", "base": doc["revision"], "cseq": 1,
+        "ops": [{"at": 0, "insert": "x"}]});
+    let e = guest.call("doc.edit", edit.clone()).unwrap_err();
+    assert_eq!(e.code, ErrorCode::NotGranted, "{e}");
+
+    let (transport, _) = connect(running.addr(), "localhost", &f.ca, &origin, &secret).unwrap();
+    let owner = ClientSession::open(transport, "", "web", "web", None).unwrap();
+    assert_eq!(owner.call("room.join", json!({})).unwrap()["role"], "admin");
+    let doc = owner.call("doc.open", json!({"path": "src/m.rs"})).unwrap();
+    let edit = json!({"doc": "src/m.rs", "base": doc["revision"], "cseq": 1,
+        "ops": [{"at": 0, "insert": "// ü\n"}]});
+    let done = owner.call("doc.edit", edit).unwrap();
+    assert_eq!(done["revision"], doc["revision"].as_u64().unwrap() + 1);
 }

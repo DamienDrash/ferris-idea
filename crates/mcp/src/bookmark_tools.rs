@@ -275,7 +275,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Set or change the bookmark on a line of a workspace file. A `mnemonic` is unique in the project: giving it here takes it from another bookmark (dry run reports `mnemonic_taken_from`). Omitted fields are kept, empty strings remove. Dry run unless `dry_run` false, which needs the user-granted `write` right; logged without the description. An open window updates within a second."
+        description = "Set or change the bookmark on a line of a workspace file. A `mnemonic` is unique in the project: giving it here takes it from another bookmark (dry run reports `mnemonic_taken_from`). Omitted fields are kept, empty strings remove. Dry run unless `dry_run` false, which needs the `write` right; logged without the description. An open window updates within a second."
     )]
     async fn set_bookmark(
         &self,
@@ -356,7 +356,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Remove a bookmark of this workspace: the one on `line` (1-based) of `path`, or the one with `mnemonic`. Fails when there is none. dry_run defaults to true and returns the bookmark that would be removed; dry_run=false needs the user-granted `write` right and is logged in `.ferris-idea/agent-log.jsonl`. An open window shows the change within a second."
+        description = "Remove a bookmark of this workspace: the one on `line` (1-based) of `path`, or the one with `mnemonic`. Fails when there is none. dry_run defaults to true and returns the bookmark that would be removed; dry_run=false needs the `write` right and is logged. An open window shows the change within a second."
     )]
     async fn remove_bookmark(
         &self,

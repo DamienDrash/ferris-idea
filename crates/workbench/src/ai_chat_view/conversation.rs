@@ -69,6 +69,7 @@ impl AiChatView {
     /// scrolls only then; with no new content the person's scrolling decides. `size` changes
     /// with every new or growing entry.
     pub(super) fn follow_content(&mut self, size: (usize, usize), keys: Vec<u64>) {
+        self.settle_place();
         let sig = (self.shown.clone(), size.0, size.1);
         let offset = self.scroll.offset();
         let max = self.scroll.max_offset();
@@ -93,7 +94,7 @@ impl AiChatView {
 
     /// The agent keeps only its newest entries (`agent_host::OUTPUT_ENTRIES`): when old rows
     /// leave the top, the view moves up by their height so the reader's place stays.
-    fn keep_place(&self, keys: &[u64]) {
+    fn keep_place(&mut self, keys: &[u64]) {
         let Some(k) = self.keys.iter().position(|seq| keys.contains(seq)) else {
             return;
         };
@@ -106,9 +107,47 @@ impl AiChatView {
         let gone = kept.top() - first.top();
         if gone > px(0.) {
             let mut offset = self.scroll.offset();
+            // The row at the top of the view is the reader's place.
+            let top = self.scroll.bounds().top();
+            self.anchor = (k..self.keys.len()).find_map(|ix| {
+                let row = self.scroll.bounds_for_item(ix)?;
+                (row.bottom() + offset.y > top).then(|| (self.keys[ix], row.top() + offset.y))
+            });
             offset.y = (offset.y + gone).min(px(0.));
             self.scroll.set_offset(offset);
         }
+    }
+
+    /// Puts the row at the top of the view back where it stood before old rows left, measured in
+    /// the layout made after they left. The rows are laid out on the device's pixel grid, so the
+    /// height of the rows that left, read before, can differ from the shift the new layout needs
+    /// by a part of a pixel.
+    fn settle_place(&mut self) {
+        let Some((seq, stood)) = self.anchor.take() else {
+            return;
+        };
+        if self.follow || self.wheel {
+            return;
+        }
+        let Some(row) = self
+            .keys
+            .iter()
+            .position(|k| *k == seq)
+            .and_then(|ix| self.scroll.bounds_for_item(ix))
+        else {
+            return;
+        };
+        let mut offset = self.scroll.offset();
+        let off_by = row.top() + offset.y - stood;
+        if off_by != px(0.) {
+            offset.y = (offset.y - off_by).min(px(0.));
+            self.scroll.set_offset(offset);
+        }
+    }
+
+    /// Whether the reader's place waits for the next layout to be checked.
+    pub(super) fn place_unsettled(&self) -> bool {
+        self.anchor.is_some()
     }
 
     /// Whether the transcript follows the newest entry (tests).
@@ -186,7 +225,15 @@ impl AiChatView {
             let secs = self.started.map(|s| s.elapsed().as_secs()).unwrap_or(0);
             (
                 Status::Working.icon(),
-                format!("{} is answering · {secs} s", super::chat_model(cx).0),
+                format!(
+                    "{} is answering · {secs} s",
+                    // The model or service, without the header's "· local" or "· your plan".
+                    super::chat_model(cx)
+                        .0
+                        .split(" · ")
+                        .next()
+                        .unwrap_or_default()
+                ),
             )
         } else {
             let s = self.shown_entry()?;
@@ -302,13 +349,23 @@ impl AiChatView {
             .map_or_else(|| id.clone(), |s| s.name.clone());
         let last = entries.last().map_or(0, |e| e.text.len());
         let rows = self.agent_transcript(&entries, &name, cx);
-        let (keys, items): (Vec<u64>, Vec<AnyElement>) =
+        let (keys, mut items): (Vec<u64>, Vec<AnyElement>) =
             self.with_failed_lines(rows).into_iter().unzip();
+        // A terminal agent's confined terminal, read-only (`SPEC-0357` v5.9 behaviour 35).
+        let confined = self.confined_view(&id, cx);
+        let read_only = confined.is_some();
+        items.extend(confined);
         // A muted line of an error is new content too: followed like an entry (behaviours 33, 44).
         let failed = self.dock.failed.get(&id).map_or(0, Vec::len);
         self.follow_content((entries.len() + failed, last), keys);
+        if self.place_unsettled() {
+            // One more frame checks the kept place against the new layout.
+            cx.notify();
+        }
         let composer = if terminal {
             self.terminal_line(&id, cx)
+        } else if read_only {
+            Self::confined_line()
         } else if let Some(ended) = self.ended_line(cx) {
             ended
         } else {
@@ -521,6 +578,14 @@ impl AiChatView {
             && self
                 .shown_entry()
                 .is_some_and(|s| matches!(s.kind, Kind::Agent | Kind::ClaudePlan));
+        let claude_agent = self.shown != self.chat_id
+            && self
+                .shown_entry()
+                .is_some_and(|s| s.kind == Kind::ClaudePlan);
+        let token_needed = self
+            .agents
+            .as_ref()
+            .is_some_and(|a| a.read(cx).claude_token_needed(cx));
         let item = |id: &'static str, name: &'static str| {
             Self::popup_row(id.into(), name.into(), Role::MenuItem, Effect::None, false).child(name)
         };
@@ -556,6 +621,18 @@ impl AiChatView {
                         }
                     },
                 )))
+            })
+            // The Claude Agent's sign-in token for this project (`SPEC-0363` v1.6 behaviour 4).
+            .when(claude_agent && token_needed, |d| {
+                d.child(
+                    item("ai-more-sign-in-token", "Sign-in Token…").on_click(cx.listener(
+                        |this, _: &gpui::ClickEvent, _, cx| {
+                            this.close_popup(cx);
+                            let agents = this.ensure_agents(cx);
+                            agents.update(cx, |a, cx| a.open_claude_token_card(cx));
+                        },
+                    )),
+                )
             })
             // The agent inbox (behaviour 59) and why notifications do not reach the person.
             .child(

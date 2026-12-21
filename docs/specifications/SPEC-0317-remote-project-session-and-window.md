@@ -1,6 +1,20 @@
 # SPEC-0317: Remote project — session and window
 
-- **Version:** 11 · **Date:** 2026-12-04 (v11: behaviour 9, the headless session of the MCP server sends a heartbeat); 2026-12-03 (v10: behaviour 18a, names a Windows host would refuse or change); 2026-11-15 (v9: closing is final when it meets a round of the supervisor or a reconnection, see "Details fixed in v9"); 2026-11-13 (v8: Disconnect stays when it meets a round of the supervisor, see "Details fixed in v8"; v7: the time the host may take for the backend's checksum follows the build's size, a simulated break returns once the session is disconnected, found on a busy Linux host; v6: the tree's root row and the path actions name the host folder; see "Details fixed in v6". v5: when an editor meets its replica, numbered notifications that overtake each other, host paths in popups; see "Details fixed in v5". v1 written before the observation of the reference's
+- **Version:** 15.6 · **Date:** 2026-12-16 (v15.6: the rest of step 3a — tabs, file types,
+  Replace in Files and the checks that stay in a `local://` window, and the Safe Mode refusal on
+  both paths; see "Details fixed in v15.6", AK-25 and AK-26); 2026-12-16 (v15.5: the language features of step 3a — usage
+  highlighting through the backend's language servers, Safe Delete, Refactor This, run rows of the
+  context menu, usage counts, parameter hints, declaration marks, code authors, the import hint and
+  ESLint in a `local://` window, AK-24); 2026-12-16 (v15.4: the Git actions of step 3a — stash, fetch, pull,
+  push, rebase, branches and the Git log's commit actions run on this machine's repository in a
+  `local://` window, AK-23); 2026-12-16 (v15.3: the run area of step 3a — run
+  configurations, Run, Debug, the run markers, Run Anything, Safe Mode and the terminal of a
+  `local://` window work on this machine as in a local window, AK-22); 2026-12-16 (v15.2: the AI windows of step 3a — Memory,
+  Knowledge, Session History, Change Sets and the Cockpit read this machine's records in a
+  `local://` window, AK-21); 2026-12-16 (v15.1: the commit area of step 3a — changelists and
+  the commit message history and the diff viewer's changes in a `local://` window, AK-20); 2026-12-16 (v15: step 3a of the switch — a `local://` window's root is
+  the folder itself, and features are switched off where the files are on another machine, not
+  in every remote-project window; see "Details fixed in v15"); 2026-12-16 (v14: step 2 of the switch — a setting, off by default, opens local projects through the in-process path; agents' edits of their open files go to the store and are one undo step of the window; see "Details fixed in v14"); 2026-12-16 (v13: one store for the documents of a local project — the SPEC-0220 registry backed by the document store of a backend in this process, and the plan for switching local projects over; ROADMAP M10.3, see "Details fixed in v13"); 2026-12-14 (v12: a folder on this computer opens through a backend in the window's own process, `local://`, as an opt-in; ROADMAP M10.3, see "Details fixed in v12"); 2026-12-04 (v11: behaviour 9, the headless session of the MCP server sends a heartbeat); 2026-12-03 (v10: behaviour 18a, names a Windows host would refuse or change); 2026-11-15 (v9: closing is final when it meets a round of the supervisor or a reconnection, see "Details fixed in v9"); 2026-11-13 (v8: Disconnect stays when it meets a round of the supervisor, see "Details fixed in v8"; v7: the time the host may take for the backend's checksum follows the build's size, a simulated break returns once the session is disconnected, found on a busy Linux host; v6: the tree's root row and the path actions name the host folder; see "Details fixed in v6". v5: when an editor meets its replica, numbered notifications that overtake each other, host paths in popups; see "Details fixed in v5". v1 written before the observation of the reference's
   remote development; the open points at the end are compared after it. v2: the headless part of
   steps 2 and 3 is built — protocol in its own crate, acknowledgements in the event stream, one
   edit in flight per document and client, attach and state options of `serve`, MCP without a
@@ -16,7 +30,8 @@
   ADR-0012, SPEC-0003, SPEC-0044, SPEC-0053, SPEC-0058, SPEC-0059, SPEC-0094, SPEC-0121, SPEC-0158,
   SPEC-0220, SPEC-0262
 - **Feature matrix rows:** F-083
-- **Roadmap:** M6.12 steps 2 and 3 (session protocol, window); M10.3 (`ferris-idea serve`, first part)
+- **Roadmap:** M6.12 steps 2 and 3 (session protocol, window); M10.3 (`ferris-idea serve`, first part;
+  v12 to v15: local projects through the in-process path)
 
 ## Purpose
 Open a folder on an SSH host as a normal project: the project tree and the editor show the host's
@@ -221,6 +236,79 @@ network break or a closed laptop lid does not lose a single unsaved character.
   the added round trip.
 - **AK-9** Hand test and side-by-side comparison with the reference's remote development after the
   observation (open points below).
+- **AK-14 (v12)** Given a folder on this computer, when it is opened with `local://`, then the
+  project's tree lists the folder, an edit and a save reach the file on disk, the backend's audit
+  folder is 0700 (Unix), the session's backend reports no reattach socket, and `describe` says `in
+  process`; Disconnect then Reconnect resumes the same session without losing an unsaved edit;
+  with Safe Mode on, `run.start` in an untrusted folder is refused with the Safe Mode message;
+  `local://x`, a relative folder, a missing folder and a file are refused before anything starts.
+  (details 1–5)
+- **AK-15 (v13)** Parity (`crates/session/tests/it/registry_parity.rs`): one script runs on a file
+  held by editor views (the local path, driven as the window drives it: `TextBuffer`,
+  `OpenDocument`, `apply_edit`, SPEC-0058 behaviours 10 and 11) and on a file held by the store
+  of a backend in this process (the window half of a session, `Backend::agent_change`, the
+  window's buffer taking the agent's change as one undo step). After every step the registry
+  entry (text, revision, modified), the file on disk and the step's answer are equal on both
+  paths: typing; an agent's edit of the unsaved file (kept unsaved, disk untouched); the user's
+  undo of it (exactly the typed text back); a stale agent edit (refused with "meanwhile", nothing
+  changed); save (no new revision); an agent's edit of the saved file (saved); undo after it
+  (modified again); an external change of the unmodified file (followed, unmodified) and of the
+  modified one (text kept, the window told); the first save over it refused, the second
+  overwriting; close (no entry). (details 1–6)
+- **AK-16 (v13)** Unit (`documents::tests::a_store_holds_its_entry_alone`): a store's entry
+  carries the store's revision, views' publishes leave it alone, and it stays until the store and
+  every view let go. Integration (`an_agent_change_through_the_store_is_all_or_nothing`): an
+  agent's change of two documents is refused as a whole when one changed since it was read, and
+  applied and saved otherwise. (details 1, 3, 4)
+
+- **AK-17 (v14)** Window (macOS, `crates/workbench/tests/it/local_in_process_window.rs`): the
+  script of AK-15 runs in a real project window on both paths — a window of `WorkbenchView::new`
+  and the window `open_project` opens with the setting on — through the window's own entry
+  points (typing through the input handler, ⌘Z through the key dispatch, ⌘S, the agents'
+  `edit_document_in`). After every step the registry entry (text, modified), the editor's text,
+  the file on disk and whether the step was refused are equal on both paths: typing; an agent's
+  edit of the unsaved file (kept unsaved, disk untouched); one ⌘Z (exactly the typed text back);
+  a stale agent edit (refused with "meanwhile", nothing changed); save; an agent's edit of the
+  saved file (saved); one ⌘Z (modified again); save; an external change of the unmodified file
+  (followed, unmodified); closing the editor (no entry). (details 1–5 of v14)
+- **AK-18 (v14)** Window (same file): with the setting off, `open_project` opens a local window
+  (no remote project); with it on, a window whose remote project is `local://` and the folder,
+  titled "<folder> — This Computer"; opening the folder again brings that window to the front;
+  an agent's change of a file of the store and a file of another window is refused as a whole
+  and changes nothing. MCP (`crates/mcp/tests/it/local_in_process.rs`): the tool
+  `local_projects_in_process` reads the setting and turns it on and off. (details 1, 2, 4, 6)
+  The setting and the tool are gone since v19 (detail 19, AK-32); of this criterion the windows'
+  part about changes of several holders stays, the part with the setting off is AK-30's.
+
+- **AK-19 (v15)** Window (macOS, `crates/workbench/tests/it/local_window_parity.rs`): one script
+  runs on a local window and on the window `open_project` opens with the setting on, and ends the
+  same on both: the window's root is the folder; Toggle Bookmark on the open file's first line
+  gives the bookmark `a.txt:1`; New Scratch File lists the kinds, and a scratch file outside the
+  project opens; the TODO window's first scan finds the project's one item; the Tickets window
+  reads the project's one ticket. The in-process window says its files are not elsewhere.
+  (details 1–3 of v15)
+- **AK-20 (v15.1)** Window (same file, needs `git`): in a repository with a changed file, one
+  script runs on both paths and ends the same: the Commit window lists the file in the active
+  list Changes; New Changelist… "Cart" creates the list and says so; the commit message history
+  kept in the project lists its message; the diff viewer's Accept Left Side changes the right
+  file of the project. (detail 4 of v15)
+- **AK-21 (v15.2)** Window (same file): one script runs on both paths and ends the same: Memory,
+  Knowledge, Session History and Change Sets each read their records, and the Cockpit computes
+  without the message that it is computed for projects on this machine only. (detail 5 of v15)
+- **AK-22 (v15.3)** Window (same file): one script runs on both paths and ends the same: the
+  folder's Safe Mode is this machine's; the project's configuration `hello` is selected and its
+  run prints its line; a new terminal tab is named as in a local window, not after a host.
+  (detail 6 of v15)
+- **AK-23 (v15.4)** Window (same file, needs `git`): in a repository with a changed file, a new
+  file and an upstream with a branch not fetched yet, one script runs on both paths and ends the
+  same: Stash Changes from the stash popup takes the changed file out of the Commit window's list;
+  Fetch brings the upstream's branch and the list stays; checking out the fetched branch switches
+  to its local branch, whose `.gitignore` takes the new file out of the list. The Commit window
+  shows each new status within the existing wait of the test. (detail 7 of v15)
+- **AK-24 (v15.5)** Window (same file, needs `clangd`): in a C file, one script runs on both paths
+  and ends the same: Highlight Usages in File on a call of `add` says that 3 usages are
+  highlighted; Safe Delete of a function nobody calls deletes it from the open editor. (detail 8
+  of v15)
 
 ## Protocol details fixed in v2 (deviations from ADR-0026, with reasons)
 Building the protocol without a window fixed these points; ADR-0026 stays the rule otherwise.
@@ -404,6 +492,431 @@ Found by a window check of M6.13: the tree showed the stand-in folder beside the
   is refused, look-alikes such as `console.rs`, `CONFIG` and `com10.txt` are accepted;
   `paths::tests::this_build_uses_its_own_systems_rules` shows that `check_relative` applies them on
   Windows only, and `paths::tests::paths_leaving_the_folder_are_refused` that Unix keeps such names.
+
+## Details fixed in v12 (with reasons)
+
+The in-process path of ADR-0026 §1 for a folder on this computer (ROADMAP M10.3), as an
+**opt-in** beside the normal local project. A normal local project does not change. [ADR-0026 §1, §11]
+
+1. **Host `local://`.** A host string `local://` (nothing after `://`) names this computer. Opening
+   `<folder>` on it starts a backend inside the window's own process with exactly that folder
+   (bound as `serve <folder>` binds it) and connects the project window to it over a pair of
+   in-memory pipes. Every other part of the window is the remote project window of v3: the tree from
+   `fs.list`/`fs.watch`, editors on `doc.*`, and the host functions of SPEC-0318 (language
+   servers, search, Git, terminals, runs, ports). The same project opens from Remote Development…
+   (host field `local://`) and from MCP `remote_project_open` with `host: "local://"`. Anything
+   after `local://` is refused with its reason, so `local://x` is never read as a host.
+   *Reason:* one code path for local and remote projects without a registry merge. The window and
+   an agent meet in the backend's document store, and the opt-in stays reversible.
+2. **The folder** must be an absolute path to an existing folder. It is compared and shown in its
+   canonical form, so a link and its target open one window. A missing folder or a file is refused
+   before anything starts.
+3. **Nothing listens.** The backend has no reattach socket, no paired or `--wss` listener, and opens
+   no network connection. The only channel is the window's pipes, so there is nothing to
+   authenticate or encrypt (ADR-0025: nothing open, no plaintext on any network). The audit log goes to
+   `local/` in the state folder of remote projects (`<settings>/remote/local`), created 0700; the
+   recovery copies are those of v3. The audit names the peer `local:window`.
+4. **Safe Mode** of the window process applies unchanged. Git hooks, run configurations, tests and
+   debug adapters of an untrusted folder are refused with the Safe Mode message until the folder is
+   trusted, through the trust banner (`run.trust`) or the trust list that local projects use. So one
+   folder is trusted or not, whether it is opened in a local window or with `local://`.
+5. **Title and connection.** The window's title is `<folder name> — This Computer`. Backend Info
+   says `installed: in process`. A break can only come from Disconnect or Reconnect in the widget,
+   and reconnecting always resumes on the same backend. Closing the window ends the session and the
+   backend with it (behaviour 11 for unsaved files).
+6. **MCP without a window.** `remote_project_open` with `local://` in an MCP server that has no
+   window (`ferris-idea mcp`) is refused with "local:// opens in a window; this server has none".
+   The server's own local tools already serve that folder.
+Open after v12: **local projects switched over** to the in-process path (the normal local window
+then uses the backend's document store, which needs the SPEC-0220 registry and the backend's store
+to become one; its own step, ROADMAP M10.3). Also open: several local folders in one in-process
+backend (a workspace set, SPEC-0364), and a `local://` entry in the Remote Development host list.
+
+## Details fixed in v13 (with reasons)
+
+Switching normal local projects to the in-process path of v12 (ROADMAP M10.3) changes how every
+local project holds its documents: today the window's editors hold them and mirror them into the
+registry of SPEC-0220; afterwards the document store of a backend in the window's process holds
+them, and the window's editors are its replicas, as in a `local://` project. Before any window
+changes, the registry and the store become one, and tests show that the five things a user and an
+agent do to an open file behave the same on both paths. [ADR-0026 §1, SPEC-0220]
+
+**Plan.** Four steps, each a pull request that lands alone; the default changes only in the last.
+- **Step 1 (this version, details 1–6, AK-15, AK-16):** the registry backed by the store, in the
+  editor and session crates. No window, setting or default changes.
+- **Step 2:** a normal local project opens through the in-process path behind a setting that is
+  off by default: its editors are replicas of the store, an agent's edit of an open file goes to
+  the store (detail 3) and becomes one undo step of the window's editor (detail 5); macOS window
+  tests repeat AK-15 in a real window on both paths.
+- **Step 3:** the in-process path becomes the default and the old path goes; the Remote
+  Development host list gets a `local://` entry (This Computer); several folders of one window
+  share one in-process backend as a workspace set (SPEC-0364).
+- Until step 3, `local://` (v12) stays the opt-in it is; its backend keeps mirroring into a
+  registry of its own, so the window's agents do not see its documents before step 2 routes their
+  edits to the store.
+
+1. **One holder per entry.** An entry of the registry is held by editor views (SPEC-0220
+   behaviour 2) or by a document store. While a store holds it, the entry shows exactly the
+   store's text, **revision** and modified flag: the registry's revision is the store's, not a
+   count of its own, so an agent's revision check (SPEC-0220 behaviour 8) is the store's.
+   Editor views of a file the store holds count as views, but their publishes are ignored: the
+   store is the only writer. The entry goes when the store and every view have let go.
+   *Reason:* one source of truth; two writers would give one file two revisions.
+2. **What the store mirrors.** Opening a document, every change of its text (any client's typing,
+   an agent, a language server, the disk), a save, a move (the document keeps its revision under
+   the new path) and the close by its last client.
+3. **An agent's edit through the store** (SPEC-0220 behaviours 7 and 8). A `DocumentEdit` of a
+   file the store holds is checked by the registry, with its messages ("no longer open in an
+   editor", "changed in the editor meanwhile … read it again"), and applied by the store as one
+   ordered edit of author `agent` whose ranges are those of the editor's `apply_edit` (the lines
+   that differ, shrunk to the characters that differ), so carets in every window stay on their
+   text. The document is then modified; when the edit says to save and the document had no
+   unsaved changes, the store saves it. A save the store's disk check refuses (the file changed
+   on disk) leaves the edit in place, unsaved, as the editor's save does (SPEC-0058 behaviour 10).
+4. **All or nothing** (SPEC-0220 behaviour 14). An agent's change of several documents is
+   checked in full before any is applied; one refused document refuses the whole change and
+   nothing changes. The files of the change that are not open are the caller's, as before.
+5. **The window hears the agent.** Every client of a changed document receives `doc.changed`
+   with author `agent`, and `doc.saved` when the store saved it. The window takes an agent's
+   change as **one undo step** of its editor, as the local editor does (SPEC-0220 behaviour 7);
+   the user's Undo is then an ordinary edit of the window that the store orders like typing.
+   This differs from a room (SPEC-0323 v10 behaviour 67), where other people's edits are no undo
+   steps: in a person's own project an agent works for that person.
+6. **Unchanged rules, now shared.** Save (the first save over a file changed on disk is refused,
+   the second overwrites, SPEC-0058 behaviour 10), an external change (a document without
+   unsaved changes follows the disk as one new revision; one with unsaved changes keeps its text
+   and the window is told, SPEC-0058 behaviour 11) and close are the store's rules of v2 and
+   already those of the local editor; AK-15 holds both paths to them.
+
+## Details fixed in v14 (with reasons)
+
+Step 2 of the plan of v13. The window code is the `local://` window of v12; what changes is how a
+local folder reaches it and how agents' edits reach its store. [ADR-0026 §1, SPEC-0220]
+
+1. **The setting.** `system.local_projects_in_process` (Settings › Appearance & Behavior › System
+   Settings, "Open local projects through the in-process backend (preview)"), **off by default**.
+   With it on, `open_project` — Open, the recent projects, the command line, a second start — opens
+   a local folder as the `local://` window of v12; a file opens its project that way and then
+   itself. A window already open for the folder, of either kind, comes to the front instead.
+   Changing the setting changes only windows opened afterwards. *Reason:* the switch stays
+   reversible until step 3 proves it.
+2. **One registry.** Every `local://` backend of a window mirrors into the registry of the window's
+   process, the one the window's agents read (SPEC-0220), not into a registry of its own as v12/v13
+   had it. *Reason:* agents see the open files of the window as they do in a local window; detail
+   3 routes their edits.
+3. **An agent's edit of a file the store holds** (`edit_document_in`, `edit_documents_in`) goes
+   to the window whose `local://` backend holds it. First every editor of the change meets its
+   replica, so what the user typed is in the store; then the backend applies the change all or
+   nothing (v13 details 3 and 4) with the registry's messages; then the window waits until its
+   session has the agent's revisions (an in-process pipe; refused with "the window did not get the
+   agent's change in time" after 5 s, which leaves the change applied in the store and the editor
+   following it on its next look).
+4. **One change, one holder.** A change whose files are held by more than one holder — a store
+   and editor views, or two stores — is refused as a whole before anything changes: "the change
+   spans project windows of different kinds; apply it per window". *Reason:* all or nothing is
+   kept by one holder only; two holders would need a commit across them.
+5. **One undo step.** The window's editor takes the agent's part of the change (the ranges its
+   replica got from `doc.changed`) as one undo step, through the same diff as a local agent edit
+   (`apply_reformat`), with the replica already at the agent's text so the editor does not send it
+   back. ⌘Z is then the window's own edit, which the store orders like typing. A named change keeps
+   no undo group of the window yet (SPEC-0193 v5 behaviour 10): each editor's ⌘Z takes back its own
+   part. The store's save (the edit said to save and the file was unmodified) clears the tab's mark
+   through `doc.saved`.
+6. **MCP** (ADR-0008): `local_projects_in_process` with no arguments answers the setting; with
+   `enabled` it sets it and saves the settings file. Effect: settings.
+Open after v14 (step 3): the default, the old path removed, `local://` in the host list, several
+folders as one workspace set, undo groups of named changes in store windows. v15 begins step 3
+with the features of files on this machine (step 3a).
+
+## Details fixed in v15 (with reasons)
+
+Step 3 of the plan of v13, first part (3a): before the in-process path can become the default,
+a `local://` window must do what a local window does with files of this machine. [ADR-0026 §1]
+
+1. **The root is the folder.** A `local://` window's project root is the canonical folder itself,
+   not an empty stand-in folder in the remote-projects state folder; the window's files and the
+   store's documents have the folder's paths. Its Safe Mode is the folder's, as in a local window
+   (a stand-in held no code, so a remote window turns it off). The state folder stays 0700; the
+   project folder keeps its own permissions. *Reason:* every feature that reads or writes files of
+   the project (bookmarks, tickets, TODO, the project's settings) then finds them where a local
+   window finds them, and the step to the default changes no path.
+2. **Files here or elsewhere.** A feature that was switched off "in a remote project" is switched
+   off only where the project's files are on another machine (`files_elsewhere`: a remote project
+   whose host is not `local://`). In v15: bookmarks (SPEC-0331), New Scratch File (SPEC-0059 v9.6
+   behaviour 28), the TODO window's scan (SPEC-0334 behaviour 23) and the Tickets window
+   (SPEC-0352). The other places that tell a remote-project window apart follow in further parts
+   of step 3a, each with a window test on both paths. *Reason:* the reason for switching them off
+   was the files' place, not the window's kind.
+3. **Documents of the store and files outside it.** A file below the folder opens as a document
+   of the window's backend; a file outside it (a scratch file, a library source) opens from disk
+   as in a local window. A remote project on another machine opens every file through its
+   session, as before.
+
+4. **The commit area (v15.1).** In a `local://` window the Commit window reads its status from
+   the backend's repository, as in any remote-project window, and keeps the changelists
+   (SPEC-0335) and the commit message history (its file in the project) on this machine, as in a
+   local window: the changelists follow each status the backend answers. The diff viewer changes
+   a file of the folder as in a local window (an open file through its editor, so through the
+   store). A project on another machine has none of these yet (SPEC-0335 behaviour 18).
+
+5. **The AI windows (v15.2).** Memory (SPEC-0343), Knowledge, Session History (SPEC-0344),
+   Change Sets (SPEC-0340) and the Cockpit (SPEC-0351) read records this machine keeps for the
+   project: the memory and knowledge beside the grant file, the session history, the change sets
+   and the cockpit's sources. In a `local://` window they read them as in a local window; only a
+   project whose files are on another machine gets the message that they are kept for projects
+   here. *Reason:* the records and the folder are on this machine, so nothing stands in the way.
+
+6. **Run, debug and terminal (v15.3).** In a `local://` window the run configurations are read
+   from the folder, a start is checked as in a local window (Safe Mode, the instance rule, the
+   reasons a configuration cannot start, Before Run tasks), and Run, Debug, Attach to Process, the
+   run markers of the editor, Run Anything's typed commands and the terminal's shells run on this
+   machine through the window's own machinery; the folder's trust is this machine's, and its Safe
+   Mode banner offers Trust Project. The terminal's tabs are saved in the project as in a local
+   window. A project on another machine keeps the host's configurations, runs, debugger and
+   shells (SPEC-0318). *Reason:* a `local://` backend would start the same processes on the same
+   machine, so the window's own path gives the same result with every feature of a local window.
+
+7. **Git actions (v15.4).** In a `local://` window the Git actions run on the repository of this
+   machine as in a local window: stash and the stash popup, Fetch, Update Project and Reset to
+   the upstream, Push, interactive rebase, the branch popup and its actions, the Update Info
+   popup, and the Git log's commit actions, checkout and fetch. Credentials for the network
+   actions therefore come from the vault as in a local project (`SPEC-0353` v6 behaviour 12e),
+   and a checkout with local changes in the way asks the smart checkout question; the branch
+   widget reads the folder's branch. The Commit window shows the new status after each action
+   through the window's look at the repository (SPEC-0063 v6 behaviour 18), so no extra refresh
+   is needed. A project on another machine keeps running them on its host (SPEC-0318).
+   Two checks stay on every remote-project window, `local://` included: Commit saves the open
+   documents through the store first, because a `local://` window's documents live in the
+   backend's store and an editor's own save would bypass it; and the unsaved files the Commit
+   window marks are the store's modified documents, for the same reason.
+
+8. **Language features (v15.5).** A `local://` window's documents are the backend's, and the
+   backend's language servers are the language server pool of this process, started for the
+   folder; so the window asks them in two ways, and both reach the same servers. What a remote
+   project already asks of its host stays asked of the backend: diagnostics, semantic colours,
+   inspections, completion, hover, parameter info, navigation, Rename and the server's code
+   actions (SPEC-0318 details 8 and 9); usage highlighting joins them through `lsp.highlights`
+   (SPEC-0318 v11), for every remote project. The features that read files of the project
+   ask the pool directly, as in a local window, because the files are here: usage counts,
+   parameter hints, the declaration marks of scripts and Java, code authors, the import hint, the
+   project's ESLint (not in Safe Mode), the run rows of the context menu, Refactor This with the
+   refactorings of a project file, and Safe Delete. Their edits reach an open file through its
+   editor, so through the store, and other files on disk, as in a local window.
+   Two checks stay on every remote-project window, `local://` included: the window never sends the
+   texts of its editors to the pool, because the backend already keeps the pool in step with its
+   documents and a second writer of the same document would race it; and a place in a document
+   of the folder opens as a document of the backend (detail 3).
+
+## Details fixed in v15.6 — the rest of step 3a (with reasons)
+
+This section completes step 3a for the remaining places that told a remote-project window apart.
+
+9. **Tabs, file types, Replace in Files.** In a `local://` window, as in a local window:
+   - the open tabs are saved to the project and restored, and a closed tab can be reopened;
+   - the icons of closed tabs come from the files;
+   - the status bar shows the file type, and Override File Type acts on the project's files;
+   - Replace in Files changes an open file through its editor, so through the store, and the
+     other files on disk;
+   - Copy Path's rows list the source folders, Synchronize reads the file colours again, and
+     Save As writes a file of this machine;
+   - the Java index of unused declarations reads the folder, and the test markers of JavaScript
+     look for its test runner.
+
+   *Reason:* the files are on this machine.
+10. **Checks that stay on every remote-project window, `local://` included.** Each has one reason:
+    - New, Rename and Delete in the project tree go through the backend, because its open
+      documents must follow the file they belong to.
+    - Cut, Copy and Paste of files and Move (F6) stay unavailable, because the backend has no move
+      or copy of files yet, and a move behind its back would leave an open document at the old
+      path.
+    - The undo of file operations keeps no history there, because those operations ran in the
+      backend.
+    - Safe Delete of files from the tree deletes through the backend, for the same reason as Delete.
+    - Line separators, encoding, the byte order mark and read-only are properties of the file's
+      bytes, which a document of the store does not carry, so changing them would bypass the store.
+    - Force Refresh does not compare open files with the disk, because the store keeps their text.
+    - Typing, Save and Save All go to the store, because the documents live there.
+
+- **AK-25 (v15.6)** Window (`local_window_parity.rs`): one script runs on both paths and ends the
+  same. The status bar shows Plain Text for `a.txt`. Replace in Files replaces 3 occurrences in 2
+  files, in the open editor and in the closed file on disk. A closed tab is reopened. The saved tabs
+  are written to the project and restored. (detail 9)
+- **AK-26 (v15.6)** Window (`crates/workbench/tests/local_window_safe_mode.rs`, Safe Mode switched
+  on for the process): on both paths an untrusted folder shows Safe Mode, Run of its configuration
+  says that it cannot start because the project is not trusted, and nothing runs.
+
+## Details fixed in v16 — file operations of step 3b (with reasons)
+
+Step 3 of the plan of v13, second part (3b, the default switch), first area: the project tree's
+file operations. Before the in-process path can become the default, a `local://` window must
+change, move, copy and delete files of this machine as a local window does, with their history.
+This revises the checks of v15.6 detail 10 for New, Rename, Delete, Safe Delete, Cut, Copy,
+Paste, Move (F6) and the undo of file operations. [ADR-0026 §1, SPEC-0275]
+
+11. **File operations run here.** In a `local://` window, New, Rename, Delete, Safe Delete from the
+    tree, Cut, Copy, Copy… and Paste of files, and Move (F6) from the tree work on this machine's
+    folder as in a local window: the same checks, names, questions and status lines, and each is a
+    step of the file operations' history (SPEC-0275 v16 behaviours 37–43), so the tree's Undo and
+    Redo and the MCP tool `file_operation_undo` take it back and make it again. The backend sees
+    each change through its file watcher, as it sees a change made in a terminal, and the tree
+    lists the changed folders again at once. A project on another machine keeps New, Rename and
+    Delete on its host and still has no Cut, Copy, Paste, Move or history of file operations; Cut,
+    Copy and Paste from the tree's context menu now say so there too (they acted on the window's
+    empty stand-in folder before). *Reason:* the files are on this machine; the operations and
+    their history are the local window's, so nothing behaves differently when the default
+    changes.
+12. **Open documents follow.** A file that is open in a `local://` window and is moved or renamed
+    on disk by the window — Rename, Paste of a cut file, Move, or an undo or redo of one of them —
+    is closed at its old path and opened as a document of the backend at its new path, in the main
+    group; tabs of it in other groups close. A file with unsaved changes is not moved (the
+    operations already refuse it with "Save the open file first"), so no unsaved text is lost and
+    the store never holds two documents of one file. A deleted file's tabs close, as in a local
+    window. *Reason:* the store keeps a document by its path; closing it before the file moves and
+    opening it after keeps one document per file without a move method in the backend.
+    Deviation from the local window: there a moved file's tabs follow in every group (SPEC-0275
+    behaviour 21); here only the main group's does, until the window can open a store document in
+    another group directly.
+
+- **AK-27 (v16)** Window (`crates/workbench/tests/it/local_window_file_operations.rs`): one script
+  runs on both paths and ends the same. Rename of the open `a.txt` to `z.txt` moves the file and
+  its tab; the tree's Undo and Redo take the rename back and make it again, and the tab follows
+  each time. Cut and Paste of the open `z.txt` into `dir` moves it and its tab; Copy and Paste of
+  `b.txt` into `dir` copies it; Delete of `b.txt` is kept in Local History and taken back from the
+  tree; the tree then lists `dir`'s files. (details 11 and 12)
+
+## Details fixed in v16.1 — This Computer in Remote Development (with reasons)
+
+Step 3b of the plan of v13: the Remote Development host list gets a `local://` entry.
+
+13. **This Computer.** Remote Development (project mode of the Remote Host window, SPEC-0317 v3
+    behaviour 1) lists a row `This Computer  local://` after the recent remote projects and before
+    the SSH hosts. Choosing it puts `local:// <home folder>/` into the field with the focus there;
+    the user completes the folder and Return opens it as the `local://` window of v12 (the folder
+    rules of v12 detail 2 apply; a window already open for it comes to the front). The plain Remote
+    Host window (files of an SSH host) has no such row, because it browses hosts over SSH.
+    *Reason:* until now `local://` had to be known and typed; the row makes the in-process path a
+    host like the others, as the plan of v13 says.
+
+- **AK-28 (v16.1)** Window (`crates/workbench/tests/it/remote_development_this_computer.rs`):
+  Remote Development lists `This Computer  local://` with only recent projects before it; choosing
+  it fills the field with `local://` and the home folder; a folder typed after the host opens as
+  the `local://` window titled `<folder> — This Computer`, whose files are not elsewhere.
+  (detail 13)
+
+## Details fixed in v16.2 — file encodings and properties of step 3b (with reasons)
+
+Step 3b of the plan of v13: files of every encoding, and the file property actions (SPEC-0336),
+in a `local://` window. This revises v15.6 detail 10 for line separators, encoding, the byte
+order mark and read-only.
+
+14. **What the store holds, and what opens from disk.** The backend's document store holds UTF-8
+    text only and writes a file without regard to its read-only attribute. So in a `local://`
+    window a file of the folder opens as a document of the store only when it is writable UTF-8
+    text without a byte order mark and no other encoding was chosen for it in this run; any other
+    file of the folder — Latin-1, UTF-16, one with a byte order mark, a read-only file — opens
+    from disk as in a local window, with its encoding and attribute, and an agent's edit of it goes
+    to its editor as in a local window (SPEC-0220, v13 detail 1: an entry is held by editor views
+    or by a store). A file keeps the way it was opened while it is open. The file property
+    actions work as in a local window: Convert Line Separators changes an open document of the
+    store through its editor, so through the store; an encoding change, adding or removing the
+    byte order mark and Make Read-only first take an open document of the store out of it — its
+    tabs close and it opens again from disk — and then act as in a local window; with unsaved
+    changes they are refused ("save <file> first; its text is held by the backend"), so no text
+    is lost. A project on another machine keeps refusing them (SPEC-0336 behaviour 4).
+    *Reason:* a store document of a Latin-1 file would be refused or garbled, and a store save of
+    a read-only file would overwrite it; opening those files from disk keeps the local window's
+    behaviour without a second writer of one document.
+15. **Force Refresh.** In a `local://` window Force Refresh (⌥⇧⌘R) compares every open file with
+    the disk as in a local window and reads the HEAD texts of their change markers again: a file
+    opened from disk is compared by its editor; a document of the store follows the disk through
+    the backend's file watcher, and its markers' HEAD texts come from the backend. A project on
+    another machine keeps its own line. *Reason:* the files are here, so the user's way to say
+    "look again" must reach them.
+
+- **AK-29 (v16.2)** Window (`crates/workbench/tests/it/local_window_file_properties.rs`): one script
+  runs on both paths and ends the same. A Latin-1 file opens as `café` in Windows-1252, a file
+  with a byte order mark opens without it showing, a read-only file opens read-only; Force Refresh
+  compares the open files with the disk and the Latin-1 file shows another program's change;
+  Convert to CRLF of an open file and ⌘S write CRLF; Add BOM writes the mark; Make Read-only makes
+  the open file read-only and its editor takes no edits. (details 14 and 15)
+
+## Details fixed in v17 — the in-process path is the only one (with reasons)
+
+Step 3b of the plan of v13, the switch itself: after the parity of step 3a and of v16 to v16.2,
+a local folder opens through the in-process path, always. This revises v14 detail 1.
+
+16. **One path.** `open_project` — Open, the recent projects, the command line, a second start, a
+    file that opens its project — opens a local folder as the `local://` window of v12, whatever
+    the settings say; a file opens its project that way and then itself, and a window already open
+    for the folder comes to the front. The window that keeps a local folder's files in its own
+    editors, without a backend, is no longer opened by anything of the product; it stays only for
+    tests that compare the two. Settings › System Settings no longer shows "Open local projects
+    through the in-process backend"; the setting `system.local_projects_in_process` is no longer
+    read, and a saved value of it changes nothing. *Reason:* a default that a saved settings file
+    overrides would leave existing users on the old path; parity is shown (v15 to v16.2), so the
+    switch is not reversible by a setting.
+    Open: the setting itself and the MCP tool `local_projects_in_process` (v14 detail 6) go in a
+    pull request of their own, together with the settings format; until then the tool reads and
+    writes a value nothing reads.
+
+17. **An open project of this computer.** The `local://` window that `open_project` opens is
+    registered as the folder's project window, as the window without a backend was: the folder
+    moves to the front of the recent projects, the Welcome window goes, MCP over HTTP serves the
+    folder to agents (SPEC-0094), and `open_project` brings the window to the front. Closing the
+    window — its close button, Save All or Don't Save of its question — notes the project closed:
+    the folder moves to the front of the recent projects and agents no longer reach it. Trust
+    stays as v15.6 fixed it: Safe Mode and the banner's Trust Project…. *Reason:* without this the
+    switch would drop local folders from the recent projects and from agents.
+
+- **AK-30 (v17)** Window (`crates/workbench/tests/it/local_in_process_window.rs`): with the default
+  settings `open_project` opens a local folder as the `local://` window, `project — This
+  Computer`; the script of AK-17 ends every step the same there as in the window without a
+  backend; the folder again brings that window to the front; a file opens its project that way,
+  and the folder is in the recent projects (`open_file_path.rs`). (details 16 and 17)
+
+## Details fixed in v18 — local folders as one workspace set (with reasons)
+
+The last part of step 3 of the plan of v13: the folders this process opens through the
+in-process path share one workspace set (SPEC-0364). [ADR-0026 §1, SPEC-0364]
+
+18. **One set.** The `local://` folders of this process's windows are the workspaces of one set
+    of SPEC-0364: a folder that a window opens is added to it (behaviour 20, ids by behaviour 2),
+    the window's session reaches its workspace through the set as the process owner (behaviour
+    17), and when the window's project closes — or the window goes — the folder leaves the set
+    (behaviour 21; the set goes with its last folder). Each folder keeps its own backend, document
+    store, host functions and room (behaviour 1); nothing of one folder is reachable from the
+    session of another (behaviour 9). The window lists the workspaces of the set as it does for
+    a host's set (`workspace.list`, `workspace.changed`, behaviour 24), its own marked current.
+    A folder that the set refuses — inside or around a folder already open, or a 17th — opens
+    with a backend of its own, as before v18; so does one opened with host functions other than
+    the process's (tests). The set is not changed by any session, device or MCP tool (behaviour
+    23): only opening and closing windows change it. *Reason:* SPEC-0364's isolation and routing
+    are the ones a host set has; sharing them prepares one listener for every local project.
+    Open: paired devices of a window (SPEC-0376) still reach that window's folder through its
+    own listener; one listener for the whole set is M16's next step.
+
+- **AK-31 (v18)** Window (`crates/workbench/tests/it/local_workspace_set.rs`): two folders opened
+  with `open_project` each list both workspaces, `alpha` and `beta`; after beta's project closes,
+  alpha lists only itself. (detail 18)
+
+## Details fixed in v19 — the setting and its MCP tool are gone (with reasons)
+
+The rest of v17 detail 16: nothing has read `system.local_projects_in_process` since v17.
+
+19. **No setting, no tool.** The setting `system.local_projects_in_process` and the MCP tool
+    `local_projects_in_process` (v14 details 1 and 6) no longer exist, and the settings schema
+    (`docs/formats/settings.schema.json`) no longer lists the key. A file that was written while the
+    setting existed stays readable, whatever value the key has: the user's `settings.toml` loads
+    with all its other values, and the next save writes it without the key; a settings bundle
+    (`.idcsettings`, SPEC-0303) is read as if the key were not there. Any other unknown key of a
+    bundle is still refused. *Reason:* a switch that switches nothing misleads people and agents;
+    a bundle is checked key by key, so without this rule one exported from an earlier build would
+    be refused as a whole.
+
+- **AK-32 (v19)** Unit (`crates/core`): a `settings.toml` with the key set to `true`, `false` or a
+  text loads with the other saved values unchanged, and saving it removes the key; a settings
+  bundle with the key is read without it, and one with another unknown key is refused naming that
+  key. (detail 19)
 
 ## Out of scope
 Language servers, search, index, Git, terminal, run configurations, build tools and database

@@ -25,6 +25,10 @@ use ferris_idea_vcs::change_set::{
 use crate::effects::{Change, Dry, OWN_RECORDS, ToolEffect, WRITE, tool};
 use crate::{CALL, IdeServer, json_result, occurrences, unix_time, withheld_note};
 
+pub(crate) mod attribution;
+mod collect;
+pub(crate) mod hybrid;
+
 /// The rows of these tools in the effects table (`SPEC-0053` v8 behaviour 13).
 #[rustfmt::skip]
 pub(crate) const TOOL_EFFECTS: &[ToolEffect] = &[
@@ -87,6 +91,9 @@ pub struct ChangeSetBeginArgs {
     pub model: Option<String>,
     /// What the work cost so far.
     pub cost: Option<CostArgs>,
+    /// Collect into this set every file the other tools of this MCP session write from now on
+    /// (default false).
+    pub collect: Option<bool>,
 }
 
 /// Arguments of `change_set_edit`.
@@ -113,6 +120,9 @@ pub struct ChangeSetEditArgs {
     pub model: Option<String>,
     /// Update what the work cost so far (replaces the earlier value).
     pub cost: Option<CostArgs>,
+    /// true: collect into this set every file the other tools of this MCP session write from now
+    /// on; false: stop collecting into it.
+    pub collect: Option<bool>,
 }
 
 /// Arguments of `change_set_status`.
@@ -264,7 +274,13 @@ impl IdeServer {
     }
 
     fn store_set(&self, set: &ChangeSet) -> Result<(), McpError> {
-        self.set_store().save(set).map_err(set_error)
+        self.set_store().save(set).map_err(set_error)?;
+        // What the call just did to the set, in the session history (`SPEC-0344` v2
+        // behaviour 7).
+        if let Some(e) = set.events.last() {
+            note_set(&set.id, &e.action, &e.files);
+        }
+        Ok(())
     }
 
     /// The MCP client of the call.
@@ -505,10 +521,40 @@ impl IdeServer {
     }
 }
 
+/// A change set's line in the session history for an action of its record (`SPEC-0344` v2
+/// behaviour 7): its id, the files concerned and the state they reached. An action that touched
+/// no file, other than beginning the set, leaves no line.
+pub(crate) fn note_set(id: &str, action: &str, files: &[String]) {
+    let state = match action.split(' ').next().unwrap_or_default() {
+        "begin" => "begun",
+        "edit" => "proposed",
+        "apply" => "applied",
+        "reject" => "rejected",
+        "undo" => "undone",
+        "collect" => "collected",
+        "hold" => "proposed",
+        "integrate" => "integrated",
+        _ => return,
+    };
+    if files.is_empty() && state != "begun" {
+        return;
+    }
+    crate::session_history::note_session_event(
+        ferris_idea_core::session_history::Event::ChangeSet {
+            id: id.to_owned(),
+            files: files
+                .iter()
+                .map(|f| crate::session_history::label(f))
+                .collect(),
+            state: state.to_owned(),
+        },
+    );
+}
+
 #[tool_router(router = change_sets_router, vis = "pub(crate)")]
 impl IdeServer {
     #[tool(
-        description = "Begin a change set: a named unit for an agent's edits, proposed with change_set_edit, previewed with change_set_diff, applied or rejected per file or hunk, undone through the local history. Stores `task`, `agent` (default: the MCP client), `model` and `cost` with the set, masked, never secrets. Returns the set's `id`, its metadata and the Git `worktree` it is made in (root, branch, linked), with a `notice` when that is the repository's main working tree. Needs no right: it writes only the set's record in .ferris-idea/change-sets/."
+        description = "Begin a change set: a named unit for an agent's edits, proposed with change_set_edit, previewed with change_set_diff, applied or rejected per file or hunk, undone through the local history. Stores `task`, `agent` (default: the MCP client), `model` and `cost` with the set, masked, never secrets. With `collect` true, every file this MCP session's other tools write afterwards is recorded in the set as applied, to review and undo. Returns the set's `id`, its metadata, `collecting` and the Git `worktree` it is made in (root, branch, linked), with a `notice` when that is the repository's main working tree. Needs no right: it writes only the set's record in .ferris-idea/change-sets/."
     )]
     async fn change_set_begin(
         &self,
@@ -536,6 +582,10 @@ impl IdeServer {
         let store = self.set_store();
         let removed = store.make_room().map_err(set_error)?;
         store.create(&mut set).map_err(set_error)?;
+        if args.collect == Some(true) {
+            self.set_collecting(Some(&set.id));
+        }
+        note_set(&set.id, "begin", &[]);
         json_result(json!({
             "id": set.id,
             "name": set.name,
@@ -543,11 +593,12 @@ impl IdeServer {
             "worktree": set.worktree,
             "notice": worktree_notice(set.worktree.as_ref()),
             "removed": removed,
+            "collecting": self.collecting_set(),
         }))
     }
 
     #[tool(
-        description = "Propose an edit to a file in a change set: whole new `text` (creates a file), an `old_text`/`new_text` replacement, or `delete`. An edit back to the file's base drops it; applied, rejected or undone files take no more edits. `model` and `cost` update metadata. Returns `status` and `hunks`. Writes nothing to the project, needs no right; paths stay outside `.ferris-idea/` and `.git/`, secret-like files need `secret-read`."
+        description = "Propose an edit to a file in a change set: whole new `text` (creates a file), an `old_text`/`new_text` replacement, or `delete`. An edit back to the file's base drops it; applied, rejected or undone files take no more edits. `model` and `cost` update metadata; `collect` true or false starts or stops collecting this session's writes into the set. Returns `status` and `hunks`. Writes nothing to the project, needs no right; paths stay outside `.ferris-idea/` and `.git/`, secret-like files need `secret-read`."
     )]
     async fn change_set_edit(
         &self,
@@ -557,11 +608,25 @@ impl IdeServer {
         let mut set = self.load_set(&args.id)?;
         let caller = self.client_name();
         let mut answer = json!({ "id": set.id });
-        if args.path.is_none() && args.model.is_none() && args.cost.is_none() {
+        if args.path.is_none()
+            && args.model.is_none()
+            && args.cost.is_none()
+            && args.collect.is_none()
+        {
             return Err(McpError::invalid_params(
-                "give `path` with `text`, `old_text`/`new_text` or `delete`, or `model`/`cost`",
+                "give `path` with `text`, `old_text`/`new_text` or `delete`, or `model`/`cost`/`collect`",
                 None,
             ));
+        }
+        match args.collect {
+            Some(true) => self.set_collecting(Some(&set.id)),
+            Some(false) if self.collecting_set().as_deref() == Some(set.id.as_str()) => {
+                self.set_collecting(None);
+            }
+            _ => {}
+        }
+        if args.collect.is_some() {
+            answer["collecting"] = json!(self.collecting_set());
         }
         if args.model.is_some() || args.cost.is_some() {
             let model = args.model.as_deref().or(set.meta.model.as_deref());
@@ -656,7 +721,7 @@ impl IdeServer {
                     })
                 })
                 .collect();
-            return json_result(json!({ "sets": sets }));
+            return json_result(json!({ "sets": sets, "collecting": self.collecting_set() }));
         };
         let set = self.load_set(&id)?;
         let files: Vec<Value> = set
@@ -741,7 +806,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Apply a change set: its pending files, only `files`, or only chosen `hunks` (from change_set_diff); rejected hunks never, unchosen hunks are dropped. Dry run by default: hunks and `conflict` per file. dry_run=false needs the user-granted `write` right (`secret-read` for secret-looking files); if any chosen file changed since its edit was proposed, nothing is written. Writes via the open editor as one undo step or to disk, records local history, logged."
+        description = "Apply a change set: its pending files, only `files`, or only chosen `hunks` (from change_set_diff); rejected hunks never, unchosen hunks are dropped. Dry run by default: hunks and `conflict` per file. dry_run=false needs the `write` right (`secret-read` for secret-looking files); if any chosen file changed since its edit was proposed, nothing is written. Writes via the open editor as one undo step or to disk, records local history, logged."
     )]
     async fn change_set_apply(
         &self,
@@ -778,6 +843,14 @@ impl IdeServer {
             ));
         }
         let label = format!("Change set {}: {}", set.id, set.name);
+        // The lines a set writes are its agent's, whoever accepts them (`SPEC-0340` v6
+        // behaviour 58).
+        let author = ferris_idea_vcs::attribution::Author {
+            agent: set.meta.agent.clone(),
+            session: None,
+            change_set: Some(set.id.clone()),
+            time: change_set::now_ms(),
+        };
         let mut written: Vec<String> = Vec::new();
         let mut failure = None;
         for c in &chosen {
@@ -788,6 +861,7 @@ impl IdeServer {
             }
             match self.write_set_file(c, new.as_deref(), &label).await {
                 Ok(applied) => {
+                    self.attribute_writes(&[(c.file.clone(), c.current.clone(), new)], &author);
                     if let Some(f) = set.file_mut(&c.path) {
                         f.status = FileStatus::Applied;
                         f.applied = Some(applied);
@@ -849,7 +923,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Undo an applied change set: its applied files, or only `files`. dry_run defaults to true and returns per file whether it still holds what the set wrote (`conflict` otherwise). dry_run=false needs the user-granted `write` right (and `secret-read` for files whose names commonly hold secrets); a file that changed since the set wrote it is a conflict and nothing is written. A file not open in an editor is restored from the local history (the current state is recorded first, so the undo can be undone), an open one through its editor; a file the set created is deleted. Logged in the agent log."
+        description = "Undo an applied change set: its applied files, or only `files`. dry_run defaults to true and returns per file whether it still holds what the set wrote (`conflict` otherwise). dry_run=false needs the `write` right (and `secret-read` for files whose names commonly hold secrets); a file that changed since the set wrote it is a conflict and nothing is written. A file not open in an editor is restored from the local history (the current state is recorded first, so the undo can be undone), an open one through its editor; a file the set created is deleted. Logged in the agent log."
     )]
     async fn change_set_undo(
         &self,
@@ -1122,3 +1196,6 @@ pub(crate) const TOOL_CONTENT: &[(&str, &[crate::untrusted::Source])] = &[
         ],
     ),
 ];
+
+pub(crate) mod integrate;
+pub(crate) mod merge_queue;

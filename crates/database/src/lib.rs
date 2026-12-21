@@ -85,7 +85,9 @@ pub use er::{
 };
 pub use export::{ExportError, ExportFormat, ExportOptions, export};
 pub use grid_edit::{CellState, GridEdits};
-pub use history::{HISTORY_LIMIT, HistoryEntry, QueryHistory, history_file, keeps_secret};
+pub use history::{
+    HISTORY_LIMIT, HistoryEntry, QueryHistory, history_file, history_file_in, keeps_secret,
+};
 pub use idea_sources::{idea_source_form, idea_source_note, is_added};
 pub use inspect::{Fix, Problem, Severity, inspect};
 pub use introspect::{

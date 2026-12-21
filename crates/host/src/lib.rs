@@ -27,7 +27,7 @@ pub mod run;
 pub mod search;
 pub mod term;
 
-pub use mcp::McpBridge;
+pub use mcp::{McpBridge, agent_rights_of, device_grants};
 
 /// How the host functions run.
 #[derive(Clone)]
@@ -44,6 +44,10 @@ pub struct HostOptions {
     pub poll: Duration,
     /// Runs the host's MCP tools for `mcp.*` (`ferris-idea serve` passes Ferris IDEA's MCP server).
     pub mcp: Option<Arc<dyn McpBridge>>,
+    /// The MCP server of the window this backend runs in, for the `ui` family of its paired
+    /// devices (`SPEC-0324` v10 behaviour 8b). Only the window's own `local://` backend gets it;
+    /// a backend without [`ferris_idea_session::BackendConfig::window_ui`] ignores it.
+    pub window_ui: Option<Arc<dyn McpBridge>>,
     /// Start the language server pool and follow the documents (off in tests without servers).
     pub language_servers: bool,
     /// The shell of `term.open` (default on Unix: `$SHELL` of the host account, else `/bin/sh`; on
@@ -65,6 +69,7 @@ impl Default for HostOptions {
             kubectl_program: None,
             poll: Duration::from_secs(1),
             mcp: None,
+            window_ui: None,
             language_servers: true,
             shell: None,
             trust_file: None,
@@ -84,6 +89,7 @@ pub fn bind(backend: &Backend, options: HostOptions) {
     port::bind(backend, &options);
     dap::bind(backend, &options);
     mcp::bind(backend, &options);
+    mcp::bind_window_ui(backend, &options);
 }
 
 /// A handler from a closure.

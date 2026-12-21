@@ -5,7 +5,9 @@
 Calls the capabilities of [Ferris IDEA](https://github.com/DamienDrash/ferris-idea) from Rust.
 
 The SDK starts `ferris-idea mcp <project> --tools all` and talks to it over its standard streams,
-like any MCP client. A call through the SDK has the same rights, safe mode, agent log and
+like any MCP client. It speaks MCP revision `2026-07-28` without a session, and waits through
+long calls that the program answers as tasks. An older `ferris-idea` gets a session of
+`2025-06-18` instead. A call through the SDK has the same rights, safe mode, agent log and
 cancellation as every other caller. A failed call returns a stable `ErrorCode` (`not_found`,
 `not_granted`, `safe_mode` and so on). Branch on the code, not on the words of the message.
 

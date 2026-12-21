@@ -195,7 +195,6 @@ pub(crate) const TOOL_GROUPS: &[(&str, Group)] = &[
     ("device_log", Group::Remote),
     ("device_restrict", Group::Remote),
     ("device_revoke", Group::Remote),
-    ("dialog_decisions", Group::Ide),
     ("docker_compose", Group::Containers),
     ("docker_container", Group::Containers),
     ("docker_exec", Group::Containers),

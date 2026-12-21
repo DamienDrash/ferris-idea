@@ -1,6 +1,7 @@
 //! The UI driver's MCP tools (`SPEC-0319` behaviours 29 and 32-39) against a window stand-in that
 //! runs the real engine on a fixture tree: UISEC-1, UISEC-2, UISEC-3, UISEC-7 (the route's
-//! workspace), UISEC-10 (`ui_driver_stop`), UISEC-13, and the MCP part of AK-8.
+//! workspace), UISEC-10 (`ui_driver_stop`), UISEC-13, the MCP part of AK-8, and a paired device's
+//! calls within its own grants (SPEC-0324 v10 AK-24).
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -111,6 +112,22 @@ fn fixture(frame: u64) -> Tree {
         Rect::new(10., 500., 600., 150.),
     );
     push(
+        Semantics::new(Role::MenuItem)
+            .name("File")
+            .test_id("file-menu")
+            .action(AxAction::Click)
+            .effects(&[Effect::None]),
+        Rect::new(10., 2., 40., 20.),
+    );
+    push(
+        Semantics::new(Role::Button)
+            .name("Save")
+            .test_id("save-button")
+            .action(AxAction::Click)
+            .effects(&[Effect::Write]),
+        Rect::new(60., 2., 40., 20.),
+    );
+    push(
         Semantics::new(Role::PasswordInput)
             .name("Password")
             .test_id("password")
@@ -139,6 +156,7 @@ struct DriverWindow {
     engine: Arc<Mutex<Engine>>,
     calls: Mutex<Vec<(PathBuf, String)>>,
     delivered: Arc<Mutex<usize>>,
+    asked: Mutex<usize>,
 }
 
 impl Window for DriverWindow {
@@ -148,6 +166,7 @@ impl Window for DriverWindow {
         reply: tokio::sync::oneshot::Sender<ferris_idea_mcp::window::PermissionAnswer>,
     ) {
         // Nobody answers: the call is refused as not granted.
+        *self.asked.lock().unwrap() += 1;
         drop(reply);
     }
     fn pending_work(
@@ -638,4 +657,57 @@ async fn v7_commands_are_checked_before_the_window_and_logged() {
         !full.contains("hunter2-TYPED"),
         "typed text never in the log"
     );
+}
+
+/// SPEC-0324 v10 AK-24: a paired device with `view` and `ui` opens a menu but cannot save (the
+/// action's effect `write` needs `edit`), and the refused click never reaches the window; with
+/// `edit` and `ui` it saves; without `ui` nothing runs; the grant file plays no part and nothing is
+/// asked in the window.
+#[test]
+fn v10_a_device_operates_the_window_only_within_its_grants() {
+    let root = temp_workspace();
+    set_external(&root, true);
+    let window = Arc::new(DriverWindow::default());
+    let call = |rights: &[&str], locator: &str| {
+        let w: Arc<dyn Window> = window.clone();
+        ferris_idea_mcp::ui_for_device(
+            &root,
+            w,
+            Some(settings_file(&root)),
+            "device:ab12cd34ef56ab78:phone",
+            rights,
+            "ui_act",
+            json!({"locator": locator, "action": "click"}),
+        )
+    };
+    // `view` + `ui`: the menu opens.
+    call(&["ui"], "id=file-menu").unwrap();
+    let delivered = *window.delivered.lock().unwrap();
+    assert!(delivered > 0);
+    // Saving needs `write`, which only `edit` gives: refused, nothing delivered.
+    let e = call(&["ui"], "id=save-button").unwrap_err();
+    assert!(e.contains("not_granted") && e.contains("`write`"), "{e}");
+    assert_eq!(*window.delivered.lock().unwrap(), delivered);
+    // `edit` + `ui`: it saves.
+    call(&["ui", "write"], "id=save-button").unwrap();
+    assert!(*window.delivered.lock().unwrap() > delivered);
+    // Without `ui`: nothing reaches the window, whatever else the device holds.
+    let before = window.calls.lock().unwrap().len();
+    let e = call(&["write", "run"], "id=file-menu").unwrap_err();
+    assert!(e.contains("not_granted") && e.contains("`ui`"), "{e}");
+    assert_eq!(window.calls.lock().unwrap().len(), before);
+    // Only the driver tools of the family, and nothing was ever asked in the window.
+    let w: Arc<dyn Window> = window.clone();
+    let e = ferris_idea_mcp::ui_for_device(
+        &root,
+        w,
+        Some(settings_file(&root)),
+        "device:ab12cd34ef56ab78:phone",
+        &["ui", "write"],
+        "create_file",
+        json!({}),
+    )
+    .unwrap_err();
+    assert!(e.starts_with("denied"), "{e}");
+    assert_eq!(*window.asked.lock().unwrap(), 0);
 }

@@ -8,9 +8,21 @@ use std::task::Wake;
 /// What the fake server got, in order.
 type Seen = Arc<Mutex<Vec<Value>>>;
 
-/// A client over a fake server. `behave` sees every message after `initialize` and answers through
-/// `reply`; it returns `false` to end the server (its output closes).
+/// A client over a fake server of revision `2026-07-28`. `behave` sees every message after
+/// `server/discover` and answers through `reply`; it returns `false` to end the server (its
+/// output closes).
 fn fake(
+    behave: impl FnMut(&Value, &mut dyn FnMut(Value)) -> bool + Send + 'static,
+) -> (Client, Seen) {
+    fake_answering(
+        json!({"result": {"supportedVersions": ["2026-07-28", "2025-11-25", "2025-06-18"]}}),
+        behave,
+    )
+}
+
+/// [`fake`] whose answer to `server/discover` is `discovered` (an error, or other versions).
+fn fake_answering(
+    discovered: Value,
     mut behave: impl FnMut(&Value, &mut dyn FnMut(Value)) -> bool + Send + 'static,
 ) -> (Client, Seen) {
     let (client_reads, mut server_writes) = std::io::pipe().unwrap();
@@ -26,7 +38,12 @@ fn fake(
                 continue;
             };
             lock(&log).push(message.clone());
-            if message["method"] == "initialize" {
+            if message["method"] == "server/discover" {
+                let mut answer = discovered.clone();
+                answer["jsonrpc"] = json!("2.0");
+                answer["id"] = message["id"].clone();
+                write(answer);
+            } else if message["method"] == "initialize" {
                 write(json!({"jsonrpc": "2.0", "id": message["id"], "result": {}}));
             } else if !behave(&message, &mut write) {
                 return;
@@ -147,6 +164,9 @@ fn a_call_over_its_time_is_cancelled() {
     let awaited = block_on(client.call_async("slow", json!({})));
     assert!(matches!(awaited, Err(Error::TimedOut(_))), "{awaited:?}");
     eventually(|| cancelled(&seen).len() == 3);
+    // The next call gets its own answer, not a late one. The 100 ms above were for `slow`: the
+    // default (no limit) again, so a loaded machine's slow `fast` answer is no timeout.
+    client.set_timeout(None);
     assert_eq!(
         client.call("fast", json!({})).unwrap(),
         json!("fast answer")
@@ -244,4 +264,153 @@ fn the_client_is_send_and_sync() {
     fn sendable<T: Send>(_: &T) {}
     let (client, _) = fake(slow_and_fast);
     sendable(&client.call_async("fast", json!({})));
+}
+
+/// The methods the server got, in order.
+fn methods(seen: &Seen) -> Vec<String> {
+    lock(seen)
+        .iter()
+        .filter_map(|m| m["method"].as_str().map(str::to_owned))
+        .collect()
+}
+
+/// SPEC-0221 v7 AK-17: no `initialize`; `server/discover` first, then every request names the
+/// revision, the client and the Tasks extension in its `_meta`.
+#[test]
+fn the_client_speaks_2026_07_28_without_a_session() {
+    let (client, seen) = fake(slow_and_fast);
+    assert_eq!(client.protocol_version(), "2026-07-28");
+    assert_eq!(
+        client.call("fast", json!({})).unwrap(),
+        json!("fast answer")
+    );
+    assert_eq!(methods(&seen), ["server/discover", "tools/call"]);
+    for m in lock(&seen).iter() {
+        let meta = &m["params"]["_meta"];
+        assert_eq!(
+            meta["io.modelcontextprotocol/protocolVersion"],
+            "2026-07-28"
+        );
+        assert_eq!(
+            meta["io.modelcontextprotocol/clientInfo"]["name"],
+            "ferris-idea-sdk"
+        );
+        let capabilities = &meta["io.modelcontextprotocol/clientCapabilities"];
+        assert!(capabilities["extensions"][TASKS].is_object(), "{m}");
+    }
+}
+
+/// SPEC-0221 v7 AK-18: a server that answers `server/discover` with an error, or without
+/// `2026-07-28`, gets `initialize` of `2025-06-18` and requests without `_meta`.
+#[test]
+fn a_server_without_2026_07_28_gets_a_session() {
+    let unknown = json!({"error": {"code": -32601, "message": "method not found"}});
+    let older = json!({"result": {"supportedVersions": ["2025-11-25", "2025-06-18"]}});
+    for discovered in [unknown, older] {
+        let (client, seen) = fake_answering(discovered, slow_and_fast);
+        assert_eq!(client.protocol_version(), "2025-06-18");
+        assert_eq!(
+            client.call("fast", json!({})).unwrap(),
+            json!("fast answer")
+        );
+        assert_eq!(
+            methods(&seen),
+            [
+                "server/discover",
+                "initialize",
+                "notifications/initialized",
+                "tools/call"
+            ]
+        );
+        let seen = lock(&seen);
+        assert_eq!(seen[1]["params"]["protocolVersion"], "2025-06-18");
+        assert!(seen[3]["params"].get("_meta").is_none(), "{}", seen[3]);
+    }
+}
+
+/// A task handle of `id` that suggests polling every 20 ms.
+fn handle(id: &Value, task: &str) -> Value {
+    json!({"jsonrpc": "2.0", "id": id, "result": {"resultType": "task", "taskId": task,
+        "status": "working", "ttlMs": 3_600_000, "pollIntervalMs": 20}})
+}
+
+/// SPEC-0221 v7 AK-19: a call answered with a task handle is polled with `tasks/get` until it
+/// ends, and answers what a direct answer would have carried; a cancelled or timed-out call stops
+/// its task with `tasks/cancel`, not with `notifications/cancelled`.
+#[test]
+fn a_long_call_is_polled_as_a_task_and_cancelled_through_it() {
+    let mut polls = 0;
+    let (client, seen) = fake(move |message, reply| {
+        let id = &message["id"];
+        let task = message["params"]["taskId"].as_str().unwrap_or_default();
+        match (message["method"].as_str(), tool(message), task) {
+            (Some("tools/call"), name, _) => reply(handle(id, name)),
+            (Some("tasks/get"), _, "long") if polls < 2 => {
+                polls += 1;
+                reply(json!({"jsonrpc": "2.0", "id": id, "result": {"status": "working"}}));
+            }
+            (Some("tasks/get"), _, "long") => reply(json!({"jsonrpc": "2.0", "id": id,
+                "result": {"status": "completed", "result": {"content": [
+                    {"type": "text", "text": "late answer"}]}}})),
+            (Some("tasks/get"), _, "missing") => reply(json!({"jsonrpc": "2.0", "id": id,
+                "result": {"status": "failed", "error": {"code": -32602, "message": "gone",
+                    "data": {"code": "not_found"}}}})),
+            (Some("tasks/get"), _, _) => {
+                reply(json!({"jsonrpc": "2.0", "id": id, "result": {"status": "working"}}));
+            }
+            (Some("tasks/cancel"), _, _) => {
+                reply(json!({"jsonrpc": "2.0", "id": id, "result": {}}));
+            }
+            _ => {}
+        }
+        true
+    });
+    assert_eq!(
+        client.call("long", json!({})).unwrap(),
+        json!("late answer")
+    );
+    assert_eq!(
+        client.call("missing", json!({})).unwrap_err().code(),
+        Some(&ErrorCode::NotFound)
+    );
+    let gets = |task: &str| {
+        lock(&seen)
+            .iter()
+            .filter(|m| m["method"] == "tasks/get" && m["params"]["taskId"] == task)
+            .count()
+    };
+    assert_eq!(gets("long"), 3);
+    // Every poll carries the client's `_meta`, as the server requires of a task request.
+    assert!(lock(&seen).iter().all(|m| m["params"]["_meta"].is_object()));
+
+    let call = client.start("stuck", json!({})).unwrap();
+    eventually(|| gets("stuck") > 0);
+    assert_eq!(
+        call.cancel().unwrap_err().code(),
+        Some(&ErrorCode::Cancelled)
+    );
+    let timed = client
+        .start("slow-task", json!({}))
+        .unwrap()
+        .wait_timeout(Duration::from_millis(200));
+    assert!(matches!(timed, Err(Error::TimedOut(_))), "{timed:?}");
+    let cancels = || {
+        lock(&seen)
+            .iter()
+            .filter(|m| m["method"] == "tasks/cancel")
+            .map(|m| {
+                m["params"]["taskId"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned()
+            })
+            .collect::<Vec<_>>()
+    };
+    eventually(|| cancels().len() == 2);
+    assert_eq!(cancels(), ["stuck", "slow-task"]);
+    assert!(cancelled(&seen).is_empty(), "no notifications/cancelled");
+    // Polling stopped with the call.
+    let after = gets("stuck");
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(gets("stuck"), after);
 }

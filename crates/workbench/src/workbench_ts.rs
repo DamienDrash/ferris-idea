@@ -83,7 +83,7 @@ impl WorkbenchView {
     /// Kotlin marks come from the syntax trees and need no server (v3 behaviour 19).
     pub(super) fn request_declaration_marks(&mut self, path: &Path, cx: &mut Context<Self>) {
         let served = ferris_idea_languages::pool::enabled() && (is_script(path) || is_java(path));
-        if self.remote_project.is_some() || !(served || is_kotlin(path)) {
+        if self.files_elsewhere() || !(served || is_kotlin(path)) {
             return;
         }
         let Some(editor) = self.editors.get(path) else {

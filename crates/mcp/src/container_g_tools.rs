@@ -17,6 +17,26 @@ use ferris_idea_containers::{DockerError, DockerHost};
 use crate::effects::{Change, Dry, RUN, Reach, ToolEffect, tool};
 use crate::{DockerContainerArgs, IdeServer, json_result, unix_time};
 
+/// The tools of this module split into one capability per operation (`SPEC-0361` v3.1
+/// behaviours 25, 29); `list` is the call without `action`.
+#[rustfmt::skip]
+pub(crate) const TOOL_SPLITS: &[crate::capabilities::Split] = {
+    use crate::capabilities::{bound, split};
+    const ENGINE: &[Reach] = &[Reach::Network];
+    &[
+        split("docker_network", "action", &[
+            bound("list", None, &[], Dry::None, ENGINE, &[]),
+            bound("inspect", Some("inspect"), &[], Dry::None, ENGINE, &[]),
+            bound("remove", Some("remove"), &[Change::Processes], Dry::DryRun(true), ENGINE, &[RUN]),
+        ]),
+        split("docker_volume", "action", &[
+            bound("list", None, &[], Dry::None, ENGINE, &[]),
+            bound("inspect", Some("inspect"), &[], Dry::None, ENGINE, &[]),
+            bound("remove", Some("remove"), &[Change::Processes], Dry::DryRun(true), ENGINE, &[RUN]),
+        ]),
+    ]
+};
+
 /// Rows of the effects table (`SPEC-0053` v8 behaviour 13): removals change the engine's state.
 #[rustfmt::skip]
 pub(crate) const TOOL_EFFECTS: &[ToolEffect] = &[

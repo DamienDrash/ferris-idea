@@ -413,6 +413,7 @@ impl WorkbenchView {
                         }
                     }
                     let mut notes = Vec::new();
+                    let mut timed = Vec::new();
                     // A COMMIT or ROLLBACK in the script ends the transaction; what follows goes
                     // into a new one, as Manual promises (SPEC-0093 v7 behaviour 11).
                     let reopen = ferris_idea_database::begin_statements(
@@ -425,6 +426,7 @@ impl WorkbenchView {
                         statements,
                         &reopen,
                         |s, outcome, time| {
+                            timed.push(timing(outcome, time));
                             notes.push(crate::sql_editor_model::timing_note(
                                 &script,
                                 s.range.clone(),
@@ -433,16 +435,19 @@ impl WorkbenchView {
                             ));
                         },
                     ));
-                    Ok((run, notes))
+                    Ok((run, notes, timed))
                 });
+                // Awaited, not received on an executor thread: Cancel stays possible meanwhile.
+                let done = crate::console_session::off_thread(move || rx.recv());
                 cx.background_executor().spawn(async move {
-                    match rx.recv() {
-                        Ok(Ok((run, notes))) => (run, notes, script),
-                        Ok(Err(e)) => (failed_run(e), Vec::new(), script),
-                        Err(_) => (
+                    match done.recv().await {
+                        Ok(Ok(Ok((run, notes, timed)))) => (run, notes, script, timed),
+                        Ok(Ok(Err(e))) => (failed_run(e), Vec::new(), script, Vec::new()),
+                        Ok(Err(_)) | Err(_) => (
                             failed_run("the console's session ended".into()),
                             Vec::new(),
                             script,
+                            Vec::new(),
                         ),
                     }
                 })
@@ -450,13 +455,17 @@ impl WorkbenchView {
             None => {
                 let slot = crate::console_session::CancelSlot::default();
                 self.console_cancel = Some(slot.clone());
-                cx.background_executor().spawn(async move {
+                let kept = script.clone();
+                // On a thread of its own: Cancel stays possible while it runs (behaviour 12).
+                let done = crate::console_session::off_thread(move || {
                     let mut notes = Vec::new();
+                    let mut timed = Vec::new();
                     let run = run_console_cancellable(
                         &profile,
                         statements,
                         Some(slot),
                         |s, outcome, time| {
+                            timed.push(timing(outcome, time));
                             notes.push(crate::sql_editor_model::timing_note(
                                 &script,
                                 s.range.clone(),
@@ -465,16 +474,26 @@ impl WorkbenchView {
                             ));
                         },
                     );
-                    (run, notes, script)
+                    (run, notes, script, timed)
+                });
+                cx.background_executor().spawn(async move {
+                    done.recv().await.unwrap_or_else(|_| {
+                        (
+                            failed_run("the statement's thread ended".into()),
+                            Vec::new(),
+                            kept,
+                            Vec::new(),
+                        )
+                    })
                 })
             }
         };
         cx.spawn(async move |this, cx| {
-            let (run, notes, script) = task.await;
+            let (run, notes, script, timed) = task.await;
             let _ = this.update(cx, |this, cx| {
                 this.console_cancel = None;
                 if let Some(id) = &history_id {
-                    this.record_history(id, &texts, !run.failed, cx);
+                    this.record_history(id, &texts, &timed, !run.failed, cx);
                 }
                 if let Some(v) = &this.services {
                     v.update(cx, |v, cx| v.finish_from(run, run_origin, cx));
@@ -1033,10 +1052,13 @@ impl WorkbenchView {
 
     /// Notes that `statements` of connection `id` ran (`SPEC-0093` v3 behaviour 13) and writes the
     /// history file off the UI thread. Statements with a password are never kept (IMP-0372).
+    /// `timed` holds, in order, whether each statement that ran succeeded and its run time in
+    /// milliseconds (`SPEC-0351` v5 behaviour 33); the others are noted with `ok` and no time.
     pub(super) fn record_history(
         &mut self,
         id: &str,
         statements: &[String],
+        timed: &[(bool, u64)],
         ok: bool,
         cx: &mut Context<Self>,
     ) {
@@ -1048,8 +1070,9 @@ impl WorkbenchView {
         });
         let at = crate::console_session::now_secs();
         let mut changed = false;
-        for s in statements {
-            changed |= history.record(s, ok, at);
+        for (i, s) in statements.iter().enumerate() {
+            let (ok, ms) = timed.get(i).map_or((ok, None), |&(ok, ms)| (ok, Some(ms)));
+            changed |= history.record_timed(s, ok, at, ms);
         }
         if let (true, Some(file)) = (changed, file) {
             let copy = history.clone();
@@ -1994,4 +2017,12 @@ impl WorkbenchView {
     pub fn migration_script(&self) -> Option<&Path> {
         self.migration_script.as_deref()
     }
+}
+
+/// Whether a statement succeeded and how long it ran in milliseconds (`SPEC-0351` v5 behaviour 33).
+fn timing(outcome: &ferris_idea_database::Outcome, time: std::time::Duration) -> (bool, u64) {
+    (
+        !matches!(outcome, ferris_idea_database::Outcome::Error(_)),
+        u64::try_from(time.as_millis()).unwrap_or(u64::MAX),
+    )
 }

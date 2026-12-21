@@ -14,16 +14,32 @@ use gpui::{
     KeyDownEvent, Pixels, UTF16Selection, Window, canvas, div, prelude::*, px, uniform_list,
 };
 
+mod agents_section;
 mod ai_sessions_section;
+mod chat_uses_section;
 mod claude_plan_section;
+mod completion_uses_section;
+mod devcontainers_page;
 mod edit_actions;
 mod general_pages;
 mod language_row;
 mod options;
+use options::help_line;
 
 use crate::palette::{Palette, current_theme};
 use crate::settings_model::{KeymapRow, Page, keymap_rows, pages};
 use crate::workbench_view::c;
+
+/// A row of Settings › AI the AI Chat window leads to (`SPEC-0363` v1.6 behaviour 3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AiRow {
+    /// "Use AI features".
+    UseAiFeatures,
+    /// What the chat uses.
+    ChatUses,
+    /// The Claude section with its status block.
+    Claude,
+}
 
 /// What the dialog asks the workbench to do.
 pub enum SettingsEvent {
@@ -40,9 +56,13 @@ pub enum SettingsEvent {
     /// Type this command into a new terminal tab without running it: the person reads it and
     /// presses Return (installing Claude Code, `SPEC-0368` behaviour 10).
     TypeInTerminal(String),
-    /// Open the user's own Claude Code in a new terminal tab of the project (`SPEC-0160` v2
-    /// behaviour 7).
-    OpenClaudeCode,
+    /// Open the sheet Connect the Claude Agent over the AI Chat window (`SPEC-0368` v2.5
+    /// behaviour 39a).
+    ConnectClaudeAgent,
+    /// Open the AI Chat window's Find Agents dialog (`SPEC-0138` v9 behaviour 1, Agents).
+    FindAgents,
+    /// Open the agent host's configuration file in the editor.
+    EditAgentConfiguration(PathBuf),
     /// A trusted location was removed: windows check their trust again (`SPEC-0278`).
     TrustChanged,
     /// The project's inspection profile changed: inspect the open editors again (`SPEC-0315`).
@@ -123,6 +143,9 @@ pub struct SettingsView {
     /// shown (`None` meanwhile), never on the UI thread, so a system prompt for keychain access
     /// cannot block the window (OBS-0026 L26).
     ai_key_stored: Option<bool>,
+    /// The agents whose Connect the Claude Agent sheet is drawn over this dialog (`SPEC-0368`
+    /// behaviour 39a; the project owner, 2026-12-14: Connect… in Settings keeps Settings open).
+    token_sheet: Option<gpui::Entity<crate::AgentsView>>,
     /// The endpoint whose key was read last (or is being read or written).
     ai_key_endpoint: Option<String>,
     /// The stored key masked (`SPEC-0138` v7 behaviour 13c): masked where the keychain is read,
@@ -137,10 +160,26 @@ pub struct SettingsView {
     ai_key_confirmation: Option<String>,
     /// Whether the user is signed in to the chosen subscription (`SPEC-0160`).
     ai_login: Option<ferris_idea_ai::subscription::Login>,
+    /// The open list of Chat uses or Service, with its cursor (`SPEC-0160` v4 behaviour 1,
+    /// `SPEC-0143` v2 behaviour 1).
+    ai_list: Option<chat_uses_section::AiList>,
+    ai_list_cursor: usize,
+    /// "OpenAI-compatible API…" was chosen and its endpoint is still empty.
+    chat_uses_endpoint: bool,
+    /// "Other endpoint…" was chosen in Completion uses while its endpoint is still empty.
+    completion_other: bool,
+    /// Where an open list of the AI page was drawn last (`reveal_ai_list`).
+    ai_list_bounds: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
+    /// The agent host's configuration for the Agents section, read when the page is first drawn.
+    agents_config: Option<ferris_idea_core::agent_host::LoadedHostConfig>,
+    /// The budget across agents in lines, read with the configuration (`SPEC-0348` v9.8).
+    agents_budget: Option<Vec<(String, String, String)>>,
     /// The first switch to the Claude plan asks first (`SPEC-0368` behaviour 3).
     claude_confirming: bool,
     /// The install sheet of Claude Code is open (`SPEC-0368` behaviour 10).
     claude_installing: bool,
+    /// The Claude block's Details are open (`SPEC-0368` v2.5 behaviour 3).
+    claude_details: bool,
     /// Claude Code and its sign-in are being checked.
     claude_checking: bool,
     /// The check generation drawn last (`claude_plan::generation`).
@@ -152,6 +191,11 @@ pub struct SettingsView {
     info: Vec<(String, bool)>,
     /// Entries of the Trusted Locations page (`SPEC-0278` behaviour 8).
     trusted: Vec<ferris_idea_core::trust::TrustedLocation>,
+    /// The Dev Containers page: this project's switches, the allow list and its field
+    /// (`SPEC-0371` v7).
+    devc_switches: ferris_idea_containers::devcontainer::Switches,
+    devc_registries: Vec<String>,
+    devc_field: gpui::Entity<crate::editor_view::EditorView>,
     /// The text field of Advanced Settings and the key it edits (`SPEC-0337` behaviour 5).
     advanced_field: gpui::Entity<crate::editor_view::EditorView>,
     advanced_editing: Option<&'static str>,
@@ -227,19 +271,31 @@ impl SettingsView {
             ai_sessions_draft: None,
             ai_completion_key_stored: None,
             ai_key_stored: None,
+            token_sheet: None,
             ai_key_endpoint: None,
             ai_key_mask: None,
             ai_key_replacing: false,
             ai_key_removing: false,
             ai_key_confirmation: None,
             ai_login: None,
+            ai_list: None,
+            ai_list_cursor: 0,
+            chat_uses_endpoint: false,
+            completion_other: false,
+            ai_list_bounds: Default::default(),
+            agents_config: None,
+            agents_budget: None,
             claude_confirming: false,
             claude_installing: false,
+            claude_details: false,
             claude_checking: false,
             claude_seen: 0,
             root: None,
             info: Vec::new(),
             trusted: Vec::new(),
+            devc_switches: Default::default(),
+            devc_registries: Vec::new(),
+            devc_field: cx.new(crate::editor_view::EditorView::field),
             advanced_field: cx.new(crate::editor_view::EditorView::field),
             advanced_editing: None,
             inspection_profile: Default::default(),
@@ -274,7 +330,7 @@ impl SettingsView {
                 .unwrap_or(0);
         }
         // The Claude plan's status block is current when the page opens (SPEC-0368 behaviour 8).
-        if page == Page::Ai && ferris_idea_ai::claude_on_plan(&view.ide.ai) {
+        if page == Page::Ai && ferris_idea_ai::claude_chat_on_plan(&view.ide.ai) {
             view.check_claude(cx);
         }
         view
@@ -1301,61 +1357,15 @@ impl SettingsView {
         .detach();
     }
 
-    /// Chooses the next provider (`SPEC-0143`, `SPEC-0160`): first the chat subscriptions, whose
-    /// programs Ferris IDEA runs, then the API templates, which fill the endpoint.
-    pub fn cycle_provider(&mut self, cx: &mut Context<Self>) {
-        use ferris_idea_ai::subscription::{CLIS, Cli};
-        let n = CLIS.len() + ferris_idea_ai::PROVIDERS.len();
-        let current = match Cli::from_id(&self.ide.ai.subscription) {
-            Some(cli) => CLIS.iter().position(|c| *c == cli),
-            None => {
-                let endpoint = self.ai_fields[0].read(cx).state.buffer.text();
-                ferris_idea_ai::provider_of(&endpoint).and_then(|name| {
-                    ferris_idea_ai::PROVIDERS
-                        .iter()
-                        .position(|(n, _)| *n == name)
-                        .map(|i| i + CLIS.len())
-                })
-            }
+    /// Selects the row of Settings › AI that fixes what the AI Chat window found missing
+    /// (`SPEC-0363` v1.6 behaviours 2 and 3).
+    pub fn select_ai_row(&mut self, row: AiRow, cx: &mut Context<Self>) {
+        self.selected = match row {
+            AiRow::UseAiFeatures => 0,
+            AiRow::ChatUses => 1,
+            AiRow::Claude => 7,
         };
-        let next = current.map_or(0, |i| (i + 1) % n);
-        if let Some(cli) = CLIS.get(next).copied() {
-            self.change_ide(|s| s.ai.subscription = cli.id().to_owned(), cx);
-            self.note = Some(format!(
-                "{}: Ferris IDEA runs `{}` with your subscription; the API key is not used",
-                cli.name(),
-                cli.program()
-            ));
-            self.check_login(cx);
-        } else {
-            let (name, url) = ferris_idea_ai::PROVIDERS[next - CLIS.len()];
-            self.change_ide(|s| s.ai.subscription.clear(), cx);
-            self.ai_login = None;
-            self.ai_fields[0].update(cx, |f, cx| f.set_text(url, cx));
-            self.note = Some(format!(
-                "{name}: endpoint {url}; enter the model and API key, then Apply or Enter"
-            ));
-        }
-        cx.notify();
-    }
-
-    /// Fills the Anthropic API template (`SPEC-0143`): Claude in AI Chat with the user's own API
-    /// key, which goes to the keychain as for every endpoint (`SPEC-0160` v2 behaviour 6). The
-    /// subscription stays: with Claude's plan in the Terminal the chat then uses this endpoint.
-    /// Model and key wait for the user; Apply or Enter takes them.
-    pub fn use_anthropic_api(&mut self, cx: &mut Context<Self>) {
-        let Some((name, url)) = ferris_idea_ai::PROVIDERS
-            .iter()
-            .copied()
-            .find(|(n, _)| *n == "Anthropic")
-        else {
-            return;
-        };
-        self.selected = 1;
-        self.ai_fields[0].update(cx, |f, cx| f.set_text(url, cx));
-        self.note = Some(format!(
-            "{name}: endpoint {url}; enter the model and your Anthropic API key, then Apply or Enter"
-        ));
+        self.row_chosen = true;
         cx.notify();
     }
 
@@ -1383,25 +1393,14 @@ impl SettingsView {
         .detach();
     }
 
-    /// Sign in (Enter on its row): runs the subscription program's sign-in in a new terminal tab,
-    /// where the program asks for the account itself (`SPEC-0160` behaviour 1).
+    /// Sign in… under Chat uses for Codex and Gemini CLI: runs the program's sign-in in a new
+    /// terminal tab, where the program asks for the account itself (`SPEC-0160` v4 behaviour 1).
+    /// Claude signs in in its own section (`SPEC-0368` behaviour 12).
     pub fn sign_in(&mut self, cx: &mut Context<Self>) {
         use ferris_idea_ai::subscription::{Cli, Login};
-        if ferris_idea_ai::claude_on_plan(&self.ide.ai) {
-            // Claude on the plan: Anthropic's own sign-in in Claude Code (SPEC-0368 behaviour 12).
-            self.claude_sign_in(cx);
-            return;
-        }
-        if ferris_idea_ai::claude_in_terminal(&self.ide.ai)
-            && self.ai_login != Some(Login::NotInstalled)
-        {
-            // Claude's plan in the Terminal: Claude Code itself, where it signs in by itself
-            // (SPEC-0160 v2 behaviour 7).
-            cx.emit(SettingsEvent::OpenClaudeCode);
-            return;
-        }
-        let Some(cli) = Cli::from_id(&self.ide.ai.subscription) else {
-            self.note = Some("Sign in is for a subscription; choose one as the provider".into());
+        let Some(cli) = Cli::from_id(&self.ide.ai.subscription).filter(|c| *c != Cli::Claude)
+        else {
+            self.note = Some("Sign in is for Codex and Gemini CLI in Chat uses".into());
             cx.notify();
             return;
         };
@@ -1610,6 +1609,7 @@ impl SettingsView {
             Page::BuildTools => build_tools_info(self.root.as_deref()),
             Page::Languages => languages_info(),
             Page::TrustedLocations => self.trust_info(),
+            Page::DevContainers => self.devc_info(cx),
             _ => Vec::new(),
         };
     }
@@ -2249,7 +2249,7 @@ impl SettingsView {
         self.read_info(cx);
         if page == Page::Ai {
             self.check_login(cx);
-            if ferris_idea_ai::claude_on_plan(&self.ide.ai) {
+            if ferris_idea_ai::claude_chat_on_plan(&self.ide.ai) {
                 self.check_claude(cx);
             }
         }
@@ -2261,8 +2261,9 @@ impl SettingsView {
             // The themes, the editor scheme (SPEC-0337), Sync with OS (SPEC-0131), Compact
             // mode (SPEC-0165), the startup animation (SPEC-0355) and the language (SPEC-0369).
             Page::Appearance => ThemeId::ALL.len() + 5,
-            // Confirm before quitting, Reopen the last project, Save on focus loss (SPEC-0337).
-            Page::SystemSettings => 3,
+            // Confirm before quitting, Reopen the last project, Save on focus loss (SPEC-0337), local
+            // projects in process (SPEC-0317 v14).
+            Page::SystemSettings => 4,
             Page::Notifications => 1,
             Page::Advanced => self.advanced_rows().len(),
             Page::Keymap => self.rows.len(),
@@ -2285,6 +2286,8 @@ impl SettingsView {
             Page::Inspections => crate::settings_model::inspection_rows(&self.query).len(),
             Page::BuildTools | Page::Languages | Page::Terminal => 0,
             Page::TrustedLocations => self.trusted.len(),
+            // Debugger, sudo, then one row per allowed registry (SPEC-0371 v7).
+            Page::DevContainers => devcontainers_page::SWITCH_ROWS + self.devc_registries.len(),
             // Enable, then Provider (SPEC-0143).
             // Enable, Provider, Inline completion, Sign in (SPEC-0160), MCP over HTTP (SPEC-0221),
             // Terminal lines to attach (SPEC-0313), Allow agents and scripts to operate the
@@ -2336,9 +2339,16 @@ impl SettingsView {
             Page::CodeStyle if self.selected != 0 => self.adjust(0.0, cx),
             Page::VersionControl if self.selected != 2 => self.adjust(0.0, cx),
             Page::Terminal => self.apply_shell(cx),
-            Page::Ai if self.selected == 1 => self.cycle_provider(cx),
+            Page::Ai if self.selected == 1 => {
+                self.toggle_ai_list(chat_uses_section::AiList::ChatUses, cx)
+            }
+            Page::Ai if self.selected == AI_SERVICE_ROW => {
+                self.toggle_ai_list(chat_uses_section::AiList::Service, cx)
+            }
+            Page::Ai if self.selected == AI_COMPLETION_USES_ROW => {
+                self.toggle_ai_list(chat_uses_section::AiList::CompletionUses, cx)
+            }
             Page::Ai if self.selected == 2 => self.toggle_inline_completion(cx),
-            Page::Ai if self.selected == 3 => self.sign_in(cx),
             Page::Ai if self.selected == 4 => self.toggle_mcp_http(cx),
             Page::Ai if self.selected == 6 => self.toggle_ui_driver_external(cx),
             Page::Ai if self.selected == 7 => self.toggle_claude_backend(cx),
@@ -2407,6 +2417,10 @@ impl SettingsView {
     /// Keys of the text fields, before the field itself sees them (D19, hand test 56): Enter
     /// applies the field, Escape and Tab leave it; every other key types into the field.
     fn on_field_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // The Connect sheet over the dialog has the keys.
+        if self.token_sheet_open(cx) {
+            return;
+        }
         let k = &event.keystroke;
         // The AI fields keep their typing; Enter applies every field, Escape drops the field's
         // unapplied change and leaves it, Tab leaves it with the change kept (SPEC-0138 v7
@@ -2511,6 +2525,17 @@ impl SettingsView {
             cx.notify();
             return;
         }
+        // The registry field of Dev Containers: Enter adds the entry (SPEC-0371 v7).
+        if self.devc_field.read(cx).focus().is_focused(window) {
+            match k.key.as_str() {
+                "enter" => self.add_devc_registry(window, cx),
+                "escape" | "tab" => window.focus(&self.focus),
+                _ => return,
+            }
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
         // The shell field keeps its typing; Enter applies it, Escape and Tab leave it.
         if self.shell.read(cx).focus().is_focused(window) {
             match k.key.as_str() {
@@ -2526,6 +2551,17 @@ impl SettingsView {
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let k = &event.keystroke;
         let m = &k.modifiers;
+        // Escape closes the Connect sheet over the dialog, as its Cancel; other keys stay with it.
+        if self.token_sheet_open(cx) {
+            if k.key == "escape" {
+                if let Some(a) = self.token_sheet.take() {
+                    a.update(cx, |a, cx| a.close_claude_token_card(cx));
+                }
+                cx.stop_propagation();
+                cx.notify();
+            }
+            return;
+        }
         // A plugin under review takes Enter and Escape (SPEC-0211 behaviour 2).
         if self.page == Page::Plugins && self.plugin_review.is_some() {
             match k.key.as_str() {
@@ -2729,6 +2765,21 @@ impl SettingsView {
             "space" if self.switch_option(cx) => {}
             // The rows stop at the first and the last one: ↑ on the first row no longer jumped to
             // the end and changed the value there (hand test 76).
+            // An open list of Chat uses or Service takes the keys (SPEC-0160 v4 behaviour 1).
+            "down" if self.page == Page::Ai && self.ai_list.is_some() => self.step_ai_list(1, cx),
+            "up" if self.page == Page::Ai && self.ai_list.is_some() => self.step_ai_list(-1, cx),
+            "enter" if self.page == Page::Ai && self.ai_list.is_some() => {
+                self.choose_at_ai_list_cursor(cx)
+            }
+            "escape" if self.page == Page::Ai && self.ai_list.is_some() => {
+                self.ai_list = None;
+            }
+            // The AI page's rows go in the order they are drawn: Service follows Chat uses and
+            // is skipped while hidden (SPEC-0143 v2).
+            "down" | "up" if self.page == Page::Ai && n > 0 => {
+                self.selected = self.next_ai_row(if key == "down" { 1 } else { -1 }, n);
+                self.row_chosen = true;
+            }
             "down" if n > 0 => {
                 self.selected = (self.selected + 1).min(n - 1);
                 self.row_chosen = true;
@@ -2773,6 +2824,9 @@ impl SettingsView {
             "delete" if self.page == Page::NaturalLanguages => self.remove_dictionary(cx),
             "delete" | "backspace" if self.page == Page::TrustedLocations => {
                 self.remove_trusted(cx)
+            }
+            "delete" | "backspace" if self.page == Page::DevContainers => {
+                self.remove_devc_registry(cx)
             }
             "space" if self.page == Page::Plugins => self.toggle_plugin_grant(cx),
             "space" if self.page == Page::NaturalLanguages => self.toggle_dictionary(cx),
@@ -3898,6 +3952,7 @@ impl Render for SettingsView {
             Page::SystemSettings => self.system_page(cx),
             Page::Notifications => self.notifications_page(cx),
             Page::Advanced => self.advanced_page(cx),
+            Page::DevContainers => self.devcontainers_page(cx),
             // SPEC-0278 behaviour 8.
             Page::TrustedLocations => div()
                 .flex()
@@ -3949,17 +4004,9 @@ impl Render for SettingsView {
                 })
                 .into_any_element(),
             Page::Ai => {
-                let has_key = self.ai_key_stored;
+                self.reveal_ai_list(cx);
+                let agents_rows = self.agents_section(cx);
                 let field_rows = self.ai_field_rows(selected, cx);
-                let subscription = ferris_idea_ai::subscription::Cli::from_id(&ide.ai.subscription);
-                let provider = match subscription {
-                    Some(cli) => cli.name(),
-                    None => {
-                        ferris_idea_ai::provider_of(&self.ai_fields[0].read(cx).state.buffer.text())
-                            .unwrap_or("Custom")
-                    }
-                };
-                let claude_in_terminal = ferris_idea_ai::claude_in_terminal(&ide.ai);
                 // Where inline completion goes and with which key (SPEC-0157 v3 behaviour 6).
                 let completion_note = {
                     let own = ferris_idea_ai::completion_settings(&ide.ai);
@@ -3984,25 +4031,57 @@ impl Render for SettingsView {
                         )
                     }
                 };
-                let login = match (subscription, self.ai_login) {
-                    (Some(_), Some(l)) if claude_in_terminal && l != ferris_idea_ai::subscription::Login::NotInstalled => {
-                        "Claude Code signs in by itself — Enter opens it in a terminal".to_owned()
-                    }
-                    (None, _) => "for a subscription".to_owned(),
-                    (Some(_), None) => "checking…".to_owned(),
-                    (Some(_), Some(ferris_idea_ai::subscription::Login::SignedIn)) => {
-                        "signed in".to_owned()
-                    }
-                    (Some(_), Some(ferris_idea_ai::subscription::Login::SignedOut)) => {
-                        "not signed in — Enter opens the sign-in in a terminal".to_owned()
-                    }
-                    (Some(_), Some(ferris_idea_ai::subscription::Login::Unknown)) => {
-                        "shows at the first question".to_owned()
-                    }
-                    (Some(cli), Some(ferris_idea_ai::subscription::Login::NotInstalled)) => {
-                        format!("not installed — {}", cli.install_hint())
-                    }
+                // SPEC-0138 v9 behaviour 1: the page in sections, each row under the feature it
+                // serves; ↑/↓ follow the same order (`next_ai_row`).
+                let mut fields: Vec<Option<gpui::AnyElement>> =
+                    field_rows.into_iter().map(Some).collect();
+                let mut field = |i: usize| fields.get_mut(i).and_then(Option::take);
+                let section = |title: &'static str| {
+                    div()
+                        .pt_3()
+                        .pb_1()
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .relative()
+                        .semantics(
+                            crate::semantics::Semantics::new(crate::semantics::Role::Heading)
+                                .name(title)
+                                .test_id(format!("settings-ai-section-{}", title.to_lowercase().replace(' ', "-"))),
+                        )
+                        .child(title)
                 };
+                let style = ide.ai.completion_api;
+                let style_segment = |id: &'static str, to: ferris_idea_core::CompletionApi| {
+                    crate::metrics::button(id, to.label(), style == to)
+                        .relative()
+                        .semantics(
+                            crate::semantics::Semantics::new(crate::semantics::Role::RadioButton)
+                                .name(to.label())
+                                .checked(style == to)
+                                .test_id(id)
+                                .action(crate::semantics::AxAction::Click)
+                                .effects(&[crate::semantics::Effect::Write]),
+                        )
+                        .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
+                            cx.stop_propagation();
+                            this.selected = 8;
+                            if this.ide.ai.completion_api != to {
+                                this.cycle_completion_api(cx);
+                            }
+                        }))
+                };
+                let request_style = row(("settings-ai", 8usize), selected == 8)
+                                .relative()
+                                .semantics(crate::semantics::Semantics::new(crate::semantics::Role::ListItem).name("Request style").value(style.label()).test_id("settings-ai-8").action(crate::semantics::AxAction::Click).effects(&[crate::semantics::Effect::None]))
+                                .child(div().w(px(132.)).flex_none().text_color(c(p.ui_muted)).child("Request style"))
+                                .child(style_segment("settings-ai-request-style-chat", ferris_idea_core::CompletionApi::Chat))
+                                .child(style_segment("settings-ai-request-style-fim", ferris_idea_core::CompletionApi::Fim))
+                                .child(div().text_xs().text_color(c(p.ui_dim)).child(
+                                    "Fill in the middle sends the code before and after the caret to /completions",
+                                ))
+                                .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
+                                    this.selected = 8;
+                                    cx.notify();
+                                }));
                 div()
                         .flex()
                         .flex_col()
@@ -4012,45 +4091,53 @@ impl Render for SettingsView {
                                 ("settings-ai", 0usize),
                                 "settings-ai-0".into(),
                                 options::Mark::Check(ide.ai.enabled),
-                                "Enable AI Assistant",
+                                "Use AI features",
                                 cx,
-                            )
+                            ),
                         )
-                        .child(
-                            row(("settings-ai", 1usize), selected == 1)
-                                .relative()
-                                .semantics(crate::semantics::Semantics::new(crate::semantics::Role::ListItem).name("Provider").value(provider).test_id("settings-ai-1").action(crate::semantics::AxAction::Click).effects(&[crate::semantics::Effect::None]))
-                                .child(div().w(px(80.)).text_color(c(p.ui_muted)).child("Provider"))
-                                .child(provider)
-                                .child(div().text_xs().text_color(c(p.ui_dim)).child("Enter cycles"))
-                                .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
-                                    this.selected = 1;
-                                    this.cycle_provider(cx);
-                                })),
-                        )
-                        .child(
-                            self.option_row(
-                                ("settings-ai", 2usize),
-                                "settings-ai-2".into(),
-                                options::Mark::Check(ide.ai.inline_completion),
-                                "Inline completion",
-                                cx,
-                            )
-                                .child(div().text_xs().text_color(c(p.ui_dim)).child(
-                                    "suggests code at the caret after a pause; Tab accepts",
+                        .child(help_line(
+                            "settings-ai-help-0",
+                            "Chat, Explain Code, inline completion and agents. While this is off, nothing is sent to an AI service and no agent starts.",
+                        ))
+                        // SPEC-0368 v2.5 behaviours 1, 3: how Claude is connected, and its status.
+                        .child(section("Claude"))
+                        .child(self.claude_section(selected == 7, cx))
+                        // SPEC-0160 v4 behaviour 1: what the chat uses, and its model.
+                        .child(section("Chat"))
+                        .child(self.chat_uses_row(selected == 1, cx))
+                        .children(field(AI_MODEL))
+                        // SPEC-0143 v2 behaviour 1: the OpenAI-compatible API.
+                        // Only while the chat or inline completion uses it (SPEC-0138 v9).
+                        .when(self.api_fields_shown(), |d| {
+                            d.child(section("OpenAI-compatible API"))
+                                .children(self.service_row(selected == AI_SERVICE_ROW, cx))
+                                .children(field(AI_ENDPOINT))
+                                .children(field(AI_KEY))
+                                .child(help_line(
+                                    "settings-ai-billing-note",
+                                    "API use is billed by the provider, separately from a chat subscription.",
                                 ))
-                        )
-                        .child(
-                            row(("settings-ai", 3usize), selected == 3)
-                                .relative()
-                                .semantics(crate::semantics::Semantics::new(crate::semantics::Role::ListItem).name("Sign in").test_id("settings-ai-3").action(crate::semantics::AxAction::Click).effects(&[crate::semantics::Effect::None]))
-                                .child(div().w(px(80.)).text_color(c(p.ui_muted)).child("Sign in"))
-                                .child(div().text_color(c(p.ui_muted)).child(login))
-                                .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
-                                    this.selected = 3;
-                                    this.sign_in(cx);
-                                })),
-                        )
+                        })
+                        // SPEC-0157 v4 behaviour 8: inline completion apart from the chat's rows.
+                        .child(section("Inline completion"))
+                        .child(self.option_row(
+                            ("settings-ai", 2usize),
+                            "settings-ai-2".into(),
+                            options::Mark::Check(ide.ai.inline_completion),
+                            "Suggest code at the caret",
+                            cx,
+                        ).child(div().text_xs().text_color(c(p.ui_dim)).child("Tab accepts")))
+                        .child(request_style)
+                        .children(field(AI_COMPLETION_MODEL))
+                        .child(self.completion_uses_row(selected == AI_COMPLETION_USES_ROW, cx))
+                        .when(self.completion_endpoint_shown(), |d| {
+                            d.children(field(AI_COMPLETION_ENDPOINT))
+                        })
+                        .child(div().text_xs().text_color(c(p.ui_dim)).relative().semantics(crate::semantics::Semantics::new(crate::semantics::Role::Status).name(completion_note.clone()).test_id("settings-ai-completion-note")).child(completion_note))
+                        .child(section("Agents"))
+                        .child(agents_rows)
+                        .child(self.ai_sessions_section(cx))
+                        .child(section("Automation"))
                         .child(
                             self.option_row(
                                 ("settings-ai", 4usize),
@@ -4058,11 +4145,25 @@ impl Render for SettingsView {
                                 options::Mark::Check(ide.mcp.http),
                                 "Serve MCP to local agents over HTTP",
                                 cx,
-                            )
-                                .child(div().text_xs().text_color(c(p.ui_dim)).child(
-                                    "127.0.0.1 only, with a token per start; address and token in mcp-http/ of the settings folder",
-                                ))
+                            ),
                         )
+                        .child(help_line(
+                            "settings-ai-help-4",
+                            "127.0.0.1 only, with a token per start; address and token in mcp-http/ of the settings folder",
+                        ))
+                        .child(
+                            self.option_row(
+                                ("settings-ai", 6usize),
+                                "settings-ai-6".into(),
+                                options::Mark::Check(ide.ui.driver.external),
+                                "Allow agents and scripts to operate the window",
+                                cx,
+                            ),
+                        )
+                        .child(help_line(
+                            "settings-ai-help-6",
+                            "With the right \"ui\" per project; marked while it happens; Esc or Stop ends it and switches this off.",
+                        ))
                         .child(
                             row(("settings-ai", 5usize), selected == 5)
                                 .relative()
@@ -4072,80 +4173,18 @@ impl Render for SettingsView {
                                     "{}",
                                     ferris_idea_ai::context::terminal_lines(ide.ai.terminal_lines)
                                 ))
-                                .child(div().text_xs().text_color(c(p.ui_dim)).child(
-                                    "←/→ by 50; terminals are read only when you attach or share a tab",
-                                ))
                                 .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
                                     this.selected = 5;
                                     cx.notify();
                                 })),
                         )
-                        .child(
-                            self.option_row(
-                                ("settings-ai", 6usize),
-                                "settings-ai-6".into(),
-                                options::Mark::Check(ide.ui.driver.external),
-                                "Allow agents and scripts to operate the window",
-                                cx,
-                            )
-                                .child(div().text_xs().text_color(c(p.ui_dim)).child(
-                                    "with the right \"ui\" per project; marked while it happens; Esc or Stop ends it and switches this off",
-                                ))
-                        )
-                        // SPEC-0368 behaviours 1–3, 8–12: how Claude is used, and the plan's status.
-                        .child(self.claude_section(selected == 7, cx))
-                        .child(
-                            // SPEC-0157 v3 behaviour 7: how inline completion asks.
-                            row(("settings-ai", 8usize), selected == 8)
-                                .relative()
-                                .semantics(crate::semantics::Semantics::new(crate::semantics::Role::ListItem).name("Completion API").value(ide.ai.completion_api.label()).test_id("settings-ai-8").action(crate::semantics::AxAction::Click).effects(&[crate::semantics::Effect::None]))
-                                .child(div().text_color(c(p.ui_muted)).child("Completion API"))
-                                .child(ide.ai.completion_api.label())
-                                .child(div().text_xs().text_color(c(p.ui_dim)).child(
-                                    "Enter switches; Fill in the middle sends the code before and after the caret to /completions",
-                                ))
-                                .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
-                                    this.selected = 8;
-                                    this.cycle_completion_api(cx);
-                                })),
-                        )
-                        .children(field_rows)
-                        .child(div().text_xs().text_color(c(p.ui_dim)).relative().semantics(crate::semantics::Semantics::new(crate::semantics::Role::Status).name(completion_note.clone()).test_id("settings-ai-completion-note")).child(completion_note))
-                        .child(div().text_xs().text_color(c(p.ui_dim)).child(match subscription {
-                            Some(_) if claude_in_terminal => format!(
-                                "Claude uses the API key: AI Chat asks Claude only through the Anthropic API template \
-                                 with your own API key: {}; without it nothing is sent. Sign in opens Claude Code in \
-                                 a terminal; My Claude plan runs it behind the chat.",
-                                match has_key {
-                                    Some(true) => "stored in the keychain",
-                                    Some(false) => "none yet",
-                                    None => "checking the keychain…",
-                                }
-                            ),
-                            Some(cli) => format!(
-                                "With a subscription Ferris IDEA runs the provider's own program (`{}`) as a plain chat: \
-                                 no tools, in an empty folder, nothing kept. It uses your plan's limits; Ferris IDEA never \
-                                 sees its sign-in. Model: empty for the program's default. Endpoint and API key are \
-                                 not used. Questions and attached code are sent only when the assistant is on.",
-                                cli.program()
-                            ),
-                            None => format!(
-                                "Any OpenAI-compatible API: a provider template, a local server or an endpoint \
-                                 of your choice. API use is billed by the provider, separately from a chat \
-                                 subscription. Questions and the \
-                                 code you attach are sent to this endpoint only when the assistant is on. \
-                                 API key: {}. Apply or Enter saves a field; Esc drops what is not applied.",
-                                match has_key {
-                                    Some(true) => "stored in the keychain",
-                                    Some(false) => "none (not needed for local servers)",
-                                    None => "checking the keychain… (if the system asks for keychain access, allow it)",
-                                }
-                            ),
-                        }))
+                        .child(help_line(
+                            "settings-ai-help-5",
+                            "Terminals are read only when you attach or share a tab.",
+                        ))
                         .when_some(self.note.clone(), |d, note| {
                             d.child(div().text_color(c(p.ui_muted)).child(note))
                         })
-                        .child(self.ai_sessions_section(cx))
                         .into_any_element()
             }
             Page::Terminal => div()
@@ -4507,6 +4546,12 @@ impl Render for SettingsView {
                 .child(
                     div()
                         .id("settings-page-area")
+                        .relative()
+                        .semantics(
+                            crate::semantics::Semantics::new(crate::semantics::Role::Group)
+                                .name("Page")
+                                .test_id("settings-page-area"),
+                        )
                         .flex_1()
                         .min_w_0()
                         .h_full()
@@ -4525,6 +4570,7 @@ impl Render for SettingsView {
         };
         let input = cx.entity();
         let input_focus = self.focus.clone();
+        let token_sheet = self.token_sheet_overlay(window, cx);
         div()
             .id("settings-dialog")
             .child(
@@ -4688,6 +4734,63 @@ impl Render for SettingsView {
                             .child(body),
                     ),
             )
+            .children(token_sheet)
+    }
+}
+
+impl SettingsView {
+    /// Draws the Connect the Claude Agent sheet of `agents` over this dialog until it closes.
+    pub fn show_token_sheet(
+        &mut self,
+        agents: gpui::Entity<crate::AgentsView>,
+        cx: &mut Context<Self>,
+    ) {
+        self.token_sheet = Some(agents);
+        cx.notify();
+    }
+
+    /// Whether the Connect sheet is open over this dialog.
+    pub fn token_sheet_open(&self, cx: &gpui::App) -> bool {
+        self.token_sheet
+            .as_ref()
+            .is_some_and(|a| a.read(cx).claude_token_card_over_settings())
+    }
+
+    /// The sheet over the dimmed dialog, while it is open.
+    fn token_sheet_overlay(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::AnyElement> {
+        if !self.token_sheet_open(cx) {
+            self.token_sheet = None;
+            return None;
+        }
+        let agents = self.token_sheet.clone()?;
+        if let Some(focus) = agents.update(cx, |a, _| a.take_claude_token_focus()) {
+            window.focus(&focus);
+        }
+        let sheet = agents.update(cx, |a, cx| a.claude_token_card(cx))?;
+        let p = Palette::current();
+        Some(
+            div()
+                .id("settings-token-sheet")
+                .absolute()
+                .inset_0()
+                .semantics(
+                    Semantics::new(Role::Group)
+                        .name("Connect the Claude Agent")
+                        .test_id("settings-token-sheet"),
+                )
+                .rounded(px(8.))
+                .bg(c(p.dialog).opacity(0.85))
+                .occlude()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(sheet.bg(c(p.dialog)).shadow_lg())
+                .into_any_element(),
+        )
     }
 }
 
@@ -4712,8 +4815,12 @@ const AI_KEY: usize = 2;
 const AI_COMPLETION_MODEL: usize = 3;
 const AI_COMPLETION_ENDPOINT: usize = 4;
 /// The AI page's rows before the rows of its text fields (`SPEC-0138` v7 behaviour 13g): eight
-/// options, then Completion API (`SPEC-0157` v3 behaviour 7).
-const AI_OPTION_ROWS: usize = 9;
+/// options, Request style (`SPEC-0157` v3 behaviour 7), then Completion uses (v4 behaviour 8).
+const AI_OPTION_ROWS: usize = 10;
+/// The row of Completion uses (`SPEC-0157` v4 behaviour 8).
+const AI_COMPLETION_USES_ROW: usize = 9;
+/// The row of Service, where the Sign in row was (`SPEC-0143` v2 behaviour 1).
+const AI_SERVICE_ROW: usize = 3;
 
 /// The example text the Font page's preview starts with; it can be edited.
 const FONT_PREVIEW: &str = "fn main() -> Result<(), Error> {\n    println!(\"Hello, Ferris IDEA\"); // 0O 1lI != <= ->\n    Ok(())\n}\n";
@@ -4839,6 +4946,10 @@ mod tests {
             include_str!("settings_view.rs"),
             include_str!("settings_view/general_pages.rs"),
             include_str!("settings_view/claude_plan_section.rs"),
+            include_str!("settings_view/chat_uses_section.rs"),
+            include_str!("settings_view/agents_section.rs"),
+            include_str!("settings_view/completion_uses_section.rs"),
+            include_str!("settings_view/devcontainers_page.rs"),
         ]
         .concat();
         // Labels drawn through the message catalogue are its English messages (SPEC-0369).

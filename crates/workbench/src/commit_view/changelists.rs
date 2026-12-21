@@ -64,7 +64,7 @@ impl CommitView {
     /// Whether the state file of the changelists changed since the window read it, as after a
     /// change through the MCP tool (`SPEC-0335` behaviour 17).
     pub fn changelists_file_changed(&self) -> bool {
-        self.remote.is_none() && stamp(&self.root) != self.lists_stamp
+        !self.files_elsewhere() && stamp(&self.root) != self.lists_stamp
     }
 
     /// The changelists as the window shows them.
@@ -184,7 +184,7 @@ impl CommitView {
     /// asked, else by opening its strip. Without something to act on the status bar says so.
     pub fn changelist_action(&mut self, op: ListOp, window: &mut Window, cx: &mut Context<Self>) {
         self.lists_menu = false;
-        if self.remote.is_some() {
+        if self.files_elsewhere() {
             return self.say(model::NO_REMOTE_CHANGELISTS, cx);
         }
         if let Some(why) = self.lists_problem.filter(|w| w.keeps_the_file()) {

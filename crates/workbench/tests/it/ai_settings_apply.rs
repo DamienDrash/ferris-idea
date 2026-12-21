@@ -195,6 +195,9 @@ fn apply_revert_and_the_masked_key(cx: &mut gpui::TestAppContext) {
     };
     assert!(!enabled(cx, "settings-ai-apply-Completion model"));
     retype(cx, "Completion model", "small-coder");
+    // Its field is shown once Completion uses names an endpoint of its own (SPEC-0157 v4).
+    click(cx, "settings-ai-9");
+    click(cx, "settings-ai-completion-uses-other");
     retype(cx, "Completion endpoint", &b.endpoint);
     assert!(shown(cx, "settings-ai-unsaved-Completion endpoint"));
     click(cx, "settings-ai-apply-Completion model");

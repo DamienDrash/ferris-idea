@@ -403,8 +403,12 @@ impl IdeServer {
         Ok(self.ui_grants())
     }
 
-    /// The rights this call has: the grant file's, this session's answers, and `ui`.
+    /// The rights this call has: the grant file's, this session's answers, and `ui`; a device's
+    /// call has its own grants only (`SPEC-0324` v10 behaviour 8b).
     fn ui_grants(&self) -> Grants {
+        if let Some(device) = &self.device {
+            return Grants(device.iter().cloned().collect());
+        }
         let mut names: std::collections::BTreeSet<String> = self
             .permissions
             .allow
@@ -943,6 +947,47 @@ impl IdeServer {
             }
             Err(e) => Err(mcp_error(&e)),
         }
+    }
+}
+
+/// The UI driver tools a paired device reaches through the `ui` family of the window's own
+/// backend (`SPEC-0324` v10 behaviour 8b).
+pub const DEVICE_TOOLS: [&str; 4] = ["ui_snapshot", "ui_find", "ui_act", "ui_expect"];
+
+/// Calls the UI driver tool `tool` of the window for the paired device `caller`, whose grants give
+/// the agent rights `rights` (`SPEC-0324` v10 behaviour 8b): those are the call's only rights, so
+/// an action whose effect needs one the device lacks is refused and nothing reaches the window, and
+/// nothing is asked in the window. The user's switch for driving the window (`SPEC-0319`
+/// behaviour 32) is read from `settings`. Blocks until the tool answers; `Err` is the refusal.
+pub fn for_device(
+    root: &Path,
+    window: std::sync::Arc<dyn crate::window::Window>,
+    settings: Option<PathBuf>,
+    caller: &str,
+    rights: &[&str],
+    tool: &str,
+    arguments: Value,
+) -> Result<Value, String> {
+    if !DEVICE_TOOLS.contains(&tool) {
+        return Err(format!("denied: {tool} is not a tool of the `ui` family"));
+    }
+    let workspace = ferris_idea_core::Workspace::open(root).map_err(|e| e.to_string())?;
+    let mut server = IdeServer::with_permissions(workspace, Default::default())
+        .with_window(window)
+        .for_device(rights.iter().copied());
+    if let Some(file) = settings {
+        server = server.with_ide_settings_file(file);
+    }
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| e.to_string())?;
+    let response = runtime.block_on(crate::call::call_response_as(
+        server, caller, "", tool, arguments,
+    ))?;
+    match crate::call::interpret(&response) {
+        crate::call::Answer::Ok(value) => Ok(value),
+        crate::call::Answer::ToolError(why) => Err(why),
     }
 }
 

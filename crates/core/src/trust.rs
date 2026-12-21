@@ -292,6 +292,21 @@ pub fn allows_project_code(path: &Path) -> bool {
     !enforced() || TrustSettings::process().status(path).trusted
 }
 
+/// Whether the person trusted the project at (or around) `path` explicitly (ADR-0031; `SPEC-0346`
+/// v3 behaviour 19a): a remembered location, `--trust` or the self-test for this process, or
+/// `FERRIS_IDEA_TRUST_PROJECTS`. Safe mode being off (the library, tests) is no explicit trust.
+pub fn explicitly_trusted(path: &Path) -> bool {
+    TrustSettings::process().explicitly_trusts(path)
+}
+
+impl TrustSettings {
+    /// [`explicitly_trusted`] with these settings.
+    pub fn explicitly_trusts(&self, path: &Path) -> bool {
+        let s = self.status(path);
+        s.trusted && !matches!(s.source, Some(TrustSource::NotEnforced) | None)
+    }
+}
+
 /// The message for an action refused in safe mode (behaviour 5).
 pub fn refusal(root: &Path) -> String {
     format!(
@@ -514,6 +529,10 @@ mod tests {
             ..TrustSettings::default()
         };
         assert!(everything.status(&a).trusted);
+        // SPEC-0346 v3 AK-9: explicit trust is the person's, never safe mode being off.
+        assert!(off.status(&a).trusted && !off.explicitly_trusts(&a));
+        assert!(all.explicitly_trusts(&a) && paths.explicitly_trusts(&a.join("x")));
+        assert!(process.explicitly_trusts(&b) && !process.explicitly_trusts(&a));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

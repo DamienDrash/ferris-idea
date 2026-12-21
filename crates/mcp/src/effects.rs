@@ -181,6 +181,8 @@ pub const OWN_RECORDS: Check = Check::OwnRecords;
 pub const VAULT: Check = Check::Right(Grant::Vault);
 /// The `ticket-write` right (SPEC-0352).
 pub const TICKET_WRITE: Check = Check::Right(Grant::TicketWrite);
+/// The `portfolio` right (SPEC-0351 v7 behaviour 40).
+pub const PORTFOLIO: Check = Check::Right(Grant::Portfolio);
 
 /// One row of an effects table.
 pub const fn tool(
@@ -274,7 +276,6 @@ pub(crate) const TOOL_EFFECTS: &[ToolEffect] = &[
     tool("device_log", &[Change::Remote], Dry::None, &[], &[SSH]),
     tool("device_restrict", &[Change::Settings, Change::Remote], Dry::None, &[], &[SSH]),
     tool("device_revoke", &[Change::Settings, Change::Remote], Dry::None, &[], &[SSH]),
-    tool("dialog_decisions", &[], Dry::None, &[], &[]),
     tool("docker_compose", &[Change::Processes], Dry::DryRun(true), &[Reach::Process, Reach::Network], &[RUN]),
     tool("docker_container", &[Change::Processes], Dry::DryRun(true), &[Reach::Network], &[RUN]),
     tool("docker_exec", &[Change::Processes], Dry::DryRun(true), &[Reach::Process, Reach::Network], &[RUN]),

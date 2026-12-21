@@ -17,10 +17,12 @@ struct BranchesSection: View {
             if let branches {
                 ForEach(branches.branches, id: \.name) { b in
                     HStack {
-                        Image(systemName: b.current ? "checkmark" : (b.remote ? "cloud" : "arrow.branch"))
-                        Text(b.name).font(.body.monospaced())
+                        Icon("branch")
+                        Text(b.name).font(Theme.mono(.body)).bold(b.current)
+                        if b.current { Text("current").font(.caption) }
+                        if b.remote { Text("remote").font(.caption) }
                         Spacer()
-                        Text(b.target).font(.caption.monospaced())
+                        Text(b.target).font(Theme.mono(.caption))
                     }
                     .swipeActions {
                         if write && !b.current {
@@ -57,7 +59,7 @@ struct BranchesSection: View {
                     .disabled(!rights.contains("push"))
             }
             .buttonStyle(.borderless)
-            if let result { Text(result).font(.caption.monospaced()) }
+            if let result { Text(result).font(Theme.mono(.caption)) }
         }
         .task { await load() }
         .confirmationDialog(

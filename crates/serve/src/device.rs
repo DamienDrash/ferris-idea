@@ -1,5 +1,6 @@
 //! `ferris-idea device` (`SPEC-0324` behaviour 15): the command line of a paired device. Pair with a
-//! machine running `ferris-idea serve --pair`, list and forget hosts, add a path, and call one method.
+//! machine running `ferris-idea serve --pair`, list and forget hosts, add a path, call one method, and
+//! show this device's public key for a relay's allow list (`SPEC-0324` v7 behaviour 7i).
 
 use std::io::{BufRead, IsTerminal, Write};
 use std::process::ExitCode;
@@ -10,7 +11,7 @@ use ferris_idea_remote::{HostSpec, PairedProject};
 use serde_json::{Value, json};
 
 const USAGE: &str = "usage: ferris-idea device pair <address> --code <code> | pair <link> | hosts | \
-                     forget <address> | add-path <address> <new path> | \
+                     key | forget <address> | add-path <address> <new path> | \
                      call <address> <folder> <method> [<json params>]";
 
 /// The address of a paired host string, as the key store keeps it (`alias:port@ssh`, `host:port`).
@@ -36,6 +37,7 @@ pub fn run(args: &[String]) -> ExitCode {
         ["pair", link] if parse_link(link).is_some() => pair_link(link),
         ["pair", address_text, "--code", code] => pair_code(address_text, code),
         ["hosts"] => hosts(),
+        ["key"] => key(),
         ["forget", address_text] => forget(address_text),
         ["add-path", address_text, path] => add_path(address_text, path),
         ["call", address_text, folder, method] => call(address_text, folder, method, "{}"),
@@ -109,6 +111,15 @@ fn pair_link(link: &str) -> Result<(), String> {
 fn hosts() -> Result<(), String> {
     let list = paired::paired_hosts().map_err(|e| e.to_string())?;
     println!("{}", json!({ "hosts": list }));
+    Ok(())
+}
+
+fn key() -> Result<(), String> {
+    let (public_key, fingerprint) = paired::device_key().map_err(|e| e.to_string())?;
+    println!(
+        "{}",
+        json!({ "public_key": public_key, "fingerprint": fingerprint })
+    );
     Ok(())
 }
 

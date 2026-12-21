@@ -10,10 +10,14 @@
 //! `gix` for repository access, the `git` executable for network operations
 //! and `similar` for line diffs; `SPEC-0340` (change sets of agents, [`change_set`]).
 
+pub mod agent_register;
+pub mod agent_route;
+pub mod attribution;
 mod authors;
 mod branch_ops;
 pub mod change_set;
 mod clone;
+mod credentials;
 mod diff;
 mod git;
 mod hooks;
@@ -31,6 +35,10 @@ pub use clone::{
     CloneOutcome, CloneProgress, CloneSource, CloneTransport, check_clone_url,
     check_clone_url_with, check_new_folder, clone_args, clone_repository, clone_repository_with,
     new_project, parse_progress,
+};
+pub use credentials::{
+    CredentialAnswer, CredentialLease, CredentialOffer, CredentialSource, LeaseState,
+    credential_source, set_credential_source,
 };
 pub use diff::{
     DiffRow, LineChange, LineChangeKind, UnifiedRow, WordRanges, apply_change, change_at_line,

@@ -18,6 +18,17 @@ use crate::effects::{Change, Dry, RUN, Reach, ToolEffect, tool};
 use crate::untrusted::Source;
 use crate::{IdeServer, json_result, unix_time};
 
+/// The tools of this module split into one capability per operation (`SPEC-0361` v3.2
+/// behaviours 25, 31): `list` is the call without `action` and needs no right.
+#[rustfmt::skip]
+pub(crate) const TOOL_SPLITS: &[crate::capabilities::Split] = {
+    use crate::capabilities::{bound, split};
+    &[split("room_runs", "action", &[
+        bound("list", None, &[], Dry::None, &[Reach::Network], &[]),
+        bound("stop", Some("stop"), &[Change::Processes], Dry::None, &[Reach::Network], &[RUN]),
+    ])]
+};
+
 /// The row of `room_runs` in the effects table (`SPEC-0053` v8 behaviour 13): `stop` ends a
 /// process on the host (`run`) through the network; `list` reads only.
 #[rustfmt::skip]

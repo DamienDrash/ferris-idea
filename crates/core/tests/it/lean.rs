@@ -124,4 +124,26 @@ fn the_lean_board_counts_as_the_cockpit_and_draws_the_value_stream() {
             ("Done", vec![])
         ]
     );
+
+    // The export: the four parts as tables (behaviour 116).
+    let tables = ferris_idea_core::tickets::export::lean_tables(&l);
+    let names: Vec<&str> = tables.iter().map(|t| t.name.as_str()).collect();
+    assert_eq!(names, ["Flow", "Value stream", "Cycle times", "Kaizen"]);
+    assert_eq!(tables[0].rows[0], ["throughput", "2"]);
+    assert_eq!(tables[1].rows[3], ["in_progress", "work", "2.50"]);
+    assert_eq!(tables[2].rows.len(), 2);
+    assert_eq!(tables[3].rows.len(), 2);
+
+    // The period is a board setting: 14, 30 (default) or 90.
+    let mut s = ferris_idea_core::tickets::board::BoardSettings::default();
+    assert_eq!(s.lean_days, 30);
+    assert!(s.set_lean_days(45).is_err());
+    s.set_lean_days(90).unwrap();
+    let file = dir.join("ticket-boards.toml");
+    let root = dir.join("ws");
+    std::fs::create_dir_all(&root).unwrap();
+    ferris_idea_core::tickets::board::save_board_settings(&file, &root, &s).unwrap();
+    let (back, problem) = ferris_idea_core::tickets::board::load_board_settings(&file, &root);
+    assert_eq!((back.lean_days, problem), (90, None));
+    let _ = std::fs::remove_dir_all(&dir);
 }

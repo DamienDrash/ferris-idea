@@ -374,13 +374,16 @@ pub fn pts_access(known: landlock::BitFlags<AccessFs>) -> landlock::BitFlags<Acc
 }
 
 /// The paths bound into the new root, parents before what lies below them: the fixed locations
-/// that exist, the read roots, the write roots (writable).
+/// that exist, the read roots, the write roots (writable), and the host's socket of
+/// `connect_socket` alone, read-only (behaviour 9d: reachable, not replaceable; a read-only mount
+/// does not stop `connect`, which needs the socket's own write permission only).
 pub fn mounts(policy: &ValidPolicy) -> Vec<(PathBuf, bool)> {
     let mut out: Vec<(PathBuf, bool)> = SYSTEM_READ
         .iter()
         .map(|p| (PathBuf::from(p), false))
         .chain(policy.read().iter().map(|p| (p.clone(), false)))
         .chain(policy.write().iter().map(|p| (p.clone(), true)))
+        .chain(policy.connect_socket().map(|p| (p.to_path_buf(), false)))
         .collect();
     out.sort_by_key(|(p, _)| p.components().count());
     out
@@ -573,6 +576,16 @@ fn landlock(
                 .map_err(rule_err)?;
         }
     }
+    // Behaviour 9d: from ABI 9 Landlock decides which sockets can be reached; the host's one
+    // socket gets that right alone. Below ABI 9 the namespaces layer's root holds it alone, and
+    // without that layer the seccomp filter allows no Unix socket at all.
+    if let Some(socket) = policy.connect_socket()
+        && all.contains(AccessFs::ResolveUnix)
+    {
+        created = created
+            .add_rule(beneath(socket, AccessFs::ResolveUnix.into(), all)?)
+            .map_err(rule_err)?;
+    }
     let status = created
         .restrict_self()
         .map_err(|e| format!("cannot restrict with Landlock: {e}"))?;
@@ -624,6 +637,8 @@ mod tests {
             hosts: Vec::new(),
             listen_loopback: false,
             keychain: false,
+            unix_socket: None,
+            connect_socket: None,
         }
         .validate(None)
         .unwrap();

@@ -1629,9 +1629,7 @@ impl WorkbenchView {
         // Refactor This offers what can act at the place: Rename on a name (the caret's word, or a
         // selection that is exactly that word) and the rest (SPEC-0095 v5 behaviour 4a, v14
         // behaviour 4b).
-        let project_file = self.remote_project.is_none()
-            && self.remote_ask(&here.path).is_none()
-            && here.path.starts_with(&self.root);
+        let project_file = !self.files_elsewhere() && here.path.starts_with(&self.root);
         let spot = crate::intentions_model::refactor_spot(
             &here.path,
             &text,

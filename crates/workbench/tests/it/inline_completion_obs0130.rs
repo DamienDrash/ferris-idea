@@ -239,6 +239,9 @@ fn completion_model_and_fill_in_the_middle_from_the_settings_page(cx: &mut TestA
         semantic_name(cx, "settings-ai-completion-note")
     );
     fill(cx, "Completion model", "small-coder");
+    // Its field is shown once Completion uses names an endpoint of its own (SPEC-0157 v4).
+    click(cx, "settings-ai-9");
+    click(cx, "settings-ai-completion-uses-other");
     fill(cx, "Completion endpoint", &own.endpoint);
     let saved = std::fs::read_to_string(&settings_file).unwrap();
     assert!(
@@ -280,7 +283,7 @@ fn completion_model_and_fill_in_the_middle_from_the_settings_page(cx: &mut TestA
     // Fill in the middle from the settings page.
     bench.update_in(cx, |b, window, cx| b.open_settings(Page::Ai, window, cx));
     draw(cx);
-    click(cx, "settings-ai-8");
+    click(cx, "settings-ai-request-style-fim");
     assert_eq!(
         settings(&bench, cx).read_with(cx, |v, _| v.ide().ai.completion_api),
         ferris_idea_core::CompletionApi::Fim

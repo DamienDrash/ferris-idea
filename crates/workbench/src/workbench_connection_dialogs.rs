@@ -55,7 +55,7 @@ impl WorkbenchView {
 
     /// Opens the stash popup (SPEC-0106 behaviour 7).
     pub fn open_stashes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.remote_project.is_some() {
+        if self.files_elsewhere() {
             self.remote_open_stashes(window, cx);
             return;
         }
@@ -84,7 +84,7 @@ impl WorkbenchView {
             window,
             |this, _, event: &crate::StashEvent, window, cx| {
                 this.stashes = None;
-                if this.remote_project.is_some() {
+                if this.files_elsewhere() {
                     if !this.remote_stash_event(event.clone(), window, cx) {
                         this.focus_active(window, cx);
                     }

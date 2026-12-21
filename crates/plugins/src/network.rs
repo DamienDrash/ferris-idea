@@ -1489,6 +1489,9 @@ mod tests {
     /// A TLS server on 127.0.0.1 with `pki`'s certificate that answers `pong` to `ping` on each of
     /// `count` connections; a connection whose handshake fails is counted too.
     fn tls_server(pki: &TestPki, count: usize) -> (u16, std::thread::JoinHandle<()>) {
+        // Test server only; ring's provider is deprecated in rustls 0.23.48 for lacking
+        // post-quantum groups, which these tests do not exercise.
+        #[allow(deprecated)]
         let provider = std::sync::Arc::new(rustls::crypto::ring::default_provider());
         let key = rustls::pki_types::PrivateKeyDer::Pkcs8(pki.key.clone().into());
         let config = std::sync::Arc::new(
@@ -1827,6 +1830,9 @@ mod tests {
         protocol: TlsUpgrade,
         answer: Answer,
     ) -> (u16, std::thread::JoinHandle<Seen>) {
+        // Test server only; ring's provider is deprecated in rustls 0.23.48 for lacking
+        // post-quantum groups, which these tests do not exercise.
+        #[allow(deprecated)]
         let provider = std::sync::Arc::new(rustls::crypto::ring::default_provider());
         let key = rustls::pki_types::PrivateKeyDer::Pkcs8(pki.key.clone().into());
         let mut config = rustls::ServerConfig::builder_with_provider(provider)

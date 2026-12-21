@@ -525,7 +525,7 @@ impl WorkbenchView {
     /// text is asked again (v8 behaviour 14).
     pub(super) fn request_usage_counts(&mut self, path: &Path, cx: &mut Context<Self>) {
         use ferris_idea_languages::usages::{Plan, usage_counts_planned};
-        if self.remote_project.is_some() {
+        if self.files_elsewhere() {
             return;
         }
         if !ferris_idea_languages::pool::enabled()
@@ -757,7 +757,7 @@ impl WorkbenchView {
     /// Asks the file's language server for parameter name hints of the editor's text in the
     /// background (`SPEC-0291` behaviour 1), one question per file at a time like semantic tokens.
     pub(super) fn request_parameter_hints(&mut self, path: &Path, cx: &mut Context<Self>) {
-        if self.remote_project.is_some() {
+        if self.files_elsewhere() {
             return;
         }
         let Some(editor) = self.editors.get(path) else {

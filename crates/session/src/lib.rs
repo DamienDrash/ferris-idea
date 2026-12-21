@@ -9,6 +9,7 @@
 //! [`transport`] (byte streams, queues, credit, in-process pipes), and [`workspaces`] (several
 //! workspaces behind one listener, `SPEC-0364`).
 
+pub mod audit_sink;
 pub mod backend;
 pub mod client;
 pub mod docs;
@@ -32,6 +33,9 @@ pub use backend::{
     StreamIn, StreamOut, StreamSink,
 };
 pub use client::{Connection, Inbound};
+/// The registry of open files and an agent's edit of one (`SPEC-0220`), as the store mirrors and
+/// takes them (`SPEC-0317` v13).
+pub use ferris_idea_editor::documents::{DocumentEdit, DocumentEdited, DocumentRegistry};
 pub use ot::{Op, TextOp};
 pub use replica::{ClientSession, Reconnected, Recovery, RecoveryCopy, RemoteDoc, SessionInfo};
 pub use rpc::{ErrorCode, Message, RpcError};

@@ -76,18 +76,20 @@ impl WorkbenchView {
                         this.open(path, window, cx);
                     }
                 }
-                // SPEC-0160 v2 behaviour 6: the ways on with Claude's plan in the Terminal.
-                crate::AiChatEvent::UseAnthropicApi => {
+                // SPEC-0363 v1.6 behaviour 3: an item that cannot be used opens its fix.
+                crate::AiChatEvent::OpenAiSettings(row) => {
                     this.open_settings(crate::settings_model::Page::Ai, window, cx);
                     if let Some(v) = this.settings_dialog() {
-                        v.update(cx, |v, cx| v.use_anthropic_api(cx));
+                        v.update(cx, |v, cx| v.select_ai_row(*row, cx));
                     }
                 }
-                crate::AiChatEvent::OpenClaudeCode => this.open_claude_code_terminal(window, cx),
-                crate::AiChatEvent::SwitchClaudeToPlan => {
+                crate::AiChatEvent::ClaudeSignIn => {
                     this.open_settings(crate::settings_model::Page::Ai, window, cx);
                     if let Some(v) = this.settings_dialog() {
-                        v.update(cx, |v, cx| v.toggle_claude_backend(cx));
+                        v.update(cx, |v, cx| {
+                            v.select_ai_row(crate::AiRow::Claude, cx);
+                            v.claude_sign_in(cx);
+                        });
                     }
                 }
                 // Claude Code as a terminal agent (`SPEC-0357` v2 behaviours 13–18).
@@ -137,6 +139,17 @@ impl WorkbenchView {
                                 Err(e) => a.set_note(e, cx),
                             });
                         }
+                    }
+                    crate::agents_view::AgentsEvent::OpenTokenTerminal => {
+                        let ai = crate::appearance::ide_settings(cx).ai;
+                        let command = ferris_idea_ai::claude_plan::find(&ai.claude_program)
+                            .map(|p| ferris_idea_ai::claude_plan::setup_token_command(&p.path))
+                            .unwrap_or_else(|_| crate::claude_token::SETUP_COMMAND.to_owned());
+                        this.step_settings_aside(cx);
+                        this.open_private_terminal(&command, window, cx)
+                    }
+                    crate::agents_view::AgentsEvent::CloseTokenTerminal => {
+                        this.close_private_terminals(window, cx)
                     }
                     crate::agents_view::AgentsEvent::OpenFile(_)
                     | crate::agents_view::AgentsEvent::Started(_) => {}
@@ -797,6 +810,9 @@ impl WorkbenchView {
             cx.notify();
             return;
         };
+        if self.ai_refuse_private(&view, cx) {
+            return;
+        }
         let (lines, budget) = Self::ai_limits(cx);
         let a = {
             let v = view.read(cx);
@@ -823,7 +839,7 @@ impl WorkbenchView {
             return;
         };
         let on = !view.read(cx).shared();
-        if on && self.ai_refuse_when_off(cx) {
+        if on && (self.ai_refuse_when_off(cx) || self.ai_refuse_private(&view, cx)) {
             return;
         }
         let chat = self.ensure_ai_chat(window, cx);
@@ -837,6 +853,17 @@ impl WorkbenchView {
             "This tab is no longer shared with the AI chat".into()
         });
         cx.notify();
+    }
+
+    /// A private tab is never attached or shared (`SPEC-0368` behaviour 12a): says so and
+    /// returns true.
+    fn ai_refuse_private(&mut self, view: &Entity<TerminalView>, cx: &mut Context<Self>) -> bool {
+        let private = view.read(cx).is_private();
+        if private {
+            self.status = Some("This tab is private: nothing in it goes to the chat".into());
+            cx.notify();
+        }
+        private
     }
 
     /// Names of the terminal tabs shared with the chat (the tab marker, tests).

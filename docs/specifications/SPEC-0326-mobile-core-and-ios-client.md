@@ -1,6 +1,24 @@
-# SPEC-0326: Mobile core, iOS and Android clients (M17.2)
+# SPEC-0326: Mobile core, iOS and Android clients (M17.2, M17.3)
 
-- **Version:** 5 · **Date:** 2026-12-04 (v5: the third slice of M17.2, behaviours 29–40 and
+- **Version:** 11 · **Date:** 2026-12-16 (v11: the M17.3 slice SQLite and a SQL console of
+  behaviour 48, behaviours 66–69 and AK-60 to AK-63; v10 2026-12-16: part of the rest of M17.2, behaviours 62–65 and
+  AK-57 to AK-59: the host's notices and the problems of the open file on the phone, in both apps;
+  v9 2026-12-16: the Android app's screens for the local mode,
+  behaviours 59–61 and AK-55 and AK-56, the same as the iOS app's of v8;
+  v8 2026-12-16: the iOS app's screens for the local mode,
+  behaviours 54–58 and AK-52 to AK-54: projects on the iPhone named and created through the core,
+  files, the editor with find and replace and the local history, search and replace in files, Run
+  only as the way to a paired computer, and the local self-test;
+  v7 2026-12-14: the second slice of the local mode in the core,
+  behaviours 49–53 and AK-47 to AK-51: finding files by name, find and replace in the editor,
+  replace in chosen files, copying a file and deleting a folder with its files, all into the local
+  history; the Project Owner's decision of 2026-12-14 that iOS runs no user code in v1,
+  behaviour 48;
+  v6 2026-12-14: the local mode "Ferris IDEA Lite" of M17.3, first
+  slice in the core, behaviours 41–47 and AK-41 to AK-46: a project folder on the phone, files,
+  editing with undo, search and a local history, offline; the plan and the rules for the later
+  slices, behaviour 48;
+  v5 2026-12-04: the third slice of M17.2, behaviours 29–40 and
   AK-30 to AK-40: a terminal on the host, test runs with their results, branches, fetch, pull and
   push, and debugging a run configuration with breakpoints, stepping and variables;
   v4 2026-11-24: the second slice of M17.2, behaviours 14–28 and
@@ -15,7 +33,8 @@
   SPEC-0324 and the Project Owner's order of 2026-11-09 and decision of the same evening (Android
   only as an APK for now, remote mode only), and his order of 2026-11-24 to make the apps usable
   for real remote work (v4), and his plan of 2026-12-04 for M17.2 (terminal, tests, Git write,
-  debugging; v5) (`GEN`). The Debug Adapter Protocol specification (`DOC`, facts only). AVFoundation and CameraX documentation (`DOC`, facts only);
+  debugging; v5), and ROADMAP M17.3 (v6), and his decision of 2026-12-14 on running code on iOS (v7) (`GEN`). Apple App Review Guideline 2.5.2, re-read in
+  the original on 2026-12-14 as ADR-0029 asks before M17.3 (`DOC`, facts only). The Debug Adapter Protocol specification (`DOC`, facts only). AVFoundation and CameraX documentation (`DOC`, facts only);
   ZXing core 3.5.3 (Apache-2.0, `OSS`) decodes QR codes on Android. Apple Keychain and Android Keystore documentation (`DOC`, facts only). No
   observation of the reference is needed: mobile apps are Ferris IDEA's own scope.
 - **Feature matrix rows:** M17 (no reference counterpart)
@@ -26,6 +45,10 @@ From a phone, pair with a machine running `ferris-idea serve --pair <folder>`, l
 and read one, over the same encrypted channel and session protocol as the desktop window.
 **v4:** and work on it: edit and save files, search, run a configuration and follow its output,
 see the Git status and commit, and carry on where the app left off after the phone suspended it.
+**v6:** without any host, work on a project folder on the phone itself (the local mode, "Ferris IDEA
+Lite", M17.3): create, rename and delete files, edit with undo, save without losing another app's
+change, search, and get back what a save or delete replaced from a local history; offline.
+**v8:** the iPhone app shows the local mode: projects on the phone beside the paired computers.
 **v5:** and do the rest of a remote working day: type in a terminal on the host, run tests and read
 their results, switch, create and delete branches, fetch, pull and push, and debug a run
 configuration: breakpoints, continue, step, pause, stop, the stack and its variables.
@@ -296,14 +319,265 @@ protocol and no MCP tool to the host (behaviour 23). The app greys out what the 
     prepares the project (a test configuration, a Python file, a bare remote), trusts it on the
     host before the app connects, and checks on the host that the branch arrived in the remote.
 
+### Local mode, first slice (v6)
+
+The local mode ("Ferris IDEA Lite", M17.3) needs no host and no network: everything below runs in
+the core on the phone's own storage and makes no connection. It does not depend on the remote
+mode and the remote mode does not depend on it. The records are the remote mode's (`RemoteEntry`,
+`RemoteFile`, `SearchResult`, `SaveOutcome`), so the apps show both with the same views.
+
+41. **A project folder on the phone.** `open_local_project(root, state_dir)` opens `root`, a folder
+    the app keeps in its own storage (on iOS below the app's Documents, on Android below its
+    files folder), and keeps the project's local history in `state_dir`, another folder of the
+    app. `state_dir` inside the project is refused, so the history never ends up in the project,
+    its search or its Git. Every project path is relative to `root`: an absolute path, `..`, a
+    backslash or NUL is refused, and so is a path any part of which is a symbolic link; a link
+    is listed as a link and never followed, so nothing outside `root` is read or written. Only
+    the user's own files are concerned, so there are no rights. [ADR-0025 SEC-1, GEN]
+42. **Files.** `list(path)` lists a folder, folders first, then by name. `read_file(path)` reads a
+    regular file up to 8 MiB, checked before reading; a file that is not UTF-8 reports its size
+    and no text (behaviour 7). `create_file` and `create_folder` refuse an existing name.
+    `rename(from, to)` refuses an existing target and takes the file's local history along.
+    `delete(path)` deletes a file after its content went to the local history, or an empty
+    folder; a folder with files is refused, the project folder itself too. A file is written to
+    a new file beside it, synced and renamed over it, so a crash leaves the old or the new
+    content, never a part. [GEN]
+43. **Editing.** `open_editor(path)` opens a UTF-8 file. The editor keeps the text and an undo
+    history with the limits of the remote editor (100 steps, 32 MiB): `set_text` is one step,
+    `undo`, `redo`, `can_undo`, `can_redo`; `is_modified` compares with the file as loaded or last
+    saved. `save(overwrite)` writes the text; when the file changed or vanished since it was loaded
+    (another app, a file sync), the save is a `Conflict` and writes nothing unless `overwrite`.
+    `reload()` shows the file as it is now, and the editor's text becomes an undo step, as in
+    behaviour 17. [GEN]
+44. **Local history.** Before a save replaces a file's content, and before a file is deleted, the
+    old content is kept as a version of the file, unless the newest version already holds it.
+    `local_history(path)` lists the versions newest first with time, size and reason (save or
+    delete); `history_text(id)` returns one; `LocalEditor.restore(id)` shows a version of the
+    editor's own file as an undo step, which a save then writes. The history keeps at most 50
+    versions per file and 64 MiB per project, dropping the oldest first. It lives in
+    `state_dir/history` (an index and one file per version, each written as in behaviour 42) and
+    survives the app. A damaged index is reported with its file and left in place, as a damaged
+    key is (behaviour 4); the project then does not open rather than lose the history. [GEN]
+45. **Search.** `search(query, case_sensitive)` finds the literal text in the project's saved
+    UTF-8 files up to 8 MiB, with line, column and length in characters, in path order. Folders
+    named `.git` and links are skipped; files not read (not text, too large, unreadable) are
+    counted in `not_searched`. It stops at 1000 matches or 20,000 files read and then says it
+    was cut. Regular expressions are not in this slice: the core takes no new dependency for
+    them here. An open editor's unsaved text is not searched; the app saves first or searches
+    the editor's text itself. [GEN]
+46. **Offline and private.** The local mode sends nothing anywhere and asks for no permission. A
+    project and its history stay in the app's storage; whether the platform backs them up is
+    the platform's setting for app documents (iOS) or excluded as in behaviour 12 (Android).
+    [ADR-0007, GEN]
+47. **Errors.** A refused path and a failure of the phone's storage are `MobileError::Local` with
+    the path and the reason; a folder, a too large or non-text file are the existing errors of
+    behaviour 7. [GEN]
+48. **Later slices of M17.3, and their rules.** Each is a slice of its own, with its new
+    dependency landing before the code that uses it (AGENTS.md rule 14):
+    - **Highlighting** with grammars compiled into the app; nothing is downloaded.
+    - **Markdown preview**, rendered by the core into structured blocks the native views show,
+      never as HTML with scripts; images from the network are not loaded, they show as links.
+    - **SQLite and a SQL console** on database files inside the project only, the SQLite library
+      compiled into the app.
+    - **Git over HTTPS:** clone, fetch, pull, commit and push in the core. Only `https://` remotes
+      with the platform's certificate checks; plain `http://`, `git://` and SSH are refused. The
+      credential (a token) is asked once and stored only in the platform keychain through
+      `SecretVault`, under the remote's host; never in a file, the repository's configuration,
+      a log or an answer. [ADR-0025, SEC-1]
+    - **Running code.** On Android, interpreters ship inside the app; none is downloaded at run
+      time (ADR-0029). On iOS, only an interpreter compiled into the app, running only code the
+      user wrote or opened in the project, with its source viewable and editable, and no
+      packages downloaded. Guideline 2.5.2, re-read on 2026-12-14, still forbids executing code
+      that changes the app's features and allows downloaded code only for apps that teach or let
+      students test code; whether a general development tool running the user's own code fits
+      remains App Review's decision. Running code on iOS is therefore built only after the
+      Project Owner decides it, and never in a build submitted without that decision.
+      [ADR-0029, DOC]
+      **v7, the project owner's decision of 2026-12-14:** on iOS, v1 executes no user code: no interpreter is
+      built into the app, and none is downloaded. The local mode on iOS offers the editor
+      features only (files, editing, search and replace, local history, and the later
+      highlighting, Markdown preview and Git); running code goes through the remote mode on a
+      paired host (runs, tests and debugging of v4 and v5). The iOS app shows "Run" in a local
+      project only as the way to a paired host, never as a local run. Android keeps bundled
+      interpreters as planned, in a slice of its own. [ADR-0029 v2]
+
+### Local mode, second slice (v7)
+
+Everything below runs in the core on the phone's own storage, like behaviours 41 to 47, and makes
+no connection. Every path goes through behaviour 41: relative, inside the project, no link.
+
+49. **Find a file by name.** `find_files(query)` lists the project's files whose path holds the
+    letters of `query` in order, ignoring case: first those whose name starts with `query`, then
+    those whose name holds it, then those whose path holds it, then those whose name holds its
+    letters in order, then the rest; within a group the shorter path first, then by path. At most
+    100 are returned. Folders named `.git` and links are skipped; after 20,000 files it stops and
+    says it was cut. An empty query finds nothing. Nothing is read from the files. [GEN]
+50. **Find and replace in the editor.** `LocalEditor.find(query, case_sensitive)` returns the
+    matches in the editor's text, as search does (behaviour 45: line, column and length in
+    characters, at most 1000). `replace_all(query, replacement, case_sensitive)` replaces every
+    match as one undo step and returns how many; nothing is saved. A query matches within a
+    line; a query with a line break matches nothing. [GEN]
+51. **Replace in chosen files.** `replace_in_files(paths, query, replacement, case_sensitive)`
+    replaces every match in the saved files the user chose, usually from a search's result, at
+    most 1000 files. First every file is checked: a file that is not a UTF-8 text file, is too
+    large or would become too large (8 MiB) stops the replace before anything is written. Then
+    each file with a match is written as in behaviour 42, its old content kept in the local
+    history with the reason "replace". It returns the number of files changed and of
+    replacements. An editor open on a changed file reports a conflict at its next save
+    (behaviour 43). A failure of the phone's storage stops with its error; the files changed
+    before it stay changed, their old content in the history. [GEN]
+52. **Copy a file.** `copy_file(from, to)` copies a regular file up to 8 MiB to a new path in an
+    existing folder; an existing target is refused, a folder or link as source too. A copy that
+    fails is removed. [GEN]
+53. **Delete a folder with its files.** `delete_folder(path)` deletes a folder and everything in
+    it, each file's content kept in the local history first (reason "delete"), so it can be
+    restored as in behaviour 44. Links inside are removed, never followed. Before anything is
+    deleted, a file over 8 MiB, more than 20,000 entries or more than the history's 64 MiB in
+    all refuse the whole delete, so no content is lost without a version. The project folder
+    itself is refused. [GEN]
+
+### Local mode in the iOS app (v8)
+
+The iOS app shows the local mode of behaviours 41 to 53. Every call into the core runs off the main
+thread, as in behaviour 9; nothing here makes a connection or asks for a permission (behaviour 46).
+
+54. **Projects on the iPhone.** The start screen lists, under **On this iPhone**, the local
+    projects beside the paired computers, and creates a new one by name. The core names, creates
+    and opens them, so a name never reaches outside the app's folders:
+    `local_project_name_problem(name)` refuses an empty name, more than 100 characters, a leading
+    dot, a leading or trailing space, `/`, `\`, `:` and control characters;
+    `create_local_project(projects, name)` refuses an existing name; `local_projects(projects)`
+    lists the folders whose names a project could have, by name ignoring case, without files and
+    links; `open_named_local_project(projects, states, name)` opens `projects/name` with its local
+    history in `states/name` (behaviour 41) and refuses a link or a file in its place. On iOS
+    `projects` is `Documents/Projects` and `states` is `Library/Application Support/LocalHistory`,
+    so the history is never in a project. [ADR-0025 SEC-1, GEN]
+55. **A local project** has three tabs: **Files**, **Search** and **Run**. Files: the folder's
+    entries, folders first (behaviour 42); **New file** and **New folder**; on each entry
+    **Rename** and **Delete**, on a file also **Copy**; delete asks first and says that every
+    deleted file stays in the local history, a folder going with its files (behaviour 53); a link
+    is shown as a link and not opened. At the project's top, a search field finds a file by name
+    (behaviour 49). **Close** goes back to the start screen. Run says that the iPhone app runs no
+    code and leads to the paired computers (behaviour 48, v7 decision). [GEN]
+56. **Search** finds the literal text with or without case (behaviour 45) and opens a match in the
+    editor; **Replace all** replaces in the files found, after asking, and reports the files and
+    replacements (behaviour 51). [GEN]
+57. **The editor** is the remote editor's (behaviour 24): a monospaced text, **Undo**, **Redo**,
+    **Save**; a file another app changed or removed is a conflict that asks **Overwrite**,
+    **Reload** or **Cancel** (behaviour 43); leaving with unsaved changes asks **Save**, **Discard**
+    or **Cancel**. **Find and replace** shows the matches and replaces all as one undo step,
+    unsaved (behaviour 50). **Local history** lists the file's versions newest first with time,
+    size and reason; choosing one shows it as an unsaved, undoable step (behaviour 44). A file that
+    is not text shows its size. [GEN]
+58. **Self-test.** The debug build's self-test, started with `FERRIS_IDEA_SELFTEST_LOCAL=<name>`
+    and without a host, creates the project through the start screen's model, creates a folder and
+    a file, saves, replaces all, restores a version from the local history, reports a change made
+    by another app as a conflict and reloads it, searches, finds the file by name, copies, renames,
+    replaces in a chosen file and deletes the folder into the history.
+    `scripts/mobile-selftest.py --local <simulator>` checks its lines and the files in the app's
+    container, then removes the throwaway project and its history. A release build contains none of
+    it (behaviour 9). [GEN]
+
+### Local mode in the Android app (v9)
+
+59. **Projects on the phone.** The start screen lists, under **On this phone**, the local projects
+    beside the paired computers and creates a new one by name, through the core functions of
+    behaviour 54. `projects` is `files/Projects` and `states` is `files/LocalHistory` in the app's
+    files folder, which the backup and transfer rules of behaviour 12 already exclude. [GEN]
+60. **A local project** has the screens and steps of behaviours 55 to 57 in Compose: **Files**
+    (new file and folder; **Rename**, **Copy** and **Delete** from each entry's menu, delete asked
+    first; a link shown and not opened; finding a file by name at the project's top), **Search**
+    (with **Replace all** in the files found, asked first) and **Run**, and the editor with
+    **Undo**, **Redo**, **Save**, the conflict question, **Find and replace** and **Local
+    history**. Run says that this version runs no code on the phone and leads to the paired
+    computers; running code on Android stays a slice of its own (behaviour 48). A back gesture goes
+    one step back: editor (asking about unsaved changes), tab, folder, then the start screen.
+    Core calls run on the IO dispatcher. [GEN]
+61. **Self-test.** The debug build's self-test with the intent extra `selftest_local=<name>` takes
+    the steps of behaviour 58 without a host and logs `SELFTEST` lines;
+    `scripts/mobile-selftest.py --local --android <serial>` checks them and the files in the app's
+    files folder (`run-as`, debug builds only), then removes the throwaway project and its
+    history. The release source set's stub has none of it (behaviour 13). [GEN]
+
+### SQLite and a SQL console in the local mode (v11)
+
+The slice of behaviour 48: database files inside the project only, the SQLite library compiled
+into the app (the workspace's `rusqlite` with its bundled SQLite; nothing comes from the phone's
+system or is downloaded).
+
+66. **Database files.** `LocalProject.create_database(path)` creates an empty file, which SQLite
+    makes a database on its first change; an existing file is refused.
+    `open_database(path, writable)` opens a file under the rules of behaviour 41 (inside the
+    project, no link, no `..`); a folder is `NotAFile`, and a file that is neither empty nor
+    starts with SQLite's header is refused before SQLite reads it. The path is a file name,
+    never a URI with options. The apps treat files ending in `.db`, `.sqlite` or `.sqlite3`
+    (any case) as databases (`is_database_name`); a new database gets `.db` when its name has
+    none of them. [GEN]
+67. **Read-only until allowed; nothing outside the project.** A database opens read-only; a
+    statement that would write is refused with "the database is open read-only; allow changes
+    to write to it". With changes allowed, each statement takes effect as it runs, as in
+    SQLite's own shell; there is no undo besides the person's own transaction. On every
+    connection: no attached database (the limit is 0, so neither `ATTACH` nor `VACUUM INTO`
+    writes or reads another file), SQLite's defensive mode (a damaged schema cannot be written
+    by hand), schema-defined functions are not trusted, and extensions stay off as SQLite
+    starts. [SEC-1, GEN]
+68. **The console.** `LocalDatabase.run(sql)` runs the statements of the text one after the
+    other. The first that fails stops the run with "statement N: " and SQLite's message; the
+    statements before it stay, those after it never run. The result is the number of statements
+    run, the rows the statements without results changed, and the columns and rows of the last
+    statement that returned rows: at most 1000 rows (then marked as cut), each value at most
+    1000 characters, `NULL` as no value, a blob as its size. A run is stopped after 30 seconds,
+    and `cancel()` stops it from another thread, both with "stopped: …"; the connection stays
+    usable. `tables()` lists the tables and views by name with their columns (name, declared
+    type, `NOT NULL`, place in the primary key), without SQLite's own tables. [GEN]
+69. **In the apps.** A database file opens a database screen instead of the editor: an "Allow
+    changes" switch (off at first; switching reopens the file), the tables with their columns
+    and "Select the first rows", the console with Run, and Cancel while it runs, and the result
+    as a table that scrolls sideways with a line of counts. "New database" sits with New file
+    and New folder. The local self-tests make `data.db`, find a write refused while read-only,
+    create a table with changes allowed and read it back; `scripts/mobile-selftest.py --local`
+    checks the file on the phone starts with SQLite's header. [GEN]
+
+### Notices and problems from the host (v10)
+
+62. **Notices.** `RemoteProject.notices(since)` returns what the host posted after the number
+    `since` (`notice.list`, `view`): number, time, kind (`run`, `git`, `device` …), title and an
+    optional detail, oldest first, at most 200, each text cut at 2000 characters. The app keeps the
+    newest number it has seen and asks only for later ones. The host's `notice.posted`
+    notifications stay dropped (behaviour 31's rule): the app asks when it shows them. [GEN]
+63. **Problems of the open file.** `RemoteEditor.problems()` returns the problems of the document
+    as the host holds it, so also of the phone's unsaved text: the host's own inspections
+    (`lsp.inspect`) and, when the host runs a language server for the file, its diagnostics
+    (`lsp.diagnostics`); both need only `view`. Each has a severity (error, warning, or weak for
+    weak warnings, hints and information), message, line and column from 1, and source
+    (`Ferris IDEA` or the server's tool). Inspections at the level `info`, which are a fix without
+    a mark, are left out. They are ordered worst first, then by place, at most 500. A host
+    without the language functions, or without a server for the file, is no failure: the reason
+    is returned beside what the inspections found. A refused right or a lost connection is an
+    error as everywhere. Whether a language server starts for project code stays the host's
+    decision (its trust of the project). [GEN]
+64. **In the apps.** Both apps show **Notices** at the top of a project's files (iOS a bell in the
+    toolbar, Android a button), newest first, read again every five seconds while shown; and
+    **Problems** in the editor, also when the file is read-only, with severity, message, line,
+    column and source, and the reason when no language server answered. Every call runs off the
+    main thread. [GEN]
+65. **Self-tests.** The remote self-tests of both apps (behaviour 40) go on: they read the
+    notices and find the host's "Push finished" of their push, and read the problems of
+    `selftest_problems.py`, which `scripts/mobile-selftest.py` adds to the project with a bare
+    `except:` on line 4. [GEN]
+
 ## Not in this slice
 
 A Play Store or App Store build and its signing keys (the project owner's accounts, GO-4; M17.4), an
 x86_64 or 32-bit Android build, agents from the phone (the rest of M17.2, after several projects
-behind one listener), a terminal with screen emulation, debugging other kinds than Python and native
+behind one listener), notices while the app is in the background (no push service), problems of
+files not open in the editor and jumping to a problem's line, a terminal with screen emulation, debugging other kinds than Python and native
 programs, attaching to a process, changing values and evaluating expressions while debugging,
-force push, merge, rebase and stash from the phone, trusting a project from the phone, a local
-mode without a host (M17.3, which this remote mode does not depend on), syntax colours in the phone's editor,
+force push, merge, rebase and stash from the phone, trusting a project from the phone; of the
+local mode (M17.3) deleting or renaming a
+local project from the app, restoring a deleted file other than by creating it again and choosing
+a version from its local history, opening a project from the Files app, regular expressions in its search and every part of
+behaviour 48 except the decision on iOS (v7), copying a folder; syntax colours in the phone's editor,
 learning a host's address without typing it or scanning it (no network discovery, ADR-0025 §5),
 keeping a session across an app the system ended (the resume token stays in memory).
 
@@ -379,3 +653,59 @@ keeping a session across an app the system ended (the resume token stays in memo
   `ferris-idea-serve` (behaviour 40).
 - **AK-40 (v5)** The debug app in an Android emulator runs the v5 self-test against a real
   `ferris-idea-serve` (behaviour 40).
+- **AK-41 (v6)** A local project lists folders first and reads a file and a binary file; an
+  absolute path, `..`, a backslash and a path through a symbolic link are refused, a link is
+  listed as a link, and a history folder inside the project is refused.
+- **AK-42 (v6)** Creating refuses an existing name, renaming an existing target; a folder with
+  files is not deleted; a deleted file's content is in the local history.
+- **AK-43 (v6)** Undo and redo step through the edits; a save writes the file and leaves no
+  temporary file; a file changed or deleted meanwhile is a conflict and nothing is written;
+  reload is undoable; overwrite writes.
+- **AK-44 (v6)** A save keeps the replaced content once, a restore shows it as an undoable,
+  unsaved step and takes only the file's own versions; the history keeps 50 versions per file,
+  survives reopening, follows a rename and is not in the project.
+- **AK-45 (v6)** Search finds a text with and without case, counts columns in characters, skips
+  `.git`, reports files not searched, and stops at 1000 matches saying it was cut.
+- **AK-46 (v6)** A damaged history index is reported and left unchanged.
+- **AK-47 (v7)** Finding files ranks a name start before a name part, a path part and scattered
+  letters, ignores case, skips `.git` and links, and finds nothing for an empty query.
+- **AK-48 (v7)** The editor finds with and without case and replaces all matches as one undoable,
+  unsaved step; a query with a line break matches nothing.
+- **AK-49 (v7)** Replacing in chosen files changes only those files, keeps each old content in the
+  local history with the reason replace, and a binary file among them stops it before anything is
+  written; an open editor on a changed file gets a conflict.
+- **AK-50 (v7)** Copying a file refuses an existing target and a folder and leaves the source as
+  it was.
+- **AK-51 (v7)** Deleting a folder removes it with its files and links, keeps every file in the
+  local history, refuses the project folder, and a too large file inside refuses the whole delete.
+- **AK-52 (v8)** Project names are checked; projects are created, listed without files, links and
+  hidden folders, and opened with the local history beside the project; an existing name, a link
+  or a file in a project's place and a name with `..` or `/` are refused and create nothing
+  outside the app's folder.
+- **AK-53 (v8)** The debug app in an iOS simulator runs the local self-test (behaviour 58) without
+  a host, and the files in its container are as the app left them, the history outside the
+  project.
+- **AK-54 (v8)** The iOS app builds with the local-mode screens; a release build contains no
+  self-test.
+- **AK-55 (v9)** The debug app in an Android emulator runs the local self-test (behaviour 61)
+  without a host, and the files in its files folder are as the app left them, the history outside
+  the project.
+- **AK-56 (v9)** The debug and the release APK build with the local-mode screens; the release dex
+  contains no self-test.
+- **AK-57 (v10)** The phone reads the host's notices with kind, title, detail and time, and after a
+  number only the later ones.
+- **AK-58 (v10)** The problems of an open file come from the host's inspections with line, column
+  and severity, worst first, with `view` only, follow the phone's unsaved text, and a host without
+  the language functions answers no problems and the reason, the connection unharmed.
+- **AK-59 (v10)** The debug apps in an iOS simulator and an Android emulator run the v10 self-test
+  against a real `ferris-idea-serve` (behaviour 65).
+- **AK-60 (v11)** A database made in the project lists its tables and views with their columns,
+  runs several statements in one go with their counts, and shows at most 1000 rows, marked as
+  cut; database files are known by their ending.
+- **AK-61 (v11)** A database opens read-only unless changes are allowed; `ATTACH` and `VACUUM
+  INTO` reach no file outside the project; a link, a path out of the project, a folder and a
+  file that is not SQLite are refused.
+- **AK-62 (v11)** A failing statement stops the run with its number and keeps the statements
+  before it; a long statement is cancelled and the database stays usable.
+- **AK-63 (v11)** The debug apps in an iOS simulator and an Android emulator run the v11 local
+  self-test (behaviour 69).

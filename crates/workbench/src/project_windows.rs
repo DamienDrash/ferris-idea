@@ -244,6 +244,17 @@ pub fn open_project(path: &Path, cx: &mut App) -> Result<bool, String> {
         }
         return Ok(false);
     }
+    // A local folder opens through the in-process path, the only one (`SPEC-0317` v17
+    // detail 16).
+    crate::workbench_view::open_local_in_process(&root, file.as_deref(), cx)
+}
+
+/// Opens the folder `root` in a window that keeps its files in its own editors, without a
+/// backend, and then `file` in it; registers the window as `root`'s. Nothing of the product
+/// opens such a window any more (`SPEC-0317` v17 detail 16): tests compare the in-process window
+/// with it.
+pub fn open_local_window(root: &Path, file: Option<&Path>, cx: &mut App) -> Result<bool, String> {
+    let (root, file) = (root.to_path_buf(), file.map(Path::to_path_buf));
     let title = format!("Ferris IDEA — {}", root.display());
     let options = window_options(&title, cx);
     let shown = root.clone();

@@ -8,7 +8,8 @@
 # publishing is the last step:
 #
 # 1. draft (a tag vX.Y.Z is pushed): builds the Linux packages for x86_64 and aarch64 with
-#    scripts/release-linux.sh (portable archive, AppImage, Debian package) and the MCP Bundle with
+#    scripts/release-linux.sh (portable archive, AppImage with its .zsync file for update tools,
+#    Debian package) and the MCP Bundle with
 #    scripts/mcpb/build.py, attests their build provenance and adds them, with the provenance as
 #    ferris-idea-<v>.intoto.jsonl, to the draft release of the tag (created when there is none).
 #    A release of the tag that is already published is refused.
@@ -129,6 +130,8 @@ jobs:
       - name: Build, package and check
         env:
           FERRIS_IDEA_RELEASE_TOOLS: ${{ runner.temp }}/release-tools
+          # The AppImage's update information names this repository's releases (SPEC-0354 behaviour 11).
+          FERRIS_IDEA_RELEASE_REPO: ${{ github.repository }}
         run: scripts/release-linux.sh --out dist --arch ${{ matrix.arch }} --unsigned
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -137,6 +140,7 @@ jobs:
           path: |
             dist/*.tar.gz
             dist/*.AppImage
+            dist/*.AppImage.zsync
             dist/*.deb
             dist/*.sha256
 
@@ -364,6 +368,7 @@ jobs:
             "FerrisIDEA-$v-macos-arm64.dmg" "FerrisIDEA-$v-macos-arm64.dmg.sha256" \
             "ferris-idea-$v-linux-x86_64-unsigned.tar.gz" "ferris-idea-$v-linux-aarch64-unsigned.tar.gz" \
             "ferris-idea-$v-x86_64-unsigned.AppImage" "ferris-idea-$v-aarch64-unsigned.AppImage" \
+            "ferris-idea-$v-x86_64-unsigned.AppImage.zsync" "ferris-idea-$v-aarch64-unsigned.AppImage.zsync" \
             "ferris-idea_${v}_amd64-unsigned.deb" "ferris-idea_${v}_arm64-unsigned.deb" \
             "ferris-idea-$v-linux-x86_64-unsigned.sha256" "ferris-idea-$v-linux-aarch64-unsigned.sha256" \
             "ferris-idea-mcp-$v.mcpb" "ferris-idea-mcp-$v.mcpb.sha256" \

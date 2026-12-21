@@ -261,31 +261,7 @@ impl ProjectLink for InProcessProject {
     }
 
     fn close(&mut self, unsaved: Unsaved) -> Result<Vec<String>, RemoteError> {
-        let open: Vec<String> = self
-            .session
-            .docs()
-            .filter(|d| d.modified || d.pending() > 0)
-            .map(|d| d.doc.clone())
-            .collect();
-        match unsaved {
-            Unsaved::Refuse if !open.is_empty() => {
-                return Err(RemoteError::Failed(format!(
-                    "{} unsaved: {}; nothing was closed",
-                    open.len(),
-                    open.join(", ")
-                )));
-            }
-            Unsaved::Save => {
-                for doc in &open {
-                    self.session
-                        .save(doc, false)
-                        .map_err(|e| rpc(&self.host, e))?;
-                }
-            }
-            _ => {}
-        }
-        let _ = self.session.bye();
-        Ok(open)
+        crate::local::close_session(&mut self.session, &self.host, unsaved)
     }
 
     fn describe(&mut self) -> Value {

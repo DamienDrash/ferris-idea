@@ -23,6 +23,8 @@ pub fn policy(write: &[PathBuf], hosts: &[String]) -> ValidPolicy {
         hosts: hosts.to_vec(),
         listen_loopback: false,
         keychain: false,
+        unix_socket: None,
+        connect_socket: None,
     }
     .validate(std::env::var_os("HOME").map(PathBuf::from).as_deref())
     .unwrap()

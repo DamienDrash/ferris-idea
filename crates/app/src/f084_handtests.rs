@@ -119,12 +119,13 @@ fn until(
 }
 
 /// A client of the window's MCP server over HTTP, found through the discovery file, with a new
-/// MCP session, named as Claude Code names itself.
+/// MCP session, named as Claude Code names itself. A session on purpose: these steps check what a
+/// session keeps, such as a denial not asked again (`SPEC-0221` v7 behaviour 29).
 fn agent(settings: &Path, name: &str) -> Client {
     let found = ferris_idea_mcp::client::running_windows(settings);
     assert_eq!(found.len(), 1, "one window serves MCP over HTTP: {found:?}");
     assert_eq!(found[0].pid, std::process::id());
-    Client::connect(&found[0], name).unwrap()
+    Client::connect_session(&found[0], name).unwrap()
 }
 
 /// One tool call of a client on a thread of its own, so the window can ask meanwhile.

@@ -3,6 +3,30 @@
 
 use crate::*;
 
+/// The tools of this module split into one capability per operation (`SPEC-0361` v3.2
+/// behaviours 25, 31): every operation of `run_configuration_edit` writes `.ferris-idea/run.toml`
+/// and keeps the tool's row.
+#[rustfmt::skip]
+pub(crate) const TOOL_SPLITS: &[crate::capabilities::Split] = {
+    use crate::capabilities::{Bound, bound, split};
+    use crate::effects::{Change as C, Dry, RUN, Reach as R, TRUSTED, WRITE};
+    const fn edit(verb: &'static str) -> Bound {
+        bound(verb, Some(verb), &[C::Files, C::Processes], Dry::DryRun(true), &[R::Process], &[RUN, WRITE, TRUSTED])
+    }
+    &[split("run_configuration_edit", "operation", &[
+        edit("add"),
+        edit("update"),
+        edit("copy"),
+        edit("remove"),
+        edit("move"),
+        edit("save_temporary"),
+        edit("set_folder"),
+        edit("rename_folder"),
+        edit("remove_folder"),
+        edit("set_template"),
+    ])]
+};
+
 /// `profile_recording`, its own module (`SPEC-0120` v7 behaviour 17).
 pub(crate) mod profile_recording;
 
@@ -183,7 +207,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Build Project in one call: the window's Build Project chain (Before Build tasks, cargo, Maven, Gradle and Go builds, After Build tasks), stopping at the first failure. Dry run by default: returns the steps. dry_run=false needs the user-granted `run` right and a trusted project; returns `success`, each step's outcome and up to 200 compiler `problems` (file, 1-based line and column, severity, message). Logged."
+        description = "Build Project in one call: the window's Build Project chain (Before Build tasks, cargo, Maven, Gradle and Go builds, After Build tasks), stopping at the first failure. Dry run by default: returns the steps. dry_run=false needs the `run` right and a trusted project; returns `success`, each step's outcome and up to 200 compiler `problems` (file, 1-based line and column, severity, message). Logged."
     )]
     pub(crate) async fn build_project(
         &self,
@@ -492,7 +516,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Run one program with arguments in the workspace (no shell). Dry run unless `dry_run` false, which needs the user-granted `run` right and returns exit code, timeout flag, stdout/stderr (each capped at 256 KiB) and duration. The timeout ends the whole process group. Logged in `.ferris-idea/agent-log.jsonl`. `env_from_vault` fills environment variables from vault handles after the person approves each use in the window; you never see a value and printed values come back redacted."
+        description = "Run one program with arguments in the workspace (no shell). Dry run unless `dry_run` false, which needs the `run` right and returns exit code, timeout flag, stdout/stderr (each capped at 256 KiB) and duration. The timeout ends the whole process group. Logged. `env_from_vault` is refused: run_command runs outside the sandbox and vault values go only to processes in it; a hosted agent's `env_from_vault` takes them."
     )]
     pub(crate) async fn run_command(
         &self,
@@ -513,7 +537,15 @@ impl IdeServer {
         }
         let timeout = args.timeout.unwrap_or(120).clamp(1, 600);
         vault_tools::check_env_from_vault(&args.env_from_vault)?;
-        let mut config = ferris_idea_core::RunConfig {
+        // Vault values go only to processes in the sandbox (`SPEC-0353` v8 behaviour 12, the
+        // Project Owner's decision D-3 of 2026-12-10); this program would run outside it.
+        if !args.env_from_vault.is_empty() {
+            return Err(McpError::invalid_params(
+                "refused: run_command runs outside the sandbox, and vault values go only to processes in it; give the handles to a hosted agent's env_from_vault (agent_create), which runs in the sandbox. Nothing ran and nobody was asked.",
+                None,
+            ));
+        }
+        let config = ferris_idea_core::RunConfig {
             name: "run_command".into(),
             command: args.command.clone(),
             cwd: args.cwd.clone(),
@@ -533,27 +565,11 @@ impl IdeServer {
         if args.dry_run.unwrap_or(true) {
             return json_result(serde_json::json!({
                 "dry_run": true,
-                "would_run": { "command": args.command, "cwd": args.cwd.unwrap_or_else(|| ".".into()), "timeout": timeout, "env_from_vault": args.env_from_vault },
+                "would_run": { "command": args.command, "cwd": args.cwd.unwrap_or_else(|| ".".into()), "timeout": timeout },
             }));
         }
         self.require(ferris_idea_core::Grant::Run).await?;
         self.require_trusted()?;
-        // Each value is put in place by Ferris IDEA after the person's approval (`SPEC-0353`
-        // behaviours 10 and 12).
-        for (name, handle) in &args.env_from_vault {
-            let value = self
-                .vault_use(handle, ferris_idea_vault::Use::ProcessEnv, None)
-                .await?;
-            if value.contains("${") {
-                return Err(McpError::invalid_params(
-                    format!(
-                        "refused: the value of `{name}` contains `${{`, which the run would expand; nothing ran"
-                    ),
-                    None,
-                ));
-            }
-            config.env.insert(name.clone(), value.as_str().to_owned());
-        }
         let configs = ferris_idea_core::RunConfigs {
             configs: vec![config],
             problems: Vec::new(),
@@ -621,7 +637,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Run a command suggested by a plugin's run configuration type. dry_run defaults to true and returns the exact program, arguments (a list: no shell, no variable expansion), folder and environment. dry_run=false runs it only when the user granted the plugin `suggest-commands`, granted agents the `run` right and chose \"Always Allow in This Workspace\" for exactly this command in Ferris IDEA's Run dialog — an agent cannot confirm in the user's place. Answers like `run_command`; every run is logged in `.ferris-idea/agent-log.jsonl`."
+        description = "Run a command suggested by a plugin's run configuration type. dry_run defaults to true and returns the exact program, arguments (a list: no shell, no variable expansion), folder and environment. dry_run=false runs it only when the user granted the plugin `suggest-commands`, granted agents the `run` right and chose \"Always Allow in This Workspace\" for exactly this command in Ferris IDEA's Run dialog — an agent cannot confirm in the user's place. Answers like `run_command`; every run is logged."
     )]
     pub(crate) async fn run_plugin_configuration(
         &self,
@@ -758,7 +774,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Send one request of a `.http` file. Dry run by default: returns the resolved request with `< path` body files read in (workspace only). dry_run=false sends it (needs the `http` right; refused while `{{names}}` are unresolved, a body file is refused, a header or URL contains a line break, or the environment is ambiguous) and returns status, headers, body text (capped at 256 KiB), size, final URL, redirects, time and `notes`. gzip/deflate bodies are decoded (`decoded`). Cookies of earlier responses of this server are sent (in memory only, RFC 6265; `http_cookies`, `clear_http_cookies`); cross-origin redirects drop hand-written credentials and cookies; https-to-http redirects are not followed. A header value may hold `{{vault:<handle>}}` (entry with use `http` and the URL's host): the value is put in only when sent, after the person approves the use in the window, only over https or to localhost, and redirects are then not followed; you never see it and echoes come back redacted. A response handler (`> {% … %}`, `> file.js`) runs only when a person approved its script for this project in the window: `script` reports `needs approval` (agents cannot approve), or the approved script's tests, log and changed globals, which later requests resolve `{{name}}` from. Logged in `.ferris-idea/agent-log.jsonl` without headers, body or private values."
+        description = "Send one request of a `.http` file. Dry run by default: returns the resolved request with `< path` body files read in (workspace only). dry_run=false sends it (needs the `http` right; refused while `{{names}}` are unresolved, a body file is refused, a header or URL contains a line break, or the environment is ambiguous) and returns status, headers, body text (capped at 256 KiB), size, final URL, redirects, time and `notes`. gzip/deflate bodies are decoded (`decoded`). Cookies of earlier responses of this server are sent (in memory only, RFC 6265; `http_cookies`, `clear_http_cookies`); cross-origin redirects drop hand-written credentials and cookies; https-to-http redirects are not followed. A header value may hold `{{vault:<handle>}}` (entry with use `http` and the URL's host): put in only when sent, after the person approves it in the window, over https or to localhost, without following redirects; you never see it, echoes are redacted. A response handler (`> {% … %}`, `> file.js`) runs only when a person approved its script for this project in the window: `script` reports `needs approval` (agents cannot approve), or the approved script's tests, log and changed globals, which later requests resolve `{{name}}` from. Logged without headers, body or private values."
     )]
     pub(crate) async fn send_http_request(
         &self,

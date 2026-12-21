@@ -11,6 +11,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::permissions::{GRANT_FILE, inside_workspace};
 
+pub mod graph;
+pub mod pack;
+pub mod team;
+
 /// The file name beside the grant file (behaviour 5).
 pub const MEMORY_FILE: &str = "memory.toml";
 /// Longest text of an entry, in characters (behaviour 2).
@@ -44,13 +48,21 @@ pub enum Layer {
     Task,
     /// Conventions, decisions and pitfalls of the workspace.
     Project,
+    /// What the team shares in the project file (v7, behaviour 23).
+    Team,
     /// The person's preferences and approvals.
     User,
 }
 
 impl Layer {
     /// Every layer in recall order.
-    pub const ALL: [Layer; 4] = [Layer::Session, Layer::Task, Layer::Project, Layer::User];
+    pub const ALL: [Layer; 5] = [
+        Layer::Session,
+        Layer::Task,
+        Layer::Project,
+        Layer::Team,
+        Layer::User,
+    ];
 
     /// The layer's name.
     pub fn name(self) -> &'static str {
@@ -58,6 +70,7 @@ impl Layer {
             Layer::Session => "session",
             Layer::Task => "task",
             Layer::Project => "project",
+            Layer::Team => "team",
             Layer::User => "user",
         }
     }
@@ -129,6 +142,9 @@ impl Kind {
 pub enum Trust {
     /// The person wrote or confirmed it.
     User,
+    /// A member of the team wrote or confirmed it in the team file, not necessarily the person
+    /// (v7, behaviour 26); only reading gives it.
+    Team,
     /// An agent wrote it from its own work.
     Agent,
     /// It carries content from outside the person's control.
@@ -242,6 +258,22 @@ pub struct EntryChange {
     pub valid_days: Option<Option<u32>>,
 }
 
+/// A change the person makes in the window (behaviour 11a, `SPEC-0343` open point 20); `None`
+/// keeps a value. Only the window builds one: no MCP tool reaches [`MemoryStore::edit_as_person`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PersonEdit {
+    /// New kind.
+    pub kind: Option<Kind>,
+    /// New text.
+    pub text: Option<String>,
+    /// New tags.
+    pub tags: Option<Vec<String>>,
+    /// New validity in days from now; `Some(None)` removes it.
+    pub valid_days: Option<Option<u32>>,
+    /// "Confirm as mine": the person becomes the author and the trust `user`.
+    pub confirm: bool,
+}
+
 /// What to forget (behaviour 12): the entries `ids`, or with `expired` every expired entry of
 /// `layers` (all when empty) and, in the task layer, of `task` when given.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -330,6 +362,8 @@ pub struct MemoryStore {
     problems: Vec<String>,
     /// The file cannot be read as memory: nothing is written to it.
     broken: bool,
+    /// The team layer in the project file (v7).
+    team: team::TeamFile,
 }
 
 fn canon(p: &Path) -> PathBuf {
@@ -339,6 +373,13 @@ fn canon(p: &Path) -> PathBuf {
 impl MemoryStore {
     /// Reads `file` for the workspace `root`. A missing file is an empty memory.
     pub fn open(file: &Path, root: &Path, has_secret: &dyn Fn(&str) -> bool) -> MemoryStore {
+        let mut store = Self::open_private(file, root, has_secret);
+        let team = std::mem::take(&mut store.team.problems);
+        store.problems.extend(team);
+        store
+    }
+
+    fn open_private(file: &Path, root: &Path, has_secret: &dyn Fn(&str) -> bool) -> MemoryStore {
         let mut store = MemoryStore {
             file: file.to_path_buf(),
             root: root.to_path_buf(),
@@ -347,6 +388,7 @@ impl MemoryStore {
             entries: Vec::new(),
             problems: Vec::new(),
             broken: false,
+            team: team::TeamFile::open(root, has_secret),
         };
         let shown = file.display().to_string();
         if inside_workspace(file, root) {
@@ -383,6 +425,12 @@ impl MemoryStore {
                 if e.layer == Layer::Session {
                     return Err("the session layer is never stored".into());
                 }
+                if e.layer == Layer::Team {
+                    return Err(format!(
+                        "the team layer lives in the project's {}",
+                        team::TEAM_FILE
+                    ));
+                }
                 check_entry(&e, has_secret)?;
                 Ok(e)
             });
@@ -413,7 +461,16 @@ impl MemoryStore {
             entries: Vec::new(),
             problems: vec![why.to_owned()],
             broken: true,
+            team: team::TeamFile::empty(root),
         }
+    }
+
+    /// Reads the team layer with its own trust when the workspace is trusted (SPEC-0278), every
+    /// team entry `untrusted` when it is not; until this is called they are all `untrusted`
+    /// (behaviour 26).
+    pub fn trust_workspace(mut self, trusted: bool) -> MemoryStore {
+        self.team.trust_workspace(trusted);
+        self
     }
 
     /// Problems of the file and its entries.
@@ -421,13 +478,14 @@ impl MemoryStore {
         &self.problems
     }
 
-    /// The readable entries this workspace sees: its task and project entries and the user
-    /// layer.
+    /// The readable entries this workspace sees: its task and project entries, the team layer
+    /// of its project file and the user layer.
     pub fn entries(&self) -> Vec<&Entry> {
         self.entries
             .iter()
             .map(|(_, e)| e)
             .filter(|e| self.sees(e))
+            .chain(self.team.entries.iter().map(|(_, e)| e))
             .collect()
     }
 
@@ -516,6 +574,9 @@ impl MemoryStore {
             }
             return Ok(entry);
         }
+        if new.layer == Layer::Team {
+            return self.team.add(entry, dry_run);
+        }
         self.writable()?;
         let count = self
             .entries()
@@ -559,6 +620,13 @@ impl MemoryStore {
             }
             return Ok(changed);
         }
+        if let Some(pos) = self.team.position(id) {
+            let new = changed(&self.team.entries[pos].1, change, writer)?;
+            if !dry_run {
+                self.team.replace(pos, new.clone())?;
+            }
+            return Ok(new);
+        }
         let Some(pos) = self
             .entries
             .iter()
@@ -575,6 +643,57 @@ impl MemoryStore {
             self.entries[pos].1 = new.clone();
             self.save()?;
         }
+        Ok(new)
+    }
+
+    /// Changes the entry `id` as the person (behaviour 11a): kind, text, tags and validity as
+    /// given; with `confirm` the person becomes its author (no agent) and its trust `user`, the one
+    /// way an entry gets it. Without `confirm` author and trust stay. Bounds and secrets are
+    /// checked as for every entry. For the window only; no MCP tool calls it.
+    pub fn edit_as_person(
+        &mut self,
+        session: &mut SessionMemory,
+        id: &str,
+        edit: PersonEdit,
+        now: u64,
+        has_secret: &dyn Fn(&str) -> bool,
+    ) -> Result<Entry, String> {
+        let apply = |e: &Entry| -> Result<Entry, String> {
+            let mut new = e.clone();
+            new.kind = edit.kind.unwrap_or(e.kind);
+            new.text = edit.text.clone().unwrap_or_else(|| e.text.clone());
+            new.tags = edit.tags.clone().unwrap_or_else(|| e.tags.clone());
+            if let Some(v) = edit.valid_days {
+                new.valid_until = valid_until(v, now)?;
+            }
+            if edit.confirm {
+                (new.by, new.agent, new.trust) = (Author::User, None, Trust::User);
+            }
+            new.updated = now;
+            check_entry(&new, has_secret)?;
+            Ok(new)
+        };
+        if let Some(e) = session.entries.iter_mut().find(|e| e.id == id) {
+            *e = apply(e)?;
+            return Ok(e.clone());
+        }
+        if let Some(pos) = self.team.position(id) {
+            let new = apply(&self.team.entries[pos].1)?;
+            self.team.replace(pos, new.clone())?;
+            return Ok(new);
+        }
+        let Some(pos) = self
+            .entries
+            .iter()
+            .position(|(_, e)| e.id == id && self.sees(e))
+        else {
+            return Err(format!("no memory entry {id}"));
+        };
+        self.writable()?;
+        let new = apply(&self.entries[pos].1)?;
+        self.doc.entry[self.entries[pos].0] = to_table(&new)?;
+        self.entries[pos].1 = new.clone();
+        self.save()?;
         Ok(new)
     }
 
@@ -625,16 +744,25 @@ impl MemoryStore {
         if !stored.is_empty() {
             self.writable()?;
         }
+        let team: Vec<String> = self
+            .team
+            .entries
+            .iter()
+            .filter(|(_, e)| wanted(e))
+            .map(|(_, e)| e.id.clone())
+            .collect();
         gone.extend(
             self.entries
                 .iter()
                 .filter(|(i, _)| stored.contains(i))
                 .map(|(_, e)| e.id.clone()),
         );
+        gone.extend(team.iter().cloned());
         if dry_run {
             return Ok(gone);
         }
         session.entries.retain(|e| !wanted(e));
+        self.team.remove(&team)?;
         if !stored.is_empty() {
             // Keep the next id past the deleted ones, so no id is used twice (behaviour 2).
             self.doc.next_id = self.next_id();

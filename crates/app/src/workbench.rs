@@ -218,6 +218,20 @@ fn start(
     }
     // Language servers stay running while the window is open (SPEC-0090).
     ferris_idea_languages::pool::enable();
+    // A folder opened with `local://` gets the host functions of SPEC-0318 in this process
+    // (SPEC-0317 v12); Safe Mode above applies to it as to a local project.
+    ferris_idea_remote::local::set_host_functions(std::sync::Arc::new(|backend| {
+        ferris_idea_host::bind(
+            backend,
+            ferris_idea_host::HostOptions {
+                // Its paired devices use the window's agent tools (SPEC-0376 v1.3 behaviour 9a)
+                // and may operate this window with `ui` (SPEC-0324 v10 behaviour 8b).
+                mcp: Some(std::sync::Arc::new(crate::mcp_http::DeviceBridge)),
+                window_ui: Some(std::sync::Arc::new(crate::mcp_http::DeviceBridge)),
+                ..ferris_idea_host::HostOptions::default()
+            },
+        );
+    }));
     // A signal asking to end quits the normal way, so quit work runs (SPEC-0262 behaviour 3).
     if let Err(e) = crate::termination::catch() {
         eprintln!("warning: signals end Ferris IDEA at once: {e}");
@@ -355,12 +369,30 @@ fn run_started(root: Option<PathBuf>, file: Option<PathBuf>, selftest: bool, cx:
         ferris_idea_core::user_config_dir()
     };
     crate::mcp_http::install(discovery, cx);
+    // The window's own Git actions take a fitting vault entry after the person allows it
+    // (SPEC-0353 v6 behaviour 12e); the self-test never reads the user's vault.
+    if !selftest && let Some(settings) = ferris_idea_core::user_config_dir() {
+        let vault = std::sync::Arc::new(ferris_idea_mcp::window_vault::WindowVault::in_settings(
+            &settings,
+        ));
+        ferris_idea_vcs::set_credential_source(Some(vault.clone()));
+        // The Claude Agent's sign-in token, assigned and used by the person (SPEC-0368 v2.4
+        // behaviour 39a).
+        ferris_idea_workbench::claude_token::set_source(
+            std::sync::Arc::new(ClaudeToken(vault)),
+            cx,
+        );
+    }
     // Claude Code in a terminal connects to the window as its IDE (SPEC-0358).
     crate::claude_link::install(selftest, cx);
     // Hosted agents the person gave the IDE's tools get this program's `mcp` (SPEC-0348 v3
     // behaviour 35).
     if let Ok(exe) = std::env::current_exe() {
         ferris_idea_core::agent_host::set_ide_program(exe);
+    }
+    // The servers of hosted agents find them in this list (SPEC-0349 v2.2 behaviour 3a).
+    if let Some(dir) = ferris_idea_core::agent_host::nested::default_registry() {
+        ferris_idea_core::agent_host::nested::set_registry(dir);
     }
     // The UI driver's host (SPEC-0319): serves the window's MCP clients when the user allows it.
     crate::ui_driver::install(cx);
@@ -6258,12 +6290,15 @@ fn ai_steps() -> Vec<Step> {
         ),
         Step::Act(Box::new(|b, _, cx| {
             if let Some(v) = b.settings_dialog() {
-                // The three subscriptions (SPEC-0160), then the first template.
-                v.update(cx, |v, cx| (0..4).for_each(|_| v.cycle_provider(cx)));
+                // An OpenAI-compatible API, then the OpenAI service (SPEC-0160 v4, SPEC-0143 v2).
+                v.update(cx, |v, cx| {
+                    v.choose_chat_uses(ferris_idea_ai::setup::ChatUses::Endpoint, cx);
+                    v.choose_service("OpenAI", cx);
+                });
             }
         })),
         Step::Expect(
-            "the Provider row fills in a template's endpoint",
+            "Service fills in a template's endpoint",
             Box::new(|b, cx| {
                 b.settings_dialog().is_some_and(|v| {
                     v.read(cx).note().is_some_and(|n| {
@@ -6412,31 +6447,35 @@ fn ai_steps() -> Vec<Step> {
             },
             None,
         ),
-        // SPEC-0160: the provider list starts with the chat subscriptions; choosing one asks its
-        // program whether the user is signed in (the answer depends on this machine).
+        // SPEC-0160 v4: Chat uses names a subscription; choosing one asks its program whether
+        // the user is signed in (the answer depends on this machine).
         Step::Act(Box::new(|b, window, cx| {
             b.open_settings(Page::Ai, window, cx);
             if let Some(v) = b.settings_dialog() {
-                v.update(cx, |v, cx| v.cycle_provider(cx));
+                v.update(cx, |v, cx| {
+                    v.choose_chat_uses(ferris_idea_ai::setup::ChatUses::Codex, cx)
+                });
             }
         })),
         Step::WaitFor(
-            "a subscription can be chosen as the provider and its sign-in is checked",
+            "a subscription can be chosen in Chat uses and its sign-in is checked",
             Box::new(|b, cx| {
                 b.settings_dialog().is_some_and(|v| {
                     let v = v.read(cx);
-                    v.ide().ai.subscription == "claude" && v.ai_login().is_some()
+                    v.ide().ai.subscription == "codex" && v.ai_login().is_some()
                 })
             }),
         ),
         Step::Act(Box::new(|b, _, cx| {
             if let Some(v) = b.settings_dialog() {
-                // Codex, Gemini CLI, then the first API template, which uses the endpoint again.
-                v.update(cx, |v, cx| (0..3).for_each(|_| v.cycle_provider(cx)));
+                // An OpenAI-compatible API uses the endpoint again.
+                v.update(cx, |v, cx| {
+                    v.choose_chat_uses(ferris_idea_ai::setup::ChatUses::Endpoint, cx)
+                });
             }
         })),
         Step::Expect(
-            "after the subscriptions come the API templates",
+            "an OpenAI-compatible API uses no subscription",
             Box::new(|b, cx| {
                 b.settings_dialog()
                     .is_some_and(|v| v.read(cx).ide().ai.subscription.is_empty())
@@ -21560,6 +21599,44 @@ fn mouse_steps() -> Vec<Step> {
             Box::new(|b, _| b.context_menu_items().is_none()),
         ),
     ]
+}
+
+/// The vault as the source of the Claude Agent's sign-in token (`SPEC-0368` v2.4 behaviour 39a).
+struct ClaudeToken(std::sync::Arc<ferris_idea_mcp::window_vault::WindowVault>);
+
+impl ferris_idea_workbench::claude_token::ClaudeTokenSource for ClaudeToken {
+    fn entries(
+        &self,
+        project: &std::path::Path,
+    ) -> Result<Vec<ferris_idea_workbench::claude_token::TokenEntry>, String> {
+        Ok(self
+            .0
+            .process_env_entries(project)?
+            .into_iter()
+            .map(|(handle, name)| ferris_idea_workbench::claude_token::TokenEntry { handle, name })
+            .collect())
+    }
+
+    fn value(
+        &self,
+        project: &std::path::Path,
+        handle: &str,
+    ) -> Result<ferris_idea_workbench::claude_token::Secret, String> {
+        let value = self.0.claude_agent_token(project, handle)?;
+        Ok(ferris_idea_workbench::claude_token::Secret::new(
+            value.as_str().to_owned(),
+        ))
+    }
+
+    fn store(
+        &self,
+        project: &std::path::Path,
+        name: &str,
+        value: ferris_idea_workbench::claude_token::Secret,
+    ) -> Result<ferris_idea_workbench::claude_token::TokenEntry, String> {
+        let (handle, name) = self.0.store_claude_token(project, name, value.expose())?;
+        Ok(ferris_idea_workbench::claude_token::TokenEntry { handle, name })
+    }
 }
 
 #[cfg(test)]

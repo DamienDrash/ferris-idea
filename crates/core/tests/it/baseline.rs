@@ -92,3 +92,35 @@ fn a_baseline_is_saved_once_and_shows_the_variance() {
         "unknown id ignored"
     );
 }
+
+/// The Gantt board's Baseline choice is a board setting, none by default (behaviour 114).
+#[test]
+fn the_baseline_choice_is_kept_per_workspace() {
+    use ferris_idea_core::tickets::board::{
+        BoardSettings, load_board_settings, save_board_settings,
+    };
+    let dir = std::env::temp_dir().join(format!(
+        "ferris-idea-baseline-choice-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    let root = dir.join("ws");
+    std::fs::create_dir_all(&root).unwrap();
+    let file = dir.join("ticket-boards.toml");
+    assert_eq!(BoardSettings::default().baseline, None);
+    let s = BoardSettings {
+        baseline: Some("sprint-1".into()),
+        ..BoardSettings::default()
+    };
+    save_board_settings(&file, &root, &s).unwrap();
+    assert!(
+        std::fs::read_to_string(&file)
+            .unwrap()
+            .contains("baseline = \"sprint-1\"")
+    );
+    assert_eq!(
+        load_board_settings(&file, &root).0.baseline.as_deref(),
+        Some("sprint-1")
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

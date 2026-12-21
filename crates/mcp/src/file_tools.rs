@@ -6,7 +6,7 @@ use crate::*;
 #[tool_router(router = file_router, vis = "pub(crate)")]
 impl IdeServer {
     #[tool(
-        description = "Create a file or folder in the workspace, as New in the project tree does. Refuses invalid names and never overwrites: an existing file or folder of that name is an error. Typed kinds add their extension; `java` writes a class of the file's name with the package of its folder. `text` gives the file's content in place of the kind's template. dry_run defaults to true and returns the path and the content it would have, creating nothing; dry_run=false creates it (needs the user-granted `write` right). Returns the workspace-relative path."
+        description = "Create a file or folder in the workspace, as New in the project tree does. Refuses invalid names and never overwrites: an existing file or folder of that name is an error. Typed kinds add their extension; `java` writes a class of the file's name with the package of its folder. `text` gives the file's content in place of the kind's template. dry_run defaults to true and returns the path and the content it would have, creating nothing; dry_run=false creates it (needs the `write` right). Returns the workspace-relative path."
     )]
     pub(crate) async fn create_file(
         &self,
@@ -30,7 +30,10 @@ impl IdeServer {
             d => self.resolve(d)?,
         };
         let bad = |e: file_ops::FileOpError| McpError::invalid_params(e.to_string(), None);
-        if args.dry_run.unwrap_or(true) {
+        // While hybrid mode holds the call, the new file is held, not created (`SPEC-0340` v7
+        // behaviour 63): checked as for the dry run.
+        let held = !args.dry_run.unwrap_or(true) && change_sets::hybrid::holding();
+        if args.dry_run.unwrap_or(true) || held {
             // What `create` checks, without creating anything (SPEC-0006 v56 behaviour 10).
             let name = args.name.trim_end();
             file_ops::validate_name(name, kind).map_err(bad)?;
@@ -74,6 +77,19 @@ impl IdeServer {
                     Some(file_ops::template(&root, parent, &file, kind))
                 }
             };
+            if held {
+                self.require(ferris_idea_core::Grant::Write).await?;
+                let Some(text) = text else {
+                    return Err(change_sets::hybrid::not_held("a new folder"));
+                };
+                self.hold_files(vec![(target.clone(), None, Some(text))])
+                    .await?;
+                return json_result(serde_json::json!({
+                    "path": relative_to(&root, &target),
+                    "kind": kind.id(),
+                    "dry_run": false,
+                }));
+            }
             return json_result(serde_json::json!({
                 "path": relative_to(&root, &target),
                 "kind": kind.id(),
@@ -87,6 +103,11 @@ impl IdeServer {
             // The file was just created empty or from the template; nothing else has it open.
             std::fs::write(&path, text)
                 .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        }
+        // A session that collects records the new file in its change set (SPEC-0340 v5).
+        if kind != NewKind::Directory {
+            let text = std::fs::read_to_string(&path).ok();
+            self.collect_written(vec![(path.clone(), None, text)]).await;
         }
         json_result(serde_json::json!({
             "path": relative_to(&root, &path),
@@ -105,9 +126,34 @@ impl IdeServer {
         self.require(ferris_idea_core::Grant::Write).await?;
         let root = self.canonical_root()?;
         let from = self.resolve(&args.path)?;
+        // Held: the file is held as deleted and its new name as new (`SPEC-0340` v7 behaviour 63).
+        if change_sets::hybrid::holding() {
+            let text = self.held_plain_text(&from)?;
+            ferris_idea_core::file_ops::validate_name(
+                &args.new_name,
+                ferris_idea_core::file_ops::NewKind::File,
+            )
+            .map_err(|e| McpError::invalid_params(e.to_string(), None))?;
+            let to = from.with_file_name(&args.new_name);
+            self.hold_files(vec![
+                (from, Some(text.clone()), None),
+                (to.clone(), None, Some(text)),
+            ])
+            .await?;
+            return json_result(serde_json::json!({"path": relative_to(&root, &to)}));
+        }
         self.refuse_unsaved([from.as_path()])?;
+        let text = self.collected_text(&from);
         let to = ferris_idea_core::file_ops::rename(&root, &from, &args.new_name)
             .map_err(|e| McpError::invalid_params(e.to_string(), None))?;
+        // A session that collects records the rename as a deletion and a new file (SPEC-0340 v5).
+        if let Some(text) = text {
+            self.collect_written(vec![
+                (from, Some(text.clone()), None),
+                (to.clone(), None, Some(text)),
+            ])
+            .await;
+        }
         json_result(serde_json::json!({"path": relative_to(&root, &to)}))
     }
 
@@ -124,11 +170,34 @@ impl IdeServer {
         if !dry {
             self.require(ferris_idea_core::Grant::Write).await?;
         }
+        // Held: each plain file is held as deleted (`SPEC-0340` v7 behaviour 63).
+        if !dry && change_sets::hybrid::holding() {
+            let items =
+                several(&args.path, &args.paths)?.unwrap_or_else(|| vec![args.path.clone()]);
+            let mut held = Vec::new();
+            for item in &items {
+                let file = match self.resolve(item) {
+                    Ok(file) => file,
+                    Err(e) => self.held_new_file(item).ok_or(e)?,
+                };
+                held.push((file.clone(), Some(self.held_plain_text(&file)?), None));
+            }
+            self.hold_files(held).await?;
+            return json_result(serde_json::json!({ "deleted": false, "held": items }));
+        }
         if let Some(items) = several(&args.path, &args.paths)? {
             let paths = items
                 .iter()
                 .map(|p| self.resolve(p))
                 .collect::<Result<Vec<_>, _>>()?;
+            let texts: Vec<_> = if dry {
+                Vec::new()
+            } else {
+                paths
+                    .iter()
+                    .filter_map(|p| Some((p.clone(), self.collected_text(p)?)))
+                    .collect()
+            };
             let plans = if dry {
                 file_ops::delete_plans(&root, &paths)
             } else {
@@ -136,6 +205,7 @@ impl IdeServer {
                 file_ops::delete_all(&root, &paths)
             }
             .map_err(|e| McpError::invalid_params(e.to_string(), None))?;
+            self.collect_deleted(texts).await;
             let listed: Vec<_> = plans
                 .iter()
                 .map(|p| {
@@ -150,6 +220,7 @@ impl IdeServer {
             }));
         }
         let path = self.resolve(&args.path)?;
+        let text = (!dry).then(|| self.collected_text(&path)).flatten();
         let plan = if dry {
             file_ops::delete_plan(&root, &path)
         } else {
@@ -157,6 +228,8 @@ impl IdeServer {
             file_ops::delete(&root, &path)
         }
         .map_err(|e| McpError::invalid_params(e.to_string(), None))?;
+        self.collect_deleted(text.map(|t| (path.clone(), t)).into_iter().collect())
+            .await;
         json_result(serde_json::json!({
             "deleted": !dry,
             "path": relative_to(&root, &plan.path),

@@ -1195,6 +1195,20 @@ mod tests {
         );
         assert_eq!(l.windows.len(), 1);
         assert!(l.reason(|_| String::new()).is_none());
+        // AK-15: a rejected window is `limit_reached` with its window, reset time and fix.
+        let rejected = parse_line(&lines[9].replace("allowed_warning", "rejected")).unwrap();
+        let Event::RateLimit(l) = &rejected else {
+            panic!()
+        };
+        let r = l.reason(|_| "Mon 14:00".into()).unwrap();
+        assert_eq!(
+            (r.code(), r.sentence(), r.fix()),
+            (
+                "limit_reached",
+                "Your plan's weekly limit is reached until Mon 14:00.".into(),
+                "Use the API key instead"
+            )
+        );
         let Event::Result(r) = &events[10] else {
             panic!()
         };

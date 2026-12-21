@@ -196,13 +196,19 @@ pub(crate) fn stay_awake(_on: bool) {}
 
 /// The tiles of the Cockpit tool window: the saved choice beside the grant file, the session and
 /// test histories of the settings folder (SPEC-0351 v2 behaviour 21).
+/// A portfolio row is computed with that project's own saved choice (SPEC-0351 v6 behaviour 38).
 fn cockpit_source(request: &ferris_idea_workbench::CockpitRequest) -> serde_json::Value {
-    ferris_idea_mcp::cockpit::for_window(
-        &request.settings.join(ferris_idea_core::GRANT_FILE),
-        &request.root,
-        Some(&ferris_idea_core::history_dir(&request.settings)),
-        request.refresh,
-    )
+    let grant = request.settings.join(ferris_idea_core::GRANT_FILE);
+    let history = ferris_idea_core::history_dir(&request.settings);
+    if let Some(as_of) = request.portfolio_as_of {
+        return ferris_idea_mcp::cockpit::portfolio::row(
+            &grant,
+            &request.root,
+            Some(&history),
+            as_of,
+        );
+    }
+    ferris_idea_mcp::cockpit::for_window(&grant, &request.root, Some(&history), request.refresh)
 }
 
 fn main() -> ExitCode {
@@ -245,6 +251,11 @@ fn main() -> ExitCode {
     // The Cockpit tool window computes its tiles with the MCP crate's cockpit (SPEC-0351 v2
     // behaviour 21): the workbench does not depend on it.
     ferris_idea_workbench::set_cockpit_source(cockpit_source);
+    // A hosted Claude ACP adapter runs the person's own Claude Code, found and checked as the
+    // plan's (SPEC-0368 behaviour 37); the search lives in the AI crate.
+    ferris_idea_core::agent_host::claude_adapter::set_finder(
+        ferris_idea_ai::claude_plan::adapter_program,
+    );
     // The system presence check of keyboard approval (SPEC-0363 behaviour 30): Touch ID or the
     // account password on macOS; elsewhere it is not offered yet.
     #[cfg(target_os = "macos")]
@@ -359,7 +370,48 @@ fn main() -> ExitCode {
             }
         }
         [cmd, path] if cmd == "mcp" => {
-            match mcp(Path::new(path), ferris_idea_mcp::groups::Offer::default()) {
+            match mcp(
+                Path::new(path),
+                ferris_idea_mcp::groups::Offer::default(),
+                false,
+                None,
+            ) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(e) => {
+                    eprintln!("error: {e}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        // The server a hosted agent is offered (SPEC-0349 v2.2 behaviour 3a).
+        [cmd, path, flag]
+            if cmd == "mcp" && flag == ferris_idea_core::agent_host::nested::HOSTED_FLAG =>
+        {
+            match mcp(
+                Path::new(path),
+                ferris_idea_mcp::groups::Offer::default(),
+                true,
+                None,
+            ) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(e) => {
+                    eprintln!("error: {e}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        // The same with the one-time link to its conductor's host (SPEC-0349 v3 behaviour 3b).
+        [cmd, path, flag, link, socket]
+            if cmd == "mcp"
+                && flag == ferris_idea_core::agent_host::nested::HOSTED_FLAG
+                && link == ferris_idea_core::agent_host::link::LINK_FLAG =>
+        {
+            match mcp(
+                Path::new(path),
+                ferris_idea_mcp::groups::Offer::default(),
+                true,
+                Some(Path::new(socket)),
+            ) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(e) => {
                     eprintln!("error: {e}");
@@ -371,7 +423,7 @@ fn main() -> ExitCode {
         [cmd, path, flag, groups] if cmd == "mcp" && flag == "--tools" => {
             match ferris_idea_mcp::groups::Offer::parse(groups)
                 .map_err(Into::into)
-                .and_then(|offer| mcp(Path::new(path), offer))
+                .and_then(|offer| mcp(Path::new(path), offer, false, None))
             {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(e) => {
@@ -682,8 +734,27 @@ fn open_file(file: &Path) -> ExitCode {
 fn mcp(
     path: &Path,
     offer: ferris_idea_mcp::groups::Offer,
+    hosted: bool,
+    link: Option<&Path>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let workspace = folder_argument(path)?;
+    // A server inside a hosted agent starts no agent, decided once before it serves
+    // (SPEC-0349 v2.2 behaviour 3a); with the link its conductor's host decides each start
+    // instead, and a link that cannot be made leaves its own reason first (v3 behaviours 3b, 3e).
+    {
+        use ferris_idea_core::agent_host::nested;
+        if let Some(socket) = link {
+            ferris_idea_core::agent_host::link::connect(socket);
+        }
+        // Hosted agents the person gave the IDE's tools get this program's `mcp`, with the link
+        // (SPEC-0348 v3 behaviour 35); a server inside a hosted agent starts none itself.
+        if !hosted && let Ok(exe) = std::env::current_exe() {
+            ferris_idea_core::agent_host::set_ide_program(exe);
+        }
+        if let Some(why) = nested::nested_reason(hosted, nested::default_registry().as_deref()) {
+            nested::refuse_starts(why);
+        }
+    }
     // Untrusted projects are served in safe mode (SPEC-0278 behaviour 11).
     ferris_idea_core::trust::enforce();
     let runtime = tokio::runtime::Runtime::new()?;

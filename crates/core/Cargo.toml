@@ -24,6 +24,10 @@ ignore = "0.4"
 gix-index = { version = "0.58", default-features = false, features = ["sha1"] }
 quick-xml = "0.42"
 regex = "1"
+# The knowledge graph's store in format 2 (SPEC-0372 v1.5 open point 30): the SQLite crate of the
+# database tools, same version and its one feature `bundled` (the pinned SQLite compiled in, no
+# system library); no extension loading.
+rusqlite.workspace = true
 serde.workspace = true
 serde_json = "1"
 sha2 = "0.11"
@@ -35,7 +39,7 @@ toml_edit.workspace = true
 workspace = true
 
 [target."cfg(unix)".dependencies]
-nix = { version = "0.32", default-features = false, features = ["poll", "signal", "user"] }
+nix = { version = "0.32", default-features = false, features = ["poll", "signal", "socket", "user"] }
 
 # Owner-only files and folders on Windows (ADR-0036 D3).
 [target."cfg(windows)".dependencies]

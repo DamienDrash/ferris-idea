@@ -469,6 +469,44 @@ fn start_tcp(command: &[String], root: &Path, group: &Group) -> Result<Connect, 
     Ok(tcp_connect(address))
 }
 
+/// Java sources a Java attach opens so that jdtls imports their project, at most.
+const JAVA_ATTACH_FILES: usize = 20;
+/// How long a Java attach waits for jdtls to know the project of those sources.
+const JAVA_ATTACH_WAIT: Duration = Duration::from_secs(20);
+
+/// Up to `limit` `.java` files below `root`, nearest first; hidden folders and build output are
+/// left out.
+fn java_sources(root: &Path, limit: usize) -> Vec<PathBuf> {
+    const SKIP: &[&str] = &["target", "build", "out", "bin", "node_modules"];
+    let mut found = Vec::new();
+    let mut folders = std::collections::VecDeque::from([(root.to_path_buf(), 0usize)]);
+    while let Some((folder, depth)) = folders.pop_front() {
+        let Ok(entries) = std::fs::read_dir(&folder) else {
+            continue;
+        };
+        let mut entries: Vec<_> = entries.flatten().collect();
+        entries.sort_by_key(|e| e.file_name());
+        for entry in entries {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            if kind.is_dir() {
+                if depth < 12 && !name.starts_with('.') && !SKIP.contains(&name.as_ref()) {
+                    folders.push_back((entry.path(), depth + 1));
+                }
+            } else if kind.is_file() && name.ends_with(".java") {
+                found.push(entry.path());
+                if found.len() == limit {
+                    return found;
+                }
+            }
+        }
+    }
+    found
+}
+
 /// Starts jdtls with java-debug for the project and resolves `main_class` (behaviour 4).
 fn start_java(
     call: &Call,
@@ -499,6 +537,15 @@ fn start_java(
         classpath = Some(json!({
             "modules": modules, "classes": classes, "project": server.project_name(class),
         }));
+    } else {
+        // An attach (`SPEC-0322` v16 behaviour 4): java-debug finds a stop's source only in a
+        // project jdtls has imported, and a folder without a build file becomes one only for an
+        // opened file. Without this wait the first stops came without a source, so the window
+        // marked no line (window test of 2026-12-20). As the local attach does (`SPEC-0147` v2
+        // behaviour 3a).
+        let files = java_sources(root, JAVA_ATTACH_FILES);
+        let _ = server.project_of_sources(&files, JAVA_ATTACH_WAIT);
+        let _ = server.build();
     }
     let connect = match server.endpoint.clone() {
         #[cfg(unix)]
@@ -935,5 +982,37 @@ mod tests {
             "--listen=unix:/tmp/f/dap.sock"
         );
         assert_eq!(socket_argument("js-debug", path), "/tmp/f/dap.sock");
+    }
+
+    /// SPEC-0322 v16 behaviour 4: a Java attach opens the project's sources, nearest first,
+    /// without build output, hidden folders or more than the limit.
+    #[test]
+    fn a_java_attach_opens_the_projects_sources() {
+        let dir = std::env::temp_dir().join(format!("ferris-idea-jsrc-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for file in [
+            "Main.java",
+            "src/app/Deep.java",
+            "src/app/notes.txt",
+            "target/classes/Built.java",
+            ".git/Hidden.java",
+            "lib/Util.java",
+        ] {
+            let path = dir.join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, "class X {}").unwrap();
+        }
+        let names = |files: Vec<PathBuf>| -> Vec<String> {
+            files
+                .iter()
+                .map(|f| f.strip_prefix(&dir).unwrap().to_string_lossy().into_owned())
+                .collect()
+        };
+        assert_eq!(
+            names(java_sources(&dir, 20)),
+            ["Main.java", "lib/Util.java", "src/app/Deep.java"]
+        );
+        assert_eq!(names(java_sources(&dir, 2)), ["Main.java", "lib/Util.java"]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

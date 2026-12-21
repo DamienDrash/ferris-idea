@@ -1,14 +1,16 @@
 //! A folder on a paired host as a remote project (`SPEC-0321` behaviours 13–23): a session over the
 //! encrypted paired channel to a running `ferris-idea serve --pair`. A broken channel is resumed
 //! with a new handshake; a restarted backend means a new session with the documents reconciled.
+//! A path `…@relay?k=…&h=…` goes through a self-hosted relay (`SPEC-0324` v5 behaviour 7f).
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use ferris_idea_pairing::relay::{RelayRoute, dial};
 use ferris_idea_pairing::{
     ChildPipe, Identity, KeyError, PairError, PairLink, PendingPairing, Side, Store, connect_known,
-    connect_known_on, default_device_name, start_pairing, start_pairing_on,
+    connect_known_on, default_device_name, fingerprint, start_pairing, start_pairing_on,
     start_pairing_with_link,
 };
 use ferris_idea_session::{ClientSession, ErrorCode, Reconnected, Recovery};
@@ -30,6 +32,45 @@ fn ssh_path(address: &str) -> Option<(&str, u16)> {
     let bare = address.strip_suffix("@ssh")?;
     let (alias, port) = bare.rsplit_once(':')?;
     Some((alias, port.parse().ok()?))
+}
+
+fn unhex(text: &str) -> Option<[u8; 32]> {
+    let mut key = [0u8; 32];
+    if text.len() != 64 {
+        return None;
+    }
+    for (byte, pair) in key.iter_mut().zip(text.as_bytes().chunks(2)) {
+        *byte = u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok()?;
+    }
+    Some(key)
+}
+
+/// The relay and the host's key of a path `<relay>:<port>@relay?k=<hex>&h=<hex>`, as
+/// [`crate::HostSpec::parse`] stores it (`SPEC-0324` v5 behaviour 7f).
+pub fn relay_path(address: &str) -> Option<(RelayRoute, [u8; 32])> {
+    let (relay, query) = address.split_once("@relay?")?;
+    let (k, h) = query.strip_prefix("k=")?.split_once("&h=")?;
+    let route = RelayRoute {
+        address: relay.to_owned(),
+        key: unhex(k)?,
+    };
+    Some((route, unhex(h)?))
+}
+
+/// A relay path's `h` must be the key pinned for it: a path never changes whom it reaches.
+fn relay_pin(address: &str, store: &Store, host: &[u8; 32]) -> Result<[u8; 32], RemoteError> {
+    let pinned = store
+        .host_key(address)
+        .map_err(key_error)?
+        .ok_or_else(|| pair_error(PairError::NotPaired(address.to_owned())))?;
+    if pinned != *host {
+        return Err(RemoteError::Failed(format!(
+            "the relay path names the host key {} but {} is pinned for it; refused",
+            fingerprint(host),
+            fingerprint(&pinned)
+        )));
+    }
+    Ok(pinned)
 }
 
 /// The `ssh -W` command of an SSH path, with all the rules of [`SshCommand`] (`SPEC-0324`
@@ -101,6 +142,11 @@ fn connect_path(
     identity: &Identity,
     device: &str,
 ) -> Result<ferris_idea_session::Transport, RemoteError> {
+    if let Some((route, host)) = relay_path(address) {
+        let pinned = relay_pin(address, store, &host)?;
+        let pipe = dial(&route, identity, &host).map_err(|e| RemoteError::Failed(e.to_string()))?;
+        return connect_known_on(pipe, address, &pinned, identity, device).map_err(pair_error);
+    }
     let Some((alias, port)) = ssh_path(address) else {
         return connect_known(address, store, identity, device).map_err(pair_error);
     };
@@ -168,6 +214,12 @@ pub fn forget_paired(address: &str) -> Result<bool, RemoteError> {
 pub fn begin_pairing(address: &str, code: &str) -> Result<PendingPairing, RemoteError> {
     let (_, identity) = window_store()?;
     let device = default_device_name();
+    if let Some((route, host)) = relay_path(address) {
+        let pipe =
+            dial(&route, &identity, &host).map_err(|e| RemoteError::Failed(e.to_string()))?;
+        return start_pairing_on(pipe, address, code, Some(&host), &identity, &device)
+            .map_err(pair_error);
+    }
     match ssh_path(address) {
         Some((alias, port)) => {
             let SshPipe { pipe, said } = ssh_pipe(alias, port)?;
@@ -190,7 +242,34 @@ pub fn add_path(address: &str, path: &str) -> Result<bool, RemoteError> {
     let spec = crate::HostSpec::parse(&format!("paired://{path}"))?;
     let path = spec.label();
     let path = path.trim_start_matches("paired://");
-    window_list()?.add_path(address, path).map_err(key_error)
+    add_path_in(&window_list()?, address, path)
+}
+
+/// [`add_path`] on a given store: a relay path is added only for the host its `h` names.
+fn add_path_in(store: &Store, address: &str, path: &str) -> Result<bool, RemoteError> {
+    if let Some((_, host)) = relay_path(path) {
+        match store.host_key(address).map_err(key_error)? {
+            None => return Ok(false),
+            Some(pinned) if pinned != host => {
+                return Err(RemoteError::Failed(format!(
+                    "the relay path names the host key {} but {address} is {}; not added",
+                    fingerprint(&host),
+                    fingerprint(&pinned)
+                )));
+            }
+            Some(_) => {}
+        }
+    }
+    store.add_path(address, path).map_err(key_error)
+}
+
+/// This device's public key as 64 hex digits and its fingerprint, for a relay's allow list
+/// (`SPEC-0324` v5 behaviour 7f). The key is created on first use; the private key never leaves
+/// the store.
+pub fn device_key() -> Result<(String, String), RemoteError> {
+    let (_, identity) = window_store()?;
+    let hex = identity.public.iter().map(|b| format!("{b:02x}")).collect();
+    Ok((hex, fingerprint(&identity.public)))
 }
 
 /// The accepting side's store (paired devices).
@@ -264,13 +343,52 @@ pub fn device_log(fingerprint: Option<&str>, limit: usize) -> Result<Vec<Value>,
     ))
 }
 
-/// Whether remote access is on and how many devices are paired.
+/// Whether remote access is on, how many devices are paired, the relay attachment and the
+/// listeners of this process's windows (`SPEC-0376` behaviour 13).
 pub fn access_status() -> Result<Value, RemoteError> {
-    let (store, _) = serve_store()?;
+    let (store, state) = serve_store()?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
     Ok(json!({
         "access_off": store.access_off().map_err(key_error)?,
         "devices": store.devices().map_err(key_error)?.len(),
+        "relay": relay_status_in(&state.join("remote"), now),
+        // The listeners of this process's windows (`SPEC-0376` behaviour 13).
+        "windows": crate::accept::window_listeners()
+            .into_iter()
+            .map(|w| json!({
+                "address": w.addr.to_string(),
+                "network": w.network,
+                "pairing": w.pairing,
+                "connected": w.devices,
+            }))
+            .collect::<Vec<_>>(),
     }))
+}
+
+/// A status not rewritten for this long belongs to a process that ended (`SPEC-0324` v7 7i).
+const RELAY_STALE_SECS: u64 = 15;
+
+/// The relay attachment of a running `serve --pair` from its `relay-status.json` in `dir`
+/// (`SPEC-0324` v7 behaviour 7i): `null` without one; only the known fields are passed on.
+fn relay_status_in(dir: &std::path::Path, now: u64) -> Value {
+    let Ok(text) = std::fs::read_to_string(dir.join("relay-status.json")) else {
+        return Value::Null;
+    };
+    let Ok(v) = serde_json::from_str::<Value>(&text) else {
+        return json!({ "error": "relay-status.json is unreadable" });
+    };
+    let updated = v["updated"].as_u64().unwrap_or(0);
+    json!({
+        "relay": v["relay"].as_str(),
+        "relay_key_fingerprint": v["relay_key_fingerprint"].as_str(),
+        "waiting_hops": v["waiting_hops"].as_u64(),
+        "joined": v["joined"].as_u64(),
+        "last_error": v["last_error"].as_str(),
+        "updated": updated,
+        "stale": now.saturating_sub(updated) > RELAY_STALE_SECS,
+    })
 }
 
 /// Switches remote access off: a running listener closes within a second (`SPEC-0324` 11).
@@ -437,6 +555,55 @@ impl PairedProject {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_relay_status_is_passed_on_known_fields_only_and_ages() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(relay_status_in(dir.path(), 100), Value::Null);
+        let file = dir.path().join("relay-status.json");
+        std::fs::write(
+            &file,
+            r#"{"relay":"r:47200","relay_key_fingerprint":"SHA256:x","waiting_hops":2,"joined":3,"last_error":null,"updated":100,"other":"kept out"}"#,
+        )
+        .unwrap();
+        let fresh = relay_status_in(dir.path(), 115);
+        assert_eq!(fresh["relay"], "r:47200");
+        assert_eq!(
+            (fresh["waiting_hops"].as_u64(), fresh["joined"].as_u64()),
+            (Some(2), Some(3))
+        );
+        assert_eq!(fresh["stale"], false);
+        assert!(fresh.get("other").is_none());
+        assert_eq!(relay_status_in(dir.path(), 116)["stale"], true);
+        std::fs::write(&file, "{").unwrap();
+        assert!(relay_status_in(dir.path(), 116)["error"].is_string());
+    }
+
+    #[test]
+    fn relay_paths_are_added_only_for_the_host_they_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        let store = Store::open_file(Side::Window, &root.join("remote")).unwrap();
+        let host = [3u8; 32];
+        store.add_host("nas:47100", &host).unwrap();
+        let path = |h: &str| format!("relay.example:47200@relay?k={}&h={h}", "0a".repeat(32));
+        let (route, named) = relay_path(&path(&"03".repeat(32))).unwrap();
+        assert_eq!(
+            (route.address.as_str(), route.key, named),
+            ("relay.example:47200", [10; 32], host)
+        );
+        assert_eq!(relay_path("nas:47100"), None);
+        let other = add_path_in(&store, "nas:47100", &path(&"04".repeat(32))).unwrap_err();
+        assert!(other.to_string().contains("not added"), "{other}");
+        assert!(!add_path_in(&store, "gone:1", &path(&"03".repeat(32))).unwrap());
+        assert!(add_path_in(&store, "nas:47100", &path(&"03".repeat(32))).unwrap());
+        assert_eq!(store.host_key(&path(&"03".repeat(32))).unwrap(), Some(host));
+    }
 
     #[test]
     fn ak9_restrict_only_narrows_and_keeps_view() {

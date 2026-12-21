@@ -209,6 +209,53 @@ fn ak20_undo_and_redo_step_through_the_phones_changes_only() {
     project.disconnect();
 }
 
+/// Behaviour 18: the phone's change is computed on the text it was made on, also when another
+/// client's change arrives while it is sent. Another client types at the start all the time
+/// while the phone adds lines to what it shows; every line of both ends up whole.
+#[test]
+fn ak20_changes_that_cross_the_phones_keep_both() {
+    let (host, _core, project) = opened(&[Right::View, Right::Edit]);
+    let editor = Arc::clone(&project)
+        .open_editor("README.md".to_owned())
+        .unwrap();
+    let typing = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let other = {
+        let (backend, typing) = (host.backend.clone(), Arc::clone(&typing));
+        std::thread::spawn(move || {
+            let mut typed = 0usize;
+            while typing.load(std::sync::atomic::Ordering::Relaxed) {
+                backend
+                    .host_edit("README.md", "host", &[insert(0, "Z")])
+                    .unwrap();
+                typed += 1;
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            typed
+        })
+    };
+    let mut lines = String::new();
+    for i in 0..200 {
+        let shown = editor.text().unwrap();
+        let line = format!("phone line {i}\n");
+        lines.push_str(&line);
+        editor.set_text(format!("{shown}{line}")).unwrap();
+    }
+    typing.store(false, std::sync::atomic::Ordering::Relaxed);
+    let typed = other.join().unwrap();
+    let whole = |t: &str| t.chars().filter(|c| *c == 'Z').count() == typed;
+    assert!(
+        eventually(|| whole(&editor.text().unwrap())),
+        "{}",
+        editor.text().unwrap()
+    );
+    assert_eq!(
+        editor.text().unwrap().replace('Z', ""),
+        format!("{README}{lines}"),
+        "the phone's lines are whole and in order"
+    );
+    project.disconnect();
+}
+
 fn insert(at: usize, text: &str) -> Op {
     Op {
         at,

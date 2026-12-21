@@ -191,7 +191,10 @@ impl SettingsView {
                     .child(keyboard),
             )
             .children(notes.into_iter().enumerate().map(|(i, n)| {
+                // Wrapped to the page's width (hand test 223).
                 div()
+                    .w_full()
+                    .min_w_0()
                     .text_xs()
                     .text_color(c(p.ui_dim))
                     .relative()

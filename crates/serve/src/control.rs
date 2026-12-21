@@ -96,9 +96,18 @@ mod unix {
             }
             let _ = std::fs::remove_file(&path);
         }
-        let listener = UnixListener::bind(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))
-            .map_err(|e| format!("{}: {e}", path.display()))?;
+        // The socket appears under its name only when it is 0600 and listening: bound under a
+        // name no client looks for, made private, then renamed into place. A client that finds
+        // `serve-<port>.sock` never meets the moment between bind and chmod.
+        let fresh = dir.join(format!(".serve-{port}.new"));
+        let _ = std::fs::remove_file(&fresh);
+        let failed = |e: std::io::Error| {
+            let _ = std::fs::remove_file(&fresh);
+            format!("{}: {e}", path.display())
+        };
+        let listener = UnixListener::bind(&fresh).map_err(failed)?;
+        std::fs::set_permissions(&fresh, std::fs::Permissions::from_mode(0o600)).map_err(failed)?;
+        std::fs::rename(&fresh, &path).map_err(failed)?;
         let stop = Arc::new(AtomicBool::new(false));
         let stopped = Arc::clone(&stop);
         std::thread::spawn(move || {

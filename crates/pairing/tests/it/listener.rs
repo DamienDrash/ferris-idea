@@ -9,8 +9,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use ferris_idea_pairing::{
-    Console, Identity, Limits, ListenError, ListenOptions, PairError, Side, Store, Timing,
-    connect_known, fingerprint, listen, start_pairing,
+    Console, Identity, Limits, ListenError, ListenOptions, PairError, Pipe, Side, Store, Timing,
+    connect_known, connect_known_on, fingerprint, listen, start_pairing, start_pairing_on,
 };
 use ferris_idea_session::{Backend, BackendConfig, ClientSession, Connection, ErrorCode, Right};
 use serde_json::json;
@@ -197,6 +197,11 @@ fn ak16_pair_open_edit_save_and_resume() {
     // The audit log names the device, not the listener.
     let audit = std::fs::read_to_string(h.state.join("remote/audit.jsonl")).unwrap_or_default();
     assert!(audit.contains(&format!("device:{}", fingerprint(&id.public))));
+    // The pairing itself is an audit line of the server (SPEC-0385 behaviour 52).
+    assert!(
+        audit.contains("\"method\":\"device.pair\"") && audit.contains("rights view,edit"),
+        "{audit}"
+    );
 }
 
 #[test]
@@ -566,6 +571,14 @@ fn ak9_sec3_revocation_closes_the_session_and_blocks_new_ones() {
     assert!(refused);
     // A restored old list cannot bring it back: the revocation is kept with the list.
     assert!(host_store.is_revoked(&fp).unwrap());
+    // The ended sessions are an audit line of the server (SPEC-0385 behaviour 52).
+    let audit = std::fs::read_to_string(h.state.join("remote/audit.jsonl")).unwrap_or_default();
+    assert!(
+        audit
+            .lines()
+            .any(|l| l.contains("device.revoked") && l.contains(&fp)),
+        "{audit}"
+    );
 }
 
 #[test]
@@ -685,4 +698,326 @@ fn ak14_sec14_paths_outside_and_oversized_frames_are_refused() {
     frame.extend_from_slice(&huge);
     c.send_raw(frame);
     assert!(wait(Duration::from_secs(3), || !c.alive()));
+}
+
+fn fast_backoff() -> Timing {
+    // Refused attempts start a backoff for 127.0.0.1; these tests do not check it.
+    Timing {
+        backoff: Duration::from_millis(5),
+        backoff_cap: Duration::from_millis(5),
+        ..Timing::default()
+    }
+}
+
+/// Unspecified and IPv4-mapped addresses are not loopback: without `--allow-network` the listener
+/// refuses them before it reads or creates a key, makes a pairing code or binds anything
+/// (`SPEC-0321` behaviour 13, AK-10; `SPEC-0324` behaviour 1).
+#[test]
+fn ak10_wildcard_and_mapped_addresses_need_the_switch_and_start_nothing() {
+    for addr in [
+        "0.0.0.0:47100",
+        "[::]:47100",
+        "[::ffff:127.0.0.1]:47100",
+        "[::ffff:0.0.0.0]:47100",
+    ] {
+        let (_d, root) = scratch();
+        let dir = root.join("remote");
+        let store = Store::open_file(Side::Serve, &dir).unwrap();
+        let console = Arc::new(TestConsole {
+            confirm: true,
+            grant: vec![],
+            slow_rights: Duration::ZERO,
+            slow_confirm: Mutex::new(Duration::ZERO),
+            lines: Mutex::new(Vec::new()),
+        });
+        let e = listen(
+            ListenOptions {
+                addr: addr.parse().unwrap(),
+                allow_network: false,
+                new_device: true,
+                qr: false,
+                timing: Timing::default(),
+                limits: Limits::default(),
+            },
+            store,
+            Backend::new(BackendConfig::default()),
+            console.clone(),
+        )
+        .err()
+        .unwrap_or_else(|| panic!("{addr} was accepted without --allow-network"));
+        assert!(matches!(e, ListenError::NotLoopback(_)), "{addr}: {e}");
+        assert!(walk(&dir).is_empty(), "{addr}: {:?}", walk(&dir));
+        assert!(
+            console.lines.lock().unwrap().is_empty(),
+            "{addr}: {:?}",
+            console.lines.lock().unwrap()
+        );
+    }
+}
+
+/// The pairing window serves one device: a second window that comes with the same code while the
+/// first one compares digits is refused, and once the first is stored the used code pairs no one
+/// else (`SPEC-0321` behaviour 17, AK-11, AK-13).
+#[test]
+fn ak11_one_device_at_a_time_and_a_used_code_pairs_no_second() {
+    let h = start(true, vec![Right::View], fast_backoff(), false);
+    let code = code_of(&h);
+    let addr = h.addr.to_string();
+    let (_ta, store_a, id_a) = window_store();
+    let (_tb, store_b, id_b) = window_store();
+    let first = start_pairing(&addr, &code, &id_a, "laptop").unwrap();
+    // The host compares digits with the first window now; it stays there until that window
+    // answers.
+    assert!(wait(Duration::from_secs(5), || {
+        h.console
+            .lines
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|l| l.starts_with("digits "))
+    }));
+    assert!(
+        start_pairing(&addr, &code, &id_b, "intruder").is_err(),
+        "a second window paired while the first compared digits"
+    );
+    first.confirm(&store_a).unwrap();
+    assert!(!h.running.pairing_open());
+    std::thread::sleep(Duration::from_millis(20));
+    assert!(
+        start_pairing(&addr, &code, &id_b, "intruder").is_err(),
+        "a used code paired a second window"
+    );
+    let host = Store::open_file(Side::Serve, &h.state.join("remote")).unwrap();
+    let devices = host.devices().unwrap();
+    assert_eq!(devices.len(), 1, "{devices:?}");
+    assert_eq!(devices[0].fingerprint, fingerprint(&id_a.public));
+    assert_eq!(store_a.hosts().unwrap().len(), 1);
+    assert!(store_b.hosts().unwrap().is_empty());
+}
+
+/// A TCP stream that keeps a copy of every byte the window sends, so a test can replay it as an
+/// attacker on the network would.
+struct Recorder {
+    stream: TcpStream,
+    sent: Arc<Mutex<Vec<u8>>>,
+}
+
+impl Recorder {
+    fn connect(addr: SocketAddr) -> (Self, Arc<Mutex<Vec<u8>>>) {
+        let stream = TcpStream::connect(addr).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        stream
+            .set_write_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let r = Self {
+            stream,
+            sent: Arc::clone(&sent),
+        };
+        (r, sent)
+    }
+}
+
+impl Read for Recorder {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.stream.read(buf)
+    }
+}
+
+impl Write for Recorder {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        let n = self.stream.write(buf)?;
+        self.sent.lock().unwrap().extend_from_slice(&buf[..n]);
+        Ok(n)
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.stream.flush()
+    }
+}
+
+impl Pipe for Recorder {
+    fn duplicate(&self) -> std::io::Result<Box<dyn Pipe>> {
+        Ok(Box::new(Self {
+            stream: self.stream.try_clone()?,
+            sent: Arc::clone(&self.sent),
+        }))
+    }
+    fn shut(&self) {
+        let _ = self.stream.shutdown(std::net::Shutdown::Both);
+    }
+    fn limit_reads(&self, limit: Duration) -> std::io::Result<()> {
+        self.stream.set_read_timeout(Some(limit))?;
+        self.stream.set_nodelay(true)
+    }
+}
+
+/// Sends `bytes` to the listener as one stream and returns what came back before it closed.
+fn replay(addr: SocketAddr, bytes: &[u8]) -> Vec<u8> {
+    let mut s = TcpStream::connect(addr).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(15))).unwrap();
+    // The listener may close before it has read everything; that is the point.
+    let _ = s.write_all(bytes);
+    let mut back = Vec::new();
+    let _ = s.read_to_end(&mut back);
+    back
+}
+
+fn refusals(console: &TestConsole) -> usize {
+    console
+        .lines
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|l| l.starts_with("refused a connection"))
+        .count()
+}
+
+/// A recorded connection of a paired window, replayed byte for byte, ends in the handshake: the
+/// listener's fresh ephemeral key makes the old third message fail, so the write it carried is not
+/// applied a second time (`SPEC-0321` AK-7, SEC-8).
+#[test]
+fn ak7_a_replayed_session_applies_nothing() {
+    let h = start(true, vec![Right::View, Right::Edit], fast_backoff(), false);
+    let (_t, store, id) = window_store();
+    pair(&h, &store, &id);
+    let pin = store.host_key(&h.addr.to_string()).unwrap().unwrap();
+
+    let (rec, sent) = Recorder::connect(h.addr);
+    let t = connect_known_on(rec, &h.addr.to_string(), &pin, &id, "laptop").unwrap();
+    let (c, _rx) = Connection::start(t);
+    c.call(
+        "session.hello",
+        json!({"protocol": "idecraft-session", "majors": [1], "build": "t", "client": "window",
+               "project": h.project.to_str().unwrap()}),
+        Duration::from_secs(5),
+    )
+    .unwrap();
+    c.call(
+        "fs.write",
+        json!({"path": "a.txt", "text": "one\n"}),
+        Duration::from_secs(5),
+    )
+    .unwrap();
+    assert_eq!(
+        std::fs::read_to_string(h.project.join("a.txt")).unwrap(),
+        "one\n"
+    );
+    std::fs::write(h.project.join("a.txt"), "two\n").unwrap();
+    let recorded = sent.lock().unwrap().clone();
+    assert!(
+        recorded.len() > 1616,
+        "only {} bytes recorded",
+        recorded.len()
+    );
+
+    let before = refusals(&h.console);
+    replay(h.addr, &recorded);
+    assert!(
+        wait(Duration::from_secs(10), || refusals(&h.console) > before),
+        "{:?}",
+        h.console.lines.lock().unwrap()
+    );
+    assert_eq!(
+        std::fs::read_to_string(h.project.join("a.txt")).unwrap(),
+        "two\n",
+        "the replayed write was applied"
+    );
+    let audit = std::fs::read_to_string(h.state.join("remote/audit.jsonl")).unwrap_or_default();
+    let writes = audit
+        .lines()
+        .filter(|l| l.contains("\"method\":\"fs.write\""))
+        .count();
+    assert_eq!(writes, 1, "{audit}");
+}
+
+/// A recorded pairing, replayed, pairs nothing: to the closed pairing window it gets no byte back,
+/// and to a new pairing window with another code it fails in the handshake and stores nothing
+/// (`SPEC-0321` AK-7, AK-13; behaviour 17).
+#[test]
+fn ak7_a_replayed_pairing_stores_nothing() {
+    let h = start(true, vec![Right::View], fast_backoff(), false);
+    let (_t, store, id) = window_store();
+    let (rec, sent) = Recorder::connect(h.addr);
+    let pending =
+        start_pairing_on(rec, &h.addr.to_string(), &code_of(&h), None, &id, "laptop").unwrap();
+    pending.confirm(&store).unwrap();
+    assert!(!h.running.pairing_open());
+    let recorded = sent.lock().unwrap().clone();
+    let host_devices = || {
+        Store::open_file(Side::Serve, &h.state.join("remote"))
+            .unwrap()
+            .devices()
+            .unwrap()
+            .len()
+    };
+    assert_eq!(host_devices(), 1);
+
+    // The window is closed: the old first message opens nothing and gets no reply.
+    let before = refusals(&h.console);
+    let back = replay(h.addr, &recorded);
+    assert!(back.is_empty(), "{} bytes came back", back.len());
+    assert!(wait(Duration::from_secs(10), || refusals(&h.console) > before));
+
+    // A new pairing window with another code: the replay fails in the handshake.
+    h.running.stop();
+    let console = Arc::new(TestConsole {
+        confirm: true,
+        grant: vec![Right::View],
+        slow_rights: Duration::ZERO,
+        slow_confirm: Mutex::new(Duration::ZERO),
+        lines: Mutex::new(Vec::new()),
+    });
+    let again = listen(
+        ListenOptions {
+            addr: "127.0.0.1:0".parse().unwrap(),
+            allow_network: false,
+            qr: false,
+            new_device: true,
+            timing: fast_backoff(),
+            limits: Limits::default(),
+        },
+        Store::open_file(Side::Serve, &h.state.join("remote")).unwrap(),
+        Backend::new(BackendConfig {
+            state_dir: Some(h.state.clone()),
+            folder: Some(h.project.clone()),
+            peer: "listener".into(),
+            ..BackendConfig::default()
+        }),
+        console.clone(),
+    )
+    .unwrap();
+    assert!(again.pairing_open());
+    replay(again.addr, &recorded);
+    assert!(
+        wait(Duration::from_secs(10), || refusals(&console) >= 1),
+        "{:?}",
+        console.lines.lock().unwrap()
+    );
+    let lines = console.lines.lock().unwrap().clone();
+    assert!(
+        !lines
+            .iter()
+            .any(|l| l.starts_with("digits ") || l.starts_with("paired ")),
+        "{lines:?}"
+    );
+    assert_eq!(host_devices(), 1);
+    again.stop();
+}
+
+/// A stop returns only once nothing listens on the address (`SPEC-0376` behaviour 12): checked
+/// right after it returns, many times over, so a socket closed later by the accept thread fails.
+#[test]
+fn a_stopped_listener_no_longer_accepts() {
+    for _ in 0..50 {
+        let h = start(true, vec![Right::View], Timing::default(), false);
+        h.running.stop_because("window-closed");
+        assert!(h.running.stopped());
+        assert!(
+            TcpStream::connect_timeout(&h.addr, Duration::from_millis(300)).is_err(),
+            "{} still accepts after the stop returned",
+            h.addr
+        );
+    }
 }

@@ -1,6 +1,15 @@
 # SPEC-0349: Agents conduct agents and exchange messages
 
-- **Version:** 2 · **Date:** 2026-11-24 (v2: an agent the person started in the window's Agents tab
+- **Version:** 3 · **Date:** 2026-12-16 (v3: open point 1 for starts — a hosted agent's own
+  server reaches the host that started it through a one-time link, and that host decides each
+  start with the agent's hosted id as the caller; behaviours 3b–3e, AK-1c–1e) · 2026-12-16 (v2.3: the owner's decision of 2026-12-16 „Sandbox
+  Erweiterung ist okay“, relayed by the coordinator, for open point 1: a hosted agent's sandbox may
+  connect to exactly one socket of its conductor's host and nothing else — SPEC-0347 v3.11
+  behaviour 9d; the start link through it follows in v3) · 2026-12-16 (v2.2, a fix: an MCP server started inside a hosted agent
+  starts no agent, behaviour 3a, AK-1b; before it, that server's own host counted the agent as a
+  fresh client at depth 0, past `max_depth`, `max_per_conductor` and the budget shares) ·
+  2026-12-15 (v2.1: open point 2, budgets per conductor, is closed by
+  SPEC-0348 v9.6 behaviours 62–65) · 2026-11-24 (v2: an agent the person started in the window's Agents tab
   may be steered by a caller holding the `agents` right, behaviour 6, AK-6; follow-up of SPEC-0357)
   · 2026-11-18 (v1)
 - **Sources:** `GEN` (process supervisors and message queues: an append-only record with retention,
@@ -47,6 +56,50 @@ added: `agent_wait`, `agent_message_send` and `agent_message_read`.
    start whose new depth would exceed `max_depth` is refused. (Hosted agents reach no Ferris IDEA tool
    yet, SPEC-0348 behaviour 14; the depth check is made for every caller so it already holds when
    they do, open point 1.) [ADR-0014 rule 5]
+3a. *Fix in v2.2.* An MCP server started inside a hosted agent starts no agent: every start through
+   it (`agent_host_start`, resumes and every other tool that starts an agent goes through the same
+   host) is refused with `refused: …` naming this behaviour, logged as refused like every call, and
+   its other tools keep working. The server is a process of its own whose host knows nothing of
+   the agent's conductor, so a start there would begin again at depth 0 with a budget of its own;
+   delegation by hosted agents waits for open point 1, where the conductor's host decides. The
+   process decides once, at its start, and fails closed: it refuses when the host started it with
+   `--hosted` (the argument of the server the host offers, SPEC-0348 behaviour 35), when on Linux
+   it runs with `NoNewPrivs` (set by every agent sandbox and never cleared), when a parent in its
+   process chain (at most 32, as `/bin/ps` lists them) is one of the host's hosted agent
+   processes, listed in a 0700 folder below the user's home as the user database names it (not
+   from the environment), and when that folder or the chain cannot be read. [ADR-0014 rule 5,
+   ADR-0023 rule 10]
+3b. *v3.* **The link.** When a start's plan offers the agent Ferris IDEA's MCP server (SPEC-0348
+   behaviour 35), the host that starts it first opens one Unix socket for it: in a new folder
+   `fi-l-<64 random bits>` of the system's temporary folder, made with mode 0700 (outside every
+   root of the agent's sandbox), the socket itself 0600. The plan's sandbox gets exactly the right
+   to connect to that socket (SPEC-0347 v3.11 behaviour 9d) and the server's arguments name it
+   (`--link <path>` after `--hosted`). A start that fails removes socket and folder; so does an
+   agent that ends before a connection came. Only the host sets this; no configuration and no
+   tool call does. [owner's decision 2026-12-16]
+3c. *v3.* **One connection, checked.** The host takes the first connection and at once removes the
+   socket and its folder, whatever follows: nobody connects twice. It then checks the peer as the
+   kernel names it (`getpeereid` and `LOCAL_PEERPID` on macOS, `SO_PEERCRED` on Linux): the same
+   user, and a process below the agent's own process in a parent chain of at most 32 as `/bin/ps`
+   lists it; a user or process that cannot be named, a chain that cannot be followed, or a process
+   outside the agent refuses. Only then is the link kept. Through it the server passes exactly
+   `agent_host_start`, `agent_host_prompt`, `agent_host_read` and `agent_host_stop` (never
+   `agent_host_respond`, D1), one line of JSON each way, at most 256 KiB, one call at a time;
+   anything else is refused. The host makes each call as one of its own tool calls with the
+   agent's hosted id as the caller: behaviours 3, 4 and 6, the conductor's budget share
+   (SPEC-0367 behaviour 11), the `agents` right and `max_agents` hold as for any caller, and the
+   call leaves its own line in the agent log, marked `"through": "link"`. [ADR-0014 rule 5,
+   ADR-0023 rule 10]
+3d. *v3.* **Inside the agent.** The server connects once, at its start, before it serves, and waits
+   at most 30 seconds for the host's greeting. Linked, it starts nothing itself (behaviour 3a holds
+   for its own host) and passes the four tools to the link.
+3e. *v3.* **A refused or broken link.** When the connection is refused, the socket is gone, the
+   greeting does not come or the link breaks, the agent cannot delegate for the rest of its
+   session: its server refuses every start with `refused: this agent cannot delegate for the rest
+   of its session: …` naming what failed, logged as refused like every call, and its other tools
+   keep working. The host logs a refused connection once (`"tool": "agent_link"`, the agent's
+   hosted id, the reason). Neither a refusal nor a log line carries the socket's path or a process
+   number.
 4. A start is refused when the caller conducts `max_per_conductor` running agents already, besides
    the host's own `max_agents` (SPEC-0348 behaviour 4). The checks and the start happen under one
    lock, so two calls at once cannot pass the cap together. [ADR-0014 rule 5]
@@ -110,6 +163,31 @@ added: `agent_wait`, `agent_message_send` and `agent_message_read`.
   `max_depth` (from a hosted agent at depth 1, and from a client with `max_depth = 0`) and beyond
   `max_per_conductor` is refused, ownership is checked, and client names become `mcp:` identities
   that cannot equal a hosted id (behaviours 1, 3, 4, 6).
+- **AK-1b** Given `ferris-idea mcp <folder> --hosted` with the `agents` right and a configured
+  agent, then `agent_host_start` is refused with the reason of behaviour 3a and logged as refused,
+  its other tools answer, and the same configuration through a server without the argument starts
+  the agent; the server the host offers carries the argument; a parent chain through a listed
+  hosted process, a folder that cannot be read and a chain that cannot be followed all refuse
+  (behaviour 3a).
+- **AK-1c** v3: a process below the agent's process is linked; the socket and its folder (0700,
+  socket 0600) are gone at once and a second connection finds nothing
+  (`agent_host::link::tests::a_process_below_the_agent_is_linked_once_and_a_replay_finds_no_socket`);
+  an agent that ends first leaves no socket (`…::an_agent_that_ends_first_leaves_no_socket`);
+  only the four tools pass (`…::only_a_conductors_tools_pass_the_link`,
+  `…::a_served_link_answers_each_request`) (behaviours 3b–3d).
+- **AK-1d** v3: a process outside the agent is refused, and neither its answer nor the host's
+  reason names the socket or a process number; the socket is gone after it
+  (`agent_host::link::tests::a_process_outside_the_agent_is_refused_and_the_socket_is_gone`)
+  (behaviours 3c, 3e).
+- **AK-1e** v3: given the host `ferris-idea mcp <folder>` and the fake ACP agent with the IDE's
+  tools in its sandbox, the agent's own server with the link has its start refused by the agent's
+  depth; a second server of the same agent is refused with the reason of behaviour 3e; with
+  `max_depth = 2` the delegate runs on the host under the agent as conductor at depth 2 and the
+  agent's second start is refused by `max_per_conductor`; with a budget share of 100 % the
+  agent's second start finds no share left; every linked call is logged under the agent's id with
+  `"through": "link"` and no log names the socket
+  (`start_link::a_hosted_agent_starts_agents_only_through_its_link_within_its_conductors_limits`,
+  macOS) (behaviours 3b–3e).
 - **AK-2** Given the message store, then a message is appended with a growing `seq` to a 0600 file
   in a 0700 folder beside the grant file, a text with a secret is refused and nothing is stored,
   bad recipients, kinds and texts are refused, the caller sees only its own messages, and retention
@@ -140,9 +218,17 @@ added: `agent_wait`, `agent_message_send` and `agent_message_read`.
 ## Open points (integration)
 1. **Hosted agents as conductors.** When a hosted agent gets Ferris IDEA's MCP server in its session
    (SPEC-0348 open point 4), its caller identity is its hosted id, bound by Ferris IDEA to its
-   session, not a name it declares; behaviour 3 then limits its depth.
-2. **Budgets (M19.7).** `agent_host_start` will also check the conductor's budget and the models it
-   may use.
+   session, not a name it declares; behaviour 3 then limits its depth. v2.3: the owner decided on
+   2026-12-16 („Sandbox Erweiterung ist okay“, relayed by the coordinator, his answer to whether
+   one connect-only path is fine) that the sandbox may give a hosted agent exactly one
+   connect-only path, to a socket of the host that started it (SPEC-0347 v3.11 behaviour 9d); the
+   host sets it alone, it is never configurable, and the agent can neither bind nor replace it.
+   Through it the conductor's host decides every start (v3, behaviours 3b–3e). Still open: a
+   hosted agent reading its own messages (open point 3) and calling the IDE's other tools
+   through its conductor's host.
+2. **Budgets (M19.7).** Closed for budgets in v2.1: the host caps the use of each conductor's
+   agents and of all agents (SPEC-0348 v9.6 behaviours 62–65). Still open: the models a
+   conductor may use.
 3. **Delivering messages.** A hosted agent cannot read the store yet; its conductor passes a message
    on in a prompt. With open point 1 it reads its own messages.
 4. **Several Ferris IDEA processes.** Two processes (the window and a stdio server) on one workspace

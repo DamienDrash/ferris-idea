@@ -430,3 +430,62 @@ async fn file_and_test_targets_and_bad_arguments() {
         );
     }
 }
+
+/// SPEC-0343 AK-4b: the pack holds the memory entries relevant to its target, each with its
+/// origin line, after the rules; unrelated entries stay out.
+#[tokio::test]
+async fn pack_holds_relevant_memory_with_its_origin() {
+    let (mut client, root) = connect_custom(&[], |s, _| s).await;
+    if !project(&root) {
+        return;
+    }
+    for (layer, text) in [
+        ("project", "calc add swaps its arguments since February"),
+        ("session", "twice calls add"),
+        ("user", "unrelated preference about fonts"),
+    ] {
+        let wrote = client
+            .call(
+                "memory_write",
+                json!({"layer": layer, "kind": "pitfall", "text": text, "dry_run": false}),
+            )
+            .await;
+        assert!(!is_error(&wrote), "{wrote}");
+    }
+    let pack = json_text(
+        &client
+            .call(
+                "context_for",
+                json!({"path": "src/calc.py", "line": 0, "character": 4, "language_servers": OFF}),
+            )
+            .await,
+    );
+    let memory = pieces(&pack, "memory");
+    assert_eq!(ids(&memory), ["memory:m1", "memory:s1"], "{pack}");
+    let first = memory[0]["content"].as_str().unwrap();
+    assert!(
+        first.starts_with("[memory project pitfall m1 · trust "),
+        "{first}"
+    );
+    assert!(first.contains("· by agent test 0 ·"), "{first}");
+    assert!(first.ends_with("\ncalc add swaps its arguments since February"));
+    assert_eq!(memory[0]["source"]["tool"], "memory_recall");
+    assert_eq!(memory[0]["untrusted"], true);
+    let rank = |kind: &str| {
+        pieces(&pack, kind)
+            .iter()
+            .map(|p| p["rank"].as_u64().unwrap())
+            .max()
+    };
+    assert!(rank("rule") < memory[0]["rank"].as_u64(), "{pack}");
+    assert!(!pack.to_string().contains("fonts"));
+    let only = json_text(
+        &client
+            .call(
+                "context_for",
+                json!({"path": "src/main.py", "include": ["memory"], "language_servers": OFF}),
+            )
+            .await,
+    );
+    assert!(only["pieces"].as_array().unwrap().is_empty(), "{only}");
+}

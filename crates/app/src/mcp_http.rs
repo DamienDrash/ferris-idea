@@ -301,9 +301,116 @@ pub fn tooltip_report() -> TooltipReport {
     }
 }
 
+/// The window's MCP side for its paired devices (the `ui` family, `SPEC-0324` v10 behaviour 8b;
+/// agent tools, `SPEC-0376` v1.3 behaviour 9a): set once by [`install`], with the folder of the
+/// user's settings.
+static DEVICE_WINDOW: OnceLock<(Arc<Bridge>, Option<PathBuf>)> = OnceLock::new();
+
+/// The window's MCP server for its paired devices, as the window's own `local://` backends get it
+/// after the host checked the device's grants:
+/// - the `ui` family (`SPEC-0324` v10 behaviour 8b): the UI driver tool runs with the device's
+///   grants only, never the grant file's, and nothing is asked in the window;
+/// - agent tools (`mcp.*`, `capabilities.*`; `SPEC-0376` v1.3 behaviour 9a): the tool runs as the
+///   device with the person's agent rights, writes go through the window's editors, and hybrid
+///   mode holds them for review.
+///
+/// The window's own session has the window's MCP server and is refused here, except for listing
+/// the capabilities, which changes nothing.
+pub struct DeviceBridge;
+
+impl DeviceBridge {
+    fn window() -> Result<ferris_idea_mcp::device_window::DeviceWindow, String> {
+        let Some((bridge, settings)) = DEVICE_WINDOW.get() else {
+            return Err("unavailable: the window serves no MCP tools yet".into());
+        };
+        let window: Arc<dyn Window> = bridge.clone();
+        Ok(ferris_idea_mcp::device_window::DeviceWindow {
+            window,
+            settings: settings.clone(),
+        })
+    }
+}
+
+impl ferris_idea_host::McpBridge for DeviceBridge {
+    fn tools(&self, root: &Path) -> Result<serde_json::Value, String> {
+        Self::window()?.tools(root)
+    }
+
+    fn call(
+        &self,
+        root: &Path,
+        tool: &str,
+        arguments: serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        // `capabilities.list` lists for every caller; nothing else runs for the window itself.
+        if tool != "capabilities" {
+            return Err(
+                "denied: only a paired device's call reaches the window's tools here".into(),
+            );
+        }
+        Self::window()?.call_as(root, "ferris-idea-window", tool, arguments)
+    }
+
+    fn call_as(
+        &self,
+        root: &Path,
+        caller: &str,
+        tool: &str,
+        arguments: serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        Self::window()?.call_as(root, caller, tool, arguments)
+    }
+
+    fn capability(&self, name: &str) -> Option<serde_json::Value> {
+        // Ids and aliases are `domain.verb`; tool names have no dot.
+        if !name.contains('.') {
+            return None;
+        }
+        let found = ferris_idea_mcp::capabilities::resolve(name)?;
+        let c = found.capability;
+        let mut v = serde_json::json!({
+            "id": c.id,
+            "tool": c.tool,
+            "version": c.version.to_string(),
+        });
+        if let Some(notice) = found.deprecated() {
+            v["deprecated"] = notice;
+        }
+        Some(v)
+    }
+
+    fn contract(&self, name: &str) -> Option<serde_json::Value> {
+        ferris_idea_mcp::device_window::contract_of(name)
+    }
+
+    fn call_for_device(
+        &self,
+        root: &Path,
+        caller: &str,
+        grants: &[ferris_idea_session::Right],
+        tool: &str,
+        arguments: serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        let Some((bridge, settings)) = DEVICE_WINDOW.get() else {
+            return Err("unavailable: the window serves no UI driver yet".into());
+        };
+        let window: Arc<dyn Window> = bridge.clone();
+        ferris_idea_mcp::ui_for_device(
+            root,
+            window,
+            settings.as_ref().map(|d| d.join("settings.toml")),
+            caller,
+            &ferris_idea_host::agent_rights_of(grants),
+            tool,
+            arguments,
+        )
+    }
+}
+
 /// Starts serving when the setting allows it and follows the setting and new project windows.
 pub fn install(discovery_dir: Option<PathBuf>, cx: &mut App) {
     let bridge = Arc::new(Bridge::default());
+    let _ = DEVICE_WINDOW.set((bridge.clone(), discovery_dir.clone()));
     cx.set_global(McpHttp {
         server: None,
         discovery_dir,
@@ -741,6 +848,20 @@ fn welcome(action: &str, path: Option<&Path>, cx: &mut App) -> Result<serde_json
 
 #[cfg(test)]
 mod tests {
+    /// SPEC-0376 v1.3 AK-9: the window's own session reaches no agent tool through the device
+    /// bridge; only listing the capabilities, which changes nothing, passes the bridge.
+    #[test]
+    fn the_windows_own_session_is_refused_the_device_tools() {
+        use ferris_idea_host::McpBridge;
+        let root = std::env::temp_dir();
+        for tool in ["create_file", "replace_text_in_file", "agent_host_start"] {
+            let e = super::DeviceBridge
+                .call(&root, tool, serde_json::json!({}))
+                .unwrap_err();
+            assert!(e.starts_with("denied"), "{tool}: {e}");
+        }
+    }
+
     use super::*;
     use ferris_idea_mcp::window::Scope;
 

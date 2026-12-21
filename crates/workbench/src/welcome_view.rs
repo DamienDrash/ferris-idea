@@ -545,11 +545,14 @@ impl WelcomeView {
             }
             SettingsEvent::RunInTerminal(_)
             | SettingsEvent::TypeInTerminal(_)
-            | SettingsEvent::OpenClaudeCode => {
+            | SettingsEvent::ConnectClaudeAgent => {
                 self.note = Some(t!("welcome-note-terminal-needs-project"));
             }
             // Nothing of a project is open here.
-            SettingsEvent::TrustChanged | SettingsEvent::InspectionsChanged => {}
+            SettingsEvent::TrustChanged
+            | SettingsEvent::InspectionsChanged
+            | SettingsEvent::FindAgents
+            | SettingsEvent::EditAgentConfiguration(_) => {}
         }
         cx.notify();
     }

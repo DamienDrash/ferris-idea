@@ -1,6 +1,6 @@
 # SPEC-0072: Code completion in the editor
 
-- **Version:** 23 · **Date:** 2026-11-26 (v23: Surround with Live Template offers the custom
+- **Version:** 24 · **Date:** 2026-12-21 (v24: the 300 ms of behaviour 56 count reading files, not listing them, and every list reads at least one file, so a slow listing or a loaded machine still marks names a little later instead of never, AK-42); 2026-11-26 (v23: Surround with Live Template offers the custom
   folding comments around the selected lines, behaviour 58, AK-44; Dump Lookup Element Weights
   copies the order keys of the open list, behaviour 59, AK-45; thirteenth package of
   docs/research/KEYMAP_COVERAGE.md); 2026-11-24 (v22: Insert Live Template lists the templates named by an
@@ -440,6 +440,9 @@ editor.
 56. **v21 – The project's names first among equals:** each item whose name the project declares
     is marked with where: `file` when the edited file declares it, else `project` when another
     project file of the same extension declares it (at most 2000 files, read for at most 300 ms;
+    **v24:** the time counts from the first file read, after the project's files are listed, and
+    every list reads at least one file not yet known, so the names come in over the next lists
+    even when listing or the machine is slow;
     each file's names kept by its modification time and size, so a second list reads only the
     changed files). Keywords, snippets and text items are never marked. The list and
     `complete_code` (`declared_in`) order the items first by the server's rank class, then the

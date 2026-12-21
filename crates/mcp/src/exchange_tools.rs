@@ -119,7 +119,7 @@ pub struct ThemesArgs {
 #[tool_router(router = exchange_router, vis = "pub(crate)")]
 impl IdeServer {
     #[tool(
-        description = "Project folders this user opened recently in Ferris IDEA, most recent first, as listed in the window's project popup (folders that no longer exist are left out). They lie outside this workspace, so the tool needs the user-granted `recent-projects` right; without it the call is refused with \"not granted\" and the right's name. Every read is written to the local agent log, with the number of folders, never their paths."
+        description = "Project folders this user opened recently in Ferris IDEA, most recent first, as listed in the window's project popup (folders that no longer exist are left out). They lie outside this workspace, so the tool needs the `recent-projects` right; without it the call is refused with \"not granted\" and the right's name. Every read is written to the local agent log, with the number of folders, never their paths."
     )]
     async fn recent_projects(&self) -> Result<CallToolResult, McpError> {
         // The folders of other projects lie outside the workspace (SPEC-0094 v9 behaviour 23).

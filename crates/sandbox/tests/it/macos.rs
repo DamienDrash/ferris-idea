@@ -2,7 +2,7 @@
 
 use std::net::TcpListener;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use ferris_idea_sandbox::Policy;
 
@@ -96,6 +96,103 @@ fn listen_loopback_lets_the_process_listen_and_connect_to_itself() {
     let actions = vec!["listen:127.0.0.1".to_owned()];
     let r = run(closed, &actions).unwrap();
     assert!(r[&actions[0]].starts_with("denied bind"), "{r:?}");
+}
+
+/// SPEC-0347 v3.10 AK-21: with `unix_socket` the process binds and connects to exactly that
+/// socket below its write root; another socket in the same root, a socket another process
+/// listens on outside the sandbox and a keychain file stay closed. Without the key the named
+/// socket is closed too. The keychain file is a throwaway of this test, never the person's own.
+#[test]
+fn unix_socket_opens_exactly_one_socket_and_no_keychain() {
+    let work = tempfile::tempdir_in("/tmp").unwrap();
+    let work_dir = std::fs::canonicalize(work.path()).unwrap();
+    let outside = tempfile::tempdir_in("/tmp").unwrap();
+    let out_dir = std::fs::canonicalize(outside.path()).unwrap();
+    let listened = out_dir.join("o.sock");
+    let _listener = std::os::unix::net::UnixListener::bind(&listened).unwrap();
+    let keychains = out_dir.join("Library/Keychains");
+    std::fs::create_dir_all(&keychains).unwrap();
+    let keychain = keychains.join("login.keychain-db");
+    std::fs::write(&keychain, "not a keychain").unwrap();
+    let own = work_dir.join("adapter.sock");
+    let with = |socket: Option<PathBuf>| {
+        Policy {
+            read: vec![exe_dir()],
+            write: vec![work_dir.clone()],
+            unix_socket: socket,
+            ..Policy::default()
+        }
+        .validate(std::env::var_os("HOME").map(PathBuf::from).as_deref())
+        .unwrap()
+    };
+    let actions = vec![
+        format!("unix:{}", own.display()),
+        format!("unix:{}", work_dir.join("other.sock").display()),
+        format!("reach:{}", listened.display()),
+        format!("read:{}", keychain.display()),
+    ];
+    // The socket as the adapter names it, through the `/tmp` link, is the same one.
+    let linked = Path::new("/tmp")
+        .join(work.path().file_name().unwrap())
+        .join("adapter.sock");
+    let actions_linked = vec![format!("unix:{}", linked.display())];
+    let r = run(with(Some(own.clone())), &actions).expect("sandbox-exec is available on macOS");
+    assert_eq!(r[&actions[0]], "ok", "{r:?}");
+    assert!(r[&actions[1]].starts_with("denied bind"), "{r:?}");
+    assert!(r[&actions[2]].starts_with("denied connect"), "{r:?}");
+    assert!(r[&actions[3]].starts_with("denied"), "{r:?}");
+    let r = run(with(Some(linked.clone())), &actions_linked).unwrap();
+    assert_eq!(r[&actions_linked[0]], "ok", "{r:?}");
+    let r = run(with(None), &actions[..1]).unwrap();
+    assert!(r[&actions[0]].starts_with("denied bind"), "{r:?}");
+}
+
+/// SPEC-0347 v3.11 AK-22: with `connect_socket` a sandboxed process connects to exactly the
+/// host's socket, named directly or through the `/tmp` link, while it can neither remove nor bind
+/// that path nor reach another socket listening in the same folder; without the key the host's
+/// socket is closed too. The socket is still there afterwards.
+#[test]
+fn connect_socket_reaches_only_the_host_socket_and_cannot_replace_it() {
+    let work = tempfile::tempdir_in("/tmp").unwrap();
+    let work_dir = std::fs::canonicalize(work.path()).unwrap();
+    let host = tempfile::tempdir_in("/tmp").unwrap();
+    let host_dir = std::fs::canonicalize(host.path()).unwrap();
+    let socket = host_dir.join("h.sock");
+    // A connection completes into the listener's backlog; nobody needs to accept it.
+    let _listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    let other = host_dir.join("o.sock");
+    let _other = std::os::unix::net::UnixListener::bind(&other).unwrap();
+    let with = |connect: Option<PathBuf>| {
+        Policy {
+            read: vec![exe_dir()],
+            write: vec![work_dir.clone()],
+            connect_socket: connect,
+            ..Policy::default()
+        }
+        .validate(std::env::var_os("HOME").map(PathBuf::from).as_deref())
+        .unwrap()
+    };
+    let linked = Path::new("/tmp")
+        .join(host.path().file_name().unwrap())
+        .join("h.sock");
+    let actions = vec![
+        format!("reach:{}", socket.display()),
+        format!("reach:{}", linked.display()),
+        format!("reach:{}", other.display()),
+        format!("unix:{}", socket.display()),
+    ];
+    let r = run(with(Some(socket.clone())), &actions).expect("sandbox-exec is available on macOS");
+    assert_eq!(r[&actions[0]], "ok", "{r:?}");
+    assert_eq!(r[&actions[1]], "ok", "{r:?}");
+    assert!(r[&actions[2]].starts_with("denied connect"), "{r:?}");
+    assert!(r[&actions[3]].starts_with("denied bind"), "{r:?}");
+    use std::os::unix::fs::FileTypeExt;
+    assert!(
+        std::fs::metadata(&socket).unwrap().file_type().is_socket(),
+        "the host's socket is still there"
+    );
+    let r = run(with(None), &actions[..1]).unwrap();
+    assert!(r[&actions[0]].starts_with("denied connect"), "{r:?}");
 }
 
 /// SPEC-0347 v3.9 AK-20: inside the sandbox `script` creates a new pseudo-terminal pair and runs

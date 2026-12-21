@@ -1,6 +1,14 @@
 # SPEC-0352: Tickets for people and agents — data model, storage, agent rights, search
 
-- **Version:** 7 · **Date:** 2026-12-07 (v7: the rest of M20.3 — stages over adjacent Kanban
+- **Version:** 9 · **Date:** 2026-12-14 (v9: PDF as a third export format, written by Ferris
+  IDEA itself as text pages without scripts, links, forms or attachments, in the window and over
+  `board_export`; behaviours 129–133, AK-44 and AK-45); 2026-12-13 (v8: the rest of M20.2 — attachments as files in the
+  item's folder, copied in by a person or an agent, scanned for secrets, never opened or run;
+  costs of the linked agent sessions per currency from the session history and the results of
+  linked test runs from the test history, unknown values never shown as zero; findings filed by
+  agents with a fingerprint, so the same finding found again comments the open item instead of
+  filing it twice; MCP `ticket_attach`, `ticket_finding`, `link_session`; behaviours 117–128,
+  AK-40 to AK-43); 2026-12-07 (v7: the rest of M20.3 — stages over adjacent Kanban
   columns with their own WIP limit, ranks as a planning field with reordering by dragging, and
   four more boards over the same items: Scrumban (Kanban over an iteration with a backlog column
   and a planning trigger), Lean (flow metrics as the cockpit counts them, value stream, cycle
@@ -38,7 +46,8 @@
   Find Action and the MCP tool `tool_windows`; behaviours 30–37, AK-10 to AK-12); 2026-11-18 (v1)
 - **Sources:** `GEN` (issue trackers and task graphs: kinds, states with a transition table,
   priority, assignee, labels, comments, dependencies, links to version control; time-ordered
-  identifiers; line-oriented text formats that merge well; v3: the boards of hosted trackers and
+  identifiers; line-oriented text formats that merge well; v9: `STD` ISO 32000-1 (PDF 1.4
+  subset: pages, the standard 14 fonts, WinAnsiEncoding); v3: the boards of hosted trackers and
   IDE task boards as their public documentation describes them — one column per status with its
   count and an optional limit, swimlanes by a field, a card moved to another column changes its
   status; v4: Scrum, Gantt and Eisenhower boards as common planning practice and the public
@@ -49,7 +58,8 @@
   statuses, ranked backlogs ordered by hand, Scrumban's planning trigger (order point), Lean's
   lead and cycle time, value stream and flow efficiency, percentiles of cycle times, Kaizen
   boards for improvements, roadmaps of epics and baselines of a schedule as common practice and
-  the public documentation of hosted trackers describe them); `STD` (UUID version 7 of RFC 9562,
+  the public documentation of hosted trackers describe them; v8: attachments of hosted trackers,
+  fingerprints that group repeated findings of code scanners); `STD` (UUID version 7 of RFC 9562,
   Crockford Base32, JSON Lines, TOML 1.0, Git's built-in `union` merge driver); ADR-0034 (tickets,
   boards and the project cockpit, accepted with this spec), ADR-0014 rule 2 (task graph),
   ADR-0021 (envelope; amended by ADR-0034 decision 3), ADR-0023 rules 7 and 12 (untrusted content),
@@ -69,7 +79,9 @@ Tickets tool window, read-only in v2; v3 adds editing by a person in the window 
 board, Kanban (M20.3); v4 adds the planning fields, iterations and the Scrum, Gantt and
 Eisenhower boards (M20.3); v6 adds the burnup chart, the Gantt arrows, the cumulative flow
 diagram (M20.3) and the export of the boards as CSV and Markdown (first part of M20.6); v7 completes
-M20.3 with stages, ranks, Scrumban, Lean, the to-do list with Gantt, the roadmap and baselines. The cockpit
+M20.3 with stages, ranks, Scrumban, Lean, the to-do list with Gantt, the roadmap and baselines;
+v8 completes M20.2 with attachment files, costs and test runs of an item and findings filed by
+agents. The cockpit
 follows in M20.4 (SPEC-0351).
 
 ## Behaviour
@@ -753,6 +765,112 @@ follows in M20.4 (SPEC-0351).
     start, finish, children, done, late by). `ticket_board`'s `set_view` takes `scrumban`, `lean`,
     `todo` and `roadmap`. [ADR-0009, ADR-0008]
 
+### Attachments as files (v8)
+117. **Attachment files** live in the item's folder: `<store>/items/<id>/attachments/<name>`. A
+    person adds one with **Attach File…** in the detail (a file chooser), an agent with the MCP
+    tool `ticket_attach` (`key`, `path`: a file inside the workspace written as for an
+    `attachment` link, behaviour 6). Only a regular file is copied: a folder, a symbolic link (also
+    one on the way) and, for an agent, anything outside the workspace are refused. The name is the
+    file's own name: 1 to 120 characters of letters, digits, `.`, `-`, `_` and space, not starting
+    with `.`; another name is refused with the rule, and a name the item already has is refused,
+    so an attachment never changes once added. At most 10 MiB per file and 20 files and 50 MiB per
+    item. [GEN, ADR-0034 decision 2]
+118. **Secrets:** a file that is UTF-8 text is scanned as behaviour 17 scans ticket text and
+    refused on a match, naming the file but not the value. A file that is not text cannot be
+    scanned, so an agent's attachment of one needs a person's confirmation in the window for that
+    call (behaviour 19); the question names the item's key, the file, its size and that it was not
+    scanned. A person attaching in the window is not asked. Names of key material — `.env`,
+    `.env.*`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.jks`, `*.keystore`, `id_rsa*`, `id_ecdsa*`,
+    `id_ed25519*` — are refused for everyone. [rule 12, ADR-0034 decision 6]
+119. **Writing:** the file is copied through a temporary file and a rename (behaviour 14), readable
+    by the user only in the private store; the event log gets one `attachment` line whose `new` is
+    `{name, bytes, sha256}`. `ticket_attach` is a dry run unless `dry_run: false`, which needs
+    `ticket-write` and writes the line of the agent log. No tool removes an attachment; a person
+    removes the file. [ADR-0034 decisions 5 and 9]
+120. **Reading:** `ticket_show` and the detail list the attachments from the folder by name with
+    bytes, SHA-256 and `text` or `binary`; a file without its event line is listed and marked
+    `unrecorded`, a folder or link inside `attachments/` is reported as a problem and not listed.
+    Ferris IDEA never opens, runs or renders an attachment and no tool returns its content: the
+    detail offers **Reveal** (in the system's file manager) and **Copy Path**. [ADR-0034 decision 6,
+    ADR-0023 rule 7]
+
+### Costs and test runs of an item (v8)
+121. **Costs:** a link of kind `agent-session` whose target is a session id of the session history
+    (SPEC-0344 behaviour 2: 13 digits, a dash, 8 hexadecimal digits) resolves to that session of
+    the workspace: its client, start, tool calls and errors, and its `cost` lines summed per
+    currency — priced lines, the agent's own estimates (SPEC-0344 v5) and lines reported as not
+    billed each summed apart — with the number of lines without a price. The item's **cost** is
+    the sum over its resolved sessions per currency. Currencies are never converted and an estimate
+    is never added to a price. A session the history no longer has says "not in the session
+    history" and adds nothing; another target of the kind stays a plain link. [SPEC-0344]
+122. **Linking the calling session:** `ticket_create`, `ticket_update`, `ticket_comment` and
+    `ticket_finding` take `link_session: true`, which adds an `agent-session` link to the MCP
+    session of the call when its server records sessions (SPEC-0344); when it does not, the call
+    is refused with that reason and nothing is written. A session already linked is not linked
+    again; the link counts toward the 100 links of behaviour 6. [ADR-0008]
+123. **Test runs:** a link of kind `test-run` whose target is `<configuration>@<time>` (the
+    configuration's name and the run's finish in RFC 3339, split at the last `@`) resolves to that
+    run of the test history (SPEC-0088 behaviour 9): tests passed, failed and ignored, and the
+    duration. The history keeps 10 runs per configuration; an older run says "not in the test
+    history". A link written as `<configuration>@last` is resolved when it is written to the newest
+    run of that configuration and refused when the history has none. [SPEC-0088]
+124. **Showing:** `ticket_show` answers `cost` (per currency `priced`, `estimated` and `unbilled`
+    in micro-units, `unpriced` lines, `sessions`) and for each link of the two kinds `resolved`
+    with its numbers or `missing` with the reason. The detail shows a **Cost and tests** section in
+    words — "USD 1.23 in 2 sessions · 3 steps without a price", "cargo test · 2026-12-13 10:00 ·
+    120 passed, 1 failed" — and leaves it out when the item has no such links. A value that is not
+    known is never shown as zero. Reading needs no right. [ADR-0008, behaviour 23]
+
+### Findings filed by agents (v8)
+125. **MCP `ticket_finding`** files what an agent found as an item of kind `finding`: `title`,
+    `description`, `source` (`inspection`, `test`, `build`, `review`, `security` or `other`),
+    `fingerprint` (1 to 500 characters on one line that stay the same when the same problem is
+    found again, for example the inspection, the file and the symbol), and optional `priority`,
+    `labels`, `links` and `link_session`. The fingerprint is kept as the label `fp-` with the first
+    16 hexadecimal digits of the SHA-256 of the source, a zero byte and the fingerprint, beside the
+    label `source-<source>`; format 1 needs no field of its own and the list's label filter finds
+    every repeat. [ADR-0034 decision 1]
+126. **Found again:** when an open item of the store (behaviour 25) has that `fp-` label, nothing is
+    created: the answer names that item, and the call adds the comment "Found again by <actor>
+    (<source>)" at most once per item and hour. When only items that are not open have it, a new
+    item is created with a `ticket` link to the newest of them, so a fix that did not hold reads as
+    a regression. [GEN]
+127. **Rights:** as `ticket_create` of a `finding` (behaviours 17–22): a dry run unless `dry_run:
+    false`, which needs `ticket-write`; the limit of 50 items per hour counts created items, not
+    comments; a priority other than `normal` needs a person's confirmation. The answer says
+    `would_create`, `created`, `would_comment` or `found_again` with the key. [ADR-0034 decision 5]
+128. **Filed without a person:** an agent that files the findings of a run calls `ticket_finding`
+    once per finding; the fingerprint keeps a second run from filing them again, so agents file
+    findings without a person copying them, and nothing is filed without such a call. [GEN]
+
+### PDF reports (v9, M20.6)
+129. **PDF** is a third format of Export (behaviour 86) and `board_export` (behaviour 89): the same
+    tables as CSV and Markdown, laid out on A4 pages in portrait. Each page has a header with the
+    board, the store's name, the filter and the day (as Markdown's heading, behaviour 87), and a
+    footer "Page n of m". A table starts with its name; its header row is repeated on every page it
+    continues on. Columns share the page width in proportion to their longest text, at least
+    one tenth each; a cell longer than its column is cut and ends in "…". Long tables continue on
+    further pages; an export has at most 500 pages, and a larger one is refused with the number
+    of pages it would need. The window offers **Save as PDF…** (a PDF is not copied to the
+    clipboard). [GEN, ADR-0034 decision 9]
+130. **Written by Ferris IDEA itself:** a PDF 1.4 file with the standard font Helvetica (not
+    embedded, as every PDF reader has it) in the WinAnsi encoding. A character outside it is
+    written as `?`, and the footer of the last page says how many there were ("3 characters could
+    not be shown"). The file holds only page content of text and lines: no JavaScript or other
+    action, no link, no form field, no embedded file, no external reference, no compression and no
+    encryption. Text is written as PDF string literals with `\`, `(` and `)` escaped, so ticket
+    text cannot end a string and add an operator. The document information holds only the title
+    (the board's name) and the producer "Ferris IDEA": no author, no user or host name, no path and
+    no time, so the same board and day give the same bytes. [rule 12, ADR-0007, ISO 32000-1]
+131. **Exports are data, not code** (behaviour 88) holds for PDF as well: what a PDF shows is the
+    same text as the CSV's values without the formula guard (a PDF has no formulas) and with line
+    breaks as spaces. [rule 12]
+132. **MCP:** `board_export` with `format: pdf` answers `pdf_base64` (the file in standard Base64),
+    `bytes`, `pages`, the number of rows and `untrusted_data`, and no `text`; reading needs no
+    right and writes nothing (behaviour 89). `board: cockpit` and, with SPEC-0351 v6, `portfolio`
+    take `pdf` as well. [ADR-0008]
+133. A PDF of 2,000 items is built in under 300 ms on the reference machine. [GEN]
+
 ## Acceptance criteria
 - **AK-1** Given a new store, when an item is created, updated and commented, then `item.toml`
   has the envelope, fixed key order, sorted one-per-line lists and no changing timestamp field,
@@ -916,6 +1034,37 @@ follows in M20.4 (SPEC-0351).
   91–114 with names and test ids, reordering by dragging ranks the card, ticking a to-do row moves
   it to done, and Export offers the new boards (behaviour 116).
 
+- **AK-40** Given an item and files in the workspace, when a text file, a text file with a secret,
+  a binary file, a key file name, a link, a used name and a file over 10 MiB are attached, then
+  the first is copied with one `attachment` event of its size and SHA-256, the others are refused
+  naming the rule, an agent's binary attachment needs a person's confirmation, and `ticket_show`
+  lists the attachments without their content (behaviours 117–120).
+- **AK-41** Given sessions in the session history with priced, estimated, unbilled and unpriced
+  `cost` lines in two currencies, and runs in the test history, when an item links two sessions,
+  one pruned session and two test runs, then its cost per currency, the counts and the run results
+  are exact, the pruned session and an older run say why they are missing, nothing unknown is
+  zero, `@last` resolves to the newest run, and `link_session` links the calling session once or
+  is refused without a recording server (behaviours 121–124).
+- **AK-42** Given a store, when `ticket_finding` files a finding, files it again, files it after
+  the first was done, and files one with another source, then it creates one item with its `fp-`
+  and `source-` labels, comments the open item at most once an hour instead of a second item,
+  creates a new item linked to the done one, and creates a separate item for the other source;
+  without `ticket-write` only the dry run answers (behaviours 125–128).
+- **AK-43** Given the window, when the person attaches a file and opens an item with linked
+  sessions and test runs, then the detail lists the attachment with Reveal and Copy Path and shows
+  Cost and tests in words, and no attachment is opened (behaviours 117, 120, 124).
+- **AK-44** Given a Kanban board with ticket text holding `(`, `)`, `\`, a line break, a
+  character outside WinAnsi and a text longer than its column, when it is exported as PDF, then
+  the file starts with `%PDF-1.4`, every page has its header and "Page n of m", the strings are
+  escaped, the character is `?` and counted on the last page, the long text ends in "…", the file
+  holds none of `/JavaScript`, `/JS`, `/URI`, `/Launch`, `/AcroForm`, `/EmbeddedFile`, `/OpenAction`,
+  `/AA` and no date, and the same board gives the same bytes twice; a board of 2,000 items splits
+  over pages with the header row repeated, and a board above 500 pages is refused with its count
+  (behaviours 129–131, 133).
+- **AK-45** Given the MCP server, when `board_export` is called with `format: pdf`, then it answers
+  Base64 that decodes to the file of AK-44 without a right; in the window Export › Save as PDF…
+  writes that file (behaviours 129, 132).
+
 ## Out of scope
 - Gantt: dependency types other than finish-to-start, lag, a working calendar, summary bars for
   epics and dragging bars: next versions. Scrum: iteration membership over time from the event log
@@ -927,8 +1076,9 @@ follows in M20.4 (SPEC-0351).
   field-wise merge of a conflicting `item.toml`, and shared board definitions in the store's
   `boards/` folder: next versions; until then the MCP tools and the files.
 - **Next slices, in this order:** M20.4 the cockpit (SPEC-0351); M20.5 tracker import and
-  sync over official APIs; M20.6 PDF reports and the portfolio over several projects (with
-  M13.2). Each
+  sync over official APIs; v9: the portfolio over several projects (SPEC-0351 v6, with M13.2).
+  PDF: charts as drawings (the tables carry their values), fonts other than Helvetica and
+  characters outside WinAnsi, landscape pages, PDF/A. Each
   extends format 1 without changing the fields above.
 - The project room store (ADR-0034 decision 2, M6.15), the private store as its own Git
   repository, moving items between stores, items with `visibility = "private"`, and marking a
@@ -937,8 +1087,10 @@ follows in M20.4 (SPEC-0351).
   (ADR-0034 open question 3, alternative): a Project Owner decision.
 - File tools refusing paths inside a store (ADR-0034 decision 5): until then an agent with `write`
   can change the files, and the result reads as unverified (behaviour 13).
-- A search index, external tracker sync (M20.5), PDF reports and the portfolio (M20.6), the scheduler's
-  `ticket_status` event source (SPEC-0342), links to costs of agent sessions (M19.10).
+- A search index and external tracker sync (M20.5).
+- Attachments: previews, removing or renaming one in the window, attachments of comments, and a
+  content scan of files that are not text (v8 asks a person instead). Costs: conversion between
+  currencies, budgets per item (SPEC-0351 cockpit).
 - A JSON Schema of the kinds `work-item` and `work-store` under `docs/formats/`.
 
 ## Known deviations from the reference
@@ -973,3 +1125,10 @@ copied. Deviations from common trackers, on purpose:
   written, instead of jumping to done past the table (behaviour 106).
 - **D13** A baseline never changes once saved and a name is never reused, so a variance always
   refers to the plan as it was (behaviour 113).
+- **D14** Attachments are files a person can reveal, never opened, rendered or run by Ferris IDEA,
+  and an agent's file that cannot be scanned for secrets needs a person's confirmation (behaviours
+  118, 120): hosted trackers preview attachments in the browser.
+- **D15** Costs stay in their currency, estimates apart from prices, and what is not known is said,
+  never shown as zero (behaviours 121, 124).
+- **D16** A finding found again comments its open item instead of filing a duplicate, and one found
+  after its item was closed is filed as a new item linked to the old one (behaviour 126).

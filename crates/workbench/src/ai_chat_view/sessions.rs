@@ -4,7 +4,7 @@
 //! `ferris_idea_core::ai_sessions` owns the sessions; the window shows one of them and keeps the
 //! conversations of the chats it does not show.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use ferris_idea_ai::{Attachment, Message};
 use ferris_idea_core::ai_sessions::{self as sessions, FocusRequest, Group, Kind, Say, Session};
@@ -12,9 +12,11 @@ use gpui::{AnyElement, Context, Div, FontWeight, KeyDownEvent, Window, div, prel
 
 use super::{AiChatView, Asked};
 use crate::palette::{Palette, Status as Tone};
-use crate::semantics::{Annotated, AxAction, Effect, Role, Semantics};
+use crate::semantics::{Annotated, AxAction, Effect, Reserved, Role, Semantics};
 use crate::tips::Tipped;
 use crate::workbench_view::c;
+
+mod confined;
 
 /// The pseudo session shown while the Claude Code start card is open (behaviour 57).
 pub(super) const CLAUDE_START: &str = "claude-code-start";
@@ -32,6 +34,11 @@ pub(super) enum Popup {
     Continue(String),
     /// ⋯ (More) of the shown session (behaviour 4).
     More,
+    /// "Run <agent> once" for a headless CLI (`SPEC-0348` v9.3 behaviour 59).
+    Headless(String),
+    /// "Start <agent> in a confined terminal" for a terminal agent (`SPEC-0357` v5.9 behaviour
+    /// 35).
+    Confined(String),
 }
 
 impl Popup {
@@ -42,6 +49,8 @@ impl Popup {
             Popup::Find => "find_agents",
             Popup::Continue(_) => "continue",
             Popup::More => "more",
+            Popup::Headless(_) => "headless",
+            Popup::Confined(_) => "confined",
         }
     }
 }
@@ -279,6 +288,12 @@ impl AiChatView {
     }
 
     /// Opens popup `p`; the switcher holds its rows' order until it closes (behaviour 13).
+    /// Opens the Find agents dialog, as the + menu's item does (`SPEC-0138` v9: the Agents
+    /// section of the AI settings).
+    pub fn open_find_agents(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_popup(Popup::Find, Some(window), cx);
+    }
+
     pub(super) fn open_popup(
         &mut self,
         p: Popup,
@@ -288,6 +303,9 @@ impl AiChatView {
         if p == Popup::New || p == Popup::Find {
             let agents = self.ensure_agents(cx);
             agents.update(cx, |a, _| a.reload());
+        }
+        if p == Popup::New {
+            self.check_claude_once(cx);
         }
         if p == Popup::Switcher {
             // The rows the switcher holds are the ones of this moment, not of the last look.
@@ -389,6 +407,10 @@ impl AiChatView {
             self.close_popup(cx);
             return true;
         }
+        // Enter in the prompt of a headless CLI never sends the chat; Run is the person's click.
+        if matches!(popup, Popup::Headless(_) | Popup::Confined(_)) {
+            return k.key == "enter" && !k.modifiers.shift;
+        }
         if popup != Popup::Switcher {
             return false;
         }
@@ -443,56 +465,6 @@ impl AiChatView {
             })
     }
 
-    /// "Claude via: API key · My plan" beside a Claude chat's model (`SPEC-0368` behaviour 1):
-    /// one click switches; the first switch to the plan asks in the settings (behaviour 3). Only
-    /// the person switches (`Effect::Trust`).
-    fn claude_via(cx: &mut Context<Self>) -> Option<AnyElement> {
-        let ai = crate::appearance::ide_settings(cx).ai;
-        if ferris_idea_ai::subscription::Cli::from_id(&ai.subscription)
-            != Some(ferris_idea_ai::subscription::Cli::Claude)
-        {
-            return None;
-        }
-        let p = Palette::current();
-        let plan = ai.claude_backend() == ferris_idea_core::ClaudeBackend::Plan;
-        let label = if plan { "via My plan" } else { "via API key" };
-        Some(
-            div()
-                .id("ai-claude-via")
-                .flex_none()
-                .px_1()
-                .rounded(px(4.))
-                .text_xs()
-                .text_color(c(p.ui_dim))
-                .hover(|s| s.bg(c(p.tree_hover)))
-                .relative()
-                .semantics(
-                    Semantics::new(Role::Button)
-                        .name("Claude via: API key · My plan")
-                        .value(if plan { "My plan" } else { "API key" })
-                        .test_id("ai-claude-via")
-                        .action(AxAction::Click)
-                        .effects(&[Effect::Trust]),
-                )
-                .child(label)
-                .on_click(cx.listener(move |_, _: &gpui::ClickEvent, _, cx| {
-                    cx.stop_propagation();
-                    let mut s = crate::appearance::ide_settings(cx);
-                    if plan {
-                        s.ai.claude_backend = Some(ferris_idea_core::ClaudeBackend::ApiKey);
-                    } else if s.ai.claude_plan_confirmed {
-                        s.ai.claude_backend = Some(ferris_idea_core::ClaudeBackend::Plan);
-                    } else {
-                        cx.emit(super::AiChatEvent::SwitchClaudeToPlan);
-                        return;
-                    }
-                    let _ = crate::appearance::set_ide_settings(s, cx);
-                    cx.notify();
-                }))
-                .into_any_element(),
-        )
-    }
-
     /// The header's switcher: the shown session's icon, name, title and status word; the title
     /// is shortened first (behaviour 2).
     pub(super) fn switcher_button(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -535,31 +507,29 @@ impl AiChatView {
             )
             .when_some(shown.clone(), |d, s| d.child(Self::status_icon(&s)))
             .when(chat, |d| {
-                d.child(div().flex_none().child("Chat ·"))
-                    .child(
-                        div()
-                            .id("ai-model")
-                            .min_w_0()
-                            .truncate()
-                            .text_color(c(p.ui_muted))
-                            .relative()
-                            .semantics(
-                                Semantics::new(Role::Label)
-                                    .name(model.clone())
-                                    .description(details.join("\n"))
-                                    .test_id("ai-model"),
-                            )
-                            .child(model.clone())
-                            .tip_text(
-                                "ai-model-tip",
-                                ferris_idea_ui::tooltip::Tip {
-                                    title: model.clone(),
-                                    shortcut: String::new(),
-                                    details,
-                                },
-                            ),
-                    )
-                    .when_some(Self::claude_via(cx), |d, via| d.child(via))
+                d.child(div().flex_none().child("Chat ·")).child(
+                    div()
+                        .id("ai-model")
+                        .min_w_0()
+                        .truncate()
+                        .text_color(c(p.ui_muted))
+                        .relative()
+                        .semantics(
+                            Semantics::new(Role::Label)
+                                .name(model.clone())
+                                .description(details.join("\n"))
+                                .test_id("ai-model"),
+                        )
+                        .child(model.clone())
+                        .tip_text(
+                            "ai-model-tip",
+                            ferris_idea_ui::tooltip::Tip {
+                                title: model.clone(),
+                                shortcut: String::new(),
+                                details,
+                            },
+                        ),
+                )
             })
             .when(!chat, |d| {
                 let text = match &shown {
@@ -714,18 +684,32 @@ impl AiChatView {
         effect: Effect,
         selected: bool,
     ) -> gpui::Stateful<Div> {
-        crate::metrics::menu_item(gpui::SharedString::from(id.clone()), selected)
+        Self::popup_row_reserved(id, name, role, effect, selected, None)
+    }
+
+    /// [`Self::popup_row`] whose action is reserved for the person for the reason `reserved`.
+    pub(super) fn popup_row_reserved(
+        id: String,
+        name: String,
+        role: Role,
+        effect: Effect,
+        selected: bool,
+        reserved: Option<crate::semantics::Reserved>,
+    ) -> gpui::Stateful<Div> {
+        let mut sem = Semantics::new(role)
+            .name(name)
+            .test_id(id.clone())
+            .selected(selected)
+            .action(AxAction::Click)
+            .effects(&[effect]);
+        if let Some(reserved) = reserved {
+            sem = sem.reserved(reserved);
+        }
+        crate::metrics::menu_item(gpui::SharedString::from(id), selected)
             .gap_2()
             .cursor_pointer()
             .relative()
-            .semantics(
-                Semantics::new(role)
-                    .name(name)
-                    .test_id(id)
-                    .selected(selected)
-                    .action(AxAction::Click)
-                    .effects(&[effect]),
-            )
+            .semantics(sem)
     }
 
     fn heading(text: impl Into<gpui::SharedString>, id: String) -> Div {
@@ -901,44 +885,400 @@ impl AiChatView {
             })
     }
 
-    /// The + menu (behaviour 3): the chat, the configured agents, Claude Code, Find agents.
+    /// Whether the chat can answer now: on, and with a service chosen (`SPEC-0363` v1.6
+    /// behaviour 2); the row of the settings that fixes it otherwise.
+    pub(super) fn chat_blocked(
+        ai: &ferris_idea_core::AiSettings,
+    ) -> Option<(&'static str, crate::AiRow)> {
+        use ferris_idea_ai::setup::ChatUses;
+        if !ai.enabled {
+            return Some(("AI features are off", crate::AiRow::UseAiFeatures));
+        }
+        let endpoint_ready = !ai.endpoint.trim().is_empty() && !ai.model.trim().is_empty();
+        match ChatUses::of(ai) {
+            ChatUses::NotSetUp => Some(("Choose what chat uses", crate::AiRow::ChatUses)),
+            ChatUses::Endpoint | ChatUses::ClaudeApiKey if !endpoint_ready => {
+                Some(("Choose what chat uses", crate::AiRow::ChatUses))
+            }
+            _ => None,
+        }
+    }
+
+    /// The Claude block's state as the + menu and the header see it (`SPEC-0368` v2.5 behaviour
+    /// 3), from the latest check of Claude Code.
+    pub(super) fn claude_setup(&self, cx: &Context<Self>) -> ferris_idea_ai::setup::Setup {
+        use ferris_idea_ai::setup::{self, TokenState};
+        let ai = crate::appearance::ide_settings(cx).ai;
+        let latest = ferris_idea_ai::claude_plan::latest(&ai.claude_program);
+        let (token, needed) = match self.agents.as_ref().map(|a| a.read(cx)) {
+            Some(a) => (
+                if a.claude_token_assigned().is_some() {
+                    TokenState::Assigned
+                } else {
+                    TokenState::Missing
+                },
+                a.claude_token_needed(cx),
+            ),
+            None => (TokenState::Missing, setup::TOKEN_REQUIRED),
+        };
+        setup::state(&ai, latest.as_ref().map(|s| &s.check), token, needed, false)
+    }
+
+    /// Checks Claude Code in the background when the + menu opens and no check ran yet
+    /// (`SPEC-0368` behaviour 8), so the Claude Agent's row says why it cannot start.
+    pub(super) fn check_claude_once(&mut self, cx: &mut Context<Self>) {
+        let ai = crate::appearance::ide_settings(cx).ai;
+        let found = self
+            .agents
+            .as_ref()
+            .is_some_and(|a| a.read(cx).claude_found());
+        if !found || ferris_idea_ai::claude_plan::latest(&ai.claude_program).is_some() {
+            return;
+        }
+        let configured = ai.claude_program.clone();
+        let task = cx
+            .background_executor()
+            .spawn(async move { ferris_idea_ai::claude_plan::check_now(&configured) });
+        cx.spawn(async move |this, cx| {
+            task.await;
+            let _ = this.update(cx, |_, cx| cx.notify());
+        })
+        .detach();
+    }
+
+    /// A row of the + menu with its second line, dim, saying where it runs or why it cannot be
+    /// used now (`SPEC-0363` v1.6 behaviour 3). A row with a reason keeps its place and its
+    /// action opens the fix; its reason is its accessible value.
+    fn menu_row(
+        id: String,
+        name: String,
+        second: Option<String>,
+        blocked: bool,
+        effect: Effect,
+        reserved: Option<crate::semantics::Reserved>,
+    ) -> gpui::Stateful<Div> {
+        let p = Palette::current();
+        let mut sem = Semantics::new(Role::MenuItem)
+            .name(name.clone())
+            .test_id(id.clone())
+            .action(AxAction::Click)
+            .effects(&[effect]);
+        if let Some(s) = &second {
+            sem = sem.value(s.clone());
+        }
+        if let Some(r) = reserved {
+            sem = sem.reserved(r);
+        }
+        crate::metrics::menu_item(gpui::SharedString::from(id), false)
+            .gap_3()
+            .justify_between()
+            .cursor_pointer()
+            .relative()
+            .semantics(sem)
+            .child(
+                div()
+                    .when(blocked, |d| d.text_color(c(p.ui_muted)))
+                    .child(name),
+            )
+            .when_some(second, |d, s| {
+                d.child(div().text_xs().text_color(c(p.ui_dim)).child(s))
+            })
+    }
+
+    /// A headless CLI's row of + (`SPEC-0348` v9.3 behaviour 59): it asks for the one prompt.
+    fn headless_row(
+        &self,
+        id: String,
+        name: String,
+        off: bool,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<Div> {
+        Self::menu_row(
+            format!("ai-new-agent-{id}"),
+            name,
+            Some(
+                if off {
+                    "AI features are off"
+                } else {
+                    "Runs one prompt"
+                }
+                .to_owned(),
+            ),
+            off,
+            Effect::None,
+            None,
+        )
+        .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
+            if off {
+                this.popup = None;
+                cx.emit(super::AiChatEvent::OpenAiSettings(
+                    crate::AiRow::UseAiFeatures,
+                ));
+            } else {
+                this.popup = Some(Popup::Headless(id.clone()));
+                this.headless_field.update(cx, |f, cx| f.set_text("", cx));
+                let f = this.headless_field.read(cx).focus();
+                window.focus(&f);
+            }
+            cx.notify();
+        }))
+    }
+
+    /// "Run <agent> once" (`SPEC-0348` v9.3 behaviour 59): its record and limits, the prompt
+    /// field, Cancel and Run. A headless CLI cannot ask before it acts, so only the person runs it
+    /// (ADR-0013 rule 4).
+    fn headless_dialog(&self, agent: &str, cx: &mut Context<Self>) -> Div {
+        let p = Palette::current();
+        let (name, words) = self
+            .agents
+            .as_ref()
+            .and_then(|a| a.read(cx).described(agent))
+            .unwrap_or_else(|| (agent.to_owned(), String::new()));
+        let title = format!("Run {name} once");
+        let typed = !self
+            .headless_field
+            .read(cx)
+            .state
+            .buffer
+            .text()
+            .trim()
+            .is_empty();
+        let go = agent.to_owned();
+        div()
+            .p_2()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .w(px(360.))
+            .relative()
+            .semantics(
+                Semantics::new(Role::Dialog)
+                    .name(title.clone())
+                    .description(words.clone())
+                    .test_id("ai-headless"),
+            )
+            .child(title)
+            .child(div().text_xs().text_color(c(p.ui_dim)).child(format!(
+                "{words}. It works without asking, in its own worktree, without Ferris IDEA's tools."
+            )))
+            .child(
+                div()
+                    .h(px(crate::fonts::editor_line_height() * 3. + 6.))
+                    .px_1()
+                    .border_1()
+                    .border_color(c(p.focus))
+                    .rounded(px(4.))
+                    .overflow_hidden()
+                    .relative()
+                    .semantics(
+                        Semantics::new(Role::TextInput)
+                            .name("Prompt")
+                            .test_id("ai-headless-prompt")
+                            .action(AxAction::Click)
+                            .effects(&[Effect::None]),
+                    )
+                    .child(self.headless_field.clone()),
+            )
+            .child(
+                div()
+                    .flex()
+                    .justify_end()
+                    .gap_2()
+                    .child(
+                        crate::metrics::button("ai-headless-cancel", "Cancel", false)
+                            .relative()
+                            .semantics(
+                                Semantics::new(Role::Button)
+                                    .name("Cancel")
+                                    .test_id("ai-headless-cancel")
+                                    .action(AxAction::Click)
+                                    .effects(&[Effect::None]),
+                            )
+                            .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
+                                this.close_popup(cx)
+                            })),
+                    )
+                    .child(
+                        crate::metrics::button("ai-headless-run", "Run", true)
+                            .when(!typed, |d| d.opacity(0.5))
+                            .relative()
+                            .semantics(
+                                Semantics::new(Role::Button)
+                                    .name("Run")
+                                    .test_id("ai-headless-run")
+                                    .enabled(typed)
+                                    .action(AxAction::Click)
+                                    .effects(&[Effect::Trust])
+                                    .reserved(Reserved::Decision),
+                            )
+                            .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
+                                let text = this.headless_field.read(cx).state.buffer.text();
+                                // Nothing typed: the prompt field keeps the focus (the popup's
+                                // frame took it on the press).
+                                if text.trim().is_empty() {
+                                    let f = this.headless_field.read(cx).focus();
+                                    window.focus(&f);
+                                    return;
+                                }
+                                let Some(agents) = this.agents.clone() else {
+                                    return;
+                                };
+                                if agents.update(cx, |a, cx| a.start_headless(&go, &text, cx)) {
+                                    this.headless_field.update(cx, |f, cx| f.set_text("", cx));
+                                    this.close_popup(cx);
+                                }
+                            })),
+                    ),
+            )
+    }
+
+    /// The + menu (`SPEC-0363` v1.6 behaviour 3): New Chat; the Claude Agent and Claude Code in
+    /// Terminal; the configured agents, Find and Edit; AI Settings. An item that cannot be used
+    /// now says why and opens its fix.
     fn new_menu(&self, cx: &mut Context<Self>) -> Div {
         let p = Palette::current();
-        let (model, _) = super::chat_model(cx);
         let ai = crate::appearance::ide_settings(cx).ai;
         let Some(agents) = self.agents.clone() else {
             return div();
         };
         let a = agents.read(cx);
         let configured = a.configured(ai.claude_plan_mode);
+        let headless: HashSet<String> = configured
+            .iter()
+            .filter(|(id, _)| a.is_headless(id))
+            .map(|(id, _)| id.clone())
+            .collect();
+        let confined: HashSet<String> = configured
+            .iter()
+            .filter(|(id, _)| a.is_terminal_agent(id))
+            .map(|(id, _)| id.clone())
+            .collect();
         let problem = a.config_problem();
         let claude = a.claude_found();
         let found = a.found_new();
-        let chat_label = if !ai.enabled {
-            "Switch on chat in Settings…".to_owned()
-        } else if ai.endpoint.trim().is_empty() || ai.model.trim().is_empty() {
-            "Set up chat…".to_owned()
-        } else {
-            format!("Chat with {model}")
+        let token_assigned = a.claude_token_assigned().is_some();
+        let setup = self.claude_setup(cx);
+        let separator = || div().h(px(1.)).my_1().bg(c(p.separator));
+        let off = !ai.enabled;
+
+        // New Chat: what the chat uses, or why it cannot answer (fixed in Settings).
+        let chat_blocked = Self::chat_blocked(&ai);
+        let chat_second = match chat_blocked {
+            Some((why, _)) => why.to_owned(),
+            None => ferris_idea_ai::setup::ChatUses::of(&ai).label().to_owned(),
         };
-        let chat_only = !self
-            .latest
-            .iter()
-            .any(|s| s.kind != Kind::Chat && s.kind != Kind::ClaudeCodeEarlier);
-        let item = |id: String, name: String, effect: Effect| {
-            Self::popup_row(id, name.clone(), Role::MenuItem, effect, false).child(name)
-        };
+        let chat = Self::menu_row(
+            "ai-new-chat".into(),
+            "New Chat".into(),
+            Some(chat_second),
+            chat_blocked.is_some(),
+            Effect::None,
+            None,
+        )
+        .on_click(cx.listener(
+            move |this, _: &gpui::ClickEvent, _, cx| match chat_blocked {
+                Some((_, row)) => {
+                    this.popup = None;
+                    cx.emit(super::AiChatEvent::OpenAiSettings(row));
+                    cx.notify();
+                }
+                None => this.new_chat(cx),
+            },
+        ));
+
+        // The Claude Agent: listed whenever Claude Code is found, and when the plan is chosen
+        // without it (SPEC-0368 v2.5 behaviour 5).
+        let plan_chosen = ferris_idea_ai::claude_agent_on_plan(&ai);
+        let agent_row = (claude || plan_chosen).then(|| {
+            use ferris_idea_ai::setup::AgentFix;
+            let blocked = if !claude {
+                Some(("Claude Code is not installed — Install…", AgentFix::Install))
+            } else if off || setup.headline.is_some() {
+                ferris_idea_ai::setup::agent_blocked(&ai, &setup)
+            } else if !plan_chosen {
+                // Not checked yet: only what the settings say.
+                Some(("Needs your Claude plan — Set up…", AgentFix::ClaudeSettings))
+            } else {
+                None
+            };
+            let second = blocked
+                .map(|(why, _)| why.to_owned())
+                .unwrap_or_else(|| "in this window · your Claude plan".to_owned());
+            // Once a sign-in token is assigned, a start uses it, so only the person starts
+            // (v2.4 behaviour 39a); a fix only opens a page or a sheet.
+            let (effect, reserved) = match blocked {
+                Some(_) => (Effect::None, None),
+                None => (
+                    Effect::Run,
+                    token_assigned.then_some(crate::semantics::Reserved::Decision),
+                ),
+            };
+            Self::menu_row(
+                "ai-new-claude-plan".into(),
+                "Claude Agent".into(),
+                Some(second),
+                blocked.is_some(),
+                effect,
+                reserved,
+            )
+            .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
+                this.popup = None;
+                match blocked.map(|(_, fix)| fix) {
+                    None => {
+                        if let Some(agents) = this.agents.clone() {
+                            agents.update(cx, |a, cx| a.start_claude_plan(false, cx));
+                        }
+                    }
+                    Some(AgentFix::UseAiFeatures) => cx.emit(super::AiChatEvent::OpenAiSettings(
+                        crate::AiRow::UseAiFeatures,
+                    )),
+                    Some(AgentFix::ClaudeSettings) => {
+                        cx.emit(super::AiChatEvent::OpenAiSettings(crate::AiRow::Claude))
+                    }
+                    Some(AgentFix::Install) | Some(AgentFix::SignIn) => {
+                        cx.emit(super::AiChatEvent::ClaudeSignIn)
+                    }
+                    Some(AgentFix::Connect) => {
+                        let agents = this.ensure_agents(cx);
+                        agents.update(cx, |a, cx| a.open_claude_token_card(cx));
+                    }
+                }
+                cx.notify();
+            }))
+        });
+
+        // Claude Code in Terminal: the person's own program, independent of every switch
+        // (SPEC-0368 behaviour 7).
+        let terminal_row = claude.then(|| {
+            Self::menu_row(
+                "ai-new-claude-code".into(),
+                "Claude Code in Terminal…".into(),
+                Some("Anthropic's program in a terminal tab".into()),
+                false,
+                Effect::None,
+                None,
+            )
+            .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
+                this.popup = None;
+                this.shown = CLAUDE_START.into();
+                this.ensure_agents(cx);
+                cx.notify();
+            }))
+        });
+
         div()
             .flex()
             .flex_col()
-            .child(
-                item("ai-new-chat".into(), chat_label, Effect::None)
-                    .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.new_chat(cx))),
-            )
-            .child(div().h(px(1.)).my_1().bg(c(p.separator)))
-            .when(!chat_only || !configured.is_empty(), |d| {
-                d.child(Self::heading("Agents", "ai-new-agents".into()))
+            .min_w(px(320.))
+            .child(chat)
+            .when(agent_row.is_some() || terminal_row.is_some(), |d| {
+                d.child(separator())
             })
+            .children(agent_row)
+            // Its sign-in token from the vault (SPEC-0368 v2.4 behaviour 39a), until the Connect
+            // sheet and the Claude section take it over (v2.5).
+            .children(terminal_row)
+            .child(separator())
             .when_some(problem, |d, prob| {
                 d.child(
                     div()
@@ -956,59 +1296,82 @@ impl AiChatView {
             })
             .children(configured.into_iter().map(|(id, name)| {
                 let agent = id.clone();
-                // Starting runs a program (`SPEC-0357` behaviour 2).
-                item(format!("ai-new-agent-{id}"), name, Effect::Run).on_click(cx.listener(
-                    move |this, _: &gpui::ClickEvent, _, cx| {
-                        this.popup = None;
-                        if let Some(agents) = this.agents.clone() {
-                            agents.update(cx, |a, cx| a.start(&agent, cx));
-                        }
-                    },
-                ))
-            }))
-            // SPEC-0368 behaviour 5: only with the plan chosen.
-            .when(ferris_idea_ai::claude_on_plan(&ai), |d| {
-                d.child(
-                    item(
-                        "ai-new-claude-plan".into(),
-                        "Claude Agent (your plan)".into(),
-                        Effect::Run,
-                    )
-                    .on_click(cx.listener(
-                        |this, _: &gpui::ClickEvent, _, cx| {
-                            this.popup = None;
-                            if let Some(agents) = this.agents.clone() {
-                                agents.update(cx, |a, cx| a.start_claude_plan(false, cx));
-                            }
-                        },
-                    )),
+                if headless.contains(&id) {
+                    return self.headless_row(id, name, off, cx);
+                }
+                if confined.contains(&id) {
+                    return self.confined_row(id, name, off, cx);
+                }
+                // Starting runs a program (`SPEC-0357` behaviour 2); not while AI features are
+                // off (v5.4 behaviour 2a).
+                Self::menu_row(
+                    format!("ai-new-agent-{id}"),
+                    name,
+                    off.then(|| "AI features are off".to_owned()),
+                    off,
+                    if off { Effect::None } else { Effect::Run },
+                    None,
                 )
-            })
-            .when(claude, |d| {
+                .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
+                    this.popup = None;
+                    if off {
+                        cx.emit(super::AiChatEvent::OpenAiSettings(
+                            crate::AiRow::UseAiFeatures,
+                        ));
+                    } else if let Some(agents) = this.agents.clone() {
+                        agents.update(cx, |a, cx| a.start(&agent, cx));
+                    }
+                    cx.notify();
+                }))
+            }))
+            .child(
+                Self::menu_row(
+                    "ai-new-find".into(),
+                    format!("Find Agents on This Computer… ({found})"),
+                    None,
+                    false,
+                    Effect::None,
+                    None,
+                )
+                .on_click(cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
+                    this.open_popup(Popup::Find, Some(window), cx)
+                })),
+            )
+            .when_some(agents.read(cx).config_file(), |d, file| {
                 d.child(
-                    item(
-                        "ai-new-claude-code".into(),
-                        "Claude Code (Terminal)…".into(),
+                    Self::menu_row(
+                        "ai-new-edit-config".into(),
+                        "Edit Agent Configuration".into(),
+                        None,
+                        false,
                         Effect::None,
+                        None,
                     )
                     .on_click(cx.listener(
-                        |this, _: &gpui::ClickEvent, _, cx| {
+                        move |this, _: &gpui::ClickEvent, _, cx| {
                             this.popup = None;
-                            this.shown = CLAUDE_START.into();
-                            this.ensure_agents(cx);
+                            cx.emit(super::AiChatEvent::OpenSettingsFile(file.clone()));
                             cx.notify();
                         },
                     )),
                 )
             })
+            .child(separator())
             .child(
-                item(
-                    "ai-new-find".into(),
-                    format!("Find agents on this computer… ({found})"),
+                Self::menu_row(
+                    "ai-new-settings".into(),
+                    "AI Settings…".into(),
+                    None,
+                    false,
                     Effect::None,
+                    None,
                 )
-                .on_click(cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
-                    this.open_popup(Popup::Find, Some(window), cx)
+                .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
+                    this.popup = None;
+                    cx.emit(super::AiChatEvent::OpenAiSettings(
+                        crate::AiRow::UseAiFeatures,
+                    ));
+                    cx.notify();
                 })),
             )
     }
@@ -1063,16 +1426,18 @@ impl AiChatView {
             .and_then(|s| s.title.as_deref().map(mask))
             .unwrap_or_default();
         let go = session.to_owned();
-        let button = |id: &'static str, label: &'static str, effect: Effect, primary: bool| {
-            crate::metrics::button(id, label, primary)
+        let button = |id: &'static str, label: &'static str, person: bool| {
+            let sem = Semantics::new(Role::Button)
+                .name(label)
+                .test_id(id)
+                .action(AxAction::Click);
+            crate::metrics::button(id, label, person)
                 .relative()
-                .semantics(
-                    Semantics::new(Role::Button)
-                        .name(label)
-                        .test_id(id)
-                        .action(AxAction::Click)
-                        .effects(&[effect]),
-                )
+                .semantics(if person {
+                    sem.effects(&[Effect::Trust]).reserved(Reserved::Decision)
+                } else {
+                    sem.effects(&[Effect::None])
+                })
         };
         div()
             .p_2()
@@ -1094,21 +1459,20 @@ impl AiChatView {
                     .flex()
                     .justify_end()
                     .gap_2()
+                    .child(button("ai-continue-cancel", "Cancel", false).on_click(
+                        cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.close_popup(cx)),
+                    ))
+                    // It starts Claude Code in a terminal (`SPEC-0357` behaviour 25), outside the
+                    // sandbox: only the person does that (ADR-0013 rule 4).
                     .child(
-                        button("ai-continue-cancel", "Cancel", Effect::None, false).on_click(
-                            cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.close_popup(cx)),
-                        ),
-                    )
-                    // It starts Claude Code in a terminal (`SPEC-0357` behaviour 25).
-                    .child(
-                        button("ai-continue-confirm", "Continue", Effect::Run, true).on_click(
-                            cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
+                        button("ai-continue-confirm", "Continue", true).on_click(cx.listener(
+                            move |this, _: &gpui::ClickEvent, _, cx| {
                                 this.close_popup(cx);
                                 cx.emit(super::AiChatEvent::Agents(
                                     crate::agents_view::AgentsEvent::ResumeClaudeCode(go.clone()),
                                 ));
-                            }),
-                        ),
+                            },
+                        )),
                     ),
             )
     }
@@ -1123,6 +1487,8 @@ impl AiChatView {
             Popup::Find => self.find_dialog(cx),
             Popup::Continue(s) => self.continue_question(s, cx),
             Popup::More => self.more_menu(cx),
+            Popup::Headless(a) => self.headless_dialog(a, cx),
+            Popup::Confined(a) => self.confined_dialog(a, cx),
         };
         let frame = crate::metrics::menu_frame()
             .id("ai-popup")
@@ -1144,6 +1510,8 @@ impl AiChatView {
                     Popup::Find => "Find agents",
                     Popup::Continue(_) => "Continue",
                     Popup::More => "More",
+                    Popup::Headless(_) => "Run once",
+                    Popup::Confined(_) => "Start in a confined terminal",
                 })
                 .test_id("ai-popup")
                 .handles_keys(&["up", "down", "enter", "escape"]),

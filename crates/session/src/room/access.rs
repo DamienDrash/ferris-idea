@@ -18,6 +18,13 @@ pub const ANONYMOUS_DEFAULT_MS: u64 = 24 * HOUR_MS;
 pub const ANONYMOUS_MAX_MS: u64 = 7 * 24 * HOUR_MS;
 /// The most links a room keeps.
 pub const MAX_LINKS: usize = 256;
+/// Default lifetime of an organisation link (`SPEC-0323` v15 behaviour 77).
+pub const ORGANISATION_DEFAULT_MS: u64 = 24 * HOUR_MS;
+/// The longest lifetime of an organisation link, and of a stored link without an end
+/// (`SPEC-0323` v15 behaviour 77).
+pub const ORGANISATION_MAX_MS: u64 = 30 * 24 * HOUR_MS;
+/// The highest role a link hands out (`SPEC-0323` v15 behaviour 78).
+pub const LINK_ROLE_MAX: Role = Role::Runner;
 
 /// A role in a room, in rising order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -130,8 +137,15 @@ pub struct Link {
 }
 
 impl Link {
+    /// When it stops working: its end, or for a link stored without one by an earlier version
+    /// 30 days after it was made (`SPEC-0323` v15 behaviour 77).
+    pub fn end(&self) -> u64 {
+        self.expires
+            .unwrap_or_else(|| self.created.saturating_add(ORGANISATION_MAX_MS))
+    }
+
     fn usable(&self, now: u64) -> bool {
-        !self.revoked && self.expires.is_none_or(|e| now < e)
+        !self.revoked && now < self.end()
     }
 }
 
@@ -177,6 +191,16 @@ pub fn person_of(peer: &str) -> Person {
             id: format!("web-guest:{rest}"),
             name: format!("guest {rest}"),
             kind: Kind::Guest,
+        };
+    }
+    // A person signed in on the server (`SPEC-0385` behaviour 23): the id stays when the display
+    // name changes.
+    if let Some(rest) = peer.strip_prefix("person:") {
+        let (id, name) = rest.split_once(':').unwrap_or((rest, rest));
+        return Person {
+            id: format!("person:{id}"),
+            name: name.to_owned(),
+            kind: Kind::User,
         };
     }
     if let Some(rest) = peer.strip_prefix("ssh:") {
@@ -266,6 +290,13 @@ impl Access {
             )));
         }
         let role = role.unwrap_or(Role::Viewer);
+        if role > LINK_ROLE_MAX {
+            return Err(invalid(format!(
+                "a link hands out at most {}; make a member {} with room.set_role",
+                LINK_ROLE_MAX.name(),
+                role.name()
+            )));
+        }
         let audience = audience.unwrap_or(Audience::Organisation);
         let expires = match audience {
             Audience::Anonymous => {
@@ -282,13 +313,17 @@ impl Access {
                         ANONYMOUS_MAX_MS / (24 * HOUR_MS)
                     )));
                 }
-                Some(now + ttl)
+                Some(now.saturating_add(ttl))
             }
             Audience::Organisation => {
-                if ttl_ms == Some(0) {
-                    return Err(invalid("a link cannot expire at once"));
+                let ttl = ttl_ms.unwrap_or(ORGANISATION_DEFAULT_MS);
+                if ttl == 0 || ttl > ORGANISATION_MAX_MS {
+                    return Err(invalid(format!(
+                        "a link lasts from 1 second to {} days",
+                        ORGANISATION_MAX_MS / (24 * HOUR_MS)
+                    )));
                 }
-                ttl_ms.map(|t| now + t)
+                Some(now.saturating_add(ttl))
             }
         };
         let (secret, id) = random.split_at(32);
@@ -395,7 +430,9 @@ impl Access {
                 if !matches!(person.kind, Kind::User | Kind::Device) {
                     return Err(refuse());
                 }
-                let role = held.map_or(l.role, |r| r.max(l.role));
+                // A stored admin link of an earlier version admits as runner (v15 behaviour 78).
+                let given = l.role.min(LINK_ROLE_MAX);
+                let role = held.map_or(given, |r| r.max(given));
                 self.members
                     .entry(person.id.clone())
                     .and_modify(|m| m.role = role)
@@ -519,6 +556,13 @@ mod tests {
         let s = person_of("ssh:alice@10.0.0.1");
         assert_eq!((s.id.as_str(), s.kind), ("ssh:alice", Kind::User));
         assert_eq!(person_of("local:alice").name, "alice");
+        // SPEC-0385 behaviour 23: a signed-in person, whose display name is not part of the id.
+        let p = person_of("person:prs_abc:Ada: Lovelace");
+        assert_eq!(
+            (p.id.as_str(), p.name.as_str(), p.kind),
+            ("person:prs_abc", "Ada: Lovelace", Kind::User)
+        );
+        assert_eq!(person_of("person:prs_abc:Ada L.").id, p.id);
     }
 
     #[test]
@@ -645,6 +689,66 @@ mod tests {
         assert!(a.remove("ssh:nobody").is_err());
         // Without a link, a stranger is refused.
         assert!(a.join(&user("x"), None, &Right::ALL, 3, guest()).is_err());
+    }
+
+    /// `SPEC-0323` v15 AK-49.
+    #[test]
+    fn every_link_ends_and_none_hands_out_admin() {
+        let mut a = with_admin();
+        let (l, _) = a.share(None, None, None, "o", 100, rand(1)).unwrap();
+        assert_eq!(l.expires, Some(100 + ORGANISATION_DEFAULT_MS));
+        let (l, _) = a
+            .share(None, None, Some(ORGANISATION_MAX_MS), "o", 100, rand(2))
+            .unwrap();
+        assert_eq!(l.expires, Some(100 + ORGANISATION_MAX_MS));
+        for ttl in [0, ORGANISATION_MAX_MS + 1000, u64::MAX] {
+            let e = a
+                .share(None, None, Some(ttl), "o", 100, rand(3))
+                .unwrap_err();
+            assert_eq!(e.code, ErrorCode::Invalid, "{ttl}");
+        }
+        for audience in [None, Some(Audience::Anonymous)] {
+            let e = a
+                .share(Some(Role::Admin), audience, None, "o", 100, rand(4))
+                .unwrap_err();
+            assert_eq!(e.code, ErrorCode::Invalid);
+            assert!(e.message.contains("room.set_role"), "{}", e.message);
+        }
+        let (l, _) = a
+            .share(Some(Role::Runner), None, None, "o", 100, rand(5))
+            .unwrap();
+        assert_eq!(l.role, Role::Runner);
+        // Links an earlier version stored: without an end, and handing out admin.
+        let old = |n: u8, role: Role| {
+            let token = hex(&[n; 32]);
+            let link = Link {
+                id: format!("old{n}"),
+                hash: token_hash(&token),
+                role,
+                audience: Audience::Organisation,
+                created: 1_000,
+                by: "o".into(),
+                expires: None,
+                revoked: false,
+            };
+            (link, token)
+        };
+        let (forever, t1) = old(8, Role::Editor);
+        let (admin, t2) = old(9, Role::Admin);
+        a.links.extend([forever.clone(), admin]);
+        assert_eq!(forever.end(), 1_000 + ORGANISATION_MAX_MS);
+        let got = a
+            .join(&user("bob"), Some(&t2), &Right::ALL, 2_000, guest())
+            .unwrap();
+        assert_eq!(got.role, Role::Runner);
+        assert_eq!(a.role("ssh:bob"), Some(Role::Runner));
+        let late = 1_000 + ORGANISATION_MAX_MS;
+        assert!(a.link_live("old8", late - 1));
+        assert!(!a.link_live("old8", late));
+        let e = a
+            .join(&user("carl"), Some(&t1), &Right::ALL, late, guest())
+            .unwrap_err();
+        assert_eq!(e.code, ErrorCode::NotGranted);
     }
 
     #[test]

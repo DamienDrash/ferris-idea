@@ -375,6 +375,8 @@ fn confine() -> Result<String, String> {
             hosts: Vec::new(),
             listen_loopback: false,
             keychain: false,
+            unix_socket: None,
+            connect_socket: None,
         };
         if let Ok(policy) = empty.validate(None)
             && ferris_idea_sandbox::linux::enter(&policy).is_ok()
@@ -488,6 +490,8 @@ fn spawn(program: &std::path::Path, args: &[OsString]) -> Result<(Child, String)
             hosts: Vec::new(),
             listen_loopback: false,
             keychain: false,
+            unix_socket: None,
+            connect_socket: None,
         }
         .validate(None)
         .map_err(|p| {

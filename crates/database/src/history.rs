@@ -20,6 +20,10 @@ pub struct HistoryEntry {
     pub at: u64,
     /// Whether it ran without an error.
     pub ok: bool,
+    /// How long it ran in milliseconds, until its result or error came back; absent in entries
+    /// written before `SPEC-0351` v5 behaviour 33 and for statements that did not run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ms: Option<u64>,
 }
 
 /// The statements of one connection, newest first.
@@ -60,6 +64,12 @@ impl QueryHistory {
     /// a secret are left out; running the newest statement again only moves its time; the
     /// oldest entries go beyond [`HISTORY_LIMIT`].
     pub fn record(&mut self, sql: &str, ok: bool, at: u64) -> bool {
+        self.record_timed(sql, ok, at, None)
+    }
+
+    /// [`Self::record`] with the statement's run time in milliseconds (`SPEC-0351` v5
+    /// behaviour 33).
+    pub fn record_timed(&mut self, sql: &str, ok: bool, at: u64, ms: Option<u64>) -> bool {
         let sql = sql.trim();
         if sql.is_empty() || keeps_secret(sql) {
             return false;
@@ -69,6 +79,7 @@ impl QueryHistory {
         {
             first.at = at;
             first.ok = ok;
+            first.ms = ms;
             return true;
         }
         self.entries.insert(
@@ -77,6 +88,7 @@ impl QueryHistory {
                 sql: sql.to_owned(),
                 at,
                 ok,
+                ms,
             },
         );
         self.entries.truncate(HISTORY_LIMIT);
@@ -129,8 +141,16 @@ impl QueryHistory {
 /// The history file of connection `id` of the workspace at `root`: in the user's settings folder
 /// under `sql-history/`, named after the connection and a hash of the workspace path.
 pub fn history_file(root: &Path, id: &str) -> Option<PathBuf> {
+    Some(history_file_in(
+        &ferris_idea_core::user_config_dir()?,
+        root,
+        id,
+    ))
+}
+
+/// [`history_file`] under the settings folder `dir` (`SPEC-0351` v5 behaviour 34 reads it).
+pub fn history_file_in(dir: &Path, root: &Path, id: &str) -> PathBuf {
     use sha2::Digest;
-    let dir = ferris_idea_core::user_config_dir()?;
     let digest = sha2::Sha256::digest(root.to_string_lossy().as_bytes());
     let hash: String = digest.iter().take(6).map(|b| format!("{b:02x}")).collect();
     let safe: String = id
@@ -143,7 +163,7 @@ pub fn history_file(root: &Path, id: &str) -> Option<PathBuf> {
             }
         })
         .collect();
-    Some(dir.join("sql-history").join(format!("{safe}-{hash}.jsonl")))
+    dir.join("sql-history").join(format!("{safe}-{hash}.jsonl"))
 }
 
 #[cfg(test)]
@@ -191,6 +211,23 @@ mod tests {
         ] {
             assert!(!keeps_secret(sql), "{sql}");
         }
+    }
+
+    /// SPEC-0351 v5 AK-17: a statement keeps its run time; an entry written before v5 loads
+    /// without one.
+    #[test]
+    fn keeps_the_run_time() {
+        let mut h = QueryHistory::default();
+        assert!(h.record_timed("select 1", true, 1, Some(1250)));
+        assert_eq!(h.entries()[0].ms, Some(1250));
+        assert!(h.record_timed("select 1", false, 2, Some(7)));
+        assert_eq!((h.entries()[0].ok, h.entries()[0].ms), (false, Some(7)));
+        let line = serde_json::to_string(&h.entries()[0]).unwrap();
+        assert!(line.contains("\"ms\":7"), "{line}");
+        let old: HistoryEntry =
+            serde_json::from_str("{\"sql\":\"select 2\",\"at\":1,\"ok\":true}").unwrap();
+        assert_eq!(old.ms, None);
+        assert!(!serde_json::to_string(&old).unwrap().contains("ms"));
     }
 
     #[test]

@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use super::*;
 use crate::agent_worktree::{BRANCH_PREFIX, WORKTREES_DIR};
@@ -21,6 +21,7 @@ fn agent() -> AgentDef {
         sandbox: Default::default(),
         env_from_vault: Default::default(),
         worktree: true,
+        adapter: Default::default(),
     }
 }
 
@@ -50,16 +51,9 @@ fn git_out(dir: &Path, args: &[&str]) -> String {
 }
 
 fn folder(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "ferris-idea-agent-wt-{tag}-{}-{}",
-        std::process::id(),
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    std::fs::create_dir_all(&dir).unwrap();
-    dir.canonicalize().unwrap()
+    crate::agent_host::test_folder(&format!("ferris-idea-agent-wt-{tag}"))
+        .canonicalize()
+        .unwrap()
 }
 
 /// A workspace that is a repository with one commit; `None` when Git is not available.

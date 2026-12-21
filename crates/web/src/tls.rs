@@ -18,6 +18,9 @@ pub struct TlsError(pub String);
 
 /// The ring provider, narrowed to TLS 1.3 suites and the hybrid group.
 pub fn provider() -> CryptoProvider {
+    // rustls 0.23.48 deprecates ring's provider for lacking post-quantum groups; this one gets
+    // `X25519MLKEM768` from `crate::pq` as its only group below, so the reason does not apply.
+    #[allow(deprecated)]
     let mut provider = rustls::crypto::ring::default_provider();
     provider
         .cipher_suites

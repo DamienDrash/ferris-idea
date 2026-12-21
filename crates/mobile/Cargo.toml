@@ -26,6 +26,12 @@ ferris-idea-pairing.workspace = true
 ferris-idea-session.workspace = true
 serde.workspace = true
 serde_json = "1"
+# SQLite and the SQL console of the local mode (SPEC-0326 v7 behaviour 48: "the SQLite library
+# compiled into the app"; MIT, the workspace's version with `bundled`, so nothing is taken from
+# the phone's system and no library is downloaded at run time). `limits` sets the number of
+# attached databases to 0, so neither ATTACH nor VACUUM INTO reaches a file outside the project
+# (behaviour 41); it adds no crate.
+rusqlite = { workspace = true, features = ["limits"] }
 thiserror.workspace = true
 uniffi = "0.33"
 zeroize = "1"

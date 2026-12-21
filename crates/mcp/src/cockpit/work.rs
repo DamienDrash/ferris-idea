@@ -160,6 +160,13 @@ pub fn agents_tile(i: &Inputs<'_>) -> Tile {
     if let Some(values) = tile.values.as_object_mut() {
         values.insert("inbox_open".into(), json!(i.inbox_open));
         values.insert("waiting_approvals".into(), json!(i.waiting_approvals));
+        // The success rate comes from the change sets, with or without a session (v8
+        // behaviour 44).
+        super::success::add_success(i, values, &mut tile.sources);
+    }
+    // The budget has its own period (v5 behaviour 30).
+    if let Some(b) = i.budget {
+        super::costs::add_budget(i, i.sessions, b, &mut tile.values);
     }
     tile
 }
@@ -181,12 +188,35 @@ fn agents_history(i: &Inputs<'_>) -> Tile {
             ),
             ("gates_failed", "their check gates that failed"),
             (
+                "cost",
+                "the cost events of these sessions per currency in micro-units: priced (a price Ferris IDEA knows), estimated (the agent's own estimate), not_billed (the agent says the step is not billed per token); currencies are never added or converted",
+            ),
+            ("input_tokens", "input tokens of the cost events"),
+            ("output_tokens", "output tokens of the cost events"),
+            (
+                "unpriced_steps",
+                "cost events without a price, or with a price but no currency",
+            ),
+            (
+                "budget",
+                "the project's budget: amount, currency, period (week from Monday or calendar month, UTC) and its start, spent (priced and estimated costs of that currency in the budget's period, not the not-billed ones), share in per cent, whether estimates count, and how many other currencies it does not see; a budget never limits an agent",
+            ),
+            ("budget_share", "the budget's share spent, in per cent"),
+            (
                 "by_client",
                 "the same counts per client, by the client's name without its version",
             ),
             (
                 "waiting_approvals",
                 "approval requests the agent sessions of this project wait for now in this process (SPEC-0363)",
+            ),
+            (
+                "success",
+                "the change sets whose last event lies in the period, by their outcome as of the time computed at: kept (a file applied, none undone), rejected (only rejected files), undone (a file rolled back), open (nothing decided); rate is kept of kept, rejected and undone in per cent, null without a decided set; by_agent the same per agent, by the set's agent without its version",
+            ),
+            (
+                "success_rate",
+                "the success rate of all agents, in per cent; null without a decided change set",
             ),
             (
                 "inbox_open",
@@ -233,6 +263,7 @@ fn agents_history(i: &Inputs<'_>) -> Tile {
         "gates_failed": all.gates_failed,
         "by_client": by,
     });
+    super::costs::add_costs(i, dir, &sessions, &mut tile.values);
     tile
 }
 
@@ -381,15 +412,22 @@ pub fn series(i: &Inputs<'_>, tile: &str) -> Option<Value> {
         }
         "agents" => {
             let dir = i.sessions?;
-            Some(json!(weeks.iter().map(|&(ws, we)| {
+            let all = sessions_in(i, dir, i.start(), i.as_of);
+            let cost = super::costs::weekly(i, dir, &all, &weeks).ok();
+            Some(json!(weeks.iter().enumerate().map(|(n, &(ws, we))| {
                 let s = sessions_in(i, dir, ws, we);
-                json!({
+                let mut point = json!({
                     "week_start": ws,
                     "sessions": s.len(),
                     "tool_calls": s.iter().map(|x| x.tool_calls).sum::<u64>(),
-                })
+                });
+                if let Some(c) = &cost {
+                    point["cost"] = json!(c[n]);
+                }
+                point
             }).collect::<Vec<_>>()))
         }
+        "databases" => super::databases::weekly(i, &weeks),
         "delivery" => Some(json!(weeks.iter().map(|&(ws, we)| {
             let t = super::delivery_tile(&week_inputs(ws, we));
             let n = t.values.get("deployments").and_then(Value::as_array).map(Vec::len);
@@ -436,8 +474,16 @@ pub struct CockpitSettingsArgs {
     /// Thresholds by value name (tests.green_share, coverage.line_coverage_percent,
     /// dependencies.affected, delivery.change_failure_rate, flow.wip, flow.blocked,
     /// flow.cycle_time_median, flow.throughput_per_week, agents.errors, pull_requests.open,
-    /// pull_requests.age_median); a value without min and max removes its threshold.
+    /// pull_requests.age_median, databases.slow, databases.failed, databases.run_time_median); a
+    /// value without min and max removes its threshold.
     pub thresholds: Option<BTreeMap<String, ThresholdArg>>,
+    /// The run time from which a statement counts as slow on the databases tile, 1 to 600000
+    /// milliseconds; 0 goes back to the default (1000).
+    pub slow_ms: Option<u32>,
+    /// The project's budget: {amount (above 0, at most 1000000, 2 decimal places), currency
+    /// (three capital letters such as EUR), period (week or month)}; null removes it. A budget
+    /// only informs; it never limits an agent.
+    pub budget: Option<Value>,
     /// The GitHub repository of the pull request tile.
     pub github: Option<GitHubArg>,
     /// Default true: only answer what would be saved; false needs the `settings` right.
@@ -495,6 +541,22 @@ pub fn change_settings(
             }
         }
     }
+    if let Some(ms) = args.slow_ms {
+        s.slow_ms = (ms != 0).then_some(ms);
+    }
+    match &args.budget {
+        None => {}
+        Some(Value::Null) => s.budget = None,
+        Some(b) => {
+            let amount = b.get("amount").and_then(Value::as_f64);
+            let currency = b.get("currency").and_then(Value::as_str);
+            let period = b.get("period").and_then(Value::as_str);
+            let (Some(amount), Some(currency), Some(period)) = (amount, currency, period) else {
+                return Err("`budget` is {amount, currency, period} or null".into());
+            };
+            s.budget = Some(cs::Budget::new(amount, currency, period)?);
+        }
+    }
     if let Some(g) = &args.github {
         s.github = if g.repository.trim().is_empty() {
             None
@@ -512,7 +574,7 @@ pub fn change_settings(
 #[tool_router(router = cockpit_settings_router, vis = "pub(crate)")]
 impl IdeServer {
     #[tool(
-        description = "Your choice for this project's cockpit (SPEC-0351 v2), kept beside your settings, never in the project: `tiles` in their order, `period_days`, `deploy_tags`, `thresholds` per value ({min, max}; a value beyond gives a hint in project_cockpit and on the tile in the window) and `github` (repository `owner/name` and the name of the keychain entry with a token; the token itself is never stored or answered). Without arguments it answers the saved choice. Dry run unless dry_run=false, which needs the `settings` right."
+        description = "Your choice for this project's cockpit (SPEC-0351 v2), kept beside your settings, never in the project: `tiles` in their order, `period_days`, `deploy_tags`, `thresholds` per value ({min, max}; a value beyond gives a hint in project_cockpit and on the tile in the window), `slow_ms` (from when a statement counts as slow on the databases tile, 1 to 600000 ms), `budget` ({amount, currency, period: week|month} or null; the agents tile answers what was spent of it, a hint at 100 % unless agents.budget_share has its own threshold; it never limits an agent) and `github` (repository `owner/name` and the name of the keychain entry with a token; the token itself is never stored or answered). Without arguments it answers the saved choice. Dry run unless dry_run=false, which needs the `settings` right."
     )]
     async fn cockpit_settings(
         &self,

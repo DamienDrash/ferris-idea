@@ -4,6 +4,7 @@
 //! `trust.rs`, `lsp.rs` stay programs of their own: safe mode (`trust::enforce`) and the language
 //! server pool hold for the whole process, and the other tests here run with neither.
 
+mod device_mcp;
 mod git_ops;
 mod host;
 mod room_share;

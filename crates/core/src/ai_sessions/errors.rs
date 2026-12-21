@@ -96,11 +96,25 @@ pub fn plan_model_error(text: &str) -> Option<String> {
     Some(name.unwrap_or_default())
 }
 
-fn first_capture(pattern: &str, text: &str) -> Option<String> {
-    Regex::new(pattern)
-        .ok()?
+fn first_capture(pattern: &'static str, text: &str) -> Option<String> {
+    compiled(pattern)?
         .captures(text)
         .map(|c| c[1].trim_end_matches(['.', ':', ',']).to_owned())
+}
+
+/// `pattern` compiled once for the process. The window asks for these words on every frame it
+/// draws a session (`plan_model_error` for the options row); compiling the patterns each time
+/// made one frame take about 230 ms in a debug build.
+fn compiled(pattern: &'static str) -> Option<Regex> {
+    static COMPILED: std::sync::LazyLock<
+        std::sync::Mutex<std::collections::HashMap<&'static str, Option<Regex>>>,
+    > = std::sync::LazyLock::new(Default::default);
+    COMPILED
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .entry(pattern)
+        .or_insert_with(|| Regex::new(pattern).ok())
+        .clone()
 }
 
 /// A local address the text names (`localhost:11434`).

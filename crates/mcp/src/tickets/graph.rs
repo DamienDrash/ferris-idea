@@ -4,6 +4,11 @@
 //! `ticket_update`. Reading needs no right; changing needs `ticket-write`, and removing a
 //! dependency the agent did not add itself a person's confirmation in the window for that call.
 //! Item text is untrusted data in every answer.
+//!
+//! `SPEC-0373` adds items of other projects: `task_graph` with `across: true` reads them through
+//! the person's portfolio, and `task_depend` / `task_undepend` take a reference
+//! `<project>:<key>`. Another project's key, title and state are shown, and a reference is
+//! resolved, only for an agent with the right `portfolio`.
 
 use rmcp::ErrorData as McpError;
 use rmcp::handler::server::wrapper::Parameters;
@@ -13,6 +18,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use ferris_idea_core::Grant;
+use ferris_idea_core::tickets::across::{Across, Reading};
 use ferris_idea_core::tickets::graph::{Graph, Reason, Root};
 use ferris_idea_core::tickets::{self as tk, ItemChange, Loaded, State, UNTRUSTED};
 
@@ -70,6 +76,9 @@ pub struct TaskGraphArgs {
     pub limit: Option<usize>,
     /// Items to skip first (default 0).
     pub offset: Option<usize>,
+    /// true: read the items of other projects that items here depend on, through the person's
+    /// portfolio (SPEC-0373).
+    pub across: Option<bool>,
 }
 
 /// Arguments of `task_ready`.
@@ -96,7 +105,8 @@ pub struct TaskKeyArgs {
 pub struct TaskDependArgs {
     /// The item that depends (key or id).
     pub key: String,
-    /// The item it depends on (key or id).
+    /// The item it depends on (key or id), or an item of another project of the person's
+    /// portfolio as `<project folder name>:<key>` (needs the `portfolio` right).
     pub on: String,
     /// Default true: only answer what would change.
     pub dry_run: Option<bool>,
@@ -116,6 +126,8 @@ fn node_json(g: &Graph, i: usize) -> Value {
     let item = &n.ticket.item;
     let mut open = keys(g, &n.open);
     open.extend(n.missing.iter().cloned());
+    // References to other projects: only their text, as written in this item (SPEC-0373).
+    open.extend(n.open_references.iter().map(|&k| n.references[k].0.text()));
     json!({
         "key": n.ticket.key,
         "id": item.id,
@@ -145,13 +157,45 @@ fn short_json(g: &Graph, i: usize) -> Value {
     })
 }
 
-/// The graph state `id` would have once `item` is written (behaviour 17).
-fn graph_state_after(loaded: &Loaded, item: &tk::Item) -> Option<State> {
+/// The references of node `i` (`SPEC-0373` behaviour 14): with `detail` (the right `portfolio`)
+/// the other item's key, title, state and the reading; without it only the reference as written
+/// here, its project's name and whether it blocks.
+fn references_json(g: &Graph, i: usize, detail: bool) -> Vec<Value> {
+    let n = &g.nodes[i];
+    n.references
+        .iter()
+        .enumerate()
+        .map(|(k, (r, reading))| {
+            let mut v = json!({
+                "reference": r.text(),
+                "project": r.project,
+                "blocks": n.open_references.contains(&k),
+            });
+            if detail {
+                v["reading"] = json!(reading.name());
+                v["detail"] = json!(reading.describe(g.now));
+                if let Reading::Found(f) = reading {
+                    v["key"] = json!(f.key);
+                    v["title"] = json!(f.title);
+                    v["state"] = json!(f.state);
+                    v["state_verified"] = json!(f.state_verified);
+                    v["as_of"] = json!(f.as_of);
+                    v["stale"] = json!(reading.stale(g.now));
+                }
+            }
+            v
+        })
+        .collect()
+}
+
+/// The graph state `id` would have once `item` is written (behaviour 17), references read in
+/// `across` when there is one.
+fn graph_state_after(loaded: &Loaded, item: &tk::Item, across: Option<&Across>) -> Option<State> {
     let mut after = loaded.clone();
     if let Some(t) = after.tickets.iter_mut().find(|t| t.item.id == item.id) {
         t.item = item.clone();
     }
-    let g = Graph::build(&after);
+    let g = Graph::build_across(&after, across, unix_time());
     g.position(&item.id).map(|i| g.nodes[i].graph_state)
 }
 
@@ -163,9 +207,21 @@ impl IdeServer {
         args: TaskDependArgs,
         add: bool,
     ) -> Result<CallToolResult, McpError> {
-        let (store, _) = self.open_ticket_store()?;
+        let (mut store, _) = self.open_ticket_store()?;
+        let reference = args.on.contains(':');
+        if reference {
+            // Resolving another project's item needs the right before anything is read there
+            // (SPEC-0373 behaviour 15), so an agent cannot probe for items.
+            self.require(Grant::Portfolio).await?;
+            let grant_file = self.ticket_grant_file()?;
+            store = store.with_across(self.portfolio_snapshot(&grant_file));
+        }
         let loaded = store.load();
-        let on = id_of(&loaded, &args.on)?;
+        let on = if reference {
+            args.on.trim().to_owned()
+        } else {
+            id_of(&loaded, &args.on)?
+        };
         let change = if add {
             ItemChange {
                 add_depends_on: vec![on],
@@ -189,7 +245,7 @@ impl IdeServer {
         }
         let dry_run = args.dry_run.unwrap_or(true);
         let mut answer = plan_json(&plan, &loaded);
-        answer["graph_state_after"] = json!(graph_state_after(&loaded, &plan.item));
+        answer["graph_state_after"] = json!(graph_state_after(&loaded, &plan.item, store.across()));
         answer["dry_run"] = json!(dry_run);
         answer["store"] = self.ticket_store_json(&store);
         answer["untrusted_data"] = json!(UNTRUSTED);
@@ -218,7 +274,7 @@ impl IdeServer {
 #[tool_router(router = task_graph_router, vis = "pub(crate)")]
 impl IdeServer {
     #[tool(
-        description = "Task graph of this workspace's tickets (SPEC-0359): per item key, id, title, kind, `state`, derived `graph_state` (blocked while a dependency is not done or in a cycle), priority, assignee, depends_on, blocks, open_dependencies, `depth`, `unblocks`, state_verified, dependencies_verified. Also `ready` (pick-up order), `critical_path`, `cycles`. Unfinished items unless `all`, ready first, `limit` (100, at most 500), `offset`. Needs no right."
+        description = "Task graph of this workspace's tickets (SPEC-0359): per item key, id, title, kind, `state`, derived `graph_state` (blocked while a dependency is not done or in a cycle), priority, assignee, depends_on, blocks, open_dependencies, `depth`, `unblocks`, state_verified, dependencies_verified. Also `ready` (pick-up order), `critical_path`, `cycles`. Unfinished items unless `all`, ready first, `limit` (100, at most 500), `offset`. `across: true` (SPEC-0373) adds each item's references to items of other projects of the person's portfolio and whether they block; their key, title, state and reading only with the user-granted `portfolio` right. Needs no right."
     )]
     async fn task_graph(
         &self,
@@ -226,7 +282,20 @@ impl IdeServer {
     ) -> Result<CallToolResult, McpError> {
         let (store, problem) = self.open_ticket_store()?;
         let loaded = store.load();
-        let g = Graph::build(&loaded);
+        let across = args.across.unwrap_or(false);
+        // Another project's details only with the right; the check puts the right in this
+        // call's line of the agent log (SPEC-0373 behaviour 14).
+        let detail = across && self.holds(Grant::Portfolio);
+        if detail {
+            self.require(Grant::Portfolio).await?;
+        }
+        let snapshot = if across {
+            Some(self.portfolio_snapshot(&self.ticket_grant_file()?))
+        } else {
+            None
+        };
+        let now = unix_time();
+        let g = Graph::build_across(&loaded, snapshot.as_deref(), now);
         let all = args.all.unwrap_or(false);
         let limit = args.limit.unwrap_or(100).clamp(1, 500);
         let offset = args.offset.unwrap_or(0);
@@ -241,8 +310,26 @@ impl IdeServer {
         let kept: Vec<usize> = order.into_iter().filter(shown).collect();
         let mut problems = loaded.problems.clone();
         problems.extend(problem);
-        json_result(json!({
-            "items": kept.iter().skip(offset).take(limit).map(|&i| node_json(&g, i)).collect::<Vec<_>>(),
+        if let Some(e) = snapshot.as_deref().and_then(Across::problem) {
+            problems.push(format!("the portfolio cannot be read: {e}"));
+        }
+        let items: Vec<Value> = kept
+            .iter()
+            .skip(offset)
+            .take(limit)
+            .map(|&i| {
+                let mut v = node_json(&g, i);
+                if across {
+                    v["references"] = json!(references_json(&g, i, detail));
+                    if detail {
+                        v["cycle_across_projects"] = json!(g.nodes[i].cross_cycle);
+                    }
+                }
+                v
+            })
+            .collect();
+        let mut answer = json!({
+            "items": items,
             "total": kept.len(),
             "offset": offset,
             "limit": limit,
@@ -252,7 +339,15 @@ impl IdeServer {
             "store": self.ticket_store_json(&store),
             "problems": problems,
             "untrusted_data": UNTRUSTED,
-        }))
+        });
+        if across {
+            answer["across"] = json!({
+                "as_of": now,
+                "portfolio_right": detail,
+                "stale_after_seconds": tk::across::STALE_AFTER,
+            });
+        }
+        json_result(answer)
     }
 
     #[tool(
@@ -323,6 +418,10 @@ impl IdeServer {
                     v
                 }
                 Reason::Missing(m) => json!({"kind": "missing", "id": m}),
+                Reason::CrossCycle(c) => json!({"kind": "cycle_across_projects", "keys": c}),
+                Reason::Reference(r, reading) => {
+                    json!({"kind": "reference", "reference": r, "reading": reading.name()})
+                }
                 Reason::StoredBlocked => json!({"kind": "stored_blocked"}),
             })
             .collect();
@@ -332,6 +431,7 @@ impl IdeServer {
             .map(|r| match r {
                 Root::Item(d) => short_json(&g, d),
                 Root::Missing(m) => json!({"id": m, "missing": true}),
+                Root::Reference(r) => json!({"reference": r}),
             })
             .collect();
         let mut v = short_json(&g, i);
@@ -344,7 +444,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Make a ticket depend on another (SPEC-0359): `key` depends on `on` (keys or ids); a cycle is refused naming it. Answers the change, `graph_state_after` and `approval_needed`. dry_run defaults to true; dry_run=false needs the user-granted `ticket-write` right. Logged in the item's history and `.ferris-idea/agent-log.jsonl`."
+        description = "Make a ticket depend on another (SPEC-0359): `key` depends on `on` (keys or ids, or `<project>:<key>` for an item of another project of the person's portfolio, SPEC-0373, which needs the user-granted `portfolio` right); a cycle, also across projects, is refused naming it. Answers the change, `graph_state_after` and `approval_needed`. dry_run defaults to true; dry_run=false needs the user-granted `ticket-write` right. Logged in the item's history and `.ferris-idea/agent-log.jsonl`."
     )]
     async fn task_depend(
         &self,

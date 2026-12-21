@@ -2,7 +2,8 @@
 
 - **Status:** accepted (2026-11-18, by the coordinator under the Project Owner's general authority
   of 2026-11-13; phase 1 implemented by [SPEC-0353](../specifications/SPEC-0353-internal-vault-for-agents.md))
-  · **Version:** 1 · **Date:** 2026-11-17 · written on the Project Owner's
+  · **Version:** 2 · **Date:** 2026-12-10 (v2: the Project Owner's decisions D-3 and D-6 of
+  2026-12-10, see "Decisions of 2026-12-10"; v1 2026-11-17) · written on the Project Owner's
   request of 2026-11-17 (ROADMAP M19.15, "interner Tresor für Agenten"): agents should never pass
   credentials around in plain text, should not depend on a person typing them, and should be able
   to store new ones. Rule 12 ("security first") applies throughout; every weaker option is named as
@@ -341,6 +342,34 @@ entry, the approval dialog says that the value is given to project code, and ent
   narrows that to entries in use and leaves a trail; it does not replace a clean machine.
 - Cost: a new process, platform code for three key stores, an import adapter per password manager.
 
+## Decisions of 2026-12-10
+
+The Project Owner answered three questions and one new one on 2026-12-10 (PO-STATUS question 55,
+decisions D-3 and D-6):
+
+- **Question 6 (environment injection):** vault values go **only into processes in the sandbox**
+  of M19.9. A program Ferris IDEA starts outside it (`run_command`) gets none; the call is refused
+  with the reason, where until then it asked on every use. Hosted agents, which always run in the
+  sandbox, keep `env_from_vault` with a question on every start (SPEC-0353 v8 behaviours 12 and
+  12a).
+- **Question 5 (password managers):** allowed as a source, **read-only**: the vault stores a
+  reference to the manager's entry, the value is read through the manager's official program only
+  at the point of use, and nothing is ever written back to the manager. A copy mode is not offered. An agent
+  only proposes a reference; it is stored after the person confirms it in the window (the
+  stricter option, rule 12). 1Password comes first (SPEC-0353 v9); Bitwarden-compatible programs
+  and KeePassXC stay open: their programs need a session token in their environment, itself a
+  credential, which needs a design of its own.
+- **Question 7 (rotation by agents):** only with the person's approval in the window. An agent may
+  propose and prepare a rotation (a new value generated inside the vault, the target named), but
+  the new value replaces the old one, and is set at the target, only after the person allows that
+  one rotation; there is no unattended rotation within a scope. The first targets are database role
+  passwords through the connection (a specification of its own): set at the target first, then
+  the vault, with the target rolled back if the vault write fails.
+- **D-6 (Windows):** the private local channel that Git credentials and SSH keys need (a named
+  pipe owned by the user) comes with ADR-0036 phase W2 (ROADMAP M21.2). Until then Git and SSH
+  refuse a vault value on Windows with that reason before anybody is asked; no weaker channel is
+  used (SPEC-0353 v7 behaviour 12g).
+
 ## Questions for the Project Owner (defaults apply until answered)
 
 1. **Grant length after the first approval** — *default:* until the entry's expiry or 30 days,
@@ -352,9 +381,9 @@ entry, the approval dialog says that the value is given to project code, and ent
    passes) that the person types once. Weaker than no export.
 4. **Hosts without a key store** (headless Linux servers) — *default:* no vault there. Alternative:
    a key file as in ADR-0025 section 3a. Weaker.
-5. **Import mode** — *default:* reference (D11), copy as an option per entry. Copy-only would be
+5. ~~**Import mode**~~ *answered 2026-12-10: reference only, read-only (see above)*; asked: *default:* reference (D11), copy as an option per entry. Copy-only would be
    simpler but leaves stale copies after revocation in the manager.
-6. **Environment injection (D2 form 4) at all** — *default:* available per entry, off by default,
+6. ~~**Environment injection (D2 form 4) at all**~~ *answered 2026-12-10: only inside the sandbox*; asked: *default:* available per entry, off by default,
    only inside the sandbox. Alternative: never offer it. Stricter, but some test suites cannot run.
-7. **Should agents rotate on their own** (generate a new value and set it at the target) within
+7. ~~**Should agents rotate on their own**~~ *answered 2026-12-10: only with the person's approval*; asked: (generate a new value and set it at the target) within
    scope after the first approval — *default:* no, every rotation that changes the target asks.

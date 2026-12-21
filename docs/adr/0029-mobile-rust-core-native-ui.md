@@ -1,6 +1,7 @@
 # ADR-0029: Mobile apps: a Rust core with native interfaces
 
-- **Status:** accepted · **Version:** 1 · **Date:** 2026-11-09 · decided by the implementing agent
+- **Status:** accepted · **Version:** 2 · **Date:** 2026-12-14 (v2: the Project Owner's decision
+  on running code on iOS in the local mode; v1 2026-11-09) · v1 decided by the implementing agent
   under the Project Owner's order of 2026-11-09 to implement M17 before QG-1 and decide unclear
   points (PO-STATUS; exception to [ADR-0015](0015-quality-gate-ai-native.md))
 - **Related:** [ADR-0025](0025-network-security-for-remote-connections.md) (network security),
@@ -76,6 +77,14 @@ environment fits Play's interpreter exception.
   exception is uncertain; the plan's assumption is **not confirmed**, and running code on iOS
   stays conditional on a new check before M17.3 starts.
 - **Local mode on Android:** interpreters ship inside the app bundle; none is downloaded at run time.
+
+**The project owner's decision of 2026-12-14 (v2).** On iOS, v1 of the app executes no user code: no
+interpreter is built in and none is downloaded, so Guideline 2.5.2 does not apply to the local mode.
+The local mode on iOS runs only the editor features on the phone (files, editing, search and
+replace, local history, later highlighting, Markdown preview and Git); code runs through the remote
+mode on a paired host. Android keeps bundled interpreters as planned above; they come in a slice of
+their own. A later version may revisit iOS execution only by a new decision of the Project Owner
+after a fresh check of the guideline. Recorded in [SPEC-0326](../specifications/SPEC-0326-mobile-core-and-ios-client.md) v7, behaviour 48.
 
 ## Consequences
 

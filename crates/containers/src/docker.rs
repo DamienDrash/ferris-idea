@@ -572,22 +572,35 @@ impl DockerHost {
         upgrade: bool,
     ) -> Result<Box<dyn Conn>, DockerError> {
         let body = body.map(Value::to_string).unwrap_or_default();
-        let kind = if body.is_empty() {
-            String::new()
-        } else {
-            "Content-Type: application/json\r\n".to_owned()
-        };
+        let kind = (!body.is_empty()).then_some("application/json");
+        self.send_bytes(method, path, kind, body.as_bytes(), upgrade)
+    }
+
+    /// Sends `body` with content type `kind` (`application/x-tar` for a build context,
+    /// `SPEC-0371` v4).
+    pub(crate) fn send_bytes(
+        &self,
+        method: &str,
+        path: &str,
+        kind: Option<&str>,
+        body: &[u8],
+        upgrade: bool,
+    ) -> Result<Box<dyn Conn>, DockerError> {
+        let kind = kind
+            .map(|k| format!("Content-Type: {k}\r\n"))
+            .unwrap_or_default();
         let connection = if upgrade {
             "Connection: Upgrade\r\nUpgrade: tcp\r\n"
         } else {
             "Connection: close\r\n"
         };
-        let request = format!(
-            "{method} {path} HTTP/1.1\r\nHost: docker\r\nUser-Agent: FerrisIDEA\r\n{kind}Content-Length: {}\r\n{connection}\r\n{body}",
+        let head = format!(
+            "{method} {path} HTTP/1.1\r\nHost: docker\r\nUser-Agent: FerrisIDEA\r\n{kind}Content-Length: {}\r\n{connection}\r\n",
             body.len()
         );
         let mut conn = self.connect()?;
-        conn.write_all(request.as_bytes())
+        conn.write_all(head.as_bytes())
+            .and_then(|()| conn.write_all(body))
             .map_err(|e| DockerError::Connect(self.to_string(), e.to_string()))?;
         Ok(conn)
     }
@@ -611,7 +624,12 @@ impl DockerHost {
     }
 
     /// Sends a JSON body; a status of 300 or more is an error with the daemon's message.
-    fn call_json(&self, method: &str, path: &str, body: &Value) -> Result<Value, DockerError> {
+    pub(crate) fn call_json(
+        &self,
+        method: &str,
+        path: &str,
+        body: &Value,
+    ) -> Result<Value, DockerError> {
         let (status, body) = self.request_with(method, path, Some(body))?;
         if status >= 300 {
             return Err(DockerError::Http(status, message(&body)));

@@ -20,7 +20,7 @@ impl WorkbenchView {
     ) {
         let short = commit[..commit.len().min(7)].to_owned();
         // The host repository's actions run on the host (SPEC-0318 v5 behaviour 37).
-        if self.remote_project.is_some() && !matches!(action, CommitAction::CopyRevision) {
+        if self.files_elsewhere() && !matches!(action, CommitAction::CopyRevision) {
             self.remote_commit_action(commit, action, mode, name, window, cx);
             return;
         }
@@ -130,7 +130,7 @@ impl WorkbenchView {
     /// Checks out a local branch from the Git log's branches pane; local changes in the way lead
     /// to the smart checkout question (`SPEC-0086` v7 behaviour 16, SPEC-0231).
     pub fn checkout_from_log(&mut self, name: String, window: &mut Window, cx: &mut Context<Self>) {
-        if self.remote_project.is_some() {
+        if self.files_elsewhere() {
             self.branches_event(&crate::BranchesEvent::Checkout(name, false), window, cx);
             return;
         }
@@ -157,12 +157,13 @@ impl WorkbenchView {
     /// Fetches every remote from the Git log's branches pane; the log reads the moved remote
     /// branches by itself.
     pub fn fetch_from_log(&mut self, cx: &mut Context<Self>) {
-        if self.remote_project.is_some() {
+        if self.files_elsewhere() {
             self.remote_fetch(cx);
             return;
         }
         self.remote_operation(
             "Fetch".into(),
+            crate::vault_git::VaultTarget::FetchAll,
             |r| crate::vcs_ops_model::fetch_report(&r.fetch(None, ferris_idea_vcs::REMOTE_TIMEOUT)),
             cx,
         );

@@ -37,7 +37,7 @@ pub(crate) const TOOL_CONTENT: &[(&str, &[S])] = &[
 #[tool_router(router = ide_status_router, vis = "pub(crate)")]
 impl IdeServer {
     #[tool(
-        description = "The AI Assistant's state, read only: on or off, endpoint and model or chat subscription (`claude`, `codex`, `gemini`) with installed and signed-in programs, `claude_plan_mode` (`chat`, default, or `terminal`), whether an API key is stored (never the key), inline completion (`completion_model`, `completion_endpoint`, `completion_api`: chat or fim, `completion_key_stored`), `inline_actions` with keys, attachment budgets, waiting chips (metadata only), shared terminal tabs, `answers` and `answer_variants` (counts, never text). Agents cannot change any of it, attach, share tabs, ask or regenerate; that stays with the user in Settings › Tools › AI Assistant."
+        description = "The AI Assistant's state, read only: on or off, `chat_uses` (what the chat runs on) and `setup` (per-feature lines and the next step of Settings › AI's Claude block), endpoint and model or chat subscription (`claude`, `codex`, `gemini`) with installed and signed-in programs, `claude_plan_mode` (`chat`, default, or `terminal`), whether an API key is stored (never the key), inline completion (`completion_model`, `completion_endpoint`, `completion_api`: chat or fim, `completion_key_stored`), `inline_actions` with keys, attachment budgets, waiting chips (metadata only), shared terminal tabs, `answers` and `answer_variants` (counts, never text). Agents cannot change any of it, attach, share tabs, ask or regenerate; that stays with the user in Settings › Tools › AI Assistant."
     )]
     async fn ai_assistant(&self) -> Result<CallToolResult, McpError> {
         let ai = self
@@ -89,7 +89,21 @@ impl IdeServer {
                 })
             })
             .collect();
+        // SPEC-0160 v4 behaviour 5: what chat uses and the lines of SPEC-0368 behaviour 3.
+        let status = ferris_idea_ai::claude_plan::latest(&ai.claude_program);
+        let mut setup = crate::claude_plan_tools::setup_json(&self.claude_setup(
+            &ai,
+            status.as_ref(),
+            key_stored,
+        ));
+        // SPEC-0160 v4 behaviour 5: inline completion's line, only from what is stored.
+        setup["completion"] = serde_json::json!({
+            "on": ai.inline_completion,
+            "request_style": ai.completion_api.id(),
+        });
         json_result(serde_json::json!({
+            "chat_uses": ferris_idea_ai::setup::ChatUses::of(&ai).id(),
+            "setup": setup,
             "subscription": subscription.map(|c| c.id()),
             "connection": ferris_idea_ai::connection_name(&ai),
             "subscriptions": programs,

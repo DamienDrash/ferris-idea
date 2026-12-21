@@ -447,6 +447,21 @@ impl Connector {
         matches!(self.family, Family::Store(_))
     }
 
+    /// The connection dialog's Driver line for this system (`SPEC-0108` v4 behaviour 9): the
+    /// client library Ferris IDEA uses. A store names its own driver instead of the SQL family's
+    /// (`SPEC-0310` behaviour 6; hand tests 211 and 212 found MongoDB and Redis shown with the
+    /// PostgreSQL driver), a plugin connector its plugin, a route not built yet says so.
+    pub fn driver_label(&self) -> &'static str {
+        match self.family {
+            Family::Native(d) => crate::driver_label(d),
+            Family::Store("mongodb") => "mongodb (built in)",
+            Family::Store(_) => "redis-rs (built in)",
+            Family::Plugin(_) => "its connector plugin (WebAssembly)",
+            Family::Odbc => "ODBC driver manager (not connectable yet)",
+            Family::Planned(_) => "none yet (planned)",
+        }
+    }
+
     /// Whether a session can be opened today (the ODBC route is not built yet); a plugin
     /// connector connects through its plugin.
     pub fn connectable(&self) -> bool {
@@ -1590,6 +1605,17 @@ mod tests {
             let k = c.get(id).unwrap();
             assert!(!k.connectable() && !k.is_store(), "{id}");
             assert!(k.shown_note().unwrap().contains("Planned"), "{id}");
+        }
+        // The Driver line names the store's own client library, not the SQL family's.
+        for (id, driver) in [
+            ("mongodb", "mongodb (built in)"),
+            ("documentdb", "mongodb (built in)"),
+            ("redis", "redis-rs (built in)"),
+            ("valkey", "redis-rs (built in)"),
+            ("cassandra", "none yet (planned)"),
+            ("postgresql", "tokio-postgres (built in)"),
+        ] {
+            assert_eq!(c.get(id).unwrap().driver_label(), driver, "{id}");
         }
         for id in ["mongodb", "redis", "valkey", "documentdb"] {
             let k = c.get(id).unwrap();

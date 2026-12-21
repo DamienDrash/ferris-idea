@@ -13,8 +13,13 @@ struct Entry {
     root: PathBuf,
     name: String,
     shared: bool,
+    /// A private tab (`SPEC-0368` behaviour 12a): listed, never read.
+    private: bool,
     terminal: Weak<Mutex<Terminal>>,
 }
+
+/// A live entry: id, name, shared, private and its screen.
+type Live = (u64, String, bool, bool, Arc<Mutex<Terminal>>);
 
 /// A terminal tab as a reader sees it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -27,6 +32,8 @@ pub struct TabInfo {
     pub shared: bool,
     /// Whether its shell marks prompts (OSC 133).
     pub marks: bool,
+    /// A private tab: its content is never read (`SPEC-0368` behaviour 12a).
+    pub private: bool,
 }
 
 /// Shells of the window by workspace. Cloning shares the registry.
@@ -58,12 +65,34 @@ impl TerminalRegistry {
         name: &str,
         terminal: &Arc<Mutex<Terminal>>,
     ) -> Registration {
+        self.add(root, name, terminal, false)
+    }
+
+    /// Registers a private tab (`SPEC-0368` behaviour 12a): readers see its name and that it is
+    /// private, never its content, and it cannot be shared.
+    pub fn register_private(
+        &self,
+        root: &Path,
+        name: &str,
+        terminal: &Arc<Mutex<Terminal>>,
+    ) -> Registration {
+        self.add(root, name, terminal, true)
+    }
+
+    fn add(
+        &self,
+        root: &Path,
+        name: &str,
+        terminal: &Arc<Mutex<Terminal>>,
+        private: bool,
+    ) -> Registration {
         let id = self.next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         self.entries().push(Entry {
             id,
             root: key(root),
             name: name.to_owned(),
             shared: false,
+            private,
             terminal: Arc::downgrade(terminal),
         });
         Registration {
@@ -73,14 +102,17 @@ impl TerminalRegistry {
     }
 
     /// The live shells of the workspace at `root`, in the order they were registered.
-    fn live(&self, root: &Path) -> Vec<(u64, String, bool, Arc<Mutex<Terminal>>)> {
+    fn live(&self, root: &Path) -> Vec<Live> {
         let root = key(root);
         let mut entries = self.entries();
         entries.retain(|e| e.terminal.strong_count() > 0);
         entries
             .iter()
             .filter(|e| e.root == root)
-            .filter_map(|e| Some((e.id, e.name.clone(), e.shared, e.terminal.upgrade()?)))
+            .filter_map(|e| {
+                let t = e.terminal.upgrade()?;
+                Some((e.id, e.name.clone(), e.shared, e.private, t))
+            })
             .collect()
     }
 
@@ -89,19 +121,21 @@ impl TerminalRegistry {
         self.live(root)
             .into_iter()
             .enumerate()
-            .map(|(index, (_, name, shared, t))| TabInfo {
+            .map(|(index, (_, name, shared, private, t))| TabInfo {
                 index,
                 name,
                 shared,
-                marks: t
-                    .lock()
-                    .map(|t| !t.screen.prompts().is_empty())
-                    .unwrap_or(false),
+                marks: !private
+                    && t.lock()
+                        .map(|t| !t.screen.prompts().is_empty())
+                        .unwrap_or(false),
+                private,
             })
             .collect()
     }
 
-    /// Runs `read` on the screen of the tab at `index`, or of the first tab named `name`.
+    /// Runs `read` on the screen of the tab at `index`, or of the first tab named `name`; `None`
+    /// also for a private tab, whose content no reader gets ([`Self::is_private`] tells why).
     pub fn read<R>(
         &self,
         root: &Path,
@@ -113,16 +147,30 @@ impl TerminalRegistry {
             .parse::<usize>()
             .ok()
             .filter(|i| *i < live.len())
-            .or_else(|| live.iter().position(|(_, n, _, _)| n == tab))?;
-        let (_, name, shared, t) = &live[index];
+            .or_else(|| live.iter().position(|(_, n, _, _, _)| n == tab))?;
+        let (_, name, shared, private, t) = &live[index];
+        if *private {
+            return None;
+        }
         let t = t.lock().ok()?;
         let info = TabInfo {
             index,
             name: name.clone(),
             shared: *shared,
             marks: !t.screen.prompts().is_empty(),
+            private: false,
         };
         Some(read(&info, &t))
+    }
+
+    /// Whether `tab` (an index or a name, as for [`Self::read`]) is a private tab.
+    pub fn is_private(&self, root: &Path, tab: &str) -> bool {
+        let live = self.live(root);
+        tab.parse::<usize>()
+            .ok()
+            .filter(|i| *i < live.len())
+            .or_else(|| live.iter().position(|(_, n, _, _, _)| n == tab))
+            .is_some_and(|i| live[i].3)
     }
 
     fn update(&self, id: u64, change: impl FnOnce(&mut Entry)) {
@@ -146,7 +194,8 @@ impl Registration {
 
     /// The person shared the tab with the chat or stopped sharing it.
     pub fn set_shared(&self, shared: bool) {
-        self.registry.update(self.id, |e| e.shared = shared);
+        self.registry
+            .update(self.id, |e| e.shared = shared && !e.private);
     }
 }
 
@@ -194,5 +243,24 @@ mod tests {
         // A shell that went away without its registration is not listed.
         drop(a);
         assert!(reg.tabs(Path::new("/ws")).is_empty());
+    }
+
+    #[test]
+    fn a_private_tab_is_listed_but_never_read_or_shared() {
+        let reg = TerminalRegistry::default();
+        let t = Arc::new(Mutex::new(Terminal::new(3, 20)));
+        t.lock().unwrap().feed(b"token-like text");
+        let r = reg.register_private(Path::new("/ws"), "Sign-in token (private)", &t);
+        r.set_shared(true);
+        let tabs = reg.tabs(Path::new("/ws"));
+        assert_eq!(tabs.len(), 1);
+        assert!(tabs[0].private && !tabs[0].shared);
+        assert!(reg.read(Path::new("/ws"), "0", |_, _| ()).is_none());
+        assert!(
+            reg.read(Path::new("/ws"), "Sign-in token (private)", |_, _| ())
+                .is_none()
+        );
+        assert!(reg.is_private(Path::new("/ws"), "0"));
+        assert!(!reg.is_private(Path::new("/ws"), "1"));
     }
 }

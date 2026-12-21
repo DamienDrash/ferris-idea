@@ -1,5 +1,5 @@
 //! `web_endpoint_check` (`SPEC-0325` behaviour 17): the facts of a running endpoint, found without
-//! any credential.
+//! any credential. `SPEC-0383` behaviour 27: also the web client it serves.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -34,6 +34,8 @@ pub struct EndpointReport {
     pub headers_present: Vec<String>,
     /// Security headers missing on `GET /`.
     pub headers_missing: Vec<String>,
+    /// The web client the endpoint serves.
+    pub client: ClientReport,
 }
 
 impl EndpointReport {
@@ -47,8 +49,99 @@ impl EndpointReport {
             "foreign_origin_refused": self.foreign_origin_refused,
             "headers_present": self.headers_present,
             "headers_missing": self.headers_missing,
+            "client": {
+                "served": self.client.served,
+                "assets": self.client.assets.iter()
+                    .map(|(path, ok)| json!({"path": path, "integrity_matches": ok}))
+                    .collect::<Vec<_>>(),
+                "shortcuts": self.client.keymap,
+            },
         })
     }
+}
+
+/// The web client the endpoint serves (`SPEC-0383` behaviour 27).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ClientReport {
+    /// `/` serves the web client page.
+    pub served: bool,
+    /// Each script and style sheet the page names, and whether its bytes match its `integrity`.
+    pub assets: Vec<(String, bool)>,
+    /// The shortcut table from the page's JSON block.
+    pub keymap: Value,
+}
+
+/// `GET path` with the whole answer: status line, head and body.
+async fn fetch(
+    host: &str,
+    port: u16,
+    authority: &str,
+    config: Arc<ClientConfig>,
+    path: &str,
+) -> Result<(String, Vec<u8>), String> {
+    let mut tls = handshake(host, port, config).await?;
+    let request = format!("GET {path} HTTP/1.1\r\nHost: {authority}\r\nConnection: close\r\n\r\n");
+    tls.write_all(request.as_bytes())
+        .await
+        .map_err(|e| e.to_string())?;
+    let mut out = Vec::new();
+    let mut limited = (&mut tls).take(16 << 20);
+    tokio::time::timeout(LIMIT, limited.read_to_end(&mut out))
+        .await
+        .map_err(|_| "the server did not answer".to_owned())?
+        .map_err(|e| e.to_string())?;
+    let split = out
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .ok_or("no HTTP answer")?;
+    let head = String::from_utf8_lossy(&out[..split]).into_owned();
+    Ok((head, out[split + 4..].to_vec()))
+}
+
+/// The value of attribute `name` in `tag`.
+fn attribute<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
+    let at = tag.find(&format!(" {name}=\""))? + name.len() + 3;
+    tag[at..].split('"').next()
+}
+
+async fn client_report(
+    host: &str,
+    port: u16,
+    authority: &str,
+    config: Arc<ClientConfig>,
+) -> Result<ClientReport, String> {
+    let (head, body) = fetch(host, port, authority, Arc::clone(&config), "/").await?;
+    let page = String::from_utf8_lossy(&body).into_owned();
+    let mut report = ClientReport {
+        served: head.starts_with("HTTP/1.1 200") && page.contains("id=\"keymap\""),
+        ..ClientReport::default()
+    };
+    if !report.served {
+        return Ok(report);
+    }
+    for tag in page
+        .split('<')
+        .filter(|t| t.starts_with("script ") || t.starts_with("link "))
+    {
+        let (Some(path), Some(integrity)) = (
+            attribute(tag, "src").or_else(|| attribute(tag, "href")),
+            attribute(tag, "integrity"),
+        ) else {
+            continue;
+        };
+        let (_, bytes) = fetch(host, port, authority, Arc::clone(&config), path).await?;
+        let digest = ring::digest::digest(&ring::digest::SHA256, &bytes);
+        let matches = integrity == format!("sha256-{}", crate::assets::base64(digest.as_ref()));
+        report.assets.push((path.to_owned(), matches));
+    }
+    let block = page
+        .split_once("id=\"keymap\">")
+        .and_then(|(_, rest)| rest.split_once("</script>"))
+        .map(|(json, _)| json);
+    report.keymap = block
+        .and_then(|j| serde_json::from_str(j).ok())
+        .unwrap_or(Value::Null);
+    Ok(report)
 }
 
 fn parse(url: &str) -> Result<(String, u16), String> {
@@ -177,7 +270,7 @@ pub async fn check_endpoint(url: &str, ca_file: &Path) -> Result<EndpointReport,
     };
 
     // An upgrade from another origin must be refused.
-    let mut tls = handshake(&host, port, config).await?;
+    let mut tls = handshake(&host, port, Arc::clone(&config)).await?;
     let upgrade = format!(
         "GET / HTTP/1.1\r\nHost: {origin_host}\r\nOrigin: https://foreign.invalid\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"
     );
@@ -186,6 +279,7 @@ pub async fn check_endpoint(url: &str, ca_file: &Path) -> Result<EndpointReport,
         .map_err(|e| e.to_string())?;
     let answer = read_answer(&mut tls).await.unwrap_or_default();
     let foreign_origin_refused = answer.starts_with("HTTP/1.1 403");
+    let client = client_report(&host, port, &origin_host, Arc::clone(&config)).await?;
 
     Ok(EndpointReport {
         tls_version,
@@ -195,6 +289,7 @@ pub async fn check_endpoint(url: &str, ca_file: &Path) -> Result<EndpointReport,
         foreign_origin_refused,
         headers_present,
         headers_missing,
+        client,
     })
 }
 

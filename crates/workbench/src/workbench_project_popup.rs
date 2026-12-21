@@ -48,17 +48,40 @@ pub(crate) fn spawn_clone(source: ferris_idea_vcs::CloneSource, target: PathBuf)
         progress: Arc::new(Mutex::new(None)),
         done: Arc::new(Mutex::new(None)),
     };
-    let (progress, done, cancel) = (job.progress.clone(), job.done.clone(), job.cancel.clone());
-    std::thread::spawn(move || {
-        let result =
-            ferris_idea_vcs::clone_repository(&source, &target, &cancel, CLONE_LIMIT, |p| {
-                *progress.lock().unwrap_or_else(|e| e.into_inner()) = Some(p)
-            })
-            .map(|o| o.folder)
-            .map_err(|e| e.to_string());
-        *done.lock().unwrap_or_else(|e| e.into_inner()) = Some(result);
-    });
+    job.run(source, target, None, None);
     job
+}
+
+impl CloneThread {
+    /// Runs the clone on a thread of its own, with the vault credential `lease` if the person
+    /// allowed one (`SPEC-0353` v6 behaviour 12e); a failure carries the vault's `note`.
+    fn run(
+        &self,
+        source: ferris_idea_vcs::CloneSource,
+        target: PathBuf,
+        lease: Option<ferris_idea_vcs::CredentialLease>,
+        note: Option<String>,
+    ) {
+        let (progress, done, cancel) = (
+            self.progress.clone(),
+            self.done.clone(),
+            self.cancel.clone(),
+        );
+        std::thread::spawn(move || {
+            let result = ferris_idea_vcs::clone_repository_with(
+                &source,
+                &target,
+                &cancel,
+                CLONE_LIMIT,
+                lease.as_ref().map(|l| &l.auth),
+                |p| *progress.lock().unwrap_or_else(|e| e.into_inner()) = Some(p),
+            )
+            .map(|o| o.folder)
+            .map_err(|e| crate::vault_git::with_note(e.to_string(), lease.as_ref(), note));
+            drop(lease);
+            *done.lock().unwrap_or_else(|e| e.into_inner()) = Some(result);
+        });
+    }
 }
 
 impl WorkbenchView {
@@ -150,14 +173,23 @@ impl WorkbenchView {
             return;
         }
         let name = source.folder_name.clone();
-        let job = spawn_clone(source, target);
+        let job = CloneThread {
+            cancel: Arc::new(AtomicBool::new(false)),
+            progress: Arc::new(Mutex::new(None)),
+            done: Arc::new(Mutex::new(None)),
+        };
         let first = progress_text(&name, None);
         self.clone_job = Some((job.cancel.clone(), first.clone()));
         self.status = Some(first.clone());
         if let Some(v) = &self.projects {
             v.update(cx, |v, cx| v.set_cloning(Some(first), None, cx));
         }
+        let root = self.root.clone();
         cx.spawn(async move |this, cx| {
+            // A vault entry of this project that fits the address is offered first.
+            let url = crate::vault_git::VaultTarget::Url(source.url.clone());
+            let (lease, note) = crate::vault_git::lease(root, url, "Clone".into(), cx).await;
+            job.run(source, target, lease, note);
             loop {
                 cx.background_executor()
                     .timer(Duration::from_millis(200))

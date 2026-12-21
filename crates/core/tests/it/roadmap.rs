@@ -112,4 +112,20 @@ fn epics_span_their_children_and_show_progress() {
     assert_eq!(unscheduled, ["Later"]);
     assert_eq!(r.milestones.len(), 1);
     assert_eq!(r.milestones[0].day, Some(day("2026-11-28")));
+
+    // The export: epics, the unscheduled ones last, then milestones (behaviour 116).
+    let tables = ferris_idea_core::tickets::export::roadmap_tables(&r);
+    assert_eq!(tables[0].name, "Epics");
+    assert_eq!(tables[0].rows.len(), r.epics.len() + 1);
+    assert_eq!(tables[0].rows.last().unwrap()[1], "Later");
+    assert_eq!(tables[1].rows[0][2], "2026-11-28");
+
+    // The scale is a board setting, months by default.
+    use ferris_idea_core::tickets::board::{BoardSettings, RoadmapScale};
+    assert_eq!(BoardSettings::default().roadmap_scale, RoadmapScale::Months);
+    assert_eq!(
+        RoadmapScale::from_name("quarters"),
+        Some(RoadmapScale::Quarters)
+    );
+    assert_eq!(RoadmapScale::from_name("weeks"), None);
 }

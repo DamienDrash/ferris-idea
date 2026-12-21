@@ -21,15 +21,20 @@ use sha2::{Digest, Sha256};
 
 use crate::lifecycle::write_atomic;
 
+pub mod attachments;
 pub mod baseline;
 pub mod board;
 pub mod cfd;
+pub mod costs;
 pub mod export;
+pub mod findings;
 pub mod lean;
+pub mod pdf;
 pub mod plan_boards;
 pub mod planning;
 pub mod rank;
 pub mod roadmap;
+pub mod scrumban;
 pub mod stages;
 pub mod todo;
 
@@ -1150,6 +1155,10 @@ impl Loaded {
 
     fn check_refs(&self, item: &Item) -> Result<(), String> {
         for d in &item.depends_on {
+            // A reference to another project is checked against the portfolio (SPEC-0373).
+            if across::is_reference(d) {
+                continue;
+            }
             if d == &item.id {
                 return Err("an item cannot depend on itself".into());
             }
@@ -1234,6 +1243,8 @@ pub struct Store {
     kind: StoreKind,
     /// Agents' roles the user confirmed for a repository store (`SPEC-0360` behaviour 8).
     confirmed: BTreeSet<(Actor, team::Role)>,
+    /// The snapshot of the person's portfolio for references to other projects (`SPEC-0373`).
+    across: Option<std::sync::Arc<across::Across>>,
 }
 
 #[derive(Deserialize, Default)]
@@ -1260,7 +1271,20 @@ impl Store {
             root: root.into(),
             kind,
             confirmed: BTreeSet::new(),
+            across: None,
         }
+    }
+
+    /// The store with a snapshot of the person's portfolio, so references to items of other
+    /// projects are resolved and checked (`SPEC-0373` behaviours 2, 6, 8, 9).
+    pub fn with_across(mut self, across: std::sync::Arc<across::Across>) -> Self {
+        self.across = Some(across);
+        self
+    }
+
+    /// The snapshot of the person's portfolio, when one was taken.
+    pub fn across(&self) -> Option<&across::Across> {
+        self.across.as_deref()
     }
 
     /// Its folder.
@@ -1405,6 +1429,76 @@ impl Store {
         })
     }
 
+    /// The `depends_on` input `d` as stored: an id stays, `<project>:<KEY or id>` becomes a
+    /// reference by id through the portfolio snapshot (`SPEC-0373` behaviours 1, 8).
+    fn dependency_input(&self, d: &str) -> Result<String, String> {
+        if !d.contains(':') {
+            return Ok(d.to_owned());
+        }
+        let a = self.across().ok_or_else(|| {
+            format!(
+                "`{}` names an item of another project, which needs the person's portfolio; it was not read (SPEC-0373 behaviour 8)",
+                d.trim()
+            )
+        })?;
+        a.resolve_input(d).map(|r| r.text())
+    }
+
+    /// Checks the references `item` has beyond `before` and, with a snapshot, that its
+    /// dependencies close no cycle through another project (`SPEC-0373` behaviours 8, 9).
+    fn check_references(
+        &self,
+        loaded: &Loaded,
+        before: &BTreeSet<String>,
+        item: &Item,
+        now: u64,
+    ) -> Result<(), String> {
+        let refs = across::references(item);
+        let added: Vec<&across::Reference> = refs
+            .iter()
+            .filter(|r| !before.contains(&r.text()))
+            .collect();
+        if !added.is_empty() && refs.len() > across::REFERENCES_MAX {
+            return Err(format!(
+                "an item has at most {} references to other projects, not {} (SPEC-0373 behaviour 1)",
+                across::REFERENCES_MAX,
+                refs.len()
+            ));
+        }
+        for r in added {
+            let reading = across::reading(self.across(), r);
+            if !matches!(reading, across::Reading::Found(_)) {
+                return Err(format!(
+                    "cannot depend on {}: {} (SPEC-0373 behaviour 8)",
+                    r.text(),
+                    reading.describe(now)
+                ));
+            }
+        }
+        if &item.depends_on != before
+            && let Some(a) = self.across()
+            && let Some(cycle) = a.cycle_through(loaded, item)
+        {
+            return Err(format!(
+                "the dependencies would form a cycle across projects: {} (SPEC-0373 behaviour 9)",
+                cycle.join(" → ")
+            ));
+        }
+        Ok(())
+    }
+
+    /// The references of `item` that still block it, as the guard names them (`SPEC-0373`
+    /// behaviour 6): every one without a snapshot.
+    pub fn open_references(&self, item: &Item, now: u64) -> Vec<String> {
+        across::references(item)
+            .iter()
+            .filter_map(|r| {
+                let reading = across::reading(self.across(), r);
+                (!reading.satisfied(now)).then(|| across::label(r, &reading, now))
+            })
+            .collect()
+    }
+
     /// Plans a new item by `actor` at `now` (seconds) with a new id (behaviours 1–9, 19, 21).
     pub fn plan_create(
         &self,
@@ -1447,6 +1541,11 @@ impl Store {
             }
         }
         check_text("description", &new.description, 0)?;
+        let depends_on = new
+            .depends_on
+            .iter()
+            .map(|d| self.dependency_input(d))
+            .collect::<Result<BTreeSet<String>, String>>()?;
         let item = Item {
             id: id.clone(),
             kind: new.kind,
@@ -1458,13 +1557,14 @@ impl Store {
             created: now,
             created_by: actor.clone(),
             labels: new.labels,
-            depends_on: new.depends_on,
+            depends_on,
             criteria: new.criteria,
             links: new.links,
             planning: new.planning,
         };
         check_item(&item)?;
         loaded.check_refs(&item)?;
+        self.check_references(loaded, &BTreeSet::new(), &item, now)?;
         loaded.check_iteration(None, &item)?;
         let mut approval_needed = Vec::new();
         if actor.agent {
@@ -1558,10 +1658,23 @@ impl Store {
         }
         item.labels.extend(change.add_labels.iter().cloned());
         for d in &change.remove_depends_on {
-            item.depends_on.remove(d);
+            if !item.depends_on.remove(d)
+                && d.contains(':')
+                && let Some(Ok(r)) = self.across().map(|a| a.resolve_input(d))
+            {
+                item.depends_on.remove(&r.text());
+            }
         }
-        item.depends_on
-            .extend(change.add_depends_on.iter().cloned());
+        for d in &change.add_depends_on {
+            let d = self.dependency_input(d)?;
+            if across::is_reference(&d) && before.depends_on.contains(&d) {
+                return Err(format!(
+                    "{} depends on {d} already (SPEC-0373 behaviour 8)",
+                    t.key
+                ));
+            }
+            item.depends_on.insert(d);
+        }
         for l in &change.remove_links {
             item.links.remove(l);
         }
@@ -1605,7 +1718,8 @@ impl Store {
                 self.review_gate(&team, t)?;
             }
             if matches!(to, State::InProgress | State::InReview | State::Done) {
-                let open = graph::open_dependencies(loaded, &item);
+                let mut open = graph::open_dependencies(loaded, &item);
+                open.extend(self.open_references(&item, now));
                 if !open.is_empty() {
                     return Err(format!(
                         "{} waits for {}; finish them or remove the dependencies first (SPEC-0359 behaviour 5)",
@@ -1618,6 +1732,7 @@ impl Store {
         }
         check_item(&item)?;
         loaded.check_refs(&item)?;
+        self.check_references(loaded, &before.depends_on, &item, now)?;
         loaded.check_iteration(before.planning.iteration.as_ref(), &item)?;
 
         let mut events = Vec::new();
@@ -1785,25 +1900,33 @@ impl Store {
             )
             .map_err(|e| io("comment", e))?;
         }
-        if !plan.events.is_empty() {
-            let mut text = String::new();
-            for e in &plan.events {
+        let events: Vec<Event> = plan
+            .events
+            .iter()
+            .map(|e| {
                 let mut e = e.clone();
                 if approved && !plan.approval_needed.is_empty() {
                     e.approved_by = Some(APPROVER.into());
                 }
-                text.push_str(&e.line());
-                text.push('\n');
-            }
-            let mut f = std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(dir.join("events.jsonl"))
-                .map_err(|e| io("events.jsonl", e))?;
-            f.write_all(text.as_bytes())
-                .map_err(|e| io("events.jsonl", e))?;
+                e
+            })
+            .collect();
+        self.append_events(&plan.item.id, &events)
+    }
+
+    /// Appends `events` to the event log of the item `id` (behaviour 12).
+    fn append_events(&self, id: &str, events: &[Event]) -> Result<(), String> {
+        if events.is_empty() {
+            return Ok(());
         }
-        Ok(())
+        let text: String = events.iter().map(|e| e.line() + "\n").collect();
+        let io = |e: std::io::Error| format!("events.jsonl: {e}");
+        let mut f = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(self.item_dir(id).join("events.jsonl"))
+            .map_err(io)?;
+        f.write_all(text.as_bytes()).map_err(io)
     }
 
     /// Creates the store's folder, its `store.toml` and, for the repository store, its
@@ -2173,6 +2296,8 @@ pub fn state_counts(tickets: &[Ticket]) -> BTreeMap<&'static str, usize> {
     m
 }
 
+pub mod across;
 pub mod graph;
 pub mod messages;
+pub mod runs;
 pub mod team;

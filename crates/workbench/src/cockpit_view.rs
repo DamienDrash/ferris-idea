@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 use ferris_idea_core::tickets::export::Format;
 
-use ferris_idea_core::cockpit_settings::{CockpitSettings, THRESHOLD_VALUES};
+use ferris_idea_core::cockpit_settings::{Budget, BudgetPeriod, CockpitSettings, THRESHOLD_VALUES};
 use ferris_idea_ui::tooltip::Control;
 use gpui::{Context, Entity, EventEmitter, FocusHandle, Window, div, prelude::*, px};
 use serde_json::Value;
@@ -25,10 +25,21 @@ use crate::semantics::{Annotated, AxAction, Effect, Role, Semantics};
 use crate::tips::Tipped;
 use crate::workbench_view::c;
 
+mod portfolio;
+mod register;
+pub use portfolio::Portfolio;
+pub use register::{
+    AgentRegister, NO_DATA, REGISTER_HEADINGS, row_cells, row_detail, source_lines,
+};
+
 static REFRESH: Control = Control::new("cockpit-refresh", "Refresh")
     .detail("Computes the cockpit again; fetches connected pull requests");
 static EXPORT: Control = Control::new("cockpit-export", "Export")
     .detail("Copies or saves the cockpit as CSV or Markdown");
+static PORTFOLIO: Control = Control::new("cockpit-portfolio-toggle", "Portfolio")
+    .detail("Shows the main values of every project of your portfolio instead of the tiles");
+static REGISTER: Control = Control::new("cockpit-register-toggle", "Agents")
+    .detail("Shows what was measured of each agent in this project instead of the tiles");
 static CUSTOMIZE: Control = Control::new("cockpit-customize", "Customize")
     .detail("Chooses the tiles, their order, the period and the thresholds");
 
@@ -39,6 +50,14 @@ pub enum CockpitEvent {
     Refresh(bool),
     /// Save the choice of Customize, then compute again.
     Save(CockpitSettings),
+    /// Compute the portfolio's rows (SPEC-0351 v6 behaviour 39).
+    Portfolio,
+    /// Add the open project to the portfolio and save it.
+    AddThisProject,
+    /// Remove this project folder from the portfolio and save it.
+    RemoveProject(PathBuf),
+    /// Compute the agent register (SPEC-0374 v2 behaviour 10).
+    Register,
 }
 
 /// The Cockpit tool window.
@@ -53,6 +72,16 @@ pub struct CockpitToolView {
     exporting: bool,
     /// What the last export did.
     info: Option<String>,
+    /// The Budget row's amount and currency fields (v5 behaviour 32).
+    budget_fields: Option<(Entity<EditorView>, Entity<EditorView>)>,
+    /// The Budget row's period.
+    budget_period: BudgetPeriod,
+    /// Why Apply on the Budget row saved nothing.
+    budget_problem: Option<String>,
+    /// The portfolio, shown instead of the tiles (v6 behaviour 39).
+    portfolio: Option<Portfolio>,
+    /// The agent register, shown instead of the tiles (`SPEC-0374` v2 behaviour 10).
+    register: Option<AgentRegister>,
 }
 
 impl EventEmitter<CockpitEvent> for CockpitToolView {}
@@ -69,6 +98,11 @@ impl CockpitToolView {
             problem: None,
             exporting: false,
             info: None,
+            budget_fields: None,
+            budget_period: BudgetPeriod::Month,
+            budget_problem: None,
+            portfolio: None,
+            register: None,
         }
     }
 
@@ -117,8 +151,162 @@ impl CockpitToolView {
                 f.update(cx, |f, cx| f.set_text(&text, cx));
                 self.fields.insert(name, f);
             }
+            // The Budget row shows the saved budget (v5 behaviour 32).
+            let saved = self.model.settings().budget.clone();
+            let amount = cx.new(EditorView::field);
+            let currency = cx.new(EditorView::field);
+            if let Some(b) = &saved {
+                let text = format!("{:.2}", b.amount);
+                amount.update(cx, |f, cx| f.set_text(&text, cx));
+                currency.update(cx, |f, cx| f.set_text(&b.currency, cx));
+                self.budget_period = b.period;
+            }
+            self.budget_fields = Some((amount, currency));
+        } else {
+            self.budget_fields = None;
+        }
+        self.budget_problem = None;
+        cx.notify();
+    }
+
+    /// Types the Budget row's amount and currency (checks; a person types).
+    pub fn set_budget_text(&mut self, amount: &str, currency: &str, cx: &mut Context<Self>) {
+        if let Some((a, c)) = self.budget_fields.clone() {
+            a.update(cx, |f, cx| f.set_text(amount, cx));
+            c.update(cx, |f, cx| f.set_text(currency, cx));
         }
         cx.notify();
+    }
+
+    /// Chooses Week or Month on the Budget row.
+    pub fn set_budget_period(&mut self, period: BudgetPeriod, cx: &mut Context<Self>) {
+        self.budget_period = period;
+        cx.notify();
+    }
+
+    /// Why Apply on the Budget row saved nothing.
+    pub fn budget_problem(&self) -> Option<&str> {
+        self.budget_problem.as_deref()
+    }
+
+    /// Apply on the Budget row: checks the amount, currency and period as `cockpit_settings` does
+    /// and saves the budget, or names what is wrong and saves nothing (v5 behaviour 32).
+    pub fn apply_budget(&mut self, cx: &mut Context<Self>) {
+        let Some((a, c)) = self.budget_fields.clone() else {
+            return;
+        };
+        let amount = a.read(cx).state.buffer.text();
+        let currency = c.read(cx).state.buffer.text();
+        let budget = crate::cockpit_model::budget_amount(&amount)
+            .and_then(|n| Budget::new(n, currency.trim(), self.budget_period.name()));
+        match budget {
+            Ok(b) => {
+                self.budget_problem = None;
+                self.model.set_budget(Some(b));
+                cx.emit(CockpitEvent::Save(self.model.settings().clone()));
+            }
+            Err(e) => self.budget_problem = Some(e),
+        }
+        cx.notify();
+    }
+
+    /// Remove on the Budget row.
+    pub fn remove_budget(&mut self, cx: &mut Context<Self>) {
+        self.budget_problem = None;
+        self.model.set_budget(None);
+        if let Some((a, c)) = self.budget_fields.clone() {
+            a.update(cx, |f, cx| f.set_text("", cx));
+            c.update(cx, |f, cx| f.set_text("", cx));
+        }
+        cx.emit(CockpitEvent::Save(self.model.settings().clone()));
+        cx.notify();
+    }
+
+    /// The Budget row: amount, currency, Week or Month, Apply and Remove (v5 behaviour 32).
+    fn budget_row(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let p = Palette::current();
+        let field = |f: Entity<EditorView>, w: f32| {
+            div()
+                .w(px(w))
+                .h(px(22.))
+                .px_1()
+                .border_1()
+                .border_color(c(p.separator))
+                .rounded(px(4.))
+                .child(f)
+        };
+        let periods: Vec<_> = [BudgetPeriod::Week, BudgetPeriod::Month]
+            .into_iter()
+            .map(|b| {
+                self.button(
+                    format!("cockpit-budget-{}", b.name()),
+                    if b == BudgetPeriod::Week {
+                        "Week"
+                    } else {
+                        "Month"
+                    }
+                    .into(),
+                    b == self.budget_period,
+                    cx,
+                    move |this, cx| this.set_budget_period(b, cx),
+                )
+            })
+            .collect();
+        let saved = self.model.settings().budget.as_ref().map_or_else(
+            || "no budget".to_owned(),
+            |b| format!("{:.2} {} per {}", b.amount, b.currency, b.period.name()),
+        );
+        div()
+            .flex()
+            .flex_col()
+            .gap_0p5()
+            .child(
+                div()
+                    .text_color(c(p.ui_dim))
+                    .child("Budget (informs only; it never stops an agent)"),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .when_some(self.budget_fields.clone(), |d, (a, cur)| {
+                        d.child(field(a, 90.)).child(field(cur, 50.))
+                    })
+                    .children(periods)
+                    .child(self.button(
+                        "cockpit-budget-apply".into(),
+                        "Apply".into(),
+                        false,
+                        cx,
+                        |this, cx| this.apply_budget(cx),
+                    ))
+                    .child(self.button(
+                        "cockpit-budget-remove".into(),
+                        "Remove".into(),
+                        false,
+                        cx,
+                        |this, cx| this.remove_budget(cx),
+                    ))
+                    .semantics(
+                        Semantics::new(Role::Group)
+                            .name(format!("Budget: {saved}"))
+                            .test_id("cockpit-budget"),
+                    ),
+            )
+            .when_some(self.budget_problem.clone(), |d, e| {
+                d.child(
+                    div()
+                        .id("cockpit-budget-problem")
+                        .text_color(c(p.error_text))
+                        .child(e.clone())
+                        .semantics(
+                            Semantics::new(Role::Status)
+                                .name(e)
+                                .test_id("cockpit-budget-problem"),
+                        ),
+                )
+            })
     }
 
     /// Moves a chosen tile one place up or down and saves the order (v4 behaviour 25).
@@ -144,7 +332,54 @@ impl CockpitToolView {
 
     /// The cockpit as text in `format`; `None` before a computation (v4 behaviour 27).
     pub fn export_text(&self, format: Format) -> Option<String> {
-        Some(self.model.export()?.text(format))
+        Some(self.export()?.text(format))
+    }
+
+    /// The tables of Export: the portfolio's when it is shown, else the cockpit's.
+    fn export(&self) -> Option<ferris_idea_core::tickets::export::Export> {
+        match &self.portfolio {
+            Some(pf) => pf.export(),
+            None => self.model.export(),
+        }
+    }
+
+    /// Save as PDF…: asks for the file, then writes the same tables as a PDF (`SPEC-0352` v9
+    /// behaviour 129).
+    pub fn save_pdf(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let home = std::env::var_os("HOME").map_or_else(|| PathBuf::from("/"), PathBuf::from);
+        let chosen = cx.prompt_for_new_path(&home, Some("cockpit.pdf"));
+        self.exporting = false;
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(target))) = chosen.await else {
+                return;
+            };
+            let _ = this.update(cx, |this, cx| this.save_pdf_to(&target, cx));
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Writes the export to `target` as a PDF through a rename and says so, or why not.
+    pub fn save_pdf_to(&mut self, target: &Path, cx: &mut Context<Self>) {
+        self.info = Some(
+            match self
+                .export()
+                .map(|e| ferris_idea_core::tickets::pdf::pdf(&e))
+            {
+                Some(Ok(file)) => match ferris_idea_core::write_atomic(target, &file.bytes) {
+                    Ok(()) => format!(
+                        "Saved the cockpit as PDF ({} page{}) to {}",
+                        file.pages,
+                        if file.pages == 1 { "" } else { "s" },
+                        target.display()
+                    ),
+                    Err(e) => format!("Could not write {}: {e}", target.display()),
+                },
+                Some(Err(e)) => format!("No PDF: {e}"),
+                None => "Nothing to export yet".into(),
+            },
+        );
+        cx.notify();
     }
 
     /// What the last export did.
@@ -383,9 +618,10 @@ impl CockpitToolView {
             )
     }
 
-    /// The row of Export ▾: Copy and Save as CSV or Markdown (v4 behaviour 27).
+    /// The row of Export ▾: Copy and Save as CSV or Markdown (v4 behaviour 27), Save as PDF…
+    /// (`SPEC-0352` v9 behaviour 129).
     fn export_row(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let entries: Vec<_> = [
+        let mut entries: Vec<_> = [
             ("cockpit-export-copy-csv", "Copy as CSV", Format::Csv, false),
             (
                 "cockpit-export-copy-markdown",
@@ -417,6 +653,18 @@ impl CockpitToolView {
             }
         })
         .collect();
+        entries.push(
+            self.button(
+                "cockpit-export-save-pdf".into(),
+                "Save as PDF…".into(),
+                false,
+                cx,
+                |_, _| {},
+            )
+            .on_click(cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
+                this.save_pdf(window, cx);
+            })),
+        );
         div()
             .flex_none()
             .px_2()
@@ -623,6 +871,7 @@ impl CockpitToolView {
             )
             .child(self.order(cx))
             .child(self.thresholds(cx))
+            .child(self.budget_row(cx))
             .semantics(
                 Semantics::new(Role::Group)
                     .name("Customize")
@@ -667,6 +916,26 @@ impl Render for CockpitToolView {
                 },
             )
             .tip(&EXPORT);
+        let listing = self.register.is_some();
+        let register = self
+            .button(
+                REGISTER.name.into(),
+                REGISTER.title.into(),
+                listing,
+                cx,
+                move |this, cx| this.show_register(!listing, cx),
+            )
+            .tip(&REGISTER);
+        let showing = self.portfolio.is_some();
+        let portfolio = self
+            .button(
+                PORTFOLIO.name.into(),
+                PORTFOLIO.title.into(),
+                showing,
+                cx,
+                move |this, cx| this.show_portfolio(!showing, cx),
+            )
+            .tip(&PORTFOLIO);
         let message = if !self.model.computed() {
             Some(COMPUTING.to_owned())
         } else {
@@ -695,6 +964,8 @@ impl Render for CockpitToolView {
                     .items_center()
                     .child(refresh)
                     .child(customize)
+                    .child(portfolio)
+                    .child(register)
                     .child(export),
             )
             .when(self.exporting, |d| d.child(self.export_row(cx)))
@@ -709,42 +980,48 @@ impl Render for CockpitToolView {
                 )
             })
             .when(customizing, |d| d.child(self.customize(cx)))
-            .when_some(message, |d, text| {
+            .when(showing, |d| d.child(self.portfolio_table(cx)))
+            .when(listing, |d| d.child(self.register_table(cx)))
+            .when(!showing && !listing, |d| {
+                d.when_some(message, |d, text| {
+                    d.child(
+                        div()
+                            .id("cockpit-message")
+                            .flex_none()
+                            .px_3()
+                            .py_1()
+                            .text_color(c(p.ui_dim))
+                            .child(text),
+                    )
+                })
+            })
+            .when(!showing && !listing, |d| {
                 d.child(
                     div()
-                        .id("cockpit-message")
-                        .flex_none()
-                        .px_3()
-                        .py_1()
-                        .text_color(c(p.ui_dim))
-                        .child(text),
+                        .flex_1()
+                        .min_h_0()
+                        .flex()
+                        .child(
+                            div()
+                                .id("cockpit-grid")
+                                .flex_1()
+                                .min_w_0()
+                                .h_full()
+                                .p_2()
+                                .flex()
+                                .flex_wrap()
+                                .gap_2()
+                                .overflow_y_scroll()
+                                .children(grid)
+                                .semantics(
+                                    Semantics::new(Role::List)
+                                        .name("Cockpit tiles")
+                                        .test_id("cockpit-grid"),
+                                ),
+                        )
+                        .child(self.detail()),
                 )
             })
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .flex()
-                    .child(
-                        div()
-                            .id("cockpit-grid")
-                            .flex_1()
-                            .min_w_0()
-                            .h_full()
-                            .p_2()
-                            .flex()
-                            .flex_wrap()
-                            .gap_2()
-                            .overflow_y_scroll()
-                            .children(grid)
-                            .semantics(
-                                Semantics::new(Role::List)
-                                    .name("Cockpit tiles")
-                                    .test_id("cockpit-grid"),
-                            ),
-                    )
-                    .child(self.detail()),
-            )
     }
 }
 

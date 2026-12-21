@@ -1,6 +1,6 @@
 # SPEC-0321: Every host
 
-- **Version:** 9 · **Date:** 2026-12-03 (v9: the single-file path on Windows hosts, behaviour 7a; a backend without a reattach socket ends with its connection, behaviour 8; UTF-16 output of host programs, behaviour 11a; the host's MCP family on Windows, behaviour 2; AK-26 to AK-29, after the Windows VM run of 2026-12-03); 2026-12-03 (v8: the upload to a Windows host as Base64 lines through PowerShell's `$input`, behaviour 5b, after the Windows VM run of 2026-12-03); 2026-11-26 (v7: window check of the macOS part attempted, section "Window check of 2026-11-26 (v7)"); 2026-11-18 (v6: `--help` and `-h` for every command, behaviour 1a, AK-23; off Unix nothing runs with less protection than on Unix, behaviour 8a, AK-24); 2026-11-11 (v5: a used pairing code closes the pairing window however the confirmation ends, and each side still reads the other's `no` when its own answer can no longer be sent, behaviour 17, AK-13; v4, Project Owner's decisions of 2026-11-09 evening: the host confirms storing a paired device before the window pins it, behaviour 17, AK-21; the Secret Service on Linux, debug builds on Linux keep keys in files too, behaviour 20, AK-22; v3: debug builds on macOS keep keys in the file store; v2: a backend older than the window is refused when connecting, behaviour 5a)
+- **Version:** 10 · **Date:** 2026-12-14 (v10: the pairing window is claimed only by a message 1 that can pair, behaviour 17, AK-30); 2026-12-03 (v9: the single-file path on Windows hosts, behaviour 7a; a backend without a reattach socket ends with its connection, behaviour 8; UTF-16 output of host programs, behaviour 11a; the host's MCP family on Windows, behaviour 2; AK-26 to AK-29, after the Windows VM run of 2026-12-03); 2026-12-03 (v8: the upload to a Windows host as Base64 lines through PowerShell's `$input`, behaviour 5b, after the Windows VM run of 2026-12-03); 2026-11-26 (v7: window check of the macOS part attempted, section "Window check of 2026-11-26 (v7)"); 2026-11-18 (v6: `--help` and `-h` for every command, behaviour 1a, AK-23; off Unix nothing runs with less protection than on Unix, behaviour 8a, AK-24); 2026-11-11 (v5: a used pairing code closes the pairing window however the confirmation ends, and each side still reads the other's `no` when its own answer can no longer be sent, behaviour 17, AK-13; v4, Project Owner's decisions of 2026-11-09 evening: the host confirms storing a paired device before the window pins it, behaviour 17, AK-21; the Secret Service on Linux, debug builds on Linux keep keys in files too, behaviour 20, AK-22; v3: debug builds on macOS keep keys in the file store; v2: a backend older than the window is refused when connecting, behaviour 5a)
 - **Sources:** [`ADR-0025`](../adr/0025-network-security-for-remote-connections.md) (`GEN`, `STD`: Noise rev. 34, FIPS 203),
   [`ADR-0026`](../adr/0026-session-protocol-window-and-serve.md) (`GEN`),
   [`REMOTE_AND_MOBILE.md`](../architecture/REMOTE_AND_MOBILE.md) section M6.14 (`GEN`),
@@ -198,6 +198,14 @@ without SSH, by starting `ferris-idea serve --pair` there and pairing it with th
     window: declined; the host's console: the window declined), anything else as a connection
     that ended. Found as a test that failed in about two of three runs on Linux (the rejection
     raced the close of the other side). [GEN, SEC-13]
+
+    **(v10)** The window is claimed by a handshake only when its message 1 has arrived, has the
+    length of a handshake and is not a paired device's `XKpsk3`. A connection that sends nothing or
+    stalls before the end of message 1, and every connection of a paired device, leave the window
+    free for the device that pairs. Before v10 each accepted connection claimed the window at once,
+    so a silent connection kept a real pairing out for up to the 10-s handshake limit. A stall after
+    a complete message 1 still holds the window until that limit, because only one pairing runs at
+    a time (ADR-0025 §2). [GEN, ADR-0025 §8]
 18. **Rights:** a paired device gets only `view` unless the console user adds rights at
     the prompt or with `--grant`; rights are per device and are stored with it. A session on the paired
     channel has its device's rights (`not_granted` otherwise). The device name and fingerprint are the
@@ -363,6 +371,9 @@ without SSH, by starting `ferris-idea serve --pair` there and pairing it with th
   feature `mcp`; `cargo build -p ferris-idea-serve --target aarch64-pc-windows-gnullvm` with the
   default features links. On a real Windows host `remote_backend_call` with `search_in_files`
   answers: open until the next Windows VM run.
+- **AK-30** (v10, behaviour 17) A connection that sends nothing and one that stalls inside the length
+  prefix of message 1 are open while a device pairs with the code: the pairing succeeds at once
+  (`crates/pairing/tests/it/pairing_window.rs`).
 - **AK-28** (v9, behaviour 11a) `console::tests`: `wsl.exe`'s message in UTF-16LE, with and
   without a byte order mark and with letters outside ASCII, is decoded; UTF-8 and binary output
   with scattered NULs stay as they are.

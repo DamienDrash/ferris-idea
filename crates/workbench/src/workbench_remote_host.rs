@@ -197,6 +197,10 @@ impl WorkbenchView {
         cwd: &str,
         cx: &mut Context<Self>,
     ) -> Option<Entity<TerminalView>> {
+        // A `local://` window's shells run here as in a local window (SPEC-0317 v15.3 detail 6).
+        if !self.files_elsewhere() {
+            return None;
+        }
         let r = self.remote_project.as_mut()?;
         let live = r.live.clone();
         let local = if cwd == "." {
@@ -243,6 +247,10 @@ impl WorkbenchView {
 
     /// Reads the host's run configurations and its trust in the background (`run.configs`).
     pub(super) fn remote_load_run_configs(&mut self, cx: &mut Context<Self>) {
+        // A `local://` window reads this machine's configurations (SPEC-0317 v15.3 detail 6).
+        if !self.files_elsewhere() {
+            return;
+        }
         let Some(r) = self.remote_project.as_mut() else {
             return;
         };
@@ -299,6 +307,9 @@ impl WorkbenchView {
     /// The window's configurations are the host's (instead of reading this machine's files);
     /// with `again` they are read from the host once more (Run or the chooser opens, v2 detail 3).
     pub(super) fn remote_take_run_configs(&mut self, again: bool) {
+        if !self.files_elsewhere() {
+            return;
+        }
         let Some(r) = self.remote_project.as_mut() else {
             return;
         };
@@ -1124,9 +1135,7 @@ impl WorkbenchView {
 
     /// The host repository moved (`git.changed`): the Commit and Git windows read it again.
     pub(super) fn remote_git_moved(&mut self, cx: &mut Context<Self>) {
-        if let Some(r) = &self.remote_project {
-            self.branch = r.host.branch.clone();
-        }
+        self.refresh_branch();
         if let Some(c) = self.commit.clone() {
             c.update(cx, |c, cx| {
                 c.refresh();
@@ -1186,7 +1195,7 @@ impl WorkbenchView {
         cx: &mut Context<Self>,
     ) -> bool {
         use crate::BranchesEvent as E;
-        if self.remote_project.is_none() {
+        if !self.files_elsewhere() {
             return false;
         }
         let call = match event {

@@ -28,3 +28,25 @@
 - **Consequences:** One implementation per operation; protocol upgrades touch one adapter. The ADR-0008
   rule "every IDE capability gets an MCP tool" becomes "every capability is registered once and exposed by
   all adapters".
+- **Amendment 2026-12-14 to rule 4 (the project owner's decision of 2026-12-14, SPEC-0348 v9):** "no network
+  grant" for a headless agent (a headless CLI, which has no permission callbacks) is no network
+  by default. Per agent the person may list exact host names, without wildcards, ports or
+  addresses, which only the person writes; the agent reaches them over HTTPS only (port 443,
+  `CONNECT` through the allowlist proxy, plain HTTP refused), every connection, allowed or
+  refused, is logged, and the agent still works only in its own worktree, without Ferris IDEA's
+  tools and without vault values. This decision is about headless agents only; an earlier version
+  of this amendment wrongly extended it to terminal agents, which the next amendment decides.
+- **Amendment 2026-12-15 to rule 4 (the project owner's decision of 2026-12-15, option B, SPEC-0357 v5.6):**
+  terminal agents are of two kinds.
+  - **Claude Code (Terminal), started by the person,** stays as it is: in the project folder, with
+    the person's own rights and network and with the Claude Code link (SPEC-0358). Reason: it asks
+    in its terminal and the person is there; its modes without questions are not offered; Accept
+    edits skips the question for edits only, commands still ask. So the case rule 4 is made for,
+    an agent that cannot ask before it acts, does not apply.
+  - **Any other terminal agent,** that is another program or one the person did not start
+    themselves, falls under the full rule of the amendment of 2026-12-14: network off by default,
+    exact host names only the person lists, HTTPS only through the allowlist proxy, every
+    connection logged, its own worktree, no Ferris IDEA tools and no vault values. It is not
+    offered until a confined terminal exists that enforces this.
+
+  The stricter defaults of ADR-0023 rule 11 are read with this boundary.

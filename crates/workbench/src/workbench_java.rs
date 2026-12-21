@@ -616,7 +616,7 @@ impl WorkbenchView {
     /// that would import it (`SPEC-0122` v4 behaviour 11).
     pub(super) fn refresh_import_hint(&mut self, cx: &mut Context<Self>) {
         let found = (|| {
-            if self.remote_project.is_some() {
+            if self.files_elsewhere() {
                 return None;
             }
             let path = self.active_path()?;

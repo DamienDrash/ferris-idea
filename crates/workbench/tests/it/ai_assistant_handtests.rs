@@ -212,7 +212,7 @@ fn mode(path: &Path, mode: u32) {
 
 /// The folder of this process's test secrets and of the stand-in programs: the keychain is never
 /// used, and `claude`, `codex` and `gemini` are found there first.
-fn harness() -> (PathBuf, PathBuf) {
+pub(crate) fn harness() -> (PathBuf, PathBuf) {
     static DIRS: std::sync::OnceLock<(PathBuf, PathBuf)> = std::sync::OnceLock::new();
     DIRS.get_or_init(|| {
         let base = std::env::temp_dir()
@@ -237,19 +237,56 @@ fn harness() -> (PathBuf, PathBuf) {
     .clone()
 }
 
-/// What the stand-in programs were started with: one block per start, `cwd`, then each argument
-/// in brackets, then `stdin:` and the prompt.
-fn program_log() -> String {
-    std::fs::read_to_string(harness().1.join("log")).unwrap_or_default()
+/// The stand-ins' log folder: one file per start, `log.d/<n>/log`, so that starts running at the
+/// same time (other tests share the stand-ins) never write into one another's block.
+fn log_dir() -> PathBuf {
+    harness().1.join("log.d")
+}
+
+/// The numbers of the starts logged so far, in order.
+fn start_numbers() -> Vec<usize> {
+    let mut n: Vec<usize> = std::fs::read_dir(log_dir())
+        .map(|d| {
+            d.filter_map(|e| e.ok()?.file_name().to_str()?.parse().ok())
+                .collect()
+        })
+        .unwrap_or_default();
+    n.sort_unstable();
+    n
+}
+
+/// The number the next start gets: what a test notes before it starts the stand-ins, to read
+/// only the starts from then on with [`program_log_since`].
+fn program_starts() -> usize {
+    start_numbers().last().map_or(0, |n| n + 1)
+}
+
+/// What the stand-in programs were started with since start `first`: one block per start, `cwd`,
+/// then each argument in brackets, then `stdin:` and the prompt, in the order of the starts.
+fn program_log_since(first: usize) -> String {
+    start_numbers()
+        .into_iter()
+        .filter(|n| *n >= first)
+        .map(|n| {
+            std::fs::read_to_string(log_dir().join(n.to_string()).join("log")).unwrap_or_default()
+        })
+        .collect()
 }
 
 /// `claude`, `codex` and `gemini` answering as the real programs do in their JSON modes, and a
 /// `recorder` shell that writes what is typed into it to `typed`.
 fn write_programs(dir: &Path) {
-    let log = dir.join("log");
-    let log = log.display();
+    let log_dir = dir.join("log.d");
+    std::fs::create_dir_all(&log_dir).unwrap();
+    // Each start claims the lowest free number with `mkdir`, which creates or fails atomically, so
+    // two starts at the same time never get the same number; it then writes only its own file.
     let common = format!(
-        "#!/bin/sh\n{{ echo \"== $(basename \"$0\")\"; echo \"cwd $(pwd)\"; for a in \"$@\"; do printf '[%s]\\n' \"$a\"; done; }} >> '{log}'\n"
+        "#!/bin/sh\n\
+d='{}'; n=0\n\
+while ! mkdir \"$d/$n\" 2>/dev/null; do [ -d \"$d/$n\" ] || exit 97; n=$((n+1)); done\n\
+log=\"$d/$n/log\"\n\
+{{ echo \"== $(basename \"$0\")\"; echo \"cwd $(pwd)\"; for a in \"$@\"; do printf '[%s]\\n' \"$a\"; done; }} >> \"$log\"\n",
+        log_dir.display()
     );
     let claude = format!(
         "{common}\
@@ -258,7 +295,7 @@ case \"$1\" in\n\
   auth) [ \"$2\" = status ] && echo '{{\"loggedIn\":true,\"authMethod\":\"claude.ai\",\"apiProvider\":\"firstParty\",\"subscriptionType\":\"max\",\"email\":\"someone@example.com\"}}'; exit 0;;\n\
 esac\n\
 prompt=$(cat)\n\
-printf 'stdin: %s\\n' \"$prompt\" >> '{log}'\n\
+printf 'stdin: %s\\n' \"$prompt\" >> \"$log\"\n\
 case \"$prompt\" in\n\
   *'<CURSOR>'*) echo '{{\"type\":\"result\",\"result\":\"a * b\"}}'; exit 0;;\n\
 esac\n\
@@ -271,7 +308,7 @@ echo '{{\"type\":\"result\",\"result\":\"Claude answers in pieces.\"}}'\n"
         "{common}\
 [ \"$1\" = login ] && exit 0\n\
 prompt=$(cat)\n\
-printf 'stdin: %s\\n' \"$prompt\" >> '{log}'\n\
+printf 'stdin: %s\\n' \"$prompt\" >> \"$log\"\n\
 echo '{{\"type\":\"item.completed\",\"item\":{{\"type\":\"agent_message\",\"text\":\"Codex answers at once.\"}}}}'\n"
     );
     let gemini = format!(
@@ -306,7 +343,7 @@ fn started(log: &str, program: &str, needle: &str) -> String {
 }
 
 /// What was typed into recorder terminals.
-fn typed() -> String {
+pub(crate) fn typed() -> String {
     std::fs::read_to_string(harness().1.join("typed")).unwrap_or_default()
 }
 
@@ -434,10 +471,45 @@ pub(crate) fn type_text(cx: &mut VisualTestContext, text: &str) {
     draw(cx);
 }
 
+/// Rolls the Settings page until the row `name` is drawn, as a person scrolls to a row below the
+/// fold; nothing happens outside Settings or when the row is in view already.
+fn roll_settings_to(cx: &mut VisualTestContext, name: &str) {
+    let find = |cx: &mut VisualTestContext, id: &str| {
+        cx.update(|window, _| {
+            semantics::tree(semantics::window_id(window)).and_then(|t| {
+                t.iter()
+                    .filter(|n| n.test_id() == Some(id))
+                    .find_map(|n| n.visible_bounds.filter(|r| r.w > 0. && r.h > 0.))
+            })
+        })
+    };
+    for down in [true, false] {
+        for _ in 0..12 {
+            if find(cx, name).is_some() {
+                return;
+            }
+            let Some(page) = find(cx, "settings-page-area") else {
+                return;
+            };
+            cx.simulate_event(gpui::ScrollWheelEvent {
+                position: point(px(page.x + page.w / 2.), px(page.y + page.h / 2.)),
+                delta: gpui::ScrollDelta::Pixels(point(
+                    px(0.),
+                    px(if down { -200. } else { 200. }),
+                )),
+                modifiers: gpui::Modifiers::none(),
+                touch_phase: gpui::TouchPhase::Moved,
+            });
+            draw(cx);
+        }
+    }
+}
+
 /// The middle of what is shown of the control with test id `name` in the semantic tree of the
 /// frame just drawn (SPEC-0319).
 fn spot(cx: &mut VisualTestContext, name: &str) -> gpui::Point<gpui::Pixels> {
     draw(cx);
+    roll_settings_to(cx, name);
     cx.update(|window, _| {
         let tree = semantics::tree(semantics::window_id(window)).expect("a tree is built");
         let r = tree
@@ -522,6 +594,20 @@ pub(crate) fn settings(bench: &Bench, cx: &mut VisualTestContext) -> Entity<Sett
     bench
         .read_with(cx, |b, _| b.settings_dialog())
         .expect("Settings is open")
+}
+
+/// Waits until what Settings › AI reads in the background has arrived: the stored key and the
+/// check of Claude Code. Both add lines to the page, so a click aimed before they arrive lands on
+/// another row.
+pub(crate) fn ai_page_settled(bench: &Bench, cx: &mut VisualTestContext) {
+    let view = settings(bench, cx);
+    view.update(cx, |v, cx| v.check_claude(cx));
+    let program = current(cx).ai.claude_program;
+    until(cx, 10, "the key and Claude Code were read", |cx| {
+        view.read_with(cx, |v, _| v.ai_key_stored()).is_some()
+            && ferris_idea_ai::claude_plan::latest(&program).is_some()
+    });
+    draw(cx);
 }
 
 pub(crate) fn note(bench: &Bench, cx: &mut VisualTestContext) -> String {
@@ -633,15 +719,12 @@ fn hand_tests_64_and_69_endpoint_key_explain_and_errors(cx: &mut TestAppContext)
 
     // Off (the default): the chat, Explain Code and the terminal entries send and read nothing.
     open_at(&bench, cx, &calc, 0, 0);
-    ask(&bench, cx, "Hello?");
-    pause(cx, 300);
-    assert!(
-        texts(&bench, cx)
-            .iter()
-            .any(|t| t.starts_with("Error: the AI Assistant is off")),
-        "{:?}",
-        texts(&bench, cx)
-    );
+    // SPEC-0363 v1.6 behaviour 2: the chat shows why in place of the field, so there is no Send
+    // that cannot send.
+    menu(&bench, cx, "FerrisIDEA.AiChat");
+    assert_eq!(node(cx, "ai-model").0, "Off");
+    assert_eq!(node(cx, "ai-chat-not-ready").0, "AI features are off.");
+    assert!(!drawn(cx, "ai-question"), "no field while off");
     keys(cx, "shift-escape");
     menu(&bench, cx, "FerrisIDEA.AiExplainCode");
     pause(cx, 300);
@@ -657,6 +740,9 @@ fn hand_tests_64_and_69_endpoint_key_explain_and_errors(cx: &mut TestAppContext)
     draw(cx);
     click(cx, "settings-ai-0");
     assert!(settings(&bench, cx).read_with(cx, |v, _| v.ide().ai.enabled));
+    // The API's fields are shown once the chat uses it (SPEC-0138 v9 behaviour 1).
+    click(cx, "settings-ai-1");
+    click(cx, "settings-ai-chat-uses-endpoint");
     click(cx, "settings-ai-field-Endpoint");
     type_text(cx, &fake.endpoint);
     click(cx, "settings-ai-field-Model");
@@ -691,18 +777,26 @@ fn hand_tests_64_and_69_endpoint_key_explain_and_errors(cx: &mut TestAppContext)
         "the model list was asked with the stored key"
     );
 
-    // The Provider row cycles with Enter: the three subscriptions, then the API templates, each
-    // filling its endpoint (SPEC-0143, SPEC-0160 behaviour 1).
+    // Chat uses names a subscription; an OpenAI-compatible API shows Service, whose templates
+    // fill the endpoint (SPEC-0160 v4 behaviour 1, SPEC-0143 v2 behaviour 1).
     click(cx, "settings-ai-1");
+    click(cx, "settings-ai-chat-uses-codex");
     assert_eq!(
         settings(&bench, cx).read_with(cx, |v, _| v.ide().ai.subscription.clone()),
-        "claude"
+        "codex"
     );
-    keys(cx, "enter enter enter");
+    click(cx, "settings-ai-1");
+    click(cx, "settings-ai-chat-uses-endpoint");
+    click(cx, "settings-ai-3");
+    click(cx, "settings-ai-service-0");
     assert!(note(&bench, cx).starts_with("OpenAI: endpoint https://api.openai.com/v1"));
-    keys(cx, "enter");
-    assert!(note(&bench, cx).starts_with("Anthropic: endpoint https://api.anthropic.com/v1"));
-    keys(cx, "enter enter");
+    keys(cx, "enter down enter");
+    assert!(
+        note(&bench, cx).starts_with(
+            "Google: endpoint https://generativelanguage.googleapis.com/v1beta/openai"
+        )
+    );
+    keys(cx, "enter down enter");
     assert!(note(&bench, cx).starts_with("Local (Ollama): endpoint http://localhost:11434/v1"));
     assert!(
         settings(&bench, cx).read_with(cx, |v, _| v.ide().ai.subscription.is_empty()),
@@ -1142,26 +1236,30 @@ fn hand_test_86_subscriptions_run_the_programs_without_tools(cx: &mut TestAppCon
         )],
     );
     let mut s = on(&fake.endpoint);
+    // Claude connects with the plan, so Chat uses offers it (SPEC-0160 v4 behaviour 1).
+    s.ai.claude_backend = Some(ferris_idea_core::ClaudeBackend::Plan);
     // Terminals start the recorder, so no real program is ever run by a typed command.
     s.terminal.shell = Some(harness().1.join("recorder").display().to_string());
     let (bench, cx) = window(&root, s, cx);
-    let log_start = program_log().len();
+    let log_start = program_starts();
 
     bench.update_in(cx, |b, window, cx| b.open_settings(Page::Ai, window, cx));
     draw(cx);
     click(cx, "settings-ai-1");
+    click(cx, "settings-ai-chat-uses-claude_plan");
     until(cx, 10, "the Claude Code sign-in is checked", |cx| {
         settings(&bench, cx).read_with(cx, |v, _| {
             v.ai_login() == Some(ferris_idea_ai::subscription::Login::SignedIn)
         })
     });
     assert_eq!(current(cx).ai.subscription, "claude");
-    assert!(program_log()[log_start..].contains("== claude\n"));
-    assert!(program_log()[log_start..].contains("[auth]\n[status]\n"));
+    assert!(program_log_since(log_start).contains("== claude\n"));
+    assert!(program_log_since(log_start).contains("[auth]\n[status]\n"));
 
-    // Sign in: a new terminal tab with the sign-in command, typed for the person.
+    // Sign in: a new terminal tab with the sign-in command, typed for the person (in the Claude
+    // section, SPEC-0368 behaviour 12).
     let typed_before = typed().len();
-    keys(cx, "down down enter");
+    settings(&bench, cx).update(cx, |v, cx| v.claude_sign_in(cx));
     assert!(bench.read_with(cx, |b, _| b.settings_dialog().is_none()));
     until(
         cx,
@@ -1179,7 +1277,7 @@ fn hand_test_86_subscriptions_run_the_programs_without_tools(cx: &mut TestAppCon
                 .iter()
                 .any(|t| t == "AI: Claude answers in pieces.")
     });
-    let log = program_log()[log_start..].to_owned();
+    let log = program_log_since(log_start);
     let run = started(&log, "claude", "Hi Claude");
     for arg in [
         "[-p]",
@@ -1230,7 +1328,7 @@ fn hand_test_86_subscriptions_run_the_programs_without_tools(cx: &mut TestAppCon
         std::thread::sleep(Duration::from_millis(20));
         cx.executor().advance_clock(Duration::from_millis(50));
     }
-    assert!(!program_log()[log_start..].contains("<CURSOR>"));
+    assert!(!program_log_since(log_start).contains("<CURSOR>"));
     assert_eq!(ghost(&bench, cx), None);
     keys(cx, "escape");
 
@@ -1238,6 +1336,7 @@ fn hand_test_86_subscriptions_run_the_programs_without_tools(cx: &mut TestAppCon
     bench.update_in(cx, |b, window, cx| b.open_settings(Page::Ai, window, cx));
     draw(cx);
     click(cx, "settings-ai-1");
+    click(cx, "settings-ai-chat-uses-codex");
     assert_eq!(current(cx).ai.subscription, "codex");
     keys(cx, "escape");
     ask(&bench, cx, "Hi Codex");
@@ -1247,7 +1346,7 @@ fn hand_test_86_subscriptions_run_the_programs_without_tools(cx: &mut TestAppCon
                 .iter()
                 .any(|t| t == "AI: Codex answers at once.")
     });
-    let log = program_log()[log_start..].to_owned();
+    let log = program_log_since(log_start);
     let run = started(&log, "codex", "Hi Codex");
     for arg in ["[exec]", "[--sandbox]\n[read-only]", "[--ephemeral]", "[-]"] {
         assert!(run.contains(arg), "{arg} missing in {run}");
@@ -1258,13 +1357,14 @@ fn hand_test_86_subscriptions_run_the_programs_without_tools(cx: &mut TestAppCon
     bench.update_in(cx, |b, window, cx| b.open_settings(Page::Ai, window, cx));
     draw(cx);
     click(cx, "settings-ai-1");
+    click(cx, "settings-ai-chat-uses-gemini");
     assert_eq!(current(cx).ai.subscription, "gemini");
     keys(cx, "escape");
     ask(&bench, cx, "Hi Gemini");
     until(cx, 10, "Gemini CLI answers", |cx| {
         !busy(&bench, cx) && texts(&bench, cx).iter().any(|t| t == "AI: Gemini answers.")
     });
-    let log = program_log()[log_start..].to_owned();
+    let log = program_log_since(log_start);
     let run = started(&log, "gemini", "Hi Gemini");
     assert!(run.contains("[--approval-mode]\n[plan]"), "{run}");
     assert!(
@@ -1333,6 +1433,21 @@ fn hand_test_spec_0368_claude_switch_status_install_and_sign_in(cx: &mut TestApp
     );
     assert!(current(cx).ai.claude_plan_confirmed);
     assert_eq!(node(cx, "settings-ai-7").1, "My Claude plan");
+    // v2.5 behaviour 3: the headline and one line per feature; the status lines sit in Details.
+    until(cx, 10, "the headline shows the plan", |cx| {
+        drawn(cx, "settings-ai-claude-headline")
+            && node(cx, "settings-ai-claude-headline").0 == "Signed in with your Claude plan (Max)."
+    });
+    assert_eq!(
+        node(cx, "settings-ai-claude-chat"),
+        ("Ready.".into(), "ready".into(), None)
+    );
+    assert_eq!(node(cx, "settings-ai-claude-agent").1, "ready");
+    assert!(
+        !drawn(cx, "settings-ai-claude-status-0"),
+        "Details start closed"
+    );
+    click(cx, "settings-ai-claude-details");
     until(cx, 10, "the status block shows the plan", |cx| {
         nodes(cx, semantics::Role::Label).iter().any(|(n, _, id)| {
             id.starts_with("settings-ai-claude-status-")
@@ -1365,6 +1480,11 @@ fn hand_test_spec_0368_claude_switch_status_install_and_sign_in(cx: &mut TestApp
     s.ai.claude_program = missing.display().to_string();
     cx.update(|_, cx| cx.set_global(CurrentIdeSettings(s)));
     bench.update_in(cx, |b, window, cx| b.open_settings(Page::Ai, window, cx));
+    until(cx, 10, "not installed is the headline", |cx| {
+        drawn(cx, "settings-ai-claude-headline")
+            && node(cx, "settings-ai-claude-headline").0 == "Claude Code is not installed."
+    });
+    click(cx, "settings-ai-claude-details");
     until(cx, 10, "not installed is shown", |cx| {
         drawn(cx, "settings-ai-claude-status-0")
             && node(cx, "settings-ai-claude-status-0").0 == "Claude Code is not installed."
@@ -1386,22 +1506,585 @@ fn hand_test_spec_0368_claude_switch_status_install_and_sign_in(cx: &mut TestApp
         "typed, never run by Ferris IDEA"
     );
 
-    // The chat's switch goes back to the API key at once.
+    // The chat header states how the chat runs and switches nothing: the backend is switched
+    // in Settings only (SPEC-0363 v1.6 behaviour 2).
     let mut s = current(cx);
     s.ai.claude_program.clear();
     cx.update(|_, cx| cx.set_global(CurrentIdeSettings(s)));
     menu(&bench, cx, "FerrisIDEA.AiChat");
     until(cx, 10, "the chat shows how Claude is used", |cx| {
-        drawn(cx, "ai-claude-via")
+        node(cx, "ai-model").0 == "Claude · your plan"
     });
-    assert_eq!(node(cx, "ai-claude-via").1, "My plan");
-    click(cx, "ai-claude-via");
-    assert_eq!(
-        current(cx).ai.claude_backend(),
-        ferris_idea_core::ClaudeBackend::ApiKey
-    );
-    assert_eq!(node(cx, "ai-claude-via").1, "API key");
+    assert!(!drawn(cx, "ai-claude-via"), "no switch in the header");
     assert!(fake.seen().is_empty());
+}
+
+/// SPEC-0368 v2.5 behaviour 3 with the stand-in `claude` signed in with a plan: the Claude block
+/// shows the headline, a line for the chat and one for the Claude Agent, and one primary button
+/// from the state. Where the system needs the Claude Agent's own token, Connect… opens the sheet
+/// over the chat; with a token assigned, Replace Token… and Remove Token (the person's decision)
+/// take its place and Remove Token clears the assignment.
+#[gpui::test]
+fn ai_claude_block_states(cx: &mut TestAppContext) {
+    let fake = Fake::start(None, |_| "endpoint".into());
+    let root = workspace("claude-block-states", &[("src/lib.rs", "pub fn a() {}\n")]);
+    let vault = Arc::new(TokenVault {
+        asked: Mutex::default(),
+        refuse: Default::default(),
+        stored: Mutex::default(),
+    });
+    let mut s = on(&fake.endpoint);
+    s.ai.subscription = "claude".into();
+    s.ai.claude_backend = Some(ferris_idea_core::ClaudeBackend::Plan);
+    s.ai.claude_plan_confirmed = true;
+    let (bench, cx) = window(&root, s, cx);
+    let source = vault.clone();
+    cx.update(|_, cx| ferris_idea_workbench::claude_token::set_source(source, cx));
+    let assignment = root
+        .join(".test-settings")
+        .join(ferris_idea_workbench::claude_token::ASSIGNMENT_FILE);
+
+    bench.update_in(cx, |b, window, cx| b.open_settings(Page::Ai, window, cx));
+    until(cx, 10, "the headline shows the plan", |cx| {
+        drawn(cx, "settings-ai-claude-headline")
+            && node(cx, "settings-ai-claude-headline").0 == "Signed in with your Claude plan (Max)."
+    });
+    assert_eq!(node(cx, "settings-ai-claude-chat").1, "ready");
+    assert!(
+        node(cx, "settings-ai-claude-note")
+            .0
+            .contains("never sees your sign-in")
+    );
+    assert!(
+        !drawn(cx, "settings-ai-claude-sign-in"),
+        "already signed in"
+    );
+    assert!(!drawn(cx, "settings-ai-claude-install"));
+    if !ferris_idea_ai::setup::TOKEN_REQUIRED {
+        // Claude Code's own sign-in reaches the sandbox: nothing more to do.
+        assert_eq!(
+            node(cx, "settings-ai-claude-agent"),
+            ("Ready.".into(), "ready".into(), None)
+        );
+        assert!(!drawn(cx, "settings-ai-claude-connect"));
+        let _ = std::fs::remove_dir_all(&root);
+        return;
+    }
+    assert_eq!(
+        node(cx, "settings-ai-claude-agent"),
+        ("Needs its own sign-in token.".into(), "needs".into(), None)
+    );
+    assert_eq!(node(cx, "settings-ai-claude-connect").0, "Connect…");
+    assert!(!drawn(cx, "settings-ai-claude-remove-token"));
+    // Connect… opens the sheet over Settings, which stays open (the project owner, 2026-12-14); Escape
+    // closes the sheet only.
+    click(cx, "settings-ai-claude-connect");
+    until(cx, 10, "the token sheet is open over Settings", |cx| {
+        drawn(cx, "settings-token-sheet") && drawn(cx, "agents-claude-token")
+    });
+    assert!(settings_row(&bench, cx).is_some(), "Settings stays open");
+    keys(cx, "escape");
+    assert!(!drawn(cx, "agents-claude-token"));
+    assert!(
+        settings_row(&bench, cx).is_some(),
+        "Escape closed the sheet only"
+    );
+
+    // With a token assigned: Replace Token… and Remove Token, no primary button.
+    std::fs::write(&assignment, "handle = \"vlt_aaaaaaaa\"\n").unwrap();
+    bench.update_in(cx, |b, window, cx| b.open_settings(Page::Ai, window, cx));
+    until(cx, 10, "the agent line says the token", |cx| {
+        drawn(cx, "settings-ai-claude-agent")
+            && node(cx, "settings-ai-claude-agent").0
+                == "Ready, with a sign-in token for this project."
+    });
+    assert!(!drawn(cx, "settings-ai-claude-connect"));
+    assert_eq!(
+        node(cx, "settings-ai-claude-replace-token").0,
+        "Replace Token…"
+    );
+    let remove = ui_node(cx, "settings-ai-claude-remove-token");
+    assert_eq!(remove.reserved, Some(semantics::Reserved::Decision));
+    assert!(
+        press(cx, "settings-ai-claude-remove-token").is_err(),
+        "the person's decision"
+    );
+    assert!(assignment.exists());
+    click(cx, "settings-ai-claude-remove-token");
+    assert!(!assignment.exists(), "Remove Token clears the assignment");
+    until(cx, 10, "Connect… is back", |cx| {
+        drawn(cx, "settings-ai-claude-connect")
+    });
+    assert!(vault.stored.lock().unwrap().is_empty(), "nothing stored");
+    assert!(fake.seen().is_empty());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// SPEC-0160 v4 AK-11, SPEC-0143 v2 behaviour 1: Chat uses lists its five items and changes
+/// nothing until one is chosen; each writes its keys; "Claude — your plan" waits for Claude's
+/// Connect with and links there; Codex shows its sign-in line; an OpenAI-compatible API shows
+/// Service, reached by ↓ from Chat uses; there is no Sign in row.
+#[gpui::test]
+fn chat_uses_writes_its_keys(cx: &mut TestAppContext) {
+    use ferris_idea_core::ClaudeBackend;
+    let fake = Fake::start(None, |_| "endpoint".into());
+    let root = workspace("chat-uses", &[("src/lib.rs", "pub fn a() {}\n")]);
+    let (bench, cx) = window(&root, on(&fake.endpoint), cx);
+    bench.update_in(cx, |b, window, cx| b.open_settings(Page::Ai, window, cx));
+    draw(cx);
+    let combo = ui_node(cx, "settings-ai-1");
+    assert_eq!(combo.name(), Some("Chat uses"));
+    assert_eq!(combo.raw_value(), Some("OpenAI-compatible API"));
+    assert_eq!(combo.expanded(), Some(false));
+    assert!(
+        !drawn(cx, "settings-ai-chat-uses-codex"),
+        "closed until clicked"
+    );
+    assert!(
+        drawn(cx, "settings-ai-3"),
+        "Service while the chat uses an API"
+    );
+    let before = current(cx).ai;
+
+    // The list: five items, the plan waiting for Connect with; Escape closes, nothing changed.
+    click(cx, "settings-ai-1");
+    for id in [
+        "claude_plan",
+        "claude_api_key",
+        "codex",
+        "gemini",
+        "endpoint",
+    ] {
+        assert!(drawn(cx, &format!("settings-ai-chat-uses-{id}")), "{id}");
+    }
+    let plan = ui_node(cx, "settings-ai-chat-uses-claude_plan");
+    assert!(!plan.enabled(), "the plan waits for Connect with");
+    assert_eq!(
+        plan.node.description(),
+        Some("Switch Claude to your plan first")
+    );
+    assert!(drawn(cx, "settings-ai-chat-uses-claude-link"));
+    keys(cx, "escape");
+    assert!(!drawn(cx, "settings-ai-chat-uses-codex"));
+    assert!(bench.read_with(cx, |b, _| b.settings_dialog().is_some()));
+    assert_eq!(
+        current(cx).ai,
+        before,
+        "nothing changes until an item is chosen"
+    );
+
+    // Claude — Anthropic API key: the subscription, the backend and the template in one step.
+    click(cx, "settings-ai-1");
+    click(cx, "settings-ai-chat-uses-claude_api_key");
+    let ai = current(cx).ai;
+    assert_eq!(ai.subscription, "claude");
+    assert_eq!(ai.claude_backend(), ClaudeBackend::ApiKey);
+    assert_eq!(ai.endpoint, "https://api.anthropic.com/v1");
+    assert_eq!(ai.model, before.model, "the model stays");
+    assert_eq!(node(cx, "settings-ai-1").1, "Claude — Anthropic API key");
+    assert!(!drawn(cx, "settings-ai-3"));
+
+    // The link selects Claude's section; after the switch to the plan the item is open.
+    click(cx, "settings-ai-1");
+    click(cx, "settings-ai-chat-uses-claude-link");
+    assert_eq!(settings_row(&bench, cx), Some(7));
+    click(cx, "settings-ai-claude-plan");
+    click(cx, "settings-ai-claude-confirm-plan");
+    click(cx, "settings-ai-1");
+    assert!(ui_node(cx, "settings-ai-chat-uses-claude_plan").enabled());
+    click(cx, "settings-ai-chat-uses-claude_plan");
+    assert_eq!(node(cx, "settings-ai-1").1, "Claude — your plan");
+    assert!(
+        drawn(cx, "settings-ai-chat-uses-note"),
+        "the API fields are not used"
+    );
+
+    // Codex: its sign-in on one line under Chat uses.
+    click(cx, "settings-ai-1");
+    click(cx, "settings-ai-chat-uses-codex");
+    assert_eq!(current(cx).ai.subscription, "codex");
+    until(cx, 10, "the Codex sign-in is checked", |cx| {
+        drawn(cx, "settings-ai-chat-sign-in-state")
+            && !node(cx, "settings-ai-chat-sign-in-state")
+                .0
+                .starts_with("Checking")
+    });
+
+    // An OpenAI-compatible API: no subscription, the Anthropic template emptied, Service shown
+    // and selected; Enter opens Chat uses again from its row, ↓ goes to Service.
+    click(cx, "settings-ai-1");
+    click(cx, "settings-ai-chat-uses-endpoint");
+    let ai = current(cx).ai;
+    assert!(ai.subscription.is_empty());
+    assert!(
+        ai.endpoint.is_empty(),
+        "the Anthropic template is not an API of your choice"
+    );
+    assert_eq!(node(cx, "settings-ai-3").1, "Not set up");
+    assert_eq!(settings_row(&bench, cx), Some(3));
+    // ↑/↓ follow the drawn order (SPEC-0138 v9 behaviour 1): Chat uses, Model, then Service.
+    keys(cx, "up");
+    keys(cx, "up");
+    assert_eq!(settings_row(&bench, cx), Some(1));
+    keys(cx, "down");
+    keys(cx, "down");
+    assert_eq!(
+        settings_row(&bench, cx),
+        Some(3),
+        "Service follows the chat's model"
+    );
+    assert!(
+        !drawn(cx, "settings-ai-chat-sign-in"),
+        "no Sign in without a program"
+    );
+    assert!(fake.seen().is_empty());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The row Settings › AI shows selected, if Settings is open.
+fn settings_row(bench: &Bench, cx: &mut VisualTestContext) -> Option<usize> {
+    bench.read_with(cx, |b, cx| {
+        b.settings_dialog().map(|v| v.read(cx).selected())
+    })
+}
+
+/// SPEC-0138 v9 behaviour 1 and SPEC-0157 v4 behaviour 8: the AI page in sections, top to bottom: Use AI features
+/// with its line, Claude, Chat, OpenAI-compatible API, Inline completion (Suggest code at the
+/// caret, Request style as a segmented control), Sessions and agents, Automation; no keyboard
+/// instruction is a label, and ↓ walks the rows in the drawn order.
+#[gpui::test]
+fn ai_page_sections_in_order(cx: &mut TestAppContext) {
+    let fake = Fake::start(None, |_| "endpoint".into());
+    let root = workspace("ai-page-sections", &[("src/lib.rs", "pub fn a() {}\n")]);
+    let (bench, cx) = window(&root, on(&fake.endpoint), cx);
+    bench.update_in(cx, |b, window, cx| b.open_settings(Page::Ai, window, cx));
+    ai_page_settled(&bench, cx);
+    assert_eq!(node(cx, "settings-ai-0").0, "Use AI features");
+    let y = |cx: &mut VisualTestContext, id: &str| {
+        cx.update(|window, _| {
+            let tree = semantics::tree(semantics::window_id(window)).expect("a tree is built");
+            tree.iter()
+                .find(|n| n.test_id() == Some(id))
+                .unwrap_or_else(|| panic!("{id} is drawn"))
+                .bounds()
+                .y
+        })
+    };
+    let order = [
+        "settings-ai-0",
+        "settings-ai-section-claude",
+        "settings-ai-7",
+        "settings-ai-section-chat",
+        "settings-ai-1",
+        "settings-ai-section-openai-compatible-api",
+        "settings-ai-3",
+        "settings-ai-section-inline-completion",
+        "settings-ai-2",
+        "settings-ai-8",
+        "settings-ai-section-automation",
+        "settings-ai-4",
+    ];
+    let ys: Vec<f32> = order.iter().map(|id| y(cx, id)).collect();
+    for (w, id) in ys.windows(2).zip(&order[1..]) {
+        assert!(w[0] < w[1], "{id} is drawn below the row before it: {ys:?}");
+    }
+    assert_eq!(node(cx, "settings-ai-2").0, "Suggest code at the caret");
+    assert_eq!(
+        node(cx, "settings-ai-8"),
+        ("Request style".into(), "Chat".into(), None)
+    );
+    assert_eq!(node(cx, "settings-ai-request-style-chat").2, Some(true));
+    click(cx, "settings-ai-request-style-fim");
+    assert_eq!(
+        current(cx).ai.completion_api,
+        ferris_idea_core::CompletionApi::Fim
+    );
+    assert_eq!(node(cx, "settings-ai-request-style-fim").2, Some(true));
+    let labels: Vec<String> = nodes(cx, semantics::Role::Label)
+        .into_iter()
+        .map(|(name, _, _)| name)
+        .collect();
+    assert!(
+        !labels
+            .iter()
+            .any(|l| l.contains("Enter cycles") || l.contains("Enter switches")),
+        "{labels:?}"
+    );
+    // ↓ from Use AI features: Claude, Chat uses, the chat's model, Service, Endpoint, API key,
+    // Suggest code at the caret, Request style.
+    click(cx, "settings-ai-0");
+    click(cx, "settings-ai-0");
+    let mut walked = Vec::new();
+    for _ in 0..8 {
+        keys(cx, "down");
+        walked.push(settings_row(&bench, cx).unwrap());
+    }
+    assert_eq!(walked, [7, 1, 11, 3, 10, 12, 2, 8]);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// SPEC-0157 v4 behaviour 8 and SPEC-0368 behaviour 6: Completion uses. With the chat on an API,
+/// "Same as chat"; "Other endpoint…" shows the Completion endpoint field and "Same as chat"
+/// empties it again. On the Claude plan "Same as chat" is disabled with the line, completion
+/// asks the OpenAI-compatible API, whose section is then shown.
+#[gpui::test]
+fn completion_uses_follows_the_chat(cx: &mut TestAppContext) {
+    let fake = Fake::start(None, |_| "endpoint".into());
+    let root = workspace("completion-uses", &[("src/lib.rs", "pub fn a() {}\n")]);
+    let (bench, cx) = window(&root, on(&fake.endpoint), cx);
+    bench.update_in(cx, |b, window, cx| b.open_settings(Page::Ai, window, cx));
+    ai_page_settled(&bench, cx);
+    assert_eq!(node(cx, "settings-ai-9").1, "Same as chat");
+    assert!(!drawn(cx, "settings-ai-field-Completion endpoint"));
+    assert!(!drawn(cx, "settings-ai-completion-uses-note"));
+    click(cx, "settings-ai-9");
+    let api = ui_node(cx, "settings-ai-completion-uses-api");
+    assert!(!api.enabled(), "the chat already uses its API");
+    click(cx, "settings-ai-completion-uses-other");
+    assert!(drawn(cx, "settings-ai-field-Completion endpoint"));
+    assert_eq!(node(cx, "settings-ai-9").1, "Other endpoint…");
+    assert_eq!(settings_row(&bench, cx), Some(14), "the field is selected");
+    click(cx, "settings-ai-9");
+    click(cx, "settings-ai-completion-uses-same");
+    assert!(!drawn(cx, "settings-ai-field-Completion endpoint"));
+    assert!(current(cx).ai.completion_endpoint.is_empty());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// SPEC-0157 v4 behaviour 8 on the Claude plan: "Same as chat" is disabled with the line of
+/// SPEC-0368 behaviour 6, completion asks the OpenAI-compatible API, whose section is shown.
+#[gpui::test]
+fn completion_uses_never_the_plan(cx: &mut TestAppContext) {
+    let fake = Fake::start(None, |_| "endpoint".into());
+    let mut s = on(&fake.endpoint);
+    s.ai.subscription = "claude".into();
+    s.ai.claude_backend = Some(ferris_idea_core::ClaudeBackend::Plan);
+    s.ai.claude_plan_confirmed = true;
+    let root2 = workspace("completion-uses-plan", &[("src/lib.rs", "pub fn a() {}\n")]);
+    let (bench, cx) = window(&root2, s, cx);
+    bench.update_in(cx, |b, window, cx| b.open_settings(Page::Ai, window, cx));
+    ai_page_settled(&bench, cx);
+    assert_eq!(node(cx, "settings-ai-9").1, "OpenAI-compatible API");
+    assert!(drawn(cx, "settings-ai-section-openai-compatible-api"));
+    assert!(drawn(cx, "settings-ai-field-Endpoint"));
+    assert_eq!(
+        node(cx, "settings-ai-completion-uses-note").0,
+        "Inline completion never uses your Claude plan. Choose an API to switch it on."
+    );
+    click(cx, "settings-ai-9");
+    let same = ui_node(cx, "settings-ai-completion-uses-same");
+    assert!(!same.enabled());
+    assert_eq!(
+        same.node.description(),
+        Some("Inline completion never uses your Claude plan. Choose an API to switch it on.")
+    );
+    let _ = std::fs::remove_dir_all(&root2);
+}
+
+/// SPEC-0363 v1.6 AK-43 and SPEC-0368 v2.5 AK-30, AK-34: every + item stays listed; one that
+/// cannot be used now says why as its second line and opens its fix (Settings › AI with the row
+/// selected); the two Claude items say where they run; the Claude Agent does not depend on what
+/// the chat uses; AI Settings… is the last item.
+#[gpui::test]
+fn plus_menu_reasons_open_their_fix(cx: &mut TestAppContext) {
+    let fake = Fake::start(None, |_| "endpoint".into());
+    let root = workspace("plus-menu-reasons", &[("src/lib.rs", "pub fn a() {}\n")]);
+    let mut s = on(&fake.endpoint);
+    s.ai.enabled = false;
+    let (bench, cx) = window(&root, s, cx);
+    menu(&bench, cx, "FerrisIDEA.AiChat");
+
+    // AI features off: New Chat and the Claude Agent stay listed, say so and open the switch;
+    // nothing starts (SPEC-0363 v1.6 behaviour 3; configured agents in
+    // `agents_window::with_ai_features_off_nothing_starts`).
+    click(cx, "ai-new");
+    assert_eq!(
+        node(cx, "ai-new-chat"),
+        ("New Chat".into(), "AI features are off".into(), None)
+    );
+    assert_eq!(node(cx, "ai-new-claude-plan").1, "AI features are off");
+    click(cx, "ai-new-chat");
+    assert_eq!(
+        settings_row(&bench, cx),
+        Some(0),
+        "Use AI features selected"
+    );
+    keys(cx, "escape");
+    assert_eq!(settings_row(&bench, cx), None);
+    click(cx, "ai-new");
+    click(cx, "ai-new-claude-plan");
+    assert_eq!(
+        settings_row(&bench, cx),
+        Some(0),
+        "the Claude Agent opens the switch"
+    );
+    keys(cx, "escape");
+    assert_eq!(settings_row(&bench, cx), None);
+    pause(cx, 300);
+    assert!(
+        ferris_idea_core::agent_host::shared(&root)
+            .list()
+            .is_empty(),
+        "no agent started while AI features are off"
+    );
+    assert!(
+        ferris_idea_core::ai_sessions::shared(&root)
+            .sessions()
+            .iter()
+            .all(|s| s.kind != ferris_idea_core::ai_sessions::Kind::ClaudePlan),
+        "no Claude Agent session started while AI features are off"
+    );
+    assert!(
+        fake.chats().is_empty(),
+        "nothing was sent while AI features are off"
+    );
+
+    // On, chatting through an endpoint, Claude on the API key: the agent needs the plan.
+    let mut s = current(cx);
+    s.ai.enabled = true;
+    s.ai.claude_backend = Some(ferris_idea_core::ClaudeBackend::ApiKey);
+    cx.update(|_, cx| cx.set_global(CurrentIdeSettings(s)));
+    click(cx, "ai-new");
+    assert_eq!(node(cx, "ai-new-chat").1, "OpenAI-compatible API");
+    until(cx, 15, "Claude Code is checked", |cx| {
+        node(cx, "ai-new-claude-plan").1 == "Needs your Claude plan — Set up…"
+    });
+    assert_eq!(node(cx, "ai-new-claude-plan").0, "Claude Agent");
+    assert_eq!(
+        node(cx, "ai-new-claude-code"),
+        (
+            "Claude Code in Terminal…".into(),
+            "Anthropic's program in a terminal tab".into(),
+            None
+        )
+    );
+    let names: Vec<String> = nodes(cx, semantics::Role::MenuItem)
+        .into_iter()
+        .filter(|(_, _, id)| id.starts_with("ai-new-"))
+        .map(|(_, _, id)| id)
+        .collect();
+    assert_eq!(
+        names.last().map(String::as_str),
+        Some("ai-new-settings"),
+        "{names:?}"
+    );
+    assert!(
+        !drawn(cx, "ai-new-claude-token"),
+        "no token item without the plan"
+    );
+    click(cx, "ai-new-claude-plan");
+    assert_eq!(
+        settings_row(&bench, cx),
+        Some(7),
+        "the Claude section selected"
+    );
+    keys(cx, "escape");
+
+    // On the plan, still chatting through the endpoint: the Claude Agent can start.
+    let mut s = current(cx);
+    s.ai.claude_backend = Some(ferris_idea_core::ClaudeBackend::Plan);
+    cx.update(|_, cx| cx.set_global(CurrentIdeSettings(s)));
+    click(cx, "ai-new");
+    assert_eq!(
+        node(cx, "ai-new-claude-plan").1,
+        "in this window · your Claude plan"
+    );
+    assert_eq!(
+        ui_node(cx, "ai-new-claude-plan").effects,
+        Some(vec![semantics::Effect::Run])
+    );
+    keys(cx, "escape");
+
+    // Nothing chosen for the chat: New Chat leads to what the chat uses.
+    let mut s = current(cx);
+    s.ai.endpoint.clear();
+    cx.update(|_, cx| cx.set_global(CurrentIdeSettings(s)));
+    click(cx, "ai-new");
+    assert_eq!(node(cx, "ai-new-chat").1, "Choose what chat uses");
+    click(cx, "ai-new-chat");
+    assert_eq!(settings_row(&bench, cx), Some(1), "Chat uses selected");
+    keys(cx, "escape");
+    assert!(fake.seen().is_empty(), "nothing was sent");
+}
+
+/// SPEC-0363 v1.6 AK-42: the chat header shows one state and switches nothing; while the chat
+/// cannot answer, a panel with its fix replaces the composer, so there is no Send.
+#[gpui::test]
+fn header_states_and_the_not_ready_panel(cx: &mut TestAppContext) {
+    let fake = Fake::start(None, |_| "endpoint".into());
+    let root = workspace("header-states", &[("src/lib.rs", "pub fn a() {}\n")]);
+    let mut s = on(&fake.endpoint);
+    s.ai.enabled = false;
+    let (bench, cx) = window(&root, s, cx);
+    menu(&bench, cx, "FerrisIDEA.AiChat");
+    let set = |cx: &mut VisualTestContext, f: &dyn Fn(&mut ferris_idea_core::AiSettings)| {
+        let mut s = current(cx);
+        f(&mut s.ai);
+        cx.update(|_, cx| cx.set_global(CurrentIdeSettings(s)));
+        draw(cx);
+    };
+
+    assert_eq!(node(cx, "ai-model").0, "Off");
+    assert_eq!(node(cx, "ai-chat-not-ready").0, "AI features are off.");
+    assert!(!drawn(cx, "ai-send"), "no Send while off");
+    assert!(!drawn(cx, "ai-claude-via"));
+    click(cx, "ai-chat-not-ready-fix");
+    assert_eq!(settings_row(&bench, cx), Some(0));
+    keys(cx, "escape");
+
+    set(cx, &|ai| {
+        ai.enabled = true;
+        ai.endpoint.clear();
+    });
+    assert_eq!(node(cx, "ai-model").0, "Not set up");
+    assert_eq!(node(cx, "ai-chat-not-ready").0, "Choose what chat uses.");
+    assert!(!drawn(cx, "ai-send"));
+    click(cx, "ai-chat-not-ready-fix");
+    assert_eq!(settings_row(&bench, cx), Some(1));
+    keys(cx, "escape");
+
+    let endpoint = fake.endpoint.clone();
+    set(cx, &move |ai| ai.endpoint = endpoint.clone());
+    assert_eq!(node(cx, "ai-model").0, "fake-small · local");
+    assert!(drawn(cx, "ai-send") && !drawn(cx, "ai-chat-not-ready"));
+
+    set(cx, &|ai| {
+        ai.subscription = "claude".into();
+        ai.claude_backend = Some(ferris_idea_core::ClaudeBackend::ApiKey);
+        ai.endpoint = "https://api.anthropic.com/v1".into();
+        ai.model = "claude-sonnet-4-5".into();
+    });
+    assert_eq!(node(cx, "ai-model").0, "claude-sonnet-4-5 · API key");
+    assert!(
+        !drawn(cx, "ai-claude-via"),
+        "the backend is switched in Settings"
+    );
+    assert!(fake.seen().is_empty(), "nothing was sent");
+}
+
+/// Puts a recorder in place of `ferris-idea claude-acp` for this process (the first call wins):
+/// it runs inside the agent's sandbox, which may write only to the workspace and the session
+/// folder (SPEC-0368 S9), so it records its arguments to `claude-acp-args` and whether it got the
+/// sign-in token to `claude-acp-token` in its working folder, the workspace, then runs the
+/// recorded ACP agent.
+fn claude_acp_recorder() {
+    let recorder = harness().1.join("claude-acp-recorder");
+    let agent = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../core/tests/fixtures/fake-acp-agent.sh"
+    );
+    static WRITTEN: std::sync::Once = std::sync::Once::new();
+    WRITTEN.call_once(|| {
+        std::fs::write(
+            &recorder,
+            format!(
+                "#!/bin/sh\nprintf '%s\\n' \"$@\" > claude-acp-args\nprintf '%s' \"${{CLAUDE_CODE_OAUTH_TOKEN-unset}}\" > claude-acp-token\nexec /bin/sh '{agent}'\n"
+            ),
+        )
+        .unwrap();
+        mode(&recorder, 0o755);
+    });
+    ferris_idea_workbench::agents_view::use_claude_acp_program(recorder, Vec::new());
 }
 
 /// SPEC-0368 AK-13 and behaviours 5, 15, 23 in the window, with the stand-in `claude` and a
@@ -1422,26 +2105,9 @@ fn hand_test_spec_0368_claude_agent_starts_from_the_plus_menu(cx: &mut TestAppCo
             ),
         ],
     );
-    let bin = harness().1;
-    // The recorder runs inside the agent's sandbox, which may write only to the workspace and
-    // the session folder (SPEC-0368 S9): its record goes into the workspace.
     let recorded = root.join("claude-acp-args");
     let _ = std::fs::remove_file(&recorded);
-    let recorder = bin.join("claude-acp-recorder");
-    let agent = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../core/tests/fixtures/fake-acp-agent.sh"
-    );
-    std::fs::write(
-        &recorder,
-        format!(
-            "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\nexec /bin/sh '{agent}'\n",
-            recorded.display()
-        ),
-    )
-    .unwrap();
-    mode(&recorder, 0o755);
-    ferris_idea_workbench::agents_view::use_claude_acp_program(recorder, Vec::new());
+    claude_acp_recorder();
     let mut s = on(&fake.endpoint);
     s.ai.subscription = "claude".into();
     s.ai.claude_backend = Some(ferris_idea_core::ClaudeBackend::Plan);
@@ -1510,13 +2176,15 @@ fn hand_test_spec_0368_claude_agent_starts_from_the_plus_menu(cx: &mut TestAppCo
             .iter()
             .any(|s| s.kind == ferris_idea_core::ai_sessions::Kind::ClaudePlan)
     });
-    // Without the plan the + menu does not offer it.
+    // Without the plan the + menu lists it with the reason and its fix (SPEC-0363 v1.6
+    // behaviour 3): Claude Code is found.
     let mut s = current(cx);
     s.ai.claude_backend = Some(ferris_idea_core::ClaudeBackend::ApiKey);
     cx.update(|_, cx| cx.set_global(CurrentIdeSettings(s)));
     keys(cx, "escape");
     click(cx, "ai-new");
-    assert!(!drawn(cx, "ai-new-claude-plan"));
+    let (_, second, _) = node(cx, "ai-new-claude-plan");
+    assert_eq!(second, "Needs your Claude plan — Set up…");
     keys(cx, "escape");
     for a in ferris_idea_core::agent_host::shared(&root).list() {
         let _ = ferris_idea_core::agent_host::shared(&root).stop(&a.id);
@@ -1525,11 +2193,10 @@ fn hand_test_spec_0368_claude_agent_starts_from_the_plus_menu(cx: &mut TestAppCo
 }
 
 /// Hand test 86, Terminal mode (SPEC-0160 v2 behaviours 6 and 7) with the stand-in `claude`: the
-/// Claude plan row switches Chat (the default) to Terminal; then a question with Claude chosen and
-/// no Anthropic API template sends nothing — Claude Code is not run, the endpoint beside it is not
-/// asked — and the chat says why with two actions: "Open Claude Code in the Terminal" types
-/// Claude Code into a new terminal tab of the project (never run by the assistant), "Use the
-/// Anthropic API…" opens the settings on the Anthropic template. Sign in opens Claude Code too.
+/// Claude plan row switches Chat (the default) to Terminal; with Claude on the API key and no
+/// Anthropic API template the chat is not set up (SPEC-0363 v1.6 behaviour 2): it shows why in
+/// place of the field, sends nothing — Claude Code is not run, the endpoint beside it is not
+/// asked — and Open AI Settings selects Chat uses. Sign in opens Claude Code in a terminal.
 #[gpui::test]
 fn hand_test_86_claude_plan_in_the_terminal_sends_nothing_from_the_chat(cx: &mut TestAppContext) {
     let fake = Fake::start(None, |_| "endpoint".into());
@@ -1539,7 +2206,7 @@ fn hand_test_86_claude_plan_in_the_terminal_sends_nothing_from_the_chat(cx: &mut
     // Terminals start the recorder, so no real program is ever run by a typed command.
     s.terminal.shell = Some(harness().1.join("recorder").display().to_string());
     let (bench, cx) = window(&root, s, cx);
-    let log_start = program_log().len();
+    let log_start = program_starts();
     assert_eq!(
         current(cx).ai.claude_backend(),
         ferris_idea_core::ClaudeBackend::Plan,
@@ -1556,56 +2223,24 @@ fn hand_test_86_claude_plan_in_the_terminal_sends_nothing_from_the_chat(cx: &mut
         current(cx).ai.claude_backend(),
         ferris_idea_core::ClaudeBackend::ApiKey
     );
-    // Sign in opens Claude Code in a new terminal tab.
-    let typed_before = typed().len();
-    click(cx, "settings-ai-3");
-    until(cx, 10, "Claude Code is typed into a new terminal", |_| {
-        typed()[typed_before..].contains("/claude'")
-    });
+    // The Sign in row is gone: Claude signs in in its own section (SPEC-0160 v4 behaviour 1).
+    assert!(
+        !drawn(cx, "settings-ai-3"),
+        "no Sign in row, no Service without an API"
+    );
+    keys(cx, "escape");
     assert!(bench.read_with(cx, |b, _| b.settings_dialog().is_none()));
 
-    // A question sends nothing and says why.
-    ask(&bench, cx, "Hi Terminal Claude");
-    until(
-        cx,
-        10,
-        "the chat says Claude's plan runs in the Terminal",
-        |cx| {
-            texts(&bench, cx)
-                .iter()
-                .any(|t| t.starts_with("Error: Claude is set to use the API key"))
-        },
-    );
-    let t = texts(&bench, cx);
-    let error = t.iter().find(|t| t.starts_with("Error: ")).unwrap();
-    for part in ["Claude Code", "Anthropic API key", "Nothing was sent"] {
-        assert!(error.contains(part), "{part}: {error}");
-    }
-    assert!(!t.iter().any(|t| t.starts_with("AI:")), "no answer: {t:?}");
+    // Claude on the API key without an Anthropic API template: the chat is not set up, so it
+    // shows why in place of the field and sends nothing (SPEC-0363 v1.6 behaviour 2, SPEC-0160
+    // v4 behaviour 1); Open AI Settings selects Chat uses.
+    menu(&bench, cx, "FerrisIDEA.AiChat");
+    assert_eq!(node(cx, "ai-model").0, "Not set up");
+    assert_eq!(node(cx, "ai-chat-not-ready").0, "Choose what chat uses.");
+    assert!(!drawn(cx, "ai-question"), "no field that cannot send");
     assert!(!busy(&bench, cx));
-    assert!(fake.seen().is_empty(), "no silent fallback to the endpoint");
-    assert!(
-        !program_log()[log_start..].contains("Hi Terminal Claude"),
-        "Claude Code is never run for an answer"
-    );
-
-    // Way on 1: Claude Code in a new terminal tab of the project.
-    let typed_before = typed().len();
-    click(cx, "ai-plan-terminal");
-    until(cx, 10, "Claude Code is typed into a new terminal", |_| {
-        typed()[typed_before..].contains("/claude'")
-    });
-
-    // Way on 2: Settings on the Anthropic API template; the plan's mode stays.
-    ask(&bench, cx, " again");
-    until(cx, 10, "the message is shown again", |cx| {
-        drawn(cx, "ai-plan-api")
-    });
-    click(cx, "ai-plan-api");
-    until(cx, 10, "Settings open on the Anthropic template", |cx| {
-        bench.read_with(cx, |b, _| b.settings_dialog().is_some())
-            && note(&bench, cx).starts_with("Anthropic: endpoint https://api.anthropic.com/v1")
-    });
+    click(cx, "ai-chat-not-ready-fix");
+    assert_eq!(settings_row(&bench, cx), Some(1), "Chat uses selected");
     assert_eq!(
         current(cx).ai.claude_backend(),
         ferris_idea_core::ClaudeBackend::ApiKey
@@ -1615,7 +2250,7 @@ fn hand_test_86_claude_plan_in_the_terminal_sends_nothing_from_the_chat(cx: &mut
         keys(cx, "escape");
     }
     assert!(fake.seen().is_empty());
-    assert!(!program_log()[log_start..].contains("Hi Terminal Claude"));
+    assert!(!program_log_since(log_start).contains("Hi Terminal Claude"));
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -2155,8 +2790,9 @@ fn chat_draws_markdown_code_actions_and_offers_the_file(cx: &mut TestAppContext)
     );
     assert_eq!(node(cx, "ai-context").2, Some(false));
 
-    // A4: the header names the model; the endpoint is in the tooltip only.
-    assert_eq!(node(cx, "ai-model").0, "fake-small");
+    // A4: the header names the model, "local" for a loopback endpoint; the endpoint is in the
+    // tooltip only (SPEC-0363 v1.6 behaviour 2).
+    assert_eq!(node(cx, "ai-model").0, "fake-small · local");
     assert!(drawn(cx, "ai-new"));
 
     // A5: ⇧↩ makes a second line, nothing is sent; ↩ sends.
@@ -2432,6 +3068,7 @@ fn claude_code_runs_as_a_terminal_agent_of_the_agents_tab(cx: &mut TestAppContex
     assert_eq!(node(cx, "agents-claude-mode").1, "Accept edits");
     click(cx, "agents-claude-model");
     cx.simulate_input("sonnet");
+    refused_to_agents(cx, "agents-start-claude-code");
     let typed_before = typed().len();
     click(cx, "agents-start-claude-code");
     // The recorder file is shared by the tests running in parallel (the resume test also
@@ -2593,6 +3230,14 @@ fn an_earlier_claude_code_session_is_continued_from_the_agents_tab(cx: &mut Test
         "Claude Code finished this session in an earlier run"
     );
     click(cx, "ai-session-earlier-0f1e2d3c-aaaa");
+    refused_to_agents(cx, "ai-continue-confirm");
+    // The person's keys reach the same question: filter the switcher, Enter.
+    cx.simulate_keystrokes("escape");
+    assert!(!drawn(cx, "ai-continue-confirm"));
+    click(cx, "ai-session-switcher");
+    cx.simulate_input("Rename");
+    cx.simulate_keystrokes("enter");
+    assert!(drawn(cx, "ai-continue-confirm"));
     let typed_before = typed().len();
     click(cx, "ai-continue-confirm");
     until(
@@ -2815,4 +3460,760 @@ fn semantic_name(cx: &mut VisualTestContext, id: &str) -> String {
             .and_then(|n| n.name().map(str::to_owned))
             .unwrap_or_else(|| panic!("{id} is drawn"))
     })
+}
+
+/// A stand-in for the vault as the Claude Agent's token source: two fitting entries, the handles
+/// it was asked for, and a refusal on demand. The value is a test value, never a real token.
+struct TokenVault {
+    asked: Mutex<Vec<String>>,
+    refuse: std::sync::atomic::AtomicBool,
+    /// What the card stored: name and value.
+    stored: Mutex<Vec<(String, String)>>,
+}
+
+const TEST_TOKEN: &str = "dummy-oauth-value-for-tests";
+/// The test value the person pastes into the card.
+const PASTED: &str = "dummy-pasted-value-for-tests";
+
+impl ferris_idea_workbench::claude_token::ClaudeTokenSource for TokenVault {
+    fn entries(
+        &self,
+        _: &Path,
+    ) -> Result<Vec<ferris_idea_workbench::claude_token::TokenEntry>, String> {
+        let stored = self.stored.lock().unwrap();
+        Ok([
+            ("vlt_aaaaaaaa", "Claude setup token"),
+            ("vlt_bbbbbbbb", "Other token"),
+        ]
+        .into_iter()
+        .map(|(h, n)| (h.to_owned(), n.to_owned()))
+        .chain(
+            stored
+                .iter()
+                .map(|(n, _)| ("vlt_cccccccc".to_owned(), n.clone())),
+        )
+        .map(|(handle, name)| ferris_idea_workbench::claude_token::TokenEntry { handle, name })
+        .collect())
+    }
+
+    fn store(
+        &self,
+        _: &Path,
+        name: &str,
+        value: ferris_idea_workbench::claude_token::Secret,
+    ) -> Result<ferris_idea_workbench::claude_token::TokenEntry, String> {
+        self.stored
+            .lock()
+            .unwrap()
+            .push((name.to_owned(), value.expose().to_owned()));
+        Ok(ferris_idea_workbench::claude_token::TokenEntry {
+            handle: "vlt_cccccccc".into(),
+            name: name.into(),
+        })
+    }
+
+    fn value(
+        &self,
+        _: &Path,
+        handle: &str,
+    ) -> Result<ferris_idea_workbench::claude_token::Secret, String> {
+        self.asked.lock().unwrap().push(handle.to_owned());
+        if self.refuse.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err("the vault entry `Claude setup token` expired".into());
+        }
+        Ok(ferris_idea_workbench::claude_token::Secret::new(
+            TEST_TOKEN.into(),
+        ))
+    }
+}
+
+/// Every name and value of the semantic tree, to check that no value of the vault is in it.
+fn whole_tree(cx: &mut VisualTestContext) -> String {
+    draw(cx);
+    cx.update(|window, _| {
+        semantics::tree(semantics::window_id(window))
+            .map(|t| {
+                t.iter()
+                    .map(|n| {
+                        format!(
+                            "{} {}\n",
+                            n.name().unwrap_or_default(),
+                            n.raw_value().unwrap_or_default()
+                        )
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    })
+}
+
+/// SPEC-0368 v2.4 AK-28 and v2.5 (behaviour 39a), with a stand-in vault and the recorder in place
+/// of `ferris-idea claude-acp`: the sheet Connect the Claude Agent lists the entries by name under
+/// its disclosure and names none of the internal words; Use, No token and Save and Connect are
+/// reserved for the person; Save and Connect is off while the field is empty and names the entry
+/// itself; Use writes only the handle; a start takes the value for that handle and hands it to
+/// the agent as CLAUDE_CODE_OAUTH_TOKEN, while the window never shows it; a refused value stops
+/// the start and opens the sheet; No token deletes the assignment; on macOS a start without a
+/// token waits for the sheet and continues after Save and Connect.
+#[gpui::test]
+fn the_person_assigns_the_sign_in_token_to_the_claude_agent(cx: &mut TestAppContext) {
+    let fake = Fake::start(None, |_| "endpoint".into());
+    let root = workspace("claude-token", &[("src/lib.rs", "pub fn a() {}\n")]);
+    claude_acp_recorder();
+    let vault = Arc::new(TokenVault {
+        asked: Mutex::default(),
+        refuse: Default::default(),
+        stored: Mutex::default(),
+    });
+    let mut s = on(&fake.endpoint);
+    s.ai.subscription = "claude".into();
+    s.ai.claude_backend = Some(ferris_idea_core::ClaudeBackend::Plan);
+    let (bench, cx) = window(&root, s, cx);
+    let source = vault.clone();
+    cx.update(|_, cx| ferris_idea_workbench::claude_token::set_source(source, cx));
+    let assignment = root
+        .join(".test-settings")
+        .join(ferris_idea_workbench::claude_token::ASSIGNMENT_FILE);
+
+    // Without a token the start is open to UI automation (it declares `run`).
+    menu(&bench, cx, "FerrisIDEA.AiChat");
+    click(cx, "ai-new");
+    assert_eq!(press(cx, "ai-new-claude-plan").map(|_| ()), Ok(()));
+
+    // The sheet: from the + item's "Connect…" on macOS, from the agents part elsewhere; entries
+    // by name under the disclosure, the person's buttons reserved.
+    let agents = chat(&bench, cx)
+        .read_with(cx, |c, _| c.agents_view())
+        .unwrap();
+    if ferris_idea_core::agent_host::claude_adapter::TOKEN_REQUIRED {
+        assert_eq!(
+            node(cx, "ai-new-claude-plan").1,
+            "Needs a sign-in token — Connect…"
+        );
+        click(cx, "ai-new-claude-plan");
+    } else {
+        keys(cx, "escape");
+        agents.update(cx, |a, cx| a.open_claude_token_card(cx));
+    }
+    until(cx, 10, "the sheet is open", |cx| {
+        drawn(cx, "agents-claude-token")
+    });
+    assert!(!drawn(cx, "agents-claude-token-name"), "no Name field");
+    assert!(
+        !ui_node(cx, "agents-claude-token-save").enabled(),
+        "off while empty"
+    );
+    click(cx, "agents-claude-token-existing");
+    until(cx, 10, "the sheet lists the entries", |cx| {
+        drawn(cx, "agents-claude-token-use-1")
+    });
+    let tree = whole_tree(cx);
+    assert!(tree.contains("Connect the Claude Agent"), "{tree}");
+    assert!(tree.contains("Sign-in token"), "{tree}");
+    assert!(tree.contains("Open in Terminal"), "{tree}");
+    for word in [
+        "process-env",
+        "CLAUDE_CODE_OAUTH_TOKEN",
+        "setup-token",
+        "no_sign_in_token",
+    ] {
+        assert!(!tree.contains(word), "{word} is not shown: {tree}");
+    }
+    assert!(
+        !tree.contains("vlt_aaaaaaaa"),
+        "handles are not shown: {tree}"
+    );
+    for id in ["agents-claude-token-use-0", "agents-claude-token-use-1"] {
+        let n = ui_node(cx, id);
+        assert_eq!(n.reserved, Some(semantics::Reserved::Decision), "{id}");
+        assert_eq!(n.effects, Some(vec![semantics::Effect::Trust]), "{id}");
+    }
+    // The paste field: typing and Save are refused to UI automation and told why.
+    let paste = ui_node(cx, "agents-claude-token-paste");
+    assert!(paste.secret, "the field is secret");
+    let typed: ferris_idea_uidriver::action::Action =
+        serde_json::from_value(serde_json::json!({"action": "type", "text": "x"})).unwrap();
+    let refused = ferris_idea_uidriver::security::authorize(
+        &ferris_idea_uidriver::security::Actor::External {
+            client: "test".into(),
+            session: "s".into(),
+        },
+        &typed,
+        Some(&paste),
+        &[],
+        &ferris_idea_uidriver::security::Grants::of(&["ui", "run"]),
+    )
+    .unwrap_err();
+    assert_eq!(
+        refused.code,
+        ferris_idea_uidriver::error::ErrorCode::Reserved
+    );
+    assert!(refused.message.contains("(secret)"), "{}", refused.message);
+    // The person pastes and saves: the value goes to the vault only, the new entry is assigned
+    // and the field is empty again.
+    click(cx, "agents-claude-token-paste");
+    cx.simulate_input(PASTED);
+    let typed_tree = whole_tree(cx);
+    assert!(
+        !typed_tree.contains(PASTED),
+        "not even while it is in the field: {typed_tree}"
+    );
+    assert!(ui_node(cx, "agents-claude-token-save").enabled());
+    let saved = press(cx, "agents-claude-token-save").unwrap_err();
+    assert_eq!(saved.0, ferris_idea_uidriver::error::ErrorCode::Reserved);
+    assert!(saved.1.contains("(decision)"), "{}", saved.1);
+    click(cx, "agents-claude-token-save");
+    until(cx, 10, "the token is saved and assigned", |_| {
+        std::fs::read_to_string(&assignment).is_ok_and(|t| t.contains("vlt_cccccccc"))
+    });
+    assert_eq!(
+        *vault.stored.lock().unwrap(),
+        [("Claude Agent sign-in token".to_owned(), PASTED.to_owned())]
+    );
+    let note = agents_note(&bench, cx);
+    assert_eq!(note, "Ready, with a sign-in token for this project.");
+    assert!(
+        !drawn(cx, "agents-claude-token"),
+        "the sheet closes on success"
+    );
+    for text in [
+        whole_tree(cx),
+        note,
+        std::fs::read_to_string(&assignment).unwrap(),
+    ] {
+        assert!(
+            !text.contains(PASTED),
+            "the pasted value is in no output: {text}"
+        );
+    }
+    let stored_tree = whole_tree(cx);
+    assert!(!stored_tree.contains("dummy-pasted"), "{stored_tree}");
+
+    // Use switches to another entry: the Claude Agent session's ⋯ is the way back on macOS
+    // (SPEC-0363 v1.6 behaviour 4); here the sheet opens from the agents part.
+    agents.update(cx, |a, cx| a.open_claude_token_card(cx));
+    click(cx, "agents-claude-token-existing");
+    until(cx, 10, "the sheet lists the entries", |cx| {
+        drawn(cx, "agents-claude-token-use-0")
+    });
+    click(cx, "agents-claude-token-use-0");
+    assert_eq!(
+        std::fs::read_to_string(&assignment).unwrap(),
+        "handle = \"vlt_aaaaaaaa\"\n"
+    );
+    assert!(!drawn(cx, "agents-claude-token"), "Use closes the card");
+
+    // With a token assigned only the person starts the Claude Agent; UI automation is refused
+    // and told why.
+    click(cx, "ai-new");
+    let refused = press(cx, "ai-new-claude-plan").unwrap_err();
+    assert_eq!(refused.0, ferris_idea_uidriver::error::ErrorCode::Reserved);
+    assert!(refused.1.contains("(decision)"), "{}", refused.1);
+    keys(cx, "escape");
+
+    // A start takes the value for the assigned handle; the agent gets it, the window never.
+    let start = |cx: &mut VisualTestContext| {
+        click(cx, "ai-new");
+        click(cx, "ai-new-claude-plan");
+    };
+    let answer_if_asked = |cx: &mut VisualTestContext| {
+        // The person's own Claude Code configuration may ask first: run without it.
+        if drawn(cx, "agents-claude-config-0") {
+            click(cx, "agents-claude-config-0");
+        }
+    };
+    start(cx);
+    until(cx, 20, "the Claude Agent got the token", |cx| {
+        answer_if_asked(cx);
+        std::fs::read_to_string(root.join("claude-acp-token")).is_ok_and(|t| !t.is_empty())
+    });
+    assert_eq!(
+        std::fs::read_to_string(root.join("claude-acp-token")).unwrap(),
+        TEST_TOKEN
+    );
+    assert_eq!(*vault.asked.lock().unwrap(), ["vlt_aaaaaaaa"]);
+    let args = std::fs::read_to_string(root.join("claude-acp-args")).unwrap();
+    assert!(
+        !args.contains(TEST_TOKEN),
+        "never on a command line: {args}"
+    );
+    assert!(!whole_tree(cx).contains(TEST_TOKEN));
+    let host = ferris_idea_core::agent_host::shared(&root);
+    for a in host.list() {
+        let _ = host.stop(&a.id);
+    }
+
+    // A refused value stops the start with the vault's sentence and opens the card again.
+    vault
+        .refuse
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    std::fs::remove_file(root.join("claude-acp-token")).unwrap();
+    until(cx, 10, "the first session ended", |_| {
+        host.list().iter().all(|a| a.state.ended())
+    });
+    start(cx);
+    until(cx, 20, "the refusal is said", |cx| {
+        answer_if_asked(cx);
+        agents
+            .read_with(cx, |a, _| a.note())
+            .is_some_and(|n| n.contains("expired"))
+    });
+    assert!(agents.read_with(cx, |a, _| a.claude_token_card_open()));
+    assert_eq!(
+        node(cx, "agents-claude-token-error").0,
+        "The vault refused this token for the Claude Agent. Paste a new one."
+    );
+    assert!(!root.join("claude-acp-token").exists(), "nothing started");
+
+    // No token deletes the assignment.
+    click(cx, "agents-claude-token-existing");
+    until(cx, 10, "No token is drawn", |cx| {
+        drawn(cx, "agents-claude-token-none")
+    });
+    assert_eq!(
+        ui_node(cx, "agents-claude-token-none").reserved,
+        Some(semantics::Reserved::Decision)
+    );
+    click(cx, "agents-claude-token-none");
+    assert!(!assignment.exists());
+    assert!(!whole_tree(cx).contains(TEST_TOKEN));
+    agents.update(cx, |a, cx| a.close_claude_token_card(cx));
+
+    // On macOS a start without a token never reaches the host: the sheet opens, and after Save
+    // and Connect the same start continues (SPEC-0368 v2.5 behaviour 39a).
+    if ferris_idea_core::agent_host::claude_adapter::TOKEN_REQUIRED {
+        vault
+            .refuse
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+        until(cx, 10, "the sessions ended", |_| {
+            host.list().iter().all(|a| a.state.ended())
+        });
+        let before = host.list().len();
+        agents.update(cx, |a, cx| a.start_claude_plan(true, cx));
+        until(cx, 20, "the sheet opens for the start", |cx| {
+            drawn(cx, "agents-claude-token")
+        });
+        assert_eq!(host.list().len(), before, "nothing reached the host");
+        click(cx, "agents-claude-token-paste");
+        cx.simulate_input(PASTED);
+        click(cx, "agents-claude-token-save");
+        until(
+            cx,
+            20,
+            "the waiting start continued with the new token",
+            |cx| {
+                answer_if_asked(cx);
+                std::fs::read_to_string(root.join("claude-acp-token"))
+                    .is_ok_and(|t| t == TEST_TOKEN)
+            },
+        );
+        assert_eq!(
+            vault.stored.lock().unwrap().last().map(|(n, _)| n.clone()),
+            Some("Claude Agent sign-in token 2".to_owned()),
+            "the name is taken, so the next one"
+        );
+        assert_eq!(
+            vault.asked.lock().unwrap().last().map(String::as_str),
+            Some("vlt_cccccccc")
+        );
+        // The Claude Agent session's ⋯ opens the sheet again (SPEC-0363 v1.6 behaviour 4).
+        until(cx, 10, "the Claude Agent session is shown", |cx| {
+            let shown = chat(&bench, cx).read_with(cx, |c, _| c.shown_session().to_owned());
+            ferris_idea_core::ai_sessions::shared(&root)
+                .sessions()
+                .iter()
+                .any(|s| s.id == shown && s.kind == ferris_idea_core::ai_sessions::Kind::ClaudePlan)
+        });
+        click(cx, "ai-more");
+        click(cx, "ai-more-sign-in-token");
+        assert!(drawn(cx, "agents-claude-token"));
+        agents.update(cx, |a, cx| a.close_claude_token_card(cx));
+        for a in host.list() {
+            let _ = host.stop(&a.id);
+        }
+    }
+
+    // Open in Terminal, then Save and Connect: the sheet stays to say the private tab still shows
+    // the token, and Close Tab, its primary button, closes it on Return (SPEC-0368 v2.5 behaviour
+    // 12a; the project owner's decision of 2026-12-14).
+    agents.update(cx, |a, cx| a.open_claude_token_card(cx));
+    click(cx, "agents-claude-token-terminal");
+    until(cx, 10, "the private tab is open", |cx| {
+        bench
+            .read_with(cx, |b, _| b.terminal_tabs())
+            .contains(&"Sign-in token (private)".to_owned())
+    });
+    click(cx, "agents-claude-token-paste");
+    cx.simulate_input(PASTED);
+    click(cx, "agents-claude-token-save");
+    until(cx, 10, "the sheet says to close the tab", |cx| {
+        drawn(cx, "agents-claude-token-close-tab")
+    });
+    assert!(whole_tree(cx).contains("Close the terminal tab: it still shows the token."));
+    assert!(drawn(cx, "agents-claude-token-close"), "Done beside it");
+    keys(cx, "enter");
+    assert!(!drawn(cx, "agents-claude-token"));
+    assert!(
+        !bench
+            .read_with(cx, |b, _| b.terminal_tabs())
+            .contains(&"Sign-in token (private)".to_owned()),
+        "Close Tab closed the private tab"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A UI-automation click on the node `test_id` as an agent with the `ui` and `run` rights: the
+/// effects it may have, or the refusal's code and message.
+fn press(
+    cx: &mut VisualTestContext,
+    test_id: &str,
+) -> Result<Vec<semantics::Effect>, (ferris_idea_uidriver::error::ErrorCode, String)> {
+    use ferris_idea_uidriver::security::{Actor, Grants, authorize};
+    let n = ui_node(cx, test_id);
+    let driver = Actor::External {
+        client: "test".into(),
+        session: "s".into(),
+    };
+    let click: ferris_idea_uidriver::action::Action =
+        serde_json::from_value(serde_json::json!({"action": "click"})).unwrap();
+    authorize(&driver, &click, Some(&n), &[], &Grants::of(&["ui", "run"]))
+        .map_err(|e| (e.code, e.message))
+}
+
+/// An external agent with the rights `ui` and `run` may not press `test_id`: Claude Code runs
+/// outside the sandbox, so only the person starts it (ADR-0013 rule 4).
+fn refused_to_agents(cx: &mut VisualTestContext, test_id: &str) {
+    let answer = press(cx, test_id);
+    assert!(
+        matches!(
+            &answer,
+            Err((ferris_idea_uidriver::error::ErrorCode::Reserved, _))
+        ),
+        "{test_id}: {answer:?}"
+    );
+}
+
+/// The note of the chat's agents part.
+fn agents_note(bench: &Bench, cx: &mut VisualTestContext) -> String {
+    chat(bench, cx)
+        .read_with(cx, |c, _| c.agents_view())
+        .and_then(|a| a.read_with(cx, |a, _| a.note()))
+        .unwrap_or_default()
+}
+
+/// The semantic node with test id `name`.
+fn ui_node(cx: &mut VisualTestContext, name: &str) -> ferris_idea_uidriver::tree::UiNode {
+    draw(cx);
+    cx.update(|window, _| {
+        semantics::tree(semantics::window_id(window))
+            .and_then(|t| t.iter().find(|n| n.test_id() == Some(name)).cloned())
+            .unwrap_or_else(|| panic!("{name} is drawn"))
+    })
+}
+
+/// SPEC-0368 behaviour 12a (AK-33): Open in Terminal types `claude setup-token` into a private tab
+/// without running it; the tab cannot be attached or shared, is listed but never read by
+/// `terminal_read`, is not saved, and is masked as a secret in the semantic tree.
+#[gpui::test]
+fn spec_0368_private_token_tab_is_never_attached_saved_or_read(cx: &mut TestAppContext) {
+    let root = workspace("private-tab", &[]);
+    let mut s = on(&unreachable_endpoint());
+    s.terminal.shell = Some("/bin/zsh".into());
+    let (bench, cx) = window(&root, s, cx);
+    bench.update_in(cx, |b, window, cx| {
+        b.open_private_terminal(
+            ferris_idea_workbench::claude_token::SETUP_COMMAND,
+            window,
+            cx,
+        )
+    });
+    until(cx, 20, "the command stands at the prompt", |cx| {
+        terminal_view(&bench, cx).read_with(cx, |t, _| {
+            !t.prompts().is_empty() && t.text().contains("claude setup-token")
+        })
+    });
+    pause(cx, 500);
+    assert!(
+        !ran(&bench, cx, "claude setup-token"),
+        "typed, not run: the person presses Return"
+    );
+    assert!(
+        bench
+            .read_with(cx, |b, _| b.terminal_tabs())
+            .contains(&"Sign-in token (private)".to_owned())
+    );
+    let t = terminal_view(&bench, cx);
+    assert!(t.read_with(cx, |t, _| t.is_private()));
+    // The semantic tree marks it secret: masked in screenshots, typing stays the person's.
+    draw(cx);
+    let secret = cx.update(|window, _| {
+        let tree = semantics::tree(semantics::window_id(window)).expect("a tree is built");
+        tree.iter()
+            .find(|n| n.test_id() == Some("terminal-view"))
+            .map(|n| (n.name().unwrap_or_default().to_owned(), n.secret))
+    });
+    assert_eq!(secret, Some(("Terminal (private)".to_owned(), true)));
+    // Its tab shows a lock; no other tab does.
+    let tabs = bench.read_with(cx, |b, _| b.terminal_tabs());
+    for (i, name) in tabs.iter().enumerate() {
+        assert_eq!(
+            drawn(cx, &format!("terminal-tab-private-{i}")),
+            name == "Sign-in token (private)",
+            "{tabs:?}"
+        );
+    }
+
+    // Nothing of it goes to the chat: the context menu's AI entries are off, sharing refused.
+    right_click(cx, "terminal-view");
+    let items = menu_items(&bench, cx);
+    assert!(
+        items.contains(&("Explain with AI".to_owned(), false)),
+        "{items:?}"
+    );
+    assert!(
+        items.contains(&("Share Tab with This Chat".to_owned(), false)),
+        "{items:?}"
+    );
+    keys(cx, "escape");
+    bench.update_in(cx, |b, window, cx| b.ai_share_terminal(window, cx));
+    assert!(
+        bench
+            .read_with(cx, |b, cx| b.shared_terminal_tabs(cx))
+            .is_empty()
+    );
+    assert_eq!(
+        bench.read_with(cx, |b, _| b.status_note().map(str::to_owned)),
+        Some("This tab is private: nothing in it goes to the chat".to_owned())
+    );
+    assert!(t.read_with(cx, |t, _| {
+        t.ai_attachment(ferris_idea_ai::context::Source::TerminalLines, 100, 10_000)
+            .is_none()
+    }));
+
+    // Listed for terminal_read, never read; not saved with the tabs.
+    let registry = ferris_idea_terminal::TerminalRegistry::global();
+    let tabs = registry.tabs(&root);
+    assert!(
+        tabs.iter()
+            .any(|t| t.name == "Sign-in token (private)" && t.private),
+        "{tabs:?}"
+    );
+    assert!(
+        registry
+            .read(&root, "Sign-in token (private)", |_, _| ())
+            .is_none()
+    );
+    let saved = bench.read_with(cx, |b, cx| b.saved_terminals(cx));
+    assert!(
+        saved
+            .tabs
+            .iter()
+            .all(|t| t.name != "Sign-in token (private)"),
+        "{saved:?}"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// SPEC-0368 v2.5 behaviour 39a with the project owner's decision of 2026-12-14: Connect… in Settings opens
+/// the sheet over Settings; Open in Terminal sets Settings and the sheet aside so the private tab
+/// is in front; closing that tab brings Settings back with the sheet as it was. Settings that
+/// stepped aside goes with the project window.
+#[gpui::test]
+fn connect_sheet_over_settings_steps_aside_for_the_private_tab(cx: &mut TestAppContext) {
+    if !ferris_idea_ai::setup::TOKEN_REQUIRED {
+        return;
+    }
+    let fake = Fake::start(None, |_| "endpoint".into());
+    let root = workspace(
+        "connect-over-settings",
+        &[("src/lib.rs", "pub fn a() {}\n")],
+    );
+    let vault = Arc::new(TokenVault {
+        asked: Mutex::default(),
+        refuse: Default::default(),
+        stored: Mutex::default(),
+    });
+    let mut s = on(&fake.endpoint);
+    s.ai.subscription = "claude".into();
+    s.ai.claude_backend = Some(ferris_idea_core::ClaudeBackend::Plan);
+    s.ai.claude_plan_confirmed = true;
+    let (bench, cx) = window(&root, s, cx);
+    let source = vault.clone();
+    cx.update(|_, cx| ferris_idea_workbench::claude_token::set_source(source, cx));
+    bench.update_in(cx, |b, window, cx| b.open_settings(Page::Ai, window, cx));
+    ai_page_settled(&bench, cx);
+    until(cx, 10, "Connect… is offered", |cx| {
+        drawn(cx, "settings-ai-claude-connect")
+    });
+    click(cx, "settings-ai-claude-connect");
+    until(cx, 10, "the sheet is open over Settings", |cx| {
+        drawn(cx, "settings-token-sheet")
+    });
+    let settings = bench
+        .read_with(cx, |b, _| b.settings_dialog())
+        .expect("Settings stays open");
+    click(cx, "agents-claude-token-paste");
+    cx.simulate_input(PASTED);
+    assert!(ui_node(cx, "agents-claude-token-save").enabled());
+
+    // Open in Terminal: Settings and the sheet step aside, the private tab is in front.
+    click(cx, "agents-claude-token-terminal");
+    until(cx, 10, "the private tab is open", |cx| {
+        bench
+            .read_with(cx, |b, _| b.terminal_tabs())
+            .contains(&"Sign-in token (private)".to_owned())
+    });
+    assert_eq!(settings_row(&bench, cx), None, "Settings stepped aside");
+    assert!(bench.read_with(cx, |b, _| b.settings_stepped_aside()));
+    assert!(!drawn(cx, "agents-claude-token"), "the sheet went with it");
+
+    // The tab's own close brings Settings back with the sheet as it was.
+    let i = bench
+        .read_with(cx, |b, _| b.terminal_tabs())
+        .iter()
+        .position(|n| n == "Sign-in token (private)")
+        .unwrap();
+    bench.update_in(cx, |b, window, cx| b.close_terminal_tab(i, window, cx));
+    draw(cx);
+    assert!(!bench.read_with(cx, |b, _| b.settings_stepped_aside()));
+    assert_eq!(
+        bench.read_with(cx, |b, _| b.settings_dialog()),
+        Some(settings.clone()),
+        "the same Settings came back"
+    );
+    assert!(drawn(cx, "settings-token-sheet"));
+    assert!(
+        ui_node(cx, "agents-claude-token-save").enabled(),
+        "the pasted token is still in the field"
+    );
+    assert!(vault.stored.lock().unwrap().is_empty(), "nothing stored");
+
+    // No private tab open any more: Save and Connect closes the sheet at once (behaviour 39a;
+    // the project owner's decision of 2026-12-14); Settings stays.
+    click(cx, "agents-claude-token-save");
+    until(cx, 10, "the sheet closed after the save", |cx| {
+        !drawn(cx, "agents-claude-token")
+    });
+    assert!(!drawn(cx, "agents-claude-token-close-tab"));
+    assert_eq!(vault.stored.lock().unwrap().len(), 1, "stored once");
+    assert!(settings_row(&bench, cx).is_some(), "Settings stays open");
+
+    // Set aside again, then the project window closes: Settings goes with it.
+    until(cx, 10, "Replace Token… is offered", |cx| {
+        drawn(cx, "settings-ai-claude-replace-token")
+    });
+    click(cx, "settings-ai-claude-replace-token");
+    until(cx, 10, "the sheet is open again", |cx| {
+        drawn(cx, "settings-token-sheet")
+    });
+    click(cx, "agents-claude-token-terminal");
+    until(cx, 10, "the private tab is open again", |cx| {
+        bench.read_with(cx, |b, _| b.settings_stepped_aside())
+    });
+    let weak = settings.downgrade();
+    drop(settings);
+    drop(bench);
+    cx.update(|window, _| window.remove_window());
+    cx.run_until_parked();
+    assert!(weak.upgrade().is_none(), "no Settings is left behind");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Hand test 223 (2026-12-14), findings F1 and F2: every help text of the AI page, the label of
+/// "Allow agents and scripts to operate the window" and the notes under "Approve with the
+/// keyboard" wrap inside the page instead of running off its right edge. F3: the paragraph of the
+/// old layout under Automation is gone; the API section keeps its billing note (SPEC-0143
+/// behaviour 3).
+#[gpui::test]
+fn ai_page_text_stays_inside_the_page(cx: &mut TestAppContext) {
+    let root = workspace("ai-page-wraps", &[("src/lib.rs", "pub fn a() {}\n")]);
+    let mut s = ferris_idea_core::IdeSettings::default();
+    s.ai.claude_backend = Some(ferris_idea_core::ClaudeBackend::Plan);
+    let (bench, cx) = window(&root, s, cx);
+    // Tall enough that the whole page is drawn without rolling.
+    cx.simulate_resize(gpui::size(px(1372.), px(3200.)));
+    bench.update_in(cx, |b, window, cx| b.open_settings(Page::Ai, window, cx));
+    draw(cx);
+    let checked = [
+        "settings-ai-help-0",
+        "settings-ai-0-label",
+        "settings-ai-help-4",
+        "settings-ai-help-5",
+        "settings-ai-6-label",
+        "settings-ai-help-6",
+        "settings-ai-keyboard-note-0",
+    ];
+    cx.update(|window, _| {
+        let tree = semantics::tree(semantics::window_id(window)).expect("a tree is built");
+        let page = tree
+            .iter()
+            .find(|n| n.test_id() == Some("settings-page-area"))
+            .expect("the page is drawn")
+            .bounds();
+        for id in checked {
+            let n = tree
+                .iter()
+                .find(|n| n.test_id() == Some(id))
+                .unwrap_or_else(|| panic!("{id} is drawn"));
+            let b = n.bounds();
+            assert!(
+                b.x >= page.x && b.x + b.w <= page.x + page.w + 0.5,
+                "{id} stays inside the page: {b:?} in {page:?}"
+            );
+        }
+    });
+    assert!(
+        !drawn(cx, "settings-ai-billing-note"),
+        "no API section in use"
+    );
+    // The chat on an OpenAI-compatible API shows the section with its billing note.
+    let mut s = current(cx);
+    s.ai.endpoint = "http://127.0.0.1:9/v1".into();
+    s.ai.claude_backend = Some(ferris_idea_core::ClaudeBackend::ApiKey);
+    s.ai.subscription.clear();
+    cx.update(|_, cx| cx.set_global(CurrentIdeSettings(s)));
+    bench.update_in(cx, |b, window, cx| b.open_settings(Page::Ai, window, cx));
+    draw(cx);
+    assert!(
+        drawn(cx, "settings-ai-section-openai-compatible-api"),
+        "the API section is shown"
+    );
+    assert_eq!(
+        node(cx, "settings-ai-billing-note").0,
+        "API use is billed by the provider, separately from a chat subscription."
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Hand test 223 (2026-12-14), finding F4, SPEC-0363 v1.7 AK-43: with AI features off, on the
+/// Claude plan and without a sign-in token, + › Claude Agent opens Settings › AI with "Use AI
+/// features" selected; nothing starts.
+#[gpui::test]
+fn plus_menu_claude_agent_with_ai_off_opens_the_switch(cx: &mut TestAppContext) {
+    let root = workspace("plus-claude-ai-off", &[("src/lib.rs", "pub fn a() {}\n")]);
+    let mut s = ferris_idea_core::IdeSettings::default();
+    s.ai.enabled = false;
+    s.ai.claude_backend = Some(ferris_idea_core::ClaudeBackend::Plan);
+    let (bench, cx) = window(&root, s, cx);
+    menu(&bench, cx, "FerrisIDEA.AiChat");
+    click(cx, "ai-new");
+    assert_eq!(
+        node(cx, "ai-new-claude-plan"),
+        ("Claude Agent".into(), "AI features are off".into(), None)
+    );
+    click(cx, "ai-new-claude-plan");
+    assert!(!drawn(cx, "ai-new-chat"), "the menu is closed");
+    assert_eq!(
+        settings_row(&bench, cx),
+        Some(0),
+        "Settings › AI opens with Use AI features selected"
+    );
+    assert!(
+        ferris_idea_core::ai_sessions::shared(&root)
+            .sessions()
+            .iter()
+            .all(|s| s.kind != ferris_idea_core::ai_sessions::Kind::ClaudePlan),
+        "no Claude Agent session started"
+    );
+    let _ = std::fs::remove_dir_all(&root);
 }

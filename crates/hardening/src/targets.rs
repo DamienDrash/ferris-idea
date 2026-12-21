@@ -169,6 +169,25 @@ pub const TARGETS: &[Target] = &[
         dict: &[b"<option name=\"", b"value=\"", b"#", b"ffffffff", b"\"ui\":{", b"\"colors\":{"],
     },
     Target {
+        name: "identity_formats",
+        about: "sign-in input from outside: CBOR of passkeys, JWS and key sets, discovery documents, token answers, protected-file headers (SPEC-0385)",
+        run: identity_formats,
+        seeds: &[
+            b"\x00\xa3\x63fmt\x64none\x67attStmt\xa0\x68authData\x41\x00",
+            b"\x00\xa5\x01\x02\x03\x26\x20\x01\x21\x58\x20AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\x22\x58\x20BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
+            b"\x01eyJhbGciOiJFUzI1NiIsImtpZCI6ImsxIn0.eyJpc3MiOiJodHRwczovL2kudGVzdCJ9.c2ln",
+            b"\x02{\"keys\":[{\"kty\":\"OKP\",\"crv\":\"Ed25519\",\"x\":\"11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo\",\"kid\":\"a\"}]}",
+            b"\x03{\"issuer\":\"https://i.test\",\"authorization_endpoint\":\"https://i.test/a\",\"token_endpoint\":\"https://i.test/t\",\"jwks_uri\":\"https://i.test/k\",\"response_types_supported\":[\"code\"],\"code_challenge_methods_supported\":[\"S256\"],\"id_token_signing_alg_values_supported\":[\"ES256\"]}",
+            b"\x04{\"token_type\":\"Bearer\",\"id_token\":\"a.b.c\"}",
+            b"\x05FIAR\x01\x00\x00\x00\x02{}",
+        ],
+        dict: &[
+            b"\xa1", b"\x81", b"\x58\x20", b"\x19\x01\x00", b"\x9f", b"\xff", b"\xc0", b"\xf9",
+            b"\x3b\xff\xff\xff\xff\xff\xff\xff\xff", b"\"alg\":", b"\"none\"", b"\"crit\":[",
+            b"\"kty\":\"RSA\"", b"\"n\":\"", b"\"e\":\"AQAB\"", b"\"d\":\"", b".", b"FIAR\x01",
+        ],
+    },
+    Target {
         name: "settings",
         about: "settings TOML, run configurations, layouts, breakpoints, .editorconfig, grants, connections",
         run: settings,
@@ -996,6 +1015,43 @@ pub fn keymap(data: &[u8]) {
         if let Ok(sc) = Shortcut::parse_keyboard(line) {
             let _ = sc.display(true);
             let _ = sc.swap_control_meta();
+        }
+    }
+}
+
+/// The readers of `crates/identity` for input from browsers and identity providers. The first byte
+/// picks the reader; whatever the bytes, none panics, and the CBOR decoder takes exactly its input.
+pub fn identity_formats(data: &[u8]) {
+    use ferris_idea_identity::{at_rest, cbor, jose, oidc};
+    let (mode, rest) = data.split_first().unwrap_or((&0, &[]));
+    match mode % 6 {
+        0 => {
+            if let Ok((value, used)) = cbor::decode_prefix(rest) {
+                assert!(used <= rest.len());
+                assert_eq!(
+                    cbor::decode(rest).ok(),
+                    (used == rest.len()).then_some(value)
+                );
+            }
+        }
+        1 => {
+            if let Ok(jws) = jose::parse(&text(rest)) {
+                let _ = jws.key(&[]);
+            }
+        }
+        2 => {
+            let _ = jose::parse_jwks(rest);
+        }
+        3 => {
+            let config =
+                oidc::ProviderConfig::new("p", "https://i.test", "c", oidc::ClientAuth::None);
+            let _ = oidc::parse_discovery(&config, rest);
+        }
+        4 => {
+            let _ = oidc::id_token_of(rest);
+        }
+        _ => {
+            let _ = at_rest::split(rest);
         }
     }
 }

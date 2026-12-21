@@ -1,6 +1,6 @@
 # ADR-0028: Rendering of the web client
 
-- **Status:** proposed, not decided · **Version:** 1 · **Date:** 2026-11-09
+- **Status:** proposed, not decided · **Version:** 2 · **Date:** 2026-12-14 (v1 2026-11-09)
 - **Related:** [ADR-0003](0003-ui-toolkit.md) (UI toolkit),
   [ADR-0019](0019-accessibility-path-for-gpui.md) (accessibility),
   [ADR-0025](0025-network-security-for-remote-connections.md),
@@ -8,7 +8,8 @@
   [SPEC-0325](../specifications/SPEC-0325-wss-endpoint.md) (transport),
   [`REMOTE_AND_MOBILE.md`](../architecture/REMOTE_AND_MOBILE.md) section M18, step 2
 - **Evidence:** branch `spike/m18-gpui-web`, folder `spikes/gpui-web/`. An experiment; it pulls the
-  upstream GPUI and is not to be merged.
+  upstream GPUI and is not to be merged. v2: stage 1 of the M18.2 spike,
+  [`M18_2_RENDERING_SPIKE.md`](../research/M18_2_RENDERING_SPIKE.md), branch `spike/m18-2-gpui-wasm`.
 
 ## Question
 
@@ -39,12 +40,26 @@ or `?backend=webgl2`. The IDE itself was not ported.
 | VoiceOver, NVDA | **not measured** | needs a person and the ADR-0027 tree |
 | Memory with 50 open files | **not measured** | needs the real editor |
 
-The spike has **not been run in any browser**. No statement here says that a frame was ever drawn.
-These numbers are a floor: the IDE has far more code than this window, and the bundle will grow.
+The browser rows come from the run of 2026-11-09 (#460); before it the spike had not been run in a
+browser. These numbers are a floor: the IDE has far more code than this window, and the bundle will grow.
 Brotli was not available on the build machine.
 
 Multi-threaded rendering, which upstream's example uses, needs nightly Rust and `build-std`; a
 product on stable Rust would stay single-threaded on this path or take on a nightly toolchain.
+
+## Stage 1 of the M18.2 spike (v2, 2026-12-14)
+
+Details and measurements: [`M18_2_RENDERING_SPIKE.md`](../research/M18_2_RENDERING_SPIKE.md).
+
+- The workspace's vendored gpui 0.2.2 does not build for `wasm32` (five dependencies fail, and it has
+  no browser platform). The GPUI path needs upstream GPUI either way.
+- gpui 0.3.0 and its web platform are on crates.io since 2026-12-09; no Git pin is needed for this
+  path any more. 0.3.0 needs Rust 1.100.
+- With 0.3.0 a buffer of 50 files draws in the browser; the WebGL2 fallback is now proven (wgpu chose
+  GL, the canvas got a `webgl2` context, WebGPU hidden). Toolkit floor 2.64 MB gzip. Times from that
+  run are not valid (hidden pane); IME and screen readers are still open, and 0.3.0's web platform
+  has no ARIA mirror.
+- The abort limits below are restated as numbered criteria K1–K11 with setups in the report.
 
 ## Proposed decision
 

@@ -14,6 +14,7 @@ pub mod inline_parts;
 pub mod live;
 pub mod presence_check;
 pub mod providers;
+pub mod setup;
 pub mod subscription;
 
 use std::time::Duration;
@@ -294,10 +295,18 @@ pub fn claude_in_terminal(settings: &AiSettings) -> bool {
         && settings.claude_backend() == ferris_idea_core::ClaudeBackend::ApiKey
 }
 
-/// Whether the settings choose Claude on the person's own plan (`SPEC-0368` behaviour 1).
-pub fn claude_on_plan(settings: &AiSettings) -> bool {
+/// Whether the chat runs Claude on the person's own plan: Chat uses = Claude and Connect with = My
+/// Claude plan (`SPEC-0368` v2.5 behaviour 5). The Claude Agent does not depend on it; it needs
+/// only the plan ([`claude_agent_on_plan`]).
+pub fn claude_chat_on_plan(settings: &AiSettings) -> bool {
     subscription::Cli::from_id(&settings.subscription) == Some(subscription::Cli::Claude)
         && settings.claude_backend() == ferris_idea_core::ClaudeBackend::Plan
+}
+
+/// Whether Claude's **Connect with** is My Claude plan, which the Claude Agent needs, whatever the
+/// chat uses (`SPEC-0368` v2.5 behaviours 1 and 5).
+pub fn claude_agent_on_plan(settings: &AiSettings) -> bool {
+    settings.claude_backend() == ferris_idea_core::ClaudeBackend::Plan
 }
 
 /// Whether Claude in the chat can go through the user's own Anthropic API key: the endpoint is the
@@ -376,7 +385,7 @@ pub fn completion_settings(settings: &AiSettings) -> AiSettings {
     if !settings.completion_model.trim().is_empty() {
         s.model = settings.completion_model.trim().to_owned();
     }
-    let plan = claude_on_plan(settings);
+    let plan = claude_chat_on_plan(settings);
     if (settings.subscription.is_empty() || plan) && !settings.completion_endpoint.trim().is_empty()
     {
         s.endpoint = settings.completion_endpoint.trim().to_owned();
@@ -676,7 +685,7 @@ pub fn inline_alternative(
     shown: &[String],
 ) -> Result<String, AiError> {
     // Its own model and endpoint where set (SPEC-0157 v3 behaviour 6).
-    if claude_on_plan(settings)
+    if claude_chat_on_plan(settings)
         && settings.completion_endpoint.trim().is_empty()
         && !claude_through_api(settings, key)
     {
@@ -1206,7 +1215,7 @@ mod tests {
         let mut s = on("");
         s.subscription = "claude".into();
         s.claude_backend = Some(ferris_idea_core::ClaudeBackend::Plan);
-        assert!(claude_on_plan(&s) && !claude_in_terminal(&s));
+        assert!(claude_chat_on_plan(&s) && !claude_in_terminal(&s));
         assert_eq!(
             inline_completion(&s, None, "rust", "let a = ", ";"),
             Err(AiError::ClaudePlanCompletion)
@@ -1227,7 +1236,7 @@ mod tests {
         );
         s.claude_backend = Some(ferris_idea_core::ClaudeBackend::ApiKey);
         s.endpoint = "https://api.anthropic.com/v1".into();
-        assert!(claude_in_terminal(&s) && !claude_on_plan(&s));
+        assert!(claude_in_terminal(&s) && !claude_chat_on_plan(&s));
         assert_eq!(
             subscribed(&s, Some("k")),
             Ok(None),

@@ -12,6 +12,12 @@ targets:
     sources:
       - path: FerrisIDEA
       - path: Generated/ferris_idea_mobile.swift
+      # The desktop's icons, written by scripts/mobile-icons.py (SPEC-0382 behaviour 4).
+      - path: Generated/Icons.xcassets
+      - path: Generated/FileIcons.swift
+      # JetBrains Mono and its licence (SPEC-0382 behaviour 3), from scripts/build-mobile.sh.
+      - path: Generated/Fonts
+        buildPhase: resources
     dependencies:
       - framework: Generated/FerrisIDEACore.xcframework
         embed: false
@@ -22,6 +28,8 @@ targets:
         MARKETING_VERSION: "0.12.0"
         CURRENT_PROJECT_VERSION: "1"
         GENERATE_INFOPLIST_FILE: YES
+        # No app icon yet; the catalogue holds only the desktop's icons.
+        ASSETCATALOG_COMPILER_APPICON_NAME: ""
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_NSLocalNetworkUsageDescription: "Ferris IDEA connects to your paired computer on the local network."
         INFOPLIST_KEY_NSCameraUsageDescription: "Ferris IDEA reads the pairing QR code your computer shows. Nothing else is recorded."
@@ -31,3 +39,34 @@ targets:
         DEVELOPMENT_TEAM: ""
         OTHER_LDFLAGS: "-lc++"
         EXCLUDED_ARCHS[sdk=iphonesimulator*]: x86_64
+  # UI tests through the real dialogs of a local project (SPEC-0326 behaviour 55): the self-test
+  # calls the model directly and so cannot see a button that loses its state when SwiftUI
+  # dismisses a dialog. Run: xcodebuild test -scheme FerrisIDEAMobile -destination 'id=<UDID>'.
+  FerrisIDEAUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: FerrisIDEAUITests
+    dependencies:
+      - target: FerrisIDEAMobile
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.ferrisidea.mobile.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        # No app icon yet; the catalogue holds only the desktop's icons.
+        ASSETCATALOG_COMPILER_APPICON_NAME: ""
+        SWIFT_VERSION: "5.0"
+        TEST_TARGET_NAME: FerrisIDEAMobile
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGN_IDENTITY: "-"
+        DEVELOPMENT_TEAM: ""
+        EXCLUDED_ARCHS[sdk=iphonesimulator*]: x86_64
+schemes:
+  FerrisIDEAMobile:
+    build:
+      targets:
+        FerrisIDEAMobile: all
+        FerrisIDEAUITests: [test]
+    test:
+      targets:
+        - FerrisIDEAUITests

@@ -154,3 +154,72 @@ fn new_pseudo_terminals_only_in_the_private_devpts() {
         Err(e) => panic!("{e}"),
     }
 }
+
+/// SPEC-0347 v3.11 AK-22: with `connect_socket` a sandboxed process connects to the host's
+/// socket, while it can neither remove nor bind that path nor reach another socket listening in
+/// the same folder; without the key the host's socket is closed. Where neither the namespaces
+/// layer nor Landlock ABI 9 applies, the seccomp filter allows no Unix socket, so the host's
+/// socket stays closed too (behaviour 9d).
+#[test]
+fn connect_socket_reaches_only_the_host_socket_and_cannot_replace_it() {
+    use std::os::unix::fs::FileTypeExt;
+    use std::path::PathBuf;
+
+    use ferris_idea_sandbox::Policy;
+
+    use super::child::exe_dir;
+
+    let work = tempfile::tempdir_in("/tmp").unwrap();
+    let work_dir = std::fs::canonicalize(work.path()).unwrap();
+    let host = tempfile::tempdir_in("/tmp").unwrap();
+    let host_dir = std::fs::canonicalize(host.path()).unwrap();
+    let socket = host_dir.join("h.sock");
+    // A connection completes into the listener's backlog; nobody needs to accept it.
+    let _listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    let other = host_dir.join("o.sock");
+    let _other = std::os::unix::net::UnixListener::bind(&other).unwrap();
+    let with = |connect: Option<PathBuf>| {
+        Policy {
+            read: vec![exe_dir()],
+            write: vec![work_dir.clone()],
+            connect_socket: connect,
+            ..Policy::default()
+        }
+        .validate(std::env::var_os("HOME").map(PathBuf::from).as_deref())
+        .unwrap()
+    };
+    let actions = vec![
+        format!("reach:{}", socket.display()),
+        format!("reach:{}", other.display()),
+        format!("unix:{}", socket.display()),
+    ];
+    let launcher = std::path::Path::new(env!("CARGO_BIN_EXE_ferris-idea-sandbox-launch"));
+    let offered = offered_by(launcher).unwrap();
+    let check = layers::check(offered, false, false);
+    match run(with(Some(socket.clone())), &actions) {
+        Ok(r) => {
+            assert!(check.is_ok(), "{check:?}");
+            if offered.user_namespaces || offered.landlock_abi >= 9 {
+                assert_eq!(r[&actions[0]], "ok", "{r:?}");
+            } else {
+                assert!(r[&actions[0]].starts_with("denied"), "{r:?}");
+            }
+            assert!(r[&actions[1]].starts_with("denied"), "{r:?}");
+            assert!(r[&actions[2]].starts_with("denied"), "{r:?}");
+            let r = run(with(None), &actions[..1]).unwrap();
+            assert!(r[&actions[0]].starts_with("denied"), "{r:?}");
+        }
+        Err(SandboxError::Refused(m)) => {
+            let Err(refusal) = check else {
+                panic!("refused although the kernel offers every layer ({offered:?}): {m}");
+            };
+            assert!(m.contains(&refusal.reason), "{m}");
+            eprintln!("sandbox not available here, the launch was refused: {m}");
+        }
+        Err(e) => panic!("{e}"),
+    }
+    assert!(
+        std::fs::metadata(&socket).unwrap().file_type().is_socket(),
+        "the host's socket is still there"
+    );
+}

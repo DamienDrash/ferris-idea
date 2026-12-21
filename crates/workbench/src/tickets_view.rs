@@ -7,18 +7,29 @@
 //! board: List, Kanban, Scrum, Gantt or Eisenhower (`tickets_plan_view.rs`); from v6 also Flow,
 //! the cumulative flow diagram (`tickets_flow_view.rs`).
 
+#[path = "tickets_baseline_view.rs"]
+mod baseline;
 #[path = "tickets_export_view.rs"]
 mod export;
 #[path = "tickets_flow_view.rs"]
 mod flow;
+#[path = "tickets_lean_view.rs"]
+mod lean;
 #[path = "tickets_plan_view.rs"]
 mod plan;
+#[path = "tickets_roadmap_view.rs"]
+mod roadmap;
+#[path = "tickets_scrumban_view.rs"]
+mod scrumban;
+#[path = "tickets_stages_view.rs"]
+mod stages;
 #[path = "tickets_todo_view.rs"]
 mod todo;
 
 use std::ops::Range;
 
-use ferris_idea_core::tickets::board::{BoardSettings, Lanes, View, WIP_MAX};
+use ferris_idea_core::tickets::board::{Board, BoardSettings, Lanes, View, WIP_MAX};
+use ferris_idea_core::tickets::scrumban::Trigger;
 use ferris_idea_core::tickets::{Kind, Loaded, Priority, State, StoreKind};
 use ferris_idea_ui::tooltip::Control;
 use gpui::{
@@ -27,7 +38,7 @@ use gpui::{
 };
 
 use crate::editor_view::EditorView;
-use crate::palette::Palette;
+use crate::palette::{Palette, Status};
 use crate::semantics::{Annotated, AxAction, Effect, Role, Semantics};
 use crate::tickets_edit::{Draft, Edit};
 use crate::tickets_model::{READING, Row, TicketsModel};
@@ -40,7 +51,7 @@ static REFRESH: Control =
 static SHOW_CLOSED: Control = Control::new("tickets-show-closed", "Show Closed")
     .detail("Lists done, cancelled and failed tickets too");
 /// The board choice in the toolbar's order of [`View::ALL`] (v4 behaviour 59).
-static VIEWS: [Control; 7] = [
+static VIEWS: [Control; 10] = [
     Control::new("tickets-view-list", "List").detail("Shows the tickets as a list"),
     Control::new("tickets-view-board", "Kanban")
         .detail("Shows the tickets as a Kanban board with a column per state"),
@@ -54,9 +65,17 @@ static VIEWS: [Control; 7] = [
         .detail("Shows the cumulative flow diagram: the tickets per state and day"),
     Control::new("tickets-view-todo", "To do")
         .detail("Shows the open tickets as a checklist beside their Gantt bars"),
+    Control::new("tickets-view-scrumban", "Scrumban")
+        .detail("Shows an iteration as a Kanban board beside the backlog it pulls from"),
+    Control::new("tickets-view-lean", "Lean")
+        .detail("Shows flow, the value stream, cycle times and the Kaizen board"),
+    Control::new("tickets-view-roadmap", "Roadmap")
+        .detail("Shows the epics and milestones on a timeline by month or quarter"),
 ];
 static EXPORT: Control = Control::new("tickets-export", "Export")
     .detail("Copies or saves the board shown as CSV or Markdown");
+static STAGES: Control = Control::new("tickets-stages-open", "Stages…")
+    .detail("Joins adjacent columns of the Kanban board into named stages with one limit");
 static LANES: Control = Control::new("tickets-swimlanes", "Swimlanes")
     .detail("Groups the board's cards by assignee or kind");
 static NEW: Control = Control::new("tickets-new", "New").detail("Writes a new ticket");
@@ -168,6 +187,13 @@ pub struct TicketsToolView {
     exporting: bool,
     /// What the last export did.
     info: Option<String>,
+    /// The note shown once the write under way is done: a pull whose state was refused
+    /// (v7 behaviour 99).
+    after_write: Option<String>,
+    /// The name field of Save Baseline… while it is open (v7 behaviour 113).
+    baseline_name: Option<Entity<EditorView>>,
+    /// Stages… in place of the detail while it is open (v7 behaviour 93).
+    stages_form: Option<Vec<stages::StageRow>>,
 }
 
 impl EventEmitter<TicketsEvent> for TicketsToolView {}
@@ -188,6 +214,9 @@ impl TicketsToolView {
             iter_form: None,
             exporting: false,
             info: None,
+            after_write: None,
+            baseline_name: None,
+            stages_form: None,
         }
     }
 
@@ -286,22 +315,37 @@ impl TicketsToolView {
     /// A card dropped on the column of `to`: the state changes along the table, or the reason is
     /// shown and nothing is written (v3 behaviour 49).
     pub fn drop_card(&mut self, id: &str, to: State, cx: &mut Context<Self>) {
+        self.move_card(id, to, Vec::new(), cx);
+    }
+
+    /// [`Self::drop_card`] that also writes `ranks` once the state changed (v7 behaviour 96).
+    pub(crate) fn move_card(
+        &mut self,
+        id: &str,
+        to: State,
+        ranks: Vec<(String, String)>,
+        cx: &mut Context<Self>,
+    ) {
         self.drag_from = None;
-        match self.model.refusal(id, to) {
-            Some(why) if why.is_empty() => {}
-            Some(why) => {
+        if self.pull(id, to, cx) {
+            return;
+        }
+        match self.model.drop_target(id, to) {
+            None => {}
+            Some(Err(why)) if why.is_empty() => {}
+            Some(Err(why)) => {
                 self.note = Some(why);
                 cx.notify();
             }
-            None => {
+            Some(Ok(to)) => {
                 self.model.select_id(id.to_owned());
-                self.send(
-                    Edit::Move {
-                        id: id.to_owned(),
-                        to,
-                    },
-                    cx,
-                );
+                let id = id.to_owned();
+                let edit = if ranks.is_empty() {
+                    Edit::Move { id, to }
+                } else {
+                    Edit::MoveRanked { id, to, ranks }
+                };
+                self.send(edit, cx);
             }
         }
     }
@@ -342,14 +386,17 @@ impl TicketsToolView {
             Ok(id) => {
                 self.form = None;
                 self.iter_form = None;
-                self.note = None;
+                self.note = self.after_write.take();
                 self.comment.update(cx, |f, cx| f.set_text("", cx));
                 self.todo_add.update(cx, |f, cx| f.set_text("", cx));
                 if !id.is_empty() {
                     self.model.select_id(id);
                 }
             }
-            Err(e) => self.note = Some(e),
+            Err(e) => {
+                self.after_write = None;
+                self.note = Some(e);
+            }
         }
         cx.notify();
     }
@@ -537,6 +584,46 @@ impl TicketsToolView {
         cx.notify();
     }
 
+    /// The selected item's id, whose extras the next read looks up (v8).
+    pub fn selected_id(&self) -> Option<String> {
+        self.model.selected().map(|t| t.item.id.clone())
+    }
+
+    /// Sets the selected item's files, costs and test runs as read (v8 behaviours 120, 124).
+    pub fn set_extras(&mut self, extras: Option<crate::tickets_model::ItemExtras>) {
+        self.model.set_extras(extras);
+    }
+
+    /// The store's baselines as read in the background (v7 behaviour 113).
+    pub fn set_baselines(&mut self, baselines: Vec<ferris_idea_core::tickets::baseline::Baseline>) {
+        self.model.set_baselines(baselines);
+    }
+
+    /// Attaches the file at `path` to the selected item as the person (v8 behaviour 117).
+    pub fn attach(&mut self, path: std::path::PathBuf, cx: &mut Context<Self>) {
+        if let Some(id) = self.selected_id() {
+            self.send(Edit::Attach { id, path }, cx);
+        }
+    }
+
+    /// Attach File…: the system's open dialog, then [`TicketsToolView::attach`].
+    fn choose_attachment(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let chosen = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Attach".into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = chosen.await
+                && let Some(path) = paths.into_iter().next()
+            {
+                let _ = this.update(cx, |this, cx| this.attach(path, cx));
+            }
+        })
+        .detach();
+    }
+
     /// Lists closed items too, or not (behaviour 32).
     pub fn set_show_closed(&mut self, on: bool, cx: &mut Context<Self>) {
         self.model.set_show_closed(on);
@@ -549,6 +636,8 @@ impl TicketsToolView {
         if let Some(i) = self.model.selected_index() {
             self.scroll.scroll_to_item(i, gpui::ScrollStrategy::Center);
         }
+        // The selected item's files, costs and test runs come with the next read (v8).
+        cx.emit(TicketsEvent::Refresh);
         cx.notify();
     }
 
@@ -575,6 +664,17 @@ impl TicketsToolView {
             match k.key.as_str() {
                 "escape" => self.cancel_form(window, cx),
                 "enter" if command || (!in_description && !k.modifiers.shift) => self.save_form(cx),
+                _ => return,
+            }
+            cx.stop_propagation();
+            return;
+        }
+        if let Some(f) = self.baseline_field()
+            && f.read(cx).focus().is_focused(window)
+        {
+            match k.key.as_str() {
+                "enter" => self.save_baseline(cx),
+                "escape" => self.cancel_baseline(window, cx),
                 _ => return,
             }
             cx.stop_propagation();
@@ -667,6 +767,12 @@ impl TicketsToolView {
                     cx.emit(TicketsEvent::Refresh);
                 } else if let Some(at) = VIEWS.iter().position(|v| v.name == name) {
                     this.set_view(View::ALL[at], cx);
+                } else if name == STAGES.name {
+                    if this.stages_open() {
+                        this.cancel_stages(cx);
+                    } else {
+                        this.open_stages(window, cx);
+                    }
                 } else if name == LANES.name {
                     let now = this.model.board_settings().lanes;
                     let at = Lanes::ALL.iter().position(|l| *l == now).unwrap_or(0);
@@ -747,6 +853,7 @@ impl TicketsToolView {
                     .into_iter()
                     .map(move |(who, text)| div().child(heading(who)).child(body(text))),
             )
+            .child(self.extras_view(edit, cx))
             .when(edit, |d| {
                 d.child(
                     div()
@@ -759,6 +866,7 @@ impl TicketsToolView {
                         .children(moves),
                 )
                 .children(self.plan_into(t, cx))
+                .children(self.epic_children(t))
                 .child(
                     div()
                         .id("tickets-comment")
@@ -780,6 +888,99 @@ impl TicketsToolView {
 }
 
 impl TicketsToolView {
+    /// The detail's Attachments and Cost and tests sections (v8 behaviours 117, 120, 124): each
+    /// attachment with Reveal and Copy Path, never opened; Attach File… for a person.
+    fn extras_view(&self, edit: bool, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let p = Palette::current();
+        let heading = |text: &'static str| div().pt_2().text_color(c(p.ui_dim)).child(text);
+        let Some(x) = self.model.extras().cloned() else {
+            return div().into_any_element();
+        };
+        let rows: Vec<gpui::AnyElement> = x
+            .attachments
+            .iter()
+            .enumerate()
+            .map(|(n, a)| {
+                let file = x.folder.join(&a.name);
+                let copy = file.clone();
+                let line = crate::tickets_model::ItemExtras::attachment_line(a);
+                div()
+                    .flex()
+                    .gap_1()
+                    .items_center()
+                    .child(div().flex_1().min_w_0().child(line.clone()))
+                    .child(Self::button(
+                        format!("tickets-attachment-reveal-{n}"),
+                        "Reveal".into(),
+                        false,
+                        Effect::None,
+                        cx,
+                        move |_, _, cx| cx.reveal_path(&file),
+                    ))
+                    .child(Self::button(
+                        format!("tickets-attachment-copy-{n}"),
+                        "Copy Path".into(),
+                        false,
+                        Effect::None,
+                        cx,
+                        move |_, _, cx| {
+                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+                                copy.display().to_string(),
+                            ));
+                        },
+                    ))
+                    .semantics(
+                        Semantics::new(Role::ListItem)
+                            .name(line)
+                            .test_id(format!("tickets-attachment-{n}")),
+                    )
+                    .into_any_element()
+            })
+            .collect();
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .when(!rows.is_empty() || edit, |d| {
+                d.child(heading("Attachments")).children(rows)
+            })
+            .when(edit, |d| {
+                d.child(div().flex().child(Self::button(
+                    "tickets-attach".into(),
+                    "Attach File…".into(),
+                    false,
+                    Effect::Write,
+                    cx,
+                    |this, window, cx| this.choose_attachment(window, cx),
+                )))
+            })
+            .when(!x.references.is_empty(), |d| {
+                let warn = c(p.status_text(Status::Warning));
+                d.child(heading("Other projects"))
+                    .children(x.references.iter().enumerate().map(|(n, (line, open))| {
+                        div()
+                            .when(*open, |d| d.text_color(warn))
+                            .child(line.clone())
+                            .semantics(
+                                Semantics::new(Role::Label)
+                                    .name(line.clone())
+                                    .test_id(format!("tickets-reference-{n}")),
+                            )
+                    }))
+            })
+            .when(!x.cost_lines.is_empty(), |d| {
+                d.child(heading("Cost and tests"))
+                    .children(x.cost_lines.iter().enumerate().map(|(n, l)| {
+                        div().child(l.clone()).semantics(
+                            Semantics::new(Role::Label)
+                                .name(l.clone())
+                                .test_id(format!("tickets-cost-{n}")),
+                        )
+                    }))
+            })
+            .into_any_element()
+    }
+
     /// A small button of the window: a choice of the form, Move to, Create, Save, Cancel.
     fn button(
         id: String,
@@ -937,10 +1138,21 @@ impl TicketsToolView {
 impl TicketsToolView {
     /// The Kanban board in place of the list (v3 behaviours 47–51, 54).
     fn board_view(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        match self.model.board() {
+            Some(board) => self.columns_view(&board, None, cx),
+            None => div().into_any_element(),
+        }
+    }
+
+    /// The Kanban columns of `board`; `trigger` names the column holding `ready` that is below
+    /// Scrumban's planning trigger (v7 behaviour 100).
+    fn columns_view(
+        &self,
+        board: &Board<'_>,
+        trigger: Option<Trigger>,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
         let p = Palette::current();
-        let Some(board) = self.model.board() else {
-            return div().into_any_element();
-        };
         let selected = self.model.selected().map(|t| t.item.id.clone());
         let dragging = self.drag_from.filter(|_| cx.has_active_drag());
         const WIDTH: f32 = 190.;
@@ -950,13 +1162,24 @@ impl TicketsToolView {
             .map(|col| {
                 let state = col.state;
                 let over = col.over_limit();
-                let name = state.name().replace('_', " ");
+                // A stage shows its name and states (v7 behaviour 92).
+                let name = match &col.stage {
+                    Some(stage) => format!(
+                        "{stage} ({})",
+                        ferris_idea_core::tickets::stages::states_line(&col.states)
+                    ),
+                    None => state.name().replace('_', " "),
+                };
                 let mut title = format!("{name}  {}", col.count());
                 if let Some(n) = over {
                     title.push_str(&format!("  over the limit by {n}"));
                 }
                 if col.hidden > 0 {
                     title.push_str(&format!("  ({} hidden)", col.hidden));
+                }
+                let due = trigger.filter(|_| col.states.contains(&State::Ready));
+                if let Some(t) = due {
+                    title.push_str(&format!("  {}", t.line()));
                 }
                 div()
                     .id(gpui::SharedString::from(format!(
@@ -971,6 +1194,8 @@ impl TicketsToolView {
                     .px_2()
                     .text_color(c(if over.is_some() {
                         p.error_text
+                    } else if due.is_some() {
+                        p.status_text(crate::palette::Status::Warning)
                     } else {
                         p.ui_muted
                     }))
@@ -981,7 +1206,7 @@ impl TicketsToolView {
                             .overflow_hidden()
                             .child(title.clone()),
                     )
-                    .when(state.is_open(), |d| {
+                    .when(state.is_open() && col.stage.is_none(), |d| {
                         d.child(Self::button(
                             format!("tickets-wip-down-{}", state.name()),
                             "−".into(),
@@ -1041,8 +1266,13 @@ impl TicketsToolView {
                             title: format!("{} {}", t.key, t.item.title),
                         };
                         let from = t.item.state;
+                        let onto = id.clone();
                         div()
                             .id(gpui::SharedString::from(format!("tickets-card-{}", t.key)))
+                            .on_drop(cx.listener(move |this, d: &CardDrag, _, cx| {
+                                cx.stop_propagation();
+                                this.drop_on_card(&d.id, &onto, cx)
+                            }))
                             .w_full()
                             .p_2()
                             .flex()
@@ -1195,9 +1425,11 @@ impl Render for TicketsToolView {
         .size_full();
         let show_closed = self.model.show_closed();
         let view = self.model.board_settings().view;
-        let on_board = view == View::Board;
+        let on_board = matches!(view, View::Board | View::Scrumban);
         let lanes = self.model.board_settings().lanes;
-        let side = if self.iter_form.is_some() {
+        let side = if self.stages_form.is_some() {
+            self.stages_view(cx)
+        } else if self.iter_form.is_some() {
             self.iter_form_view(cx)
         } else if self.form.is_some() {
             self.form_view(cx)
@@ -1213,6 +1445,9 @@ impl Render for TicketsToolView {
             View::Eisenhower => self.matrix_view(cx),
             View::Flow => self.flow_view(cx),
             View::Todo => self.todo_view(cx),
+            View::Scrumban => self.scrumban_view(cx),
+            View::Lean => self.lean_view(cx),
+            View::Roadmap => self.roadmap_view(cx),
         };
         let on_list = view == View::List;
         let views: Vec<gpui::AnyElement> = VIEWS
@@ -1242,6 +1477,9 @@ impl Render for TicketsToolView {
                     .child(self.tool(&REFRESH, false, cx))
                     .child(self.tool(&SHOW_CLOSED, show_closed, cx))
                     .children(views)
+                    .when(view == View::Board && !self.model.remote, |d| {
+                        d.child(self.tool(&STAGES, self.stages_form.is_some(), cx))
+                    })
                     .when(on_board, |d| {
                         d.child(self.tool(&LANES, lanes != Lanes::None, cx)).child(
                             div()

@@ -149,13 +149,16 @@ fn argument(text: &str) -> &str {
     text
 }
 
-/// Whether `text` names the `ssh` client (not the server `sshd` or the key tools).
+/// Whether `text` names the `ssh` client (not the server `sshd` or the key tools `ssh-keygen`,
+/// `ssh-add` and `ssh-agent`, which hold or make keys and open no connection, so no key exchange
+/// happens in them).
 fn mentions_ssh(text: &str) -> bool {
     let lower = text.to_ascii_lowercase();
     lower
         .replace("sshd", "")
         .replace("ssh-keygen", "")
         .replace("ssh-add", "")
+        .replace("ssh-agent", "")
         .contains("ssh")
 }
 
@@ -320,6 +323,7 @@ fn the_scan_finds_ssh_through_variables_too() {
     for code in [
         "fn a() { Command::new(\"git\").arg(\"fetch\"); }",
         "fn a() { Command::new(sshd).arg(\"-D\"); Command::new(\"ssh-keygen\"); }",
+        "fn a() { Command::new(\"ssh-agent\").arg(\"-D\"); Command::new(\"ssh-add\"); }",
         "fn a() { SshCommand::new(SshPurpose::Host).build(\"h\"); }",
         "struct S {\n    /// The docker CLI.\n    program: String,\n}\nfn a(&self) { Command::new(&self.program); }",
         "/// Runs a build.\nfn run(program: &str) { Command::new(program); }",

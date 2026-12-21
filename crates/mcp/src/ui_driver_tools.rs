@@ -9,6 +9,53 @@ use crate::groups::Group;
 use crate::untrusted::Source as S;
 use crate::*;
 
+/// The tools of this module split into one capability per operation (`SPEC-0361` v4 behaviours
+/// 25, 33): every value of `ui_command` and `ui_act` is within its tool's row, the window's own
+/// actions are the `ui.action_*` capabilities of [`crate::window_actions`].
+#[rustfmt::skip]
+pub(crate) const TOOL_SPLITS: &[crate::capabilities::Split] = {
+    use crate::capabilities::{Bound, bound, split};
+    const fn reads(verb: &'static str) -> Bound {
+        bound(verb, Some(verb), &[], Dry::None, &[], &[UI])
+    }
+    const fn view(verb: &'static str) -> Bound {
+        bound(verb, Some(verb), &[Change::Ide], Dry::None, &[], &[UI])
+    }
+    &[
+        split("ui_command", "command", &[
+            view("open_file"),
+            view("tool_window"),
+            view("settings"),
+            view("close_settings"),
+            view("invoke"),
+            view("type_text"),
+            reads("popup"),
+            view("choose"),
+            view("dismiss"),
+            reads("list"),
+        ]),
+        split("ui_act", "action", &[
+            view("click"),
+            view("context_click"),
+            view("hover"),
+            view("drag"),
+            view("scroll"),
+            view("scroll_into_view"),
+            view("press"),
+            view("type"),
+            view("focus"),
+            view("select"),
+            view("expand"),
+            view("collapse"),
+            view("invoke"),
+            view("show_context_menu"),
+            view("increment"),
+            view("decrement"),
+            view("set_value"),
+        ]),
+    ]
+};
+
 /// The rows of these tools in the effects table (`SPEC-0053` v8 behaviour 13).
 #[rustfmt::skip]
 pub(crate) const TOOL_EFFECTS: &[ToolEffect] = &[

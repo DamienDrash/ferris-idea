@@ -56,6 +56,7 @@ fun App(model: AppModel) {
                 is Screen.Scan -> ScanScreen(model)
                 is Screen.Digits -> DigitsScreen(model, s)
                 is Screen.Files -> ProjectScreen(model, s)
+                is Screen.Local -> LocalProjectScreen(model, s)
             }
             if (model.busy) {
                 CircularProgressIndicator(Modifier.align(Alignment.Center))
@@ -144,6 +145,7 @@ private fun PairScreen(model: AppModel) {
                 Text("Pair")
             }
         }
+        LocalProjectsSection(model)
         if (model.hosts.isNotEmpty()) {
             Text(
                 "Paired",
@@ -254,16 +256,23 @@ private fun FolderScreen(model: AppModel, s: Screen.Files) {
     val scope = rememberCoroutineScope()
     val path = s.folders.last()
     var entries by remember(s.project, path) { mutableStateOf<List<RemoteEntry>>(emptyList()) }
+    var showingNotices by remember { mutableStateOf(false) }
     LaunchedEffect(s.project, path) {
         model.run { s.project.list(path) }?.let { entries = it }
     }
     Column(Modifier.fillMaxSize()) {
         Title(if (path == ".") s.name else path) {
             if (path == ".") {
-                TextButton(onClick = { scope.launch { model.close(s.project) } }) { Text("Close") }
+                Row {
+                    TextButton(onClick = { showingNotices = true }, Modifier.testTag("notices")) {
+                        Text("Notices")
+                    }
+                    TextButton(onClick = { scope.launch { model.close(s.project) } }) { Text("Close") }
+                }
             }
         }
         ErrorText(model)
+        if (showingNotices) NoticesDialog(s.project) { showingNotices = false }
         LazyColumn(Modifier.fillMaxSize().testTag("entries")) {
             items(entries, key = { it.path }) { entry ->
                 val (label, onClick) =

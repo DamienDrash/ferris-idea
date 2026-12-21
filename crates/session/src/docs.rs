@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::time::SystemTime;
 
 use ferris_idea_editor::TextSnapshot;
-use ferris_idea_editor::documents::DocumentRegistry;
+use ferris_idea_editor::documents::{DocumentEdit, DocumentEdited, DocumentRegistry};
 use ropey::Rope;
 use serde_json::{Value, json};
 
@@ -135,6 +135,22 @@ pub enum DiskEvent {
         /// The file is gone.
         deleted: bool,
     },
+}
+
+/// The author of an agent's change of an open document (`SPEC-0317` v13 detail 3).
+pub const AGENT: &str = "agent";
+
+/// An agent's change of one document as the store applied it (`SPEC-0317` v13 detail 3).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentApplied {
+    /// Document id.
+    pub doc: String,
+    /// The edit as applied.
+    pub outcome: EditOutcome,
+    /// The document's revision and saved state afterwards.
+    pub edited: DocumentEdited,
+    /// The store saved the document after the edit.
+    pub saved: bool,
 }
 
 /// The client holding a room's documents open while no person has them open (`SPEC-0323`).
@@ -262,6 +278,17 @@ pub struct DocStore {
     group: Option<u64>,
 }
 
+/// Shows `d` in the registry as the store holds it, at the store's revision (`SPEC-0317` v13
+/// details 1 and 2).
+fn mirror(registry: &DocumentRegistry, d: &Doc) {
+    registry.mirror(
+        &DocumentRegistry::key(&d.path),
+        TextSnapshot::from_rope(d.text.clone()),
+        d.revision,
+        d.modified,
+    );
+}
+
 fn not_open(doc: &str) -> RpcError {
     RpcError::new(ErrorCode::NotFound, format!("{doc} is not open")).hint("open it with doc.open")
 }
@@ -380,11 +407,7 @@ impl DocStore {
         while d.log.len() > limit {
             d.log.pop_front();
         }
-        self.registry.publish(
-            &DocumentRegistry::key(&d.path),
-            TextSnapshot::from_rope(d.text.clone()),
-            d.modified,
-        );
+        mirror(&self.registry, d);
         if let Some(inverse) = inverse {
             let (revision, hash) = (d.revision, text_hash(&d.text));
             self.emit(
@@ -753,14 +776,9 @@ impl DocStore {
         for old in hit {
             let new = format!("{to}{}", &old[from.len()..]);
             if let Some(mut d) = self.docs.remove(&old) {
-                let key = DocumentRegistry::key(&d.path);
-                self.registry.close(&key);
+                self.registry.release(&DocumentRegistry::key(&d.path));
                 d.path = self.root.join(&new);
-                self.registry.open(
-                    &DocumentRegistry::key(&d.path),
-                    TextSnapshot::from_rope(d.text.clone()),
-                    d.modified,
-                );
+                mirror(&self.registry, &d);
                 self.docs.insert(new.clone(), d);
                 for v in self.aliases.values_mut() {
                     if *v == old {
@@ -842,6 +860,7 @@ impl DocStore {
             d.synced = d.text.clone();
             d.synced_rev = d.revision;
             d.modified = false;
+            mirror(&self.registry, d);
         } else {
             // Written back only over the very file just read (`SPEC-0323` v3 behaviour 5): if a
             // program is still writing it, the save is refused and the next change merges again,
@@ -898,9 +917,6 @@ impl DocStore {
         let text = String::from_utf8(bytes)
             .map_err(|_| RpcError::new(ErrorCode::Invalid, format!("{id} is not UTF-8 text")))?;
         let rope = Rope::from_str(&text);
-        let key = DocumentRegistry::key(&full);
-        self.registry
-            .open(&key, TextSnapshot::from_rope(rope.clone()), false);
         let doc = Doc {
             path: full,
             crlf: text.contains("\r\n"),
@@ -920,6 +936,7 @@ impl DocStore {
             doc.clients.insert(ROOM_CLIENT.to_owned());
         }
         let info = Self::info(&id, &doc);
+        mirror(&self.registry, &doc);
         self.docs.insert(id, doc);
         Ok(info)
     }
@@ -1020,6 +1037,61 @@ impl DocStore {
         })
     }
 
+    /// Applies an agent's change of open documents all or nothing (`SPEC-0317` v13 details 3 and
+    /// 4, `SPEC-0220` behaviours 7, 8 and 14): every edit is checked against the store's revision
+    /// first, with the registry's messages, and a single refusal changes nothing. Each edit then
+    /// becomes one ordered edit of [`AGENT`] that replaces only what differs, as the editor's
+    /// `apply_edit` does, and a document that had no unsaved changes is saved after it; a save
+    /// the disk check refuses leaves the edit in place, unsaved, as the editor's save does.
+    pub fn agent_change(&mut self, edits: &[DocumentEdit]) -> Result<Vec<AgentApplied>, String> {
+        let mut ids = Vec::with_capacity(edits.len());
+        for e in edits {
+            self.registry.check_edit(e)?;
+            let key = DocumentRegistry::key(&e.path);
+            let (id, d) = self
+                .docs
+                .iter()
+                .find(|(_, d)| DocumentRegistry::key(&d.path) == key)
+                .ok_or("the file is no longer open in an editor")?;
+            if d.revision != e.revision {
+                return Err(format!(
+                    "the file changed in the editor meanwhile (revision {} instead of {}); read it again",
+                    d.revision, e.revision
+                ));
+            }
+            ids.push(id.clone());
+        }
+        let mut out = Vec::with_capacity(edits.len());
+        for (e, id) in edits.iter().zip(ids) {
+            let d = &self.docs[&id];
+            let was_modified = d.modified;
+            let ops: Vec<Op> =
+                ferris_idea_editor::reformat::reformat_edits(&d.text.to_string(), &e.text)
+                    .into_iter()
+                    .map(|(range, insert)| Op {
+                        at: range.start,
+                        delete: range.len(),
+                        insert,
+                    })
+                    .collect();
+            let outcome = self
+                .host_edit(&id, AGENT, &ops)
+                .map_err(|err| err.message)?;
+            let saved = e.save && !was_modified && self.save(&id, outcome.revision, false).is_ok();
+            let d = &self.docs[&id];
+            out.push(AgentApplied {
+                doc: id,
+                edited: DocumentEdited {
+                    revision: d.revision,
+                    modified: d.modified,
+                },
+                outcome,
+                saved,
+            });
+        }
+        Ok(out)
+    }
+
     /// Saves `doc` at `revision` through a temporary file renamed into place, keeping the file's
     /// mode and recording local history; refuses with `conflict` when the file changed on disk
     /// since it was loaded or saved, unless `overwrite`.
@@ -1069,11 +1141,7 @@ impl DocStore {
         d.modified = false;
         d.synced = d.text.clone();
         d.synced_rev = d.revision;
-        self.registry.publish(
-            &DocumentRegistry::key(&d.path),
-            TextSnapshot::from_rope(d.text.clone()),
-            false,
-        );
+        mirror(&self.registry, d);
         // A room's journal is the history (SPEC-0323 behaviour 24); autosaving must not flood it.
         if !in_room && let Ok(mut history) = ferris_idea_core::LocalHistory::open(&root) {
             let _ = history.record(doc);
@@ -1091,7 +1159,7 @@ impl DocStore {
             None => false,
         };
         if gone && let Some(d) = self.docs.remove(doc) {
-            self.registry.close(&DocumentRegistry::key(&d.path));
+            self.registry.release(&DocumentRegistry::key(&d.path));
         }
     }
 

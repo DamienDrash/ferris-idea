@@ -16,6 +16,24 @@ use ferris_idea_core::Grant;
 use crate::effects::{Change, Dry, Reach, ToolEffect, WRITE, tool};
 use crate::{IdeServer, json_result, unix_time};
 
+/// The tools of this module split into one capability per operation (`SPEC-0361` v3.2
+/// behaviours 25, 31): `list` is the call without `action` and needs no right.
+#[rustfmt::skip]
+pub(crate) const TOOL_SPLITS: &[crate::capabilities::Split] = {
+    use crate::capabilities::{Bound, bound, split};
+    const fn change(verb: &'static str) -> Bound {
+        bound(verb, Some(verb), &[Change::Remote], Dry::None, &[Reach::Network], &[WRITE])
+    }
+    &[split("room_comment", "action", &[
+        bound("list", None, &[], Dry::None, &[Reach::Network], &[]),
+        change("add"),
+        change("reply"),
+        change("resolve"),
+        change("reopen"),
+        change("delete"),
+    ])]
+};
+
 /// The row of `room_comment` in the effects table (`SPEC-0053` v8 behaviour 13): it changes the
 /// room on the host (`write`) through the network; `list` reads only.
 #[rustfmt::skip]

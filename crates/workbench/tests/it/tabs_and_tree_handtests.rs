@@ -1348,11 +1348,16 @@ fn the_switcher_shows_two_columns_and_follows_the_keys(cx: &mut TestAppContext) 
         .iter()
         .filter_map(|r| r["character"].as_str())
         .collect();
-    assert_eq!(
-        characters.len(),
-        left.len() - 1,
-        "every tool window has a character: {left:?}"
-    );
+    // Every tool window has a character but those whose letters all went to windows before them
+    // (SPEC-0059 behaviour 27b): Memory's M, E, O, R and Y, and Session History's S, E, S, I, O,
+    // N, H, T, R, Y.
+    let without: Vec<&str> = left[..left.len() - 1]
+        .iter()
+        .filter(|r| r["character"].is_null())
+        .filter_map(|r| r["label"].as_str())
+        .collect();
+    assert_eq!(without, ["Memory", "Session History"], "{left:?}");
+    assert_eq!(characters.len(), left.len() - 3);
     let mut unique = characters.clone();
     unique.sort_unstable();
     unique.dedup();

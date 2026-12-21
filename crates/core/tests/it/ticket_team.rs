@@ -358,3 +358,116 @@ fn done_needs_a_review_by_someone_who_did_not_do_the_work() {
         .unwrap_err();
     assert!(e.contains("only an item in `in_review`"), "{e}");
 }
+
+/// AK-2, behaviour 5: a team file of another kind, a newer format or an unknown key refuses every
+/// write until a person fixes it; the store never falls back to the defaults.
+#[test]
+fn a_team_file_the_store_cannot_read_refuses_every_write() {
+    let store = private("unreadable");
+    let id = add(&store, &ada()).unwrap();
+    for (what, text) in [
+        ("kind", "[ferris-idea]\nkind = \"work-store\"\nformat = 1\n"),
+        (
+            "format",
+            "[ferris-idea]\nkind = \"work-team\"\nformat = 2\n",
+        ),
+        (
+            "key",
+            "[ferris-idea]\nkind = \"work-team\"\nformat = 1\n\n[policy]\nreview_after_done = true\n",
+        ),
+    ] {
+        std::fs::write(store.root().join("team.toml"), text).unwrap();
+        assert!(store.team().is_err(), "{what}");
+        let e = add(&store, &ada()).unwrap_err();
+        assert!(
+            e.contains("nothing is written to this store"),
+            "{what}: {e}"
+        );
+        let loaded = store.load();
+        assert!(
+            store.plan_comment(&loaded, &id, "x", &ada(), NOW).is_err(),
+            "{what}"
+        );
+        assert!(
+            store
+                .plan_update(&loaded, &id, to(State::Ready), &ada(), NOW)
+                .is_err(),
+            "{what}"
+        );
+        assert!(
+            store
+                .plan_review(&loaded, &id, true, "", &ada(), NOW)
+                .is_err(),
+            "{what}"
+        );
+    }
+    // Fixed by a person: writes go on.
+    std::fs::remove_file(store.root().join("team.toml")).unwrap();
+    add(&store, &ada()).unwrap();
+}
+
+/// Behaviour 7: a profile has at most 20 capabilities of 1 to 40 letters, digits, `-` and `_`,
+/// kept sorted, whether set through the model or read from the file.
+#[test]
+fn a_capability_profile_keeps_its_limits() {
+    let store = private("profile");
+    let words = |n: usize| -> std::collections::BTreeSet<String> {
+        (0..n).map(|i| format!("c{i:02}")).collect()
+    };
+    let refused = |p: Profile| {
+        store
+            .plan_team(
+                TeamChange::Profile(bot(), p),
+                &ada(),
+                &Origin::default(),
+                NOW,
+            )
+            .unwrap_err()
+    };
+    let e = refused(Profile {
+        capabilities: words(21),
+        ..Default::default()
+    });
+    assert!(e.contains("at most 20 capabilities"), "{e}");
+    for bad in ["", "has space", "semi;colon", &"x".repeat(41)] {
+        let e = refused(Profile {
+            capabilities: [bad.to_owned()].into(),
+            ..Default::default()
+        });
+        assert!(e.contains("a capability is 1 to 40"), "{bad:?}: {e}");
+    }
+    set(
+        &store,
+        TeamChange::Profile(
+            bot(),
+            Profile {
+                tier: Some(Tier::Strong),
+                capabilities: ["sql", "rust", "code-review", &"y".repeat(40)]
+                    .map(str::to_owned)
+                    .into(),
+                ..Default::default()
+            },
+        ),
+    );
+    let text = std::fs::read_to_string(store.root().join("team.toml")).unwrap();
+    let at = |w: &str| text.find(&format!("\"{w}\"")).unwrap();
+    assert!(
+        at("code-review") < at("rust") && at("rust") < at("sql"),
+        "sorted: {text}"
+    );
+    let many = words(21);
+    let file = text.replace(
+        "capabilities = [",
+        &format!(
+            "capabilities = [{}, ",
+            many.iter()
+                .map(|w| format!("\"{w}\""))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+    );
+    assert!(
+        parse_team(&file).is_err(),
+        "21 and more capabilities in the file"
+    );
+}

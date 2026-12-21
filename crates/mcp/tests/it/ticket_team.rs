@@ -236,3 +236,113 @@ async fn a_review_says_whether_it_counts_and_records_its_origin() {
     );
     assert_eq!(c["origin"]["program"], "test 0", "{c}");
 }
+
+/// AK-7, behaviour 19: `ticket_create`, `ticket_update`, `task_depend` and `task_undepend` record
+/// the caller's program as origin on every line they write, and the model refuses what the
+/// caller's role does not allow; `ticket_review` writes nothing without `ticket-write`.
+#[tokio::test]
+async fn the_writing_ticket_tools_record_the_callers_origin_and_role() {
+    let (mut client, root) = connect_exact(&[Grant::TicketWrite], |s, _| s).await;
+    let store = store_of(&root);
+    let mut keys = Vec::new();
+    for title in ["First", "Second"] {
+        let made = json_text(
+            &client
+                .call(
+                    "ticket_create",
+                    json!({"kind": "task", "title": title, "dry_run": false}),
+                )
+                .await,
+        );
+        keys.push(made["key"].as_str().unwrap().to_owned());
+    }
+    let (a, b) = (keys[0].clone(), keys[1].clone());
+    for (tool, args) in [
+        ("ticket_update", json!({"key": a, "description": "Steps."})),
+        ("task_depend", json!({"key": a, "on": b})),
+        ("task_undepend", json!({"key": a, "on": b})),
+    ] {
+        let mut args = args;
+        args["dry_run"] = json!(false);
+        let r = client.call(tool, args).await;
+        assert!(!is_error(&r), "{tool}: {r}");
+    }
+    let loaded = store.load();
+    let first = loaded.resolve(&a).unwrap();
+    for field in ["created", "description", "depends_on"] {
+        assert!(
+            first.events.iter().any(|e| e.field == field),
+            "{field}: {:?}",
+            first.events
+        );
+    }
+    for t in [first, loaded.resolve(&b).unwrap()] {
+        for e in &t.events {
+            assert_eq!(e.actor, "agent:test 0");
+            assert_eq!(
+                e.origin.as_ref().and_then(|o| o.program.as_deref()),
+                Some("test 0"),
+                "{e:?}"
+            );
+        }
+    }
+
+    // As a viewer the same calls are refused by the model, naming the role.
+    let plan = store
+        .plan_team(
+            TeamChange::Role(me(), Some(Role::Viewer)),
+            &ada(),
+            &Origin::default(),
+            NOW,
+        )
+        .unwrap();
+    store.apply_team(&plan, false, None).unwrap();
+    for (tool, args) in [
+        ("ticket_create", json!({"kind": "task", "title": "Third"})),
+        ("ticket_update", json!({"key": a, "description": "Other."})),
+        ("task_depend", json!({"key": a, "on": b})),
+    ] {
+        let mut args = args;
+        args["dry_run"] = json!(false);
+        let r = client.call(tool, args).await;
+        assert!(error_message(&r).contains("`viewer`"), "{tool}: {r}");
+    }
+    assert_eq!(store.load().tickets.len(), 2);
+
+    // A reviewer without `ticket-write`: the review is answered as a dry run, refused when written.
+    let (mut reader, root) = connect_exact(&[], |s, _| s).await;
+    let store = store_of(&root);
+    let plan = store
+        .plan_team(
+            TeamChange::Role(me(), Some(Role::Reviewer)),
+            &ada(),
+            &Origin::default(),
+            NOW,
+        )
+        .unwrap();
+    store.apply_team(&plan, false, None).unwrap();
+    let loaded = store.load();
+    let plan = store
+        .plan_create(&loaded, NewItem::new(Kind::Task, "Work"), &ada(), NOW)
+        .unwrap();
+    store.apply(&plan, false).unwrap();
+    let id = plan.item.id;
+    for s in [State::Ready, State::InProgress, State::InReview] {
+        update(&store, &id, to(s));
+    }
+    let dry = json_text(
+        &reader
+            .call("ticket_review", json!({"key": id, "verdict": "approve"}))
+            .await,
+    );
+    assert_eq!(dry["dry_run"], true, "{dry}");
+    let r = reader
+        .call(
+            "ticket_review",
+            json!({"key": id, "verdict": "approve", "dry_run": false}),
+        )
+        .await;
+    assert!(error_message(&r).contains("ticket-write"), "{r}");
+    let t = store.load().resolve(&id).unwrap().clone();
+    assert!(t.events.iter().all(|e| e.field != "review"));
+}

@@ -1,6 +1,7 @@
 //! The shared core of the Ferris IDEA mobile apps (`ADR-0029`, `SPEC-0326`): pair with a machine
 //! running `ferris-idea serve --pair`, then work on its project: list, read, edit and save files,
-//! and resume after the app was suspended (v4).
+//! and resume after the app was suspended (v4). Without a host, the local mode (v6, `local`) works on
+//! a project folder on the phone itself: files, editing with undo, search and a local history.
 //!
 //! The channel and the session are the desktop's (`ferris-idea-pairing`, `ferris-idea-session`); only
 //! the storage differs. Keys and pins never touch a file here: they go through [`SecretVault`],
@@ -30,6 +31,13 @@ use zeroize::Zeroizing;
 mod debug;
 mod editor;
 mod git;
+mod history;
+mod local;
+mod local_db;
+mod local_editor;
+mod local_ops;
+mod local_projects;
+mod notices;
 mod terminal;
 mod tests_report;
 mod work;
@@ -39,6 +47,19 @@ pub use debug::{
 };
 pub use editor::{ReloadOutcome, RemoteEditor, SaveOutcome};
 pub use git::{GitBranch, GitBranches, GitOutcome};
+pub use history::{HISTORY_BYTES, HISTORY_VERSIONS, HistoryEntry, HistoryReason};
+pub use local::{LOCAL_SEARCH_FILES, LOCAL_SEARCH_MATCHES, LocalProject, open_local_project};
+pub use local_db::{
+    DbColumn, DbTable, LocalDatabase, SQL_CELL_MAX, SQL_ROWS_MAX, SQL_SECONDS, SqlResult,
+    is_database_name,
+};
+pub use local_editor::LocalEditor;
+pub use local_ops::{FIND_FILES_RESULTS, FoundFiles, REPLACE_FILES, ReplaceOutcome};
+pub use local_projects::{
+    PROJECT_NAME_MAX, create_local_project, local_project_name_problem, local_projects,
+    open_named_local_project,
+};
+pub use notices::{HostNotice, NOTICES_MAX, PROBLEMS_MAX, Problem, ProblemSeverity, Problems};
 pub use terminal::{MAX_TERMINAL_TEXT, PlainText, RemoteTerminal, TerminalKey, TerminalOutput};
 pub use tests_report::{TestCounts, TestReport, TestResult, TestStatus};
 pub use work::{
@@ -150,6 +171,9 @@ pub enum MobileError {
     /// Another client changed the document, so the undo history was cleared.
     #[error("{0} was changed by someone else; the undo history was cleared")]
     HistoryCleared(String),
+    /// The local mode refused a path or the phone's storage failed (`SPEC-0326` v6).
+    #[error("{0}")]
+    Local(String),
 }
 
 impl From<VaultError> for MobileError {
@@ -845,6 +869,9 @@ mod tests {
             "tests_report.rs",
             "git.rs",
             "debug.rs",
+            "history.rs",
+            "local.rs",
+            "local_editor.rs",
             "bin/uniffi-bindgen.rs",
         ] {
             let text = std::fs::read_to_string(format!("{dir}/{file}")).unwrap();

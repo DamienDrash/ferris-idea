@@ -27,15 +27,21 @@ use gpui::{Context, Div, Entity, EventEmitter, Stateful, Window, div, prelude::*
 
 use crate::editor_view::EditorView;
 use crate::palette::Palette;
-use crate::semantics::{Annotated, AxAction, Effect, Role, Semantics};
+use crate::semantics::{Annotated, AxAction, Effect, Reserved, Role, Semantics};
 use crate::workbench_view::c;
+
+#[path = "agents_claude_token.rs"]
+mod claude_token_card;
+mod confined;
 
 pub mod agents_text;
 mod pickers;
 pub use pickers::agent_settings_file;
 mod sections;
 
-pub use agents_text::{Readable, clean, full_text, plan_model_error, readable, safe_start_mode};
+pub use agents_text::{
+    Readable, clean, full_text, plan_model_error, readable, record_words, safe_start_mode,
+};
 
 /// Most diff lines a card shows (behaviour 8).
 pub const CARD_LINES: usize = 400;
@@ -64,6 +70,10 @@ pub enum AgentsEvent {
     ShowTerminal(String),
     /// A session was started here: the window shows it (`SPEC-0363` behaviour 3).
     Started(String),
+    /// Type `claude setup-token` into a private terminal tab (`SPEC-0368` behaviour 12a).
+    OpenTokenTerminal,
+    /// Close the private terminal tabs, which still show the token (behaviour 12a).
+    CloseTokenTerminal,
 }
 
 /// What runs and would end with the window, for the questions on closing and quitting
@@ -103,7 +113,7 @@ pub fn claude_acp_label(plan: ferris_idea_core::ClaudePlanMode) -> &'static str 
 }
 
 /// Whether a found or configured agent is the Claude Code ACP adapter.
-fn is_claude_acp(command: &Path) -> bool {
+pub(crate) fn is_claude_acp(command: &Path) -> bool {
     command
         .file_name()
         .is_some_and(|n| n.to_string_lossy() == "claude-code-acp")
@@ -194,6 +204,14 @@ pub struct AgentsView {
     confirm_mode: Option<String>,
     /// A plan session waiting for the configuration question.
     claude_question: Option<ClaudeQuestion>,
+    /// The card that assigns the Claude Agent's sign-in token (`SPEC-0368` v2.4 behaviour 39a).
+    token_card: Option<claude_token_card::TokenCard>,
+    /// The sheet opened a private terminal tab for the token (`SPEC-0368` behaviour 12a).
+    token_tab_open: bool,
+    /// The Connect sheet is drawn over Settings, not in this window (the project owner, 2026-12-14).
+    token_sheet_over_settings: bool,
+    /// The screens of the confined terminals started here (`SPEC-0357` v5.9 behaviour 35).
+    confined: confined::Screens,
     _poll: gpui::Task<()>,
 }
 
@@ -218,6 +236,9 @@ struct ClaudeQuestion {
     safe: bool,
     mine: ferris_idea_ai::claude_config::Found,
     project: ferris_idea_ai::claude_config::Found,
+    /// The assigned vault entry's handle and value for this start (`SPEC-0368` v2.4 behaviour
+    /// 39a); wiped when the question is dropped.
+    token: Option<(String, crate::claude_token::Secret)>,
 }
 
 /// The agent id of plan sessions in the host (`SPEC-0368`; `ai_sessions` kind `claude_plan`).
@@ -249,7 +270,7 @@ fn state_words(s: AgentState) -> &'static str {
 
 /// Agent text as it may be shown: terminal control codes taken out, then secrets masked
 /// (behaviour 6, v4.1 behaviour 29).
-fn masked(text: &str) -> String {
+pub(crate) fn masked(text: &str) -> String {
     ferris_idea_ai::context::mask_secrets(&clean(text)).0
 }
 
@@ -344,6 +365,10 @@ impl AgentsView {
             picker: None,
             confirm_mode: None,
             claude_question: None,
+            token_card: None,
+            token_tab_open: false,
+            token_sheet_over_settings: false,
+            confined: confined::Screens::default(),
             _poll: poll,
         };
         v.reload();
@@ -388,6 +413,10 @@ impl AgentsView {
                 .into_iter()
                 .map(|s| (s.id, s.output_seq, s.turns, s.state)),
         );
+        let shown = self.read_confined();
+        if shown && now == self.seen {
+            cx.notify();
+        }
         if now != self.seen {
             self.seen = now;
             if self.selected.is_none() {
@@ -557,6 +586,54 @@ impl AgentsView {
         cx.notify();
     }
 
+    /// The name and the record in words of configured agent `agent` (`SPEC-0348` v9.3
+    /// behaviour 59).
+    pub fn described(&self, agent: &str) -> Option<(String, String)> {
+        let d = self.config.config.get(agent)?;
+        Some((
+            d.name.clone().unwrap_or_else(|| d.id.clone()),
+            record_words(d),
+        ))
+    }
+
+    /// Whether configured agent `agent` is a headless CLI (`SPEC-0348` v9 behaviour 55).
+    pub fn is_headless(&self, agent: &str) -> bool {
+        self.config
+            .config
+            .get(agent)
+            .is_some_and(|d| d.adapter.headless.is_some())
+    }
+
+    /// Starts the headless CLI `agent` with `text` as its one prompt (`SPEC-0348` v9.3 behaviour
+    /// 59): no Ferris IDEA tools, no vault values, no shared configuration (behaviour 58). Whether
+    /// it started; an empty `text` starts nothing.
+    pub fn start_headless(&mut self, agent: &str, text: &str, cx: &mut Context<Self>) -> bool {
+        self.reload();
+        let text = text.trim();
+        let started = match (&self.config.problem, self.config.config.get(agent).cloned()) {
+            _ if text.is_empty() => return false,
+            (Some(p), _) => Err(format!("Nothing can be started: {p}")),
+            (None, None) => Err(format!("`{agent}` is not in agent-host.toml")),
+            (None, Some(def)) => host::plan(&def, &self.root, |n| std::env::var_os(n))
+                .and_then(|plan| {
+                    self.host
+                        .start_headless(&def, plan, self.config.config.max_agents, text)
+                })
+                .map_err(|e| format!("Starting {} failed: {e}", def.id)),
+        };
+        let ok = started.is_ok();
+        match started {
+            Ok(id) => {
+                self.note = None;
+                self.select(&id, cx);
+                cx.emit(AgentsEvent::Started(id));
+            }
+            Err(e) => self.note = Some(e),
+        }
+        cx.notify();
+        ok
+    }
+
     /// The settings folder's file beside the grant file with `name` (the same prefix, as tests
     /// name their files).
     fn settings_file(&self, name: &str) -> Option<PathBuf> {
@@ -593,25 +670,50 @@ impl AgentsView {
         }
         let safe = !ferris_idea_core::trust::allows_project_code(&self.root);
         let root = self.root.clone();
+        let token_source = self.token_source(cx);
         self.note = Some("Checking Claude Code…".into());
         cx.notify();
         let task = cx.background_executor().spawn(async move {
             use ferris_idea_ai::claude_config::{Level, read};
             let status = ferris_idea_ai::claude_plan::check_now(&configured);
+            // The assigned entry's value for this one start (SPEC-0368 v2.4 behaviour 39a).
+            let token = token_source.and_then(|(source, handle)| {
+                let handle = handle?;
+                Some(source.value(&root, &handle).map(|v| (handle, v)))
+            });
             (
                 status,
                 read(Level::Mine, &root),
                 read(Level::Project, &root),
+                token,
             )
         });
         cx.spawn(async move |this, cx| {
-            let (status, mine, project) = task.await;
+            let (status, mine, project, token) = task.await;
             let _ = this.update(cx, |this, cx| {
                 if let Some(r) = status.check.reason() {
                     this.note = Some(format!("{} {}", r.sentence(), r.fix()));
                     cx.notify();
                     return;
                 }
+                // A start without a usable token never reaches the host: the sheet opens and the
+                // start continues after Save and Connect (`SPEC-0368` v2.5 behaviour 39a).
+                let token = match token {
+                    Some(Err(e)) => {
+                        this.note = Some(format!("The Claude Agent's sign-in token: {e}"));
+                        this.open_claude_token_card_for_start(chat, Some(e), cx);
+                        return;
+                    }
+                    Some(Ok(t)) => Some(t),
+                    None => {
+                        if host::claude_adapter::TOKEN_REQUIRED && this.token_source(cx).is_some() {
+                            this.note = None;
+                            this.open_claude_token_card_for_start(chat, None, cx);
+                            return;
+                        }
+                        None
+                    }
+                };
                 let Ok(program) = status.check.program.map(|p| p.path) else {
                     return;
                 };
@@ -625,6 +727,7 @@ impl AgentsView {
                     safe,
                     mine,
                     project,
+                    token,
                 };
                 match ferris_idea_ai::claude_config::decide(
                     &question.mine,
@@ -708,10 +811,7 @@ impl AgentsView {
             rights.push("network");
         }
         let me = std::env::current_exe().unwrap_or_default();
-        let folder = std::env::temp_dir().join(format!(
-            "ferris-idea-claude-plan-{}",
-            ferris_idea_core::random::uuid_v4()
-        ));
+        let folder = ferris_idea_ai::claude_plan::session_folder();
         let mut args = vec![
             "claude-acp".to_owned(),
             "--program".into(),
@@ -743,6 +843,9 @@ impl AgentsView {
         // Claude Code runs in the process sandbox like every hosted agent (SPEC-0368 S9): its
         // session folder is a sandbox root, so it exists (0700) before the start.
         let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+        // The sign-in token goes to the host as `CLAUDE_CODE_OAUTH_TOKEN`, named by its handle
+        // (SPEC-0368 v2.4 behaviour 39a).
+        let oauth = host::claude_adapter::OAUTH_TOKEN_VAR;
         let def = host::AgentDef {
             id: CLAUDE_PLAN_AGENT.into(),
             name: Some("Claude Agent".into()),
@@ -750,8 +853,13 @@ impl AgentsView {
             args,
             env: Vec::new(),
             sandbox: ferris_idea_ai::claude_plan::sandbox(&folder, home.as_deref()),
-            env_from_vault: Default::default(),
+            env_from_vault: q
+                .token
+                .iter()
+                .map(|(handle, _)| (oauth.to_owned(), handle.clone()))
+                .collect(),
             worktree: true,
+            adapter: Default::default(),
         };
         let max = (crate::appearance::ide_settings(cx)
             .ai
@@ -759,7 +867,20 @@ impl AgentsView {
             + 8;
         let started = private_folder(&folder)
             .and_then(|()| host::plan(&def, &self.root, |n| std::env::var_os(n)))
-            .and_then(|plan| self.host.start(&def, plan, max));
+            .and_then(|mut plan| {
+                if let Some((_, value)) = &q.token {
+                    plan.vault_env.insert(oauth, value.expose())?;
+                }
+                // SPEC-0348 v5.7 behaviour 45 for the Claude Agent too (SPEC-0346 v3 behaviour
+                // 19): the project's rules and skills with the first prompt, hooks only from a
+                // project the person trusted explicitly.
+                plan.shared_config = Some(ferris_idea_ai::agent_config::for_hosted_agent(
+                    &self.root,
+                    self.config.config.passes_shared_config(&def.id),
+                    !q.safe,
+                ));
+                self.host.start(&def, plan, max)
+            });
         if started.is_err() {
             let _ = std::fs::remove_dir_all(&folder);
         }
@@ -1244,11 +1365,16 @@ impl AgentsView {
                 div().flex().child(
                     crate::metrics::button("agents-start-claude-code", "Start in terminal", true)
                         .relative()
-                        .semantics(button_node(
-                            "Start Claude Code in a terminal",
-                            "agents-start-claude-code".into(),
-                            Effect::Run,
-                        ))
+                        // Claude Code runs there outside the sandbox: only the person starts it
+                        // (ADR-0013 rule 4).
+                        .semantics(
+                            button_node(
+                                "Start Claude Code in a terminal",
+                                "agents-start-claude-code".into(),
+                                Effect::Trust,
+                            )
+                            .reserved(Reserved::Decision),
+                        )
                         .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
                             this.start_claude_code(cx)
                         })),
@@ -1265,7 +1391,12 @@ impl Render for AgentsView {
     /// line of the conversation (`SPEC-0363` behaviour 1; the request dock of r2 replaces it):
     /// the note, the needs-you block with the approval cards, the options and the newest turn's
     /// changes.
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !self.token_sheet_over_settings
+            && let Some(focus) = self.take_claude_token_focus()
+        {
+            window.focus(&focus);
+        }
         let pal = Palette::current();
         let snapshot = self.selected_snapshot();
         // The options keep their height above the status line; what the session asks of the
@@ -1280,6 +1411,9 @@ impl Render for AgentsView {
             .flex_col()
             .gap_1()
             .when_some(self.claude_question_card(cx), |d, card| d.child(card))
+            .when(!self.token_sheet_over_settings, |d| {
+                d.when_some(self.claude_token_card(cx), |d, card| d.child(card))
+            })
             .when_some(self.note.clone(), |d, n| {
                 // Agent words in a note are summarised like all agent text (v4.1 behaviour 34).
                 let n = readable(&masked(&n)).summary;

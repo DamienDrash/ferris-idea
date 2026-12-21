@@ -41,7 +41,7 @@ pub struct SafeDeleteArgs {
     pub path: String,
     /// 0-based line of the symbol (its declaration or a usage).
     pub line: u64,
-    /// 0-based character in the line (Unicode scalar values).
+    /// 0-based character (Unicode scalar values).
     pub character: u64,
     /// Only report the declaration, the usages and the text after the deletion (default true).
     pub dry_run: Option<bool>,

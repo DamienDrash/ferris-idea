@@ -122,7 +122,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Search the Python package index (PyPI) by package name: exact name first, then names starting with the query, then names containing it (normalised, at most 50), each with the version installed in the selected environment. The name list is downloaded once into the user cache and refreshed weekly. Needs the user-granted `http` right."
+        description = "Search the Python package index (PyPI) by package name: exact name first, then names starting with the query, then names containing it (normalised, at most 50), each with the version installed in the selected environment. The name list is downloaded once into the user cache and refreshed weekly. Needs the `http` right."
     )]
     pub(crate) async fn python_search_packages(
         &self,
@@ -226,7 +226,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Create a Python virtual environment in the workspace (`<base> -m venv <path>`, path default `.venv`) from the selected interpreter or its base, and choose it. dry_run defaults to true and returns the command; dry_run=false runs it (needs the user-granted `run` right), saves the new interpreter as the workspace's choice and returns the outcome. An existing folder is refused. Logged in `.ferris-idea/agent-log.jsonl`."
+        description = "Create a Python virtual environment in the workspace (`<base> -m venv <path>`, path default `.venv`) from the selected interpreter or its base, and choose it. dry_run defaults to true and returns the command; dry_run=false runs it (needs the `run` right), saves the new interpreter as the workspace's choice and returns the outcome. An existing folder is refused. Logged."
     )]
     pub(crate) async fn python_create_venv(
         &self,

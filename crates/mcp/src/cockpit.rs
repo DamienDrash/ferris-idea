@@ -18,7 +18,12 @@ use serde_json::{Value, json};
 use crate::effects::{Dry, Reach, ToolEffect, tool};
 use crate::{IdeServer, json_result, unix_time};
 
+pub mod costs;
+pub mod databases;
 pub mod github;
+pub mod github_events;
+pub mod portfolio;
+pub mod success;
 pub mod work;
 
 /// The row of `project_cockpit` in the effects table (`SPEC-0053` v8 behaviour 13): it changes
@@ -29,7 +34,7 @@ pub(crate) const TOOL_EFFECTS: &[ToolEffect] = &[
 ];
 
 /// The tiles in their order (behaviour 3; v2 adds `flow`, `agents` and `pull_requests`).
-pub const TILES: [&str; 10] = [
+pub const TILES: [&str; 11] = [
     "tests",
     "build",
     "coverage",
@@ -39,6 +44,7 @@ pub const TILES: [&str; 10] = [
     "delivery",
     "flow",
     "agents",
+    "databases",
     "pull_requests",
 ];
 /// Bounds and default of `period_days` (behaviour 1).
@@ -146,6 +152,12 @@ pub struct Inputs<'a> {
     pub github: Option<&'a ferris_idea_core::cockpit_settings::GitHub>,
     /// The pull request snapshot file (v2 behaviour 15).
     pub pull_snapshot: Option<&'a Path>,
+    /// The settings folder whose `sql-history` holds the query histories (v5 behaviour 34).
+    pub sql_history: Option<&'a Path>,
+    /// The run time from which a statement counts as slow, in milliseconds (v5 behaviour 34).
+    pub slow_ms: u32,
+    /// The project's budget (v5 behaviour 30).
+    pub budget: Option<&'a ferris_idea_core::cockpit_settings::Budget>,
 }
 
 impl Inputs<'_> {
@@ -1038,8 +1050,7 @@ pub fn delivery_tile(i: &Inputs<'_>) -> Tile {
 pub fn not_available() -> Value {
     json!([
         {"kpis": "incidents in the DORA keys (failures linked to a deployment)", "reason": "v2 counts incidents in the flow tile only"},
-        {"kpis": "agents: success rate, cost and budget", "reason": "needs change sets linked to work items and priced usage (ROADMAP M19.7, M19.10)"},
-        {"kpis": "databases: connections in use, slow queries", "reason": "not in this version"},
+        {"kpis": "databases: the server's own statistics and load", "reason": "they need a connection; the tile opens none (SPEC-0351 v5)"},
     ])
 }
 
@@ -1059,6 +1070,7 @@ pub fn tile(i: &Inputs<'_>, id: &str) -> Tile {
         "git" => git_tile(i),
         "flow" => work::flow_tile(i),
         "agents" => work::agents_tile(i),
+        "databases" => databases::databases_tile(i),
         "pull_requests" => work::pull_requests_tile(i),
         _ => delivery_tile(i),
     }
@@ -1091,7 +1103,19 @@ pub fn cockpit_with(
             t
         })
         .collect();
-    let hints = ferris_idea_core::cockpit_settings::hints(&chosen, thresholds);
+    let mut hints = ferris_idea_core::cockpit_settings::hints(&chosen, thresholds);
+    // The budget's hint says what was spent of what (v5 behaviour 31).
+    for h in &mut hints {
+        if h.tile == "agents" && h.value == "budget_share" {
+            let budget = chosen
+                .iter()
+                .find(|t| t["id"] == "agents")
+                .map(|t| &t["values"]["budget"]);
+            if let Some(text) = budget.and_then(costs::budget_sentence) {
+                h.text = text;
+            }
+        }
+    }
     json!({
         "as_of": i.as_of,
         "period_days": i.period_days,
@@ -1128,6 +1152,12 @@ fn compute_saved(
     let store = grant_file.map(|g| ferris_idea_core::tickets::workspace_store(g, root).0);
     let loaded = store.as_ref().map(ferris_idea_core::tickets::Store::load);
     let sessions = grant_file.map(ferris_idea_core::session_history::history_dir);
+    // The query histories lie in the settings folder beside the grant file (SPEC-0093 v3
+    // behaviour 13, SPEC-0351 v5 behaviour 34).
+    let config = grant_file
+        .and_then(Path::parent)
+        .map(Path::to_path_buf)
+        .or_else(ferris_idea_core::user_config_dir);
     let i = Inputs {
         root,
         test_history: history,
@@ -1144,9 +1174,22 @@ fn compute_saved(
         inbox_open: Some(inbox_open(grant_file, root)),
         github: call.saved.github.as_ref(),
         pull_snapshot: snapshot.as_deref(),
+        sql_history: config.as_deref(),
+        slow_ms: call.saved.slow_ms.unwrap_or(databases::SLOW_MS.2),
+        budget: call.saved.budget.as_ref(),
     };
     let names: Vec<&str> = call.tiles.iter().map(String::as_str).collect();
-    cockpit_with(&i, &names, call.series, &call.saved.thresholds)
+    // A budget without a threshold of its own gives its hint at 100 per cent (v5 behaviour 31).
+    let mut thresholds = call.saved.thresholds.clone();
+    if call.saved.budget.is_some() {
+        thresholds.entry("agents.budget_share".into()).or_insert(
+            ferris_idea_core::cockpit_settings::Threshold {
+                min: None,
+                max: Some(100.0),
+            },
+        );
+    }
+    cockpit_with(&i, &names, call.series, &thresholds)
 }
 
 /// The number of open items of the agent inbox of `root` with the ticket store beside
@@ -1255,7 +1298,7 @@ pub struct ProjectCockpitArgs {
 #[tool_router(router = cockpit_router, vis = "pub(crate)")]
 impl IdeServer {
     #[tool(
-        description = "Read-only project cockpit, computed locally (nothing sent). Tiles: `tests`, `build`, `coverage`, `inspections`, `dependencies` (lock files against a local OSV copy, never downloaded), `git`, `delivery` (DORA metrics from tags matching `deploy_tags`), `flow` (throughput, lead and cycle time, WIP, blocked, flow efficiency, incidents from the tickets' event logs), `agents` (sessions, tool calls, errors, refusals, failed gates from the session history; `inbox_open`) and `pull_requests` (from the snapshot of a connected GitHub repository; off until connected with cockpit_settings). Each tile has its definition and sources, or `not_enough_data` with a reason instead of a guess; `series` adds weekly points; `hints` name values beyond the thresholds of cockpit_settings; `not_available` names KPIs awaiting other data. Tiles, period and tags default to the saved choice. `as_of` and `period_days` (1 to 365) make it deterministic. Ticket keys only, no ticket text. Needs no right."
+        description = "Read-only project cockpit, computed locally (nothing sent). Tiles: `tests`, `build`, `coverage`, `inspections`, `dependencies` (lock files against a local OSV copy, never downloaded), `git`, `delivery` (DORA metrics from tags matching `deploy_tags`), `flow` (throughput, lead and cycle time, WIP, blocked, flow efficiency, incidents from the tickets' event logs), `agents` (sessions, tool calls, errors, refusals, failed gates from the session history; `inbox_open`; `success_rate` per agent from the outcomes of its change sets: kept of kept, rejected and undone, null without a decided set), `databases` (the workspace's connection profiles and their query history in the period: statements, failed, slow from `slow_ms`, median run time, the slowest by first keyword only; never statement text) and `pull_requests` (from the snapshot of a connected GitHub repository; off until connected with cockpit_settings). Each tile has its definition and sources, or `not_enough_data` with a reason instead of a guess; `series` adds weekly points; `hints` name values beyond the thresholds of cockpit_settings; `not_available` names KPIs awaiting other data. Tiles, period and tags default to the saved choice. `as_of` and `period_days` (1 to 365) make it deterministic. Ticket keys only, no ticket text. Needs no right."
     )]
     pub(crate) async fn project_cockpit(
         &self,

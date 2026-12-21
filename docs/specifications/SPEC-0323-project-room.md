@@ -1,6 +1,21 @@
 # SPEC-0323: Project room on the server (first slice of M6.15)
 
-- **Version:** 13 · **Date:** 2026-11-25 (v13: following someone into their run: the window
+- **Version:** 17 · **Date:** 2026-12-21 (v17: joining over the paired channel and debugging
+  together: a room link may name a paired host by the hash of its pairing key, a link never pairs
+  or pins, the device is the person and its rights cap the link's role; the owner of a debug
+  session shares it read-only or for control, members watch what the adapter sends, and members
+  with the `debug` right step, pause, continue, inspect and evaluate through `dap.request`, every
+  such call audited, breakpoints and the end of the session staying the owner's; behaviours
+  83–90, AK-55 to AK-59); 2026-12-20 (v16: undo per person survives a restart of the
+  backend: undo and redo entries name the step they reverse, and a backend that loads a room
+  rebuilds every person's steps from the journal; behaviour 82, AK-54); 2026-12-20 (v15: links, roles, presence and guests made safer
+  for a room that lives on the server: every link ends, 1 day by default and at most 30 days, a
+  stored link without an end ends 30 days after it was made; no link hands out `admin`; a
+  presence document is a path inside the project; an agent's name holds no control character;
+  guests see no ports of the host; the honest statement names the web path; behaviours 17, 27,
+  77–81, AK-49 to AK-53); 2026-12-16 (v14: the team memory file
+  `.ferris-idea/memory/team.toml` (SPEC-0343 v7, ROADMAP M14.6) is shared like any project file,
+  the rest of `.ferris-idea/` stays local; behaviour 76, AK-48); 2026-11-25 (v13: following someone into their run: the window
   tells of other members' runs in the status line, and a run started by the person followed opens
   read-only in the Run tool window; behaviour 75, AK-47); 2026-11-25 (v12: a measured latency budget for typing together:
   another person's keystroke reaches a window's replica within 100 ms at the 95th percentile,
@@ -149,7 +164,7 @@ comes from a role, and a link hands out a role.
 
 17. A link names a role and an audience and comes with a random secret of 256 bits. The secret is
     shown once, only to the admin creating it; the server keeps only its SHA-256 hash, and it never
-    appears in logs, the audit file or the journal. A link can be revoked and can expire; expiry and
+    appears in logs, the audit file or the journal. A link can be revoked and (v15) always expires (behaviour 77); expiry and
     revocation take effect within one second for guests already in the room. [GEN, ADR-0025]
 18. Audience `organisation` (the default, with role `viewer` by default): whoever joins must be
     authenticated by the server: its own SSH users and its paired devices. With a link such a person
@@ -213,7 +228,12 @@ comes from a role, and a link hands out a role.
     authenticated (SSH with post-quantum key exchange, or the paired Noise channel with ML-KEM and
     X25519), and a room is end-to-end only in the sense that the server is the user's own. This slice
     stores the journal unencrypted at rest under owner-only permissions; encryption at rest with
-    the customer's key belongs to M18.6. Product and docs must not claim more. [GEN, ADR-0025]
+    the customer's key belongs to M18.6. Product and docs must not claim more. (v15) The same
+    holds on every later path: the room's server is the one ordering authority for every change,
+    so it must read every change in plain text; a browser reaches it over TLS 1.3 with the hybrid
+    post-quantum exchange `X25519MLKEM768` (ADR-0025 §1, SPEC-0325), which protects the way to the
+    server and not against the server. No text, button or document calls a room end-to-end
+    encrypted. [GEN, ADR-0025]
 
 ### Protocol and tools
 
@@ -644,6 +664,122 @@ comes from a role, and a link hands out a role.
     with an odd run id (not `r` and digits, at most 16 characters), a missing part or the
     window's own client is ignored; control characters in names are shown as spaces. [GEN]
 
+76. **(v14) What the room leaves out.** Changes under `.git`, `target`, `node_modules` and
+    `.ferris-idea`, and the editors' temporary save files, are local and never room changes, with
+    one exception: the team memory file `.ferris-idea/memory/team.toml` (SPEC-0343 v7 behaviour
+    23) is a project file like any other, ordered, undone per person and kept in the room's
+    history. [GEN]
+### Links, presence and guests on a server room (v15)
+
+77. **Every link ends.** A link of audience `organisation` lasts `ttl_seconds` from 1 second to
+    30 days (2 592 000 seconds), 1 day (86 400 seconds) when not given; zero, more, or a value
+    that is not a whole number is refused as `invalid`, never shortened. Anonymous links keep
+    behaviour 19 (24 hours by default, at most 7 days). A link stored without an end by an earlier
+    version ends 30 days after it was made. A link is a bearer secret that may be forwarded, and
+    a room lives on the server without anyone watching it, so a link without an end would admit
+    people long after its purpose (the backend now holds the rule the Share dialog keeps since
+    v6, IMP-0507). [GEN, ADR-0025]
+78. **No link hands out `admin`.** `room.share` with role `admin` is refused as `invalid` with
+    the hint that an admin makes a member admin with `room.set_role`, naming the person.
+    Whoever held an admin link could make further links, change every role and remove people;
+    that right goes only to a person an admin names. Links hand out `viewer`,
+    `commenter`, `editor` and `runner`; a person's role stays capped by the channel
+    (behaviour 13) and, for a signed-in person, by the step-up of SPEC-0385 behaviour 24.
+    A stored admin link of an earlier version admits as `runner`. [GEN, ADR-0044]
+79. **A presence names a document inside the project.** The room refuses a presence update as
+    `invalid` (it reaches nobody) whose `doc` is not empty and is not a relative path inside the
+    project: a root, a drive, a `.` or `..` part, a backslash or a control character. The window
+    already opens only such paths (behaviour 34); the room now checks it for every client, so no
+    participant can hand the others a path outside the project. [GEN]
+80. **An agent's name is a name.** `room.join` with `agent` takes 1 to 64 bytes without a control
+    character and without `>`; anything else is `invalid`. The name is shown to everyone in the
+    room. [GEN]
+81. **Guests see no ports.** Listening ports name the members' processes (number, program,
+    process id): runtime state like runs and terminals (behaviour 69). `port.detected` and
+    `port.gone` never reach a guest, and a guest's `port.*` call is `not_granted`, like
+    `notice.list` (behaviour 21a). Members keep what their role allows. [GEN]
+
+### Undo across restarts (v16)
+
+82. **Undo per person survives a restart.** The room lives without anyone in it and outlives the
+    backend process (behaviour 1), so a person's undo does too. An entry made by `room.undo`
+    carries `undo_of`, the group it takes back; one made by `room.redo` carries `redo_of`, the
+    group it brings back. A backend that loads a room replays its journal in order and rebuilds
+    every person's undo and redo steps as they stood: each undo or redo group first takes the
+    step it reversed off its stack, then every group goes where behaviours 8 and 9 put it. After
+    a restart of `ferris-idea serve`, or with a new `--stdio` session, a person's undo and redo
+    therefore go on with their own work from before, within the journal's retention
+    (behaviour 26); other people's later work stays as in behaviour 8. Typing that continues
+    after a restart starts a new group. Revisions belong to one backend's document store, so a
+    step whose document was last changed under an earlier backend is applied to the text the
+    document has now, and only when that text is the one the newest entry left (its hash);
+    otherwise the file changed while no backend was watching, and the undo or redo is refused as
+    `conflict` with nothing changed and the step kept, as a restore across such a gap is
+    (behaviour 25). [GEN]
+
+### Joining over the paired channel (v17)
+
+83. **A link to a paired host.** A room on a host reached over the paired channel (`ferris-idea
+    serve --pair`, SPEC-0321) has links of a second form:
+    `ferris-idea://room/<room>?pair=<key>&path=<folder>&role=<role>&expires=<end>#<secret>`, `pair`
+    being the SHA-256 of the host's static key of the paired channel as 64 lowercase hex digits. It
+    is the whole hash, not the 16-digit fingerprint of the device lists, so a link never names a
+    key by a prefix that another key could share. The link carries no address: the joiner reaches
+    the host by the path it paired. It is read as behaviour 46 (length, duplicate and unknown
+    parts, room, folder, end, secret); `pair` must be 64 hex digits, a link with both `pair` and
+    any of `host`, `port` or `fp` is refused, and so is the role `admin` (behaviour 78). The secret
+    stays a bearer secret as behaviour 47: masked in every text but the link itself. [GEN, STD]
+84. **A link never pairs.** Joining with such a link needs the host already paired on this device
+    (code and six digits, SPEC-0321, ADR-0025 §2). The joiner looks among its paired hosts for one
+    whose pinned key has the link's hash; with none, the join is refused before anything connects
+    ("this device is not paired with the room's host"), and the link adds or changes no pin. Of
+    several paths pinning that key (direct, SSH, relay) the first one listed is taken: the Noise
+    handshake proves that the far side holds the pinned key, so the path never changes whom the
+    joiner reaches. [GEN, ADR-0025]
+85. **The device is the person.** Over the paired channel the person in the room is the device,
+    `device:<fingerprint>` of the key the handshake authenticated; the device's chosen name is only
+    its shown name (behaviour 18). Its role is the link's (at most `runner`, behaviour 78), capped
+    by the rights the host granted the device at pairing (behaviour 13): a device with `view`,
+    `edit` and `vcs-write` holding a `runner` link is an `editor`, one with every right is a
+    `runner`, and none becomes `admin` through a link. [GEN, ADR-0025 §4]
+86. **Joining.** The joiner opens the link's folder over that path with its own device key and calls
+    `room.join` with the whole link before anything else; a room whose id differs from the link's is
+    left at once and the join refused (as behaviour 50). The room's refusals are those of behaviour
+    51. Nothing new listens: the paired listener is the one `ferris-idea serve --pair` already runs,
+    on its loopback address unless its owner chose otherwise (ADR-0025 §1b). [GEN, ADR-0025]
+
+### Debugging together (v17)
+
+87. **A debug session is shared by its owner only.** `dap.share` (`debug` right, audited) sets one
+    of the caller's own debug sessions (`SPEC-0322`) to `off` (the default), `read` or `control`.
+    `dap.list` (any member) lists the caller's own sessions and the other members' sessions that
+    are not `off`, each with `session`, `adapter`, `mode`, `own` and, for another member's, `by` and
+    `client`. A change of the mode sends `room.debug` with `session`, `adapter`, `by`, `client` and
+    `mode` to the other members (never to guests). [GEN]
+88. **Watching is reading.** A member of the room (any role from `viewer`) may `dap.watch` another
+    member's shared session: a stream of everything the adapter sends (its events and its answers
+    to the owner's requests), from the offset given as `from`, else from the moment of the call,
+    read-only: nothing the watcher writes on it reaches the adapter. A watcher that stops reading
+    is closed with `too slow` as behaviour 72; setting `off` closes every watcher's stream at once.
+    Guests get `not_granted`, as for runs and terminals (behaviour 69). [GEN]
+89. **Acting needs the role and the owner's consent.** `dap.request` (`debug` right, so the room
+    role `runner` or `admin`; audited with the person's name and the command) sends one request of
+    the Debug Adapter Protocol to another member's session while its mode is `control`, checked at
+    every call; `read` and `off` are `not_granted`. The commands are `continue`, `next`, `stepIn`,
+    `stepOut`, `pause`, `threads`, `stackTrace`, `scopes`, `variables`, `source`, `exceptionInfo`
+    and `evaluate`, with `arguments` an object of at most 64 KiB. Every other command is
+    `invalid`: breakpoints, changing values, restarting and ending the session stay the owner's,
+    as resizing and closing a terminal do (behaviour 71). The host numbers the request from a range
+    of sequence numbers the owner's client does not reach (from 2^30), writes it to the adapter
+    only between two of the owner's messages, and answers the call with the adapter's response;
+    that response reaches neither the owner nor the watchers, while the events the request causes
+    (stopped, continued, output) reach everyone. Without a response within 10 seconds the call is
+    `unavailable`. A request to one's own session is `invalid`: the owner uses the session's
+    stream. [GEN, STD (DAP), ADR-0025 §4]
+90. **No new way in.** Watching and acting use the member's own session on the channel it already
+    has (SSH or the paired channel). No port is opened for them, and an adapter's port stays on the
+    host's loopback and is never forwarded (`SPEC-0322`, `ADR-0025` §6). [GEN, ADR-0025]
+
 ## Acceptance criteria
 
 - **AK-1** Given two clients and an agent editing concurrently, with disk changes and a change set in between, then all replicas and the server have the same text and hash, and the journal lists every change in one order.
@@ -684,6 +820,59 @@ comes from a role, and a link hands out a role.
 - **AK-45** (v11) Given a room, members hear `room.run` on start and end of another's run and `room.term` on a sharing change; guests hear neither. `room_runs` lists runs and shared terminals through the session and refuses `stop` without the user-granted `run` right.
 - **AK-46** (v12) Given two members of one room on one backend, each with a replica of a.txt, 200 single-character edits of one at typing pace reach the other's replica with a 95th percentile of at most 100 ms, and both replicas end with the same text.
 - **AK-47** (v13) Given a room's status and `room.run` notifications, the model's note names the person and the run, a run is to be watched only when its owner is followed and it started, and malformed notifications and the window's own runs give nothing; given a real remote project window following a second participant, the run that participant starts shows its output in the window's Run tool window, and a run started while nobody is followed shows only the note.
+- **AK-48** (v14) `crates/session/src/room/mod.rs`: `the_team_memory_file_is_shared`: a change
+  of `.ferris-idea/memory/team.toml` from outside is a room change; other paths under
+  `.ferris-idea/` stay local (behaviour 76).
+
+- **AK-49** (v15) `crates/session/src/room/access.rs`: `every_link_ends_and_none_hands_out_admin`:
+  an organisation link without `ttl_seconds` ends after 1 day, one of 30 days is accepted, zero
+  and 30 days plus one second are refused, a role `admin` is refused, a stored link without an end
+  stops admitting 30 days after it was made, and a stored admin link admits as `runner`.
+- **AK-50** (v15) `crates/session/tests/it/room.rs`: `links_end_and_never_make_an_admin`: over
+  real sessions, `room.share` answers an end one day ahead without `ttl_seconds`, refuses
+  `admin` and a lifetime above 30 days, and a person joining with the link is no admin.
+- **AK-51** (v15) `crates/session/tests/it/room.rs`: `presence_names_only_paths_inside_the_project`:
+  an absolute path, a `..` part, a backslash or a control character in `doc` is `invalid` and
+  reaches nobody; a relative path arrives.
+- **AK-52** (v15) `crates/session/tests/it/room.rs`: `agent_names_hold_no_control_characters`: an
+  agent name with a control character, an empty one and one over 64 bytes are `invalid`.
+- **AK-53** (v15) `crates/session/tests/it/room.rs`: `guests_see_no_ports`: a broadcast
+  `port.detected` reaches the owner and a member but not a guest, and a guest's `port.list` is
+  `not_granted`.
+- **AK-54** (v16) `crates/session/tests/it/room.rs`: `undo_per_person_survives_a_restart`: the
+  owner changes b.txt and then a.txt twice, another person changes a.txt in between, and the
+  owner undoes the last change; after the backend ends, b.txt is rewritten from outside and a new
+  backend loads the room: the owner's redo brings the last change back, two undos take back both
+  of the owner's changes of a.txt, the next undo (of b.txt) is refused as `conflict` and changes
+  nothing, the other person's undo takes back only theirs, and the journal names the undo and
+  redo steps.
+
+- **AK-55** (v17) `crates/remote/src/room_paired.rs`: `a_paired_link_reads_strictly_and_hides_its_secret`:
+  a paired link reads into room, key hash, folder, role and end and back to the same text; a
+  `pair` that is not 64 hex digits, a link with `pair` and `host`, a missing `pair` or folder, an
+  unknown or doubled part and the role `admin` are refused naming the part and never the secret;
+  an ended link is expired; `Debug` and the masked text hold no secret; a link composed from a
+  short link and the host's key reads back the same.
+- **AK-56** (v17) `crates/remote/tests/it/room_paired.rs`: `a_paired_device_joins_a_room_by_link`:
+  over a real paired listener with the Noise handshake, a device granted `view`, `edit` and
+  `vcs-write` joins with a `runner` link as `editor`, the owner sees it as `device:<fingerprint>`;
+  a device with every right joins as `runner`; a window not paired with the host is refused before
+  connecting and keeps no pin; a link naming another key is refused alike.
+- **AK-57** (v17) `crates/host/src/dap/room.rs`: `a_members_request_waits_for_the_owners_message`
+  and `a_members_answer_reaches_only_the_member`: the owner's bytes pass unchanged in any
+  chunking; a member's request is written only between two of the owner's messages; the
+  adapter's response to it is handed to the member and kept out of the shared output, while
+  events and the owner's answers stay in it.
+- **AK-58** (v17) `crates/host/tests/it/room_debug.rs`: `members_watch_a_shared_debug_session_and_only_runners_act`:
+  with an owner, a viewer, a runner and a guest: the session is not listed for others while
+  `off`; `dap.share` by another is refused; with `read` the viewer and the runner watch what the
+  adapter sends and the runner's `dap.request` is `not_granted`; with `control` the runner's
+  `threads` is answered, the answer is not on the owner's stream, the event it causes is, and the
+  audit log names the runner and the command; the viewer's `dap.request` is `not_granted`;
+  `setBreakpoints` and `disconnect` are `invalid`; the guest's list is empty and its watch
+  `not_granted`; `off` closes the watchers' streams.
+- **AK-59** (v17) `crates/host/tests/it/room_debug.rs`: `members_hear_when_a_debug_session_is_shared`:
+  a change of the mode reaches the other members as `room.debug`, never the guest.
 
 - **AK-22** (v6) Given `room.status` and `room.links` answers, the Share model lists the people as in behaviour 41 (self first, sorted, away and "not here", Remove only for an admin at other members), lists only the links in force newest first with their remaining time, maps the role and lifetime choices to `room.share` parameters with an end always set, shows the non-admin text of behaviour 42 and ignores malformed answers.
 - **AK-23** (v6) Given a real remote project window without a room, Start Room creates one and the window shows it; Create Link with Editor and 7 days sends role `editor`, audience `organisation` and 604 800 seconds and shows the link; the clipboard holds nothing of it until Copy is clicked and then holds exactly the link; the link appears in force and Revoke takes it out; the link never appears in the status bar or in `room_presence`; closing and opening the dialog shows no link.
@@ -708,8 +897,8 @@ History in the window (after v9): comparing two chosen points, restoring part of
 a row in the full diff viewer, entries older than the newest 1000, filtering the list per file or
 person, linking rows to Git commits, and the side-by-side comparison with the reference.
 
-In the window (after v7): joining by link over a paired channel (a link naming a paired host and its
-pinned key) and IPv6 literals in links, an optional login name in the Join dialog (until then
+In the window (after v7): joining by link over a paired channel in the Join dialog (v17 reads the
+link and joins in `crates/remote`) and IPv6 literals in links, an optional login name in the Join dialog (until then
 `~/.ssh/config` decides it), anonymous
 links from the dialog (they belong to the web part), changing a person's role in the dialog
 (`room_set_role` does it), following the scroll position rather than the caret, and the side-by-side
@@ -717,8 +906,8 @@ comparison with the reference. The web client and the anonymous path over TLS 1.
 "organisation" means the server's own users and paired devices for now. Encryption at rest (M18.6).
 A long-running or on-demand-woken room service: a room survives on disk and is live in any running
 `ferris-idea serve` (`--pair` runs until stopped; `--stdio` ends with its session). Runtime state per
-person beyond v11 (shared debug sessions, following someone into their run or terminal tab in the
-window, forwarded ports of others), chat, separate branch working states, restoring a range rather
+person beyond v11 and v17 (the shared debug session in the window's Debug tool window, following
+someone into their run or terminal tab in the window, forwarded ports of others), chat, separate branch working states, restoring a range rather
 than a whole file, commits crediting every author (`Co-authored-by`), the peer session from a
 desktop window (after M16), latency over a real network and in the window (v12 budgets the room's
 own part), audio and video.

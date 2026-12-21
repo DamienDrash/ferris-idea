@@ -4,7 +4,7 @@
 //! and judged only from the processes' exit codes and output.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::Instant;
 
@@ -1283,21 +1283,52 @@ pub fn findings_of(reader: Reader, o: &RunOutcome) -> Vec<Finding> {
     }
 }
 
+/// A confinement for every step of a run (`SPEC-0381` v2 behaviour 4a): the command that starts
+/// a program inside the sandbox, put before each step's program (resolved through `PATH`), and
+/// variables set for each step.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Confine {
+    /// The sandbox's own command before the program, e.g. `sandbox-exec -p <profile> --`.
+    pub prefix: Vec<String>,
+    /// Variables each step gets besides its own.
+    pub env: BTreeMap<String, String>,
+}
+
+/// `program` with a path, or found through `PATH`: the first executable file of that name.
+pub fn resolve_program(program: &str) -> Option<PathBuf> {
+    if program.contains('/') {
+        return Some(PathBuf::from(program));
+    }
+    std::env::split_paths(&std::env::var_os("PATH")?)
+        .map(|d| d.join(program))
+        .find(|p| p.is_file())
+}
+
 fn run_config_of(
     root: &Path,
     step: &Step,
     timeout: u64,
     kind: GateKind,
+    confine: Option<&Confine>,
 ) -> Result<RunConfig, String> {
     // A leading bare `python3` is the workspace's selected interpreter (`SPEC-0050` v2), resolved
     // here: the step runs verbatim, so no `${…}` in a file name is ever expanded.
-    let command = crate::python_manage::python_command(root, &step.command, None)?
+    let mut command = crate::python_manage::python_command(root, &step.command, None)?
         .unwrap_or_else(|| step.command.clone());
+    let mut env = step.env.clone();
+    if let Some(c) = confine {
+        let program = command.first().cloned().unwrap_or_default();
+        let found =
+            resolve_program(&program).ok_or_else(|| format!("`{program}` is not found on PATH"))?;
+        command[0] = found.to_string_lossy().into_owned();
+        command.splice(0..0, c.prefix.iter().cloned());
+        env.extend(c.env.clone());
+    }
     Ok(RunConfig {
         name: step.name.clone(),
         command,
         cwd: (step.cwd != ".").then(|| step.cwd.clone()),
-        env: step.env.clone(),
+        env,
         kind: if kind.tests() && step.report.is_some() {
             RunKind::Test
         } else {
@@ -1317,8 +1348,14 @@ fn run_config_of(
 }
 
 /// Runs one step: the process, or why it could not start.
-fn run_step(root: &Path, step: &Step, timeout: u64, kind: GateKind) -> RunOutcome {
-    match run_config_of(root, step, timeout, kind) {
+fn run_step(
+    root: &Path,
+    step: &Step,
+    timeout: u64,
+    kind: GateKind,
+    confine: Option<&Confine>,
+) -> RunOutcome {
+    match run_config_of(root, step, timeout, kind, confine) {
         Ok(c) => crate::run::run_one(root, &c),
         Err(why) => RunOutcome {
             name: step.name.clone(),
@@ -1336,7 +1373,12 @@ fn run_step(root: &Path, step: &Step, timeout: u64, kind: GateKind) -> RunOutcom
     }
 }
 
-fn run_gate(root: &Path, gate: &Gate, baseline: &[Baseline]) -> GateResult {
+fn run_gate(
+    root: &Path,
+    gate: &Gate,
+    baseline: &[Baseline],
+    confine: Option<&Confine>,
+) -> GateResult {
     let started = Instant::now();
     let mut result = GateResult {
         name: gate.name.clone(),
@@ -1350,7 +1392,7 @@ fn run_gate(root: &Path, gate: &Gate, baseline: &[Baseline]) -> GateResult {
     };
     let mut failures: Vec<String> = Vec::new();
     for step in &gate.steps {
-        let o = run_step(root, step, gate.timeout, gate.kind);
+        let o = run_step(root, step, gate.timeout, gate.kind, confine);
         let mut found = findings_of(step.reader, &o);
         for f in &mut found {
             if let Some(file) = &f.file {
@@ -1453,6 +1495,18 @@ pub fn select<'a>(gates: &'a Gates, only: Option<&[String]>) -> Result<Vec<&'a G
 
 /// Runs the gates in order (behaviours 11–14). The verdict comes only from the runs.
 pub fn run_gates(root: &Path, gates: &Gates, selected: &[&Gate], all_tests: bool) -> GatesRun {
+    run_gates_confined(root, gates, selected, all_tests, None)
+}
+
+/// [`run_gates`] with every step started through `confine` when given (`SPEC-0381` v2 behaviour
+/// 4a).
+pub fn run_gates_confined(
+    root: &Path,
+    gates: &Gates,
+    selected: &[&Gate],
+    all_tests: bool,
+    confine: Option<&Confine>,
+) -> GatesRun {
     let mut run = GatesRun {
         passed: false,
         gates: Vec::new(),
@@ -1482,7 +1536,7 @@ pub fn run_gates(root: &Path, gates: &Gates, selected: &[&Gate], all_tests: bool
         } else if let Some(why) = &gate.skip {
             result.reason = Some(why.clone());
         } else {
-            result = run_gate(root, gate, &gates.baseline);
+            result = run_gate(root, gate, &gates.baseline, confine);
             if result.status == GateStatus::Failed && gate.on_failure == OnFailure::Stop {
                 stopped = Some(gate.name.clone());
             }

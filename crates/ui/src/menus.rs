@@ -543,8 +543,20 @@ pub const MENUS: &[(&str, &[Entry])] = &[
             ),
             A("Remote Host", "Remote.ToolWindow"),
             A("SSH Terminal", "Remote.OpenTerminal"),
+            // Paired devices for the window's local project (SPEC-0376 behaviours 1, 11).
+            Sub(
+                "Remote Access",
+                &[
+                    A("Pair a Device…", "Remote.PairDevice"),
+                    A("Devices…", "Remote.Devices"),
+                    A("Turn Remote Access Off", "Remote.AccessOff"),
+                ],
+            ),
             // The emergency stop of UI automation (SPEC-0319 behaviour 37).
             A("Stop UI Automation", "FerrisIDEA.StopUiAutomation"),
+            // The emergency stop of every agent (SPEC-0367 behaviours 4, 5).
+            A("Stop All Agents", "FerrisIDEA.StopAllAgents"),
+            A("Resume Agents", "FerrisIDEA.ResumeAgents"),
             S,
             // The request at the caret of a `.http` file (SPEC-0096 v4 behaviour 7).
             Sub(

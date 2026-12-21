@@ -24,6 +24,8 @@ Own files beside that material (`crates/ui/icons/ferris-idea/`, the `Ferris IDEA
 `crates/ui/themes/IslandsLightScheme.xml`, `crates/ui/keymaps/macos-deviations.json`,
 `vendor/gpui/FERRIS_IDEA.md`) are under the project's licence.
 
+The Android app carries CPython 3.15.3, the official python.org release for Android, with the libraries it contains (OpenSSL, SQLite, libffi, bzip2, xz, zstd, expat). They are not kept in this repository: `scripts/fetch-android-python.sh` fetches them at pinned versions with pinned SHA-256 digests when the app is built, together with their licence texts for the app's licences screen (SPEC-0379).
+
 The Rust dependencies and the native libraries compiled into the binaries are listed with their
 licence texts in [`THIRD-PARTY-NOTICES.md`](../../THIRD-PARTY-NOTICES.md); upstream notices are in
 [`NOTICE`](../../NOTICE). Questions about the licences: [`LICENSING.md`](../../LICENSING.md).

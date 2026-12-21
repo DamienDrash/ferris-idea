@@ -1,6 +1,19 @@
 # SPEC-0351: Project cockpit
 
-- **Version:** 4 · **Date:** 2026-12-04 (v4: Customize in the Cockpit window sets the tiles'
+- **Version:** 8 · **Date:** 2026-12-16 (v8: the `agents` tile answers each agent's success rate
+  from the recorded outcomes of its change sets — kept, rejected or undone — over the period, with
+  "no data" instead of a guess, a threshold on it and the rate on the tile in the window;
+  behaviours 43–46, AK-22, AK-23); 2026-12-15 (v7: the right `portfolio`, off by default and granted
+  only by the person, lets an agent that asks for `scope: all` read every project's numbers by
+  folder name, without the reasons' texts, each such call logged — decided by the Project Owner
+  on 2026-12-15, variant B; behaviour 40, AK-20); 2026-12-14 (v6: the portfolio — one table of the main values and
+  hints of several projects the person chose, each computed with its own saved cockpit; an agent
+  sees only its own workspace's row, and whether a right may widen that is open for the Project
+  Owner's decision; behaviours 37–42, AK-19 to AK-21); 2026-12-14 (v5: the `agents` tile answers the recorded costs per
+  currency and a budget per project with its share spent; a new `databases` tile counts the
+  connections of the workspace and the statements of their query history, which keeps each
+  statement's run time, with the slow ones and without any statement text; behaviours 29–36,
+  AK-15 to AK-18); 2026-12-04 (v4: Customize in the Cockpit window sets the tiles'
   order and the thresholds; `waiting_approvals` counts the approvals the agent sessions of the
   workspace wait for, on every server; Export of the cockpit as CSV or Markdown; behaviours
   25–28, AK-12 to AK-14); 2026-12-01 (v3: the `agents` tile answers `inbox_open`, the number
@@ -20,7 +33,9 @@
   public documentation for listing pull requests; `GEN` (flow metrics as Kanban practice defines
   them: throughput, lead and cycle time, WIP, flow efficiency; DORA
   keys as the DevOps research programme defines them; the OSV format for advisories; LCOV and
-  Cobertura for coverage). No observation of the reference: the reference has no project cockpit.
+  Cobertura for coverage); v5: SPEC-0344 v5 (cost events), SPEC-0093 v3 behaviour 13 (the query
+  history), ADR-0015 (budgets and limits), IMP-0372, `GEN` (ISO 4217 currency codes); v8: SPEC-0340 (change
+  sets, their states and events). No observation of the reference: the reference has no project cockpit.
 - **Feature matrix rows:** none (ROADMAP M20.4, after 1.0; owner's order of 2026-11-18).
 
 ## Purpose
@@ -181,7 +196,8 @@ window set the order and the thresholds, counts waiting approvals and exports th
     Titles are untrusted text and answered as plain text. Nothing else is ever fetched.
     [ADR-0034 decisions 8 and question 5, ADR-0025, ADR-0007, rule 12]
 16. `not_available` keeps only what v2 does not compute: databases, cost and budget, the agent
-    success rate (needs change sets linked to items). [ADR-0034]
+    success rate (needs change sets linked to items). **v8:** the success rate is computed
+    (behaviour 43) and no longer named there. [ADR-0034]
 
 ### Choice, thresholds and time series (v2)
 17. **Tile choice per project:** the person's choice — which tiles in which order,
@@ -252,6 +268,137 @@ window set the order and the thresholds, counts waiting approvals and exports th
 28. Nothing of an export leaves the machine; Copy uses the clipboard and Save the file the person
     chose. [ADR-0007]
 
+### Costs, budget and databases (v5)
+29. **Costs:** the `agents` tile reads the `cost` events (SPEC-0344) of the sessions of behaviour
+    14 and answers `cost`, one entry per currency, in micro-units: `priced` (a price Ferris IDEA
+    knows), `estimated` (the agent's own estimate) and `not_billed` (the agent says the step is not
+    billed per token, as on a subscription), and `input_tokens`, `output_tokens` and
+    `unpriced_steps` (cost events without a price) over all of them. Amounts of different
+    currencies are never added or converted: there is no exchange rate on the machine and none is
+    downloaded (ADR-0007, ADR-0034 question 6). Without a cost event in the period `cost` is empty
+    and the tile says "No cost recorded"; with only unpriced steps it says "n steps without a
+    price". With `series`, `cost` has weekly points (priced plus estimated, micro-units) when the
+    period has exactly one currency, otherwise no series and the reason "costs in n currencies".
+    [SPEC-0344, ADR-0007]
+30. **Budget:** `cockpit.toml` (behaviour 17) keeps at most one `budget` per project: `amount`
+    (a positive decimal number with at most 2 places, at most 1 000 000), `currency` (three
+    capital letters, ISO 4217 form) and `period` (`week`, Monday to Sunday, or `month`, the calendar
+    month), both in UTC as the other tiles count. The `agents` tile then answers `budget`:
+    amount, currency, period, its start, `spent` (priced plus estimated costs of that currency
+    from the period's start until `as_of`; `not_billed` costs do not count), `share` (spent of
+    amount in per cent, two places), `includes_estimates` and `other_currencies` (the number of
+    currencies whose costs the budget does not see). The budget's period is its own and does not
+    follow the tile's `period_days`. [ADR-0034 decision 8]
+31. **The budget's hint:** `agents.budget_share` is a threshold value of behaviour 18 (a share,
+    `max` only). With a budget and no threshold of its own, the hint comes at 100 per cent:
+    "Budget spent: 104.20 of 100.00 EUR this month". A budget informs; it never stops, slows or
+    refuses an agent — limits that act are M12.6 (ADR-0015) and out of scope. Costs of other
+    currencies never count towards it. [ADR-0007, ADR-0015]
+32. **`cockpit_settings`** takes `budget` (an object as in behaviour 30, or `null` to remove it)
+    and answers it; a wrong amount, currency or period is named with its value and nothing is
+    saved. In the window, Customize has a Budget row — amount, currency, Week or Month, Apply and
+    Remove — checked the same way. [ADR-0008]
+33. **Query run time:** the query history of a connection (SPEC-0093 v3 behaviour 13) keeps each
+    statement's run time in milliseconds, from the start of its execution until its result or
+    error came back, as `ms`; entries written before v5 have none. Nothing else of the history
+    changes: statements with a secret are still never written down (IMP-0372).
+    [SPEC-0093, IMP-0372]
+34. **The `databases` tile** (id `databases`, after `agents` in the order of behaviour 3):
+    `connections` (the connection profiles of the workspace's `.ferris-idea/connections.toml`),
+    `by_kind` (their number per database kind), `used` (connections with a statement in the
+    period), `statements` and `failed` (the history entries in the period and those that ended in
+    an error), `slow` (entries whose `ms` is at least `slow_ms`), `untimed` (entries without
+    `ms`), `run_time_median` (milliseconds over the timed entries) and `slowest`: up to five
+    entries, slowest first, each with the connection's name, `ms`, the time it ran and the
+    statement's first keyword (`SELECT`, `UPDATE`, …) only. A run of a statement again keeps only
+    its newest time (SPEC-0093 behaviour 13), so `statements` counts entries, not executions; the
+    definition says so. `slow_ms` is a setting of the project in `cockpit.toml`, 1 to 600 000,
+    1 000 by default. Without a profile the tile says "No database connection in this project";
+    with profiles and no entry in the period "No statement in the period". The sources are the
+    profiles file and the history folder with its newest time. [SPEC-0093, ADR-0034 decision 8]
+35. **No statement text** leaves the history for the cockpit: not in the tile, the detail, the
+    MCP answer, the hints nor the export of behaviour 27 — a statement can hold personal data as a
+    literal. Connection names are the profiles' own names; hosts, users and secrets of a profile
+    are never read for the tile. The tile opens no connection and runs nothing on a database.
+    [rule 12, ADR-0007]
+36. **Thresholds and series of `databases`:** `databases.slow`, `databases.failed` and
+    `databases.run_time_median` take a threshold (behaviour 18); with `series` the tile has weekly
+    `statements` and `slow`. `board_export` with `board: cockpit` includes the tile's values like
+    every other tile's, and `slowest` as its rows without statement text. [ADR-0034 decision 8]
+
+### The portfolio (v6, M20.6)
+37. **The portfolio** is the person's list of projects in `cockpit.toml` (behaviour 17), a
+    top-level `portfolio` with at most 50 project folders. A folder that no longer exists stays in
+    the list and its row says "Folder not found". The list is the person's, never a project's
+    (ADR-0031). [ADR-0034 decision 8]
+38. **A row per project:** its folder's name and, from its cockpit computed with that project's
+    own saved choice (period, tags, thresholds, budget; behaviours 17, 30) as of the same time,
+    one column per value: `tests.green_share`, `coverage.line_coverage_percent`,
+    `dependencies.affected`, `delivery.deployment_frequency_per_week`, `flow.throughput`,
+    `flow.wip`, `flow.blocked`, `agents.sessions`, `agents.budget_share`, `databases.slow`,
+    `pull_requests.open`, and `hints`, the number of its hints. A value its cockpit does not have
+    is empty, with the tile's reason in the detail; nothing is guessed. Rows stand in the list's
+    order. The projects are computed one after another in the background, each with the limits of
+    behaviour 1; nothing is sent (ADR-0007). [ADR-0034 decision 8, ADR-0007]
+39. **The window:** the Cockpit window's toolbar has **Portfolio**, which shows the table instead of
+    the tiles: one row per project with its values, a row's hints in the warning colour, and
+    Add This Project and Remove on the selected row; the list is saved at once. A row's detail
+    names each empty value's reason. Export (behaviour 27) exports the table shown, without
+    paths. [ADR-0009]
+40. **MCP `portfolio`** answers the rows of behaviour 38 with `as_of` as `project_cockpit` takes
+    it. By default (`scope: own`) an agent sees only the row of the server's own workspace when
+    the portfolio lists it; the other projects are left out without their names or paths, and the
+    answer says only how many there are (`not_shown`). **v7:** with `scope: all` it asks for every
+    row; that needs the right `portfolio` (SPEC-0053 v14), which is off by default and only the
+    person grants: in the window's question for that call, or for the workspace with "Always";
+    without a window nobody is asked and the call is refused. With it the answer holds every row
+    of the list, each named by its folder's name, never a path; another project's row holds only
+    its numbers and hint count, not the reasons' texts (they may quote that project's files or
+    connections, `reasons_withheld`), and a folder name that looks like a secret is shown as
+    "project n". Every such call is a line of the agent log that names the right (SPEC-0053
+    behaviour 11). The answer says which (`scope`: `own` or `all`). The full table stays the
+    person's, in the window. *Decided by the Project Owner on 2026-12-15, variant B:* a right of
+    its own, off by default. Changing the list over MCP
+    (`add_this_project`, `remove_this_project`) concerns only the server's own workspace, needs the
+    `settings` right and is a dry run unless `dry_run=false`. Rows name a project by its folder's
+    name. [rule 12, SPEC-0053, ADR-0025, ADR-0031, ADR-0008]
+41. **Exports:** `board_export` with `board: portfolio` in CSV, Markdown and PDF (SPEC-0352 v9)
+    holds the table of the granted rows with folder names, not paths. [SPEC-0352 v6, v9]
+42. The portfolio of 50 projects is computed in the background and shows each row as it comes;
+    the window stays responsive. [ADR-0009]
+
+### The agents' success rate (v8)
+43. **Outcome of a change set:** the `agents` tile reads the change sets of the workspace
+    (SPEC-0340, their records in `.ferris-idea/change-sets/`) and replays each set's events up to
+    `as_of`. A file's state is that of its last event that names it: `apply` and `collect`
+    (written to the workspace) make it applied, `reject` rejected, `undo` undone; `begin`, `edit`,
+    `integrate` and `not collected` change no file's state. A set's outcome at `as_of` is:
+    - `undone` when one of its files is undone (the change was rolled back);
+    - else `kept` when one of its files is applied;
+    - else `rejected` when one of its files is rejected;
+    - else `open`: nothing of it was decided yet.
+    A set belongs to the period when its last event at or before `as_of` lies in the period. Its
+    agent is the set's `agent` (the MCP client, unless the agent named itself), by the name without
+    its version, as `by_client` counts the sessions. Records that cannot be read are left out.
+    The sets are the source rather than the work items: a set's own record says whether its change
+    stayed, while an item that reached `done` says nothing about whose change was kept.
+    [SPEC-0340, GEN]
+44. **Success rate:** the tile answers `success` with `kept`, `rejected`, `undone` and `open`
+    (counts of the sets of the period), `rate` (kept of kept, rejected and undone, in per cent with
+    two places) and `by_agent`, the same per agent, and `success_rate`, the rate of all agents.
+    Open sets never count in a rate. Without a decided set in the period `rate` and `success_rate`
+    are `null` and `success.reason` says "no change set was decided in the period"; nothing is
+    estimated or carried over from another period. An agent without a decided set has `rate`
+    `null`. `success` is answered with or without a session in the period, like `inbox_open`
+    (behaviour 14). The sources name the change-set folder with the time of the newest event used.
+    [ADR-0034 decision 8]
+45. **Threshold:** `agents.success_rate` takes a threshold (behaviour 18), a per cent value of at
+    most 100 in Customize (behaviour 25); below a `min` the hint reads "Agents: success rate 50 is
+    below 80". [ADR-0034 decision 8]
+46. **The window:** the `agents` tile's main value adds the rate when it is known: "3 sessions,
+    75 % success" (with waiting approvals after it); the detail lists `success` as every value.
+    [ADR-0009]
+
 ## Acceptance criteria
 - **AK-1** `crates/mcp/tests/it/cockpit.rs`: `tests_coverage_and_inspections`:
   - a test history of two configurations, with a run after `as_of` left out;
@@ -311,6 +458,42 @@ window set the order and the thresholds, counts waiting approvals and exports th
   `board: cockpit` answers the tables of behaviour 27 in both formats with no path of the settings
   folder; Export › Copy as Markdown in the window puts the same text on the clipboard (behaviours
   27, 28).
+- **AK-15** `crates/mcp/tests/it/cockpit.rs`: a session history with cost events in EUR (priced,
+  estimated, not billed, one without a price) and one in USD answers `cost` per currency with the
+  right parts and `unpriced_steps` 1, and no sum across currencies; without cost events `cost` is
+  empty (behaviour 29).
+- **AK-16** same file: `cockpit_settings` saves a budget of 10.00 EUR per month and refuses an
+  amount of 0, a currency `eur` and a period `day` by name; the `agents` tile answers `spent`
+  and `share` of this month's EUR costs without the not-billed ones and gives the hint above
+  100 per cent; a budget never changes what an agent may do (behaviours 30–32).
+- **AK-17** `crates/database` tests: a recorded statement keeps its `ms`; an entry of a file
+  written before v5 loads without it (behaviour 33).
+- **AK-18** `crates/mcp/tests/it/cockpit.rs`: a workspace with two profiles and a history with a
+  slow, a failed and an untimed entry answers `connections` 2, `slow` 1, `failed` 1, `untimed` 1
+  and `slowest` with the first keyword only; no answer, hint or export holds the statement's
+  text; without profiles the tile says why (behaviours 34–36). The window test shows the tile and
+  the Budget row of Customize (behaviour 32).
+- **AK-19** `crates/mcp/tests/it/cockpit.rs` (the computation the window uses): a portfolio of three projects — one with tickets
+  and a threshold, one without data, one folder removed — answers three rows in the list's order
+  with the values of each project's own cockpit, empty values with reasons, the hint count, and
+  "Folder not found" (behaviours 37, 38).
+- **AK-20** same file: with two listed projects, the server of one of them answers one row and
+  `not_shown` 1, and neither the name nor the path of the other; `add_this_project` without the
+  `settings` right is refused, with it a dry run answers and `dry_run=false` saves; v7: `scope:
+  all` without the right `portfolio` is refused, with it every row is answered by folder name,
+  `not_shown` 0, no path and another project's reasons withheld (behaviour 40).
+- **AK-21** the window test: Portfolio shows the rows, Add This Project and Remove change the saved
+  list, and Export › Copy as Markdown holds the table without paths (behaviours 39, 41).
+- **AK-22** `crates/mcp/tests/it/cockpit.rs`: `v2::agents_success_rate_from_the_change_sets`: sets
+  of two agents — applied; applied then undone; applied with an `undo` after `as_of`; rejected;
+  only proposed; applied before the period — answer `kept` 2, `rejected` 1, `undone` 1, `open` 1,
+  `rate` 50, 66.67 for the one agent and 0 for the other, and the set before the period not at all;
+  without a set `rate` and `success_rate` are `null` with the reason, also without a session;
+  `not_available` no longer names the success rate; a `min` threshold on `agents.success_rate`
+  gives its hint (behaviours 43–45).
+- **AK-23** `cockpit_model::tests`: the `agents` main value with a rate reads "3 sessions, 75 %
+  success", without one "3 sessions"; a threshold row for `agents.success_rate` above 100 is
+  refused (behaviours 45, 46).
 
 ## Out of scope
 - **Connected services:** hosted CI runs and deployments; pull requests of hosts other than
@@ -319,9 +502,11 @@ window set the order and the thresholds, counts waiting approvals and exports th
   incidents in `flow` only.
 - **Stages marked "waiting"** for flow efficiency (they come with Kanban stages, SPEC-0352).
 - **Advisory copy:** downloading the OSV copy (ADR-0034 question 6).
-- **Agents and databases:** the agent success rate, cost and budget (M19.10, M19.7) and database
-  KPIs.
-- **Exports:** PDF and reports over several projects (M20.6, with M13.2).
+- **Agents and databases:** v5: limits that stop or slow an agent
+  when a budget is spent (M12.6, ADR-0015); converting currencies; the load of a database server
+  and its own statistics (`pg_stat_statements` and the like), which need a connection.
+- **Exports:** v6 has PDF (SPEC-0352 v9) and the portfolio. Tasks and dependencies across
+  projects (M13.2), opening a project from its row, and a portfolio of projects on remote hosts.
 
 ## Known deviations from the reference
 None: the reference has no project cockpit.

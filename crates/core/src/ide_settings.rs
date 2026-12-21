@@ -1472,6 +1472,40 @@ mod tests {
         assert!(!text.contains("claude_backend"), "absent until switched");
     }
 
+    /// SPEC-0317 AK-32: a settings file saved while `system.local_projects_in_process` existed
+    /// keeps loading with all its other values, and the next save drops the key.
+    #[test]
+    fn a_file_with_the_retired_in_process_setting_keeps_loading() {
+        let dir = std::env::temp_dir().join(format!(
+            "ferris-idea-retired-setting-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("settings.toml");
+        let mut saved = IdeSettings::default();
+        saved.system.confirm_quit = !saved.system.confirm_quit;
+        saved.system.reopen_last_project = !saved.system.reopen_last_project;
+        saved.editor.font_family = "Menlo".into();
+        save_ide_settings(&file, &saved).unwrap();
+        let saved = load_ide_settings(&file);
+        let text = std::fs::read_to_string(&file).unwrap();
+        for value in ["true", "false", "\"odd\""] {
+            let old = text.replace(
+                "[system]\n",
+                &format!("[system]\nlocal_projects_in_process = {value}\n"),
+            );
+            assert_ne!(old, text);
+            std::fs::write(&file, &old).unwrap();
+            let read = load_ide_settings(&file);
+            assert_eq!(read, saved, "{value}");
+            assert_ne!(read.system, SystemSettings::default());
+            save_ide_settings(&file, &read).unwrap();
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// SPEC-0129 v3 AK-5: every setting of the IDE layer, changed from its default, is written to
     /// the settings file and read back at the next start. A setting added later fails here until
     /// it is given a changed value.

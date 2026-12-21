@@ -1,7 +1,12 @@
 # SPEC-0346: Shared agent configuration
 
-- **Version:** 2 · **Date:** 2026-12-09 (v2: the view handed to agents the host starts, behaviour
-  19, AK-8, SPEC-0348 v5.7 behaviour 45; v1 2026-11-18)
+- **Version:** 3.1 · **Date:** 2026-12-10 (v3.1: scheduled runs follow behaviour 19a with both
+  trusts read from one place at each start, behaviour 19b, AK-10; v3: the Project Owner's
+  decision D-2 of 2026-12-10 —
+  a hosted agent gets the project's hooks only from a project the person trusted explicitly,
+  otherwise they are listed only; the Claude Agent gets the view like every hosted agent;
+  behaviour 19a, AK-9; v2 2026-12-09: the view handed to agents the host starts, behaviour 19,
+  AK-8, SPEC-0348 v5.7 behaviour 45; v1 2026-11-18)
 - **Sources:** `GEN` (instruction files that coding agents read from a repository: plain Markdown
   with headings, optional front matter for scope; skills as a folder with a `SKILL.md`; lifecycle
   hooks as commands in a JSON settings file); `DOC` (the public documentation of the agents named
@@ -146,6 +151,29 @@ IDEA's agent host starts (behaviour 19).
     agent, like a written export, behaviour 17) or when there is neither a rule nor a skill; a
     one-sentence summary names the rules, skills, files, withheld sections and hooks found, or
     the reason. [GEN, ADR-0023 rule 7, ADR-0031]
+    **v3:** the Claude Agent of SPEC-0368 gets it too, on the same terms; the paragraph says
+    that Ferris IDEA never runs hooks and passes them only from a project the person trusted
+    explicitly.
+19a. v3: **Hooks to hosted agents (the Project Owner's decision D-2 of 2026-12-10).** Asked
+    whether hooks are passed to every hosted agent (ROADMAP M19.8) or only listed (v2), the
+    Project Owner decided "pass them in a trusted project". When the person trusted the project
+    explicitly (ADR-0031, SPEC-0278: a remembered trusted project or folder, the session's own
+    `--trust`, or `FERRIS_IDEA_TRUST_PROJECTS`; safe mode being off in a library or test process
+    is no explicit trust), the text of behaviour 19 gains a section "Project hooks (from a project
+    you trusted; Ferris IDEA has not run them)" with one line per hook: its event, its matcher,
+    its command (backticks replaced) and its file; a hook rejected by behaviour 11 is never in it,
+    and the whole text is masked once more. Its files join the sources, and the summary says how
+    many of the hooks found were passed. Otherwise the hooks are only counted in the summary
+    ("listed only and never run or passed"), and hooks alone pass nothing. Ferris IDEA itself
+    still never runs, tests or starts a hook (behaviour 10); whether the agent applies a passed
+    hook is the agent's own rules and the person's approvals. `hooks_passed` in the agent's
+    summary counts them. [ADR-0031, the Project Owner's decision D-2]
+19b. v3.1: **Scheduled runs.** A run the scheduler starts (SPEC-0342 behaviour 23) gets the view
+    of behaviours 19 and 19a exactly as a manual start does. Whether anything is passed and
+    whether the hooks go along are both read from the same trust settings, afresh at each start:
+    a project the person stops trusting passes nothing to its next scheduled run, and a project
+    trusted only because safe mode is off passes rules and skills but no hooks.
+    [ADR-0031, the Project Owner's decision D-2]
 
 ## Acceptance criteria
 - **AK-1** Given a project with files of several agents, when it is discovered, then every known
@@ -180,10 +208,26 @@ IDEA's agent host starts (behaviour 19).
   project has no rules or skills; a text over 64 000 characters is cut and says so
   (`agent_config::tests::hosted_agents_get_rules_and_skills_unless_off_untrusted_or_empty`;
   over ACP SPEC-0348 AK-18) (behaviour 19).
+- **AK-9** v3: given a project with a hook and a hook whose command holds a token, when the view
+  is prepared for a hosted agent, then without explicit trust no hook is in the text and hooks
+  alone pass nothing; with explicit trust the plain hook is passed with event, matcher, command
+  and file under the heading of behaviour 19a, the other is not, and the counts and summary say
+  so; nothing runs the hook; safe mode being off is no explicit trust
+  (`agent_config::tests::hooks_are_passed_only_from_an_explicitly_trusted_project`,
+  `trust::tests::overrides_and_enforcement`) (behaviour 19a).
+- **AK-10** v3.1: given a project with rules and a hook, when the builder of scheduled runs
+  prepares the view, then an untrusted project passes nothing, safe mode being off passes the
+  rules without the hook, an explicitly trusted project passes the hook, the person's switch
+  `no_shared_config` passes nothing, and after the trust is removed the next start passes nothing
+  again; nothing runs the hook
+  (`agent_config::tests::scheduled_runs_pass_hooks_only_while_the_project_is_trusted_explicitly`;
+  that a scheduled run hands the view on: SPEC-0342 AK-9) (behaviour 19b).
 
 ## Out of scope
 - Exporting hooks into another agent's settings: writing a hook makes that agent run it, so it
-  needs its own decision with a review step; this version lists hooks only.
+  needs its own decision with a review step; this version lists hooks only. (v3: passing them as
+  text to a hosted agent in an explicitly trusted project is behaviour 19a; no settings file of
+  another agent is written.)
 - Copying skill folders into another agent's skill folder; the export lists skills with their
   path.
 - Following imports, nested rule folders, user-level files outside the project (for example in the

@@ -268,3 +268,167 @@ async fn removing_a_persons_dependency_needs_the_person() {
     assert_eq!(allow.asked.lock().unwrap().len(), 1);
     assert!(store.load().resolve(&b).unwrap().item.depends_on.is_empty());
 }
+
+/// A person's settings folder with a portfolio of `alpha` (the served workspace) and `beta`, and
+/// a server on `alpha` with exactly `grants`; answers the server's client, the grant file, both
+/// folders and the folder to remove afterwards (SPEC-0373).
+async fn across_world(
+    tag: &str,
+    grants: &[Grant],
+) -> (
+    super::protocol::Client,
+    std::path::PathBuf,
+    std::path::PathBuf,
+    std::path::PathBuf,
+    std::path::PathBuf,
+) {
+    use ferris_idea_core::cockpit_settings::{cockpit_file, save_portfolio};
+    let dir = std::env::temp_dir().join(format!(
+        "ferris-idea-mcp-across-{tag}-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let dir = dir.canonicalize().unwrap();
+    let (alpha, beta) = (dir.join("alpha"), dir.join("beta"));
+    for d in [&alpha, &beta, &dir.join("settings")] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    let grant = dir.join("settings").join(ferris_idea_core::GRANT_FILE);
+    save_portfolio(&cockpit_file(&grant), &[alpha.clone(), beta.clone()]).unwrap();
+    let permissions = ferris_idea_core::AgentPermissions {
+        allow: grants.iter().copied().collect(),
+        file: Some(grant.clone()),
+        problem: None,
+    };
+    let server = ferris_idea_mcp::IdeServer::with_permissions(
+        ferris_idea_core::Workspace::open(&alpha).unwrap(),
+        permissions,
+    )
+    .with_tool_offer(ferris_idea_mcp::groups::Offer::all());
+    let client = super::protocol::attach(server, "test").await;
+    (client, grant, alpha, beta, dir)
+}
+
+/// SPEC-0373 AK-7: without the right `portfolio` an agent sees only the reference and whether it
+/// blocks, and cannot add one; with it the other project's key, title and state, and adding a
+/// reference by key writes it.
+#[tokio::test]
+async fn references_to_other_projects_need_the_portfolio_right() {
+    // Without the right: a person's reference shows only its text and that it blocks.
+    let (mut client, grant, alpha, beta, dir) = across_world("plain", &[Grant::TicketWrite]).await;
+    let here = workspace_store(&grant, &alpha).0;
+    let there = workspace_store(&grant, &beta).0;
+    let b = create(&there, "Release the library", &[], 1);
+    let kb = key(&there, &b);
+    let a = create(&here, "Use the release", &[], 2);
+    let ka = key(&here, &a);
+    let snapshot = Arc::new(ferris_idea_core::tickets::across::Across::read(
+        &grant,
+        &alpha,
+        NOW + 3,
+    ));
+    let with = here.clone().with_across(snapshot);
+    let loaded = with.load();
+    let change = ItemChange {
+        add_depends_on: vec![format!("beta:{kb}")],
+        ..Default::default()
+    };
+    let plan = with
+        .plan_update(&loaded, &a, change, &Actor::person("ada"), NOW + 3)
+        .unwrap();
+    with.apply(&plan, false).unwrap();
+
+    let g = json_text(&client.call("task_graph", json!({"across": true})).await);
+    let item = &g["items"][0];
+    assert_eq!(item["key"], ka, "{g}");
+    assert_eq!(item["graph_state"], "blocked");
+    assert_eq!(
+        item["references"],
+        json!([{"reference": format!("beta:{b}"), "project": "beta", "blocks": true}]),
+        "no title, state or reading without the right"
+    );
+    assert_eq!(g["across"]["portfolio_right"], false);
+    assert!(!g.to_string().contains("Release the library"), "{g}");
+    let r = client
+        .call(
+            "task_depend",
+            json!({"key": ka, "on": format!("beta:{kb}")}),
+        )
+        .await;
+    assert!(is_error(&r), "{r}");
+    assert!(error_message(&r).contains("portfolio"), "{r}");
+    let _ = std::fs::remove_dir_all(&dir);
+
+    // With the right: details, and a reference added by key over MCP.
+    let (mut client, grant, alpha, beta, dir) =
+        across_world("right", &[Grant::TicketWrite, Grant::Portfolio]).await;
+    let here = workspace_store(&grant, &alpha).0;
+    let there = workspace_store(&grant, &beta).0;
+    let b = create(&there, "Release the library", &[], 1);
+    let kb = key(&there, &b);
+    let a = create(&here, "Use the release", &[], 2);
+    let ka = key(&here, &a);
+    let on = format!("beta:{kb}");
+    let dry = json_text(
+        &client
+            .call("task_depend", json!({"key": ka, "on": on}))
+            .await,
+    );
+    assert_eq!(dry["dry_run"], true, "{dry}");
+    assert_eq!(dry["graph_state_after"], "blocked");
+    assert!(deps_of(&here, &a).is_empty(), "a dry run writes nothing");
+    let r = client
+        .call(
+            "task_depend",
+            json!({"key": ka, "on": on, "dry_run": false}),
+        )
+        .await;
+    assert!(!is_error(&r), "{r}");
+    assert_eq!(deps_of(&here, &a), [format!("beta:{b}")]);
+    let r = client
+        .call("task_depend", json!({"key": ka, "on": "gamma:T-ABCD"}))
+        .await;
+    assert!(
+        error_message(&r).contains("no project of the portfolio"),
+        "{r}"
+    );
+
+    let g = json_text(&client.call("task_graph", json!({"across": true})).await);
+    let reference = &g["items"][0]["references"][0];
+    assert_eq!(reference["key"], kb, "{g}");
+    assert_eq!(reference["title"], "Release the library");
+    assert_eq!(reference["state"], "proposed");
+    assert_eq!(reference["reading"], "found");
+    assert_eq!(reference["blocks"], true);
+    assert_eq!(reference["stale"], false);
+    assert_eq!(g["across"]["portfolio_right"], true);
+    // The portfolio counts the items waiting for another project (behaviour 17).
+    let blocked = |p: &Value| p["rows"][0]["values"]["tasks.blocked_by_other_projects"].clone();
+    let p = json_text(&client.call("portfolio", json!({})).await);
+    assert_eq!(blocked(&p), 1, "{p}");
+
+    // Once the other item is done the reference no longer blocks, and the guard lets work start.
+    walk(
+        &there,
+        &b,
+        &[
+            State::Ready,
+            State::InProgress,
+            State::InReview,
+            State::Done,
+        ],
+    );
+    let g = json_text(&client.call("task_graph", json!({"across": true})).await);
+    assert_eq!(g["items"][0]["references"][0]["blocks"], false, "{g}");
+    assert_eq!(g["items"][0]["graph_state"], "proposed");
+    let p = json_text(&client.call("portfolio", json!({})).await);
+    assert_eq!(blocked(&p), 0, "{p}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn deps_of(store: &Store, id: &str) -> Vec<String> {
+    let loaded = store.load();
+    let t = loaded.resolve(id).unwrap();
+    t.item.depends_on.iter().cloned().collect()
+}

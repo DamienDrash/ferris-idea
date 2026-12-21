@@ -64,6 +64,35 @@ pub async fn call_response_as(
             Err(given) => return Ok(bound_refusal(f.capability, &given)),
         },
     };
+    let mut params = json!({"name": tool, "arguments": arguments});
+    // The capability goes with the call, so that its log line names it (`SPEC-0361` v5
+    // behaviour 36).
+    if let Some(f) = found {
+        params["_meta"] = json!({ (crate::capabilities::META_KEY): f.capability.id });
+    }
+    request(server, name, version, "tools/call", params).await
+}
+
+/// Serves `server` over an in-memory pipe for one request of revision `2026-07-28`: no
+/// `initialize`, no session, the client `name` `version` in the request's `_meta`
+/// (`SPEC-0221` v7 behaviour 28). The server is this build's, so it always speaks that revision;
+/// the Tasks extension is not declared, so the answer is the result itself.
+async fn request(
+    server: IdeServer,
+    name: &str,
+    version: &str,
+    method: &str,
+    mut params: Value,
+) -> Result<Value, String> {
+    let named = params["_meta"].get(crate::capabilities::META_KEY).cloned();
+    params["_meta"] = json!({
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientCapabilities": {},
+        "io.modelcontextprotocol/clientInfo": {"name": name, "version": version},
+    });
+    if let Some(id) = named {
+        params["_meta"][crate::capabilities::META_KEY] = id;
+    }
     let (client_io, server_io) = tokio::io::duplex(1 << 16);
     let serving = tokio::spawn(async move {
         if let Ok(running) = server.serve(tokio::io::split(server_io)).await {
@@ -72,34 +101,17 @@ pub async fn call_response_as(
     });
     let (read, mut write) = tokio::io::split(client_io);
     let mut lines = BufReader::new(read).lines();
-    let mut send = async |message: Value| -> Result<(), String> {
-        let mut line = message.to_string();
-        line.push('\n');
-        write
-            .write_all(line.as_bytes())
-            .await
-            .map_err(|e| e.to_string())?;
-        write.flush().await.map_err(|e| e.to_string())
-    };
-    send(json!({
-        "jsonrpc": "2.0", "id": 1, "method": "initialize",
-        "params": {
-            "protocolVersion": "2025-06-18",
-            "capabilities": {},
-            "clientInfo": {"name": name, "version": version},
-        },
-    }))
-    .await?;
-    reply(&mut lines, 1).await?;
-    send(json!({"jsonrpc": "2.0", "method": "notifications/initialized"})).await?;
-    send(json!({
-        "jsonrpc": "2.0", "id": 2, "method": "tools/call",
-        "params": {"name": tool, "arguments": arguments},
-    }))
-    .await?;
-    let answer = reply(&mut lines, 2).await?;
+    let message = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
+    let mut line = message.to_string();
+    line.push('\n');
+    write
+        .write_all(line.as_bytes())
+        .await
+        .map_err(|e| e.to_string())?;
+    write.flush().await.map_err(|e| e.to_string())?;
+    let answer = reply(&mut lines, 1).await;
     serving.abort();
-    Ok(answer)
+    answer
 }
 
 /// The refusal of a call of a split tool's value that gives the bound argument itself
@@ -120,7 +132,7 @@ fn bound_refusal(c: &ferris_idea_core::capability::Capability, given: &[String])
     let coarse =
         crate::capabilities::resolve(&c.tool).map_or(c.tool.as_str(), |f| &f.capability.id);
     json!({
-        "jsonrpc": "2.0", "id": 2,
+        "jsonrpc": "2.0", "id": 1,
         "error": {
             "code": -32602,
             "message": format!(
@@ -138,37 +150,15 @@ fn bound_refusal(c: &ferris_idea_core::capability::Capability, given: &[String])
 pub async fn list_tools(server: IdeServer) -> Result<Value, String> {
     // Listed for someone else: every tool (`SPEC-0006` v58 behaviour 18).
     let server = server.with_tool_offer(crate::groups::Offer::all());
-    let (client_io, server_io) = tokio::io::duplex(1 << 16);
-    let serving = tokio::spawn(async move {
-        if let Ok(running) = server.serve(tokio::io::split(server_io)).await {
-            let _ = running.waiting().await;
-        }
-    });
-    let (read, mut write) = tokio::io::split(client_io);
-    let mut lines = BufReader::new(read).lines();
-    let mut send = async |message: Value| -> Result<(), String> {
-        let mut line = message.to_string();
-        line.push('\n');
-        write
-            .write_all(line.as_bytes())
-            .await
-            .map_err(|e| e.to_string())?;
-        write.flush().await.map_err(|e| e.to_string())
-    };
-    send(json!({
-        "jsonrpc": "2.0", "id": 1, "method": "initialize",
-        "params": {
-            "protocolVersion": "2025-06-18",
-            "capabilities": {},
-            "clientInfo": {"name": "ferris-idea-serve", "version": env!("CARGO_PKG_VERSION")},
-        },
-    }))
+    let version = env!("CARGO_PKG_VERSION");
+    let answer = request(
+        server,
+        "ferris-idea-serve",
+        version,
+        "tools/list",
+        json!({}),
+    )
     .await?;
-    reply(&mut lines, 1).await?;
-    send(json!({"jsonrpc": "2.0", "method": "notifications/initialized"})).await?;
-    send(json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}})).await?;
-    let answer = reply(&mut lines, 2).await?;
-    serving.abort();
     if let Some(e) = answer.get("error") {
         return Err(e["message"]
             .as_str()
@@ -238,5 +228,76 @@ mod tests {
         let failed =
             json!({"result": {"isError": true, "content": [{"type": "text", "text": "boom"}]}});
         assert_eq!(interpret(&failed), Answer::ToolError("boom".into()));
+    }
+
+    /// SPEC-0221 v7 AK-20: an in-process call sends no `initialize`; its client reaches the
+    /// action log from the request's `_meta`, and `tools/list` still lists every tool.
+    #[tokio::test]
+    async fn an_in_process_call_names_its_client_without_a_session() {
+        let root =
+            std::env::temp_dir().join(format!("ferris-idea-call-meta-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let open = || ferris_idea_core::Workspace::open(&root).unwrap();
+        let server = IdeServer::with_permissions(open(), Default::default());
+        let arguments = json!({"dir": "", "name": "b.txt", "dry_run": false});
+        let response = call_response_as(server, "sessionless-test", "1", "create_file", arguments)
+            .await
+            .unwrap();
+        assert!(
+            matches!(interpret(&response), Answer::ToolError(_)),
+            "{response}"
+        );
+        let log = std::fs::read_to_string(root.join(".ferris-idea/agent-log.jsonl")).unwrap();
+        assert!(log.contains("\"caller\":\"mcp:sessionless-test\""), "{log}");
+        let tools = list_tools(IdeServer::new(open())).await.unwrap();
+        assert!(
+            tools
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|t| t["name"] == "git_status")
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// SPEC-0361 v5 AK-24: a call by capability id leaves its log line with the capability's id
+    /// and version from the registry; a name of another tool's capability is not recorded.
+    #[tokio::test]
+    async fn the_log_line_names_the_capability_called() {
+        let root =
+            std::env::temp_dir().join(format!("ferris-idea-call-cap-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let open = || ferris_idea_core::Workspace::open(&root).unwrap();
+        let arguments = json!({"dir": "", "name": "b.txt", "dry_run": false});
+        let c = crate::capabilities::find("create_file").unwrap();
+        let server = IdeServer::with_permissions(open(), Default::default());
+        call_response_as(server, "cap-test", "1", &c.id, arguments.clone())
+            .await
+            .unwrap();
+        // A request that names a capability of another tool: the name is not recorded.
+        let server = IdeServer::with_permissions(open(), Default::default());
+        let params = json!({
+            "name": "create_file",
+            "arguments": arguments,
+            "_meta": {(crate::capabilities::META_KEY): "git.stash_push"},
+        });
+        request(server, "cap-test", "1", "tools/call", params)
+            .await
+            .unwrap();
+        let log = std::fs::read_to_string(root.join(".ferris-idea/agent-log.jsonl")).unwrap();
+        let lines: Vec<Value> = log
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .filter(|l: &Value| l["tool"] == "create_file")
+            .collect();
+        assert_eq!(lines.len(), 2, "{log}");
+        assert_eq!(
+            lines[0]["capability"],
+            json!({"id": c.id, "version": c.version.to_string()})
+        );
+        assert!(lines[1].get("capability").is_none(), "{}", lines[1]);
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

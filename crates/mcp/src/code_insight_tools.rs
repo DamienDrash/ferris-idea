@@ -111,7 +111,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Type hierarchy of the type at (or around) a position of a Java file (from jdtls, SPEC-0082 v5), a Kotlin file (from the project's syntax trees, SPEC-0082 v6: project types only, a library supertype is a leaf placed where it is named) or a JavaScript/TypeScript file (without typescript-language-server, or when it fails, from the project's syntax trees through imports and re-exports, v5): direction `class` (default) gives the superclass chain from the topmost class down to the type (marked `*`) with all its subtypes below; `supertypes` and `subtypes` start at the type. Each node has name, kind, detail (package), location and children; at most 500 nodes. Returns null when there is no type."
+        description = "Type hierarchy of the type at (or around) a position of a Java file (from jdtls, SPEC-0082 v5), a Kotlin file (from syntax trees: project types only, a library supertype is a leaf placed where it is named) or a JavaScript/TypeScript file (without a working typescript-language-server from syntax trees, through imports and re-exports): direction `class` (default) gives the superclass chain from the topmost class down to the type (marked `*`) with all its subtypes below; `supertypes` and `subtypes` start at the type. Each node has name, kind, detail (package), location and children; at most 500 nodes. Returns null when there is no type."
     )]
     pub(crate) async fn type_hierarchy(
         &self,

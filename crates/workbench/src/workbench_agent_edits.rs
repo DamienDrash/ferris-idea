@@ -26,6 +26,13 @@ impl WorkbenchView {
         edit: &DocumentEdit,
         cx: &mut gpui::App,
     ) -> Result<DocumentEdited, String> {
+        // A file a document store holds takes the edit there (`SPEC-0317` v14 detail 3).
+        if let Some(done) = Self::store_change(std::slice::from_ref(edit), cx) {
+            return done
+                .map_err(|(_, why)| why)?
+                .pop()
+                .ok_or_else(|| "the store answered nothing".into());
+        }
         let registry = DocumentRegistry::global();
         registry.check_edit(edit)?;
         let view = crate::project_windows::workbenches(cx)
@@ -53,6 +60,11 @@ impl WorkbenchView {
         change: &DocumentChange,
         cx: &mut gpui::App,
     ) -> Result<Vec<DocumentEdited>, (PathBuf, String)> {
+        // Files a document store holds take the change there, one holder per change
+        // (`SPEC-0317` v14 details 3 and 4).
+        if let Some(done) = Self::store_change(&change.edits, cx) {
+            return done;
+        }
         let registry = DocumentRegistry::global();
         let benches = crate::project_windows::workbenches(cx);
         let mut views = Vec::new();

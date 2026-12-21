@@ -79,7 +79,7 @@ impl WorkbenchView {
                 self.run_selected(window, cx);
             }
             RunRow::Command(line) | RunRow::Recent(line) => {
-                if self.remote_project.is_some() {
+                if self.files_elsewhere() {
                     self.status = Some(REMOTE_COMMAND.into());
                     cx.notify();
                     return;

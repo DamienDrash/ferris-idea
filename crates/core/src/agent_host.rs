@@ -35,8 +35,22 @@ use crate::notifications::{Kind, NotificationRegistry};
 use crate::permissions::{GRANT_FILE, inside_workspace};
 use ferris_idea_sandbox::{Policy, SandboxCommand, SandboxError, SandboxedChild};
 
+pub mod adapter;
 pub mod beat;
+pub mod budget;
+pub mod budget_refusal;
+pub mod claude_adapter;
+pub mod headless;
+mod history;
+pub mod link;
+pub mod mailbox;
+pub mod nested;
+pub mod session_env;
 pub mod sessions;
+#[cfg(test)]
+mod stop_tests;
+pub mod terminal;
+mod terminal_size;
 pub mod vault_env;
 pub mod watch;
 #[cfg(test)]
@@ -50,6 +64,9 @@ pub(crate) const DIED: &str = "the agent ended: ";
 pub const PROTOCOL_VERSION: u64 = 1;
 /// The configuration file in the user's settings folder, beside the grant file (behaviour 11).
 pub const HOST_FILE: &str = "agent-host.toml";
+/// The key in the `_meta` of an agent's answer to `session/prompt` that reports the turn's use
+/// per model (`SPEC-0344` v5 behaviour 29); the Claude Agent's adapter sends it.
+pub const USAGE_META: &str = "ferris-idea/usage";
 /// Environment variables every agent gets from Ferris IDEA's own environment, when set
 /// (behaviour 13). Nothing else is passed unless the configuration names it.
 pub const DEFAULT_ENV: [&str; 12] = [
@@ -79,6 +96,22 @@ const ARG_CHARS: usize = 4096;
 pub const MAX_ENV: usize = 32;
 /// The longest prompt in characters (behaviour 6).
 pub const PROMPT_MAX_CHARS: usize = 20_000;
+
+/// Whether `text` may be sent as a prompt: 1 to [`PROMPT_MAX_CHARS`] characters, no control
+/// characters but line breaks and tabs (behaviour 6).
+fn check_prompt(text: &str) -> Result<(), String> {
+    let n = text.chars().count();
+    if n == 0 || n > PROMPT_MAX_CHARS {
+        return Err(format!("a prompt has 1 to {PROMPT_MAX_CHARS} characters"));
+    }
+    if text
+        .chars()
+        .any(|c| c.is_control() && c != '\n' && c != '\t')
+    {
+        return Err("a prompt holds no control characters other than line breaks and tabs".into());
+    }
+    Ok(())
+}
 /// How many output entries an agent keeps (behaviour 9).
 pub const OUTPUT_ENTRIES: usize = 500;
 /// The longest output entry in characters.
@@ -93,6 +126,19 @@ pub const FINISHED_KEPT: usize = 8;
 pub const NOTICES_KEPT: usize = 20;
 /// How long `stop` waits for the agent to end by itself before it is killed.
 const STOP_GRACE: Duration = Duration::from_secs(3);
+
+/// Why no agent starts while **Use AI features** is off (`SPEC-0357` v5.4 behaviour 2a); the
+/// refusal's reason code is `ai_off`.
+pub const AI_OFF: &str = "ai_off: AI features are off in Settings › Tools › AI Assistant.";
+
+/// The transcript line of a session stopped because AI features were switched off.
+pub const AI_OFF_STOPPED: &str = "AI features were switched off; this session was stopped.";
+
+/// The transcript line of a session stopped by the emergency stop (`SPEC-0367` behaviour 2).
+pub const EMERGENCY_STOPPED: &str = "The person stopped all agents; this session was stopped.";
+
+/// How often a host looks at the emergency stop's file (`SPEC-0367` behaviour 2).
+pub const STOP_POLL: Duration = Duration::from_millis(500);
 
 fn unix_now() -> u64 {
     SystemTime::now()
@@ -137,6 +183,10 @@ pub struct AgentDef {
     /// yes unless the person writes `worktree = false`.
     #[serde(default = "yes", skip_serializing_if = "is_yes")]
     pub worktree: bool,
+    /// The `[agent.adapter]` table: declared features, denied features, tool kinds and budget
+    /// (`SPEC-0348` v8 behaviour 50).
+    #[serde(default, skip_serializing_if = "adapter::AdapterSettings::is_empty")]
+    pub adapter: adapter::AdapterSettings,
 }
 
 fn yes() -> bool {
@@ -172,6 +222,12 @@ pub struct AgentSandbox {
     /// person writes `true` here.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub keychain: bool,
+    /// The one Unix socket the agent may bind and connect to, below one of its write roots
+    /// (`SPEC-0347` v3.10 behaviour 9c, `SPEC-0368` v2.3 behaviour 39): only the launch of the
+    /// Claude Agent sets it, never `agent-host.toml` (not read from or written to it) and never
+    /// a tool call; the host refuses it for every other agent.
+    #[serde(skip)]
+    pub unix_socket: Option<PathBuf>,
 }
 
 impl AgentSandbox {
@@ -182,6 +238,7 @@ impl AgentSandbox {
             && self.hosts.is_empty()
             && !self.listen_loopback
             && !self.keychain
+            && self.unix_socket.is_none()
     }
 }
 
@@ -202,6 +259,9 @@ pub struct HostConfig {
     /// Limits for agents that conduct agents (`SPEC-0349` behaviour 8).
     #[serde(default)]
     pub control: crate::agent_control::ControlLimits,
+    /// A budget across agents (`SPEC-0348` v9.6 behaviour 62).
+    #[serde(default, skip_serializing_if = "budget::BudgetLimits::is_empty")]
+    pub budget: budget::BudgetLimits,
     /// Ids of agents that get Ferris IDEA's own MCP server in their session (`SPEC-0348` v3
     /// behaviour 35): the person's opt-in, per agent, in their own file.
     #[serde(default)]
@@ -222,6 +282,7 @@ impl Default for HostConfig {
             max_agents: MAX_AGENTS_DEFAULT,
             agent: Vec::new(),
             control: crate::agent_control::ControlLimits::default(),
+            budget: budget::BudgetLimits::default(),
             ide_tools: Vec::new(),
             no_shared_config: Vec::new(),
         }
@@ -271,6 +332,7 @@ impl HostConfig {
             return Err(format!("max_agents must be {lo} to {hi}"));
         }
         self.control.check()?;
+        self.budget.check()?;
         if self.agent.len() > MAX_DEFINITIONS {
             return Err(format!("at most {MAX_DEFINITIONS} agents"));
         }
@@ -324,6 +386,8 @@ impl HostConfig {
                 }
             }
             vault_env::check(a)?;
+            adapter::check(a)?;
+            headless::check(a, self.has_ide_tools(&a.id))?;
             let sb = &a.sandbox;
             if sb.read.len() + sb.write.len() > MAX_SANDBOX_ROOTS {
                 return Err(format!(
@@ -355,6 +419,12 @@ impl HostConfig {
                     "`{key}` names `{id}`, which is no agent of this file"
                 ));
             }
+        }
+        // v8 behaviour 50: Ferris IDEA's tools only for an agent whose adapter allows them.
+        for a in self.agent.iter().filter(|a| self.has_ide_tools(&a.id)) {
+            adapter::Effective::of(a)
+                .require(&a.id, adapter::Feature::IdeTools)
+                .map_err(|e| format!("`ide_tools`: {e}"))?;
         }
         Ok(())
     }
@@ -411,15 +481,23 @@ pub fn load_host_config(file: &Path, root: &Path) -> LoadedHostConfig {
     }
     let text = match std::fs::read_to_string(file) {
         Ok(t) => t,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return out,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            // The person's file is gone: no budget across agents (v9.6 behaviour 62).
+            budget::take(root, budget::BudgetLimits::default(), file);
+            return out;
+        }
         Err(e) => {
             out.problem = Some(e.to_string());
             return out;
         }
     };
     match toml::from_str::<HostConfig>(&text) {
+        // v9.6 behaviour 62: the host takes the budget of a file without a problem only.
         Ok(c) => match c.check() {
-            Ok(()) => out.config = c,
+            Ok(()) => {
+                budget::take(root, c.budget, file);
+                out.config = c;
+            }
             Err(e) => out.problem = Some(e),
         },
         Err(e) => out.problem = Some(e.message().to_owned()),
@@ -528,7 +606,8 @@ pub const SHARED_CONFIG_MAX_CHARS: usize = 64_000;
 
 /// The project's rules and skills as passed to a hosted agent (`SPEC-0348` v5.7 behaviour 45,
 /// `SPEC-0346` v2 behaviour 19): rendered and checked for secrets by the shared agent
-/// configuration, never with hooks.
+/// configuration; with the project's hooks only from a project the person trusted explicitly
+/// (v3 behaviour 19a).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct SharedConfig {
     /// Whether anything is passed.
@@ -541,8 +620,12 @@ pub struct SharedConfig {
     pub skills: usize,
     /// Sections withheld for secret-looking values.
     pub withheld: usize,
-    /// Hooks found; never run and never passed.
+    /// Hooks found; Ferris IDEA never runs them.
     pub hooks_not_run: usize,
+    /// Hooks passed in the text: only from a project the person trusted explicitly (`SPEC-0346`
+    /// v3 behaviour 19a), otherwise 0.
+    #[serde(default)]
+    pub hooks_passed: usize,
     /// The files the rules and skills came from, relative to the workspace.
     pub sources: Vec<String>,
     /// The text that goes ahead of the first prompt; empty when nothing is passed.
@@ -584,7 +667,9 @@ pub fn plan(
         .map(|n| n.to_string())
         .chain(def.env.iter().cloned())
     {
-        if secret_like(&name) || env.iter().any(|(n, _)| *n == name) {
+        // SPEC-0365 v3 behaviour 20: never the person's database connection.
+        if secret_like(&name) || !session_env::passes(&name) || env.iter().any(|(n, _)| *n == name)
+        {
             continue;
         }
         if let Some(v) = lookup(&name) {
@@ -611,9 +696,16 @@ pub fn plan(
         sandbox: Policy {
             read,
             write,
-            hosts: def.sandbox.hosts.clone(),
+            // v9 behaviour 56: a headless CLI reaches only the hosts the person listed for it.
+            hosts: match def.adapter.confined() {
+                Some(h) => h.hosts.clone(),
+                None => def.sandbox.hosts.clone(),
+            },
             listen_loopback: def.sandbox.listen_loopback,
             keychain: def.sandbox.keychain,
+            unix_socket: def.sandbox.unix_socket.clone(),
+            // Behaviour 9d: only the host sets it, when it starts an agent (SPEC-0349 v3).
+            connect_socket: None,
         },
     })
 }
@@ -681,6 +773,8 @@ pub struct SandboxReport {
     pub private_tmp: &'static str,
     /// Where the agent works (v6 behaviour 47).
     pub work_in: String,
+    /// Its runtime folder, `CARGO_TARGET_DIR` and test database (`SPEC-0365` v3 behaviour 23).
+    pub session_env: String,
 }
 
 /// The sandbox `plan` would start in, checked without starting anything.
@@ -714,6 +808,16 @@ pub fn sandbox_report(plan: &SpawnPlan) -> SandboxReport {
             }
             WorkIn::Worktree(name) => format!("its agent worktree `{name}`"),
         },
+        session_env: format!(
+            "its private temporary folder is its runtime folder ({}), with CARGO_TARGET_DIR `target` inside it and a throwaway SQLite test database `db/test.sqlite` ({} and DATABASE_URL) that starts {}; the person's DATABASE_URL, PG* and MYSQL_* never reach it",
+            session_env::SESSION_DIR,
+            session_env::TEST_DATABASE,
+            match session_env::open_seed(&plan.cwd) {
+                Ok(Some(_)) => format!("as a copy of {}", session_env::SEED),
+                Ok(None) => format!("empty ({} is not there)", session_env::SEED),
+                Err(e) => format!("nowhere: the start is refused, {e}"),
+            }
+        ),
     }
 }
 
@@ -736,7 +840,9 @@ pub fn with_ide_tools(
     def: &AgentDef,
     config: &HostConfig,
 ) -> Result<SpawnPlan, String> {
-    if !config.has_ide_tools(&def.id) {
+    if !config.has_ide_tools(&def.id)
+        || !adapter::Effective::of(def).allows(adapter::Feature::IdeTools)
+    {
         return Ok(plan);
     }
     let program = IDE_PROGRAM
@@ -745,7 +851,8 @@ pub fn with_ide_tools(
     plan.mcp_servers = vec![json!({
         "name": "ferris-idea",
         "command": program,
-        "args": ["mcp", plan.cwd],
+        // The server knows it serves a hosted agent and starts none (SPEC-0349 v2.2 behaviour 3a).
+        "args": ["mcp", plan.cwd, nested::HOSTED_FLAG],
         "env": [],
     })];
     // The server runs inside the agent's sandbox: it may read its own program (v4 behaviour 38).
@@ -1320,6 +1427,41 @@ struct Facts {
     load_id: Option<u64>,
     /// The session was loaded again through `session/load` (v5.8 behaviour 46).
     resumed: bool,
+    /// The use reported against its budget, and why prompts are refused (v8 behaviour 52).
+    spent_micros: u64,
+    /// What its turns reported in US dollars and the budget across agents counted, in
+    /// millionths (`SPEC-0375` v2 behaviour 13).
+    counted_micros: u64,
+    blocked: Option<String>,
+    /// The session budgets (`SPEC-0367` v2 behaviour 10): calls and files seen, use not kept
+    /// yet, when running time was last taken and when the use was last checked.
+    calls_seen: std::collections::HashSet<String>,
+    files_seen: std::collections::HashSet<String>,
+    use_pending: budget::kept::SessionUse,
+    run_mark: Option<Instant>,
+    use_checked: Option<Instant>,
+    /// The host ended the running turn for a tool call of a kind not allowed (v8 behaviour 51).
+    kind_cancelled: bool,
+    /// A headless CLI (v9 behaviour 55) and how many of its proxy's decisions are logged.
+    headless: bool,
+    connections_logged: usize,
+    /// A terminal agent and what its confined terminal showed (v9.4 behaviour 61).
+    terminal: bool,
+    screen: terminal::Screen,
+}
+
+/// The use a hosted agent reported against its budget (`SPEC-0348` v8 behaviour 53).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Spent {
+    /// The hosted id.
+    pub id: String,
+    /// The configured agent's id.
+    pub agent: String,
+    /// The sum of the `cost_micros` it reported, counted only with a budget.
+    pub spent_micros: u64,
+    /// Why a prompt is refused.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub blocked: Option<String>,
 }
 
 /// A request the host sent besides initialize, session/new and session/prompt (v3).
@@ -1459,6 +1601,18 @@ impl Facts {
         if self.stopping {
             return (AgentState::Working, "stopping".into());
         }
+        if self.headless {
+            return (
+                AgentState::Working,
+                "running its one prompt (headless CLI)".into(),
+            );
+        }
+        if self.terminal {
+            return (
+                AgentState::Working,
+                "running in its confined terminal".into(),
+            );
+        }
         if let Some(c) = &self.confused {
             return (AgentState::Unknown, c.clone());
         }
@@ -1565,6 +1719,8 @@ struct Hosted {
     child: Mutex<Launched>,
     /// The private temporary folder, removed when the process ended (v4 behaviour 39).
     tmp: PathBuf,
+    /// Its runtime environment and test database inside `tmp` (`SPEC-0365` v3).
+    session: Mutex<session_env::SessionEnv>,
     stdin: Mutex<Option<ChildStdin>>,
     facts: Mutex<Facts>,
     changed: Condvar,
@@ -1580,6 +1736,55 @@ struct Hosted {
     listen_loopback: bool,
     /// The saved session it loads instead of opening a new one (v5.8 behaviour 46).
     resumes: Option<String>,
+    /// Its record in the session history while the host records (`SPEC-0344` v4). Locked after
+    /// `facts` when both are needed.
+    history: Mutex<Option<history::HostedHistory>>,
+    /// What its adapter offers and allows (v8 behaviour 50).
+    adapter: adapter::Effective,
+    /// A headless CLI (v9 behaviour 55).
+    headless: bool,
+    /// A terminal agent in a confined terminal (v9.4 behaviour 61).
+    terminal: bool,
+    /// The sums of the budget across agents of its host (v9.6 behaviour 63).
+    ledger: Arc<budget::Ledger>,
+}
+
+/// A running session's runtime environment as `agent_session_env` answers it (`SPEC-0365` v3
+/// behaviour 22).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SessionView {
+    /// The hosted id.
+    pub id: String,
+    /// Its definition's id.
+    pub agent: String,
+    /// Where it works.
+    pub cwd: PathBuf,
+    /// Its agent worktree's name, when it has one.
+    pub worktree: Option<String>,
+    /// That worktree's branch.
+    pub branch: Option<String>,
+    /// Its runtime folder, `CARGO_TARGET_DIR` and test database.
+    pub env: session_env::SessionEnv,
+    /// The test database's size in bytes.
+    pub database_bytes: Option<u64>,
+}
+
+impl Hosted {
+    fn session_view(&self) -> SessionView {
+        let env = lock(&self.session).clone();
+        SessionView {
+            id: self.id.clone(),
+            agent: self.agent.clone(),
+            cwd: self.cwd.clone(),
+            worktree: self.worktree.clone(),
+            branch: self
+                .worktree
+                .as_ref()
+                .map(|n| format!("{}{n}", crate::agent_worktree::BRANCH_PREFIX)),
+            database_bytes: env.database_bytes(),
+            env,
+        }
+    }
 }
 
 /// The workspace recorded before the running turn and the changes of the ended turns.
@@ -1664,6 +1869,23 @@ fn private_tmp(agent: &str, n: u64) -> std::io::Result<PathBuf> {
     std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
     b.create(&dir)?;
     Ok(dir)
+}
+
+/// A new, empty folder in the temporary folder for one test, never one another test of this
+/// process has: the clock alone does not tell tests apart that start at the same moment (macOS
+/// counts only microseconds), so a number counts them, and an existing folder is refused rather
+/// than shared.
+#[cfg(test)]
+pub(crate) fn test_folder(prefix: &str) -> PathBuf {
+    static MADE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let made = MADE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let dir = std::env::temp_dir().join(format!("{prefix}-{}-{made}-{nanos}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
+    dir
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -1878,6 +2100,50 @@ impl Hosted {
         let _ = lock(&self.child).child().kill();
     }
 
+    /// Logs the proxy's new decisions of a headless CLI, each a line of the agent log and an
+    /// output entry; ends it when a line cannot be written or it asked for more connections
+    /// than can be logged (v9 behaviour 57).
+    fn log_connections(&self) {
+        if !self.headless && !self.terminal {
+            return;
+        }
+        let decisions = lock(&self.child).summary().decisions;
+        let mut f = lock(&self.facts);
+        let new = decisions.get(f.connections_logged..).unwrap_or_default();
+        if new.is_empty() {
+            return;
+        }
+        let mut failed = None;
+        for (d, line) in new
+            .iter()
+            .zip(headless::connection_lines(&self.id, new, unix_now()))
+        {
+            let verdict = if d.allowed { "allowed" } else { "refused" };
+            f.push(
+                "network",
+                format!("{} {verdict}: {}", d.destination, d.reason),
+            );
+            if let Err(e) = crate::log_agent_action(&self.root, &line) {
+                failed.get_or_insert(format!(
+                    "a connection could not be logged ({e}), so the headless CLI was ended"
+                ));
+            }
+        }
+        f.connections_logged = decisions.len();
+        if decisions.len() > headless::MAX_CONNECTIONS {
+            failed.get_or_insert(format!(
+                "it asked for more than {} connections, more than can all be logged, so it was ended",
+                headless::MAX_CONNECTIONS
+            ));
+        }
+        if let Some(why) = failed {
+            f.fatal.get_or_insert(why);
+            self.settle(&mut f);
+            drop(f);
+            self.kill();
+        }
+    }
+
     /// Handles one line from the agent's stdout and answers what must be sent back.
     fn handle_line(&self, f: &mut Facts, line: &[u8]) -> Vec<Value> {
         let mut out = Vec::new();
@@ -1900,6 +2166,7 @@ impl Hosted {
             (Some(m), None) => {
                 if m == "session/update" {
                     self.session_update(f, &msg["params"]["update"]);
+                    self.end_turn_for_kind(f, &msg["params"]["update"], &mut out);
                 }
             }
             (None, Some(rpc_id)) => self.response(f, &rpc_id, &msg, &mut out),
@@ -1907,7 +2174,59 @@ impl Hosted {
                 f.confused = Some("the agent sent a message without method and id".into());
             }
         }
+        if let Some(why) = self.session_cap(f, "call") {
+            self.budget_cut(f, why, &mut out);
+        }
         out
+    }
+
+    /// Counts the session's use and answers why it is at a session cap (`SPEC-0367` v2
+    /// behaviour 10): kept when a call or file was added, else checked at most once a second;
+    /// a refusal is logged as one of `what`. Nothing without a session budget or once blocked.
+    fn session_cap(&self, f: &mut Facts, what: &str) -> Option<String> {
+        let session = f.session.clone()?;
+        if f.blocked.is_some() || !self.ledger.has_session_caps() {
+            return None;
+        }
+        let now = Instant::now();
+        let mark = *f.run_mark.get_or_insert(now);
+        let seconds = now.duration_since(mark).as_secs();
+        let counted = f.use_pending != budget::kept::SessionUse::default();
+        let due = what != "call"
+            || f.use_checked
+                .is_none_or(|t| now.duration_since(t) >= Duration::from_secs(1));
+        if !counted && !due {
+            return None;
+        }
+        f.use_checked = Some(now);
+        let key = format!("{}/{session}", self.agent);
+        let mut more = std::mem::take(&mut f.use_pending);
+        let keep = counted || seconds >= 60;
+        let unkept = if keep {
+            more.seconds = seconds;
+            f.run_mark = Some(mark + Duration::from_secs(seconds));
+            0
+        } else {
+            seconds
+        };
+        self.ledger
+            .use_session(&self.id, &key, keep.then_some(more), unkept, what)
+    }
+
+    /// Ends the running turn and refuses further prompts at a session cap (`SPEC-0367` v2
+    /// behaviour 10): waiting permission requests are cancelled, as Stop cancels them.
+    fn budget_cut(&self, f: &mut Facts, why: String, out: &mut Vec<Value>) {
+        f.push("host", format!("further prompts are refused: {why}"));
+        f.blocked = Some(why);
+        if let (Some(s), Some(_)) = (f.session.clone(), f.prompt_id) {
+            f.cancelling = true;
+            out.extend(f.permissions.drain(..).map(|p| {
+                json!({"jsonrpc": "2.0", "id": p.rpc_id, "result": {"outcome": {"outcome": "cancelled"}}})
+            }));
+            out.push(
+                json!({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": s}}),
+            );
+        }
     }
 
     fn agent_request(
@@ -1934,7 +2253,7 @@ impl Hosted {
                         .collect()
                 })
                 .unwrap_or_default();
-            if options.is_empty() || f.stopping {
+            if options.is_empty() || f.stopping || f.blocked.is_some() {
                 out.push(json!({"jsonrpc": "2.0", "id": rpc_id, "result": {"outcome": {"outcome": "cancelled"}}}));
                 return;
             }
@@ -1944,6 +2263,27 @@ impl Hosted {
                 .unwrap_or("(no title)")
                 .to_owned();
             let kind = params["toolCall"]["kind"].as_str().unwrap_or("").to_owned();
+            // v8 behaviour 51: a kind the adapter does not allow is refused here, never pending.
+            if !self.adapter.kind_allowed(&kind) {
+                let outcome = match options.iter().find(|o| o.kind == "reject_once") {
+                    Some(o) => json!({"outcome": "selected", "optionId": o.option_id}),
+                    None => json!({"outcome": "cancelled"}),
+                };
+                f.push(
+                    "refused",
+                    format!(
+                        "request for a `{}` tool call refused: the agent's adapter allows {}",
+                        if kind.is_empty() {
+                            "other"
+                        } else {
+                            kind.as_str()
+                        },
+                        self.adapter.kinds_words()
+                    ),
+                );
+                out.push(json!({"jsonrpc": "2.0", "id": rpc_id, "result": {"outcome": outcome}}));
+                return;
+            }
             let diffs = proposed_diffs(&params["toolCall"]);
             let (command, cwd) = requested_command(&params["toolCall"]);
             let similar_refused = similar_to(&f.refused, &kind, &title, &diffs);
@@ -2002,6 +2342,34 @@ impl Hosted {
         }));
     }
 
+    /// Ends the running turn once when the agent reports a tool call of a kind its adapter does
+    /// not allow (v8 behaviour 51).
+    fn end_turn_for_kind(&self, f: &mut Facts, update: &Value, out: &mut Vec<Value>) {
+        let kind = update["kind"].as_str().unwrap_or("");
+        if update["sessionUpdate"] != "tool_call"
+            || self.adapter.kind_allowed(kind)
+            || f.kind_cancelled
+            || f.prompt_id.is_none()
+        {
+            return;
+        }
+        let Some(session) = f.session.clone() else {
+            return;
+        };
+        f.kind_cancelled = true;
+        f.push(
+            "refused",
+            format!(
+                "the agent reported a `{}` tool call; its adapter allows {}, so the turn was stopped",
+                if kind.is_empty() { "other" } else { kind },
+                self.adapter.kinds_words()
+            ),
+        );
+        out.push(
+            json!({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": session}}),
+        );
+    }
+
     fn session_update(&self, f: &mut Facts, update: &Value) {
         f.progress += self.counts(f);
         let text_of = |c: &Value| match c["type"].as_str() {
@@ -2037,7 +2405,24 @@ impl Hosted {
                     },
                     lines: proposed_lines(update),
                 };
+                // SPEC-0367 v2 behaviour 10: each call once, each written file once.
+                if !tool.id.is_empty() && f.calls_seen.insert(tool.id.clone()) {
+                    f.use_pending.calls += 1;
+                }
+                if matches!(tool.kind.as_str(), "edit" | "delete" | "move")
+                    && status == "completed"
+                    && !tool.target.is_empty()
+                    && f.files_seen.insert(tool.target.clone())
+                {
+                    f.use_pending.files += 1;
+                }
                 f.push_tool(format!("{what} [{status}]"), tool);
+                if let (Some(r), Some(t)) = (
+                    lock(&self.history).as_mut(),
+                    f.output.back().and_then(|e| e.tool.as_ref()),
+                ) {
+                    r.tool(t);
+                }
             }
             Some("current_mode_update") => {
                 if let Some(m) = update["currentModeId"].as_str() {
@@ -2148,6 +2533,29 @@ impl Hosted {
             // The turn the person stopped stays Stopped, whatever reason the agent gives.
             f.stopped_by_you = std::mem::take(&mut f.cancelling);
             f.turns += 1;
+            // v9.6 behaviour 63: every turn counts toward the budget across agents.
+            let usage = error.is_none().then(|| &result["_meta"][USAGE_META]);
+            let cost = budget::cost(usage);
+            f.counted_micros = f.counted_micros.saturating_add(cost.unwrap_or(0));
+            if let Some(why) = self.ledger.charge(&self.id, cost) {
+                f.push("host", format!("further prompts are refused: {why}"));
+                f.blocked = Some(why);
+            }
+            if let Some(budget) = self.adapter.budget_micros
+                && let Some(why) = adapter::charge(budget, &mut f.spent_micros, usage)
+            {
+                f.push("host", format!("further prompts are refused: {why}"));
+                f.blocked = Some(why);
+            }
+            if let Some(r) = lock(&self.history).as_mut() {
+                let reason = match (&error, result["stopReason"].as_str()) {
+                    (Some(_), _) => "error",
+                    (None, r) => r.unwrap_or(""),
+                };
+                // An answer with an error reports nothing (behaviour 29).
+                let usage = error.is_none().then(|| &result["_meta"][USAGE_META]);
+                r.turn_ended(f.turns, reason, usage);
+            }
             if let Some(e) = error {
                 f.last_stop_reason = None;
                 // An agent that answers Stop with an error has still stopped.
@@ -2264,12 +2672,50 @@ fn read_line(r: &mut impl BufRead, max: usize) -> std::io::Result<Option<Option<
     }
 }
 
+/// What a confined terminal shows, kept as bytes (v9.4 behaviour 61).
+fn read_terminal(h: Arc<Hosted>, out: impl Read) {
+    terminal::read_all(out, |bytes| {
+        let mut f = lock(&h.facts);
+        f.screen.push(bytes);
+        h.changed.notify_all();
+    });
+    let mut f = lock(&h.facts);
+    f.stdout_closed = true;
+    h.settle(&mut f);
+}
+
+/// How a launched agent begins: ACP, a headless CLI's one prompt, or a confined terminal.
+enum Begin {
+    Acp,
+    Prompt(String),
+    Terminal,
+}
+
+/// Refuses a terminal agent outside the confined terminal (v9.4 behaviour 61).
+fn refuse_terminal(def: &AgentDef) -> Result<(), String> {
+    if def.adapter.terminal.is_some() {
+        return Err(format!(
+            "agent `{}` is a terminal agent: it starts only in a confined terminal, by the person (SPEC-0348 behaviour 61)",
+            def.id
+        ));
+    }
+    Ok(())
+}
+
 fn read_stdout(h: Arc<Hosted>, stdout: impl Read) {
     let mut r = BufReader::new(stdout);
     while let Ok(Some(line)) = read_line(&mut r, LINE_BYTES) {
         let send = {
             let mut f = lock(&h.facts);
             let send = match line {
+                // v9 behaviour 55: a headless CLI writes plain lines, each a message.
+                Some(l) if h.headless => {
+                    let text: String = String::from_utf8_lossy(&l).chars().take(2000).collect();
+                    if !text.trim().is_empty() {
+                        f.push("message", crate::ai_sessions::clean(&text));
+                    }
+                    Vec::new()
+                }
                 Some(l) => h.handle_line(&mut f, &l),
                 None => {
                     f.confused = Some(format!(
@@ -2328,10 +2774,12 @@ fn watch_exit(h: Arc<Hosted>) {
         tick = tick.wrapping_add(1);
         if tick.is_multiple_of(4) {
             h.take_open_requests();
+            h.log_connections();
         }
         let status = lock(&h.child).child().try_wait();
         match status {
             Ok(Some(status)) => {
+                h.log_connections();
                 // Let the reader take what the agent wrote before it ended.
                 let deadline = Instant::now() + Duration::from_secs(1);
                 let mut f = lock(&h.facts);
@@ -2343,6 +2791,9 @@ fn watch_exit(h: Arc<Hosted>) {
                         .0;
                 }
                 f.exited = true;
+                nested::unregister(h.pid);
+                // SPEC-0367 v2 behaviour 11: its share goes back to its conductor.
+                h.ledger.released(&h.id);
                 f.open_request = None;
                 f.exit_code = status.code();
                 f.prompt_id = None;
@@ -2359,6 +2810,8 @@ fn watch_exit(h: Arc<Hosted>) {
             Err(_) => {
                 let mut f = lock(&h.facts);
                 f.exited = true;
+                nested::unregister(h.pid);
+                h.ledger.released(&h.id);
                 f.fatal
                     .get_or_insert_with(|| "the agent's process cannot be watched".into());
                 h.settle(&mut f);
@@ -2386,9 +2839,24 @@ pub struct AgentHost {
     root: PathBuf,
     agents: Mutex<Vec<Arc<Hosted>>>,
     started: Mutex<u64>,
+    /// The session history folder its agents are recorded in, once a recording server set it
+    /// (`SPEC-0344` v4 behaviour 24).
+    history: Mutex<Option<PathBuf>>,
+    /// **Use AI features** is off: no agent starts (`SPEC-0357` v5.4 behaviour 2a).
+    ai_off: std::sync::atomic::AtomicBool,
+    /// The refusal while the organisation's AI is off (`SPEC-0386` v2 behaviour 13a): set once,
+    /// never lifted while the process runs, and above the person's own switch.
+    organisation_off: Mutex<Option<String>>,
+    /// The sums of the budget across agents (`SPEC-0348` v9.6 behaviour 63).
+    ledger: Arc<budget::Ledger>,
+    /// The emergency stop's file this host follows (`SPEC-0367` behaviour 2).
+    stop_file: Mutex<Option<PathBuf>>,
     /// The test seam of `SPEC-0347` v3.2 behaviour 14a; only in this crate's unit tests.
     #[cfg(test)]
     unconfined: std::sync::atomic::AtomicBool,
+    /// A stand-in for the app's Claude Code finder; only in this crate's unit tests.
+    #[cfg(test)]
+    claude_finder: Mutex<Option<claude_adapter::Finder>>,
 }
 
 /// An agent's process: inside the sandbox, or in this crate's unit tests on a machine without
@@ -2432,6 +2900,13 @@ fn network_words(summary: &ferris_idea_sandbox::Summary) -> String {
     if summary.keychain {
         words.push_str("; may read your login keychain");
     }
+    if let Some(socket) = &summary.unix_socket {
+        words.push_str(&format!("; its own Unix socket {}", socket.display()));
+    }
+    if summary.connect_socket {
+        // SPEC-0347 behaviour 12d: whether only, never the path.
+        words.push_str("; may connect to the host's one socket");
+    }
     words
 }
 
@@ -2462,6 +2937,8 @@ fn unconfined_for_tests(plan: &SpawnPlan, tmp: &Path) -> std::io::Result<Launche
         proxy_port: None,
         listen_loopback: plan.sandbox.listen_loopback,
         keychain: plan.sandbox.keychain,
+        unix_socket: plan.sandbox.unix_socket.clone(),
+        connect_socket: plan.sandbox.connect_socket.is_some(),
         decisions: Vec::new(),
         layers: None,
     };
@@ -2491,9 +2968,31 @@ impl AgentHost {
             root: canon(root),
             agents: Mutex::new(Vec::new()),
             started: Mutex::new(0),
+            history: Mutex::new(None),
+            ai_off: std::sync::atomic::AtomicBool::new(false),
+            organisation_off: Mutex::new(None),
+            ledger: Arc::new(budget::Ledger::new(canon(root))),
+            stop_file: Mutex::new(None),
             #[cfg(test)]
             unconfined: std::sync::atomic::AtomicBool::new(false),
+            #[cfg(test)]
+            claude_finder: Mutex::new(None),
         }
+    }
+
+    /// Test seam: this host gives Claude ACP adapters the program `finder` answers.
+    #[cfg(test)]
+    pub(crate) fn find_claude_with(&self, finder: claude_adapter::Finder) {
+        *lock(&self.claude_finder) = Some(finder);
+    }
+
+    /// The finder of Claude Code for Claude ACP adapters (`SPEC-0368` behaviour 37).
+    fn claude_finder(&self) -> Option<claude_adapter::Finder> {
+        #[cfg(test)]
+        if let Some(f) = *lock(&self.claude_finder) {
+            return Some(f);
+        }
+        claude_adapter::finder()
     }
 
     /// Test seam (`SPEC-0347` v3.2 behaviour 14a): where this machine cannot apply the sandbox,
@@ -2523,12 +3022,159 @@ impl AgentHost {
             .ok_or_else(|| format!("there is no hosted agent `{id}`"))
     }
 
+    /// Records the agents started from now on in the session history folder `dir`
+    /// (`SPEC-0344` v4 behaviour 24): set by the servers that record sessions.
+    pub fn record_sessions(&self, dir: PathBuf) {
+        *lock(&self.history) = Some(dir);
+    }
+
+    /// Names what started agent `id` in its record of the session history, e.g. a scheduled run
+    /// (`SPEC-0344` v4 behaviour 27); nothing once the record has started.
+    pub fn label_session(&self, id: &str, words: &str) {
+        if let Ok(h) = self.find(id)
+            && let Some(r) = lock(&h.history).as_mut()
+        {
+            r.label(words);
+        }
+    }
+
+    /// Follows **Use AI features** (`SPEC-0357` v5.4 behaviour 2a): while it is off no agent
+    /// starts; switching it off tells every running agent's transcript and stops it as Stop
+    /// does, in the background. Answers the ids of the agents being stopped.
+    pub fn set_ai_features(self: &Arc<Self>, on: bool) -> Vec<String> {
+        use std::sync::atomic::Ordering;
+        let was_off = self.ai_off.swap(!on, Ordering::SeqCst);
+        if on || was_off {
+            return Vec::new();
+        }
+        let running: Vec<Arc<Hosted>> = lock(&self.agents)
+            .iter()
+            .filter(|h| !lock(&h.facts).exited)
+            .cloned()
+            .collect();
+        let mut ids = Vec::new();
+        for h in running {
+            {
+                let mut f = lock(&h.facts);
+                f.push("host", AI_OFF_STOPPED);
+                h.settle(&mut f);
+            }
+            let id = h.id.clone();
+            let host = Arc::clone(self);
+            let stop = id.clone();
+            std::thread::spawn(move || {
+                let _ = host.stop(&stop);
+            });
+            ids.push(id);
+        }
+        ids
+    }
+
+    /// Follows the emergency stop in `stop_file` (`SPEC-0367` behaviour 2): while it is set, no
+    /// agent starts or takes a prompt, and a watcher stops every running agent within
+    /// [`STOP_POLL`], also one started before. The first file given stays; the watcher ends with
+    /// the host.
+    pub fn watch_stop(self: &Arc<Self>, stop_file: PathBuf) {
+        {
+            let mut f = lock(&self.stop_file);
+            if f.is_some() {
+                return;
+            }
+            *f = Some(stop_file.clone());
+        }
+        let host = Arc::downgrade(self);
+        let _ = std::thread::Builder::new()
+            .name("agent-stop".into())
+            .spawn(move || {
+                while let Some(h) = host.upgrade() {
+                    if crate::agent_stop::refusal(&stop_file).is_some() {
+                        h.stop_every_agent(EMERGENCY_STOPPED);
+                    }
+                    drop(h);
+                    std::thread::sleep(STOP_POLL);
+                }
+            });
+    }
+
+    /// Why nothing starts or takes a prompt now: the emergency stop is set (`SPEC-0367`).
+    fn stop_refusal(&self) -> Option<String> {
+        lock(&self.stop_file)
+            .as_deref()
+            .and_then(crate::agent_stop::refusal)
+    }
+
+    /// Tells every running agent not stopping yet why, and stops it in the background.
+    fn stop_every_agent(self: &Arc<Self>, why: &str) -> Vec<String> {
+        let running: Vec<Arc<Hosted>> = lock(&self.agents)
+            .iter()
+            .filter(|h| {
+                let f = lock(&h.facts);
+                !f.exited && !f.stopping
+            })
+            .cloned()
+            .collect();
+        let mut ids = Vec::new();
+        for h in running {
+            {
+                let mut f = lock(&h.facts);
+                f.push("host", why);
+                f.stopping = true;
+                h.settle(&mut f);
+            }
+            let host = Arc::clone(self);
+            let stop = h.id.clone();
+            std::thread::spawn(move || {
+                let _ = host.stop(&stop);
+            });
+            ids.push(h.id.clone());
+        }
+        ids
+    }
+
+    /// Switches AI off for this host on behalf of organisation `org` (`SPEC-0386` v2 behaviour
+    /// 13a): no agent starts again while the process runs, whatever **Use AI features** says, and
+    /// running agents are stopped. Answers the ids of the agents being stopped.
+    pub fn switch_off_for_organisation(self: &Arc<Self>, org: &str) -> Vec<String> {
+        let line = format!("ai_off: AI is switched off for organisation {org}");
+        *lock(&self.organisation_off) = Some(line.clone());
+        self.stop_every_agent(&line)
+    }
+
+    /// The refusal while the organisation's AI is off, if it is.
+    pub fn organisation_ai_off(&self) -> Option<String> {
+        lock(&self.organisation_off).clone()
+    }
+
+    /// Whether **Use AI features** is off for this host.
+    pub fn ai_off(&self) -> bool {
+        self.ai_off.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
     /// Agents whose process still runs.
     pub fn running(&self) -> usize {
         lock(&self.agents)
             .iter()
             .filter(|h| !lock(&h.facts).exited)
             .count()
+    }
+
+    /// Refuses a start of `def` by MCP caller `caller` beyond the budget across agents, its own
+    /// or the total, or of an agent that does not report its use while one is set; logged
+    /// (`SPEC-0348` v9.6 behaviours 63–64). Checked before the start, under the conductors' lock.
+    pub fn check_start_budget(&self, def: &AgentDef, caller: &str) -> Result<(), String> {
+        let reports = adapter::Effective::of(def).allows(adapter::Feature::Usage);
+        self.ledger.refuse_start(&def.id, Some(caller), reports)
+    }
+
+    /// Records that MCP caller `caller` started hosted agent `id`: its use counts toward that
+    /// caller's budget from now on (`SPEC-0348` v9.6 behaviour 63).
+    pub fn conducted_by(&self, id: &str, caller: &str) {
+        self.ledger.conducted(id, caller);
+    }
+
+    /// The budget across agents, the total and each caller's sum (`SPEC-0348` v9.6 behaviour 65).
+    pub fn budget_view(&self) -> Value {
+        self.ledger.view()
     }
 
     /// Starts `plan` as agent `def` (behaviour 4): refused when `max_agents` run already or the
@@ -2540,7 +3186,112 @@ impl AgentHost {
         plan: SpawnPlan,
         max_agents: u32,
     ) -> Result<String, String> {
-        self.launch(def, plan, max_agents, None)
+        if def.adapter.headless.is_some() {
+            return Err(format!(
+                "agent `{}` is a headless CLI: it starts only with its prompt (SPEC-0348 behaviour 55)",
+                def.id
+            ));
+        }
+        refuse_terminal(def)?;
+        self.launch(def, plan, max_agents, None, Begin::Acp)
+    }
+
+    /// Starts the terminal agent `def` in a confined terminal of `size` (v9.4 behaviours 60–61):
+    /// `script` makes a new pseudo-terminal pair inside its sandbox and runs the program on it.
+    /// Refused for an agent that is no terminal agent and for a plan that carries Ferris IDEA's
+    /// tools or vault values. Answers the hosted id. Only the person starts it (SPEC-0357
+    /// behaviour 35): no tool call reaches this.
+    pub fn start_terminal(
+        &self,
+        def: &AgentDef,
+        plan: SpawnPlan,
+        max_agents: u32,
+        size: terminal::Size,
+    ) -> Result<String, String> {
+        if def.adapter.terminal.is_none() {
+            return Err(format!("agent `{}` is no terminal agent", def.id));
+        }
+        if !plan.mcp_servers.is_empty() || !plan.vault_env.is_empty() {
+            return Err(format!(
+                "agent `{}` is a terminal agent: it gets neither Ferris IDEA's tools nor values from the vault (SPEC-0348 behaviour 60)",
+                def.id
+            ));
+        }
+        let size = terminal::Size::checked(size.cols, size.rows)?;
+        let mut plan = plan;
+        plan.shared_config = None;
+        let (program, args) = terminal::command(&plan.program.to_string_lossy(), &plan.args, size);
+        plan.program = program;
+        plan.args = args;
+        self.launch(def, plan, max_agents, None, Begin::Terminal)
+    }
+
+    /// Writes the person's keystrokes to the confined terminal of `id` (v9.4 behaviour 61), at
+    /// most [`terminal::WRITE_MAX`] bytes.
+    pub fn terminal_write(&self, id: &str, bytes: &[u8]) -> Result<(), String> {
+        if bytes.len() > terminal::WRITE_MAX {
+            return Err(format!(
+                "at most {} bytes are written to a terminal at once",
+                terminal::WRITE_MAX
+            ));
+        }
+        let h = self.find(id)?;
+        if !h.terminal {
+            return Err(format!("agent `{id}` has no confined terminal"));
+        }
+        if lock(&h.facts).exited {
+            return Err(format!("the terminal of agent `{id}` has ended"));
+        }
+        let mut stdin = lock(&h.stdin);
+        let Some(input) = stdin.as_mut() else {
+            return Err(format!("the terminal of agent `{id}` has ended"));
+        };
+        input
+            .write_all(bytes)
+            .and_then(|()| input.flush())
+            .map_err(|e| format!("writing to the terminal of agent `{id}` failed: {e}"))
+    }
+
+    /// What the confined terminal of `id` showed from position `since` on, and the position after
+    /// it (v9.4 behaviour 61).
+    pub fn terminal_read(&self, id: &str, since: u64) -> Result<(Vec<u8>, u64), String> {
+        let h = self.find(id)?;
+        if !h.terminal {
+            return Err(format!("agent `{id}` has no confined terminal"));
+        }
+        Ok(lock(&h.facts).screen.since(since))
+    }
+
+    /// Starts the headless CLI `def` with its one `prompt` on its standard input (v9 behaviour
+    /// 55): refused for an agent that is no headless CLI and for a plan that carries Ferris IDEA's
+    /// tools or vault values. Answers the hosted id.
+    pub fn start_headless(
+        &self,
+        def: &AgentDef,
+        plan: SpawnPlan,
+        max_agents: u32,
+        prompt: &str,
+    ) -> Result<String, String> {
+        if def.adapter.headless.is_none() {
+            return Err(format!("agent `{}` is no headless CLI", def.id));
+        }
+        if !plan.mcp_servers.is_empty() || !plan.vault_env.is_empty() {
+            return Err(format!(
+                "agent `{}` is a headless CLI: it gets neither Ferris IDEA's tools nor values from the vault (SPEC-0348 behaviour 55)",
+                def.id
+            ));
+        }
+        // v9.2 behaviour 58: the same rule as for every prompt, before any process runs.
+        check_prompt(prompt)?;
+        let mut plan = plan;
+        plan.shared_config = None;
+        self.launch(
+            def,
+            plan,
+            max_agents,
+            None,
+            Begin::Prompt(prompt.to_owned()),
+        )
     }
 
     /// Starts `plan` as agent `def` again under the hosted id `id` and loads its saved `session`
@@ -2562,6 +3313,13 @@ impl AgentHost {
         if number.is_none() {
             return Err(format!("`{id}` is no hosted id of agent `{}`", def.id));
         }
+        // Only an ACP agent has a session to load (v9 behaviour 55, v9.4 behaviour 61).
+        if def.adapter.confined().is_some() {
+            return Err(format!(
+                "agent `{}` has no session to load: only an ACP agent is resumed",
+                def.id
+            ));
+        }
         if let Ok(h) = self.find(id)
             && !lock(&h.facts).exited
         {
@@ -2572,6 +3330,7 @@ impl AgentHost {
             plan,
             max_agents,
             Some((id.to_owned(), session.to_owned())),
+            Begin::Acp,
         )
     }
 
@@ -2580,7 +3339,7 @@ impl AgentHost {
     pub fn resumable(&self, id: &str) -> Option<String> {
         let h = self.find(id).ok()?;
         let f = lock(&h.facts);
-        if !f.load_session {
+        if !f.load_session || !h.adapter.allows(adapter::Feature::LoadSession) {
             return None;
         }
         f.session.clone().or_else(|| h.resumes.clone())
@@ -2604,7 +3363,21 @@ impl AgentHost {
         plan: SpawnPlan,
         max_agents: u32,
         resume: Option<(String, String)>,
+        begin: Begin,
     ) -> Result<String, String> {
+        if let Some(why) = self.organisation_ai_off() {
+            return Err(why);
+        }
+        if self.ai_off() {
+            return Err(AI_OFF.into());
+        }
+        if let Some(why) = self.stop_refusal() {
+            return Err(why);
+        }
+        // SPEC-0349 v2.2 behaviour 3a: a server inside a hosted agent starts no agent.
+        if let Some(why) = nested::start_refusal() {
+            return Err(why);
+        }
         if plan.cwd != self.root {
             return Err("an agent runs in its workspace only".into());
         }
@@ -2614,6 +3387,32 @@ impl AgentHost {
             ));
         }
         vault_env::refuse_without_values(def, &plan.vault_env)?;
+        if resume.is_some() {
+            adapter::Effective::of(def).require(&def.id, adapter::Feature::LoadSession)?;
+        }
+        // v8.1 behaviour 54: a resume keeps the limits and the use of the process it replaces.
+        let mut limits = adapter::Effective::of(def);
+        let before = resume
+            .as_ref()
+            .and_then(|(id, _)| self.find(id).ok())
+            .map(|b| {
+                limits = limits.clone().meet(&b.adapter);
+                let f = lock(&b.facts);
+                (f.spent_micros, f.blocked.clone())
+            });
+        let carried = resume
+            .is_some()
+            .then(|| adapter::carried(limits.budget_micros, before));
+        // v9.6 behaviour 64: the budget across agents, for the person's start (a caller's is
+        // checked by `check_start_budget` first).
+        self.ledger
+            .refuse_start(&def.id, None, limits.allows(adapter::Feature::Usage))?;
+        let mut plan = plan;
+        if !limits.allows(adapter::Feature::IdeTools) {
+            plan.mcp_servers.clear();
+        }
+        claude_adapter::prepare(&def.id, &mut plan, self.claude_finder())?;
+        claude_adapter::check_plan_agent(&def.id, &plan)?;
         let ready = sandbox_ready();
         // Only this crate's unit tests, on a machine without the sandbox, start the agent
         // unconfined (`SPEC-0347` v3.2 behaviour 14a); the product never does.
@@ -2664,7 +3463,6 @@ impl AgentHost {
                 def.id
             ))
         })?;
-        let mut plan = plan;
         let path = plan
             .env
             .iter()
@@ -2679,6 +3477,11 @@ impl AgentHost {
             "BROWSER".into(),
             channel.bin.join("xdg-open").into_os_string(),
         ));
+        // SPEC-0365 v3 behaviours 17–20: its runtime folder and its own test database.
+        let session = session_env::prepare(&tmp, &self.root)
+            .map_err(|e| refused(format!("agent `{}` is not started: {e}", def.id)))?;
+        plan.env.retain(|(k, _)| session_env::passes(k));
+        plan.env.extend(session.env());
         let mut policy = plan.sandbox.clone();
         if let Some(top) = &place.top {
             // v6 behaviour 47: the agent writes its place in its worktree instead of the
@@ -2770,8 +3573,10 @@ impl AgentHost {
             Some((id, session)) => (id, Some(session)),
             None => (format!("{}-{n}", def.id), None),
         };
+        // Its servers know from the list that they run inside a hosted agent (behaviour 3a).
+        nested::register(launched.child().id());
         let h = Arc::new(Hosted {
-            id: hosted_id,
+            id: hosted_id.clone(),
             agent: def.id.clone(),
             root: self.root.clone(),
             cwd: place.cwd.clone(),
@@ -2780,6 +3585,7 @@ impl AgentHost {
             pid: launched.child().id(),
             child: Mutex::new(launched),
             tmp,
+            session: Mutex::new(session),
             stdin: Mutex::new(stdin),
             facts: Mutex::new(Facts::default()),
             changed: Condvar::new(),
@@ -2789,11 +3595,24 @@ impl AgentHost {
             open_requests: channel.requests,
             listen_loopback: plan.sandbox.listen_loopback,
             resumes,
+            history: Mutex::new(
+                lock(&self.history)
+                    .clone()
+                    .map(|dir| history::HostedHistory::new(dir, self.root.clone(), &hosted_id)),
+            ),
+            adapter: limits,
+            headless: matches!(begin, Begin::Prompt(_)),
+            terminal: matches!(begin, Begin::Terminal),
+            ledger: self.ledger.clone(),
         });
         let init = {
             let mut f = lock(&h.facts);
             let id = f.id();
-            f.init_id = Some(id);
+            f.headless = h.headless;
+            f.terminal = h.terminal;
+            if !h.headless && !h.terminal {
+                f.init_id = Some(id);
+            }
             f.push(
                 "host",
                 format!(
@@ -2815,6 +3634,19 @@ impl AgentHost {
                 ),
             );
             f.push("host", place.words());
+            if let Some((spent, blocked)) = carried {
+                if let Some(budget) = h.adapter.budget_micros {
+                    f.push(
+                        "host",
+                        format!("kept from before the resume: {spent} of {budget} millionths of a US dollar spent"),
+                    );
+                }
+                if let Some(why) = &blocked {
+                    f.push("host", format!("further prompts are refused: {why}"));
+                }
+                f.spent_micros = spent;
+                f.blocked = blocked;
+            }
             if !plan.vault_env.is_empty() {
                 f.push(
                     "host",
@@ -2844,7 +3676,11 @@ impl AgentHost {
         };
         if let Some(out) = stdout {
             let h2 = h.clone();
-            std::thread::spawn(move || read_stdout(h2, out));
+            if h.terminal {
+                std::thread::spawn(move || read_terminal(h2, out));
+            } else {
+                std::thread::spawn(move || read_stdout(h2, out));
+            }
         }
         if let Some(err) = stderr {
             let h2 = h.clone();
@@ -2871,7 +3707,20 @@ impl AgentHost {
                 agents.retain(|a| !drop_ids.contains(&a.id));
             }
         }
-        h.send(vec![init]);
+        match begin {
+            // v9 behaviour 55: the prompt on its standard input, which is then closed.
+            Begin::Prompt(text) => {
+                if let Some(mut stdin) = lock(&h.stdin).take() {
+                    std::thread::spawn(move || {
+                        let _ = stdin.write_all(text.as_bytes());
+                        let _ = stdin.write_all(b"\n");
+                    });
+                }
+            }
+            // v9.4 behaviour 61: the person types; no ACP.
+            Begin::Terminal => {}
+            Begin::Acp => h.send(vec![init]),
+        }
         Ok(id)
     }
 
@@ -2954,6 +3803,68 @@ impl AgentHost {
         }
     }
 
+    /// The use each hosted agent reported against its budget, oldest first (v8 behaviour 53).
+    pub fn spent(&self) -> Vec<Spent> {
+        lock(&self.agents)
+            .iter()
+            .map(|h| {
+                let f = lock(&h.facts);
+                Spent {
+                    id: h.id.clone(),
+                    agent: h.agent.clone(),
+                    spent_micros: f.spent_micros,
+                    blocked: f.blocked.clone(),
+                }
+            })
+            .collect()
+    }
+
+    /// What hosted agent `id`'s turns reported in US dollars, in millionths, as the budget across
+    /// agents counts it (`SPEC-0375` v2 behaviour 13).
+    pub fn counted(&self, id: &str) -> Result<u64, String> {
+        let h = self.find(id)?;
+        let f = lock(&h.facts);
+        Ok(f.counted_micros)
+    }
+
+    /// The runtime environment of every running hosted agent, or of `id` only (`SPEC-0365` v3
+    /// behaviour 22).
+    pub fn session_envs(&self, id: Option<&str>) -> Result<Vec<SessionView>, String> {
+        let agents: Vec<Arc<Hosted>> = match id {
+            Some(id) => vec![self.find(id)?],
+            None => lock(&self.agents).clone(),
+        };
+        let mut out = Vec::new();
+        for h in agents {
+            if lock(&h.facts).exited {
+                if id.is_some() {
+                    return Err(format!(
+                        "agent `{}` has ended; its test database is gone",
+                        h.id
+                    ));
+                }
+                continue;
+            }
+            out.push(h.session_view());
+        }
+        Ok(out)
+    }
+
+    /// Puts the test database of running agent `id` back to its seed (`SPEC-0365` v3 behaviour
+    /// 22).
+    pub fn reset_test_database(&self, id: &str) -> Result<SessionView, String> {
+        let h = self.find(id)?;
+        if lock(&h.facts).exited {
+            return Err(format!("agent `{id}` has ended; its test database is gone"));
+        }
+        {
+            let mut env = lock(&h.session);
+            *env = session_env::reset(&env, &self.root)
+                .map_err(|e| format!("the test database of `{id}` is not reset: {e}"))?;
+        }
+        Ok(h.session_view())
+    }
+
     /// Every hosted agent, oldest first.
     pub fn list(&self) -> Vec<AgentSnapshot> {
         let agents: Vec<Arc<Hosted>> = lock(&self.agents).clone();
@@ -2993,18 +3904,10 @@ impl AgentHost {
 
     /// Sends a prompt (behaviour 6): only while the agent waits for input or is idle.
     pub fn prompt(&self, id: &str, text: &str) -> Result<(), String> {
-        let n = text.chars().count();
-        if n == 0 || n > PROMPT_MAX_CHARS {
-            return Err(format!("a prompt has 1 to {PROMPT_MAX_CHARS} characters"));
+        if let Some(why) = self.stop_refusal() {
+            return Err(why);
         }
-        if text
-            .chars()
-            .any(|c| c.is_control() && c != '\n' && c != '\t')
-        {
-            return Err(
-                "a prompt holds no control characters other than line breaks and tabs".into(),
-            );
-        }
+        check_prompt(text)?;
         let h = self.find(id)?;
         // The workspace before the turn (behaviour 26), recorded before the prompt leaves.
         let before = crate::agent_turns::snapshot(&h.cwd);
@@ -3021,10 +3924,27 @@ impl AgentHost {
             let Some(session) = f.session.clone() else {
                 return Err(format!("agent `{id}` has no open session"));
             };
+            if let Some(why) = &f.blocked {
+                return Err(format!(
+                    "agent `{id}` takes no prompt: {why}; stop it and start it again (SPEC-0348 behaviour 52)"
+                ));
+            }
+            // SPEC-0367 v2 behaviour 10: the session budgets, logged when they refuse.
+            if let Some(why) = h.session_cap(&mut f, "prompt") {
+                f.push("host", format!("further prompts are refused: {why}"));
+                f.blocked = Some(why.clone());
+                return Err(format!("agent `{id}` takes no prompt: {why}"));
+            }
+            // v9.6 behaviour 64: the budget across agents, logged when it refuses.
+            if let Err(why) = h.ledger.refuse_prompt(id) {
+                f.push("host", format!("prompt refused: {why}"));
+                return Err(format!("agent `{id}` takes no prompt: {why}"));
+            }
             let rpc = f.id();
             f.prompt_id = Some(rpc);
             f.needs_input = None;
             f.stopped_by_you = false;
+            f.kind_cancelled = false;
             f.refused.clear();
             if f.title.is_none() {
                 let line = text
@@ -3055,6 +3975,9 @@ impl AgentHost {
             }
             prompt.push(json!({"type": "text", "text": text}));
             lock(&h.turns).pending = Some((f.turns + 1, text.to_owned(), before));
+            if let Some(r) = lock(&h.history).as_mut() {
+                r.prompt(text.chars().count());
+            }
             h.settle(&mut f);
             json!({
                 "jsonrpc": "2.0",
@@ -3304,6 +4227,14 @@ impl AgentHost {
 
     fn ask_session(&self, id: &str, value: &str, mode: bool) -> Result<(), String> {
         let h = self.find(id)?;
+        h.adapter.require(
+            id,
+            if mode {
+                adapter::Feature::Modes
+            } else {
+                adapter::Feature::Models
+            },
+        )?;
         let msg = {
             let mut f = lock(&h.facts);
             let offered = if mode { &f.modes } else { &f.models };
@@ -3342,6 +4273,7 @@ impl AgentHost {
     /// credentials. On success the session is opened again.
     pub fn sign_in(&self, id: &str, method: &str) -> Result<(), String> {
         let h = self.find(id)?;
+        h.adapter.require(id, adapter::Feature::SignIn)?;
         let msg = {
             let mut f = lock(&h.facts);
             if !f.auth_methods.iter().any(|o| o.id == method) {
@@ -3516,20 +4448,39 @@ mod tests {
             sandbox: Default::default(),
             env_from_vault: Default::default(),
             worktree: true,
+            adapter: Default::default(),
         }
     }
 
     fn workspace() -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "ferris-idea-agent-host-{}-{}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
+        test_folder("ferris-idea-agent-host")
+    }
+
+    /// Tests that start at the same moment never share a workspace: the clock alone cannot tell
+    /// them apart (macOS counts only microseconds), and one test's clean-up removed another's
+    /// workspace, so its agent could not start there (`starting /bin/sh failed: No such file or
+    /// directory`).
+    #[test]
+    fn workspaces_made_at_once_are_never_shared() {
+        const N: usize = 32;
+        let gate = std::sync::Arc::new(std::sync::Barrier::new(N));
+        let made: Vec<PathBuf> = (0..N)
+            .map(|_| {
+                let gate = gate.clone();
+                std::thread::spawn(move || {
+                    gate.wait();
+                    workspace()
+                })
+            })
+            .collect::<Vec<_>>()
+            .into_iter()
+            .map(|t| t.join().unwrap())
+            .collect();
+        let distinct: std::collections::BTreeSet<_> = made.iter().collect();
+        for d in &distinct {
+            let _ = std::fs::remove_dir_all(d);
+        }
+        assert_eq!(distinct.len(), N, "{made:?}");
     }
 
     fn started(host: &AgentHost, root: &Path) -> String {
@@ -3564,6 +4515,132 @@ mod tests {
             .join("|")
     }
 
+    /// `SPEC-0344` v5 AK-12: the agent's own report of a turn's use becomes `cost` lines of its
+    /// session, always estimates, with `billed` as reported; a bad model and currency are cleaned
+    /// and an entry that is no object is skipped.
+    #[test]
+    fn a_hosted_agents_reported_use_is_an_estimated_cost_line() {
+        use crate::session_history::{Event, list_sessions, read_session};
+        if !hostable() {
+            return;
+        }
+        let root = workspace();
+        let dir = root.with_extension("history");
+        let host = AgentHost::new(&root);
+        host.record_sessions(dir.clone());
+        let id = started(&host, &root);
+        host.prompt(&id, "usage").unwrap();
+        assert_eq!(
+            settled(&host, &id).last_stop_reason.as_deref(),
+            Some("end_turn")
+        );
+        let list = list_sessions(&dir, &root, 0, 10);
+        let page = read_session(&dir, &root, &list.sessions[0].id, 0, 100, &[]).unwrap();
+        let costs: Vec<&Event> = page
+            .lines
+            .iter()
+            .map(|l| &l.line.event)
+            .filter(|e| matches!(e, Event::Cost { .. }))
+            .collect();
+        assert_eq!(
+            costs,
+            [
+                &Event::Cost {
+                    model: "claude-sonnet-5-5".into(),
+                    input_tokens: 12,
+                    output_tokens: 3,
+                    cost_micros: Some(4500),
+                    currency: Some("USD".into()),
+                    estimate: true,
+                    billed: Some(false),
+                },
+                &Event::Cost {
+                    model: "xb".into(),
+                    input_tokens: 1,
+                    output_tokens: 2,
+                    cost_micros: Some(9),
+                    currency: None,
+                    estimate: true,
+                    billed: Some(true),
+                },
+            ]
+        );
+        let _ = host.stop(&id);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `SPEC-0368` v2.3 AK-27 through the host: a Unix socket in the sandbox is refused for every
+    /// agent but the Claude Agent, and is never read from or written to `agent-host.toml`; the
+    /// Claude Agent's sign-in token from the vault reaches its process and no entry or snapshot.
+    #[test]
+    fn only_the_claude_agent_has_a_socket_and_its_token_reaches_only_its_process() {
+        use claude_adapter::{OAUTH_TOKEN_VAR, PLAN_AGENT};
+        if !hostable() {
+            return;
+        }
+        let root = workspace();
+        // A short folder: the socket's resolved path must fit a socket address (103 bytes).
+        let session = PathBuf::from(format!("/tmp/fi-s-{}", std::process::id()));
+        std::fs::create_dir_all(&session).unwrap();
+        let session = session.canonicalize().unwrap();
+        let host = AgentHost::new(&root);
+        let mut other = fake_agent();
+        other.sandbox.write = vec![session.clone()];
+        other.sandbox.unix_socket = Some(session.join("adapter.sock"));
+        let refused = host
+            .start(
+                &other,
+                plan(&other, &root, |n| std::env::var_os(n)).unwrap(),
+                2,
+            )
+            .unwrap_err();
+        assert!(refused.contains("only the Claude Agent"), "{refused}");
+        // The key never comes from agent-host.toml, and is never written to it.
+        assert!(
+            !toml::to_string(&other.sandbox)
+                .unwrap()
+                .contains("unix_socket")
+        );
+        assert!(
+            toml::from_str::<AgentSandbox>("unix_socket = \"/tmp/x.sock\"\n").is_err()
+                || toml::from_str::<AgentSandbox>("unix_socket = \"/tmp/x.sock\"\n")
+                    .unwrap()
+                    .unix_socket
+                    .is_none()
+        );
+
+        let mut def = other.clone();
+        def.id = PLAN_AGENT.into();
+        let handle = "vlt_abcdefghijklmnopqrstuvwxyz";
+        let value = "dummy-sign-in-token-for-tests";
+        def.env_from_vault = [(OAUTH_TOKEN_VAR.to_owned(), handle.to_owned())].into();
+        let mut p = plan(&def, &root, |n| std::env::var_os(n)).unwrap();
+        p.vault_env.insert(OAUTH_TOKEN_VAR, value).unwrap();
+        let id = host.start(&def, p, 2).unwrap();
+        settled(&host, &id);
+        host.prompt(&id, "claude-token").unwrap();
+        settled(&host, &id);
+        let (_, entries, _) = host.read(&id, 0, OUTPUT_ENTRIES).unwrap();
+        let all: String = entries.iter().map(|e| e.text.as_str()).collect();
+        assert!(messages(&host, &id).contains("token=set"), "{all}");
+        assert!(
+            !all.contains(value),
+            "the token is never in an entry: {all}"
+        );
+        let snapshot = host.snapshot(&id).unwrap();
+        let shown = serde_json::to_string(&snapshot).unwrap();
+        assert!(!shown.contains(value), "{shown}");
+        assert!(
+            all.contains(&format!(
+                "its own Unix socket {}",
+                session.join("adapter.sock").display()
+            )),
+            "{all}"
+        );
+        host.stop(&id).unwrap();
+        let _ = std::fs::remove_dir_all(&session);
+    }
+
     fn sign_in_agent(host: &AgentHost, root: &Path) -> String {
         let def = AgentDef {
             id: "sign-in".into(),
@@ -3577,6 +4654,7 @@ mod tests {
             sandbox: Default::default(),
             env_from_vault: Default::default(),
             worktree: true,
+            adapter: Default::default(),
         };
         let p = plan(&def, root, |n| std::env::var_os(n)).unwrap();
         let id = host.start(&def, p, 2).unwrap();
@@ -3680,6 +4758,7 @@ mod tests {
             sandbox: Default::default(),
             env_from_vault: Default::default(),
             worktree: true,
+            adapter: Default::default(),
         };
         let p = plan(&def, &root, |n| std::env::var_os(n)).unwrap();
         let id = host.start(&def, p, 2).unwrap();
@@ -3756,6 +4835,7 @@ mod tests {
             sandbox: Default::default(),
             env_from_vault: Default::default(),
             worktree: true,
+            adapter: Default::default(),
         };
         let mut config = HostConfig::default();
         let p = plan(&def, &root, |n| std::env::var_os(n)).unwrap();
@@ -3766,6 +4846,8 @@ mod tests {
         let p = with_ide_tools(p, &def, &config).unwrap();
         assert_eq!(p.mcp_servers[0]["name"], "ferris-idea");
         assert_eq!(p.mcp_servers[0]["args"][0], "mcp");
+        // SPEC-0349 v2.2 behaviour 3a: the server knows it serves a hosted agent.
+        assert_eq!(p.mcp_servers[0]["args"][2], nested::HOSTED_FLAG);
         let id = host.start(&def, p, 2).unwrap();
         let s = settled(&host, &id);
         assert_eq!(s.state, AgentState::WaitingForInput, "{s:?}");
@@ -4119,6 +5201,8 @@ mod tests {
             proxy_port: None,
             listen_loopback: false,
             keychain: false,
+            unix_socket: None,
+            connect_socket: false,
             decisions: vec![],
             layers: None,
         };
@@ -4301,12 +5385,27 @@ mod tests {
         assert_eq!(s.turns, 1);
         assert_eq!(s.last_stop_reason.as_deref(), Some("end_turn"));
         assert!(messages(&host, &id).contains("echo: hello"));
-        // The child never sees the test process's own variables (cargo sets this one).
-        assert!(std::env::var_os("CARGO_MANIFEST_DIR").is_some());
-        host.prompt(&id, "env").unwrap();
+        // The child never sees the test process's own variables: one this process has and the
+        // host does not pass. Not one a runner may leave out (`CARGO_MANIFEST_DIR` is set by
+        // `cargo test` only, not when the test program runs by itself).
+        let passed = plan(&fake_agent(), &root, |n| std::env::var_os(n)).unwrap();
+        let passed = passed.env_names();
+        let own = std::env::vars_os()
+            .filter_map(|(k, _)| k.into_string().ok())
+            .find(|k| {
+                k.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                    && k.bytes().next().is_some_and(|b| !b.is_ascii_digit())
+                    && !DEFAULT_ENV.contains(&k.as_str())
+                    && !passed.contains(&k.as_str())
+                    && k != "BROWSER"
+                    && !k.starts_with("GIT_")
+                    && session_env::passes(k)
+            })
+            .expect("the test process has a variable the host does not pass");
+        host.prompt(&id, &format!("env-of {own}")).unwrap();
         settled(&host, &id);
         assert!(
-            messages(&host, &id).contains("cargo=unset"),
+            messages(&host, &id).contains(&format!("{own}=unset")),
             "{}",
             messages(&host, &id)
         );
@@ -4395,6 +5494,57 @@ mod tests {
         );
         assert!(!said.iter().any(|t| t.contains(value)), "{said:?}");
         host.stop(&id).unwrap();
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// `SPEC-0357` v5.4 behaviour 2a: while Use AI features is off nothing starts (reason
+    /// `ai_off`); switching it off tells the running agent's transcript and stops it; on again,
+    /// agents start.
+    #[test]
+    fn use_ai_features_off_stops_and_refuses_agents() {
+        if !hostable() {
+            return;
+        }
+        let root = workspace();
+        let host = Arc::new(AgentHost::new(&root));
+        let id = started(&host, &root);
+        assert!(host.set_ai_features(true).is_empty(), "on stays on");
+        assert_eq!(host.set_ai_features(false), vec![id.clone()]);
+        let s = host
+            .wait(&id, Duration::from_secs(10), |s| s.exited)
+            .unwrap();
+        assert!(s.exited, "{s:?}");
+        let (_, entries, _) = host.read(&id, 0, OUTPUT_ENTRIES).unwrap();
+        assert!(
+            entries.iter().any(|e| e.text == AI_OFF_STOPPED),
+            "the transcript says why: {entries:?}"
+        );
+        assert!(host.set_ai_features(false).is_empty(), "off once");
+        let def = fake_agent();
+        let p = plan(&def, &root, |n| std::env::var_os(n)).unwrap();
+        let err = host.start(&def, p, 2).unwrap_err();
+        assert!(err.starts_with("ai_off: "), "{err}");
+        assert_eq!(host.running(), 0);
+        host.set_ai_features(true);
+        let again = started(&host, &root);
+        host.stop(&again).unwrap();
+    }
+
+    /// `SPEC-0386` v2 AK-15: the organisation's switch refuses every start while the person's is
+    /// on, and switching the person's on again does not lift it.
+    #[cfg(unix)]
+    #[test]
+    fn the_organisation_switch_is_above_the_persons() {
+        let root = workspace();
+        let host = Arc::new(AgentHost::new(&root));
+        assert!(host.switch_off_for_organisation("acme").is_empty());
+        assert!(host.set_ai_features(true).is_empty());
+        let def = fake_agent();
+        let p = plan(&def, &root, |n| std::env::var_os(n)).unwrap();
+        let err = host.start(&def, p, 2).unwrap_err();
+        assert_eq!(err, "ai_off: AI is switched off for organisation acme");
+        assert!(!host.ai_off(), "the person's own switch is unchanged");
+        assert_eq!(host.running(), 0);
         let _ = std::fs::remove_dir_all(&root);
     }
 

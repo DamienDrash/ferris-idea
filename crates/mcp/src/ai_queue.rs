@@ -18,6 +18,25 @@ use ferris_idea_core::ai_sessions::{self as sessions, Say, Status};
 use crate::effects::{AGENTS, Change, Dry, Reach, ToolEffect, tool};
 use crate::{IdeServer, json_result};
 
+/// The tools of this module split into one capability per operation (`SPEC-0361` v3.3
+/// behaviours 25, 32): every value needs `agents`, as the tool checks it first.
+#[rustfmt::skip]
+pub(crate) const TOOL_SPLITS: &[crate::capabilities::Split] = {
+    use crate::capabilities::{Bound, bound, split};
+    const fn change(verb: &'static str) -> Bound {
+        bound(verb, Some(verb), &[Change::Processes], Dry::None, &[Reach::Agents], &[AGENTS])
+    }
+    &[split("ai_queue", "action", &[
+        bound("list", Some("list"), &[], Dry::None, &[Reach::Agents], &[AGENTS]),
+        change("add"),
+        change("move"),
+        change("edit"),
+        change("remove"),
+        change("pause"),
+        change("resume"),
+    ])]
+};
+
 /// The row of the effects table (behaviour 80): every action needs the `agents` right; a queued
 /// item becomes a hosted agent's prompt when the session is Ready.
 #[rustfmt::skip]

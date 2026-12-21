@@ -1,6 +1,11 @@
 # SPEC-0325: Secure WebSocket endpoint of `ferris-idea serve` (first slice of M18)
 
-- **Version:** 3 · **Date:** 2026-12-06 (v3: the secret is written to the controlling terminal itself,
+- **Version:** 4.1 · **Date:** 2026-12-16 (v4.1: the check page moves to `/check`, `/` serves the web
+  client of SPEC-0383 — behaviour 16); 2026-12-14 (v4: authentication before the upgrade — the credential buys a
+  single-use ticket by `POST /ticket`, and an upgrade without a valid ticket is answered 401 and never
+  switches protocols; client assets are compiled into the binary and served under their SHA-256 with
+  subresource integrity, so a page and its script always come from the same build; Trusted Types in the
+  policy — behaviours 3, 7, 9, 10, 11, 14, 16, AK-16 to AK-18, roadmap M18.1); 2026-12-06 (v3: the secret is written to the controlling terminal itself,
   never to the inherited standard error, and the start is refused when there is none — behaviour 12,
   AK-15, CodeQL finding #69 of the public repository); 2026-12-01 (v2: the owner secret goes only to a terminal or to an owner-only
   file named by `--wss-secret-file`; without either the start is refused, so a service manager's log never
@@ -37,6 +42,8 @@ This slice has no web client; it ships a small connection check page (see behavi
 3. There is no plaintext path in any build: the listener type can only be built from a TLS
    configuration, there is no feature or setting that drops TLS, and the first bytes on a connection
    go to the TLS stack. A plain HTTP or `ws://` request gets no HTTP answer. [ADR-0025 §1]
+   **v4:** there is no `ws://` path at all, including behind a flag: the check page and every
+   client build their URL as `wss://` on the page's own origin.
 
 ### TLS
 
@@ -55,18 +62,26 @@ This slice has no web client; it ships a small connection check page (see behavi
 
 7. On every connection the request head is read with limits: at most 16 KiB, at most 64 header
    fields, within 10 seconds. Only `GET` is served. [ADR-0025 §8]
+   **v4:** and `POST /ticket` (behaviour 11). Its body needs a `Content-Length` of at most 4 KiB and
+   `Content-Type: application/json` (so a page of another origin cannot send it without a preflight,
+   which is never answered); `Transfer-Encoding` is refused. The body must arrive within the
+   credential time of behaviour 11. Any other method answers 405, any other `POST` path 404.
 8. `Host` must be an allowed authority. With a loopback listener those are `localhost`, `127.0.0.1`
    and `[::1]` with the listener's port; `--wss-origin https://name[:port]` adds more. Anything else
    answers 421 (DNS rebinding). [ADR-0025 T6]
 9. A WebSocket upgrade needs an `Origin` header that is exactly `https://<allowed authority>`. A
    missing origin, `null`, `http:` or any other origin answers 403 before any credential is read.
    `--wss-origin` accepts only `https://` origins without a path or wildcard. [ADR-0025 T6]
+   **v4:** the same check comes first for `POST /ticket`: a missing or foreign origin answers 403
+   before the body is read. The upgrade is served only on the path `/`.
 10. Every HTTP answer carries `Content-Security-Policy: default-src 'none'; script-src 'self';
     connect-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
     `Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Embedder-Policy: require-corp`,
     `Cross-Origin-Resource-Policy: same-origin`, `X-Content-Type-Options: nosniff`,
     `Referrer-Policy: no-referrer` and `Cache-Control: no-store`. On a non-loopback listener also
-    `Strict-Transport-Security: max-age=31536000`. [ADR-0025 T6, STD]
+    `Strict-Transport-Security: max-age=31536000`. [ADR-0025 T6, STD] **v4:** the policy also carries
+    `require-trusted-types-for 'script'`, so no script of a page can write a string into an HTML or
+    script sink; it never carries `unsafe-inline`, `unsafe-eval` or a host other than `'self'`.
 
 ### Authentication
 
@@ -75,6 +90,18 @@ This slice has no web client; it ships a small connection check page (see behavi
     out of logs. Nothing reaches the backend before it is verified. The answer is the text message
     `{"ok":true,"as":"owner"|"guest"}`; a refusal closes with code 1008 and always the same reason, so
     it tells a prober nothing. [ADR-0025, SPEC-0323 behaviour 17]
+    **v4, replaces the first message:** authentication happens before the upgrade, so nobody
+    unauthenticated reaches the WebSocket layer. (a) `POST /ticket` with the body
+    `{"credential":"<secret>"}` answers `200` with `{"ticket":"<64 hex digits>","as":"owner"|"guest"}`
+    or `401` with always the same body `{"error":"not authenticated"}`. (b) The ticket is 256 random
+    bits; the server keeps only its SHA-256 hash with what the credential admitted, the address that
+    asked and an expiry of 10 seconds. It is valid once, only from that address, and at most 64 are
+    outstanding (more answer 503). (c) The upgrade must offer the subprotocols `ferris-idea-session`
+    and exactly one `ferris-idea-ticket.<ticket>` in `Sec-WebSocket-Protocol` (the only request header
+    a browser's WebSocket can set; a ticket there is short-lived and single-use, the long-lived
+    secret is never in a header or URL). Without a valid ticket the answer is `401` and the protocol
+    does not switch. A `101` selects `ferris-idea-session`, and the first message is then the text
+    `{"ok":true,"as":…}` as before.
 12. **Owner credential.** At start the server creates a random 256-bit secret, keeps only its SHA-256
     hash in memory and prints the secret once to its console, like the pairing code (SPEC-0324
     behaviour 3). It ends with the process. **v2:** it is printed only when standard error is a
@@ -98,7 +125,8 @@ This slice has no web client; it ships a small connection check page (see behavi
 14. Failed credentials are limited per address: after 20 failures in 60 seconds further connections
     from that address are closed for 60 seconds. At most 32 connections can be unauthenticated at
     once and at most 64 authenticated. Accepted and refused connections are written to the audit log
-    with address and outcome, never with a secret. [ADR-0025 §4, §8]
+    with address and outcome, never with a secret. [ADR-0025 §4, §8] **v4:** a refused credential at
+    `POST /ticket` and an upgrade without a valid ticket both count as failures.
 
 ### Session on top
 
@@ -114,6 +142,14 @@ This slice has no web client; it ships a small connection check page (see behavi
     asks for a credential, opens the WebSocket on its own origin and shows whether authentication and
     `session.hello` succeeded. It is a diagnostic so a person can verify a real browser, not a web
     client. Every other path answers 404. [GEN]
+    **v4, client assets from the server itself:** every asset is compiled into the binary. A script
+    is served only under `/assets/<sha-256 of its bytes in hex>/<name>`, and the page names it there
+    with `integrity="sha256-…"`; the page is filled in once at start. A path whose hash is not one of
+    this binary's assets answers 404, so a page of another version can never run a script of this
+    one, nor the reverse: page, script and server are always one build. `/check.js` is gone. Every
+    asset answer carries `ETag: "sha256-<hex>"` besides the headers of behaviour 10.
+    **v4.1:** the check page is served at `/check`; `/` serves the web client (SPEC-0383 behaviour 3)
+    under the same rules.
 
 ### Tools
 
@@ -144,7 +180,7 @@ This slice has no web client; it ships a small connection check page (see behavi
 - **AK-4** Given a non-loopback `--listen` without `--allow-network`, or with it and no `--wss-origin`, the start is refused; given no `--wss-cert` or a world-readable key, the start is refused; given `--wss` without a folder, the start is refused.
 - **AK-5** Given a foreign, `null`, `http:` or missing `Origin`, the upgrade answers 403; given a foreign `Host`, 421; an over-long request head is refused.
 - **AK-6** Given every served answer, the security headers of behaviour 10 are present.
-- **AK-7** Given no credential within the limit, a wrong credential, or an `organisation` link, the connection closes with 1008 and the same reason, and the backend saw no session; the secret is in no log.
+- **AK-7** Given no credential within the limit, a wrong credential, or an `organisation` link, the connection closes with 1008 and the same reason, and the backend saw no session; the secret is in no log. (v4: the refusal comes at `POST /ticket` as 401 with the same body, see AK-16.)
 - **AK-8** Given the owner credential on the real `ferris-idea-serve --wss` process, a session opens over real frames, reads a file and is capped to `--wss-rights`: without `edit` a `doc.edit` is `not_granted`.
 - **AK-9** Given a room and an `anonymous` link, a guest connects, must `room.join`, is a viewer, cannot edit; once the link is revoked, new connections are refused and the session ends within a second.
 - **AK-10** Given more failures than the limit from one address, that address is refused even with a good credential until the block passes.
@@ -159,6 +195,15 @@ This slice has no web client; it ships a small connection check page (see behavi
   the controlling terminal; without a controlling terminal, or with standard error not a terminal, the
   start is refused naming `--wss-secret-file` (and no terminal is opened for a redirected run); a named
   file gets the secret and no terminal is opened.
+- **AK-16** (v4, behaviour 11) Given an upgrade without a ticket, with a wrong, used, expired or
+  another address's ticket, the answer is 401 without `101` and the backend saw no session; given a
+  good credential at `POST /ticket` the ticket opens one session and is refused the second time; a
+  wrong credential at `POST /ticket` answers 401 with the same body and counts towards the block.
+- **AK-17** (v4, behaviours 7, 9) `POST /ticket` from a foreign or missing origin answers 403, without
+  `application/json` 415, without a length 411, over 4 KiB 413; a `GET` upgrade on another path 404.
+- **AK-18** (v4, behaviour 16) The page names its script under the script's SHA-256 with a matching
+  `integrity`; that path serves the script with its `ETag`; a path with another hash, and `/check.js`,
+  answer 404.
 
 ## Out of scope (left for later slices)
 

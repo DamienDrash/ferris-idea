@@ -51,7 +51,14 @@ fn window(
     cx.update(|cx| {
         cx.set_global(IdeSettingsFile(settings.join("settings.toml")));
         cx.set_global(ThemeFile(settings.join("theme")));
-        cx.set_global(CurrentIdeSettings(ferris_idea_core::IdeSettings::default()));
+        // Agents start only with "Use AI features" on (SPEC-0368 v2.5 behaviour 1).
+        let mut ide = ferris_idea_core::IdeSettings::default();
+        ide.ai.enabled = true;
+        // A chat that is set up, so its field is drawn (SPEC-0363 v1.6 behaviour 2); nothing
+        // here sends a chat question.
+        ide.ai.endpoint = "http://127.0.0.1:9/v1".into();
+        ide.ai.model = "test-llm".into();
+        cx.set_global(CurrentIdeSettings(ide));
     });
     let at = root.to_path_buf();
     let window = cx.add_window(move |_, cx| WorkbenchView::new(&at, cx));

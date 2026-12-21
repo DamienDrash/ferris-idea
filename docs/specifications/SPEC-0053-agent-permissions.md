@@ -1,6 +1,6 @@
 # SPEC-0053: Agents running programs and sending requests
 
-- **Version:** 13 · **Date:** 2026-12-09 (v13: a tool whose `dry_run` covers only some of its actions logs every other action as real, whatever `dry_run` says, behaviour 11; v12: a client that closes the connection of a waiting call without cancelling it ends the call at once, so its question is withdrawn at once, behaviour 8, AK-16, OBS-0114 Q2; v11: a question whose call was cancelled, timed out or lost its session is withdrawn from the window and from the queue, behaviour 8, IMP-0516, OBS-0110 Q1; v10: no generic tool dispatcher and no agent code in the IDE process, named as deviations, IMP-0447, IMP-0448, OBS-0071; v9: Deny holds the keyboard focus of the question, so
+- **Version:** 15 · **Date:** 2026-12-20 (v15: right `audit-read`, off by default, for reading the records of a server's audit log, which name people and addresses — SPEC-0385 behaviour 49, behaviour 1); 2026-12-15 (v14: right `portfolio`, off by default, for reading the other projects of the person's portfolio over MCP — decided by the Project Owner on 2026-12-15, behaviour 1, SPEC-0351 v7 behaviour 40); 2026-12-09 (v13: a tool whose `dry_run` covers only some of its actions logs every other action as real, whatever `dry_run` says, behaviour 11; v12: a client that closes the connection of a waiting call without cancelling it ends the call at once, so its question is withdrawn at once, behaviour 8, AK-16, OBS-0114 Q2; v11: a question whose call was cancelled, timed out or lost its session is withdrawn from the window and from the queue, behaviour 8, IMP-0516, OBS-0110 Q1; v10: no generic tool dispatcher and no agent code in the IDE process, named as deviations, IMP-0447, IMP-0448, OBS-0071; v9: Deny holds the keyboard focus of the question, so
   Space denies as Return does, behaviour 8, SPEC-0281 v3 behaviour 8 — with keyboard navigation
   on, Space pressed "Always for This Workspace", found by the pre-check of hand test 202, rule 12;
   v8: right `settings` for the user's own settings, every tool with a changing effect needs a right and a test holds that for new tools, database permissions move into the grant file — security review 2026-11-14, rule 12, ADR-0031, behaviours 12–14, and the table of behaviour 11 carries the rights, the line of behaviour 11 the database decisions; v7: every call of a tool that changes something leaves a line in the agent log, written at one place for all tools, behaviour 11 — finding of 2026-11-14, rule 12; v6: right `secret-read` for files that commonly hold secrets and
@@ -24,9 +24,13 @@ refusing silently when a client of the running window lacks a right.
    SPEC-0054), `remote` (fetch, pull and push Git remotes, SPEC-0055), `ssh` (list, read and write files
    on SSH hosts; running commands there also needs `run`, SPEC-0121), `trust` (SPEC-0278), and `write`,
    `vcs-write` and `quit` (behaviour 6), `secret-read` (behaviour 10), `settings` (behaviour 12),
-   and `terminal-read`, `ports`, `ui`, `recent-projects` and `agents` of their own specifications
-   (SPEC-0313, SPEC-0318, SPEC-0319, SPEC-0094 v9, SPEC-0348). Reading tools, dry runs and previews need no right, except for the text of files
-   whose names commonly hold secrets (behaviour 10). Database connections have their own four
+   and `terminal-read`, `ports`, `ui`, `recent-projects`, `agents` and `portfolio` (v14: reading
+   the main cockpit values of the other projects of the person's portfolio, by folder name; off
+   by default) and `audit-read` (v15: reading the records of a server's audit log, which name
+   people and the addresses they came from; off by default) of their own specifications
+   (SPEC-0313, SPEC-0318, SPEC-0319, SPEC-0094 v9, SPEC-0348, SPEC-0351 v7, SPEC-0385). Reading
+   tools, dry runs and previews need no right, except for the text of files whose names commonly
+   hold secrets (behaviour 10) and the records of the audit log (`audit-read`). Database connections have their own four
    permissions per connection (SPEC-0012 v3), kept in the same grant file. [GEN, READINESS A3]
 2. Rights are granted per workspace in the user's own settings folder, file `agent-permissions.toml`
    (`$FERRIS_IDEA_CONFIG_DIR`, else `$XDG_CONFIG_HOME/ferris-idea`, else `~/.config/ferris-idea`), as

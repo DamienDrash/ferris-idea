@@ -79,6 +79,14 @@ struct State {
     mounts: Vec<(String, String)>,
     /// Names of paused containers.
     paused: Vec<String>,
+    /// Runtimes `/info` offers besides `runc` (`SPEC-0371` behaviour 18).
+    runtimes: Vec<String>,
+    /// `DefaultRuntime` of `/info` when not `runc` (`SPEC-0371` v8 behaviour 49).
+    default_runtime: Option<String>,
+    /// Names and bodies of `containers/create`, oldest first (`SPEC-0371` AK-6).
+    created: Vec<(String, serde_json::Value)>,
+    /// Builds (`SPEC-0371` v4 AK-6): the request path and the entry names of its context.
+    builds: Vec<(String, Vec<String>)>,
 }
 
 fn now_nanos() -> i128 {
@@ -172,6 +180,28 @@ fn tar_of(name: &str, data: &[u8]) -> Vec<u8> {
     out.extend_from_slice(data);
     out.resize(out.len().div_ceil(512) * 512 + 1024, 0);
     out
+}
+
+/// The entry names of a ustar archive (prefix and name joined).
+fn tar_names(tar: &[u8]) -> Vec<String> {
+    let mut names = Vec::new();
+    let mut at = 0;
+    let text = |b: &[u8]| {
+        let end = b.iter().position(|&c| c == 0).unwrap_or(b.len());
+        String::from_utf8_lossy(&b[..end]).into_owned()
+    };
+    while at + 512 <= tar.len() && tar[at] != 0 {
+        let h = &tar[at..at + 512];
+        let (name, prefix) = (text(&h[..100]), text(&h[345..500]));
+        let size = u64::from_str_radix(text(&h[124..136]).trim(), 8).unwrap_or(0);
+        names.push(if prefix.is_empty() {
+            name
+        } else {
+            format!("{prefix}/{name}")
+        });
+        at += 512 + usize::try_from(size.div_ceil(512) * 512).unwrap_or(0);
+    }
+    names
 }
 
 fn chunk(body: &[u8]) -> Vec<u8> {
@@ -482,8 +512,9 @@ fn serve(
         if length > 0 && std::io::Read::read_exact(&mut reader, &mut body).is_err() {
             continue;
         }
+        let raw = body;
         let body: serde_json::Value =
-            serde_json::from_slice(&body).unwrap_or(serde_json::Value::Null);
+            serde_json::from_slice(&raw).unwrap_or(serde_json::Value::Null);
         let request: Vec<&str> = line.split_whitespace().collect();
         let (method, path) = (
             request.first().copied().unwrap_or(""),
@@ -587,6 +618,109 @@ fn serve(
                 br#"{"Version":"27.3.1","ApiVersion":"1.47","Os":"linux","Arch":"arm64"}"#,
                 false,
             ),
+            ("GET", "/info") => {
+                let mut runtimes = serde_json::Map::new();
+                for r in std::iter::once("runc").chain(st.runtimes.iter().map(String::as_str)) {
+                    runtimes.insert(r.to_owned(), serde_json::json!({}));
+                }
+                let default = st.default_runtime.as_deref().unwrap_or("runc");
+                runtimes.insert(default.to_owned(), serde_json::json!({}));
+                let info = serde_json::json!({"Runtimes": runtimes, "DefaultRuntime": default});
+                respond(&mut stream, "200 OK", info.to_string().as_bytes(), false);
+            }
+            ("POST", p) if p.starts_with("/containers/create?name=") => {
+                let name = query(p, "name").unwrap_or("").to_owned();
+                if st.find(&name).is_some() {
+                    let text = format!(
+                        r#"{{"message":"Conflict. The name \"/{name}\" is already in use"}}"#
+                    );
+                    respond(&mut stream, "409 Conflict", text.as_bytes(), false);
+                    continue;
+                }
+                let n = st.containers.len() + st.history.len();
+                let id = format!("dddd{n:08x}{:04x}{}", name.len(), "0".repeat(48));
+                let text = |k: &str| {
+                    body.get(k)
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or("")
+                };
+                let labels = body
+                    .get("Labels")
+                    .and_then(serde_json::Value::as_object)
+                    .map(|m| {
+                        m.iter()
+                            .map(|(k, v)| format!("{}:{v}", serde_json::json!(k)))
+                            .collect::<Vec<_>>()
+                            .join(",")
+                    })
+                    .unwrap_or_default();
+                let env = body
+                    .get("Env")
+                    .and_then(serde_json::Value::as_array)
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(|v| v.as_str().map(str::to_owned))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                st.containers.push(Fc {
+                    id: id.clone(),
+                    name: name.clone(),
+                    image: text("Image").to_owned(),
+                    running: false,
+                    ports: "",
+                    labels,
+                    env,
+                    starts: Vec::new(),
+                    logs: Vec::new(),
+                    network: "bridge".into(),
+                });
+                st.created.push((name.clone(), body.clone()));
+                st.emit("container", "create", &id, &name);
+                respond(
+                    &mut stream,
+                    "201 Created",
+                    serde_json::json!({"Id": id}).to_string().as_bytes(),
+                    false,
+                );
+            }
+            ("POST", p) if p.starts_with("/build?") => {
+                let names = tar_names(&raw);
+                let dockerfile = query(p, "dockerfile")
+                    .unwrap_or("Dockerfile")
+                    .replace("%2F", "/");
+                let tag = query(p, "t").unwrap_or("").to_owned();
+                st.builds.push((p.to_owned(), names.clone()));
+                let mut out = STREAM_HEAD.to_vec();
+                let lines: Vec<String> = if !names.contains(&dockerfile) {
+                    vec![format!(
+                        r#"{{"errorDetail":{{"message":"Cannot locate specified Dockerfile: {dockerfile}"}},"error":"Cannot locate specified Dockerfile: {dockerfile}"}}"#
+                    )]
+                } else if p.contains("target=broken") {
+                    vec![
+                        r#"{"stream":"Step 1/2 : FROM alpine\n"}"#.to_owned(),
+                        r#"{"errorDetail":{"message":"The command '/bin/sh -c false' returned a non-zero code: 1"},"error":"The command '/bin/sh -c false' returned a non-zero code: 1"}"#.to_owned(),
+                    ]
+                } else {
+                    let n = st.images.len();
+                    st.images.push(Fi {
+                        id: format!("sha256:bbbb{n:08x}"),
+                        tags: vec![format!("{tag}:latest")],
+                        digests: Vec::new(),
+                        size: 5_000_000,
+                        created: 1_700_000_000,
+                    });
+                    vec![
+                        r#"{"stream":"Step 1/1 : FROM alpine\n"}"#.to_owned(),
+                        format!(r#"{{"stream":"Successfully tagged {tag}:latest\n"}}"#),
+                    ]
+                };
+                for line in lines {
+                    out.extend(chunk(format!("{line}\n").as_bytes()));
+                }
+                out.extend_from_slice(b"0\r\n\r\n");
+                let _ = stream.write_all(&out);
+            }
             ("GET", "/containers/json?all=1") => {
                 let mut list: Vec<Fc> = st.containers.clone();
                 list.sort_by(|a, b| (!a.running, &a.name).cmp(&(!b.running, &b.name)));
@@ -798,7 +932,26 @@ fn serve(
             ("GET", p) if p.ends_with("/json") => {
                 let c = st.find(&target).cloned();
                 if let Some(c) = c {
-                    respond(&mut stream, "200 OK", inspect_json(&c).as_bytes(), false);
+                    let mut json: serde_json::Value =
+                        serde_json::from_str(&inspect_json(&c)).unwrap_or_default();
+                    // A container made by `containers/create` shows the ports it asked for, with
+                    // a port chosen for an empty `HostPort` (`SPEC-0371` behaviour 21).
+                    let asked = st
+                        .created
+                        .iter()
+                        .rfind(|(n, _)| *n == c.name)
+                        .and_then(|(_, b)| b.pointer("/HostConfig/PortBindings").cloned());
+                    if let Some(serde_json::Value::Object(mut ports)) = asked {
+                        for (i, list) in ports.values_mut().enumerate() {
+                            for b in list.as_array_mut().into_iter().flatten() {
+                                if b["HostPort"] == "" {
+                                    b["HostPort"] = serde_json::json!((49153 + i).to_string());
+                                }
+                            }
+                        }
+                        json["NetworkSettings"]["Ports"] = serde_json::Value::Object(ports);
+                    }
+                    respond(&mut stream, "200 OK", json.to_string().as_bytes(), false);
                 }
             }
             ("POST", p) if p.ends_with("/exec") => {
@@ -978,6 +1131,27 @@ impl FakeEngine {
 
     fn with<T>(&self, f: impl FnOnce(&mut State) -> T) -> Option<T> {
         self.state.lock().ok().map(|mut s| f(&mut s))
+    }
+
+    /// Offers runtime `name` (e.g. `runsc`) in `/info` besides `runc` (`SPEC-0371` AK-6).
+    pub fn offer_runtime(&self, name: &str) {
+        self.with(|st| st.runtimes.push(name.to_owned()));
+    }
+
+    /// Makes `name` the default runtime of `/info`, offered as well (`SPEC-0371` v8 AK-15).
+    pub fn default_runtime(&self, name: &str) {
+        self.with(|st| st.default_runtime = Some(name.to_owned()));
+    }
+
+    /// Builds so far: request path and the entry names of the context sent.
+    pub fn builds(&self) -> Vec<(String, Vec<String>)> {
+        self.with(|st| st.builds.clone()).unwrap_or_default()
+    }
+
+    /// Bodies of `containers/create` so far, oldest first.
+    pub fn created(&self) -> Vec<serde_json::Value> {
+        self.with(|st| st.created.iter().map(|(_, b)| b.clone()).collect())
+            .unwrap_or_default()
     }
 
     /// Someone else creates and starts container `name` from `image` (`docker run` on the

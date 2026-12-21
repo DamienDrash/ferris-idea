@@ -8,6 +8,8 @@ final class AppModel: ObservableObject {
         case pair
         case digits(PairingInProgress)
         case project(RemoteProject)
+        /// A project on the phone itself, with its name (SPEC-0326 v8 behaviour 54).
+        case local(LocalProject, String)
     }
 
     @Published var screen: Screen = .pair
@@ -15,6 +17,11 @@ final class AppModel: ObservableObject {
     @Published var error: String?
     @Published var notice: String?
     @Published var hosts: [PairedHostInfo] = []
+    @Published var phoneProjects: [String] = []
+    /// The host answered the last call; the status line shows a lock or the lost connection.
+    @Published var connected = true
+    /// How long the host's last call took, in milliseconds (SPEC-0382 behaviour 5).
+    @Published var latency: Int?
 
     let core = MobileCore(vault: KeychainVault(), deviceName: UIDevice.current.name)
 
@@ -22,14 +29,41 @@ final class AppModel: ObservableObject {
         hosts = (try? core.hosts()) ?? []
     }
 
-    /// Runs `work` off the main thread; a failure is shown and `nil` returned.
-    func run<T: Sendable>(_ work: @escaping @Sendable () throws -> T) async -> T? {
-        busy = true
+    /// Calls in flight that show the spinner; `busy` is true while one has run for a moment.
+    private var running = 0
+
+    /// Runs `work` off the main thread; a failure is shown and `nil` returned. The spinner shows
+    /// only when a call takes longer than 0.4 s, and never for a `quiet` one (the editor handing
+    /// over what was typed), so typing does not flash it over the text (hand test 225).
+    func run<T: Sendable>(quiet: Bool = false, _ work: @escaping @Sendable () throws -> T) async -> T? {
         error = nil
-        defer { busy = false }
+        if !quiet {
+            running += 1
+            let spinner = Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(400))
+                if !Task.isCancelled, let self, self.running > 0 { self.busy = true }
+            }
+            defer {
+                spinner.cancel()
+                running -= 1
+                if running == 0 { busy = false }
+            }
+            return await perform(work)
+        }
+        return await perform(work)
+    }
+
+    private func perform<T: Sendable>(_ work: @escaping @Sendable () throws -> T) async -> T? {
+        let start = ContinuousClock.now
         do {
-            return try await Task.detached(priority: .userInitiated, operation: work).value
+            let value = try await Task.detached(priority: .userInitiated, operation: work).value
+            if case .project = screen {
+                latency = Int((ContinuousClock.now - start) / .milliseconds(1))
+                connected = true
+            }
+            return value
         } catch {
+            if case MobileError.Disconnected = error { connected = false }
             self.error = describe(error)
             return nil
         }
@@ -89,6 +123,7 @@ final class AppModel: ObservableObject {
     func reconnect() async {
         guard case .project(let project) = screen else { return }
         guard let done = await run({ try project.reconnect() }) else { return }
+        connected = true
         switch done {
         case .alive, .resumed: break
         case .reopened(_, let kept):

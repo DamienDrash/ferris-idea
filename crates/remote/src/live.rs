@@ -35,6 +35,29 @@ pub trait ProjectLink: Send {
     fn reconnect(&mut self) -> Result<Reconnected, RemoteError>;
     /// Breaks the channel as a network failure would.
     fn break_connection(&mut self);
+    /// Applies an agent's change of open documents through the backend's store, all or nothing
+    /// (`SPEC-0317` v13 details 3–5); only a backend in this process takes one.
+    fn agent_change(
+        &mut self,
+        _edits: &[ferris_idea_session::DocumentEdit],
+    ) -> Result<Vec<ferris_idea_session::DocumentEdited>, String> {
+        Err("only a project on this computer takes an agent's change through its store".into())
+    }
+    /// Accepts paired devices for this project (`SPEC-0376`); only a project served by a backend
+    /// in this process can.
+    fn accept_devices(
+        &mut self,
+        _access: crate::accept::Access,
+    ) -> Result<std::net::SocketAddr, crate::accept::AcceptError> {
+        Err(crate::accept::AcceptError::NotLocal(self.host()))
+    }
+    /// Remote access of this project, while the window accepts devices.
+    fn remote_access(&self) -> Option<crate::accept::AccessState> {
+        None
+    }
+    /// Stops accepting devices and ends their sessions within a second, with `why` in the
+    /// audit log (`SPEC-0376` behaviours 11, 12).
+    fn stop_access(&mut self, _why: &str) {}
     /// Ends the session; refuses while files are unsaved unless told to save or discard them.
     fn close(&mut self, unsaved: Unsaved) -> Result<Vec<String>, RemoteError>;
     /// State for agents and the status bar (never the resume token).
@@ -471,6 +494,35 @@ impl LiveProject {
     pub fn with<R>(&self, f: impl FnOnce(&mut dyn ProjectLink) -> R) -> R {
         let mut g = lock(&self.0.link);
         f(g.as_mut())
+    }
+
+    /// Applies an agent's change of open documents through the store of this project's backend
+    /// (`SPEC-0317` v14 detail 3), then waits until the session has each document's new revision
+    /// (`docs`: the session's names of the documents, in the order of `edits`), at most 5 s.
+    pub fn agent_change(
+        &self,
+        edits: &[ferris_idea_session::DocumentEdit],
+        docs: &[String],
+    ) -> Result<Vec<ferris_idea_session::DocumentEdited>, String> {
+        self.with(|l| {
+            let done = l.agent_change(edits)?;
+            let s = l.session();
+            let deadline = std::time::Instant::now() + Duration::from_secs(5);
+            loop {
+                s.pump(Duration::ZERO);
+                let behind = docs
+                    .iter()
+                    .zip(&done)
+                    .any(|(doc, e)| s.doc(doc).is_some_and(|d| d.server_rev < e.revision));
+                if !behind {
+                    return Ok(done);
+                }
+                if std::time::Instant::now() >= deadline {
+                    return Err("the window did not get the agent's change in time".into());
+                }
+                s.pump(Duration::from_millis(20));
+            }
+        })
     }
 
     /// Runs `f` on the project if the lock is free at once (what typing and frames use).

@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::insight::{Encoding, Opened, Range, from_server, line_of};
@@ -22,7 +22,7 @@ pub const MAX_TEXT_BYTES: usize = crate::syntax::MAX_SYNTAX_BYTES;
 
 /// What an occurrence does with the symbol. The order is the strength used when a server lists a
 /// range twice: write before read before text.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum OccurrenceKind {
     /// The server did not say (LSP kind 1, or none).
@@ -34,7 +34,7 @@ pub enum OccurrenceKind {
 }
 
 /// One occurrence, in characters.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Occurrence {
     /// Where it is.
     #[serde(flatten)]

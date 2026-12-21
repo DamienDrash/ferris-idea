@@ -12,6 +12,10 @@ mod host_debug_real;
 mod host_functions;
 mod live;
 mod own_hosts;
+#[cfg(unix)]
+mod paired_relay;
 mod paired_sshd;
 mod pq_kex;
 mod ssh;
+#[cfg(unix)]
+mod window_access;

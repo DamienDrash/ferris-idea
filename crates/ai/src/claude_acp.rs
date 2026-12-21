@@ -17,13 +17,14 @@ use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
 use crate::claude_plan::Reason;
-use crate::claude_run::{Escalation, Output, Process};
+use crate::claude_run::{Escalation, Limits, Output, Process, Watch};
 use crate::claude_session::{
     self as cs, Block, Event, Expected, InitCheck, Mode, Outcome, Start, ToolKind,
 };
@@ -32,6 +33,76 @@ use crate::claude_session::{
 pub const PROTOCOL_VERSION: u64 = 1;
 /// The models offered in the model popup (behaviour 18); free text is accepted too.
 pub const MODELS: [&str; 3] = ["opus", "sonnet", "haiku"];
+/// The ACP extension notification with the session's models (behaviour 30): `sessionId`,
+/// `modelChosen`, `modelUsed`, `header` (the header's text) and `warning` (drawn in the warning
+/// style). Sent whenever one of the two changes; hosts that do not know it ignore it.
+pub const MODEL_NOTICE: &str = "_ferris-idea/model";
+/// The ACP extension notification of a failure that does not end the turn (behaviour 33):
+/// `sessionId`, `code`, `sentence`, `fix`.
+pub const FAILURE_NOTICE: &str = "_ferris-idea/failure";
+/// The key in the `_meta` of a `session/prompt` answer that carries the turn's use per model
+/// (`SPEC-0344` v5 behaviour 29): `model`, `input_tokens` (with the cache's),
+/// `output_tokens`, `cost_micros` and `currency` of Claude Code's API-price estimate,
+/// `estimate: true`, and `billed` (`false` under the plan, `true` with an API key).
+pub const USAGE_META: &str = ferris_idea_core::agent_host::USAGE_META;
+
+/// The [`USAGE_META`] entries of a turn's `result`; none when it reports no use. `billed` is
+/// whether the session runs on an API key (`init.apiKeySource` not `none`).
+pub fn usage_entries(r: &cs::TurnResult, billed: Option<bool>) -> Vec<Value> {
+    let entry = |model: &str, t: &cs::Tokens, usd: f64| {
+        json!({
+            "model": model,
+            "input_tokens": t.input_tokens + t.cache_creation_input_tokens + t.cache_read_input_tokens,
+            "output_tokens": t.output_tokens,
+            "cost_micros": (usd.max(0.0) * 1e6).round() as u64,
+            "currency": "USD",
+            "estimate": true,
+            "billed": billed,
+        })
+    };
+    if r.model_usage.is_empty() {
+        let none = r.usage == cs::Tokens::default() && r.total_cost_usd <= 0.0;
+        return if none {
+            Vec::new()
+        } else {
+            vec![entry("claude", &r.usage, r.total_cost_usd)]
+        };
+    }
+    r.model_usage
+        .iter()
+        .map(|(m, u)| entry(m, &u.tokens, u.cost_usd))
+        .collect()
+}
+
+/// A plan session's models (behaviour 30): the one chosen (start card, model popup) and the one
+/// Claude Code actually used (the latest `assistant.message.model`, else `result.modelUsage`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Models {
+    /// The model chosen; empty: Claude Code's default.
+    pub chosen: String,
+    /// The model used; empty until Claude Code answered.
+    pub used: String,
+}
+
+impl Models {
+    /// The header's text and whether it is drawn in the warning style ("sonnet-5-5 · chosen:
+    /// haiku" when the two differ).
+    pub fn header(&self) -> (String, bool) {
+        cs::model_line(&self.chosen, &self.used)
+    }
+
+    /// The [`MODEL_NOTICE`] of session `session`.
+    pub fn notice(&self, session: &str) -> Value {
+        let (header, warning) = self.header();
+        json!({"jsonrpc": "2.0", "method": MODEL_NOTICE, "params": {"sessionId": session,
+               "modelChosen": self.chosen, "modelUsed": self.used,
+               "header": header, "warning": warning}})
+    }
+}
+
+/// The bridge socket's name in the session folder: the one Unix socket the sandbox opens
+/// (`SPEC-0368` v2.3 behaviour 39).
+pub const SOCKET: &str = "adapter.sock";
 
 /// How a plan session is started (`ferris-idea claude-acp` arguments).
 #[derive(Debug, Clone)]
@@ -46,6 +117,11 @@ pub struct Options {
     pub start: Start,
     /// The window's session bridge: socket and token file, when the window serves one.
     pub window_bridge: Option<(PathBuf, PathBuf)>,
+    /// How long Claude Code may stay silent (`no_answer`).
+    pub limits: Limits,
+    /// Whether `session/new` needs the sign-in token from the vault (`SPEC-0368` v2.3 behaviour
+    /// 39: on macOS, where the sandbox never opens the keychain).
+    pub needs_sign_in_token: bool,
 }
 
 type Out = Arc<Mutex<Box<dyn Write + Send>>>;
@@ -149,13 +225,21 @@ struct State {
     expected: Option<Expected>,
     /// The latest limit report and the turn's usage, for the turn's end.
     last_limit: Option<String>,
+    /// The turn's [`USAGE_META`] entries, for its answer.
+    usage: Vec<Value>,
+    /// Whether the session's use is billed: `init.apiKeySource` `none` is the plan.
+    billed: Option<bool>,
     /// Requests this adapter sent to the host, waiting for their answers.
     waiting: HashMap<u64, Sender<Value>>,
     /// The turn's tool calls, by id: their name, for the result rows.
     tools: HashMap<String, String>,
     /// A turn failed with this reason (behaviour 33).
     failed: Option<Reason>,
-    model_used: String,
+    models: Models,
+    /// The silence watch of the running turn (behaviour 33).
+    watch: Option<Watch>,
+    /// Approvals waiting for the person: their wait is not Claude Code's silence.
+    asking: usize,
 }
 
 /// The adapter.
@@ -259,7 +343,10 @@ impl Adapter {
             ("session/set_model", Some(id)) => {
                 let model = params["modelId"].as_str().unwrap_or_default();
                 match self.process().map(|p| p.set_model(model)) {
-                    Some(Ok(_)) => self.reply(id, json!({})),
+                    Some(Ok(_)) => {
+                        self.reply(id, json!({}));
+                        self.set_models(|m| m.chosen = model.to_owned());
+                    }
                     _ => self.fail(id, "the model was not changed"),
                 }
             }
@@ -275,17 +362,92 @@ impl Adapter {
         self.state.lock().ok().and_then(|s| s.process.clone())
     }
 
+    /// The session's models as known now (behaviour 30), for the header and `claude_plan`.
+    pub fn models(&self) -> Models {
+        self.state
+            .lock()
+            .map(|s| s.models.clone())
+            .unwrap_or_default()
+    }
+
+    /// Changes the models; sends [`MODEL_NOTICE`] when that changed them.
+    fn set_models(&self, change: impl FnOnce(&mut Models)) {
+        let changed = self.state.lock().ok().and_then(|mut s| {
+            let before = s.models.clone();
+            change(&mut s.models);
+            (s.models != before).then(|| (s.session.clone(), s.models.clone()))
+        });
+        if let Some((session, models)) = changed {
+            send(&self.out, models.notice(&session));
+        }
+    }
+
+    /// The next output of Claude Code; while a turn runs, its silence is watched and reported
+    /// as `no_answer` without ending the turn (behaviour 33: Stop or Wait). `None`: the reader
+    /// ended.
+    fn next_output(&self, rx: &Receiver<Output>, session: &str) -> Option<Output> {
+        loop {
+            let due = self
+                .state
+                .lock()
+                .ok()
+                .and_then(|s| s.watch.and_then(|w| w.due_in(Instant::now())));
+            // Without a turn the watch is looked at again each second, for a prompt sent meanwhile.
+            match rx.recv_timeout(due.unwrap_or(Duration::from_secs(1))) {
+                Ok(out) => {
+                    if let Ok(mut s) = self.state.lock()
+                        && let Some(w) = s.watch.as_mut()
+                    {
+                        w.heard(Instant::now());
+                    }
+                    return Some(out);
+                }
+                Err(RecvTimeoutError::Timeout) => {
+                    let reason = self.state.lock().ok().and_then(|mut s| {
+                        let asking = s.asking > 0;
+                        let w = s.watch.as_mut()?;
+                        if asking {
+                            w.heard(Instant::now());
+                            return None;
+                        }
+                        w.overdue(Instant::now())
+                    });
+                    if let Some(r) = reason {
+                        send(
+                            &self.out,
+                            json!({"jsonrpc": "2.0", "method": FAILURE_NOTICE, "params": {
+                                "sessionId": session, "code": r.code(),
+                                "sentence": r.sentence(), "fix": r.fix()}}),
+                        );
+                        update(
+                            &self.out,
+                            session,
+                            json!({"sessionUpdate": "agent_thought_chunk", "content": {"type": "text",
+                                "text": format!("{} Stop ends the turn; else waiting goes on.\n", r.sentence())}}),
+                        );
+                    }
+                }
+                Err(RecvTimeoutError::Disconnected) => return None,
+            }
+        }
+    }
+
     /// `session/new`: the bridge socket, the MCP configuration, Claude Code started and asked
     /// `initialize` (behaviours 15, 16, 20, 28).
     fn open(self: &Arc<Self>) -> Result<Value, String> {
         let o = &self.options;
+        // Behaviour 39: without the token Claude Code cannot sign in inside the sandbox; nothing
+        // is started, and the sentence names the fix.
+        if o.needs_sign_in_token && !crate::claude_plan::has_sign_in_token() {
+            return Err(ferris_idea_core::agent_host::claude_adapter::NO_TOKEN.to_owned());
+        }
         std::fs::create_dir_all(&o.folder).map_err(|e| e.to_string())?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             let _ = std::fs::set_permissions(&o.folder, std::fs::Permissions::from_mode(0o700));
         }
-        let socket = o.folder.join("adapter.sock");
+        let socket = o.folder.join(SOCKET);
         let _ = std::fs::remove_file(&socket);
         #[cfg(unix)]
         {
@@ -313,7 +475,15 @@ impl Adapter {
         let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
         let (process, rx) = Process::start(&o.program, &start, &cwd).map_err(|e| e.to_string())?;
         let process = Arc::new(process);
-        process.initialize().map_err(|e| e.to_string())?;
+        let asked = process.initialize().map_err(|e| e.to_string())?;
+        // The answer to `initialize` is the first sign of life (behaviour 28).
+        let earlier = match crate::claude_run::await_answer(&rx, &asked, o.limits.first_answer) {
+            Ok(earlier) => earlier,
+            Err(reason) => {
+                process.close();
+                return Err(reason.sentence());
+            }
+        };
         let (allowed, _) = start.tools();
         {
             let mut s = self.state.lock().map_err(|_| "state")?;
@@ -325,9 +495,11 @@ impl Adapter {
                 mode: start.mode,
                 not_a_plan_allowed: false,
             });
+            s.models.chosen = start.model.clone().unwrap_or_default();
+            s.watch = Some(Watch::new(o.limits));
         }
         let me = self.clone();
-        std::thread::spawn(move || me.events(rx));
+        std::thread::spawn(move || me.events(earlier, rx));
         let session = self
             .state
             .lock()
@@ -368,6 +540,9 @@ impl Adapter {
             s.prompt = Some(id.clone());
             s.checked = false;
             s.failed = None;
+            if let Some(w) = s.watch.as_mut() {
+                w.turn_started(Instant::now());
+            }
         }
         let (first, rest) = text
             .split_first()
@@ -375,6 +550,9 @@ impl Adapter {
         if let Err(e) = p.prompt(&first, rest) {
             if let Ok(mut s) = self.state.lock() {
                 s.prompt = None;
+                if let Some(w) = s.watch.as_mut() {
+                    w.turn_ended();
+                }
             }
             self.fail(id, &format!("Claude Code did not take the prompt: {e}"));
         }
@@ -392,25 +570,42 @@ impl Adapter {
     }
 
     fn end_turn(&self, result: Result<&'static str, String>) {
-        let id = self.state.lock().ok().and_then(|mut s| s.prompt.take());
+        let (id, usage) = self
+            .state
+            .lock()
+            .map(|mut s| {
+                if let Some(w) = s.watch.as_mut() {
+                    w.turn_ended();
+                }
+                (s.prompt.take(), std::mem::take(&mut s.usage))
+            })
+            .unwrap_or_default();
         if let Some(id) = id {
             match result {
-                Ok(reason) => self.reply(id, json!({"stopReason": reason})),
+                Ok(reason) if usage.is_empty() => self.reply(id, json!({"stopReason": reason})),
+                Ok(reason) => self.reply(
+                    id,
+                    json!({"stopReason": reason, "_meta": {"ferris-idea/usage": usage}}),
+                ),
                 Err(e) => self.fail(id, &e),
             }
         }
     }
 
     /// Claude Code's events into session updates (behaviours 26–30, 33).
-    fn events(self: Arc<Self>, rx: Receiver<Output>) {
+    fn events(self: Arc<Self>, earlier: Vec<Output>, rx: Receiver<Output>) {
         let session = self
             .state
             .lock()
             .map(|s| s.session.clone())
             .unwrap_or_default();
-        for out in rx {
+        let mut earlier = earlier.into_iter();
+        while let Some(out) = earlier.next().or_else(|| self.next_output(&rx, &session)) {
             match out {
                 Output::Event(Event::Init(init)) => {
+                    if let Ok(mut s) = self.state.lock() {
+                        s.billed = Some(init.api_key_source != "none");
+                    }
                     let expected = self.state.lock().ok().and_then(|s| s.expected.clone());
                     let Some(expected) = expected else { continue };
                     match cs::check_init(&init, &expected) {
@@ -458,8 +653,8 @@ impl Adapter {
                     json!({"sessionUpdate": "agent_thought_chunk", "content": {"type": "text", "text": format!("Thinking… (about {n} tokens)\n")}}),
                 ),
                 Output::Event(Event::Assistant { model, blocks }) => {
-                    if let Ok(mut s) = self.state.lock() {
-                        s.model_used = model.clone();
+                    if !model.is_empty() {
+                        self.set_models(|m| m.used = model.clone());
                     }
                     for b in blocks {
                         if let Block::ToolUse { id, name, input } = b {
@@ -526,6 +721,17 @@ impl Adapter {
                     }
                 }
                 Output::Event(Event::Result(r)) => {
+                    // Without an answer's model, the turn's own count names it (behaviour 30).
+                    if let Some(last) = r.models().pop() {
+                        self.set_models(|m| {
+                            if m.used.is_empty() {
+                                m.used = last;
+                            }
+                        });
+                    }
+                    if let Ok(mut s) = self.state.lock() {
+                        s.usage = usage_entries(&r, s.billed);
+                    }
                     let failed = self.state.lock().ok().and_then(|mut s| s.failed.take());
                     let limit = self.state.lock().ok().and_then(|s| s.last_limit.clone());
                     if let Some(l) = limit {
@@ -586,6 +792,7 @@ impl Adapter {
         let (tx, rx) = channel();
         if let Ok(mut s) = self.state.lock() {
             s.waiting.insert(n, tx);
+            s.asking += 1;
         }
         let mut call = json!({
             "toolCallId": a.tool_use_id,
@@ -605,7 +812,11 @@ impl Adapter {
                        {"optionId": "deny", "name": "Don't allow", "kind": "reject_once"}]}}),
         );
         // Nothing is allowed by timeout: the answer waits for the person (or Stop's cancel).
-        match rx.recv() {
+        let answer = rx.recv();
+        if let Ok(mut s) = self.state.lock() {
+            s.asking = s.asking.saturating_sub(1);
+        }
+        match answer {
             Ok(r)
                 if r["outcome"]["outcome"] == "selected" && r["outcome"]["optionId"] == "allow" =>
             {
@@ -828,6 +1039,8 @@ pub fn options_from(args: &[String], self_program: PathBuf) -> Result<Options, S
             .and_then(|i| args.get(i + 1).cloned())
     };
     let program = PathBuf::from(get("--program").ok_or("--program is missing")?);
+    // The sign-in token from the vault, given to this process by the host (behaviour 39).
+    crate::claude_plan::take_sign_in_token();
     // The program is checked again here: only the person's own, from no project (behaviour 8).
     let program = crate::claude_plan::check_program(
         &program,
@@ -886,6 +1099,8 @@ pub fn options_from(args: &[String], self_program: PathBuf) -> Result<Options, S
             effort: name(get("--effort"))?,
         },
         window_bridge: None,
+        limits: Limits::default(),
+        needs_sign_in_token: ferris_idea_core::agent_host::claude_adapter::TOKEN_REQUIRED,
     })
 }
 
@@ -918,6 +1133,201 @@ mod tests {
     use super::*;
     use crate::claude_session::{ConfigUse, Rights, ToolSet};
     use std::os::unix::fs::PermissionsExt;
+
+    /// The adapter's ACP output, one line per message.
+    struct Lines(Sender<String>, Vec<u8>);
+    impl Write for Lines {
+        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+            self.1.extend_from_slice(b);
+            while let Some(i) = self.1.iter().position(|c| *c == b'\n') {
+                let line: Vec<u8> = self.1.drain(..=i).collect();
+                let _ = self
+                    .0
+                    .send(String::from_utf8_lossy(&line).trim().to_owned());
+            }
+            Ok(b.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// An adapter on the stand-in `script` with `limits` and the model `haiku` chosen.
+    fn adapter_on(tag: &str, script: &str, limits: Limits) -> (Arc<Adapter>, Receiver<String>) {
+        adapter_needing(tag, script, limits, false)
+    }
+
+    /// [`adapter_on`], needing the sign-in token or not.
+    fn adapter_needing(
+        tag: &str,
+        script: &str,
+        limits: Limits,
+        needs_sign_in_token: bool,
+    ) -> (Arc<Adapter>, Receiver<String>) {
+        let dir =
+            std::env::temp_dir().join(format!("ferris-idea-acp-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let claude = dir.join("claude");
+        std::fs::write(&claude, script).unwrap();
+        std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let options = Options {
+            program: claude,
+            self_program: PathBuf::from("/nonexistent/ferris-idea"),
+            folder: dir.join("session"),
+            start: Start {
+                session_id: None,
+                resume: None,
+                mode: Mode::Manual,
+                tools: ToolSet::FerrisOnly,
+                rights: Rights::default(),
+                config: ConfigUse::Nothing,
+                safe_mode: false,
+                mcp_config: String::new(),
+                project_mcp: None,
+                model: Some("haiku".into()),
+                effort: None,
+            },
+            window_bridge: None,
+            limits,
+            needs_sign_in_token,
+        };
+        let (tx, rx) = channel::<String>();
+        (Adapter::new(options, Box::new(Lines(tx, Vec::new()))), rx)
+    }
+
+    fn next_where(rx: &Receiver<String>, want: &dyn Fn(&Value) -> bool) -> Value {
+        loop {
+            let l = rx.recv_timeout(Duration::from_secs(10)).expect("in time");
+            let v: Value = serde_json::from_str(&l).unwrap();
+            if want(&v) {
+                return v;
+            }
+        }
+    }
+
+    /// v2.3 AK-27 (behaviour 39): where the token is needed and none was taken, `session/new`
+    /// fails with `no_sign_in_token` and the fix, and Claude Code is never started.
+    #[test]
+    fn without_the_sign_in_token_nothing_starts() {
+        if crate::claude_plan::has_sign_in_token() {
+            return;
+        }
+        let dir =
+            std::env::temp_dir().join(format!("ferris-idea-acp-token-{}", std::process::id()));
+        let ran = dir.join("ran");
+        let (adapter, rx) = adapter_needing(
+            "token",
+            &format!(
+                "#!/bin/sh\ntouch {}\nwhile IFS= read -r l; do :; done\n",
+                ran.display()
+            ),
+            Limits::default(),
+            true,
+        );
+        adapter.handle(json!({"jsonrpc": "2.0", "id": 2, "method": "session/new", "params": {"cwd": "/", "mcpServers": []}}));
+        let failed = next_where(&rx, &|v| v["id"] == 2);
+        let message = failed["error"]["message"].as_str().unwrap_or_default();
+        assert!(
+            message.starts_with("no_sign_in_token") && message.contains("claude setup-token"),
+            "{failed}"
+        );
+        assert!(adapter.process().is_none() && !ran.exists());
+    }
+
+    /// `no_answer` after the start (behaviour 28): a stand-in that never answers `initialize`
+    /// fails `session/new` with the sentence once the limit has passed.
+    #[test]
+    fn no_first_answer_fails_the_session() {
+        let limits = Limits {
+            first_answer: Duration::from_millis(200),
+            ..Limits::default()
+        };
+        let (adapter, rx) = adapter_on(
+            "mute",
+            "#!/bin/sh\nwhile IFS= read -r l; do :; done\n",
+            limits,
+        );
+        adapter.handle(json!({"jsonrpc": "2.0", "id": 2, "method": "session/new", "params": {"cwd": "/", "mcpServers": []}}));
+        let failed = next_where(&rx, &|v| v["id"] == 2);
+        assert_eq!(
+            failed["error"]["message"],
+            "Claude Code did not answer after its start."
+        );
+        assert!(adapter.process().is_none());
+    }
+
+    /// AK-22 (the adapter's part) and `no_answer` in a turn (behaviour 33): answers by Sonnet
+    /// with Haiku chosen give the model notice "sonnet-5-5 · chosen: haiku" in the warning style
+    /// and [`Adapter::models`]; a model change updates it; a silent turn reports `no_answer`
+    /// without ending the turn, and Stop still ends it.
+    #[test]
+    fn the_model_used_and_a_silent_turn_are_reported() {
+        let script = r#"#!/bin/sh
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed 's/.*"request_id":"\([^"]*\)".*/\1/')
+  case "$line" in
+    *'"subtype":"interrupt"'*) echo '{"type":"result","subtype":"error_during_execution","is_error":true,"terminal_reason":"aborted_streaming"}';;
+    *'"type":"control_request"'*) echo '{"type":"control_response","response":{"subtype":"success","request_id":"'"$id"'","response":{}}}';;
+    *'"type":"user"'*)
+      echo '{"type":"system","subtype":"init","session_id":"s","tools":[],"mcp_servers":[{"name":"ferris-idea","status":"connected"}],"permissionMode":"default","apiKeySource":"none","model":"claude-haiku-5-5","claude_code_version":"2.1.334"}'
+      echo '{"type":"assistant","message":{"model":"claude-sonnet-5-5","content":[{"type":"text","text":"thinking it over"}]}}';;
+  esac
+done
+"#;
+        let limits = Limits {
+            silence: Duration::from_millis(300),
+            ..Limits::default()
+        };
+        let (adapter, rx) = adapter_on("model", script, limits);
+        adapter.handle(json!({"jsonrpc": "2.0", "id": 2, "method": "session/new", "params": {"cwd": "/", "mcpServers": []}}));
+        let opened = next_where(&rx, &|v| v["id"] == 2);
+        assert_eq!(opened["result"]["models"]["currentModelId"], "haiku");
+        let session = opened["result"]["sessionId"].as_str().unwrap().to_owned();
+        adapter.handle(json!({"jsonrpc": "2.0", "id": 3, "method": "session/prompt", "params": {"sessionId": session, "prompt": [{"type": "text", "text": "hi"}]}}));
+        let notice = next_where(&rx, &|v| v["method"] == MODEL_NOTICE);
+        assert_eq!(
+            notice["params"],
+            json!({"sessionId": session, "modelChosen": "haiku", "modelUsed": "claude-sonnet-5-5",
+                   "header": "sonnet-5-5 · chosen: haiku", "warning": true})
+        );
+        assert_eq!(
+            adapter.models().header(),
+            ("sonnet-5-5 · chosen: haiku".into(), true)
+        );
+        let silent = next_where(&rx, &|v| v["method"] == FAILURE_NOTICE || v["id"] == 3);
+        assert_eq!(silent["params"]["code"], "no_answer", "{silent}");
+        assert_eq!(silent["params"]["fix"], "Stop");
+        adapter.handle(json!({"jsonrpc": "2.0", "id": 4, "method": "session/set_model", "params": {"sessionId": session, "modelId": "opus"}}));
+        let changed = next_where(&rx, &|v| v["method"] == MODEL_NOTICE);
+        assert_eq!(changed["params"]["header"], "sonnet-5-5 · chosen: opus");
+        adapter.handle(
+            json!({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": session}}),
+        );
+        let stopped = next_where(&rx, &|v| v["id"] == 3);
+        assert_eq!(stopped["result"]["stopReason"], "cancelled");
+    }
+
+    /// SPEC-0344 AK-12: one entry per model with cache tokens counted as input, the estimate in
+    /// micro-dollars, billed with an API key only; nothing for a turn without use.
+    #[test]
+    fn a_turns_use_is_an_estimate_per_model() {
+        let r: cs::TurnResult = serde_json::from_str(
+            r#"{"subtype":"success","total_cost_usd":0.012,"usage":{"input_tokens":10,"output_tokens":5},"modelUsage":{"claude-haiku-5-5":{"inputTokens":4,"outputTokens":1,"cacheReadInputTokens":2,"costUSD":0.001},"claude-sonnet-5-5":{"inputTokens":6,"outputTokens":4,"costUSD":0.011}}}"#,
+        )
+        .unwrap();
+        let plan = usage_entries(&r, Some(false));
+        assert_eq!(plan.len(), 2);
+        assert_eq!(
+            plan[0],
+            json!({"model": "claude-haiku-5-5", "input_tokens": 6, "output_tokens": 1,
+                "cost_micros": 1000, "currency": "USD", "estimate": true, "billed": false})
+        );
+        assert_eq!(plan[1]["cost_micros"], 11_000);
+        assert_eq!(usage_entries(&r, Some(true))[1]["billed"], true);
+        let nothing: cs::TurnResult = serde_json::from_str(r#"{"subtype":"success"}"#).unwrap();
+        assert!(usage_entries(&nothing, None).is_empty());
+    }
 
     #[test]
     fn diffs_are_made_against_the_file_on_disk() {
@@ -998,24 +1408,10 @@ done
                 effort: None,
             },
             window_bridge: None,
+            limits: Limits::default(),
+            needs_sign_in_token: false,
         };
         let (out_tx, out_rx) = channel::<String>();
-        struct Lines(Sender<String>, Vec<u8>);
-        impl Write for Lines {
-            fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
-                self.1.extend_from_slice(b);
-                while let Some(i) = self.1.iter().position(|c| *c == b'\n') {
-                    let line: Vec<u8> = self.1.drain(..=i).collect();
-                    let _ = self
-                        .0
-                        .send(String::from_utf8_lossy(&line).trim().to_owned());
-                }
-                Ok(b.len())
-            }
-            fn flush(&mut self) -> std::io::Result<()> {
-                Ok(())
-            }
-        }
         let adapter = Adapter::new(options, Box::new(Lines(out_tx, Vec::new())));
         let next = |want: &dyn Fn(&Value) -> bool| -> Value {
             loop {
@@ -1054,7 +1450,14 @@ done
                 .contains("within limits — 10 % of the 5-hour limit used"),
             "{limit}"
         );
-        assert_eq!(next(&|v| v["id"] == 3)["result"]["stopReason"], "end_turn");
+        let ended = next(&|v| v["id"] == 3);
+        assert_eq!(ended["result"]["stopReason"], "end_turn");
+        // The turn's estimate goes with the answer, not billed under the plan (SPEC-0344 b. 29).
+        assert_eq!(
+            ended["result"]["_meta"][USAGE_META],
+            json!([{"model": "claude", "input_tokens": 0, "output_tokens": 0, "cost_micros": 10_000,
+                "currency": "USD", "estimate": true, "billed": false}])
+        );
 
         // An approval: through the adapter's socket, as Claude Code's bridge would.
         let socket = dir.join("session/adapter.sock");

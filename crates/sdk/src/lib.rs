@@ -2,7 +2,9 @@
 //!
 //! A [`Client`] starts `ferris-idea mcp <project> --tools all` and talks to it over its standard
 //! streams, the way any MCP client does: the same rights, safe mode, agent log and cancellation as
-//! every other caller (`SPEC-0366`). A failed call answers an [`Error::Call`] with a stable
+//! every other caller (`SPEC-0366`). It speaks MCP revision `2026-07-28` without a session, and a
+//! long call that the server turns into a task is polled until it ends; a program that does not
+//! offer that revision is spoken to with a session of `2025-06-18`. A failed call answers an [`Error::Call`] with a stable
 //! [`ErrorCode`] to branch on; the words of its message are free to improve.
 //!
 //! ```no_run
@@ -34,7 +36,7 @@ use std::path::Path;
 use std::pin::Pin;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::task::{Context, Poll, Waker};
 use std::time::{Duration, Instant};
 
@@ -44,8 +46,13 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
-/// The MCP revision the client speaks.
-const PROTOCOL_VERSION: &str = "2025-06-18";
+/// The MCP revision the client speaks: no `initialize`, no session; each request names the client
+/// in its `_meta` (`SPEC-0221` v7 behaviour 25).
+const PROTOCOL_VERSION: &str = "2026-07-28";
+/// The revision with a session, for a server that does not offer [`PROTOCOL_VERSION`].
+const SESSION_VERSION: &str = "2025-06-18";
+/// The Tasks extension: a long call answers with a handle the client polls (`SPEC-0221` v5).
+const TASKS: &str = "io.modelcontextprotocol/tasks";
 
 /// The stable code of a failed call (`SPEC-0006` v57 behaviour 13), as `error.data.code` carries
 /// it, with the exit status `ferris-idea <domain> <verb>` ends with for it (`SPEC-0366`).
@@ -304,6 +311,7 @@ impl Client {
             input: Mutex::new(Some(Box::new(input))),
             pending: Mutex::new(Pending::default()),
             next_id: AtomicU64::new(0),
+            meta: OnceLock::new(),
         });
         let reader = shared.clone();
         std::thread::Builder::new()
@@ -315,14 +323,29 @@ impl Client {
             tools: Mutex::new(None),
             timeout: Mutex::new(None),
         };
+        let info = json!({"name": "ferris-idea-sdk", "version": env!("CARGO_PKG_VERSION")});
+        let meta = json!({
+            "io.modelcontextprotocol/protocolVersion": PROTOCOL_VERSION,
+            "io.modelcontextprotocol/clientCapabilities": {"extensions": {TASKS: {}}},
+            "io.modelcontextprotocol/clientInfo": info,
+        });
+        // `server/discover` first; a server that answers it without the revision, or with an
+        // error, is spoken to with a session (`SPEC-0221` v7 behaviour 26).
+        let discovered = client
+            .begin("server/discover", json!({"_meta": meta}), checked)?
+            .wait();
+        match discovered {
+            Ok(d) if offers(&d, PROTOCOL_VERSION) => {
+                let _ = client.shared.meta.set(meta);
+                return Ok(client);
+            }
+            Err(e @ (Error::Io(_) | Error::Protocol(_))) => return Err(e),
+            _ => {}
+        }
         client
             .begin(
                 "initialize",
-                json!({
-                    "protocolVersion": PROTOCOL_VERSION,
-                    "capabilities": {},
-                    "clientInfo": {"name": "ferris-idea-sdk", "version": env!("CARGO_PKG_VERSION")},
-                }),
+                json!({"protocolVersion": SESSION_VERSION, "capabilities": {}, "clientInfo": info}),
                 checked,
             )?
             .wait()?;
@@ -330,6 +353,16 @@ impl Client {
             .shared
             .send(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"}))?;
         Ok(client)
+    }
+
+    /// The revision this client speaks with its server: `2026-07-28` without a session, or
+    /// `2025-06-18` with one when the server does not offer the newer revision.
+    pub fn protocol_version(&self) -> &'static str {
+        if self.shared.meta.get().is_some() {
+            PROTOCOL_VERSION
+        } else {
+            SESSION_VERSION
+        }
     }
 
     /// Limits every call made after it to `timeout`; `None` (the default) waits as long as the
@@ -469,22 +502,7 @@ impl Client {
         params: Value,
         decode: fn(&Value) -> Result<T, Error>,
     ) -> Result<Call<T>, Error> {
-        let id = self.shared.next_id.fetch_add(1, Ordering::SeqCst) + 1;
-        let slot = Arc::new(Slot::default());
-        {
-            let mut pending = lock(&self.shared.pending);
-            if let Some(reason) = &pending.ended {
-                return Err(Error::Protocol(reason.clone()));
-            }
-            pending.waiting.insert(id, slot.clone());
-        }
-        let sent = self
-            .shared
-            .send(&json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}));
-        if let Err(e) = sent {
-            lock(&self.shared.pending).waiting.remove(&id);
-            return Err(e);
-        }
+        let (id, slot) = self.shared.request(method, params)?;
         Ok(Call {
             canceller: Canceller {
                 shared: self.shared.clone(),
@@ -676,11 +694,19 @@ impl Canceller {
             return;
         }
         let reason = error.to_string();
+        let task = lock(&self.slot.state).task.clone();
         self.slot.fill(Err(error));
-        let _ = self.shared.send(&json!({
-            "jsonrpc": "2.0", "method": "notifications/cancelled",
-            "params": {"requestId": self.id, "reason": reason},
-        }));
+        // A call that became a task is stopped through its task; that answer is not awaited.
+        let _ = match task {
+            Some(task) => self
+                .shared
+                .request("tasks/cancel", json!({"taskId": task}))
+                .map(drop),
+            None => self.shared.send(&json!({
+                "jsonrpc": "2.0", "method": "notifications/cancelled",
+                "params": {"requestId": self.id, "reason": reason},
+            })),
+        };
     }
 }
 
@@ -689,6 +715,8 @@ struct Shared {
     input: Mutex<Option<Box<dyn Write + Send>>>,
     pending: Mutex<Pending>,
     next_id: AtomicU64,
+    /// The `_meta` of every request without a session; unset while the client has a session.
+    meta: OnceLock<Value>,
 }
 
 #[derive(Default)]
@@ -699,6 +727,30 @@ struct Pending {
 }
 
 impl Shared {
+    /// Sends a request, with the client's `_meta` when it has no session; its answer reaches the
+    /// returned slot.
+    fn request(&self, method: &str, mut params: Value) -> Result<(u64, Arc<Slot>), Error> {
+        if let (Some(meta), Some(p)) = (self.meta.get(), params.as_object_mut()) {
+            p.entry("_meta").or_insert_with(|| meta.clone());
+        }
+        let id = self.next_id.fetch_add(1, Ordering::SeqCst) + 1;
+        let slot = Arc::new(Slot::default());
+        {
+            let mut pending = lock(&self.pending);
+            if let Some(reason) = &pending.ended {
+                return Err(Error::Protocol(reason.clone()));
+            }
+            pending.waiting.insert(id, slot.clone());
+        }
+        let sent =
+            self.send(&json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}));
+        if let Err(e) = sent {
+            lock(&self.pending).waiting.remove(&id);
+            return Err(e);
+        }
+        Ok((id, slot))
+    }
+
     fn send(&self, message: &Value) -> Result<(), Error> {
         let mut input = lock(&self.input);
         let input = input
@@ -729,6 +781,8 @@ struct SlotState {
     answer: Option<Result<Value, Error>>,
     answered: bool,
     waker: Option<Waker>,
+    /// The task the call became, once the server answered with a handle.
+    task: Option<String>,
 }
 
 impl Slot {
@@ -743,12 +797,26 @@ impl Slot {
             waker.wake();
         }
     }
+
+    /// Waits for the answer, however long it takes.
+    fn wait(&self) -> Result<Value, Error> {
+        let mut state = lock(&self.state);
+        loop {
+            if let Some(answer) = state.answer.take() {
+                return answer;
+            }
+            state = self
+                .ready
+                .wait(state)
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+        }
+    }
 }
 
 /// The reader thread: hands each answer to the call of its id; requests of the server are
 /// answered as not supported, notifications are skipped. When the output ends, every waiting call
 /// fails.
-fn read_answers(shared: &Shared, mut output: impl BufRead) {
+fn read_answers(shared: &Arc<Shared>, mut output: impl BufRead) {
     let mut line = String::new();
     loop {
         line.clear();
@@ -771,10 +839,32 @@ fn read_answers(shared: &Shared, mut output: impl BufRead) {
         let Some(id) = message.get("id").and_then(Value::as_u64) else {
             continue;
         };
+        // A task handle keeps the call waiting while its task is polled (`SPEC-0221` v7
+        // behaviour 27); the task is noted under the lock a cancellation takes too.
+        let result = &message["result"];
+        let task = (result["resultType"] == "task")
+            .then(|| result["taskId"].as_str())
+            .flatten();
         // An answer to a call that was cancelled or timed out is dropped.
-        let slot = lock(&shared.pending).waiting.remove(&id);
-        if let Some(slot) = slot {
-            slot.fill(Ok(message));
+        let slot = {
+            let mut pending = lock(&shared.pending);
+            match task {
+                Some(task) => pending.waiting.get(&id).cloned().inspect(|slot| {
+                    lock(&slot.state).task = Some(task.to_owned());
+                }),
+                None => pending.waiting.remove(&id),
+            }
+        };
+        match (slot, task) {
+            (Some(slot), Some(task)) => {
+                let every = result["pollIntervalMs"].as_u64().unwrap_or(1000);
+                let (shared, task) = (shared.clone(), task.to_owned());
+                let _ = std::thread::Builder::new()
+                    .name("ferris-idea-sdk task".into())
+                    .spawn(move || poll_task(&shared, id, &slot, &task, every.clamp(10, 60_000)));
+            }
+            (Some(slot), None) => slot.fill(Ok(message)),
+            (None, _) => {}
         }
     }
     let waiting = {
@@ -787,6 +877,51 @@ fn read_answers(shared: &Shared, mut output: impl BufRead) {
             "the program ended before answering".into(),
         )));
     }
+}
+
+/// Polls the task of call `id` every `every_ms` until it ends, then answers the call with what a
+/// direct answer would have carried. A call no longer waiting (cancelled, timed out, the program
+/// ended) stops the polling.
+fn poll_task(shared: &Shared, id: u64, slot: &Slot, task: &str, every_ms: u64) {
+    loop {
+        std::thread::sleep(Duration::from_millis(every_ms));
+        if !lock(&shared.pending).waiting.contains_key(&id) {
+            return;
+        }
+        let got = shared
+            .request("tasks/get", json!({"taskId": task}))
+            .and_then(|(_, s)| s.wait());
+        let status = got
+            .as_ref()
+            .ok()
+            .and_then(|m| m["result"]["status"].as_str())
+            .map(str::to_owned);
+        if matches!(status.as_deref(), Some("working" | "input_required")) {
+            continue;
+        }
+        let ended = match (status.as_deref(), got) {
+            (Some("completed"), Ok(m)) => Ok(json!({"result": m["result"]["result"]})),
+            (Some("failed"), Ok(m)) => Ok(json!({"error": m["result"]["error"]})),
+            (Some("cancelled"), Ok(_)) => Err(Error::Call {
+                code: ErrorCode::Cancelled,
+                message: "the task was cancelled".into(),
+                data: Value::Null,
+            }),
+            // An error of `tasks/get` itself (an unknown task) is the call's error.
+            (_, other) => other,
+        };
+        if lock(&shared.pending).waiting.remove(&id).is_some() {
+            slot.fill(ended);
+        }
+        return;
+    }
+}
+
+/// Whether a `server/discover` response lists `version`.
+fn offers(discovered: &Value, version: &str) -> bool {
+    discovered["result"]["supportedVersions"]
+        .as_array()
+        .is_some_and(|v| v.iter().any(|s| s == version))
 }
 
 /// A lock that a panicked holder did not spoil: every value behind these locks stays whole.

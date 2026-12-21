@@ -1,6 +1,6 @@
 # SPEC-0318: Remote project — language servers, inspections, search, Git, terminal and running on the host
 
-- **Version:** 10 · **Date:** 2026-12-04 (v10: `remote_backend_call` on a disconnected remote project points to `remote_project_reconnect`, behaviour 29, AK-25); 2026-12-03 (v9: the shell of a terminal on a Windows host, behaviour 17a, AK-24); 2026-11-12 (v8: `search.text` searches the project's own sources, `include_non_project`, `files`, `not_searched`; behaviour 13, decision of the Project Owner of 2026-11-12; v7: `search.files` and `search.everywhere` list the project's own files, `include_non_project`, `recent`, `not_listed`; behaviour 14); 2026-11-09 (v6: merge, rebase, rename and delete of the Branches popup and the log's path filter on the host; section "Branches and the log's path filter (v6)"; v5: the remaining host actions — network Git, rollback, stash, the log's commit actions, the comments/strings filter, the preview of file and symbol hits, the Ports node; section "Remaining host actions (v5)". v4: `run.stop` asks the program to end first, as SPEC-0087 v4; v1 written before the observation of the reference's
+- **Version:** 11 · **Date:** 2026-12-16 (v11: `lsp.highlights`, the usages of the symbol at a position in the document, behaviour 10 and window detail 8, AK-26); 2026-12-04 (v10: `remote_backend_call` on a disconnected remote project points to `remote_project_reconnect`, behaviour 29, AK-25); 2026-12-03 (v9: the shell of a terminal on a Windows host, behaviour 17a, AK-24); 2026-11-12 (v8: `search.text` searches the project's own sources, `include_non_project`, `files`, `not_searched`; behaviour 13, decision of the Project Owner of 2026-11-12; v7: `search.files` and `search.everywhere` list the project's own files, `include_non_project`, `recent`, `not_listed`; behaviour 14); 2026-11-09 (v6: merge, rebase, rename and delete of the Branches popup and the log's path filter on the host; section "Branches and the log's path filter (v6)"; v5: the remaining host actions — network Git, rollback, stash, the log's commit actions, the comments/strings filter, the preview of file and symbol hits, the Ports node; section "Remaining host actions (v5)". v4: `run.stop` asks the program to end first, as SPEC-0087 v4; v1 written before the observation of the reference's
   remote development, like SPEC-0317 v1; the open points at the end are compared after it. v2: the
   window side of step 4 — the tool windows of a remote project and four protocol precisions; see
   "Window details fixed in v2" and "Protocol details" 5–8. v3: the window check of details 2–12,
@@ -85,6 +85,11 @@ machine, and nothing unauthenticated is exposed on either machine.
     - `lsp.complete {doc, revision, line, character, limit}` → completion items (SPEC-0072);
     - `lsp.hover {doc, revision, line, character}` → hover text or `null` (SPEC-0024);
     - `lsp.signature {doc, revision, line, character}` → signature help or `null` (SPEC-0080);
+    - `lsp.highlights {doc, revision, line, character}` (v11) → `{state, program, items}`: the
+      usages of the symbol at the position in the document (SPEC-0295), `state` `found` with
+      `items` `[{start, end, kind}]` (`kind` `text`, `read` or `write`), or `not_offered`,
+      `not_ready` (with the server's `program`) or `too_large`, as in a local window; the new
+      method raises the session's `minor` to 3 (ADR-0026 §4), so an older backend is refused;
     - `lsp.locations {doc, revision, line, character, kind}` with `kind` = `definition`,
       `references`, `type_definition`, `implementation` → `{locations: [{doc, range}], outside:
       [names]}` (behaviour 3);
@@ -432,6 +437,9 @@ moves to the host. [GEN]
 - **AK-25 (v10)** Unit test `remote_tools::tests::a_disconnected_project_is_reconnected_not_started`:
   the refusal for an open but disconnected remote project names `remote_project_reconnect`, the one
   without any names `remote_backend_start` (`protocol.rs::remote_backend_tools_plan_and_refuse`).
+- **AK-26 (v11)** In the test of AK-2: `lsp.highlights` on a call of `add` answers `found` with the
+  declaration and the two calls. Window: SPEC-0317 AK-24 (Highlight Usages in File in a `local://`
+  window, whose documents are the backend's).
 
 ## Security (ADR-0025 section 9)
 - **SEC-1, SEC-3, SEC-6, SEC-12, SEC-13, SEC-15, SEC-16:** not applicable — this spec adds no
@@ -539,6 +547,9 @@ where it is and says why, instead of acting on this machine. [GEN]
    editor edits) and the host server's actions (`lsp.code_actions`); an action's preview lists the
    files it changes (`apply: false`), applying sends `lsp.apply_action` with `apply: true`.
    Parameter info (⌘P, and after `(`) asks `lsp.signature`. [SPEC-0074, SPEC-0076, SPEC-0080]
+   Usage highlighting at the caret, Highlight Usages in File (⇧⌘F7) and the step to the next and
+   previous usage (⌃⌥↓, ⌃⌥↑) ask `lsp.highlights` (v11); the answer is taken as a local server's
+   answer, including its status line. [SPEC-0295]
 9. **Semantic colours and inspections:** after each changed revision (at most one question per
    document at a time, asked again when the text moved on meanwhile) the window asks
    `lsp.semantic` and `lsp.inspect` and shows the answers as for a local file; the colour-scheme

@@ -598,6 +598,7 @@ async fn an_agent_started_in_the_window_is_steered_with_the_agents_right() {
         sandbox: Default::default(),
         env_from_vault: Default::default(),
         worktree: true,
+        adapter: Default::default(),
     };
     let plan = ferris_idea_core::agent_host::plan(&def, &root, |n| std::env::var_os(n)).unwrap();
     let id = host.start(&def, plan, 2).unwrap();
@@ -748,6 +749,7 @@ async fn agents_cannot_prompt_answer_or_queue_into_a_plan_session() {
         sandbox: Default::default(),
         env_from_vault: Default::default(),
         worktree: true,
+        adapter: Default::default(),
     };
     let plan = ferris_idea_core::agent_host::plan(&def, &root, |n| std::env::var_os(n)).unwrap();
     let id = host.start(&def, plan, 2).unwrap();
@@ -866,6 +868,7 @@ async fn claude_plan_tools_answer_and_refuse() {
             sandbox: Default::default(),
             env_from_vault: Default::default(),
             worktree: true,
+            adapter: Default::default(),
         };
         let plan =
             ferris_idea_core::agent_host::plan(&def, &root2, |n| std::env::var_os(n)).unwrap();
@@ -912,6 +915,82 @@ async fn claude_plan_tools_answer_and_refuse() {
     let _ = host.stop(&other);
     let _ = host.stop(&plan);
     drop(root);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// SPEC-0368 AK-33 (v2.5, behaviour 35): `claude_plan` answers `agent_sign_in`, `features` and
+/// `next_step` from the function of behaviour 3, and never the assigned entry's handle or name.
+#[tokio::test]
+async fn claude_plan_reports_agent_sign_in() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = std::env::temp_dir().join(format!("ferris-idea-claude-setup-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let claude = dir.join("claude");
+    std::fs::write(
+        &claude,
+        "#!/bin/sh\ncase \"$1\" in\n--version) echo '2.1.334 (Claude Code)';;\nauth) echo '{\"loggedIn\":true,\"authMethod\":\"claude.ai\",\"apiProvider\":\"firstParty\",\"subscriptionType\":\"max\"}';;\nesac\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let settings = dir.join("settings.toml");
+    std::fs::write(
+        &settings,
+        format!(
+            "[ai]\nsubscription = \"claude\"\nclaude_backend = \"plan\"\nclaude_program = \"{}\"\n",
+            claude.display()
+        ),
+    )
+    .unwrap();
+    let file = settings.clone();
+    let (mut client, _root) = connect_exact(&[], move |s, _| s.with_ide_settings_file(file)).await;
+
+    // Before the first check there is no line and no step.
+    let read = json_text(&client.call("claude_plan", json!({})).await);
+    assert!(read["features"]["chat"].is_null(), "{read}");
+    assert!(read["next_step"].is_null(), "{read}");
+
+    // Signed in with the plan and no token assigned: on a system that needs the token the agent
+    // needs it and the step is Connect; elsewhere it needs none.
+    let checked = json_text(&client.call("claude_plan_check", json!({})).await);
+    assert_eq!(checked["features"]["chat"]["state"], "ready", "{checked}");
+    assert_eq!(checked["features"]["chat"]["line"], "Ready.", "{checked}");
+    if ferris_idea_ai::setup::TOKEN_REQUIRED {
+        assert_eq!(checked["agent_sign_in"], "missing", "{checked}");
+        assert_eq!(checked["features"]["agent"]["state"], "needs", "{checked}");
+        assert_eq!(checked["next_step"], "connect", "{checked}");
+    } else {
+        assert_eq!(checked["agent_sign_in"], "not_needed", "{checked}");
+        assert_eq!(checked["features"]["agent"]["state"], "ready", "{checked}");
+        assert!(checked["next_step"].is_null(), "{checked}");
+    }
+
+    // With an entry assigned beside the settings file the agent is ready; the handle never shows.
+    std::fs::write(
+        dir.join(ferris_idea_ai::setup::ASSIGNMENT_FILE),
+        "handle = \"vlt_k3y9assigned\"\n",
+    )
+    .unwrap();
+    let assigned = client.call("claude_plan", json!({})).await;
+    assert!(
+        !assigned.to_string().contains("vlt_k3y9assigned"),
+        "{assigned}"
+    );
+    let assigned = json_text(&assigned);
+    assert_eq!(assigned["agent_sign_in"], "assigned", "{assigned}");
+    assert_eq!(
+        assigned["features"]["agent"]["state"], "ready",
+        "{assigned}"
+    );
+    // The line names the token only where the system needs it (behaviour 3).
+    let ready = if ferris_idea_ai::setup::TOKEN_REQUIRED {
+        "Ready, with a sign-in token for this project."
+    } else {
+        "Ready."
+    };
+    assert_eq!(assigned["features"]["agent"]["line"], ready, "{assigned}");
+    assert!(assigned["next_step"].is_null(), "{assigned}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -1207,4 +1286,50 @@ async fn a_hosted_agent_gets_vault_values_only_after_the_window_allows_them() {
             && uses.contains(&("used", "agent `fake` in its sandbox")),
         "{uses:?}"
     );
+}
+
+/// SPEC-0357 v5.4 behaviour 2a: a server in a process of its own reads Use AI features before
+/// each start; while it is off, `agent_host_start` is refused with the reason `ai_off`.
+#[tokio::test]
+async fn agent_host_start_is_refused_while_ai_features_are_off() {
+    let dir = std::env::temp_dir().join(format!("ferris-idea-ai-off-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let settings = dir.join("settings.toml");
+    std::fs::write(&settings, "[ai]\nenabled = false\n").unwrap();
+    let file = settings.clone();
+    let (mut client, root) = connect_exact(&[Grant::Agents], move |s, _| {
+        s.with_ide_settings_file(file).reading_ai_switch()
+    })
+    .await;
+    configure(&root);
+    let refused = client
+        .call(
+            "agent_host_start",
+            json!({"agent": "fake", "dry_run": false}),
+        )
+        .await;
+    assert!(is_error(&refused), "{refused}");
+    assert!(
+        error_message(&refused).contains(ferris_idea_core::agent_host::AI_OFF),
+        "{refused}"
+    );
+    let list = json_text(&client.call("agent_host_list", json!({})).await);
+    assert_eq!(list["hosted"], json!([]), "nothing started");
+    if hostable() {
+        std::fs::write(&settings, "[ai]\nenabled = true\n").unwrap();
+        let started = client
+            .call(
+                "agent_host_start",
+                json!({"agent": "fake", "dry_run": false}),
+            )
+            .await;
+        assert!(!is_error(&started), "on again, it starts: {started}");
+        let id = json_text(&started)["hosted"]["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let _ = client.call("agent_host_stop", json!({"id": id})).await;
+    }
+    let _ = std::fs::remove_dir_all(&dir);
 }

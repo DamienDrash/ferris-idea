@@ -20,13 +20,15 @@ static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// Serves `/api/tags` (as `ollama`) or `/v1/models` (as `llama-server`) on the host and port it
 /// was given, writes what it was started with beside itself, and fails or ends early when a flag
-/// file says so.
+/// file says so. Like the real servers it listens first and loads afterwards: the port is bound
+/// with the light modules only, and the slow import of `http.server` follows. With the flag file
+/// `slow` it is loading (503 on its health and model requests, `loading-seen` written beside it)
+/// until the test writes the flag file `ready`; no clock decides it.
 const FAKE: &str = r#"#!/usr/bin/env python3
-import http.server, json, os, sys, threading, time
+import json, os, socket, sys
 here = os.path.dirname(os.path.abspath(__file__))
 name = os.path.basename(__file__)
-began = time.time()
-slow = os.path.exists(os.path.join(here, "slow"))
+flag = lambda f: os.path.exists(os.path.join(here, f))
 key = os.environ.get("LLAMA_API_KEY")
 if name == "ollama":
     host, port = os.environ["OLLAMA_HOST"].rsplit(":", 1)
@@ -40,17 +42,22 @@ else:
 with open(os.path.join(here, name + ".started"), "w") as f:
     json.dump({"argv": sys.argv[1:], "host": host, "pid": os.getpid(), "has_key": bool(key) and len(key) == 64,
                "key_in_argv": bool(key) and any(key in x for x in sys.argv)}, f)
-if os.path.exists(os.path.join(here, "crash")):
+if flag("crash"):
     sys.stderr.write("fake failure, key SECRET\n")
     sys.stderr.flush()
     sys.exit(3)
-if os.path.exists(os.path.join(here, "exit-soon")):
+listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+listener.bind((host, int(port)))
+listener.listen(16)
+import http.server, threading
+if flag("exit-soon"):
     threading.Timer(1.0, lambda: os._exit(0)).start()
 class H(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         body = answers.get(self.path)
-        loading = slow and time.time() - began < 2.5
-        if loading and self.path in (health, "/v1/models"):
+        if flag("slow") and not flag("ready") and self.path in (health, "/v1/models"):
+            open(os.path.join(here, "loading-seen"), "w").close()
             self.send_response(503)
             self.end_headers()
             return
@@ -70,7 +77,10 @@ class H(http.server.BaseHTTPRequestHandler):
         self.wfile.write(data)
     def log_message(self, *a):
         pass
-http.server.HTTPServer((host, int(port)), H).serve_forever()
+server = http.server.HTTPServer((host, int(port)), H, bind_and_activate=False)
+server.socket.close()
+server.socket = listener
+server.serve_forever()
 "#;
 
 fn fakes(name: &str, flag: Option<&str>) -> PathBuf {
@@ -241,13 +251,15 @@ async fn start_and_stop_own_servers_only() {
     let llama_pid = llama["server"]["pid"].as_u64().unwrap();
 
     // A server that listens but still loads is `loading` after a short wait, then `running`;
-    // with a long enough wait the start answers only once it is ready (SPEC-0350 v3).
+    // with a long enough wait the start answers only once it is ready (SPEC-0350 v3). The fake
+    // loads until the test writes its flag file `ready`.
     let slow = fakes("slow", Some("slow"));
     let mut short_wait = start_args(&slow, "llamacpp");
     short_wait["wait_seconds"] = json!(1);
     let loading = json_text(&client.call("model_server_start", short_wait).await);
     assert_eq!(loading["server"]["state"], "loading", "{loading}");
     let loading_id = loading["server"]["id"].as_u64().unwrap();
+    std::fs::write(slow.join("ready"), b"").unwrap();
     let until = Instant::now() + Duration::from_secs(10);
     loop {
         let listed = json_text(&client.call("model_servers", json!({})).await);
@@ -268,12 +280,22 @@ async fn start_and_stop_own_servers_only() {
             .call("model_server_stop", json!({"id": loading_id}))
             .await,
     );
+    // The second one is made ready only after it has answered a health request as loading, while
+    // the start still waits.
     let slow2 = fakes("slow2", Some("slow"));
-    let waited = json_text(
-        &client
-            .call("model_server_start", start_args(&slow2, "llamacpp"))
-            .await,
+    let make_ready = async {
+        let until = Instant::now() + Duration::from_secs(20);
+        while !slow2.join("loading-seen").exists() {
+            assert!(Instant::now() < until, "the fake never answered as loading");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        std::fs::write(slow2.join("ready"), b"").unwrap();
+    };
+    let (waited, ()) = tokio::join!(
+        client.call("model_server_start", start_args(&slow2, "llamacpp")),
+        make_ready
     );
+    let waited = json_text(&waited);
     assert_eq!(waited["server"]["state"], "running", "{waited}");
     assert_eq!(waited["provider"]["models"], json!(["tiny"]), "{waited}");
     json_text(

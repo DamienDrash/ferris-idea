@@ -124,7 +124,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Find Usages for the symbol at a position of a workspace file (saved content): declaration and usages grouped by file (path, line, character, line text) from the language server within `timeout_s`; when slower or no server is installed, whole-word text occurrences in files of the same extension, marked `source: text` with a note why. CSS class and id selectors add HTML uses from Ferris IDEA's own index (`source: own_index`). `in_file` true is Find Usages in File. Each usage has a `kind` (import, call, write, read, type, declaration, other, Go extras, `comment`); `count` counts code usages, `comment_count` comment mentions. The symbol's own declaration is never listed."
+        description = "Find Usages for the symbol at a position of a workspace file (saved content): declaration and usages grouped by file (path, line, character, line text; `in_file` true: only this file) from the language server within `timeout_s`; when slower or no server is installed, whole-word text occurrences in files of the same extension, marked `source: text` with a note why. CSS class and id selectors add HTML uses from Ferris IDEA's own index (`source: own_index`). Each usage has a `kind` (import, call, write, read, type, declaration, other, Go extras, `comment`); `count` counts code usages, `comment_count` comment mentions. The symbol's own declaration is never listed."
     )]
     pub(crate) async fn find_usages(
         &self,

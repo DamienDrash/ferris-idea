@@ -10,8 +10,14 @@
 pub mod audit;
 mod crypto;
 pub mod generate;
+pub mod git_auth;
 pub mod git_credential;
+mod keepassxc;
+mod nacl_box;
+pub mod password_manager;
 pub mod redact;
+pub mod rotation;
+pub mod ssh_key;
 
 use std::fmt;
 use std::fs;
@@ -325,6 +331,10 @@ pub struct EntryMeta {
     pub seen_by_agent: bool,
     /// Raised when the value changes.
     pub version: u32,
+    /// For a reference entry: the password manager and its reference; the value is read there
+    /// at each use (behaviour 16a, v9).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<password_manager::Source>,
 }
 
 impl EntryMeta {
@@ -530,6 +540,11 @@ impl Vault {
         self.keys.name()
     }
 
+    /// Whether the vault's file exists; reads nothing and asks no key store.
+    pub fn exists(&self) -> bool {
+        self.dir.join(FILE_NAME).is_file()
+    }
+
     /// Every entry, without values; empty when no vault exists yet.
     pub fn list(&self) -> Result<Vec<EntryMeta>, VaultError> {
         Ok(self
@@ -550,7 +565,32 @@ impl Vault {
     /// (behaviour 16).
     pub fn put(&self, new: NewEntry, value: &str, now: u64) -> Result<EntryMeta, VaultError> {
         check_value(value)?;
-        self.insert(new, value, true, now)
+        self.insert(new, value, true, None, now)
+    }
+
+    /// Stores `value` the person pasted in the window, which no agent held (`SPEC-0368` v2.4
+    /// behaviour 39a), and answers its metadata.
+    pub fn put_by_person(
+        &self,
+        new: NewEntry,
+        value: &str,
+        now: u64,
+    ) -> Result<EntryMeta, VaultError> {
+        check_value(value)?;
+        self.insert(new, value, false, None, now)
+    }
+
+    /// Stores a reference to an entry of a password manager and answers its metadata
+    /// (behaviour 16a, v9). The vault holds no value for it; each use reads the value through the
+    /// manager's program, and nothing is ever written to the manager.
+    pub fn put_reference(
+        &self,
+        new: NewEntry,
+        source: password_manager::Source,
+        now: u64,
+    ) -> Result<EntryMeta, VaultError> {
+        let reference = source.reference.clone();
+        self.insert(new, &reference, false, Some(source), now)
     }
 
     /// Generates a value inside the vault for a new entry and answers its metadata
@@ -562,7 +602,7 @@ impl Vault {
         now: u64,
     ) -> Result<EntryMeta, VaultError> {
         let value = generate::generate(policy)?;
-        self.insert(new, &value, false, now)
+        self.insert(new, &value, false, None, now)
     }
 
     fn insert(
@@ -570,6 +610,7 @@ impl Vault {
         new: NewEntry,
         value: &str,
         seen_by_agent: bool,
+        source: Option<password_manager::Source>,
         now: u64,
     ) -> Result<EntryMeta, VaultError> {
         check_name(&new.name)?;
@@ -600,6 +641,7 @@ impl Vault {
             expires_at: new.expires_in_days.map(|d| now + d * 86_400),
             seen_by_agent,
             version: 1,
+            source,
         };
         let stored = crypto::seal_entry(&opened.keys, meta.clone(), value)?;
         opened.file.entries.push(stored);
@@ -622,6 +664,40 @@ impl Vault {
         Ok(removed.meta)
     }
 
+    /// Replaces the value of `handle` by `value` after a rotation at the target (`SPEC-0370`
+    /// behaviour 6): a new data key, the version raised, `seen_by_agent` cleared, scope and
+    /// expiry kept. A reference entry has no value of its own and is refused.
+    pub fn replace_value(
+        &self,
+        handle: &str,
+        value: &str,
+        now: u64,
+    ) -> Result<EntryMeta, VaultError> {
+        check_value(value)?;
+        let mut opened = self.open(false)?.ok_or_else(|| not_found(handle))?;
+        let i = opened
+            .file
+            .entries
+            .iter()
+            .position(|e| e.meta.handle == handle)
+            .ok_or_else(|| not_found(handle))?;
+        let mut meta = opened.file.entries[i].meta.clone();
+        if meta.source.is_some() {
+            return Err(VaultError::Refused(format!(
+                "the vault entry `{}` is a password manager reference; change it in the manager",
+                meta.name
+            )));
+        }
+        if meta.expired(now) {
+            return Err(VaultError::Expired(meta.name));
+        }
+        meta.version += 1;
+        meta.seen_by_agent = false;
+        opened.file.entries[i] = crypto::seal_entry(&opened.keys, meta.clone(), value)?;
+        self.commit(&mut opened)?;
+        Ok(meta)
+    }
+
     /// The value of `handle` for `request`, checked against the entry's scope at this moment
     /// (behaviour 8). Only the code that puts the value in place calls this; register the value
     /// for redaction ([`redact::register`]) before it reaches anything that writes output.
@@ -631,16 +707,27 @@ impl Vault {
         request: &UseRequest,
         now: u64,
     ) -> Result<(EntryMeta, Zeroizing<String>), VaultError> {
-        let opened = self.open(false)?.ok_or_else(|| not_found(handle))?;
-        let stored = opened
+        let mut opened = self.open(false)?.ok_or_else(|| not_found(handle))?;
+        let i = opened
             .file
             .entries
             .iter()
-            .find(|e| e.meta.handle == handle)
+            .position(|e| e.meta.handle == handle)
             .ok_or_else(|| not_found(handle))?;
-        check_use(&stored.meta, request, now)?;
-        let value = crypto::open_entry(&opened.keys, stored)?;
-        Ok((stored.meta.clone(), value))
+        let meta = opened.file.entries[i].meta.clone();
+        check_use(&meta, request, now)?;
+        let value = crypto::open_entry(&opened.keys, &opened.file.entries[i])?;
+        // A reference entry seals its reference (and KeePassXC's association, behaviour 16b);
+        // the value is read from the manager now.
+        let Some(source) = &meta.source else {
+            return Ok((meta, value));
+        };
+        let (read, sealed) = source.read_sealed(&value)?;
+        if let Some(sealed) = sealed {
+            opened.file.entries[i] = crypto::seal_entry(&opened.keys, meta.clone(), &sealed)?;
+            self.commit(&mut opened)?;
+        }
+        Ok((meta, read))
     }
 
     /// Appends `record` to the audit log, chained and authenticated (behaviour 20). Its `seq`,
@@ -1227,5 +1314,43 @@ mod tests {
         v.remove(&m.handle).unwrap();
         assert!(v.list().unwrap().is_empty());
         assert!(matches!(v.remove(&m.handle), Err(VaultError::NotFound(_))));
+    }
+
+    /// SPEC-0370 AK-3: a rotated value replaces the old one under a new version, the entry is no
+    /// longer `seen_by_agent`, scope and handle stay; a reference entry is refused.
+    #[test]
+    fn a_rotated_value_replaces_the_old_one() {
+        let (_d, v, _keys) = vault();
+        let a = v
+            .put(
+                new_entry("shop-db", scope(&[Use::Database], &["127.0.0.1:5432"])),
+                &dummy("old"),
+                100,
+            )
+            .unwrap();
+        assert!(a.seen_by_agent);
+        let r = v.replace_value(&a.handle, &dummy("new"), 101).unwrap();
+        assert_eq!((r.version, r.seen_by_agent), (2, false));
+        assert_eq!((&r.handle, &r.scope), (&a.handle, &a.scope));
+        let (_, value) = v
+            .value_for_use(&a.handle, &db_use("127.0.0.1:5432"), 102)
+            .unwrap();
+        assert_eq!(value.as_str(), dummy("new"));
+        assert!(v.replace_value(&a.handle, "short", 103).is_err());
+        let reference = v
+            .put_reference(
+                new_entry("pm", scope(&[Use::Database], &["127.0.0.1:5432"])),
+                password_manager::Source::new(
+                    password_manager::Manager::OnePassword,
+                    "op://Work/db/password",
+                )
+                .unwrap(),
+                104,
+            )
+            .unwrap();
+        assert!(matches!(
+            v.replace_value(&reference.handle, &dummy("new"), 105),
+            Err(VaultError::Refused(_))
+        ));
     }
 }

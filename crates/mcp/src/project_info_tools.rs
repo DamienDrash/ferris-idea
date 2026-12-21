@@ -5,7 +5,7 @@
 //! own rows of the effects table, the open-files list, the groups and the sources of untrusted
 //! text: `build.rs` finds them (ADR-0035). Moved out of `lib.rs` without a change (ROADMAP M8.8).
 
-use crate::effects::{Change, Dry, OWN_RECORDS, ToolEffect, WRITE, tool};
+use crate::effects::{Change, Dry, OWN_RECORDS, SETTINGS, ToolEffect, WRITE, tool};
 use crate::groups::Group;
 use crate::untrusted::Source as S;
 use crate::*;
@@ -25,6 +25,7 @@ pub(crate) const TOOL_EFFECTS: &[ToolEffect] = &[
     tool("restore_local_revision", &[Change::Files], Dry::DryRun(true), &[], &[WRITE]),
     tool("session_history_list", &[], Dry::None, &[], &[]),
     tool("session_history_read", &[], Dry::None, &[], &[]),
+    tool("session_history_settings", &[Change::Files, Change::Settings], Dry::DryRun(true), &[], &[SETTINGS]),
     tool("spring_beans", &[], Dry::None, &[], &[]),
 ];
 
@@ -35,6 +36,10 @@ pub(crate) const THROUGH_BUFFER_TOOLS: &[&str] = &["restore_local_revision"];
 pub(crate) const OWN_FILES_TOOLS: &[(&str, &str)] = &[
     ("add_idea_data_source", "the project's connection profiles"),
     ("local_history", "Ferris IDEA's own record"),
+    (
+        "session_history_settings",
+        "Ferris IDEA's own record of agent sessions",
+    ),
 ];
 
 /// The groups of this module's tools (`SPEC-0006` v58 behaviour 17; joined by `build.rs`).
@@ -52,6 +57,7 @@ pub(crate) const TOOL_GROUPS: &[(&str, Group)] = &[
     ("restore_local_revision", Group::Files),
     ("session_history_list", Group::Ide),
     ("session_history_read", Group::Ide),
+    ("session_history_settings", Group::Ide),
     ("spring_beans", Group::Web),
 ];
 
@@ -69,6 +75,7 @@ pub(crate) const TOOL_CONTENT: &[(&str, &[S])] = &[
     ("restore_local_revision", &[]),
     ("session_history_list", &[S::Files, S::Records]),
     ("session_history_read", &[S::Files, S::Records]),
+    ("session_history_settings", &[]),
     ("spring_beans", &[S::Files]),
 ];
 
@@ -173,6 +180,16 @@ impl IdeServer {
         Parameters(args): Parameters<session_history::SessionHistoryReadArgs>,
     ) -> Result<CallToolResult, McpError> {
         self.session_history_read_impl(args)
+    }
+
+    #[tool(
+        description = "Switch the session history of this workspace on or off (`recording`) and delete recorded sessions by id (`delete`; never the asking session). Recording is on by default: it is the local audit of agent actions, redacted, owner-only, never sent anywhere. Off, nothing is written; recorded sessions stay readable until deleted. Dry run by default (answers `switch` and what would change); dry_run=false needs the `settings` right and the call is recorded."
+    )]
+    async fn session_history_settings(
+        &self,
+        Parameters(args): Parameters<session_history::SessionHistorySettingsArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        self.session_history_settings_impl(args).await
     }
 
     #[tool(
@@ -313,7 +330,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "HTTP endpoints declared in the project's own sources, as the Endpoints tool window lists them: Spring MVC, JAX-RS, Micronaut, NestJS, FastAPI, Flask, Express (dependencies, build output, ignored files and `src/test/` left out). One entry per window row, each with framework, `kind` (`server` or REST `client`), `methods`, `method`, full path, handler, file, 0-based line, `request`: the request line (`METHOD url` with the handler's query parameters and path variables as `{{name}}`; null for clients), `http`: the whole request as the window writes it (title, line, `Content-Type` and a JSON body built from the request body's type), and `variables`: the path variables to give. `query` searches like Search Everywhere's Endpoints tab (case-insensitive fragments at segment or word starts, optional leading HTTP method), best first; without it every entry, sorted by path."
+        description = "HTTP endpoints declared in the project's own sources, as the Endpoints tool window lists them: Spring MVC, JAX-RS, Micronaut, NestJS, FastAPI, Flask, Express (dependencies, build output, ignored files and `src/test/` left out). One entry per window row, each with framework, `kind` (`server` or REST `client`), `methods`, `method`, full path, handler, file, 0-based line, `request` (`METHOD url` with query parameters and path variables as `{{name}}`; null for clients), `http` (the whole request with `Content-Type` and a JSON body built from the body's type) and `variables` (the path variables to give). `query`: case-insensitive fragments at segment or word starts, optional leading HTTP method, best first; without it every entry by path."
     )]
     async fn endpoints(
         &self,
@@ -518,7 +535,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Where this Ferris IDEA process got its environment from: `source` is `inherited` (as started), `login_shell` (a window not started from a shell asked the user's login shell once at its start, so tools are found as in a terminal) or `fallback` (the shell failed or took longer than 5 s; the usual tool folders were added to PATH); `duration_ms` is how long asking took, `note` says why in words, `path` lists the folders of PATH in order. No variable's value is returned. Served by a window over HTTP it describes the window; `ferris-idea mcp` and `ferris-idea call` keep the environment they were started with unless FERRIS_IDEA_SHELL_ENV=force is set (`off` never asks the shell)."
+        description = "Where this Ferris IDEA process got its environment from: `source` is `inherited` (as started), `login_shell` (a window not started from a shell asked the user's login shell once) or `fallback` (the shell failed or took over 5 s; the usual tool folders were added to PATH); `duration_ms` of asking, `note` with the reason, `path` with the folders of PATH in order. No variable's value is returned. Served by a window over HTTP it describes the window; `ferris-idea mcp` and `ferris-idea call` keep the environment they were started with unless FERRIS_IDEA_SHELL_ENV=force is set (`off` never asks the shell)."
     )]
     async fn environment_source(&self) -> Result<CallToolResult, McpError> {
         let report = ferris_idea_core::shell_env::report();

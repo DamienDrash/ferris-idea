@@ -73,6 +73,16 @@ impl WorkbenchView {
                     |this, _, event: &CockpitEvent, cx| match event {
                         CockpitEvent::Refresh(refresh) => this.compute_cockpit(*refresh, cx),
                         CockpitEvent::Save(settings) => this.save_cockpit(settings, cx),
+                        CockpitEvent::Portfolio => this.compute_portfolio(cx),
+                        CockpitEvent::AddThisProject => {
+                            let root = this.root.clone();
+                            this.change_portfolio(|list| list.push(root), cx);
+                        }
+                        CockpitEvent::RemoveProject(project) => {
+                            let project = project.clone();
+                            this.change_portfolio(|list| list.retain(|p| p != &project), cx);
+                        }
+                        CockpitEvent::Register => this.compute_register(cx),
                     },
                 ));
                 self.cockpit.tool = Some(tool.clone());
@@ -101,14 +111,102 @@ impl WorkbenchView {
         self.compute_cockpit(false, cx);
     }
 
+    /// Changes the portfolio and saves it at once, then computes its rows (v6 behaviour 39).
+    fn change_portfolio(&mut self, change: impl FnOnce(&mut Vec<PathBuf>), cx: &mut Context<Self>) {
+        let Some(file) = self.cockpit_file() else {
+            return;
+        };
+        let mut list = cockpit_settings::load_portfolio(&file);
+        change(&mut list);
+        let mut kept: Vec<PathBuf> = Vec::new();
+        for p in list {
+            if !kept.contains(&p) {
+                kept.push(p);
+            }
+        }
+        if let Err(why) = cockpit_settings::save_portfolio(&file, &kept) {
+            if let Some(tool) = self.cockpit.tool.clone() {
+                tool.update(cx, |v, cx| v.set_portfolio_info(why, cx));
+            }
+            return;
+        }
+        self.compute_portfolio(cx);
+    }
+
+    /// Computes the portfolio's rows one after another in the background, each shown as it comes
+    /// and all as of the same time (v6 behaviours 38, 42).
+    /// Computes the agent register of this project in the background (`SPEC-0374` v2 behaviour
+    /// 10): the session history beside the grant file and the project's change sets.
+    fn compute_register(&mut self, cx: &mut Context<Self>) {
+        let Some(tool) = self.cockpit.tool.clone() else {
+            return;
+        };
+        let query = ferris_idea_vcs::agent_register::Query {
+            root: self.root.clone(),
+            history: self.cockpit_settings_dir().map(|d| {
+                ferris_idea_core::session_history::history_dir(
+                    &d.join(ferris_idea_core::GRANT_FILE),
+                )
+            }),
+            as_of: ferris_idea_core::session_history::now_ms() / 1000,
+            days: 30,
+            agent: None,
+        };
+        cx.spawn(async move |_, cx| {
+            let answer = cx
+                .background_executor()
+                .spawn(async move { ferris_idea_vcs::agent_register::register(&query) })
+                .await;
+            let _ = tool.update(cx, |v, cx| v.set_register(answer, cx));
+        })
+        .detach();
+    }
+
+    fn compute_portfolio(&mut self, cx: &mut Context<Self>) {
+        let (Some(tool), Some(settings), Some(file)) = (
+            self.cockpit.tool.clone(),
+            self.cockpit_settings_dir(),
+            self.cockpit_file(),
+        ) else {
+            return;
+        };
+        let projects = cockpit_settings::load_portfolio(&file);
+        let generation = tool.update(cx, |v, cx| v.set_portfolio_projects(projects.clone(), cx));
+        let as_of = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        cx.spawn(async move |_, cx| {
+            for (i, root) in projects.into_iter().enumerate() {
+                let request = CockpitRequest {
+                    root,
+                    settings: settings.clone(),
+                    refresh: false,
+                    portfolio_as_of: Some(as_of),
+                };
+                let row = cx
+                    .background_executor()
+                    .spawn(async move { compute(&request) })
+                    .await;
+                if tool
+                    .update(cx, |v, cx| v.set_portfolio_row(generation, i, row, cx))
+                    .is_err()
+                {
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+
     /// Computes the cockpit in the background and hands it to the window; nothing while the
-    /// window is hidden or while a computation runs (behaviour 24); a remote project
-    /// gets a message.
+    /// window is hidden or while a computation runs (behaviour 24); a project whose files are on
+    /// another machine gets a message (a `local://` window's are this machine's, `SPEC-0317`
+    /// v15.2 detail 5).
     pub(super) fn compute_cockpit(&mut self, refresh: bool, cx: &mut Context<Self>) {
         if !self.cockpit.shown || self.cockpit.computing {
             return;
         }
-        if self.remote_project.is_some() {
+        if self.files_elsewhere() {
             if let Some(tool) = self.cockpit.tool.clone() {
                 let answer = serde_json::json!({"tiles": [], "hints": [],
                     "error": "the cockpit is computed for projects on this machine only"});
@@ -125,6 +223,7 @@ impl WorkbenchView {
             root: self.root.clone(),
             settings,
             refresh,
+            portfolio_as_of: None,
         };
         let task = cx
             .background_executor()

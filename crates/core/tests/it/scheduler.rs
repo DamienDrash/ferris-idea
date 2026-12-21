@@ -857,3 +857,125 @@ fn unmetered_tasks_have_no_cost_budget_but_hard_limits() {
     }
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// Runs `git` in `dir` for a test repository, with a fixed identity and no hooks.
+fn git_in(dir: &std::path::Path, args: &[&str]) -> bool {
+    std::process::Command::new("git")
+        .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+        .args([
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "core.hooksPath=/dev/null",
+        ])
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .unwrap()
+        .success()
+}
+
+/// SPEC-0342 AK-13 (v5 behaviour 28): the merge-conflict source reports a branch that no longer
+/// merges with its upstream and unmerged paths in the working tree, each once per new set of
+/// files, after a baseline; outside a Git working tree it reports nothing.
+#[test]
+fn merge_conflicts_are_reported_once_per_new_conflict() {
+    use ferris_idea_core::scheduler::{EventKind, EventSource, MergeConflictSource};
+    let root = std::env::temp_dir().join(format!(
+        "ferris-idea-scheduler-conflicts-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let mut outside = MergeConflictSource::new(root.clone());
+    assert!(outside.poll().is_empty() && outside.poll().is_empty());
+
+    assert!(git_in(&root, &["init", "-q", "-b", "main"]));
+    let commit = |text: &str| {
+        std::fs::write(root.join("a.txt"), text).unwrap();
+        assert!(git_in(&root, &["add", "a.txt"]));
+        assert!(git_in(&root, &["commit", "-q", "-m", text]));
+    };
+    commit("one\n");
+    assert!(git_in(&root, &["checkout", "-q", "-b", "other"]));
+    commit("two\n");
+    assert!(git_in(&root, &["checkout", "-q", "main"]));
+    commit("three\n");
+    let mut source = MergeConflictSource::new(root.clone());
+    assert!(source.poll().is_empty(), "the first poll is the baseline");
+    // The branch stops merging cleanly with its upstream.
+    assert!(git_in(&root, &["branch", "-q", "--set-upstream-to=other"]));
+    let events = source.poll();
+    assert_eq!(events.len(), 1, "{events:?}");
+    assert_eq!(events[0].kind, EventKind::MergeConflict);
+    assert_eq!(events[0].subject, "main with other");
+    assert_eq!(events[0].data, "conflicted: a.txt");
+    assert!(source.poll().is_empty(), "reported once");
+    // A merge leaves unmerged paths in the working tree.
+    assert!(!git_in(&root, &["merge", "-q", "--no-edit", "other"]));
+    let events = source.poll();
+    assert_eq!(events.len(), 1, "{events:?}");
+    assert_eq!(
+        (events[0].subject.as_str(), events[0].data.as_str()),
+        ("main", "conflicted: a.txt")
+    );
+    assert!(git_in(&root, &["merge", "--abort"]));
+    assert!(source.poll().is_empty());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// SPEC-0342 AK-14 (v5 behaviour 29): the ticket-status source reports an item of the workspace's
+/// store that reaches a new state, and a new item, once each, after a baseline.
+#[test]
+fn ticket_states_are_reported_when_they_change() {
+    use ferris_idea_core::scheduler::{EventKind, EventSource, TicketStatusSource};
+    use ferris_idea_core::tickets::{Actor, ItemChange, Kind, NewItem, State, workspace_store};
+    let base = std::env::temp_dir().join(format!(
+        "ferris-idea-scheduler-tickets-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&base);
+    let (root, settings) = (base.join("ws"), base.join("settings"));
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::create_dir_all(&settings).unwrap();
+    let grant = settings.join("x.agent-permissions.toml");
+    let (store, _) = workspace_store(&grant, &root);
+    let ada = Actor::person("ada");
+    let create = |title: &str| {
+        let loaded = store.load();
+        let plan = store
+            .plan_create(&loaded, NewItem::new(Kind::Bug, title), &ada, 1_795_000_000)
+            .unwrap();
+        store.apply(&plan, false).unwrap();
+        plan.item.id
+    };
+    let id = create("Login fails");
+    let mut source = TicketStatusSource::new(grant.clone(), root.clone());
+    assert!(source.poll().is_empty(), "the first poll is the baseline");
+    assert!(source.poll().is_empty());
+    let loaded = store.load();
+    let key = loaded.resolve(&id).unwrap().key.clone();
+    let change = ItemChange {
+        state: Some(State::Ready),
+        ..Default::default()
+    };
+    let plan = store
+        .plan_update(&loaded, &key, change, &ada, 1_795_000_060)
+        .unwrap();
+    store.apply(&plan, false).unwrap();
+    let events = source.poll();
+    assert_eq!(events.len(), 1, "{events:?}");
+    assert_eq!(events[0].kind, EventKind::TicketStatus);
+    assert_eq!(events[0].subject, format!("{key} ready"));
+    assert_eq!(events[0].data, "Login fails (was proposed)");
+    assert!(source.poll().is_empty(), "reported once");
+    create("Crash on start");
+    let events = source.poll();
+    assert_eq!(events.len(), 1, "{events:?}");
+    assert!(events[0].subject.ends_with(" proposed"), "{events:?}");
+    assert_eq!(events[0].data, "Crash on start (new)");
+    let _ = std::fs::remove_dir_all(&base);
+}

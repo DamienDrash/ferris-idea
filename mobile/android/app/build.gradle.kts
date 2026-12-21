@@ -61,6 +61,9 @@ android {
         getByName("main") {
             kotlin.srcDir("../generated/kotlin")
             jniLibs.srcDir("../generated/jniLibs")
+            // CPython for the local mode (SPEC-0379), laid out by scripts/fetch-android-python.sh.
+            jniLibs.srcDir("../generated/python/jniLibs")
+            assets.srcDir("../generated/python/assets")
         }
     }
 
@@ -76,7 +79,9 @@ android {
     }
 
     packaging {
-        jniLibs { useLegacyPackaging = false }
+        // Installed into the app's native-library folder (SPEC-0379): CPython and its extension
+        // modules are loaded from there, so the app never writes executable code to its data.
+        jniLibs { useLegacyPackaging = true }
         resources { excludes += "/META-INF/{AL2.0,LGPL2.1}" }
     }
 

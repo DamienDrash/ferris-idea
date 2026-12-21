@@ -20,6 +20,19 @@ use ferris_idea_core::ai_sessions::{self as sessions, FocusRequest, Say};
 use crate::effects::{AGENTS, Change, Dry, Reach, ToolEffect, tool};
 use crate::{IdeServer, json_result};
 
+/// The tools of this module split into one capability per operation (`SPEC-0361` v3.3
+/// behaviours 25, 32): `list` is the call without `action`; `open` only shows an item.
+#[rustfmt::skip]
+pub(crate) const TOOL_SPLITS: &[crate::capabilities::Split] = {
+    use crate::capabilities::{bound, split};
+    &[split("ai_inbox", "action", &[
+        bound("list", None, &[], Dry::None, &[Reach::Agents], &[]),
+        bound("open", Some("open"), &[], Dry::None, &[Reach::Agents], &[]),
+        bound("dismiss", Some("dismiss"), &[Change::Files], Dry::None, &[Reach::Agents], &[AGENTS]),
+        bound("restore", Some("restore"), &[Change::Files], Dry::None, &[Reach::Agents], &[AGENTS]),
+    ])]
+};
+
 /// The row of the effects table (behaviour 80): `dismiss` and `restore` write the person's marks
 /// in `.ferris-idea/` and check `agents`; `list` and `open` change nothing but the view.
 #[rustfmt::skip]

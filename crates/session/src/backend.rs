@@ -41,11 +41,14 @@ pub enum Right {
     Ports,
     /// Start and steer agent tasks.
     Agents,
+    /// Operate the window through the UI driver (`ADR-0027`; `SPEC-0324` v10 behaviour 8b). It
+    /// implies nothing else: every effect of an action needs its own right as well.
+    Ui,
 }
 
 impl Right {
     /// Every right.
-    pub const ALL: [Right; 8] = [
+    pub const ALL: [Right; 9] = [
         Self::View,
         Self::Edit,
         Self::Run,
@@ -54,6 +57,7 @@ impl Right {
         Self::Push,
         Self::Ports,
         Self::Agents,
+        Self::Ui,
     ];
 
     /// Its name on the wire.
@@ -67,6 +71,7 @@ impl Right {
             Self::Push => "push",
             Self::Ports => "ports",
             Self::Agents => "agents",
+            Self::Ui => "ui",
         }
     }
 }
@@ -86,8 +91,9 @@ pub fn right_for(method: &str) -> Option<Right> {
 }
 
 /// The method family of the UI driver (`SPEC-0319` behaviour 31): reserved for the process that
-/// owns the window (phase 4, paired devices with the grant `ui`). A backend never serves it, and a
-/// host never operates a window (`ADR-0025` T5), so `ui.*` is refused with `denied`.
+/// owns the window (paired devices with the grant `ui`, `SPEC-0324` v10 behaviour 8b). Only a
+/// backend in that process ([`BackendConfig::window_ui`]) binds it; any other refuses `ui.*` with
+/// `denied`, as a host never operates a window (`ADR-0025` T5).
 pub const RESERVED_UI_FAMILY: &str = "ui";
 
 /// Whether `method` belongs to the reserved `ui` family.
@@ -141,6 +147,9 @@ pub struct BackendConfig {
     pub idle_timeout: Duration,
     /// Folder for `remote/audit.jsonl` (`None`: no audit log).
     pub state_dir: Option<PathBuf>,
+    /// The server's sealed audit log (`SPEC-0385` behaviour 52): when set, every audit line goes
+    /// there and none to `remote/audit.jsonl`; a device's own audit folder keeps its lines too.
+    pub audit: Option<std::sync::Arc<dyn crate::audit_sink::AuditSink>>,
     /// Folder of reattach sockets (`None`: no socket, e.g. in process).
     pub run_dir: Option<PathBuf>,
     /// The peer as written to the audit log (`ssh:<user>@<window host>`).
@@ -154,6 +163,10 @@ pub struct BackendConfig {
     /// The workspace's id within a workspace set (`SPEC-0364` behaviour 2): answered in
     /// `session.hello` and written to the audit log; `None` outside a set.
     pub workspace: Option<String>,
+    /// Whether this backend runs in the process that owns the window, so that the `ui` family may
+    /// be bound for its paired devices (`SPEC-0324` v10 behaviour 8b). Only the window's own
+    /// `local://` backend sets it; a host's backend never does.
+    pub window_ui: bool,
 }
 
 impl Default for BackendConfig {
@@ -166,12 +179,14 @@ impl Default for BackendConfig {
             hello_timeout: Duration::from_secs(10),
             idle_timeout: Duration::from_secs(45),
             state_dir: None,
+            audit: None,
             run_dir: None,
             peer: "local".into(),
             registry: DocumentRegistry::default(),
             ring: (crate::events::RING_ENTRIES, crate::events::RING_BYTES),
             watch_interval: Duration::from_millis(100),
             workspace: None,
+            window_ui: false,
         }
     }
 }
@@ -200,6 +215,15 @@ pub struct Call {
     pub session: SessionHandle,
     /// The calling session's rights (a method may need more for some of its options).
     pub rights: Vec<Right>,
+    /// Whether the caller is a paired device or another peer, not the backend's own user
+    /// (`SPEC-0324` v8 behaviour 9a).
+    pub device: bool,
+    /// Who the caller is for the audit log (`device:<fingerprint>:<name>` for a device); the host's
+    /// MCP tools take a device's agents as its own (`SPEC-0324` v9 behaviour 9b).
+    pub peer: String,
+    /// The capability a handler ran, set by the handler; the audit line names it (`SPEC-0324` v8
+    /// behaviour 10).
+    pub capability: std::sync::OnceLock<String>,
 }
 
 /// A handler of a method family bound later (`lsp`, `term`, …).
@@ -330,6 +354,9 @@ struct Shared {
     next_notice: std::sync::atomic::AtomicU64,
     /// Called with every batch of the workspace watcher (`SPEC-0042` v11 behaviour 20).
     disk_listeners: Mutex<Vec<DiskListener>>,
+    /// Where the lines of device sessions go when they differ from the state folder: the window's
+    /// backend writes them to the log `serve --pair` keeps (`SPEC-0376` behaviour 4).
+    device_audit: Mutex<Option<PathBuf>>,
 }
 
 /// Gets the workspace root and the changes of one watcher batch.
@@ -428,6 +455,7 @@ impl Backend {
             notices: Mutex::new(std::collections::VecDeque::new()),
             next_notice: std::sync::atomic::AtomicU64::new(1),
             disk_listeners: Mutex::default(),
+            device_audit: Mutex::default(),
         });
         let weak: Weak<Shared> = Arc::downgrade(&shared);
         std::thread::spawn(move || {
@@ -653,8 +681,14 @@ impl Backend {
         audit: bool,
         handler: Handler,
     ) {
-        // The `ui` family is never bound on a backend (SPEC-0319 behaviour 31).
-        if family == RESERVED_UI_FAMILY || is_ui_method(method) {
+        // The `ui` family is bound only in the process that owns the window, and only with the
+        // right `ui` (SPEC-0319 behaviour 31, SPEC-0324 v10 behaviour 8b).
+        if (family == RESERVED_UI_FAMILY || is_ui_method(method))
+            && !(self.0.config.window_ui
+                && family == RESERVED_UI_FAMILY
+                && is_ui_method(method)
+                && right == Right::Ui)
+        {
             debug_assert!(false, "the `ui` family is reserved: {method}");
             return;
         }
@@ -675,6 +709,12 @@ impl Backend {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .insert(family.to_owned());
+    }
+
+    /// Whether this backend runs in the process that owns the window and may bind the `ui`
+    /// family for its paired devices (`SPEC-0324` v10 behaviour 8b).
+    pub fn serves_window_ui(&self) -> bool {
+        self.0.config.window_ui
     }
 
     /// The capabilities offered in `session.hello`.
@@ -704,6 +744,20 @@ impl Backend {
         self.state().sessions.len()
     }
 
+    /// The peers of the connected sessions whose peer starts with `prefix`, sorted and without
+    /// repeats (`SPEC-0376` behaviour 10).
+    pub fn connected_peers(&self, prefix: &str) -> Vec<String> {
+        let peers: BTreeSet<String> = self
+            .state()
+            .sessions
+            .values()
+            .filter(|s| s.link.is_some())
+            .filter_map(|s| s.peer.clone())
+            .filter(|p| p.starts_with(prefix))
+            .collect();
+        peers.into_iter().collect()
+    }
+
     /// Whether session `id` exists and is connected.
     pub fn connected(&self, id: &str) -> Option<bool> {
         self.state().sessions.get(id).map(|s| s.link.is_some())
@@ -729,6 +783,32 @@ impl Backend {
                 .unwrap_or_else(|e| e.into_inner())
                 .0;
         }
+    }
+
+    /// Writes the audit lines of device sessions to `<dir>/remote/audit.jsonl` instead of the state
+    /// folder's (`SPEC-0376` behaviour 4).
+    pub fn audit_devices_in(&self, dir: &Path) {
+        *self
+            .0
+            .device_audit
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(dir.to_path_buf());
+    }
+
+    /// The audit log of device sessions: the folder of [`Self::audit_devices_in`], otherwise
+    /// [`Self::audit_file`].
+    pub fn device_audit_file(&self) -> Option<PathBuf> {
+        self.device_audit_dir()
+            .map(|d| d.join("remote/audit.jsonl"))
+    }
+
+    fn device_audit_dir(&self) -> Option<PathBuf> {
+        self.0
+            .device_audit
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+            .or_else(|| self.0.config.state_dir.clone())
     }
 
     /// The audit log file, when there is a state folder.
@@ -927,13 +1007,65 @@ impl Backend {
         st.ws = None;
     }
 
-    /// Sends `method` to every session.
+    /// Sends `method` to every session; `port.*` not to a room's guests, since ports name the
+    /// members' processes (`SPEC-0323` v15 behaviour 81).
     pub fn broadcast(&self, method: &str, params: Value) {
+        let guests = if method.starts_with("port.") {
+            self.0
+                .room
+                .get()
+                .map(|r| r.guest_sessions())
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
         let mut st = self.state();
-        let ids: Vec<String> = st.sessions.keys().cloned().collect();
+        let ids: Vec<String> = st
+            .sessions
+            .keys()
+            .filter(|sid| !guests.contains(sid))
+            .cloned()
+            .collect();
         for sid in ids {
             st.notify(&sid, method, params.clone(), Priority::Bulk);
         }
+    }
+
+    /// Applies an agent's change of open documents through the store, all or nothing
+    /// (`SPEC-0317` v13 details 3–5): every client receives `doc.changed` with author `agent`,
+    /// and `doc.saved` for a document the store saved after it. Answers each document's revision
+    /// and saved state, in the order of `edits`.
+    pub fn agent_change(
+        &self,
+        edits: &[ferris_idea_editor::documents::DocumentEdit],
+    ) -> Result<Vec<ferris_idea_editor::documents::DocumentEdited>, String> {
+        let mut st = self.state();
+        let ws = st.ws.as_mut().ok_or("no workspace")?;
+        let applied = ws.store.agent_change(edits)?;
+        let notes: Vec<(Vec<String>, &crate::docs::AgentApplied)> = applied
+            .iter()
+            .map(|a| (ws.store.clients(&a.doc), a))
+            .collect();
+        for (clients, a) in notes {
+            for c in clients {
+                if a.outcome.changed {
+                    st.notify_client(
+                        &c,
+                        "doc.changed",
+                        json!({"doc": a.doc, "revision": a.outcome.revision, "ops": a.outcome.ops,
+                            "author": crate::docs::AGENT, "hash": a.outcome.hash}),
+                    );
+                }
+                if a.saved {
+                    st.notify_client(
+                        &c,
+                        "doc.saved",
+                        json!({"doc": a.doc, "revision": a.edited.revision}),
+                    );
+                }
+            }
+        }
+        Ok(applied.iter().map(|a| a.edited).collect())
     }
 
     /// Changes open document `doc` on the backend's own behalf (a rename or code action of a
@@ -970,11 +1102,41 @@ impl Backend {
     }
 
     fn audit_for(&self, peer: Option<&str>, method: &str, path: Option<&str>, outcome: &str) {
-        let Some(dir) = &self.0.config.state_dir else {
+        self.audit_line(peer, method, path, outcome, None);
+    }
+
+    fn audit_line(
+        &self,
+        peer: Option<&str>,
+        method: &str,
+        path: Option<&str>,
+        outcome: &str,
+        capability: Option<&str>,
+    ) {
+        let device = peer.is_some_and(|p| p.starts_with("device:"));
+        if let Some(sink) = &self.0.config.audit {
+            sink.record(&crate::audit_sink::AuditLine {
+                peer: peer.unwrap_or(&self.0.config.peer),
+                method,
+                path,
+                outcome,
+                workspace: self.0.config.workspace.as_deref(),
+                capability,
+            });
+            if !device {
+                return;
+            }
+        }
+        let dir = if device {
+            self.device_audit_dir()
+        } else {
+            self.0.config.state_dir.clone()
+        };
+        let Some(dir) = dir else {
             return;
         };
         let remote = dir.join("remote");
-        if crate::reattach::private_dir(dir).is_ok()
+        if crate::reattach::private_dir(&dir).is_ok()
             && crate::reattach::private_dir(&remote).is_ok()
         {
             let mut line = json!({
@@ -983,6 +1145,9 @@ impl Backend {
             });
             if let Some(ws) = &self.0.config.workspace {
                 line["workspace"] = json!(ws);
+            }
+            if let Some(c) = capability {
+                line["capability"] = json!(c);
             }
             let line = line.to_string();
             if let Err(e) = crate::reattach::append_private(&remote.join("audit.jsonl"), &line) {
@@ -1329,13 +1494,14 @@ impl Backend {
                 credits: Arc::clone(&parts.credits),
                 closer: Arc::clone(&parts.closer),
             };
-            link.reply(id.clone(), Err(e.clone()));
+            // Recorded before the answer: whoever sees the refusal finds it in the audit already.
             self.audit_for(
                 parts.peer.as_ref().map(|p| p.name.as_str()),
                 "session.hello",
                 params["project"].as_str(),
                 e.code.as_str(),
             );
+            link.reply(id.clone(), Err(e.clone()));
             Err(e.to_string())
         };
         if params["protocol"] != PROTOCOL {
@@ -1486,9 +1652,9 @@ impl Backend {
         );
         st.by_client.insert(client, sid.clone());
         st.ever = true;
+        self.audit_for(peer_name.as_deref(), "session.hello", Some(project), "ok");
         link.reply(id, Ok(result));
         drop(st);
-        self.audit_for(peer_name.as_deref(), "session.hello", Some(project), "ok");
         Ok((sid, link.generation))
     }
 
@@ -1513,13 +1679,14 @@ impl Backend {
             drop(st);
             let e = RpcError::new(ErrorCode::NotFound, "the session ended or is unknown")
                 .hint("start a new backend; unsaved text stays in the window");
-            temp.reply(id, Err(e));
             self.audit("session.resume", None, "not_found");
+            temp.reply(id, Err(e));
             return Err("resume of an unknown session".into());
         };
         // Another device cannot take a session over, even with its token.
         if s.peer != peer_name {
             drop(st);
+            self.audit_for(peer_name.as_deref(), "session.resume", None, "denied");
             temp.reply(
                 id,
                 Err(RpcError::new(
@@ -1527,7 +1694,6 @@ impl Backend {
                     "this session belongs to another device",
                 )),
             );
-            self.audit_for(peer_name.as_deref(), "session.resume", None, "denied");
             return Err("resume by another device".into());
         }
         if !token.as_ref().is_some_and(|t| s.token.matches(t)) {
@@ -1542,8 +1708,8 @@ impl Backend {
             } else {
                 "only the window that opened the session can resume it"
             });
-            temp.reply(id, Err(e));
             self.audit("session.resume", None, "denied");
+            temp.reply(id, Err(e));
             return Err("wrong resume token".into());
         }
         st.generation += 1;
@@ -1559,6 +1725,7 @@ impl Backend {
         s.link = Some(link.clone());
         s.detached = None;
         s.wrong_tokens = 0;
+        self.audit_for(peer_name.as_deref(), "session.resume", None, "ok");
         let replay = s.events.since(last_seq);
         let resync = replay.is_err();
         link.reply(
@@ -1576,7 +1743,6 @@ impl Backend {
             Err(_) => st.notify(&sid, "session.resync", json!({}), Priority::Interactive),
         }
         drop(st);
-        self.audit_for(peer_name.as_deref(), "session.resume", None, "ok");
         Ok((sid, generation))
     }
 
@@ -1593,14 +1759,23 @@ impl Backend {
         };
         let path = crate::reattach::socket_path(&dir, sid);
         let _ = std::fs::remove_file(&path);
-        let listener = match std::os::unix::net::UnixListener::bind(&path) {
+        // The socket appears under its name only when it is 0600 and listening: bound under a
+        // name no client looks for, made private, then renamed into place, as the control socket
+        // of `serve` does. Before, a client could meet the socket between bind and chmod.
+        let fresh = dir.join(format!(".{sid}.new"));
+        let _ = std::fs::remove_file(&fresh);
+        let listener = match std::os::unix::net::UnixListener::bind(&fresh).and_then(|l| {
+            std::fs::set_permissions(&fresh, std::fs::Permissions::from_mode(0o600))?;
+            std::fs::rename(&fresh, &path)?;
+            Ok(l)
+        }) {
             Ok(l) => l,
             Err(e) => {
+                let _ = std::fs::remove_file(&fresh);
                 log(&format!("no reattach socket {}: {e}", path.display()));
                 return None;
             }
         };
-        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
         let stop = Arc::new(AtomicBool::new(false));
         let (flag, me) = (Arc::clone(&stop), self.clone());
         std::thread::spawn(move || {
@@ -1877,10 +2052,9 @@ impl Backend {
                     .as_ref()
                     .map(|w| w.store.unsaved(&client))
                     .unwrap_or_default();
+                self.audit("session.bye", None, "ok");
                 link.reply(id, Ok(json!({ "unsaved": unsaved })));
                 self.end_session(&mut st, sid, "bye");
-                drop(st);
-                self.audit("session.bye", None, "ok");
                 return;
             }
             "session.hello" | "session.resume" => Err(RpcError::new(
@@ -2207,6 +2381,9 @@ impl Backend {
                 client: client.to_owned(),
             },
             rights: rights.to_vec(),
+            device: self.is_device_session(sid),
+            peer: self.session_peer(sid),
+            capability: std::sync::OnceLock::new(),
         };
         let (link, inflight, me) = (link.clone(), Arc::clone(inflight), self.clone());
         let sid = sid.to_owned();
@@ -2226,7 +2403,14 @@ impl Backend {
                     Ok(_) => "ok",
                     Err(e) => e.code.as_str(),
                 };
-                me.audit_session(&sid, &method, target.as_deref(), outcome);
+                let peer = me.state().sessions.get(&sid).and_then(|s| s.peer.clone());
+                me.audit_line(
+                    peer.as_deref(),
+                    &method,
+                    target.as_deref(),
+                    outcome,
+                    call.capability.get().map(String::as_str),
+                );
             }
             let result = match token.stopped() {
                 Some(Stop::Cancelled) => Err(RpcError::new(ErrorCode::Cancelled, "cancelled")),

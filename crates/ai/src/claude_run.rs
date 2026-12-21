@@ -13,7 +13,7 @@ use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::claude_session::{Event, MAX_LINE, Mismatch, Start, control_line, parse_line};
 
@@ -43,6 +43,105 @@ impl Default for Escalation {
     fn default() -> Self {
         Escalation {
             step: Duration::from_secs(5),
+        }
+    }
+}
+
+/// How long Claude Code may stay silent (behaviour 33, `no_answer`): `first_answer` for the
+/// answer to `initialize` after the start, `silence` between two messages while a turn runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Limits {
+    /// The wait for the answer to `initialize`.
+    pub first_answer: Duration,
+    /// The longest silence while a turn runs.
+    pub silence: Duration,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Limits {
+            first_answer: Duration::from_secs(10),
+            silence: Duration::from_secs(300),
+        }
+    }
+}
+
+/// The silence watch of a running turn (behaviour 33): every message moves it on; `silence`
+/// without one is `no_answer`. The time is passed in, so tests need no clock of their own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Watch {
+    silence: Duration,
+    /// While a turn runs: when Claude Code was last heard (or the turn started).
+    last: Option<Instant>,
+}
+
+impl Watch {
+    /// A watch with no turn running.
+    pub fn new(limits: Limits) -> Watch {
+        Watch {
+            silence: limits.silence,
+            last: None,
+        }
+    }
+
+    /// A turn started (its prompt was sent) at `now`.
+    pub fn turn_started(&mut self, now: Instant) {
+        self.last = Some(now);
+    }
+
+    /// The turn ended: nothing is watched until the next one.
+    pub fn turn_ended(&mut self) {
+        self.last = None;
+    }
+
+    /// Claude Code sent something at `now`.
+    pub fn heard(&mut self, now: Instant) {
+        if self.last.is_some() {
+            self.last = Some(now);
+        }
+    }
+
+    /// How long until the watch is due at `now`; `None` with no turn running.
+    pub fn due_in(&self, now: Instant) -> Option<Duration> {
+        self.last
+            .map(|l| (l + self.silence).saturating_duration_since(now))
+    }
+
+    /// `no_answer` when the turn has been silent for `silence` at `now`. The watch starts over
+    /// then, so waiting on reports it again only after another `silence` (the fix Wait).
+    pub fn overdue(&mut self, now: Instant) -> Option<crate::claude_plan::Reason> {
+        let last = self.last?;
+        if now.saturating_duration_since(last) < self.silence {
+            return None;
+        }
+        self.last = Some(now);
+        Some(crate::claude_plan::Reason::NoAnswer)
+    }
+}
+
+/// Waits for the answer to the control request `id` (`initialize` after the start, behaviour
+/// 28): at most `limit`, else `no_answer`; the process ending first is `program_exited`. What
+/// arrived before the answer is returned, to be read in order after it.
+pub fn await_answer(
+    rx: &Receiver<Output>,
+    id: &str,
+    limit: Duration,
+) -> Result<Vec<Output>, crate::claude_plan::Reason> {
+    use crate::claude_plan::Reason;
+    let end = Instant::now() + limit;
+    let mut earlier = Vec::new();
+    loop {
+        let left = end.saturating_duration_since(Instant::now());
+        match rx.recv_timeout(left) {
+            Ok(Output::Event(Event::ControlResponse { request_id, .. })) if request_id == id => {
+                return Ok(earlier);
+            }
+            Ok(Output::Ended(code)) => return Err(Reason::ProgramExited(code)),
+            Ok(other) => earlier.push(other),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => return Err(Reason::NoFirstAnswer),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                return Err(Reason::ProgramExited(None));
+            }
         }
     }
 }
@@ -79,6 +178,7 @@ impl Process {
             .current_dir(folder)
             .env_clear()
             .envs(crate::claude_plan::own_environment())
+            .envs(crate::claude_plan::own_sign_in_environment())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -441,6 +541,65 @@ done
         p.close();
         assert!(!p.running());
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// `no_answer` (behaviour 33) with the time passed in: 300 s of silence in a turn, each
+    /// message starting over, Wait reporting again only after another 300 s; no turn, no watch.
+    #[test]
+    fn a_silent_turn_is_no_answer_after_300_seconds() {
+        let s = Duration::from_secs;
+        let t0 = Instant::now();
+        let mut w = Watch::new(Limits::default());
+        assert_eq!((w.due_in(t0), w.overdue(t0 + s(900))), (None, None));
+        w.heard(t0);
+        assert_eq!(w.due_in(t0), None, "heard without a turn starts nothing");
+        w.turn_started(t0);
+        assert_eq!(w.due_in(t0 + s(100)), Some(s(200)));
+        w.heard(t0 + s(200));
+        assert_eq!(w.overdue(t0 + s(499)), None);
+        assert_eq!(
+            w.overdue(t0 + s(500)),
+            Some(crate::claude_plan::Reason::NoAnswer)
+        );
+        assert_eq!(w.overdue(t0 + s(799)), None, "Wait: another 300 s");
+        assert!(w.overdue(t0 + s(800)).is_some());
+        w.turn_ended();
+        assert_eq!(w.overdue(t0 + s(5000)), None);
+    }
+
+    /// `no_answer` after the start: the answer to `initialize` within the limit passes what
+    /// came before it on; none is `no_answer`; the end of the process `program_exited`.
+    #[test]
+    fn the_first_answer_is_awaited_within_its_limit() {
+        use crate::claude_plan::Reason;
+        let limit = Limits::default().first_answer;
+        assert_eq!(limit, Duration::from_secs(10));
+        let (tx, rx) = channel();
+        tx.send(Output::Event(Event::Text("early".into()))).unwrap();
+        tx.send(Output::Event(Event::ControlResponse {
+            request_id: "ferris-1".into(),
+            ok: true,
+            response: serde_json::Value::Null,
+        }))
+        .unwrap();
+        assert_eq!(
+            await_answer(&rx, "ferris-1", limit),
+            Ok(vec![Output::Event(Event::Text("early".into()))])
+        );
+        let refused = await_answer(&rx, "ferris-1", Duration::ZERO).unwrap_err();
+        assert_eq!(
+            (refused.code(), refused.sentence(), refused.fix()),
+            (
+                "no_answer",
+                "Claude Code did not answer after its start.".into(),
+                "Retry"
+            )
+        );
+        tx.send(Output::Ended(Some(3))).unwrap();
+        assert_eq!(
+            await_answer(&rx, "ferris-1", limit),
+            Err(Reason::ProgramExited(Some(3)))
+        );
     }
 
     /// AK-17: a stand-in that ignores `interrupt` and SIGINT gets SIGTERM, and with TERM

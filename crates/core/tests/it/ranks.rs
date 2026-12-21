@@ -9,7 +9,7 @@ use ferris_idea_core::tickets::plan_boards::backlog_order;
 use ferris_idea_core::tickets::planning::PlanningChange;
 use ferris_idea_core::tickets::rank::{self, place};
 use ferris_idea_core::tickets::{
-    Actor, ItemChange, Kind, NewItem, Priority, Store, StoreKind, Ticket, id_from, item_toml,
+    Actor, ItemChange, Kind, NewItem, Priority, State, Store, StoreKind, Ticket, id_from, item_toml,
 };
 
 const NOW: u64 = 1_795_000_000;
@@ -166,4 +166,88 @@ fn an_exhausted_gap_reranks_the_column() {
         rank::check(r).unwrap();
         assert!(r.len() < 4, "{r}");
     }
+}
+
+/// Applies a change as the person.
+fn change(store: &Store, id: &str, change: ItemChange) {
+    let loaded = store.load();
+    let plan = store
+        .plan_update(&loaded, id, change, &Actor::person("ada"), NOW + 300)
+        .unwrap();
+    store.apply(&plan, false).unwrap();
+}
+
+/// v7 behaviour 96: a card dropped on a card of another column moves there and is ranked above
+/// that card, the unranked cards above it first; in another lane it only moves; in its own column
+/// it only gets a rank.
+#[test]
+fn a_drop_on_a_card_of_another_column_moves_and_ranks() {
+    let s = store("drop");
+    let a = create(&s, 1, "a", Priority::Normal);
+    let b = create(&s, 2, "b", Priority::Normal);
+    let x = create(&s, 3, "x", Priority::Normal);
+    let y = create(&s, 4, "y", Priority::Normal);
+    for id in [&x, &y] {
+        let ready = ItemChange {
+            state: Some(State::Ready),
+            ..ItemChange::default()
+        };
+        change(&s, id, ready);
+    }
+    let settings = BoardSettings::default();
+    let loaded = s.load();
+    let shown: Vec<&Ticket> = loaded.tickets.iter().collect();
+    let b0 = board::board(&loaded.tickets, &shown, false, &settings);
+    let ready_titles = |b: &board::Board| {
+        let col = b.columns.iter().find(|c| c.state == State::Ready).unwrap();
+        titles(&col.cards)
+    };
+    let before = ready_titles(&b0);
+    let onto = if before[0] == "x" { &y } else { &x };
+    let drop = b0.drop_on_card(&a, onto).unwrap();
+    assert_eq!(drop.to, Some(State::Ready));
+    assert_eq!(
+        drop.ranks.len(),
+        2,
+        "the unranked card above is ranked first"
+    );
+    assert_eq!(b0.drop_on_card(&a, &a), None);
+    assert_eq!(
+        b0.drop_on_card(&a, &b).unwrap().to,
+        None,
+        "own column: rank only"
+    );
+
+    // The move first, then the ranks: a stands between the two ready cards.
+    let ready = ItemChange {
+        state: Some(State::Ready),
+        ..ItemChange::default()
+    };
+    change(&s, &a, ready);
+    for (id, r) in &drop.ranks {
+        assert!(set_rank(&s, id, r, &Actor::person("ada")).is_empty());
+    }
+    let loaded = s.load();
+    let shown: Vec<&Ticket> = loaded.tickets.iter().collect();
+    let b1 = board::board(&loaded.tickets, &shown, false, &settings);
+    assert_eq!(
+        ready_titles(&b1),
+        [before[0].as_str(), "a", before[1].as_str()]
+    );
+
+    // In another lane the drop only moves the card.
+    let bug = ItemChange {
+        kind: Some(Kind::Bug),
+        ..ItemChange::default()
+    };
+    change(&s, &b, bug);
+    let lanes = BoardSettings {
+        lanes: board::Lanes::Kind,
+        ..BoardSettings::default()
+    };
+    let loaded = s.load();
+    let shown: Vec<&Ticket> = loaded.tickets.iter().collect();
+    let b2 = board::board(&loaded.tickets, &shown, false, &lanes);
+    let drop = b2.drop_on_card(&b, &x).unwrap();
+    assert_eq!((drop.to, drop.ranks.len()), (Some(State::Ready), 0));
 }

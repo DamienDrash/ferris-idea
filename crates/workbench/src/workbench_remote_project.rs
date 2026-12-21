@@ -59,6 +59,15 @@ pub fn stand_in(base: &Path, host: &str, folder: &str) -> PathBuf {
     base.join("projects").join(key).join(folder_name(folder))
 }
 
+/// The host as a window title shows it: `local://` is "This Computer" (`SPEC-0317` v12 detail 5).
+fn shown_host(host: &str) -> &str {
+    if host == ferris_idea_remote::local::LOCAL {
+        "This Computer"
+    } else {
+        host
+    }
+}
+
 fn folder_name(folder: &str) -> String {
     folder
         .trim_end_matches('/')
@@ -145,6 +154,9 @@ pub(super) struct RemoteWindow {
     /// The workspaces of the host's set this session may open (`SPEC-0364` v2 behaviours 8, 24);
     /// empty when the backend serves no set.
     workspaces: Vec<Workspace>,
+    /// Files of a `local://` folder this window opened from disk, not as documents of the store,
+    /// because a file property action changed them (`SPEC-0317` v16.2 detail 14).
+    on_disk: HashSet<PathBuf>,
 }
 
 impl Drop for RemoteWindow {
@@ -175,12 +187,24 @@ pub fn open_live_window(live: LiveProject, cx: &mut App) -> Result<AnyWindowHand
         return Ok(w);
     }
     let base = state_dir(cx).ok_or("no settings folder for remote projects")?;
-    let root = stand_in(&base, &host, &folder);
+    // A folder on this computer is the window's root itself (`SPEC-0317` v15 detail 1); another
+    // host's folder gets an empty stand-in of its own.
+    let local = host == ferris_idea_remote::local::LOCAL;
+    let root = if local {
+        PathBuf::from(&folder)
+    } else {
+        stand_in(&base, &host, &folder)
+    };
     // Off Unix `private_dir` refuses (`SPEC-0321` v6 behaviour 8a).
-    for dir in [base.clone(), root.clone()] {
+    let private = if local {
+        vec![base.clone()]
+    } else {
+        vec![base.clone(), root.clone()]
+    };
+    for dir in private {
         ferris_idea_session::reattach::private_dir(&dir).map_err(|e| e.to_string())?;
     }
-    let title = format!("{} — {host}", folder_name(&folder));
+    let title = format!("{} — {}", folder_name(&folder), shown_host(&host));
     let options = crate::project_windows::window_options(&title, cx);
     let shown = live.clone();
     let window_title = title.clone();
@@ -226,9 +250,13 @@ impl WorkbenchView {
         title: String,
         cx: &mut Context<Self>,
     ) -> Self {
+        let local = live.host() == ferris_idea_remote::local::LOCAL;
         let mut b = Self::new(root, cx);
-        // Nothing of the project runs on this machine; its stand-in folder holds no code.
-        b.safe_mode = false;
+        // Nothing of the project runs on this machine; its stand-in folder holds no code. A
+        // `local://` window's root is the folder itself and keeps its Safe Mode (v15 detail 1).
+        if !local {
+            b.safe_mode = false;
+        }
         let listing = RemoteListing::default();
         b.tree = ProjectTree::remote(root, listing.clone());
         b.remote_project = Some(RemoteWindow {
@@ -244,6 +272,7 @@ impl WorkbenchView {
             host: super::remote_host::HostState::default(),
             room: super::room::RoomState::default(),
             workspaces: Vec::new(),
+            on_disk: HashSet::new(),
         });
         // Host terminals live with their session (`SPEC-0318` v2 detail 2): no saved tabs.
         b.terminals_restored = true;
@@ -267,6 +296,145 @@ impl WorkbenchView {
         })
         .detach();
         b
+    }
+
+    /// Whether the project's files are on another machine (`SPEC-0317` v15 detail 2): a remote
+    /// project not on this computer. A `local://` window's files are this machine's, so what
+    /// works on files here works in it.
+    pub fn files_elsewhere(&self) -> bool {
+        self.remote_project
+            .as_ref()
+            .is_some_and(|r| r.live.host() != ferris_idea_remote::local::LOCAL)
+    }
+
+    /// Cut, Copy, Copy… and Paste of files where the project's files are on another machine:
+    /// refused with the reason in the status bar (answers true). A `local://` window's files are
+    /// here and move and copy as in a local window (`SPEC-0317` v16 detail 11).
+    pub(super) fn transfer_elsewhere(&mut self, cx: &mut Context<Self>) -> bool {
+        if !self.files_elsewhere() {
+            return false;
+        }
+        self.status = Some(
+            "Cut, copy and paste of files are not available in a project on another machine yet; use Rename"
+                .into(),
+        );
+        cx.notify();
+        true
+    }
+
+    /// After a file operation of this window: the folders of `paths`, and `paths` themselves,
+    /// are listed again, so a remote project's tree shows the change at once instead of after
+    /// the backend's file watcher (`SPEC-0317` v16 detail 11). Nothing in a local window.
+    pub(super) fn relist(&self, paths: &[PathBuf]) {
+        let Some(r) = &self.remote_project else {
+            return;
+        };
+        for p in paths {
+            r.listing.forget(p);
+            if let Some(parent) = p.parent() {
+                r.listing.forget(parent);
+            }
+        }
+    }
+
+    /// The tabs of a file of a `local://` folder that this window moved or renamed on disk
+    /// (`SPEC-0317` v16 detail 12): the document at the old path is closed in every group and the
+    /// file at `to` opens as a document of the backend, in the main group. Returns whether a tab
+    /// followed. Only unmodified files move (Rename, Paste and Undo refuse the others first).
+    pub(super) fn store_tabs_follow(
+        &mut self,
+        from: &Path,
+        to: &Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let gone = Self::canonical_or_gone(from);
+        let mut moved: Vec<(PathBuf, PathBuf)> = Vec::new();
+        for (_, old) in self.tabs_under(from) {
+            let Some(new) = crate::file_clipboard::moved_path(&old, &gone, to)
+                .or_else(|| crate::file_clipboard::moved_path(&old, from, to))
+            else {
+                continue;
+            };
+            if !moved.iter().any(|m| m.0 == old) {
+                moved.push((old, new));
+            }
+        }
+        for (old, new) in &moved {
+            self.close_tabs_under(old, window, cx);
+            self.open(new, window, cx);
+        }
+        cx.notify();
+        !moved.is_empty()
+    }
+
+    /// Whether `path` opens as a document of the window's backend (`SPEC-0317` v15 detail 3):
+    /// every file of a remote project, and a file of a `local://` folder; a file outside it (a
+    /// scratch file) opens as on a local window.
+    ///
+    /// A file of a `local://` folder is a document of the store only when the store can hold it
+    /// as it is: writable UTF-8 text without a byte order mark, for which no other encoding was
+    /// chosen; any other file of the folder opens from disk as in a local window, and so does one
+    /// a file property action took out of the store (`SPEC-0317` v16.2 detail 14). A file keeps
+    /// the way it was opened while it is open.
+    pub(super) fn store_document(&self, path: &Path) -> bool {
+        let Some(r) = &self.remote_project else {
+            return false;
+        };
+        if self.files_elsewhere() {
+            return true;
+        }
+        if !path.starts_with(&r.stand_in) || r.on_disk.contains(path) {
+            return false;
+        }
+        if r.docs.contains_key(path) {
+            return true;
+        }
+        let from_disk = self.editors.contains_key(path) || !self.tabs_under(path).is_empty();
+        !from_disk && store_holds(path)
+    }
+
+    /// Takes the open document `path` of a `local://` folder out of the store before a file
+    /// property action changes the file (`SPEC-0317` v16.2 detail 14): its tabs close and it
+    /// opens again from disk, as in a local window. Refused, with the reason, while it has
+    /// unsaved changes. Nothing to do for a file that is not a document of the store.
+    pub(super) fn store_to_disk(
+        &mut self,
+        path: &Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        if self.files_elsewhere() || self.remote_doc_name(path).is_none() {
+            return Ok(());
+        }
+        if self.remote_unsaved(path) {
+            return Err(format!(
+                "save {} first; its text is held by the backend",
+                path.file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default()
+            ));
+        }
+        if let Some(r) = self.remote_project.as_mut() {
+            r.on_disk.insert(path.to_path_buf());
+        }
+        let active = self.active_path().as_deref() == Some(path);
+        self.close_tabs_under(path, window, cx);
+        // The document leaves the store now, not at the next poll: the editor opened from disk
+        // below must not be kept in step with it.
+        if let Some(r) = self.remote_project.as_mut()
+            && let Some(d) = r.docs.remove(path)
+        {
+            let live = r.live.clone();
+            std::thread::spawn(move || {
+                let _ = live.with(|l| l.session().close_doc(&d.sync.doc));
+            });
+        }
+        self.open(path, window, cx);
+        if !active {
+            window.focus(&self.tree_focus);
+        }
+        Ok(())
     }
 
     /// The remote project of this window, if it is one (host label and folder on the host).
@@ -364,6 +532,12 @@ impl WorkbenchView {
         Some(if s.is_empty() { ".".into() } else { s })
     }
 
+    /// The session's name of the open remote document at `path` (`SPEC-0317` v14 detail 3).
+    pub(super) fn remote_doc_name(&self, path: &Path) -> Option<String> {
+        let r = self.remote_project.as_ref()?;
+        r.docs.get(path).map(|d| d.sync.doc.clone())
+    }
+
     /// Whether `path` is a remote document with unsaved changes or edits not acknowledged yet.
     pub(super) fn remote_unsaved(&self, path: &Path) -> bool {
         let Some(r) = &self.remote_project else {
@@ -440,6 +614,19 @@ impl WorkbenchView {
                 done(Err(e.to_string()), cx);
                 return;
             }
+        };
+        // A folder on this computer is known by its canonical form (`SPEC-0317` v12 detail 2).
+        let folder = match &spec {
+            ferris_idea_remote::HostSpec::Local => {
+                match ferris_idea_remote::local::local_folder(&folder) {
+                    Ok(f) => f.display().to_string(),
+                    Err(e) => {
+                        done(Err(e.to_string()), cx);
+                        return;
+                    }
+                }
+            }
+            _ => folder,
         };
         // A first pairing runs before anything opens; the code goes no further than this.
         let code = ferris_idea_remote::HostSpec::pairing_code(&host);
@@ -628,7 +815,8 @@ impl WorkbenchView {
         }
         let live = r.live.clone();
         let host = live.host();
-        self.status = Some(format!("Opening {rel} on {host}…"));
+        let opening = format!("Opening {rel} on {host}…");
+        self.status = Some(opening.clone());
         let task = cx
             .background_executor()
             .spawn(async move { live.open_doc(&rel).map_err(|e| (rel, e)) });
@@ -651,7 +839,13 @@ impl WorkbenchView {
                                     },
                                 );
                             }
+                            // A line said since the open began (a file operation whose
+                            // tab follows, `SPEC-0317` v16 detail 12) stays.
+                            let said = this.status.clone().filter(|s| *s != opening);
                             this.open_with_text(&local, text, window, cx);
+                            if said.is_some() {
+                                this.status = said;
+                            }
                             // A search result opened it: go to its place now.
                             let place = this
                                 .remote_project
@@ -751,7 +945,13 @@ impl WorkbenchView {
     }
 
     /// Meets the editor of `path` with the session's replica (behaviour 9); never waits.
-    fn remote_sync(&mut self, path: &Path, cx: &mut Context<Self>) {
+    pub(super) fn remote_sync(&mut self, path: &Path, cx: &mut Context<Self>) {
+        self.remote_meet(path, false, cx);
+    }
+
+    /// As [`Self::remote_sync`]; with `agent` the replica's change is an agent's, which the
+    /// editor takes as one undo step (`SPEC-0317` v14 detail 5), not as another client's text.
+    pub(super) fn remote_meet(&mut self, path: &Path, agent: bool, cx: &mut Context<Self>) {
         let Some(editor) = self.editors.get(path).cloned() else {
             return;
         };
@@ -769,7 +969,17 @@ impl WorkbenchView {
                     .iter()
                     .map(|o| (o.at..o.at + o.delete, o.insert.clone()))
                     .collect();
-                editor.update(cx, |e, cx| e.merge_ranges(&ranges, cx));
+                if agent {
+                    let mut text: Vec<char> = editor.read(cx).state.buffer.text().chars().collect();
+                    for (range, insert) in ranges.iter().rev() {
+                        let end = range.end.min(text.len());
+                        text.splice(range.start.min(end)..end, insert.chars());
+                    }
+                    let new: String = text.into_iter().collect();
+                    editor.update(cx, |e, cx| e.apply_reformat(&new, cx));
+                } else {
+                    editor.update(cx, |e, cx| e.merge_ranges(&ranges, cx));
+                }
                 if editor.read(cx).state.buffer.text() != d.sync.synced {
                     // The editor could not take the change (it refused an edit): it shows the
                     // session's text, which holds both sides.
@@ -978,6 +1188,15 @@ impl WorkbenchView {
         }
     }
 
+    /// The ids of the workspaces of the backend's set this window may open, its own included;
+    /// empty when the backend serves no set (tests; `SPEC-0317` v18 detail 18).
+    pub fn remote_workspace_ids(&self) -> Vec<String> {
+        self.remote_project
+            .as_ref()
+            .map(|r| r.workspaces.iter().map(|w| w.id.clone()).collect())
+            .unwrap_or_default()
+    }
+
     /// Asks the host which workspaces this session may open (`workspace.list`, `SPEC-0364` v2
     /// behaviour 24): when the window opens, after a new backend and on `workspace.changed`. The
     /// window only shows the set; it changes only through the host's control socket (behaviour 23).
@@ -1128,6 +1347,7 @@ impl WorkbenchView {
         let unsaved = self.remote_unsaved_names(cx);
         if unsaved.is_empty() {
             self.remote_bye();
+            self.local_window_closes(cx);
             return true;
         }
         self.drawn_question = Some((
@@ -1151,6 +1371,7 @@ impl WorkbenchView {
                 self.remote_save_all_now(cx);
                 if self.remote_unsaved_names(cx).is_empty() {
                     self.remote_bye();
+                    self.local_window_closes(cx);
                     window.remove_window();
                 } else {
                     self.status = Some("Some files could not be saved on the host".into());
@@ -1159,9 +1380,19 @@ impl WorkbenchView {
             }
             1 => {
                 self.remote_bye();
+                self.local_window_closes(cx);
                 window.remove_window();
             }
             _ => {}
+        }
+    }
+
+    /// A `local://` window that closes is no longer an open project of this computer: it moves to
+    /// the front of the recent projects and agents no longer reach it (`SPEC-0317` v17 detail
+    /// 17).
+    fn local_window_closes(&self, cx: &mut App) {
+        if self.remote_project.is_some() && !self.files_elsewhere() {
+            crate::project_windows::unregister_window(&self.root, cx);
         }
     }
 
@@ -1652,6 +1883,18 @@ pub(super) fn open_link(
     recovery: PathBuf,
     extra: &[String],
 ) -> Result<Box<dyn ferris_idea_remote::ProjectLink>, ferris_idea_remote::RemoteError> {
+    // This computer: a backend in this process, nothing listens (`SPEC-0317` v12); its documents
+    // are in the registry the window's agents read (v14 detail 2).
+    if spec == ferris_idea_remote::HostSpec::Local {
+        let base = recovery.parent().map(Path::to_path_buf).unwrap_or_default();
+        return Ok(Box::new(ferris_idea_remote::LocalProject::open_in(
+            folder,
+            &base.join("local"),
+            Some(recovery),
+            None,
+            ferris_idea_session::DocumentRegistry::global().clone(),
+        )?));
+    }
     if let ferris_idea_remote::HostSpec::Paired { address } = &spec {
         return Ok(Box::new(ferris_idea_remote::PairedProject::open(
             address,
@@ -1838,6 +2081,27 @@ impl RemoteAsk {
         serde_json::from_value(v["items"].clone()).ok()
     }
 
+    /// The usages of the symbol at a position in the document (`lsp.highlights`, SPEC-0295 on
+    /// the host).
+    pub(crate) fn highlights(
+        &self,
+        line: usize,
+        character: usize,
+    ) -> Result<ferris_idea_languages::occurrences::Highlights, String> {
+        use ferris_idea_languages::occurrences::Highlights;
+        let v = self.ask(
+            "lsp.highlights",
+            json!({ "line": line, "character": character }),
+        )?;
+        let program = || v["program"].as_str().unwrap_or_default().to_owned();
+        Ok(match v["state"].as_str() {
+            Some("not_offered") => Highlights::NotOffered(program()),
+            Some("not_ready") => Highlights::NotReady(program()),
+            Some("too_large") => Highlights::TooLarge,
+            _ => Highlights::Found(serde_json::from_value(v["items"].clone()).unwrap_or_default()),
+        })
+    }
+
     /// Hover text at a position (SPEC-0077 on the host).
     pub(crate) fn hover(
         &self,
@@ -2005,6 +2269,27 @@ fn r_host(b: &WorkbenchView) -> String {
         .as_ref()
         .map(|r| r.live.host())
         .unwrap_or_default()
+}
+
+/// Whether the document store can hold the file at `path` as it is (`SPEC-0317` v16.2 detail
+/// 14): a file not there yet, or writable UTF-8 text without a byte order mark for which no other
+/// encoding was chosen. The store reads and writes UTF-8 only and does not look at the read-only
+/// attribute.
+fn store_holds(path: &Path) -> bool {
+    use ferris_idea_core::file_properties as fp;
+    let Ok(meta) = std::fs::metadata(path) else {
+        return true;
+    };
+    if meta.permissions().readonly() || fp::is_read_only(path).unwrap_or(false) {
+        return false;
+    }
+    if fp::chosen(path).is_some_and(|c| c != fp::Charset::Utf8) {
+        return false;
+    }
+    match std::fs::read(path) {
+        Ok(bytes) => fp::bom_of(&bytes).is_none() && std::str::from_utf8(&bytes).is_ok(),
+        Err(_) => true,
+    }
 }
 
 /// The Backend Info lines of the host's workspace set (`SPEC-0364` v2 behaviour 8): this session's

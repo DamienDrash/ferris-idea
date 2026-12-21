@@ -1,7 +1,15 @@
 # SPEC-0342: Scheduler for agent tasks
 
-- **Version:** 4 · **Date:** 2026-12-09 (v4 2026-12-09, v3.1 2026-12-09, v3 2026-12-09, v2 2026-12-04,
-  v1 2026-11-17)
+- **Version:** 7 · **Date:** 2026-12-13 (v7 2026-12-13, v6 2026-12-10, v5 2026-12-10, v4
+  2026-12-09, v3.1 2026-12-09, v3 2026-12-09, v2 2026-12-04, v1 2026-11-17)
+- **Changes in v7:** the GitHub event sources: failed CI runs and comments on pull requests of
+  the repository the cockpit is connected to, asked only for an enabled event task with the `http`
+  right, at most every 5 minutes (behaviours 7 and 30); AK-15.
+- **Changes in v6:** a named time zone (`time_zone`, e.g. `Europe/Berlin`) from the system's
+  zone files takes the place of the fixed offset, so daily tasks and quiet hours follow daylight
+  saving time (behaviours 5a and 20a, `schedule_configure` behaviour 22); AK-4a, AK-8a.
+- **Changes in v5:** the merge-conflict event source, local Git only, and the ticket-status
+  event source (behaviours 7, 28 and 29); AK-13, AK-14.
 - **Changes in v4:** the person can make a task unmetered: no cost budget, still limited by
   `max_minutes` and `max_runs_per_day`, shown with a warning, never set by an agent (behaviour 27,
   owner's decision of 2026-12-09); behaviours 14, 21 and 22 and D2 refer to it; AK-12.
@@ -71,6 +79,11 @@ file-change event source and its MCP tools exist now.
    created. Fires that were missed while Ferris IDEA was not running, or while a round did not come,
    are coalesced into one run, never caught up one by one; the next fire time is the first one
    after now. [GEN]
+5a. v6: **Daily across a change of time.** With a named time zone (behaviour 20a) a daily time is
+    that wall-clock time of each day of the zone, fired once per day: a time the change to summer
+    time skips (02:30 on a day that jumps from 02:00 to 03:00) fires at the first moment after the
+    gap (03:30); a time the change back repeats fires at its first occurrence only. The day of
+    `max_runs_per_day` and the quiet hours (behaviour 13) are the zone's day and time. [GEN]
 6. **Event**, of a kind and an optional `filter` (1 to 256 characters): `ci_failed`, `pr_comment`,
    `merge_conflict`, `file_changed`, `ticket_status`. An event has a kind, a `subject` (branch,
    pull request, path, ticket and status) and `data`. The filter matches the subject: `*` stands
@@ -81,8 +94,8 @@ file-change event source and its MCP tools exist now.
    of the workspace's files with the last poll (the first poll only takes the baseline), skips
    `.git`, `.ferris-idea`, `target` and `node_modules`, looks at no more than 20 000 files, and reports
    each added, changed or removed file once, with its workspace-relative path as the subject and no
-   data. Sources for CI, pull request comments, merge conflicts (GitHub, ROADMAP M11/M12) and
-   ticket status (ROADMAP M20) are open. [GEN]
+   data. v5: the merge-conflict source of behaviour 28 and the ticket-status source of
+   behaviour 29 are polled after it. v7: the GitHub sources of behaviour 30 are polled last. [GEN]
 
 ### Untrusted event data
 8. The task's instruction is always its `prompt`. An event never changes it, is never inserted into
@@ -154,6 +167,14 @@ file-change event source and its MCP tools exist now.
     are compared after resolving links. A file inside the workspace is ignored and reported, so a
     cloned project cannot schedule tasks; unknown keys or values outside the bounds make the file a
     problem and leave the scheduler off. [SPEC-0053, GEN]
+20a. v6: **Named time zone.** `time_zone` (an IANA name such as `Europe/Berlin`: parts of
+    letters, digits, `_`, `+` and `-` joined by `/`, at most 64 characters, no part starting with a
+    dot) gives the workspace's time from the system's zone files (TZif, in `/usr/share/zoneinfo`
+    and the other usual folders), with the zone's rule for the years after its last listed change,
+    read once per process; no dependency and nothing from the network. It takes the place of
+    `utc_offset_minutes`: both together, a malformed name or a zone the system has no file for are
+    refused with words (a system without zone files, such as Windows, keeps the fixed offset). A
+    zone whose file disappears after the check falls back to the fixed offset. [GEN, ADR-0007]
 
 ### MCP tools
 21. `schedule_list` (reads, needs no right) answers the configuration of the workspace with its
@@ -166,7 +187,8 @@ file-change event source and its MCP tools exist now.
     [ADR-0008]
 22. `schedule_add` adds or replaces a task (`replace: true` for an existing id). `schedule_remove`
     removes one; it is refused while other tasks depend on it, naming them. `schedule_configure`
-    changes `enabled`, `utc_offset_minutes`, `quiet_hours` (or `no_quiet_hours`), `max_parallel`,
+    changes `enabled`, `utc_offset_minutes`, v6 `time_zone` (or `no_time_zone`; setting a zone
+    sets the offset to 0), `quiet_hours` (or `no_quiet_hours`), `max_parallel`,
     `max_queue`, `max_runs_per_day` and `limits`. All three have a dry run (`dry_run`, default
     true) that answers what they would write. `dry_run: false` needs the `settings` right (it
     changes the user's own settings, SPEC-0053 v8) and is logged. `schedule_add` with
@@ -239,6 +261,45 @@ file-change event source and its MCP tools exist now.
       `unmetered: true` into each of its agent-log lines (behaviour 18), whose start line has no
       `budget_cents`. [owner's decision 2026-12-09, ADR-0023 rule 10]
 
+### Merge conflicts (v5)
+28. The merge-conflict source looks at the Git working tree of the workspace each round, with
+    local Git only (nothing is fetched, nothing leaves the computer): the paths left unmerged in
+    the working tree (a merge, rebase or cherry-pick that stopped), with the current branch (or
+    `HEAD` when detached) as the subject; and whether the current branch still merges cleanly with
+    its upstream, computed without touching the working tree or the index (`git merge-tree`,
+    Git 2.38 or later), with `<branch> with <upstream>` as the subject. The data is `conflicted:`
+    and the conflicted paths, sorted, at most 20 and then how many more. As the file-change source,
+    the first poll only takes the baseline; then a conflict is reported once when it appears or
+    its set of paths changes, not again while it stays. Git runs without a shell, without hooks,
+    without the file system monitor and without a terminal prompt; outside a Git working tree, or
+    where Git is missing or too old, the source reports nothing. The paths are untrusted data as
+    in behaviour 8. [GEN, ADR-0007]
+
+### Ticket status (v5)
+29. The ticket-status source reads the work items of the store the workspace uses now (private or
+    repository, `SPEC-0352` behaviours 15 and 16) each round and reports an item whose state
+    differs from the last poll, and an item that is new since then: the subject is its key and
+    its state (`FI-12 done`, so a filter `* done` matches every item that is done), the data its
+    title cut to 200 characters with `(was <state>)` or `(new)`. The first poll only takes the
+    baseline; an item that goes away reports nothing; a store that cannot be read reports nothing.
+    The title is untrusted data as in behaviour 8. [GEN, SPEC-0352]
+
+### GitHub: failed CI runs and pull request comments (v7)
+30. The GitHub sources report `ci_failed` for a workflow run of the repository the cockpit is
+    connected to (`SPEC-0351` v2 behaviour 15: `owner/name` and the name of a keychain entry)
+    that ended in `failure` or `timed_out`, with its branch as the subject and the workflow's name,
+    run number and `https://github.com/` address as the data; and `pr_comment` for a comment on one
+    of its pull requests, with `#<number>` as the subject and the author and the comment's first
+    300 characters, control characters made spaces, as the data. GitHub is asked only while the
+    scheduler is on, the workspace grants `http` and an enabled task with the `http` right waits
+    for that kind of event, at most once every 5 minutes, over HTTPS to `api.github.com` only,
+    without following redirects, with the token read from the keychain for that request: the token
+    never enters an event, a file, a log or an answer. Without a connection nothing is asked.
+    The first answer is the baseline; then each run and each comment is reported once, oldest
+    first. An answer GitHub cannot give or that is not understood reports nothing and is asked
+    again next time. Names, branches and comments are untrusted data as in behaviour 8.
+    [GEN, SPEC-0351, ADR-0007]
+
 ## Acceptance criteria
 - **AK-1** Given a fake clock, when rounds pass a once-trigger, an interval and a daily time, then
   each fires once when due, the once-trigger never again, and missed fires are coalesced into one
@@ -253,6 +314,12 @@ file-change event source and its MCP tools exist now.
   10, 11, 12).
 - **AK-4** Given quiet hours spanning midnight, when a trigger fires in them, then the run is
   queued but starts only after they end (behaviour 13).
+- **AK-4a** v6: given the system's `Europe/Berlin` and quiet hours 22:00–06:00, then a daily
+  02:30 fires at 01:30 UTC the day before the spring change, at 03:30 summer time on the day it
+  skips 02:30, at 00:30 UTC in summer, once on the repeated autumn hour and at 01:30 UTC the day
+  after; 20:30 UTC is quiet in summer and not in winter; both `time_zone` and an offset, and an
+  unknown zone, are refused; zone files are read with their listed changes and their rule, also for
+  the southern hemisphere (`scheduler::zone::tests`, behaviours 5a and 20a).
 - **AK-5** Given running runs, when the time is up, the spending reaches the budget or is not
   reported, then the run is stopped; the day's cap and the queue's cap skip further runs; a removed
   task's runs are skipped or stopped (behaviours 14, 15, 17).
@@ -270,6 +337,10 @@ file-change event source and its MCP tools exist now.
   grant file does not hold, values out of bounds and cycles, `schedule_remove` refuses a task
   others depend on, and with the rights they write the file (behaviours 21, 22).
 
+- **AK-8a** v6: `schedule_configure` refuses a malformed and an unknown zone, `time_zone` with
+  `no_time_zone` and with `utc_offset_minutes`; sets `Europe/Berlin` with the offset 0, which
+  `schedule_list` shows, and `no_time_zone` removes it
+  (`scheduler::schedule_configure_sets_a_named_time_zone`, behaviour 22).
 - **AK-9** v2: given a fake ACP agent configured as the host's agent, when a task fires, then the
   agent starts in its sandbox without an MCP server, gets the task's prompt with the event as a
   marked untrusted block, the run succeeds when the turn ends and the agent is stopped; with no
@@ -292,11 +363,29 @@ file-change event source and its MCP tools exist now.
   `budget_cents` and without `max_minutes` are refused in the file; over MCP `unmetered: true`
   and raising the day's cap are refused, and `schedule_list` shows the warning (behaviour 27).
 
+- **AK-13** v5: given a Git repository whose branch gets an upstream it conflicts with, then a
+  merge that stops with unmerged paths, when the merge-conflict source is polled, then after the
+  baseline each conflict is reported once with its subject and paths, and a folder outside Git
+  reports nothing (`crates/core/tests/it/scheduler.rs`:
+  `merge_conflicts_are_reported_once_per_new_conflict`).
+- **AK-14** v5: given a ticket store with an item, when its state changes and a new item is
+  created, then after the baseline each is reported once with key and state as the subject and
+  the title with the former state or `(new)` as the data (`crates/core/tests/it/scheduler.rs`:
+  `ticket_states_are_reported_when_they_change`).
+
+- **AK-15** v7: given a cockpit connection, the `http` grant and a `ci_failed` task with the
+  `http` right, and GitHub answers in place of GitHub, when the GitHub source is polled, then after
+  the baseline a new failed run is reported once with its branch, a succeeded run and a comment are
+  not, a `pr_comment` task adds the comments of pull requests and not those of issues, and without
+  the task, the grant or the connection GitHub is never asked
+  (`crates/mcp/src/cockpit/github_events.rs`: `github_is_asked_only_for_an_http_task_and_reports_what_is_new`).
+
 ## Out of scope
 - Terminal agents as hosts (ROADMAP M11.3), and the scheduler's view in the window.
-- Event sources for CI results, pull request comments and merge conflicts (GitHub, ROADMAP
-  M11/M12) and for ticket status (ROADMAP M20); the interface is defined.
-- Named time zones with daylight saving time; this version uses a fixed `utc_offset_minutes`.
+- CI and review events of other forges (GitLab, Gitea) and GitHub's review comments on lines of
+  code; v7 reads the GitHub repository the cockpit is connected to.
+- Time zone rules in the `J` and plain day-number forms of POSIX (`Mm.w.d` is read; the
+  zone's listed changes still hold); zones on systems without zone files.
 - Showing runs in the session history view (ROADMAP M19.10); the records are kept for it.
 - A model per task (ROADMAP M19.7); v3 a task may name its agent.
 

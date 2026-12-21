@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 use ferris_idea_core::Grant;
 use ferris_idea_core::tickets::{
     self as tk, Actor, Criterion, EVENTS_SHOWN, Filter, ItemChange, Kind, Link, LinkKind, Loaded,
-    NewItem, Plan, Priority, State, Store, StoreKind, Ticket, UNTRUSTED, board,
+    NewItem, Plan, Priority, State, Store, StoreKind, Ticket, UNTRUSTED, board, costs,
 };
 
 use crate::effects::{ASKS, Change, Dry, SETTINGS, TICKET_WRITE, ToolEffect, tool};
@@ -168,6 +168,8 @@ pub struct TicketCreateArgs {
     /// Acceptance criteria, each one line; all must be met before `done`.
     #[serde(default)]
     pub criteria: Vec<String>,
+    /// Also link this MCP session (`agent-session`) when the server records sessions.
+    pub link_session: Option<bool>,
     /// Only show what would be written (default true); false writes and needs `ticket-write`.
     pub dry_run: Option<bool>,
 }
@@ -180,6 +182,8 @@ pub struct TicketCommentArgs {
     pub key: String,
     /// Markdown, 1 byte to 64 KiB.
     pub text: String,
+    /// Also link this MCP session (`agent-session`) when the server records sessions.
+    pub link_session: Option<bool>,
     /// Only show what would be written (default true); false writes and needs `ticket-write`.
     pub dry_run: Option<bool>,
 }
@@ -242,6 +246,8 @@ pub struct TicketUpdateArgs {
     pub rank_before: Option<String>,
     /// Rank it just after this item (key or id); needs a person's confirmation.
     pub rank_after: Option<String>,
+    /// Also link this MCP session (`agent-session`) when the server records sessions.
+    pub link_session: Option<bool>,
     /// Only show what would be written (default true); false writes and needs `ticket-write`.
     pub dry_run: Option<bool>,
 }
@@ -270,7 +276,8 @@ pub struct TicketBoardArgs {
     pub set_wip: Option<std::collections::BTreeMap<String, u32>>,
     /// Set the swimlanes: none, assignee or kind.
     pub set_swimlanes: Option<String>,
-    /// Set the board of the workspace: list, board (Kanban), scrum, gantt, eisenhower, flow, todo.
+    /// Set the board of the workspace: list, board (Kanban), scrum, gantt, eisenhower, flow, todo,
+    /// scrumban, lean, roadmap.
     pub set_view: Option<String>,
     /// Set the unit of estimates: points or hours (only a label).
     pub set_estimate_unit: Option<String>,
@@ -279,6 +286,16 @@ pub struct TicketBoardArgs {
     /// Set the stages (SPEC-0352 v7): adjacent states proposed..blocked under a name with one
     /// WIP limit; an empty list removes them.
     pub set_stages: Option<Vec<StageArg>>,
+    /// Set the roadmap's scale: months or quarters.
+    pub set_roadmap_scale: Option<String>,
+    /// Set the Lean board's period: 14, 30 or 90 days.
+    pub set_lean_days: Option<u32>,
+    /// Set Scrumban's planning trigger, 0 (off) to 99.
+    pub set_ready_trigger: Option<u32>,
+    /// Scrumban: the iteration shown (default: the current one).
+    pub iteration: Option<String>,
+    /// Scrumban: the day, YYYY-MM-DD (default today).
+    pub today: Option<String>,
     /// With a set_ argument: only show what would change (default true); false needs the
     /// `settings` right.
     pub dry_run: Option<bool>,
@@ -504,7 +521,39 @@ impl IdeServer {
     /// The workspace's store and the problem met reading the choice (behaviour 15).
     fn open_ticket_store(&self) -> Result<(Store, Option<String>), McpError> {
         let grant_file = self.ticket_grant_file()?;
-        Ok(tk::workspace_store(&grant_file, self.workspace.root()))
+        let (store, problem) = tk::workspace_store(&grant_file, self.workspace.root());
+        // References to other projects are resolved for the guard only for an agent that holds
+        // the right `portfolio`; otherwise they read `not_read` and block (SPEC-0373 behaviour 15).
+        let store = if self.holds(ferris_idea_core::Grant::Portfolio) {
+            store.with_across(self.portfolio_snapshot(&grant_file))
+        } else {
+            store
+        };
+        Ok((store, problem))
+    }
+
+    /// Whether the agent holds `grant` without asking anybody: granted, or allowed "always" in
+    /// this session.
+    fn holds(&self, grant: ferris_idea_core::Grant) -> bool {
+        self.permissions.allows(grant)
+            || self
+                .session
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .allowed
+                .contains(grant.name())
+    }
+
+    /// A snapshot of the person's portfolio for this workspace, taken now (`SPEC-0373`).
+    fn portfolio_snapshot(
+        &self,
+        grant_file: &std::path::Path,
+    ) -> std::sync::Arc<tk::across::Across> {
+        std::sync::Arc::new(tk::across::Across::read(
+            grant_file,
+            self.workspace.root(),
+            crate::unix_time(),
+        ))
     }
 
     /// The store's description in answers (behaviours 16, 26).
@@ -514,6 +563,78 @@ impl IdeServer {
             "kind": store.kind().name(),
             "folder": store.root(),
             "repository_store_present": repository.join("items").is_dir(),
+        })
+    }
+
+    /// The test history folder in the settings folder of the grant file (`SPEC-0088` behaviour 9).
+    fn test_history_dir(&self) -> Option<PathBuf> {
+        self.permissions
+            .file
+            .as_deref()
+            .and_then(std::path::Path::parent)
+            .map(ferris_idea_core::history_dir)
+    }
+
+    /// A link of the arguments; a `<configuration>@last` test run is written as the newest run
+    /// of that configuration (`SPEC-0352` v8 behaviour 123).
+    fn link_arg(&self, loaded: &Loaded, l: &LinkArg) -> Result<Link, McpError> {
+        let mut link = link_of(loaded, l)?;
+        if link.kind == LinkKind::TestRun
+            && costs::split_run(&link.target).is_some_and(|(_, t)| t == costs::LAST)
+        {
+            let dir = self.test_history_dir().ok_or_else(|| {
+                invalid("no settings folder is known, so there is no test history")
+            })?;
+            link.target =
+                costs::resolve_last(&link.target, &dir, self.workspace.root()).map_err(invalid)?;
+        }
+        Ok(link)
+    }
+
+    /// The `agent-session` link to this MCP session for `link_session` (v8 behaviour 122).
+    fn session_link(&self, wanted: Option<bool>) -> Result<Option<Link>, McpError> {
+        if wanted != Some(true) {
+            return Ok(None);
+        }
+        if !self.record_sessions {
+            return Err(invalid(
+                "`link_session`: this server does not record sessions (SPEC-0344), so there is no session to link; nothing was written",
+            ));
+        }
+        let id = self.current_session_id().ok_or_else(|| {
+            invalid("`link_session`: this session has recorded nothing yet (its record starts after its first tool call); call again; nothing was written")
+        })?;
+        Ok(Some(Link {
+            kind: LinkKind::AgentSession,
+            target: id,
+        }))
+    }
+
+    /// The costs and test runs of `t` (v8 behaviours 121–124).
+    fn ticket_costs_json(&self, t: &Ticket) -> Value {
+        let sessions = self
+            .permissions
+            .file
+            .as_deref()
+            .map(ferris_idea_core::session_history::history_dir);
+        let runs = self.test_history_dir();
+        let c = costs::item_costs(
+            &t.item,
+            sessions.as_deref(),
+            runs.as_deref(),
+            self.workspace.root(),
+        );
+        let links = |v: Vec<(String, Value)>| -> Vec<Value> {
+            v.into_iter()
+                .map(|(target, r)| json!({"target": target, "result": r}))
+                .collect()
+        };
+        json!({
+            "cost": c.cost,
+            "unpriced": c.unpriced,
+            "sessions": c.sessions,
+            "session_links": links(c.session_links.iter().map(|(t, r)| (t.clone(), json!(r))).collect()),
+            "test_runs": links(c.run_links.iter().map(|(t, r)| (t.clone(), json!(r))).collect()),
         })
     }
 
@@ -734,7 +855,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "One ticket by `key` (any case, a unique start) or id: fields, description, criteria, links (attachments are references, never fetched), parent, dependencies and children with key, title, state, comments, the last 100 history events (approved_by when a person confirmed), state_verified. Needs no right."
+        description = "One ticket by `key` (any case, a unique start) or id: fields, description, criteria, links (attachment links are references, never fetched), attachment files (name, bytes, sha256, text; never their content), parent, dependencies and children with key, title, state, comments, the last 100 history events (approved_by when a person confirmed), state_verified. Needs no right."
     )]
     async fn ticket_show(
         &self,
@@ -744,6 +865,11 @@ impl IdeServer {
         let loaded = store.load();
         let t = loaded.resolve(&args.key).map_err(invalid)?;
         let mut v = ticket_json(t, &loaded);
+        let (attached, problems) = store.attachments(t);
+        v["attachments"] = json!(attached);
+        v["attachments_folder"] = json!(store.attachments_dir(t));
+        v["problems"] = json!(problems);
+        v["costs"] = self.ticket_costs_json(t);
         v["store"] = self.ticket_store_json(&store);
         v["untrusted_data"] = json!(UNTRUSTED);
         json_result(v)
@@ -778,8 +904,9 @@ impl IdeServer {
         new.links = args
             .links
             .iter()
-            .map(|l| link_of(&loaded, l))
+            .map(|l| self.link_arg(&loaded, l))
             .collect::<Result<BTreeSet<_>, _>>()?;
+        new.links.extend(self.session_link(args.link_session)?);
         new.criteria = args
             .criteria
             .iter()
@@ -796,7 +923,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Comment on a ticket of this workspace's store: `key` (or id) and `text` (Markdown, up to 64 KiB); each comment is a file of its own. dry_run defaults to true; dry_run=false needs the user-granted `ticket-write` right. Text that looks like a secret is refused. Logged in `.ferris-idea/agent-log.jsonl`."
+        description = "Comment on a ticket of this workspace's store: `key` (or id) and `text` (Markdown, up to 64 KiB); `link_session: true` also links this session; each comment is a file of its own. dry_run defaults to true; dry_run=false needs the user-granted `ticket-write` right. Text that looks like a secret is refused. Logged in `.ferris-idea/agent-log.jsonl`."
     )]
     async fn ticket_comment(
         &self,
@@ -804,9 +931,27 @@ impl IdeServer {
     ) -> Result<CallToolResult, McpError> {
         let (store, _) = self.open_ticket_store()?;
         let loaded = store.load();
-        let plan = store
-            .plan_comment(&loaded, &args.key, &args.text, &caller(), unix_time())
+        let now = unix_time();
+        let mut plan = store
+            .plan_comment(&loaded, &args.key, &args.text, &caller(), now)
             .map_err(invalid)?;
+        // `link_session` (v8 behaviour 122): the comment and a link not yet on the item are one
+        // write, under the same right; the link counts toward the item's 100 links.
+        if let Some(link) = self
+            .session_link(args.link_session)?
+            .filter(|l| !plan.item.links.contains(l))
+        {
+            let change = ItemChange {
+                add_links: vec![link],
+                ..ItemChange::default()
+            };
+            let linked = store
+                .plan_update(&loaded, &args.key, change, &caller(), now)
+                .map_err(invalid)?;
+            plan.item = linked.item;
+            plan.events.extend(linked.events);
+            plan.approval_needed.extend(linked.approval_needed);
+        }
         self.write_ticket_plan(&store, &loaded, plan, args.dry_run)
             .await
     }
@@ -852,7 +997,16 @@ impl IdeServer {
             add_links: args
                 .add_links
                 .iter()
-                .map(|l| link_of(&loaded, l))
+                .map(|l| self.link_arg(&loaded, l))
+                .chain(
+                    self.session_link(args.link_session)?
+                        .filter(|l| {
+                            !loaded
+                                .resolve(&args.key)
+                                .is_ok_and(|t| t.item.links.contains(l))
+                        })
+                        .map(Ok),
+                )
                 .collect::<Result<_, _>>()?,
             remove_links: args
                 .remove_links
@@ -893,7 +1047,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Kanban board of this workspace's tickets (SPEC-0352 v3): a column per state in table order with `total` (whatever the filter hides), `wip_limit`, `over_limit`, `hidden` (closed cards without show_closed) and cards (key, id, kind, title, priority, assignee, state_verified, lane), at most `limit` each; `lanes` by the user's swimlanes. Filters as ticket_list plus `query` and `show_closed`. Move a card with ticket_update `state`. A stage (v7) is one column over several states; a card dropped there takes the first state the table allows. `set_wip`, `set_stages`, `set_swimlanes`, `set_view` (list, board, scrum, gantt, eisenhower, flow, todo), `set_estimate_unit`, `set_urgent_days` change the user's board settings: dry run unless dry_run=false (needs `settings`). Reading needs no right."
+        description = "Kanban board of this workspace's tickets (SPEC-0352 v3): a column per state in table order with `total` (whatever the filter hides), `wip_limit`, `over_limit`, `hidden` (closed cards without show_closed) and cards (key, id, kind, title, priority, assignee, state_verified, lane), at most `limit` each; `lanes` by the user's swimlanes. Filters as ticket_list plus `query` and `show_closed`. Move a card with ticket_update `state`. A stage (v7) is one column over several states; a card dropped there takes the first state the table allows. `set_wip`, `set_stages`, `set_swimlanes`, `set_view` (list, board, scrum, gantt, eisenhower, flow, todo, scrumban, lean, roadmap), `set_estimate_unit`, `set_urgent_days`, `set_ready_trigger`, `set_lean_days`, `set_roadmap_scale` change the user's board settings: dry run unless dry_run=false (needs `settings`). Scrumban (v7): with view scrumban the columns hold the `iteration`'s items, plus `backlog`, `planning_due`, `days_left`. Reading needs no right."
     )]
     async fn ticket_board(
         &self,
@@ -915,7 +1069,7 @@ impl IdeServer {
         if let Some(v) = &args.set_view {
             settings.view = board::View::from_name(v).ok_or_else(|| {
                 invalid(format!(
-                    "`{v}` is no board; list, board, scrum, gantt, eisenhower, flow or todo"
+                    "`{v}` is no board; list, board, scrum, gantt, eisenhower, flow, todo, scrumban, lean or roadmap"
                 ))
             })?;
             changed = true;
@@ -945,6 +1099,19 @@ impl IdeServer {
                 })
                 .collect::<Result<Vec<_>, McpError>>()?;
             settings.set_stages(stages).map_err(invalid)?;
+            changed = true;
+        }
+        if let Some(s) = &args.set_roadmap_scale {
+            settings.roadmap_scale = board::RoadmapScale::from_name(s)
+                .ok_or_else(|| invalid(format!("`{s}` is no scale; months or quarters")))?;
+            changed = true;
+        }
+        if let Some(d) = args.set_lean_days {
+            settings.set_lean_days(d).map_err(invalid)?;
+            changed = true;
+        }
+        if let Some(n) = args.set_ready_trigger {
+            settings.set_ready_trigger(n).map_err(invalid)?;
             changed = true;
         }
         if let Some(l) = &args.set_swimlanes {
@@ -987,7 +1154,49 @@ impl IdeServer {
                 .collect(),
         };
         let (limit, _) = page(args.limit, None);
-        let b = board::board(&loaded.tickets, &shown, show_closed, &settings);
+        let card = |t: &Ticket| {
+            json!({
+                "key": t.key,
+                "id": t.item.id,
+                "kind": t.item.kind,
+                "title": t.item.title,
+                "priority": t.item.priority,
+                "assignee": t.item.assignee.as_ref().map(ToString::to_string),
+                "state_verified": t.state_verified,
+                "lane": settings.lanes.lane_of(t),
+            })
+        };
+        let mut scrumban_json = None;
+        let b = if settings.view == board::View::Scrumban {
+            let today = match args.today.as_deref() {
+                Some(d) => tk::planning::Day::parse(d)
+                    .ok_or_else(|| invalid(format!("`{d}` is no day; YYYY-MM-DD")))?,
+                None => tk::planning::Day::today(),
+            };
+            let s = tk::scrumban::scrumban(
+                &loaded,
+                &shown,
+                args.iteration.as_deref(),
+                false,
+                show_closed,
+                &settings,
+                today,
+            )
+            .map_err(invalid)?;
+            scrumban_json = Some(json!({
+                "iteration": s.iteration.map(|i| &i.name),
+                "backlog": s.backlog.iter().take(limit).map(|t| card(t)).collect::<Vec<_>>(),
+                "backlog_total": s.backlog.len(),
+                "planning_due": s.planning_due.map(|p| json!({
+                    "ready": p.ready,
+                    "trigger": p.trigger,
+                })),
+                "days_left": s.days_left,
+            }));
+            s.board
+        } else {
+            board::board(&loaded.tickets, &shown, show_closed, &settings)
+        };
         let columns: Vec<Value> = b
             .columns
             .iter()
@@ -1001,16 +1210,7 @@ impl IdeServer {
                     "wip_limit": c.wip,
                     "over_limit": c.over_limit(),
                     "hidden": c.hidden,
-                    "cards": c.cards.iter().take(limit).map(|t| json!({
-                        "key": t.key,
-                        "id": t.item.id,
-                        "kind": t.item.kind,
-                        "title": t.item.title,
-                        "priority": t.item.priority,
-                        "assignee": t.item.assignee.as_ref().map(ToString::to_string),
-                        "state_verified": t.state_verified,
-                        "lane": b.grouping.lane_of(t),
-                    })).collect::<Vec<_>>(),
+                    "cards": c.cards.iter().take(limit).map(|t| card(t)).collect::<Vec<_>>(),
                 })
             })
             .collect();
@@ -1024,12 +1224,18 @@ impl IdeServer {
             "estimate_unit": settings.estimate_unit.name(),
             "urgent_days": settings.urgent_days,
             "stages": settings.stages,
+            "ready_trigger": settings.ready_trigger,
+            "lean_days": settings.lean_days,
+            "roadmap_scale": settings.roadmap_scale.name(),
             "lanes": b.lanes,
             "settings_file": file,
             "store": self.ticket_store_json(&store),
             "problems": problems,
             "untrusted_data": UNTRUSTED,
         });
+        if let (Some(Value::Object(extra)), Some(a)) = (scrumban_json, answer.as_object_mut()) {
+            a.extend(extra);
+        }
         if changed {
             answer["dry_run"] = json!(dry_run);
         }
@@ -1143,12 +1349,16 @@ pub(crate) const TOOL_CONTENT: &[(&str, &[crate::untrusted::Source])] = &[
     ("ticket_update", &[crate::untrusted::Source::Records]),
 ];
 
+pub(crate) mod attach;
 pub(crate) mod baseline;
 pub(crate) mod boards;
 pub(crate) mod export;
+pub(crate) mod finding;
 pub(crate) mod graph;
 pub(crate) mod lean;
 pub(crate) mod messages;
 pub(crate) mod plan;
 pub(crate) mod roadmap;
+pub(crate) mod runs;
 pub(crate) mod team;
+pub(crate) mod trackers;

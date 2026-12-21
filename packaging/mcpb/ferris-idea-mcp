@@ -118,14 +118,8 @@ protocol_of() {
   esac
 }
 
-# Serves MCP over stdio without the IDE. $1 is the reason code, $2 the reason in words.
-not_ready() {
-  code=$1
-  echo "ferris-idea-mcp: $2" >&2
-  echo "ferris-idea-mcp: answering MCP without tools until this is fixed" >&2
-  reason=$(json_text "$2")
-  version=$(json_text "$(bundle_version)")
-  trap 'exit 0' TERM INT HUP
+# Answers the JSON-RPC lines of standard input until it closes; $code, $reason and $version are set.
+answer_lines() {
   while IFS= read -r line || [ -n "$line" ]; do
     case "$line" in *[![:space:]]*) ;; *) continue ;; esac
     parsed=$(read_message "$line")
@@ -159,7 +153,28 @@ not_ready() {
         ;;
     esac
   done
-  exit 0
+}
+
+# Serves MCP over stdio without the IDE. $1 is the reason code, $2 the reason in words.
+# SIGTERM, SIGINT and SIGHUP end it with exit code 0. A shell runs a trap only between commands, so
+# a signal that came after its last check and before the `read` builtin blocked waited for the next
+# input line, which a client that sent SIGTERM never writes (dash, BusyBox ash; 2026-12-14). The
+# loop therefore runs as a child with the signals' default action, and this shell waits for it:
+# `wait` checks for a caught signal before it sleeps, with no such gap. The child gets standard
+# input through descriptor 3, since an asynchronous list otherwise reads /dev/null.
+not_ready() {
+  code=$1
+  echo "ferris-idea-mcp: $2" >&2
+  echo "ferris-idea-mcp: answering MCP without tools until this is fixed" >&2
+  reason=$(json_text "$2")
+  version=$(json_text "$(bundle_version)")
+  trap '[ -z "${!:-}" ] || kill "$!" 2>/dev/null || :; exit 0' TERM INT HUP
+  exec 3<&0
+  answer_lines 0<&3 3<&- &
+  exec 3<&-
+  status=0
+  wait "$!" || status=$?
+  exit "$status"
 }
 
 install_hint="Install it: on macOS \`brew install --cask damiendrash/tap/ferris-idea\` or the DMG, on Linux the .deb, AppImage or archive of https://github.com/DamienDrash/ferris-idea/releases/latest. Then restart the MCP client, or set \"Ferris IDEA program\" in the extension's settings."

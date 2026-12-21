@@ -63,6 +63,14 @@
   keeps `unknown-git = "deny"` and allows exactly the Git repositories the lock file reaches.
   Option 3 (`gpui-ce`) stays the fallback if upstream stops building as a Git dependency. The
   interim rules above stay in force until the drawn dialogs are accessible (plan, step 5).
+- **Decision (2026-12-14, Project Owner, relayed by the coordinator):** the switch targets
+  **gpui 0.3.0 from crates.io** (published 2026-12-09, together with `gpui_platform` and its web
+  platform) instead of a Git pin. The crates come from the registry with crates.io's checksums;
+  raising the version stays a deliberate pull request; the vendored-patch approach above is unchanged.
+  gpui 0.3.0 needs Rust 1.100, which is decided separately (after stage 2 of the M18.2 spike). Evidence
+  and the web side: [`M18_2_RENDERING_SPIKE.md`](../research/M18_2_RENDERING_SPIKE.md). The migration
+  plan's pin section ([GPUI_UPSTREAM_MIGRATION.md](../architecture/GPUI_UPSTREAM_MIGRATION.md),
+  section 1) is to be updated accordingly.
 - **Consequences:** IMP-0005 stays "partly implemented": decisions are reachable for automation and
   native alerts are accessible; drawn dialogs, tool windows and the editor stay invisible to
   screen readers until a toolkit with an accessibility tree is adopted.

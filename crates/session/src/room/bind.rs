@@ -13,7 +13,7 @@ use super::{Body, Files, Handle, Meta, Out, Room, invalid, not_granted};
 use crate::backend::{Backend, Call, Right, RoomLink, RoomSeat, SessionHandle};
 use crate::docs::{SetChange, StoreRecord, StoreSink};
 use crate::hello::hex;
-use crate::ot::TextOp;
+use crate::ot::{TextOp, text_hash};
 use crate::reattach::{append_private, private_dir, write_private};
 use crate::rpc::{ErrorCode, RpcError};
 
@@ -407,6 +407,10 @@ impl RoomLink for Handle {
                 "a guest of the room gets no notices of the host",
             ));
         }
+        // Ports name the members' processes (`SPEC-0323` v15 behaviour 81).
+        if guest && method.starts_with("port.") {
+            return Err(not_granted("a guest of the room sees no ports of the host"));
+        }
         if !exists || joined || method.starts_with("session.") || method == "room.join" {
             return Ok(());
         }
@@ -605,7 +609,9 @@ fn join(rooms: &Handle, backend: &Backend, call: &Call) -> Result<Value, RpcErro
         _ => rooms.admit(backend, &call.session, token, &call.rights, &peer)?,
     };
     let result_role = if let Some(agent) = call.params["agent"].as_str() {
-        if agent.is_empty() || agent.len() > 64 || agent.contains(['\n', '>']) {
+        // Shown to everyone in the room (`SPEC-0323` v15 behaviour 80).
+        if agent.is_empty() || agent.len() > 64 || agent.chars().any(|c| c.is_control() || c == '>')
+        {
             return Err(RpcError::new(ErrorCode::Invalid, "`agent` is not a name"));
         }
         if admission.person.kind == Kind::Guest {
@@ -675,9 +681,15 @@ fn share(rooms: &Handle, _b: &Backend, call: &Call) -> Result<Value, RpcError> {
             ));
         }
     };
-    let ttl = call.params["ttl_seconds"]
-        .as_u64()
-        .map(|s| s.saturating_mul(1000));
+    // A lifetime that is not a whole number is refused, never replaced by the default (v15).
+    let ttl = match &call.params["ttl_seconds"] {
+        Value::Null => None,
+        v => Some(
+            v.as_u64()
+                .ok_or_else(|| invalid("`ttl_seconds` is a whole number of seconds"))?
+                .saturating_mul(1000),
+        ),
+    };
     let bytes = random::<40>()?;
     rooms.with(|room| {
         let id = room.need(call.session.id(), Role::Admin)?.person.id.clone();
@@ -766,13 +778,16 @@ fn undo(rooms: &Handle, backend: &Backend, call: &Call, redo: bool) -> Result<Va
             .id
             .clone())
     })?;
-    let Some((group, changes, step)) = rooms.with(|room| room.plan_undo(&id, redo))? else {
+    let Some((group, mut changes, step, stale)) = rooms.with(|room| room.plan_undo(&id, redo))?
+    else {
         return Ok(json!({ "group": null, "changes": 0 }));
     };
     let count = changes.len();
-    if count > 0
-        && let Err(e) = backend.apply_room_set(&call.client, group, &changes)
-    {
+    let applied = rebase(backend, &mut changes, &stale).and_then(|()| match count {
+        0 => Ok(Value::Null),
+        _ => backend.apply_room_set(&call.client, group, &changes),
+    });
+    if let Err(e) = applied {
         rooms.with(|room| {
             room.restore_step(&id, redo, step, group);
             Ok(())
@@ -780,6 +795,38 @@ fn undo(rooms: &Handle, backend: &Backend, call: &Call, redo: bool) -> Result<Va
         return Err(e);
     }
     Ok(json!({ "group": group, "undid": step, "changes": count }))
+}
+
+/// Bases the edits of documents whose newest entry an earlier backend wrote on the revision they
+/// have now, when their text is still the one that entry left; otherwise the document changed
+/// while no backend was watching, and the undo is refused rather than guessed (`SPEC-0323` v16
+/// behaviour 82).
+fn rebase(
+    backend: &Backend,
+    changes: &mut [SetChange],
+    stale: &[(String, String)],
+) -> Result<(), RpcError> {
+    for (doc, hash) in stale {
+        let info = backend.open_for_room(doc)?;
+        if text_hash(&ropey::Rope::from_str(&info.text)) != *hash {
+            return Err(RpcError::new(
+                ErrorCode::Conflict,
+                format!(
+                    "{doc} changed since its last change in the room; undo does not reach back \
+                     across that gap"
+                ),
+            )
+            .hint("try again; if it stays, the file changed while no backend was watching"));
+        }
+        for change in changes.iter_mut() {
+            if let SetChange::Edit { path, base, .. } = change
+                && path == doc
+            {
+                *base = Some(info.revision);
+            }
+        }
+    }
+    Ok(())
 }
 
 fn since(rooms: &Handle, _b: &Backend, call: &Call) -> Result<Value, RpcError> {
@@ -984,12 +1031,33 @@ fn presence_of(params: &Value) -> Result<Value, RpcError> {
         }
         _ => return Err(invalid("`selection` is two positions")),
     };
+    let doc = text("doc", MAX_PRESENCE_DOC)?;
+    if doc.as_str().is_some_and(|d| !inside_project(d)) {
+        return Err(invalid(
+            "`doc` is a relative path inside the project (no root, drive, `.`, `..`, \\ or control \
+             character)",
+        ));
+    }
     Ok(json!({
-        "doc": text("doc", MAX_PRESENCE_DOC)?,
+        "doc": doc,
         "caret": position(&params["caret"], "caret")?,
         "selection": selection,
         "follows": text("follows", MAX_PRESENCE_FOLLOWS)?,
     }))
+}
+
+/// Whether a presence's `doc` is empty or a relative path that stays inside the project
+/// (`SPEC-0323` v15 behaviour 79).
+fn inside_project(doc: &str) -> bool {
+    let b = doc.as_bytes();
+    let drive = b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':';
+    doc.is_empty()
+        || (!drive
+            && !doc.contains('\\')
+            && !doc.chars().any(char::is_control)
+            && doc
+                .split('/')
+                .all(|part| !part.is_empty() && part != "." && part != ".."))
 }
 
 fn presence(rooms: &Handle, _b: &Backend, call: &Call) -> Result<Value, RpcError> {

@@ -433,7 +433,7 @@ impl WorkbenchView {
                         this.git_ui.stash_typed.retain(|t| t != m);
                         this.git_ui.stash_typed.push(m.clone());
                     }
-                    if this.remote_project.is_some() {
+                    if this.files_elsewhere() {
                         this.remote_stash_push(options, cx);
                     } else {
                         this.git_operation(
@@ -495,12 +495,13 @@ impl WorkbenchView {
     /// Update Project with the reset to the upstream (`SPEC-0144` v4 behaviour 9); the choice is
     /// never remembered (IMP-0322).
     pub fn reset_to_upstream(&mut self, cx: &mut Context<Self>) {
-        if self.remote_project.is_some() {
+        if self.files_elsewhere() {
             self.remote_reset_upstream(cx);
             return;
         }
         self.update_operation(
             "Reset".into(),
+            crate::vault_git::VaultTarget::Upstream,
             |r| {
                 let done = r.reset_to_upstream(false, ferris_idea_vcs::REMOTE_TIMEOUT);
                 let info = done.as_ref().ok().and_then(|p| p.info.clone());
@@ -515,20 +516,33 @@ impl WorkbenchView {
     pub(super) fn update_operation(
         &mut self,
         label: String,
+        target: crate::vault_git::VaultTarget,
         op: impl FnOnce(&Repo) -> (String, Option<UpdateInfo>) + Send + 'static,
         cx: &mut Context<Self>,
     ) {
         let root: PathBuf = self.root.clone();
         self.status = Some(format!("{label}…"));
         cx.notify();
-        let task = cx.background_executor().spawn(async move {
-            match Repo::discover(&root) {
-                Ok(r) => op(&r),
-                Err(e) => (format!("{label} failed: {e}"), None),
-            }
-        });
         cx.spawn(async move |this, cx| {
-            let (report, info) = task.await;
+            // A fitting vault entry is offered first (`SPEC-0353` v6 behaviour 12e).
+            let (lease, note) =
+                crate::vault_git::lease(root.clone(), target, label.clone(), cx).await;
+            let (report, info) = cx
+                .background_executor()
+                .spawn(async move {
+                    let (report, info) = match Repo::discover(&root) {
+                        Ok(r) => match &lease {
+                            Some(l) => op(&r.with_network_auth(l.auth.clone())),
+                            None => op(&r),
+                        },
+                        Err(e) => (format!("{label} failed: {e}"), None),
+                    };
+                    (
+                        crate::vault_git::with_note(report, lease.as_ref(), note),
+                        info,
+                    )
+                })
+                .await;
             let _ = this.update(cx, |this, cx| {
                 this.status = Some(report);
                 this.close_merge_next = this.merge.is_some();
@@ -556,7 +570,7 @@ impl WorkbenchView {
         cx: &mut Context<Self>,
     ) {
         let (title, rows) = crate::vcs_ops_model::update_info_rows(&info);
-        let workdir = if self.remote_project.is_some() {
+        let workdir = if self.files_elsewhere() {
             Some(self.root.clone())
         } else {
             Repo::discover(&self.root)
@@ -571,7 +585,7 @@ impl WorkbenchView {
             {
                 let path = dir.join(&f.path);
                 // A remote project's file is the host's: its document opens through the session.
-                if this.remote_project.is_some() || path.is_file() {
+                if this.files_elsewhere() || path.is_file() {
                     this.open(&path, window, cx);
                 } else {
                     this.status = Some(format!("{} was deleted by the update", f.path));

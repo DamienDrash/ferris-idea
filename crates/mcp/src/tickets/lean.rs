@@ -48,7 +48,7 @@ pub struct TicketLeanArgs {
 #[tool_router(router = ticket_lean_router, vis = "pub(crate)")]
 impl IdeServer {
     #[tool(
-        description = "Lean board of this workspace's tickets (SPEC-0352 v7) for the last `days` (30): `flow` as the cockpit counts it, `lead_p85`, `cycle_p50`, `cycle_p85` (days, null below 3 items), `value_stream` (mean days per state, work or wait), `efficiency` (% work), `cycle_times`, `unverified` (left out), `kaizen` (improvement items: to do, doing, done). Filters as ticket_scrum. Needs no right."
+        description = "Lean board of this workspace's tickets (SPEC-0352 v7) for the last `days` (the board setting, 30): `flow` as the cockpit counts it, `lead_p85`, `cycle_p50`, `cycle_p85` (days, null below 3 items), `value_stream` (mean days per state, work or wait), `efficiency` (% work), `cycle_times`, `unverified` (left out), `kaizen` (improvement items: to do, doing, done). Filters as ticket_scrum. Needs no right."
     )]
     async fn ticket_lean(
         &self,
@@ -62,9 +62,9 @@ impl IdeServer {
             query: args.query.clone(),
             ..PlanBoardArgs::default()
         };
-        let (store, loaded, problems, today, _) = self.plan_board_input(&plan)?;
+        let (store, loaded, problems, today, settings) = self.plan_board_input(&plan)?;
         let (lo, hi) = DAYS_BOUNDS;
-        let days = args.days.unwrap_or(30);
+        let days = args.days.unwrap_or(settings.lean_days);
         if !(lo..=hi).contains(&days) {
             return Err(invalid(format!("`days` is {lo} to {hi}, not {days}")));
         }

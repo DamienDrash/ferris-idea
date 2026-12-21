@@ -1298,3 +1298,232 @@ fn guests_see_no_ids_or_names_of_others() {
     let listed = own.call("notice.list", json!({})).unwrap();
     assert!(!listed["notices"].as_array().unwrap().is_empty());
 }
+
+/// Every link ends, one day by default and at most 30 days, and no link makes an admin
+/// (`SPEC-0323` v15 behaviours 77 and 78, AK-50).
+#[test]
+fn links_end_and_never_make_an_admin() {
+    let dir = scratch("link-ends");
+    let (clk, _) = still_clock();
+    let (b, _rooms) = make_backend(&dir, clk);
+    let own = owner(&b, &dir);
+    own.call("room.create", json!({})).unwrap();
+    let link = own.call("room.share", json!({"role": "runner"})).unwrap();
+    assert_eq!(link["expires"], 1_000_000 + 24 * 3600 * 1000);
+    let month = own
+        .call("room.share", json!({"ttl_seconds": 30 * 24 * 3600}))
+        .unwrap();
+    assert_eq!(month["expires"], 1_000_000 + 30 * 24 * 3600 * 1000_u64);
+    for params in [
+        json!({"role": "admin"}),
+        json!({"ttl_seconds": 30 * 24 * 3600 + 1}),
+        json!({"ttl_seconds": 0}),
+        json!({"ttl_seconds": -5}),
+        json!({"ttl_seconds": "never"}),
+    ] {
+        let e = own.call("room.share", params.clone()).unwrap_err();
+        assert_eq!(e.code, ErrorCode::Invalid, "{params}");
+    }
+    let listed = own.call("room.links", json!({})).unwrap();
+    assert!(
+        listed["links"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|l| l["expires"].as_u64().is_some() && l["role"] != "admin"),
+        "{listed}"
+    );
+    let bob = device(&b, &dir, "bob", &Right::ALL);
+    let joined = join(&bob, link["link"].as_str().unwrap());
+    assert_eq!(joined["role"], "runner");
+    assert_eq!(
+        bob.call("room.share", json!({})).unwrap_err().code,
+        ErrorCode::NotGranted
+    );
+}
+
+/// A presence names only paths inside the project (`SPEC-0323` v15 behaviour 79, AK-51).
+#[test]
+fn presence_names_only_paths_inside_the_project() {
+    let dir = scratch("presence-path");
+    let (clk, now) = still_clock();
+    let (b, _rooms) = make_backend(&dir, clk);
+    let (mut own, link) = room_with_link(&b, &dir, "viewer");
+    let rx = own.listen_host("room.presence");
+    let bob = device(&b, &dir, "bob", &Right::ALL);
+    join(&bob, &link);
+    for doc in [
+        "/etc/passwd",
+        "../outside.txt",
+        "src/../../x",
+        "./a.txt",
+        "src//a.txt",
+        "C:/x.txt",
+        "src\\a.txt",
+        "a\u{1b}[2J.txt",
+        "a\nb",
+    ] {
+        let e = bob
+            .call("room.presence", json!({"doc": doc, "caret": 0}))
+            .unwrap_err();
+        assert_eq!(e.code, ErrorCode::Invalid, "{doc:?}");
+    }
+    own.pump(Duration::from_millis(50));
+    assert!(rx.try_recv().is_err(), "a refused presence reached someone");
+    now.fetch_add(1000, Ordering::SeqCst);
+    bob.call("room.presence", json!({"doc": "src/a.txt", "caret": 1}))
+        .unwrap();
+    bob.call("room.presence", json!({"doc": "", "caret": 0}))
+        .unwrap();
+    let mut docs = Vec::new();
+    assert!(wait(Duration::from_secs(3), || {
+        own.pump(Duration::from_millis(10));
+        while let Ok((_, p)) = rx.try_recv() {
+            docs.push(p["presence"]["doc"].clone());
+        }
+        docs.len() >= 2
+    }));
+    assert_eq!(docs, [json!("src/a.txt"), json!("")]);
+}
+
+/// An agent's name holds no control character (`SPEC-0323` v15 behaviour 80, AK-52).
+#[test]
+fn agent_names_hold_no_control_characters() {
+    let dir = scratch("agent-names");
+    let (clk, _) = clock();
+    let (b, _rooms) = make_backend(&dir, clk);
+    let own = owner(&b, &dir);
+    own.call("room.create", json!({})).unwrap();
+    let agent = owner(&b, &dir);
+    let long = "a".repeat(65);
+    for name in [
+        "",
+        "Claude\r",
+        "Cl\u{1b}[31maude",
+        "Claude\u{7f}",
+        "a>b",
+        &long,
+    ] {
+        let e = agent.call("room.join", json!({"agent": name})).unwrap_err();
+        assert_eq!(e.code, ErrorCode::Invalid, "{name:?}");
+    }
+    let j = agent
+        .call("room.join", json!({"agent": "Claude Code"}))
+        .unwrap();
+    assert_eq!(j["role"], "editor");
+}
+
+/// Guests see no ports of the host; members do (`SPEC-0323` v15 behaviour 81, AK-53).
+#[test]
+fn guests_see_no_ports() {
+    let dir = scratch("guest-ports");
+    let (clk, _) = clock();
+    let (b, _rooms) = make_backend(&dir, clk);
+    b.register(
+        "port",
+        "port.list",
+        Right::View,
+        Arc::new(|_| Ok(json!({"ports": [{"port": 8080, "command": "app"}]}))),
+    );
+    let (mut own, link) = room_with_link(&b, &dir, "viewer");
+    let anon = own
+        .call(
+            "room.share",
+            json!({"audience": "anonymous", "ttl_seconds": 3600}),
+        )
+        .unwrap();
+    let mut bob = device(&b, &dir, "bob", &Right::ALL);
+    join(&bob, &link);
+    let mut guest = device(&b, &dir, "visitor", &Right::ALL);
+    guest
+        .call("room.join", json!({"link": anon["link"]}))
+        .unwrap();
+    let (to_owner, to_bob, to_guest) = (
+        own.listen_host("port."),
+        bob.listen_host("port."),
+        guest.listen_host("port."),
+    );
+    b.broadcast("port.detected", json!({"port": 8080, "command": "app"}));
+    let (mut owner_heard, mut bob_heard) = (false, false);
+    assert!(wait(Duration::from_secs(3), || {
+        own.pump(Duration::from_millis(10));
+        bob.pump(Duration::from_millis(10));
+        owner_heard |= to_owner.try_recv().is_ok();
+        bob_heard |= to_bob.try_recv().is_ok();
+        owner_heard && bob_heard
+    }));
+    guest.pump(Duration::from_millis(100));
+    assert!(to_guest.try_recv().is_err(), "a guest heard of a port");
+    assert_eq!(
+        guest.call("port.list", json!({})).unwrap_err().code,
+        ErrorCode::NotGranted
+    );
+    assert_eq!(
+        bob.call("port.list", json!({})).unwrap()["ports"][0]["port"],
+        8080
+    );
+}
+
+/// Undo and redo per person survive a restart of the backend: the room lives without anyone in
+/// it, and a person's undo still takes back their own work from before (`SPEC-0323` v16
+/// behaviour 82, AK-54).
+#[test]
+fn undo_per_person_survives_a_restart() {
+    let dir = scratch("undo-restart");
+    write(&dir, "a.txt", "base\n");
+    write(&dir, "b.txt", "other\n");
+    let (clk, _) = clock();
+    let (b, rooms) = make_backend(&dir, clk.clone());
+    let (own, link) = room_with_link(&b, &dir, "editor");
+    let bob = device(&b, &dir, "bob", &editor_rights());
+    join(&bob, &link);
+    let put_in = |c: &ClientSession, path: &str, text: &str| {
+        c.call(
+            "room.apply",
+            json!({"changes": [{"kind": "edit", "path": path, "ops": [{"at": 0, "insert": text}]}]}),
+        )
+        .unwrap();
+    };
+    let put = |c: &ClientSession, text: &str| put_in(c, "a.txt", text);
+    put_in(&own, "b.txt", "0 ");
+    put(&own, "1 ");
+    put(&bob, "B ");
+    put(&own, "2 ");
+    own.call("room.undo", json!({})).unwrap();
+    assert_eq!(b.document("a.txt").unwrap().text, "B 1 base\n");
+    b.autosave_room();
+    rooms.flush(&b);
+    // Everyone leaves and the backend ends; the room stays on disk.
+    let (mut own, mut bob) = (own, bob);
+    own.drop_connection();
+    bob.drop_connection();
+    drop((own, bob, b, rooms));
+    std::thread::sleep(Duration::from_millis(600));
+    // While no backend watches, b.txt changes from outside.
+    write(&dir, "b.txt", "rewritten\n");
+
+    let (b2, _r2) = make_backend(&dir, clk);
+    let own = owner(&b2, &dir);
+    let bob = device(&b2, &dir, "bob", &editor_rights());
+    // The owner's redo brings back what the undo took before the restart.
+    let r = own.call("room.redo", json!({})).unwrap();
+    assert_eq!(r["changes"], 1, "{r}");
+    assert_eq!(b2.document("a.txt").unwrap().text, "2 B 1 base\n");
+    // Two undos take back the owner's two changes, bob's stays.
+    own.call("room.undo", json!({})).unwrap();
+    own.call("room.undo", json!({})).unwrap();
+    assert_eq!(b2.document("a.txt").unwrap().text, "B base\n");
+    // The next step is the owner's change of b.txt, which changed while nobody watched: the undo
+    // is refused rather than guessed, and nothing changes.
+    let e = own.call("room.undo", json!({})).unwrap_err();
+    assert_eq!(e.code, ErrorCode::Conflict, "{e:?}");
+    assert_eq!(read(&dir, "b.txt"), "rewritten\n");
+    assert_eq!(b2.document("a.txt").unwrap().text, "B base\n");
+    // Bob's undo takes back only his.
+    bob.call("room.undo", json!({})).unwrap();
+    assert_eq!(b2.document("a.txt").unwrap().text, "base\n");
+    // The history names what each step reversed.
+    let log = entries(&own, 0);
+    assert!(log.iter().any(|e| e["undo_of"].is_u64()), "{log:?}");
+    assert!(log.iter().any(|e| e["redo_of"].is_u64()), "{log:?}");
+}

@@ -178,7 +178,7 @@ impl WorkbenchView {
                 icons.of_open(path, e.revision(), || e.state.buffer.text())
             }
             // A remote project's files are not on this machine's disk.
-            None if self.remote_project.is_some() => plain(),
+            None if self.files_elsewhere() => plain(),
             None => {
                 icons.closed(path);
                 icons.of_file(path, std::time::Instant::now())
@@ -189,7 +189,7 @@ impl WorkbenchView {
     /// What decided the language of the local file `path`, kept for a second (`SPEC-0004` v6
     /// behaviour 15); `None` in a remote project, whose files are not on this machine.
     fn file_type_icon(&self, path: &Path) -> Option<crate::file_type_icons::FileTypeIcon> {
-        if self.remote_project.is_some() || !path.is_absolute() {
+        if self.files_elsewhere() || !path.is_absolute() {
             return None;
         }
         Some(
@@ -346,7 +346,7 @@ impl WorkbenchView {
         let d = source.read(cx).decorations();
         twin.update(cx, |t, cx| t.set_decorations(d, cx));
         // Its own check of the project's unused declarations (SPEC-0098 v12 behaviour 26).
-        if !source.read(cx).is_remote_document() && self.remote_project.is_none() {
+        if !self.files_elsewhere() && !super::is_library_source(path) {
             let root = self.root.clone();
             twin.update(cx, |t, cx| t.set_project_root(&root, cx));
         }
@@ -489,7 +489,7 @@ impl WorkbenchView {
 
     /// `path` as the tabs hold it: canonical; for a file that is gone (renamed, moved, deleted)
     /// its canonical folder with its name.
-    fn canonical_or_gone(path: &Path) -> PathBuf {
+    pub(super) fn canonical_or_gone(path: &Path) -> PathBuf {
         path.canonicalize().unwrap_or_else(|_| {
             match (
                 path.parent().and_then(|d| d.canonicalize().ok()),
@@ -513,6 +513,9 @@ impl WorkbenchView {
         cx: &mut Context<Self>,
     ) -> bool {
         let to = &to.canonicalize().unwrap_or(to.to_path_buf());
+        if self.store_document(to) {
+            return self.store_tabs_follow(from, to, window, cx);
+        }
         let gone = Self::canonical_or_gone(from);
         let mut moved: Vec<(PathBuf, PathBuf, Vec<GroupId>)> = Vec::new();
         for (gid, old) in self.tabs_under(from) {
@@ -1123,7 +1126,7 @@ impl WorkbenchView {
             return;
         };
         let path = closed.path.clone();
-        if !path.exists() && self.remote_project.is_none() {
+        if !path.exists() && !self.files_elsewhere() {
             self.status = Some(format!("{} no longer exists", path.display()));
             cx.notify();
             return;
@@ -1723,7 +1726,7 @@ impl WorkbenchView {
     /// Writes the editor area to `.ferris-idea/editor-tabs.json` (not for a remote project, whose
     /// files live on the host).
     pub(super) fn save_editors(&self) {
-        if self.editors_restored && self.remote_project.is_none() {
+        if self.editors_restored && !self.files_elsewhere() {
             let _ = self.saved_editors().save(&self.root);
         }
     }
@@ -1735,7 +1738,7 @@ impl WorkbenchView {
             return;
         }
         self.editors_restored = true;
-        if self.remote_project.is_some() {
+        if self.files_elsewhere() {
             return;
         }
         let Some(saved) = SavedEditors::load(&self.root) else {

@@ -162,11 +162,27 @@ fn config(host_key: russh::keys::PrivateKey, classical: bool) -> Config {
         // Shared connections (`ControlPersist`) idle between calls; the client ends them.
         inactivity_timeout: None,
         nodelay: true,
-        // russh's other defaults are already narrower than OpenSSH's (no SHA-1 MAC, no CBC); the
-        // test's keys are Ed25519, so nothing else is offered for keys either.
+        // Ciphers and MACs are pinned to russh 0.65's defaults, narrower than OpenSSH's (no SHA-1
+        // MAC, no CBC), so a change of russh's defaults offers nothing weaker; the test's keys are
+        // Ed25519, so nothing else is offered for keys either.
         preferred: russh::Preferred {
             kex: kexes.into(),
             key: vec![russh::keys::Algorithm::Ed25519].into(),
+            cipher: vec![
+                russh::cipher::CHACHA20_POLY1305,
+                russh::cipher::AES_256_GCM,
+                russh::cipher::AES_256_CTR,
+                russh::cipher::AES_192_CTR,
+                russh::cipher::AES_128_CTR,
+            ]
+            .into(),
+            mac: vec![
+                russh::mac::HMAC_SHA512_ETM,
+                russh::mac::HMAC_SHA256_ETM,
+                russh::mac::HMAC_SHA512,
+                russh::mac::HMAC_SHA256,
+            ]
+            .into(),
             ..Default::default()
         },
         ..Default::default()

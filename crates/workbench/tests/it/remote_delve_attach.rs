@@ -3,7 +3,8 @@
 //! (in-process) host's loopback. The session stops at a breakpoint set in the stand-in folder,
 //! the console says what Stop does to the server before the stop, Resume reaches the next round,
 //! and Stop detaches: the program keeps running and the console says the server stays up. Skipped
-//! without `go` and `dlv` (`FERRIS_IDEA_REQUIRE_TOOLS` makes that fail).
+//! without `go` and `dlv` (`FERRIS_IDEA_REQUIRE_TOOLS` makes that fail). SPEC-0322 behaviour 12:
+//! a container port published on every interface is refused with the host's fix.
 
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader};
@@ -26,7 +27,8 @@ func main() {
 \t_ = os.WriteFile(\"pid\", []byte(fmt.Sprint(os.Getpid())), 0o600)
 \tfor i := 0; i < 6000; i++ {
 \t\tn := i * 2
-\t\t_ = os.WriteFile(\"count\", []byte(fmt.Sprint(i)), 0o600)
+\t\t_ = os.WriteFile(\"count.tmp\", []byte(fmt.Sprint(i)), 0o600)
+\t\t_ = os.Rename(\"count.tmp\", \"count\")
 \t\ttime.Sleep(20 * time.Millisecond)
 \t\t_ = n
 \t}
@@ -34,7 +36,7 @@ func main() {
 ";
 
 /// Line of `time.Sleep(…)` in [`SERVER`].
-const SLEEP: u64 = 14;
+const SLEEP: u64 = 15;
 
 const WAIT: Duration = Duration::from_secs(60);
 
@@ -114,7 +116,9 @@ fn delve_server(project: &Path) -> (Server, u16) {
     (server, port)
 }
 
-/// The loop's round, as the program last wrote it.
+/// The loop's round, as the program last wrote it. The program renames a whole file over
+/// `count`: `os.WriteFile` alone truncates before it writes, and a read between the two found an
+/// empty file, round 0, while the program ran on.
 fn round(project: &Path) -> u64 {
     std::fs::read_to_string(project.join("count"))
         .ok()
@@ -279,9 +283,98 @@ fn the_window_attaches_to_a_headless_delve_server_on_the_host() {
     );
     let before = round(&project);
     std::thread::sleep(Duration::from_millis(600));
-    assert!(round(&project) > before, "the program does not run on");
+    let after = round(&project);
+    assert!(
+        after > before,
+        "the program does not run on: {before} -> {after}"
+    );
 
     live.disconnect();
     drop(server);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// SPEC-0322 behaviour 12 through the window's debug path: attaching to a container whose debug
+/// port is published on every interface fails, and what the window says carries the host's fix,
+/// `-p 127.0.0.1:<port>:<port>`. The host's `docker` is a stand-in that answers `inspect`.
+#[test]
+fn an_open_container_port_is_refused_with_the_fix() {
+    use std::os::unix::fs::PermissionsExt;
+
+    use ferris_idea_remote::{LiveProject, Timing, inprocess::InProcessProject};
+    let dir = std::env::temp_dir().join(format!("ferris-idea-wb-rdock-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("project")).unwrap();
+    std::fs::create_dir_all(dir.join("stand-in")).unwrap();
+    let dir = dir.canonicalize().unwrap();
+    let docker = dir.join("docker");
+    std::fs::write(
+        &docker,
+        "#!/bin/sh\ncat <<'EOF'\n[{\"NetworkSettings\": {\"Ports\": {\"5678/tcp\": \
+         [{\"HostIp\": \"0.0.0.0\", \"HostPort\": \"5678\"}]}}, \"Mounts\": []}]\nEOF\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&docker, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let program = docker.to_string_lossy().into_owned();
+    let setup: ferris_idea_remote::inprocess::Setup = std::sync::Arc::new(move |b| {
+        ferris_idea_host::bind(
+            b,
+            ferris_idea_host::HostOptions {
+                language_servers: false,
+                docker_program: Some(program.clone()),
+                ..ferris_idea_host::HostOptions::default()
+            },
+        );
+    });
+    let opened = InProcessProject::open_with(
+        "docker-host",
+        &dir.join("project"),
+        &dir.join("state"),
+        Duration::from_secs(600),
+        None,
+        Duration::ZERO,
+        Some(setup),
+    )
+    .unwrap();
+    let live = LiveProject::start(Box::new(opened), Timing::default());
+    let attach = serde_json::json!({ "kind": "docker", "container": "api", "port": 5678 });
+    let debug = Controller::start(Launch {
+        kind: Kind::of_runtime(Runtime::Python),
+        adapter: Vec::new(),
+        interpreter: None,
+        program: PathBuf::from("docker:api:5678"),
+        args: Vec::new(),
+        cwd: PathBuf::new(),
+        env: BTreeMap::new(),
+        breakpoints: BTreeMap::new(),
+        prepare: String::new(),
+        special: Default::default(),
+        attach: None,
+        browser: None,
+        remote: Some(ferris_idea_workbench::RemoteLaunch {
+            live: live.clone(),
+            stand_in: dir.join("stand-in"),
+            root: String::new(),
+            attach: Some(attach),
+            target_root: None,
+        }),
+    });
+    let t0 = Instant::now();
+    let why = loop {
+        assert!(t0.elapsed() < WAIT, "the attach neither failed nor started");
+        if let Some(why) = debug.poll().into_iter().find_map(|u| match u {
+            Update::Failed(why) => Some(why),
+            Update::Stopped { .. } | Update::Running => panic!("attached to an open port: {u:?}"),
+            _ => None,
+        }) {
+            break why;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert!(
+        why.contains("published on every interface") && why.contains("-p 127.0.0.1:5678:5678"),
+        "{why}"
+    );
+    live.disconnect();
     let _ = std::fs::remove_dir_all(&dir);
 }

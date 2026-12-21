@@ -129,6 +129,21 @@ enum Row {
     Recent(ferris_idea_remote::RecentRemote),
     /// Open the folder shown as a remote project.
     OpenHere(String),
+    /// This computer, `local://` (`SPEC-0317` v16.1 detail 13): a folder here through a backend in
+    /// the window's process.
+    ThisComputer,
+}
+
+/// The text of the This Computer row of Remote Development.
+pub const THIS_COMPUTER_ROW: &str = "This Computer  local://";
+
+/// What choosing This Computer puts into the field: the host and this user's home folder, for the
+/// folder to be typed after it (`SPEC-0317` v16.1 detail 13).
+pub fn this_computer_field() -> String {
+    let home = std::env::var_os("HOME")
+        .map(|h| h.to_string_lossy().trim_end_matches('/').to_owned())
+        .unwrap_or_default();
+    format!("{} {home}/", ferris_idea_remote::local::LOCAL)
 }
 
 /// An entry of the Remote Host list being dragged (`SPEC-0253` v4 behaviour 10): its path on
@@ -266,6 +281,7 @@ fn row_label(r: &Row) -> String {
         Row::Config(name, command) => format!("▶ {name}  {command}"),
         Row::Recent(r) => format!("Recent: {}  {}", r.label(), r.folder),
         Row::OpenHere(folder) => format!("Open {folder} as a remote project"),
+        Row::ThisComputer => THIS_COMPUTER_ROW.into(),
     }
 }
 
@@ -583,6 +599,8 @@ impl RemoteView {
                 .iter()
                 .cloned()
                 .map(Row::Recent)
+                // Remote Development offers this computer before the SSH hosts (v16.1 detail 13).
+                .chain(self.project_mode.then_some(Row::ThisComputer))
                 .chain(self.hosts.iter().cloned().map(Row::Host))
                 .collect(),
             Some((_, path)) => {
@@ -1083,6 +1101,11 @@ impl RemoteView {
                 } else {
                     match (self.rows.get(self.selected).cloned(), current) {
                         (Some(Row::Host(h)), _) => cx.emit(RemoteEvent::Connect(h.alias)),
+                        (Some(Row::ThisComputer), _) => {
+                            self.set_field(&this_computer_field(), cx);
+                            self.error = None;
+                            cx.emit(RemoteEvent::FocusField);
+                        }
                         (Some(Row::Recent(r)), _) => {
                             cx.emit(RemoteEvent::OpenProject(r.host, r.folder))
                         }
@@ -2103,6 +2126,10 @@ mod tests {
             row_text(&Row::OpenHere("/srv/app".into())),
             "Open /srv/app as a remote project"
         );
+        // This Computer (SPEC-0317 v16.1 detail 13).
+        assert_eq!(row_text(&Row::ThisComputer), "This Computer  local://");
+        assert!(this_computer_field().starts_with("local:// "));
+        assert!(this_computer_field().ends_with('/'));
     }
 
     #[test]

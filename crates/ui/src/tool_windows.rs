@@ -237,10 +237,16 @@ pub enum ToolWindow {
     Tickets,
     /// Cockpit: the project's KPI tiles (`SPEC-0351` v2 behaviour 21).
     Cockpit,
+    /// Memory: what agents keep between sessions (`SPEC-0343` v2 behaviour 17).
+    Memory,
     /// Change Sets: agents' proposed edits to review (`SPEC-0340` v3 behaviour 35).
     ChangeSets,
+    /// Session History: agents' recorded sessions (`SPEC-0344` v2 behaviour 17).
+    SessionHistory,
     /// Notifications: the status bar's notes of this window (`SPEC-0061` v17 behaviour 64).
     Notifications,
+    /// Knowledge: the project's knowledge graph (`SPEC-0372` v1.3 behaviour 33).
+    Knowledge,
 }
 
 impl ToolWindow {
@@ -248,7 +254,7 @@ impl ToolWindow {
     /// Control, Problems, Terminal, Services at the bottom), then Run and Debug, which register when
     /// they first exist (`SPEC-0061` v4 behaviour 13); then Structure and the former panels outside
     /// the layout (v7 behaviours 42 and 43).
-    pub const ALL: [ToolWindow; 27] = [
+    pub const ALL: [ToolWindow; 30] = [
         ToolWindow::Project,
         ToolWindow::Commit,
         ToolWindow::Git,
@@ -274,8 +280,12 @@ impl ToolWindow {
         ToolWindow::Todo,
         ToolWindow::Tickets,
         ToolWindow::Cockpit,
+        ToolWindow::Memory,
         ToolWindow::ChangeSets,
         ToolWindow::Notifications,
+        // After Notifications, which keeps its `N` in the Switcher (SPEC-0059 behaviour 27b).
+        ToolWindow::SessionHistory,
+        ToolWindow::Knowledge,
     ];
 
     /// The former panels outside the layout, with their own header row (`SPEC-0061` v7 behaviour
@@ -323,7 +333,10 @@ impl ToolWindow {
             ToolWindow::Todo => "todo",
             ToolWindow::Tickets => "tickets",
             ToolWindow::Cockpit => "cockpit",
+            ToolWindow::Memory => "memory",
+            ToolWindow::Knowledge => "knowledge",
             ToolWindow::ChangeSets => "change_sets",
+            ToolWindow::SessionHistory => "session_history",
             ToolWindow::Notifications => "notifications",
         }
     }
@@ -363,7 +376,10 @@ impl ToolWindow {
             ToolWindow::Todo => "TODO",
             ToolWindow::Tickets => "Tickets",
             ToolWindow::Cockpit => "Cockpit",
+            ToolWindow::Memory => "Memory",
+            ToolWindow::Knowledge => "Knowledge",
             ToolWindow::ChangeSets => "Change Sets",
+            ToolWindow::SessionHistory => "Session History",
             ToolWindow::Notifications => "Notifications",
         }
     }
@@ -396,7 +412,10 @@ impl ToolWindow {
             ToolWindow::Todo => "ActivateTODOToolWindow",
             ToolWindow::Tickets => "FerrisIDEA.Tickets",
             ToolWindow::Cockpit => "FerrisIDEA.Cockpit",
+            ToolWindow::Memory => "FerrisIDEA.Memory",
+            ToolWindow::Knowledge => "FerrisIDEA.Knowledge",
             ToolWindow::ChangeSets => "FerrisIDEA.ChangeSets",
+            ToolWindow::SessionHistory => "FerrisIDEA.SessionHistory",
             ToolWindow::Notifications => "ActivateNotificationsToolWindow",
         }
     }
@@ -433,8 +452,14 @@ impl ToolWindow {
             ToolWindow::Tickets => "ferris-idea/groupBy",
             // The bundled icons have none for a cockpit (SPEC-0351 v2 behaviour 21).
             ToolWindow::Cockpit => "ferris-idea/diagram",
+            // The bundled icons have none for memory (SPEC-0343 v2 behaviour 17).
+            ToolWindow::Memory => "ferris-idea/annotation",
+            // The bundled icons have none for a knowledge graph (SPEC-0372 v1.3 behaviour 33).
+            ToolWindow::Knowledge => "ferris-idea/diagram",
             // The open icon of a commit's changes (SPEC-0340 v3 behaviour 35).
             ToolWindow::ChangeSets => "toolwindows/commit",
+            // The own history icon (SPEC-0344 v2 behaviour 17).
+            ToolWindow::SessionHistory => "ferris-idea/history",
             // SPEC-0061 v17 behaviour 64.
             ToolWindow::Notifications => "toolwindows/notifications",
         }
@@ -500,7 +525,10 @@ impl ToolWindow {
                 | ToolWindow::Todo
                 | ToolWindow::Tickets
                 | ToolWindow::Cockpit
+                | ToolWindow::Memory
+                | ToolWindow::Knowledge
                 | ToolWindow::ChangeSets
+                | ToolWindow::SessionHistory
         )
     }
 
@@ -518,7 +546,7 @@ impl ToolWindow {
 /// 51): Project and Commit, Structure; Git, Problems, Terminal, Services, Run, Debug, Find and
 /// Find in Files at the bottom; Notifications (v17 behaviour 64), AI Chat, Database and Build on
 /// the right; then the windows off the sidebar.
-pub const DEFAULT_ORDER: [ToolWindow; 27] = [
+pub const DEFAULT_ORDER: [ToolWindow; 30] = [
     ToolWindow::Project,
     ToolWindow::Commit,
     ToolWindow::Structure,
@@ -545,7 +573,10 @@ pub const DEFAULT_ORDER: [ToolWindow; 27] = [
     ToolWindow::Todo,
     ToolWindow::Tickets,
     ToolWindow::Cockpit,
+    ToolWindow::Memory,
     ToolWindow::ChangeSets,
+    ToolWindow::SessionHistory,
+    ToolWindow::Knowledge,
 ];
 
 /// Version written into the layout file since `SPEC-0061` v10; files without it may be
@@ -660,7 +691,10 @@ impl ToolWindow {
             | ToolWindow::Bookmarks
             | ToolWindow::Tickets
             | ToolWindow::Cockpit
-            | ToolWindow::ChangeSets => shared(None, &[]),
+            | ToolWindow::Memory
+            | ToolWindow::Knowledge
+            | ToolWindow::ChangeSets
+            | ToolWindow::SessionHistory => shared(None, &[]),
             // Clear All in the row below the header (SPEC-0061 v17 behaviour 64).
             ToolWindow::Notifications => shared(None, &["clear_all"]),
             // The former panels keep their own header row; Options and Hide sit at its right
@@ -1885,7 +1919,10 @@ mod tests {
                 Todo,
                 Tickets,
                 Cockpit,
-                ChangeSets
+                Memory,
+                ChangeSets,
+                SessionHistory,
+                Knowledge
             ]
         );
         // SPEC-0061 v10 behaviour 51: AI Chat, Database and Build on the right.

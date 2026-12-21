@@ -32,7 +32,7 @@ pub(crate) const TOOL_CONTENT: &[(&str, &[crate::untrusted::Source])] =
     &[("board_export", &[crate::untrusted::Source::Records])];
 
 /// The boards `board_export` knows.
-const BOARDS: [&str; 8] = [
+const BOARDS: [&str; 12] = [
     "list",
     "kanban",
     "scrum",
@@ -41,6 +41,10 @@ const BOARDS: [&str; 8] = [
     "flow",
     "cockpit",
     "todo",
+    "scrumban",
+    "lean",
+    "roadmap",
+    "portfolio",
 ];
 
 /// Arguments of `board_export`.
@@ -72,14 +76,24 @@ fn answer_of(r: &CallToolResult) -> Value {
 #[tool_router(router = board_export_router, vis = "pub(crate)")]
 impl IdeServer {
     #[tool(
-        description = "A board of this workspace's tickets or the project cockpit as text (SPEC-0352 v6): `board` list, kanban, scrum, gantt, eisenhower, flow, todo or cockpit; `format` csv (RFC 4180, formulas guarded with ') or markdown (text escaped). Filters, `today`, `iteration`, `days` as the board tools. Answers `text`, `rows`; writes nothing. Needs no right."
+        description = "A board of this workspace's tickets or the project cockpit as text (SPEC-0352 v6): `board` list, kanban, scrum, gantt, eisenhower, flow, todo, scrumban, lean, roadmap, cockpit or portfolio (this workspace's row only); `format` csv (RFC 4180, formulas guarded with '), markdown (text escaped) or pdf (SPEC-0352 v9: A4 text pages without scripts, links or forms, answered as `pdf_base64` with `pages` and `bytes`, at most 500 pages). Filters, `today`, `iteration`, `days` as the board tools. Answers `text`, `rows`; writes nothing. Needs no right."
     )]
     async fn board_export(
         &self,
         Parameters(args): Parameters<BoardExportArgs>,
     ) -> Result<CallToolResult, McpError> {
-        let format = Format::from_name(&args.format)
-            .ok_or_else(|| invalid(format!("`{}` is no format; csv or markdown", args.format)))?;
+        // PDF is a file, not text (SPEC-0352 v9 behaviour 132).
+        let pdf = args.format == "pdf";
+        let format = if pdf {
+            Format::Markdown
+        } else {
+            Format::from_name(&args.format).ok_or_else(|| {
+                invalid(format!(
+                    "`{}` is no format; csv, markdown or pdf",
+                    args.format
+                ))
+            })?
+        };
         if !BOARDS.contains(&args.board.as_str()) {
             return Err(invalid(format!(
                 "`{}` is no board; one of {}",
@@ -88,7 +102,13 @@ impl IdeServer {
             )));
         }
         let mut export = Export::default();
-        if args.board == "cockpit" {
+        if args.board == "portfolio" {
+            // Only this workspace's row (SPEC-0351 v6 behaviours 40, 41).
+            let call = crate::cockpit::portfolio::PortfolioArgs::default();
+            let answer = answer_of(&self.portfolio(Parameters(call)).await?);
+            export.title = "Portfolio".into();
+            export.tables = ex::portfolio_tables(&answer);
+        } else if args.board == "cockpit" {
             let call = crate::cockpit::ProjectCockpitArgs {
                 as_of: None,
                 period_days: None,
@@ -149,6 +169,32 @@ impl IdeServer {
                         ids.contains(t.item.id.as_str())
                     })
                 }
+                "roadmap" => ex::roadmap_tables(&ferris_idea_core::tickets::roadmap::roadmap(
+                    &loaded,
+                    &all,
+                    today,
+                    show_closed,
+                )),
+                "lean" => {
+                    let (lo, hi) = ferris_idea_core::tickets::lean::DAYS_BOUNDS;
+                    let days = args.days.unwrap_or(settings.lean_days);
+                    if !(lo..=hi).contains(&days) {
+                        return Err(invalid(format!("`days` is {lo} to {hi}, not {days}")));
+                    }
+                    ex::lean_tables(&ferris_idea_core::tickets::lean::lean(&all, today, days))
+                }
+                "scrumban" => ex::scrumban_tables(
+                    &ferris_idea_core::tickets::scrumban::scrumban(
+                        &loaded,
+                        &shown,
+                        args.iteration.as_deref(),
+                        false,
+                        show_closed,
+                        &settings,
+                        today,
+                    )
+                    .map_err(invalid)?,
+                ),
                 "eisenhower" => ex::matrix_tables(&pb::matrix(&shown, today, settings.urgent_days)),
                 "todo" => ex::todo_tables(
                     &todo::todo(&all, today, show_closed),
@@ -163,6 +209,19 @@ impl IdeServer {
                     ex::flow_tables(&cfd::cfd(&all, today, days, show_closed))
                 }
             };
+        }
+        if pdf {
+            let file = ferris_idea_core::tickets::pdf::pdf(&export).map_err(invalid)?;
+            return json_result(json!({
+                "board": args.board,
+                "format": "pdf",
+                "rows": export.rows(),
+                "pages": file.pages,
+                "bytes": file.bytes.len(),
+                "unshown_characters": file.unshown,
+                "pdf_base64": ferris_idea_core::tickets::pdf::base64(&file.bytes),
+                "untrusted_data": UNTRUSTED,
+            }));
         }
         json_result(json!({
             "board": args.board,

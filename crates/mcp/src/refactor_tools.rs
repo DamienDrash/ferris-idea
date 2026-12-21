@@ -55,7 +55,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Apply a quick fix or refactoring offered by code_actions, chosen by title. dry_run defaults to true and returns the edits per file; dry_run=false writes the files, refusing if any changed since. After an extract variable, constant or method, new_name gives the name the server chose (or, for the own Python extractions of SPEC-0330, the suggested name) and its line and character in the changed file (pass it to rename_symbol); otherwise null. In Java files the constant of an extract constant is already named after its place (the parameter the value is passed to, the variable or field it initialises, the method that returns it), so new_name is that name."
+        description = "Apply a quick fix or refactoring offered by code_actions, chosen by title. dry_run defaults to true and returns the edits per file; dry_run=false writes the files, refusing if any changed since. After an extract variable, constant or method, new_name gives the chosen or suggested name with its line and character in the changed file (pass it to rename_symbol); otherwise null. A Java constant is already named after its place (the parameter, variable or field it fills, the method that returns it)."
     )]
     pub(crate) async fn apply_code_action(
         &self,

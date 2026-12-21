@@ -185,6 +185,8 @@ pub struct Backend {
     input: ChildStdin,
     output: BufReader<ChildStdout>,
     next_id: u64,
+    /// The `_meta` of every request of revision `2026-07-28`; `None` in a session.
+    meta: Option<serde_json::Value>,
     /// Name and version the backend reported.
     pub server: String,
     /// Its tools: name and description.
@@ -201,7 +203,7 @@ impl Backend {
             None => quote(path),
         };
         let line = format!("exec {program} mcp {}", quote(folder));
-        let mut child = remote
+        let child = remote
             .command()?
             .arg(line)
             .stdin(Stdio::piped())
@@ -209,6 +211,13 @@ impl Backend {
             .stderr(Stdio::null())
             .spawn()
             .map_err(|e| RemoteError::NoSsh(e.to_string()))?;
+        Self::over(child)
+    }
+
+    /// Speaks MCP with the started backend `child` and reads its tools: revision `2026-07-28`
+    /// without a session when `server/discover` offers it, else a session of `2025-03-26` as
+    /// before (`SPEC-0221` v7 behaviours 25 and 26).
+    fn over(mut child: Child) -> Result<Self, RemoteError> {
         let input = child
             .stdin
             .take()
@@ -224,27 +233,44 @@ impl Backend {
             input,
             output,
             next_id: 0,
+            meta: None,
             server: String::new(),
             tools: Vec::new(),
         };
-        let init = b.request(
-            "initialize",
-            serde_json::json!({
-                "protocolVersion": "2025-03-26",
-                // The backend's tools are listed for others: all of them (SPEC-0006 v58
-                // behaviour 18); a backend before v58 lists all anyway.
-                "capabilities": {"experimental": {"ferris-idea/tools": {"groups": ["all"]}}},
-                "clientInfo": {"name": "ferris-idea-remote", "version": env!("CARGO_PKG_VERSION")},
-            }),
-        )?;
+        // The backend's tools are listed for others: all of them (SPEC-0006 v58 behaviour 18); a
+        // backend before v58 lists all anyway.
+        let capabilities =
+            serde_json::json!({"experimental": {"ferris-idea/tools": {"groups": ["all"]}}});
+        let info =
+            serde_json::json!({"name": "ferris-idea-remote", "version": env!("CARGO_PKG_VERSION")});
+        let meta = serde_json::json!({
+            "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+            "io.modelcontextprotocol/clientCapabilities": capabilities,
+            "io.modelcontextprotocol/clientInfo": info,
+        });
+        let discovered = b.exchange("server/discover", serde_json::json!({"_meta": meta}))?;
+        let offered = discovered["result"]["supportedVersions"]
+            .as_array()
+            .is_some_and(|v| v.iter().any(|s| s == "2026-07-28"));
+        let server_info = if offered {
+            b.meta = Some(meta);
+            discovered["result"]["_meta"]["io.modelcontextprotocol/serverInfo"].clone()
+        } else {
+            let init = b.request(
+                "initialize",
+                serde_json::json!({"protocolVersion": "2025-03-26",
+                    "capabilities": capabilities, "clientInfo": info}),
+            )?;
+            b.notify("notifications/initialized")?;
+            init["serverInfo"].clone()
+        };
         b.server = format!(
             "{} {}",
-            init["serverInfo"]["name"].as_str().unwrap_or("?"),
-            init["serverInfo"]["version"].as_str().unwrap_or("")
+            server_info["name"].as_str().unwrap_or("?"),
+            server_info["version"].as_str().unwrap_or("")
         )
         .trim()
         .to_owned();
-        b.notify("notifications/initialized")?;
         let list = b.request("tools/list", serde_json::json!({}))?;
         b.tools = list["tools"]
             .as_array()
@@ -274,8 +300,27 @@ impl Backend {
         self.send(&serde_json::json!({"jsonrpc": "2.0", "method": method}))
     }
 
-    /// Sends a request and waits for its answer (other messages are skipped).
+    /// Sends a request, with the client's `_meta` without a session, and waits for its result or
+    /// error.
     fn request(
+        &mut self,
+        method: &str,
+        mut params: serde_json::Value,
+    ) -> Result<serde_json::Value, RemoteError> {
+        if let (Some(meta), Some(p)) = (&self.meta, params.as_object_mut()) {
+            p.insert("_meta".into(), meta.clone());
+        }
+        let msg = self.exchange(method, params)?;
+        if let Some(e) = msg.get("error") {
+            return Err(RemoteError::Failed(
+                e["message"].as_str().unwrap_or("error").to_owned(),
+            ));
+        }
+        Ok(msg["result"].clone())
+    }
+
+    /// Sends a request and waits for the whole response (other messages are skipped).
+    fn exchange(
         &mut self,
         method: &str,
         params: serde_json::Value,
@@ -300,15 +345,9 @@ impl Backend {
             let Ok(msg) = serde_json::from_str::<serde_json::Value>(line.trim()) else {
                 continue;
             };
-            if msg["id"].as_u64() != Some(id) {
-                continue;
+            if msg["id"].as_u64() == Some(id) {
+                return Ok(msg);
             }
-            if let Some(e) = msg.get("error") {
-                return Err(RemoteError::Failed(
-                    e["message"].as_str().unwrap_or("error").to_owned(),
-                ));
-            }
-            return Ok(msg["result"].clone());
         }
     }
 
@@ -450,6 +489,70 @@ mod tests {
         );
         assert!(local_platform().contains(' '));
         assert_eq!(Installed::Uploaded("$HOME/x".into()).path(), "$HOME/x");
+    }
+
+    /// A stand-in backend: `sh` answering each request line by `script` (a `case` on the line),
+    /// with the request's id in `$id`; it logs every line to `log`.
+    #[cfg(unix)]
+    fn stand_in(script: &str, log: &Path) -> Result<Backend, RemoteError> {
+        let body = format!(
+            "while IFS= read -r line; do printf '%s\\n' \"$line\" >> \"$1\"; \
+             id=$(printf '%s' \"$line\" | sed -n 's/.*\"id\":\\([0-9]*\\).*/\\1/p'); \
+             [ -z \"$id\" ] && continue; case \"$line\" in {script} esac; done"
+        );
+        let child = std::process::Command::new("sh")
+            .args(["-c", &body, "sh"])
+            .arg(log)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        Backend::over(child)
+    }
+
+    /// SPEC-0221 v7 AK-23: a backend that offers `2026-07-28` lists every tool without
+    /// `initialize`, the groups `all` in the request's `_meta`; one that refuses
+    /// `server/discover` keeps a session of `2025-03-26`.
+    #[cfg(unix)]
+    #[test]
+    fn the_backend_speaks_2026_07_28_or_keeps_a_session() {
+        let dir = std::env::temp_dir().join(format!("ferris-idea-backend-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let answer = |body: &str| format!("echo '{{\"jsonrpc\":\"2.0\",\"id\":'$id',{body}}}';;");
+        // The keys of `_meta` may come in any order.
+        let refused = answer(r#""error":{"code":-32600,"message":"no _meta"}"#);
+        let new = format!(
+            "*server/discover*) {} *tools/list*) case \"$line\" in *'\"groups\":[\"all\"]'*) \
+             case \"$line\" in *'\"io.modelcontextprotocol/protocolVersion\":\"2026-07-28\"'*) {} \
+             *) {refused} esac;; *) {refused} esac;; *) {refused}",
+            answer(
+                r#""result":{"supportedVersions":["2026-07-28","2025-03-26"],"_meta":{"io.modelcontextprotocol/serverInfo":{"name":"ferris-idea","version":"9"}}}"#
+            ),
+            answer(r#""result":{"tools":[{"name":"with_meta","description":"d"}]}"#),
+        );
+        let log = dir.join("new.log");
+        let b = stand_in(&new, &log).unwrap();
+        assert_eq!(b.server, "ferris-idea 9");
+        assert_eq!(b.tools, [("with_meta".to_owned(), "d".to_owned())]);
+        let sent = std::fs::read_to_string(&log).unwrap();
+        assert!(!sent.contains("initialize"), "{sent}");
+
+        let old = format!(
+            "*server/discover*) {} *initialize*'\"protocolVersion\":\"2025-03-26\"'*) {} *tools/list*) case \"$line\" in *_meta*) {} *) {} esac;; *) {}",
+            answer(r#""error":{"code":-32601,"message":"Method not found"}"#),
+            answer(r#""result":{"serverInfo":{"name":"ferris-idea","version":"1"}}"#),
+            answer(r#""result":{"tools":[]}"#),
+            answer(r#""result":{"tools":[{"name":"plain","description":"d"}]}"#),
+            answer(r#""error":{"code":-32600,"message":"?"}"#),
+        );
+        let log = dir.join("old.log");
+        let b = stand_in(&old, &log).unwrap();
+        assert_eq!(b.server, "ferris-idea 1");
+        assert_eq!(b.tools, [("plain".to_owned(), "d".to_owned())]);
+        let sent = std::fs::read_to_string(&log).unwrap();
+        assert!(sent.contains("notifications/initialized"), "{sent}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

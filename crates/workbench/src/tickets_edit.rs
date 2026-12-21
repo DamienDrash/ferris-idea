@@ -61,6 +61,32 @@ pub enum Edit {
         /// The rank that puts it first.
         rank: Option<String>,
     },
+    /// A card reordered by dragging: each changed item's new rank (v7 behaviour 96).
+    Rank(Vec<(String, String)>),
+    /// A card dropped on a card of another column: the move, then the ranks that put it above
+    /// that card, only once the state changed (v7 behaviour 96).
+    MoveRanked {
+        /// The item's id.
+        id: String,
+        /// The state to go to.
+        to: State,
+        /// Each changed item's new rank.
+        ranks: Vec<(String, String)>,
+    },
+    /// Save Baseline…: today's schedule under this name (v7 behaviour 113).
+    SaveBaseline {
+        /// The name, a label.
+        name: String,
+        /// The day the schedule is computed for.
+        today: ferris_idea_core::tickets::planning::Day,
+    },
+    /// Attach File…: the file the person chose (v8 behaviour 117).
+    Attach {
+        /// The item's id.
+        id: String,
+        /// The chosen file.
+        path: std::path::PathBuf,
+    },
 }
 
 /// The values of the New and Edit form (behaviours 39, 41).
@@ -297,6 +323,27 @@ pub fn change_of(before: &Draft, after: &Draft, now: &Ticket) -> Result<ItemChan
     Ok(change)
 }
 
+/// Writes one `rank` event per changed item, as the person, without a question (behaviour 97).
+fn write_ranks(
+    store: &Store,
+    ranks: &[(String, String)],
+    actor: &Actor,
+    now: u64,
+) -> Result<(), String> {
+    for (id, r) in ranks {
+        let change = ItemChange {
+            planning: ferris_idea_core::tickets::planning::PlanningChange {
+                rank: Some(Some(r.clone())),
+                ..Default::default()
+            },
+            ..ItemChange::default()
+        };
+        let plan = store.plan_update(&store.load(), id, change, actor, now)?;
+        store.apply(&plan, false)?;
+    }
+    Ok(())
+}
+
 /// Writes `edit` as `actor` at `now` (seconds) into `store`: through the model of the MCP tools
 /// with its table, guards and bounds, refusing text that looks like a secret (behaviours 38,
 /// 41). Answers the item's id; nothing is written on an error.
@@ -315,6 +362,44 @@ pub fn write(store: &Store, edit: &Edit, actor: &Actor, now: u64) -> Result<Stri
             for plan in ferris_idea_core::tickets::todo::tick(store, &loaded, id, actor, now)? {
                 store.apply(&plan, false)?;
             }
+            return Ok(id.clone());
+        }
+        Edit::Rank(ranks) => {
+            write_ranks(store, ranks, actor, now)?;
+            return Ok(String::new());
+        }
+        Edit::MoveRanked { id, to, ranks } => {
+            // A refused move writes nothing and ranks nothing.
+            let change = ItemChange {
+                state: Some(*to),
+                ..ItemChange::default()
+            };
+            let plan = store.plan_update(&loaded, id, change, actor, now)?;
+            store.apply(&plan, false)?;
+            write_ranks(store, ranks, actor, now)?;
+            return Ok(id.clone());
+        }
+        Edit::SaveBaseline { name, today } => {
+            // A new file of the store; a used name is refused, so a baseline never changes.
+            use ferris_idea_core::tickets::baseline::{self, Baseline};
+            let s = ferris_idea_core::tickets::plan_boards::schedule(&loaded, *today);
+            let b = Baseline::of(name.trim(), *today, &s)?;
+            baseline::save(store.root(), &b)?;
+            return Ok(String::new());
+        }
+        Edit::Attach { id, path } => {
+            // A person's file: no question, but never one with a secret (v8 behaviours 117, 118).
+            let (name, content) = ferris_idea_core::tickets::attachments::read_file(path)?;
+            let plan = store.plan_attach(&loaded, id, &name, content, actor, now)?;
+            if plan
+                .text()
+                .is_some_and(|t| ferris_idea_ai::context::mask_secrets(t).1 > 0)
+            {
+                return Err(format!(
+                    "`{name}` looks like it holds a secret (a password, token or key); tickets never hold secrets. Nothing was written"
+                ));
+            }
+            store.apply_attach(&plan, false)?;
             return Ok(id.clone());
         }
         Edit::Add { title, rank } => {

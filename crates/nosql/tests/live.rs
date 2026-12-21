@@ -1,8 +1,9 @@
 //! SPEC-0310 AK-5, SPEC-0311 AK-6, SPEC-0312 AK-6 against real servers. Start them with
 //! `nosql.sh start` of the reference environment and export what `nosql.sh env` prints:
 //! `FERRIS_IDEA_TEST_MONGO` / `FERRIS_IDEA_TEST_REDIS` (URLs without password) and
-//! `FERRIS_IDEA_TEST_MONGO_PASSWORD_FILE` / `FERRIS_IDEA_TEST_REDIS_PASSWORD_FILE`. Without the URLs these
-//! tests pass without doing anything.
+//! `FERRIS_IDEA_TEST_MONGO_PASSWORD_FILE` / `FERRIS_IDEA_TEST_REDIS_PASSWORD_FILE`. Without a URL a
+//! test says on stderr that it was skipped and why; with `FERRIS_IDEA_TEST_STORES_REQUIRED` set it
+//! fails instead, so a run that is meant to reach the servers cannot pass without them.
 
 use std::collections::BTreeSet;
 
@@ -13,6 +14,26 @@ use ferris_idea_nosql::{
     StoreProfile, ValueData, diff_documents, export_documents, plan_update,
 };
 
+/// The URL in `var`, or `None` after saying why the test is skipped (a failure when
+/// `FERRIS_IDEA_TEST_STORES_REQUIRED` is set).
+fn live_url(var: &str) -> Option<String> {
+    match ferris_idea_core::product_var(var) {
+        Ok(url) => Some(url),
+        Err(_) => {
+            let reason = format!(
+                "{var} not set: start the containers with `scripts/reference-env/nosql.sh start` \
+                 and export what `nosql.sh env` prints"
+            );
+            assert!(
+                ferris_idea_core::product_var_os("FERRIS_IDEA_TEST_STORES_REQUIRED").is_none(),
+                "{reason}"
+            );
+            eprintln!("skipped: {reason}");
+            None
+        }
+    }
+}
+
 fn password(var: &str) -> Option<Secret> {
     let path = std::env::var(var).ok()?;
     let text = std::fs::read_to_string(path).ok()?;
@@ -20,7 +41,7 @@ fn password(var: &str) -> Option<Secret> {
 }
 
 async fn mongo(read_only: bool) -> Option<MongoSession> {
-    let url = ferris_idea_core::product_var("FERRIS_IDEA_TEST_MONGO").ok()?;
+    let url = live_url("FERRIS_IDEA_TEST_MONGO")?;
     let mut p = StoreProfile::from_url("live mongo", &url).unwrap();
     p.read_only = read_only;
     Some(
@@ -31,7 +52,7 @@ async fn mongo(read_only: bool) -> Option<MongoSession> {
 }
 
 async fn redis(read_only: bool) -> Option<RedisSession> {
-    let url = ferris_idea_core::product_var("FERRIS_IDEA_TEST_REDIS").ok()?;
+    let url = live_url("FERRIS_IDEA_TEST_REDIS")?;
     let mut p = StoreProfile::from_url("live redis", &url).unwrap();
     p.read_only = read_only;
     Some(
@@ -509,7 +530,7 @@ async fn test_connection_names_the_server_version() {
             "FERRIS_IDEA_TEST_REDIS_PASSWORD_FILE",
         ),
     ] {
-        let Ok(url) = std::env::var(var) else {
+        let Some(url) = live_url(var) else {
             continue;
         };
         let p = StoreProfile::from_url("live", &url).unwrap();

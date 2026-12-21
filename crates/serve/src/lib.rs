@@ -8,6 +8,7 @@
 
 pub mod control;
 pub mod device;
+pub mod operations;
 pub mod pair;
 pub mod wss;
 
@@ -29,6 +30,7 @@ pub const SERVE_USAGE: &str = "\
 usage: ferris-idea serve [<folder>…] --stdio [--state-dir <dir>] [--run-dir <dir>] [--reattach-minutes <n>]
        ferris-idea serve <folder>… --pair [--listen <addr>:<port>] [--allow-network] [--new-device]
                       [--grant <rights>] [--grant-workspaces <ids>] [--key-file] [--qr]
+                      [--relay <host>:<port> --relay-key <hex>]
        ferris-idea serve <folder>… --wss --wss-cert <file> --wss-key <file> --wss-origin <origin>…
                       [--wss-rights <rights>] [--wss-secret-file <file>] [--listen <addr>:<port>]
                       [--allow-network]
@@ -63,6 +65,9 @@ options:
   --grant-workspaces <ids>    workspaces the device paired now may open (several folders)
   --key-file                  keep keys in a file instead of the system keychain
   --qr                        also show the pairing link as a QR code
+  --relay <host>:<port>       also accept paired devices through this self-hosted relay
+                              (ferris-idea-relay; none unless given)
+  --relay-key <hex>           the relay's public key, 64 hex digits (with --relay)
   --wss-cert <file>           certificate chain (PEM)
   --wss-key <file>            private key (PEM), readable by its owner only
   --wss-origin <origin>       an https origin browsers may connect from (repeatable)
@@ -112,6 +117,8 @@ struct Options {
     wss_origins: Vec<String>,
     wss_rights: Option<Vec<ferris_idea_session::Right>>,
     wss_secret_file: Option<PathBuf>,
+    relay: Option<String>,
+    relay_key: Option<String>,
 }
 
 fn parse(args: &[String]) -> Result<Options, String> {
@@ -146,6 +153,8 @@ fn parse(args: &[String]) -> Result<Options, String> {
         wss_origins: Vec::new(),
         wss_rights: None,
         wss_secret_file: None,
+        relay: None,
+        relay_key: None,
     };
     let mut it = args.iter();
     while let Some(a) = it.next() {
@@ -170,6 +179,8 @@ fn parse(args: &[String]) -> Result<Options, String> {
                 o.wss_secret_file = Some(PathBuf::from(value("--wss-secret-file")?));
             }
             "--pair" => o.pair = true,
+            "--relay" => o.relay = Some(value("--relay")?),
+            "--relay-key" => o.relay_key = Some(value("--relay-key")?),
             "--allow-network" => o.allow_network = true,
             "--new-device" => o.new_device = true,
             "--key-file" => o.key_file = true,
@@ -239,7 +250,7 @@ fn parse(args: &[String]) -> Result<Options, String> {
 }
 
 /// The peer as the audit log names it: `ssh:<user>@<window host>` behind SSH.
-fn peer() -> String {
+pub(crate) fn peer() -> String {
     let user = std::env::var("USER").unwrap_or_else(|_| "user".into());
     match std::env::var("SSH_CLIENT") {
         Ok(c) => format!(
@@ -263,6 +274,11 @@ pub fn serve_cli(args: &[String]) -> ExitCode {
     if o.help {
         print!("{SERVE_USAGE}");
         return ExitCode::SUCCESS;
+    }
+    // `SPEC-0324` v6 behaviour 7g: the relay belongs to `--pair` only.
+    if let Err(e) = pair::relay_route(o.relay.as_deref(), o.relay_key.as_deref(), o.pair) {
+        eprintln!("error: {e}");
+        return ExitCode::from(2);
     }
     let run_dir = o
         .run_dir
@@ -354,6 +370,13 @@ pub fn serve_cli(args: &[String]) -> ExitCode {
         ferris_idea_remote::set_own_proxy_command(settings.ssh.allow_own_proxy_command);
     }
     if o.pair {
+        let relay = match pair::relay_route(o.relay.as_deref(), o.relay_key.as_deref(), true) {
+            Ok(r) => r,
+            Err(e) => {
+                eprintln!("error: {e}");
+                return ExitCode::from(2);
+            }
+        };
         let options = pair::PairOptions {
             addr: o.listen.unwrap_or_else(pair::default_address),
             allow_network: o.allow_network,
@@ -364,6 +387,7 @@ pub fn serve_cli(args: &[String]) -> ExitCode {
             qr: o.qr,
             has_folder: !o.folders.is_empty(),
             run_dir: run_dir.clone(),
+            relay,
         };
         if !options.has_folder {
             return pair::run(None, &state, options);
@@ -519,7 +543,10 @@ fn change_workspaces(o: &Options, run_dir: Option<&std::path::Path>) -> ExitCode
 
 /// The workspace set of `folders`, each folder a workspace with its host families and its room
 /// (SPEC-0364 behaviour 1); a refused list is reported and ends the start.
-fn workspace_set(folders: &[PathBuf], config: &BackendConfig) -> Result<WorkspaceSet, ExitCode> {
+pub(crate) fn workspace_set(
+    folders: &[PathBuf],
+    config: &BackendConfig,
+) -> Result<WorkspaceSet, ExitCode> {
     WorkspaceSet::build(folders, config, bind_host).map_err(|e| {
         eprintln!("error: {e}");
         ExitCode::from(2)
@@ -560,6 +587,13 @@ pub fn mcp_stdio(path: &std::path::Path) -> Result<(), Box<dyn std::error::Error
     let workspace = ferris_idea_core::Workspace::open(path)?;
     // Untrusted projects are served in safe mode (SPEC-0278 behaviour 11).
     ferris_idea_core::trust::enforce();
+    // A server inside a hosted agent starts no agent (SPEC-0349 v2.2 behaviour 3a).
+    {
+        use ferris_idea_core::agent_host::nested;
+        if let Some(why) = nested::nested_reason(false, nested::default_registry().as_deref()) {
+            nested::refuse_starts(why);
+        }
+    }
     let runtime = tokio::runtime::Runtime::new()?;
     ferris_idea_languages::pool::enable();
     let served = runtime.block_on(ferris_idea_mcp::serve_stdio(workspace));
@@ -603,8 +637,34 @@ impl ferris_idea_host::McpBridge for ServeMcp {
     ) -> Result<serde_json::Value, String> {
         use ferris_idea_mcp::call::{Answer, call_once};
         let ws = ferris_idea_core::Workspace::open(root).map_err(|e| e.to_string())?;
+        keep_agent_host(ws.root());
         let server = ferris_idea_mcp::IdeServer::new(ws);
         match mcp_runtime()?.block_on(call_once(server, tool, arguments))? {
+            Answer::Ok(v) => Ok(v),
+            Answer::ToolError(m) => Err(m),
+        }
+    }
+
+    /// As the MCP client `caller` (`SPEC-0324` v9 behaviour 9b): a device's agents are its own.
+    fn call_as(
+        &self,
+        root: &std::path::Path,
+        caller: &str,
+        tool: &str,
+        arguments: serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        use ferris_idea_mcp::call::{Answer, call_response_as, interpret};
+        let ws = ferris_idea_core::Workspace::open(root).map_err(|e| e.to_string())?;
+        keep_agent_host(ws.root());
+        let server = ferris_idea_mcp::IdeServer::new(ws);
+        let response = mcp_runtime()?.block_on(call_response_as(
+            server,
+            caller,
+            env!("CARGO_PKG_VERSION"),
+            tool,
+            arguments,
+        ))?;
+        match interpret(&response) {
             Answer::Ok(v) => Ok(v),
             Answer::ToolError(m) => Err(m),
         }
@@ -629,11 +689,82 @@ impl ferris_idea_host::McpBridge for ServeMcp {
         }
         Some(v)
     }
+
+    /// The contract a device call is checked against (`SPEC-0324` v8 behaviour 9a): the
+    /// capability of a tool name or of a capability id, from the registry.
+    fn contract(&self, name: &str) -> Option<serde_json::Value> {
+        contract_of(name)
+    }
+}
+
+/// Keeps the agent host of `root` for the life of this process (`SPEC-0324` v9 behaviour 9b): a
+/// host stops its agents with its last holder, and each call's MCP server is dropped when the call
+/// returns, so without this an agent a device started would end with the call that started it.
+#[cfg(feature = "mcp")]
+fn keep_agent_host(root: &std::path::Path) {
+    type Kept = std::sync::Mutex<Vec<std::sync::Arc<ferris_idea_core::agent_host::AgentHost>>>;
+    static KEPT: std::sync::LazyLock<Kept> = std::sync::LazyLock::new(Kept::default);
+    let host = ferris_idea_core::agent_host::shared(root);
+    let mut kept = KEPT
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if !kept.iter().any(|h| std::sync::Arc::ptr_eq(h, &host)) {
+        kept.push(host);
+    }
+}
+
+/// `{id, rights, changes}` of the capability `name` names, a tool name or a capability id.
+#[cfg(feature = "mcp")]
+fn contract_of(name: &str) -> Option<serde_json::Value> {
+    let c = ferris_idea_mcp::capabilities::resolve(name)?.capability;
+    Some(serde_json::json!({"id": c.id, "rights": c.rights, "changes": c.changes}))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// SPEC-0324 v9 AK-22: the agent host of a project outlives the call that used it, and a call
+    /// as a device reaches the agent log under the device's name.
+    #[cfg(feature = "mcp")]
+    #[test]
+    fn agents_outlive_their_call_and_a_device_calls_as_itself() {
+        use ferris_idea_host::McpBridge;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let caller = "device:ab12:phone";
+        let _ = ServeMcp.call_as(
+            &root,
+            caller,
+            "create_file",
+            serde_json::json!({"dir": "", "name": "b.txt", "dry_run": false}),
+        );
+        // Kept beside this one: the host is held by this process, not only by the call.
+        let host = ferris_idea_core::agent_host::shared(&root);
+        assert!(std::sync::Arc::strong_count(&host) >= 2);
+        let log = std::fs::read_to_string(root.join(".ferris-idea/agent-log.jsonl")).unwrap();
+        // The client name as SPEC-0349 behaviour 1 writes it: `mcp:device-ab12-phone`.
+        let identity = ferris_idea_core::agent_control::client_identity(caller);
+        assert_eq!(identity, "mcp:device-ab12-phone");
+        assert!(log.contains(&format!("\"caller\":\"{identity}\"")), "{log}");
+    }
+
+    /// SPEC-0324 v8 AK-20: a device call is checked against the registry's contract, by tool name
+    /// and by capability id; a name the registry does not know has none.
+    #[cfg(feature = "mcp")]
+    #[test]
+    fn device_calls_are_checked_against_the_registry() {
+        let c = contract_of("create_file").unwrap();
+        assert_eq!(c["id"], "workspace.create_file");
+        assert_eq!(c["rights"], serde_json::json!(["write"]));
+        let push = contract_of("git.stash_push").unwrap();
+        assert_eq!(push["id"], "git.stash_push");
+        assert!(contract_of("no_such_tool").is_none());
+        assert_eq!(
+            ferris_idea_host::device_grants(&["write".into()], &["files".into()]),
+            Ok(vec![ferris_idea_session::Right::Edit])
+        );
+    }
 
     #[test]
     fn without_a_reattach_socket_a_broken_session_ends_at_once() {

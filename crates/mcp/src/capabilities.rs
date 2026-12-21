@@ -464,11 +464,25 @@ pub fn bound_arguments(c: &Capability, arguments: Value) -> Result<Value, Vec<St
     Ok(Value::Object(map))
 }
 
+/// The key of a request's `_meta` under which a caller names the capability it calls by its id
+/// (`SPEC-0361` v5 behaviour 36).
+pub const META_KEY: &str = "ferris-idea/capability";
+
+/// The capability a request's `_meta` names for a call of `tool`, as the agent log records it:
+/// `{id, version}` from the registry, never from the caller; `None` when the request names none,
+/// a name the registry does not know, or a capability of another tool (v5 behaviour 36).
+pub fn named_in(meta: &serde_json::Map<String, Value>, tool: &str) -> Option<Value> {
+    let name = meta.get(META_KEY)?.as_str()?;
+    let c = resolve(name)?.capability;
+    (c.tool == tool).then(|| json!({"id": c.id, "version": c.version.to_string()}))
+}
+
 /// The capability with the id `name`, with the old id `name` (an alias still answered), or the
 /// one whose tool is called `name`.
 pub fn resolve(name: &str) -> Option<Found> {
     let all = registry();
-    if let Some(c) = all.iter().find(|c| c.id == name) {
+    let window = crate::window_actions::window_actions();
+    if let Some(c) = all.iter().chain(window).find(|c| c.id == name) {
         return Some(Found {
             capability: c,
             alias: None,
@@ -499,17 +513,17 @@ pub fn find(name: &str) -> Option<&'static Capability> {
     resolve(name).map(|f| f.capability)
 }
 
-/// The description of the tool `tool` as `tools/list` shows it, for the help of
+/// The description of the tool `tool`, in full where `tools/list` cuts it, for the help of
 /// `ferris-idea <domain> <verb>` (`SPEC-0366`); `None` for an unknown tool.
 pub fn description(tool: &str) -> Option<&'static str> {
     static DESCRIPTIONS: LazyLock<std::collections::HashMap<String, String>> =
         LazyLock::new(|| {
-            crate::annotated(IdeServer::all_tools())
+            IdeServer::all_tools()
                 .list_all()
                 .into_iter()
                 .map(|t| {
-                    let text = t.description.as_deref().unwrap_or_default().to_owned();
-                    (t.name.to_string(), text)
+                    let full = crate::tool_list::full_description(&t.name).unwrap_or_default();
+                    (t.name.to_string(), crate::tool_list::listed_text(full))
                 })
                 .collect()
         });
@@ -545,6 +559,10 @@ pub fn listed(c: &Capability, schemas: bool) -> Value {
     if !c.binds.is_empty() {
         v["binds"] = json!(c.binds);
     }
+    if crate::window_actions::needs_window(c) {
+        // Served only while a window is (v4 behaviour 34).
+        v["window"] = json!(true);
+    }
     if let Some(d) = &c.deprecated {
         v["deprecated"] = json!({"until": d.until, "split": split_of(c)});
     }
@@ -572,7 +590,7 @@ pub struct CapabilitiesArgs {
 #[tool_router(router = capabilities_router, vis = "pub(crate)")]
 impl IdeServer {
     #[tool(
-        description = "The capability registry (SPEC-0361): every operation of this server with its stable id (`domain.name`), version (`major.minor.0`; a version changes only compatibly within its major), what it changes and reaches, its dry-run argument, the rights it checks, the error codes it may answer and how it is cancelled. `id` answers one capability with its JSON input and output schemas; `domain` filters; `schemas` lists every schema. Read only."
+        description = "The capability registry (SPEC-0361): every operation of this server with its stable id (`domain.name`), version (`major.minor.0`; a version changes only compatibly within its major), what it changes and reaches, its dry-run argument, the rights it checks, the error codes it may answer and how it is cancelled. `id` answers one capability with its JSON input and output schemas; `domain` filters; `schemas` lists every schema. The window's own actions (`ui.action_*`, carried by `ui_command`) are listed apart under `window_actions`: they need the window. Read only."
     )]
     async fn capabilities(
         &self,
@@ -610,7 +628,22 @@ impl IdeServer {
             })
             .map(|c| listed(c, schemas))
             .collect();
-        json_result(json!({"count": list.len(), "capabilities": list}))
+        let mut answer = json!({"count": list.len(), "capabilities": list});
+        // The window's actions apart, so that a headless caller knows they need the window
+        // (v4 behaviour 34).
+        if args.domain.as_deref().is_none_or(|d| d == "ui") {
+            let window: Vec<Value> = crate::window_actions::window_actions()
+                .iter()
+                .map(crate::window_actions::listed)
+                .collect();
+            answer["window_actions"] = json!({
+                "count": window.len(),
+                "carrier": "ui.command_invoke",
+                "needs": "the Ferris IDEA window (its MCP server over HTTP) and the user's switch for UI automation",
+                "capabilities": window,
+            });
+        }
+        json_result(answer)
     }
 }
 
@@ -767,37 +800,10 @@ mod tests {
                 .contains(&"network".to_owned())
         );
         // The tools that pick their operation by an argument and are not split yet (behaviour 29).
-        const STILL_COARSE: &[&str] = &[
-            "ai_inbox",
-            "ai_queue",
-            "ai_session_focus",
-            "debug_resume",
-            "docker_compose",
-            "docker_container",
-            "docker_image",
-            "docker_network",
-            "docker_volume",
-            "editor_action",
-            "editor_tabs",
-            "file_operation_undo",
-            "file_properties",
-            "file_type",
-            "generate_code",
-            "keymap_lookup",
-            "kubernetes_object",
-            "kubernetes_port_forward",
-            "kubernetes_workload",
-            "project_tree",
-            "room_comment",
-            "room_runs",
-            "run_configuration_edit",
-            "run_plugin_action",
-            "set_shortcut",
-            "ui_act",
-            "ui_command",
-            "welcome",
-            "window_layouts",
-        ];
+        const STILL_COARSE: &[&str] = &[];
+        // Tools whose `action` names a window or plugin action, not an operation of the tool:
+        // never split (v4 behaviour 29).
+        const ACTION_IDS: &[&str] = &["keymap_lookup", "run_plugin_action", "set_shortcut"];
         let is_enum = |input: &Value, name: &str| {
             let resolved = |s: &Value| match s["$ref"].as_str() {
                 Some(r) => input
@@ -832,7 +838,11 @@ mod tests {
             })
             .map(|t| t.name.to_string())
             .collect();
-        let named: BTreeSet<String> = STILL_COARSE.iter().map(|s| (*s).to_owned()).collect();
+        let named: BTreeSet<String> = STILL_COARSE
+            .iter()
+            .chain(ACTION_IDS)
+            .map(|s| (*s).to_owned())
+            .collect();
         assert_eq!(coarse, named, "split each tool or name it as still coarse");
     }
 
@@ -972,6 +982,280 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// SPEC-0361 v3.2 AK-19: the debug, run-configuration, room, generation and file tools carry
+    /// one capability per operation; the reading ones need no right and change nothing; a value
+    /// calls its tool with the argument bound, giving it again is refused, and the pinned coarse
+    /// ids are deprecated until 2027-06-14.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_run_debug_room_and_file_tools_carry_one_capability_per_operation() {
+        use crate::call::{Answer, call_once, call_response};
+        for id in [
+            "remote.room_comment_list",
+            "remote.room_runs_list",
+            "workspace.file_operation_undo_list",
+            "workspace.file_properties_get",
+            "workspace.file_type_get",
+            "workspace.file_type_list",
+        ] {
+            let c = find(id).unwrap_or_else(|| panic!("{id}"));
+            assert!(c.rights.is_empty() && c.changes.is_empty(), "{id}");
+        }
+        for (id, right) in [
+            ("debug.resume_step_in", "debug"),
+            ("execution.run_configuration_edit_remove", "write"),
+            ("remote.room_comment_add", "write"),
+            ("remote.room_runs_stop", "run"),
+            ("code.generate_code_to_string", "write"),
+            ("workspace.file_operation_undo_redo", "write"),
+            ("workspace.file_properties_convert_encoding", "write"),
+            ("workspace.file_type_associate", "write"),
+        ] {
+            let c = find(id).unwrap_or_else(|| panic!("{id}"));
+            assert!(c.rights.iter().any(|r| r == right), "{id}: {:?}", c.rights);
+            assert!(!c.changes.is_empty(), "{id}");
+        }
+        // Waiting resumes nothing but still needs the right the tool checks first.
+        let wait = find("debug.resume_wait").unwrap();
+        assert!(wait.changes.is_empty() && wait.rights == ["debug"]);
+        assert_eq!(
+            find("code.generate_code_getters_and_setters")
+                .unwrap()
+                .binds["kind"],
+            "getters_and_setters"
+        );
+
+        let dir = std::env::temp_dir().join(format!("ferris-idea-split-f-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.rs"), "fn main() {}\n").unwrap();
+        let server = || IdeServer::new(ferris_idea_core::Workspace::open(&dir).unwrap());
+        let call = |tool: &'static str, args: Value| {
+            let s = server();
+            async move { call_once(s, tool, args).await.unwrap() }
+        };
+        let get = call("workspace.file_type_get", json!({"path": "a.rs"})).await;
+        assert!(matches!(get, Answer::Ok(_)), "{get:?}");
+        assert_eq!(get, call("file_type", json!({"path": "a.rs"})).await);
+        let list = call("workspace.file_type_list", json!({})).await;
+        assert_eq!(list, call("file_type", json!({"action": "list"})).await);
+        // The bound argument given again: refused, the file unchanged.
+        let refused = call_response(
+            server(),
+            "workspace.file_properties_set_read_only",
+            json!({"path": "a.rs", "action": "get", "dry_run": false}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(refused["error"]["data"]["code"], "unknown_argument");
+        assert!(
+            !std::fs::metadata(dir.join("a.rs"))
+                .unwrap()
+                .permissions()
+                .readonly()
+        );
+        let Answer::Ok(coarse) = call("capabilities", json!({"id": "workspace.file_type"})).await
+        else {
+            panic!()
+        };
+        assert_eq!(coarse["deprecated"]["until"], "2027-06-14");
+        assert_eq!(coarse["deprecated"]["split"].as_array().unwrap().len(), 6);
+        assert!(!resolve("file_type").unwrap().is_deprecated());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// SPEC-0361 v3.3 AK-20: the window and agent tools carry one capability per operation; the
+    /// listing ones need no right except the recent projects; a value calls its tool with the
+    /// argument bound, giving it again is refused, and the pinned coarse ids are deprecated until
+    /// 2027-06-14.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_window_and_agent_tools_carry_one_capability_per_operation() {
+        use crate::call::{Answer, call_once, call_response};
+        let of = |tool: &str, value: Value| {
+            registry()
+                .iter()
+                .find(|c| c.tool == tool && c.binds.get("action") == Some(&value))
+                .unwrap_or_else(|| panic!("{tool} {value}"))
+        };
+        for (tool, value) in [
+            ("editor_tabs", Value::Null),
+            ("project_tree", Value::Null),
+            ("window_layouts", Value::Null),
+            ("ai_inbox", Value::Null),
+            ("ai_inbox", json!("open")),
+            ("ai_session_focus", json!("show")),
+            ("ai_session_focus", json!("next_needs_you")),
+        ] {
+            let c = of(tool, value);
+            assert!(c.rights.is_empty() && c.changes.is_empty(), "{}", c.id);
+        }
+        for (tool, value, right) in [
+            ("editor_tabs", "close_all", "ui"),
+            ("project_tree", "expand_all", "ui"),
+            ("project_tree", "compact", "settings"),
+            ("window_layouts", "save", "settings"),
+            ("window_layouts", "apply", "write"),
+            ("welcome", "remove_recent", "settings"),
+            ("welcome", "open_ssh", "ssh"),
+            ("ai_inbox", "dismiss", "agents"),
+            ("ai_queue", "add", "agents"),
+        ] {
+            let c = of(tool, json!(value));
+            assert!(
+                c.rights.iter().any(|r| r == right),
+                "{}: {:?}",
+                c.id,
+                c.rights
+            );
+            assert!(!c.changes.is_empty(), "{}", c.id);
+        }
+        // Listing names folders of the user's list: `recent-projects`, as the tool checks it.
+        assert_eq!(of("welcome", Value::Null).rights, ["recent-projects"]);
+        assert!(of("welcome", json!("show")).rights == ["ui"]);
+        assert_eq!(of("ai_queue", json!("list")).rights, ["agents"]);
+
+        let dir = std::env::temp_dir().join(format!("ferris-idea-split-w-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let server = || IdeServer::new(ferris_idea_core::Workspace::open(&dir).unwrap());
+        let call = |tool: String, args: Value| {
+            let s = server();
+            async move { call_once(s, &tool, args).await.unwrap() }
+        };
+        let list = call(of("ai_inbox", Value::Null).id.clone(), json!({})).await;
+        assert!(matches!(list, Answer::Ok(_)), "{list:?}");
+        assert_eq!(list, call("ai_inbox".into(), json!({})).await);
+        // The bound argument given again: refused before the queue is touched.
+        let refused = call_response(
+            server(),
+            &of("ai_queue", json!("remove")).id,
+            json!({"action": "list", "session": "s", "item": 1}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(refused["error"]["data"]["code"], "unknown_argument");
+        let Answer::Ok(coarse) = call("capabilities".into(), json!({"id": "ui.welcome"})).await
+        else {
+            panic!()
+        };
+        assert_eq!(coarse["deprecated"]["until"], "2027-06-14");
+        assert_eq!(coarse["deprecated"]["split"].as_array().unwrap().len(), 7);
+        assert!(!resolve("welcome").unwrap().is_deprecated());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// SPEC-0361 v4 AK-21, AK-22: the window's actions on the allow list are capabilities
+    /// carried by `ui_command` with `invoke` and the action bound, their rights from the
+    /// action's declared effects, listed apart as needing the window; denied actions are none.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_window_actions_are_capabilities_that_need_the_window() {
+        use crate::call::{Answer, call_once, call_response};
+        use crate::window_actions::{PREFIX, needs_window, snake, window_actions};
+        use std::collections::BTreeSet;
+        assert_eq!(snake("EditorDuplicate"), "editor_duplicate");
+        assert_eq!(snake("$SelectAll"), "select_all");
+        assert_eq!(snake("Console.Jdbc.Execute"), "console_jdbc_execute");
+        assert_eq!(snake("ToggleBookmark8"), "toggle_bookmark8");
+        assert_eq!(snake("ShowHTMLPreview"), "show_html_preview");
+        let all = window_actions();
+        assert!(all.len() > 100, "{}", all.len());
+        // One capability per allowed action of the bundled keymaps: no two share a name.
+        let allowed: BTreeSet<String> = [
+            ferris_idea_ui::keymap::Keymap::bundled_default(),
+            ferris_idea_ui::keymap::Keymap::bundled_macos(),
+        ]
+        .iter()
+        .flat_map(|k| k.actions().map(|(id, _)| id.to_owned()).collect::<Vec<_>>())
+        .filter(|id| ferris_idea_uidriver::command::invokable(id).is_ok())
+        .collect();
+        assert_eq!(all.len(), allowed.len());
+        for c in all {
+            assert!(
+                c.id.starts_with(PREFIX) && capability::is_verb_id(&c.id),
+                "{}",
+                c.id
+            );
+            assert!(needs_window(c), "{}", c.id);
+            assert_eq!(c.binds["command"], "invoke", "{}", c.id);
+            assert!(c.input.pointer("/properties/action").is_none(), "{}", c.id);
+            assert!(c.input.pointer("/properties/command").is_none(), "{}", c.id);
+            assert_eq!(c.rights[0], "ui", "{}", c.id);
+            assert!(registry().iter().all(|r| r.id != c.id), "{}", c.id);
+        }
+        let duplicate = find("ui.action_editor_duplicate").unwrap();
+        assert_eq!(duplicate.binds["action"], "EditorDuplicate");
+        assert_eq!(duplicate.rights, ["ui", "write"]);
+        assert_eq!(duplicate.changes, ["files", "ide"]);
+        let terminal = find("ui.action_activate_terminal_tool_window").unwrap();
+        assert_eq!(terminal.rights, ["ui", "run"]);
+        // Denied by name or word, or with an effect outside the allow list: no capability.
+        for denied in ["ShowSettings", "Exit", "$Paste", "Vcs.Push", "RunAnything"] {
+            assert!(all.iter().all(|c| c.binds["action"] != denied), "{denied}");
+        }
+        assert!(listed(duplicate, false)["window"] == true);
+        assert!(
+            listed(find("ui.command_invoke").unwrap(), false)
+                .get("window")
+                .is_none()
+        );
+
+        let dir =
+            std::env::temp_dir().join(format!("ferris-idea-ui-actions-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let server = || IdeServer::new(ferris_idea_core::Workspace::open(&dir).unwrap());
+        let call = |tool: &'static str, args: Value| {
+            let s = server();
+            async move { call_once(s, tool, args).await.unwrap() }
+        };
+        // Headless, the action answers as `ui_command` does for it, and nothing runs.
+        let by_id = call("ui.action_editor_duplicate", json!({})).await;
+        assert!(!matches!(by_id, Answer::Ok(_)), "{by_id:?}");
+        assert_eq!(
+            by_id,
+            call(
+                "ui_command",
+                json!({"command": "invoke", "action": "EditorDuplicate"})
+            )
+            .await
+        );
+        let refused = call_response(
+            server(),
+            "ui.action_editor_duplicate",
+            json!({"action": "ShowSettings"}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(refused["error"]["data"]["code"], "unknown_argument");
+        // Listed apart: the main list holds none of them.
+        let Answer::Ok(ui) = call("capabilities", json!({"domain": "ui"})).await else {
+            panic!()
+        };
+        assert_eq!(ui["window_actions"]["count"], all.len());
+        let main = ui["capabilities"].as_array().unwrap();
+        assert!(
+            main.iter()
+                .all(|c| !c["id"].as_str().unwrap().starts_with(PREFIX))
+        );
+        let Answer::Ok(git) = call("capabilities", json!({"domain": "git"})).await else {
+            panic!()
+        };
+        assert!(git.get("window_actions").is_none());
+        let Answer::Ok(one) =
+            call("capabilities", json!({"id": "ui.action_editor_duplicate"})).await
+        else {
+            panic!()
+        };
+        assert_eq!(one["window"], true);
+        assert_eq!(one["binds"]["action"], "EditorDuplicate");
+        // The coarse window tools: deprecated with their values.
+        let Answer::Ok(coarse) = call("capabilities", json!({"id": "ui.command"})).await else {
+            panic!()
+        };
+        assert_eq!(coarse["deprecated"]["until"], "2027-06-14");
+        assert_eq!(coarse["deprecated"]["split"].as_array().unwrap().len(), 10);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// SPEC-0361 v3 AK-15, AK-16: a split value is its tool with the argument bound, giving the
     /// argument itself is refused before anything is done, and the coarse id carries the notice.
     #[tokio::test(flavor = "multi_thread")]
@@ -1033,6 +1317,104 @@ mod tests {
         };
         assert_eq!(value["binds"], json!({"action": "push"}));
         assert!(value["input"]["properties"].get("action").is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// SPEC-0361 v3.1 AK-18: the container tools carry one capability per operation; the reading
+    /// ones need no right and change nothing, the changing ones need `run` with their dry run; a
+    /// value calls its tool with the argument bound, giving it again is refused, and the coarse
+    /// ids are deprecated until 2027-06-14.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_container_tools_carry_one_capability_per_operation() {
+        use crate::call::{Answer, call_once, call_response};
+        for id in [
+            "containers.docker_compose_services",
+            "containers.docker_compose_logs",
+            "containers.docker_container_logs",
+            "containers.docker_container_inspect",
+            "containers.docker_container_top",
+            "containers.docker_image_inspect",
+            "containers.docker_network_list",
+            "containers.docker_network_inspect",
+            "containers.docker_volume_list",
+            "containers.docker_volume_inspect",
+            "containers.kubernetes_object_yaml",
+            "containers.kubernetes_object_describe",
+            "containers.kubernetes_port_forward_list",
+            "containers.kubernetes_workload_logs",
+        ] {
+            let c = find(id).unwrap_or_else(|| panic!("{id}"));
+            assert!(c.rights.is_empty() && c.changes.is_empty(), "{id}");
+        }
+        for id in [
+            "containers.docker_compose_up",
+            "containers.docker_compose_down",
+            "containers.docker_compose_scale",
+            "containers.docker_container_stop",
+            "containers.docker_container_remove",
+            "containers.docker_image_pull",
+            "containers.docker_network_remove",
+            "containers.docker_volume_remove",
+            "containers.kubernetes_port_forward_start",
+            "containers.kubernetes_workload_restart",
+        ] {
+            let c = find(id).unwrap_or_else(|| panic!("{id}"));
+            assert_eq!(c.rights, ["run"], "{id}");
+            assert!(!c.changes.is_empty(), "{id}");
+        }
+        // Reading inside a container needs `run`, as the tool decides, and changes nothing.
+        let files = find("containers.docker_container_files").unwrap();
+        assert!(files.changes.is_empty() && files.rights == ["run"]);
+        // Stopping a forward is no dry run, as the tool has none for it.
+        assert_eq!(
+            find("containers.kubernetes_port_forward_stop")
+                .unwrap()
+                .rights,
+            ["run"]
+        );
+        assert_eq!(
+            find("containers.docker_network_list").unwrap().binds["action"],
+            Value::Null
+        );
+
+        let dir = std::env::temp_dir().join(format!("ferris-idea-split-c-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let server = || IdeServer::new(ferris_idea_core::Workspace::open(&dir).unwrap());
+        let call = |tool: &'static str, args: Value| {
+            let s = server();
+            async move { call_once(s, tool, args).await.unwrap() }
+        };
+        // The forwards are this process's own: the list needs neither kubectl nor a cluster.
+        let list = call("containers.kubernetes_port_forward_list", json!({})).await;
+        assert!(matches!(list, Answer::Ok(_)), "{list:?}");
+        assert_eq!(
+            list,
+            call("kubernetes_port_forward", json!({"action": "list"})).await
+        );
+        // The bound argument given again: refused before the engine is asked.
+        let refused = call_response(
+            server(),
+            "containers.docker_volume_remove",
+            json!({"action": "list", "name": "v"}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(refused["error"]["data"]["code"], "unknown_argument");
+        let Answer::Ok(coarse) =
+            call("capabilities", json!({"id": "containers.docker_container"})).await
+        else {
+            panic!()
+        };
+        assert_eq!(coarse["deprecated"]["until"], "2027-06-14");
+        let split = coarse["deprecated"]["split"].as_array().unwrap();
+        assert_eq!(split.len(), 11, "{split:?}");
+        assert!(
+            resolve("containers.docker_container")
+                .unwrap()
+                .is_deprecated()
+        );
+        assert!(!resolve("docker_container").unwrap().is_deprecated());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

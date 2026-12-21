@@ -4,7 +4,7 @@
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
-use ferris_idea_session::{ErrorCode, TextOp};
+use ferris_idea_session::{ClientSession, ErrorCode, TextOp};
 use serde_json::json;
 
 use crate::{MAX_FILE_BYTES, MobileError, RemoteProject, lock, too_large};
@@ -32,12 +32,13 @@ pub struct ReloadOutcome {
     pub others_unsaved: bool,
 }
 
+/// The undo history of an editor, remote or local (`SPEC-0326` v6 behaviour 43).
 #[derive(Default)]
-struct History {
+pub(crate) struct History {
     /// The text the phone last showed or sent.
-    last: String,
-    undo: VecDeque<String>,
-    redo: Vec<String>,
+    pub(crate) last: String,
+    pub(crate) undo: VecDeque<String>,
+    pub(crate) redo: Vec<String>,
     /// Cleared because of another client's change; the next undo says so once.
     cleared: bool,
 }
@@ -47,7 +48,15 @@ impl History {
         self.undo.iter().chain(&self.redo).map(String::len).sum()
     }
 
-    fn push_undo(&mut self, text: String) {
+    /// A history showing `text`, with nothing to undo.
+    pub(crate) fn showing(text: String) -> Self {
+        Self {
+            last: text,
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn push_undo(&mut self, text: String) {
         self.undo.push_back(text);
         while self.undo.len() > UNDO_STEPS || (self.bytes() > UNDO_BYTES && self.undo.len() > 1) {
             self.undo.pop_front();
@@ -107,23 +116,71 @@ impl RemoteEditor {
         }))
     }
 
+    pub(crate) fn project(&self) -> &RemoteProject {
+        &self.project
+    }
+
+    /// The document's id on the host.
+    pub(crate) fn doc_id(&self) -> &str {
+        &self.doc
+    }
+
     /// The document's text and the phone's local version, after handling what arrived.
     fn current(&self) -> Result<(String, Option<String>), MobileError> {
-        let s = self.project.session();
+        self.current_in(&self.project.session())
+    }
+
+    /// The document's text and the phone's local version in `s`. A change computed on this text
+    /// is sent through the same `s`: taking the session again handles what arrived meanwhile, and
+    /// the change would land on a text it was not made on (behaviour 18).
+    fn current_in(&self, s: &ClientSession) -> Result<(String, Option<String>), MobileError> {
         let d = s
             .doc(&self.doc)
             .ok_or_else(|| MobileError::Remote(format!("{} is no longer open", self.path)))?;
         Ok((d.text(), d.local_version.clone()))
     }
 
-    /// Sends `target` as one edit of the document; returns the text after it.
-    fn send(&self, from: &str, target: &str) -> Result<String, MobileError> {
+    /// Sends `target` through `s` as one edit of the document, whose text in `s` is `from`;
+    /// returns the text after it.
+    fn send(&self, s: &mut ClientSession, from: &str, target: &str) -> Result<String, MobileError> {
         let op = TextOp::diff(from, target);
-        let mut s = self.project.session();
         if !op.is_noop() {
             s.edit(&self.doc, &op.to_ops())?;
         }
         Ok(s.doc(&self.doc).map(|d| d.text()).unwrap_or_default())
+    }
+
+    /// Undo or redo: the text shown now and the step taken become the other list's step.
+    fn step(&self, undo: bool) -> Result<Option<String>, MobileError> {
+        self.writable()?;
+        // The session before the history, everywhere, so two calls never wait on each other.
+        let mut s = self.project.session();
+        let (text, local) = self.current_in(&s)?;
+        let text = local.unwrap_or(text);
+        let mut h = lock(&self.history);
+        if text != h.last {
+            h.clear();
+            h.last.clone_from(&text);
+        }
+        if std::mem::take(&mut h.cleared) {
+            return Err(MobileError::HistoryCleared(self.path.clone()));
+        }
+        let target = if undo {
+            h.undo.pop_back()
+        } else {
+            h.redo.pop()
+        };
+        let Some(target) = target else {
+            return Ok(None);
+        };
+        let after = self.send(&mut s, &text, &target)?;
+        if undo {
+            h.redo.push(text);
+        } else {
+            h.push_undo(text);
+        }
+        h.last = after.clone();
+        Ok(Some(after))
     }
 
     fn writable(&self) -> Result<(), MobileError> {
@@ -179,7 +236,8 @@ impl RemoteEditor {
     /// meanwhile are kept (the phone's change is moved past them). Returns the text to show.
     pub fn set_text(&self, text: String) -> Result<String, MobileError> {
         self.writable()?;
-        let (current, local) = self.current()?;
+        let mut s = self.project.session();
+        let (current, local) = self.current_in(&s)?;
         if local.is_some() {
             return Err(MobileError::Unresolved(self.path.clone()));
         }
@@ -197,7 +255,6 @@ impl RemoteEditor {
             h.clear();
             moved.to_ops()
         };
-        let mut s = self.project.session();
         s.edit(&self.doc, &ops)?;
         let after = s.doc(&self.doc).map(|d| d.text()).unwrap_or_default();
         drop(s);
@@ -210,36 +267,12 @@ impl RemoteEditor {
 
     /// Takes back the last step; returns the text, `None` when there is nothing to undo.
     pub fn undo(&self) -> Result<Option<String>, MobileError> {
-        self.writable()?;
-        let text = self.text()?;
-        let mut h = lock(&self.history);
-        if std::mem::take(&mut h.cleared) {
-            return Err(MobileError::HistoryCleared(self.path.clone()));
-        }
-        let Some(target) = h.undo.pop_back() else {
-            return Ok(None);
-        };
-        let after = self.send(&text, &target)?;
-        h.redo.push(text);
-        h.last = after.clone();
-        Ok(Some(after))
+        self.step(true)
     }
 
     /// Does an undone step again; `None` when there is nothing to redo.
     pub fn redo(&self) -> Result<Option<String>, MobileError> {
-        self.writable()?;
-        let text = self.text()?;
-        let mut h = lock(&self.history);
-        if std::mem::take(&mut h.cleared) {
-            return Err(MobileError::HistoryCleared(self.path.clone()));
-        }
-        let Some(target) = h.redo.pop() else {
-            return Ok(None);
-        };
-        let after = self.send(&text, &target)?;
-        h.push_undo(text);
-        h.last = after.clone();
-        Ok(Some(after))
+        self.step(false)
     }
 
     /// Whether there is a step to undo.
@@ -256,15 +289,17 @@ impl RemoteEditor {
     /// conflict and nothing is written (behaviour 17).
     pub fn save(&self, overwrite: bool) -> Result<SaveOutcome, MobileError> {
         self.writable()?;
-        let (current, local) = self.current()?;
+        let mut s = self.project.session();
+        let (current, local) = self.current_in(&s)?;
         if let Some(local) = local {
             if !overwrite {
                 return Ok(SaveOutcome::Conflict);
             }
-            self.project.session().take_local_version(&self.doc);
-            let after = self.send(&current, &local)?;
+            s.take_local_version(&self.doc);
+            let after = self.send(&mut s, &current, &local)?;
             lock(&self.history).last = after;
         }
+        drop(s);
         match self.project.session().save(&self.doc, overwrite) {
             Ok(_) => Ok(SaveOutcome::Saved),
             Err(e) if e.code == ErrorCode::Conflict => Ok(SaveOutcome::Conflict),

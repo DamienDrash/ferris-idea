@@ -1,6 +1,10 @@
 //! The allowlist proxy (`SPEC-0347` behaviour 9): an HTTP `CONNECT` proxy on `127.0.0.1` that
 //! opens a tunnel only to a destination of the policy, never to a local or private address
 //! reached through a name. The sandbox lets the process reach this port and nothing else.
+//!
+//! `SPEC-0387` behaviour 7: a cloud metadata address is never reached, not even through a rule that
+//! names it; behaviour 2: the web IDE's egress gateway is the same proxy on the address of a
+//! workspace's private network ([`AllowlistProxy::start_on`]).
 
 use std::io::{self, Read, Write};
 use std::net::{
@@ -23,6 +27,32 @@ pub const HEAD_TIMEOUT: Duration = Duration::from_secs(10);
 pub const MAX_TUNNELS: usize = 64;
 /// Most decisions kept for the summary; older ones are dropped.
 const MAX_DECISIONS: usize = 1000;
+
+/// Why a metadata address is refused (`SPEC-0387` behaviour 7); names nothing else.
+pub const METADATA_REFUSED: &str =
+    "a cloud metadata address is never reachable (SPEC-0387 behaviour 7)";
+
+/// The cloud metadata addresses (`SPEC-0387` behaviour 7).
+pub fn is_metadata(ip: IpAddr) -> bool {
+    let ip = match ip {
+        IpAddr::V6(v6) => v6.to_ipv4_mapped().map_or(ip, IpAddr::V4),
+        v4 => v4,
+    };
+    match ip {
+        IpAddr::V4(v4) => matches!(
+            v4.octets(),
+            [169, 254, 169, 254] | [169, 254, 170, 2] | [100, 100, 100, 200]
+        ),
+        IpAddr::V6(v6) => v6 == Ipv6Addr::new(0xfd00, 0xec2, 0, 0, 0, 0, 0, 0x254),
+    }
+}
+
+/// The names of cloud metadata services (`SPEC-0387` behaviour 7), lower case, with or without a
+/// trailing dot.
+pub fn is_metadata_name(host: &str) -> bool {
+    let host = host.trim_end_matches('.');
+    host.eq_ignore_ascii_case("metadata") || host.eq_ignore_ascii_case("metadata.google.internal")
+}
 
 /// One decision of the proxy.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -58,7 +88,7 @@ impl Shared {
 
 /// A running proxy; it stops accepting when dropped.
 pub struct AllowlistProxy {
-    port: u16,
+    addr: SocketAddr,
     shared: Arc<Shared>,
     accept: Option<JoinHandle<()>>,
 }
@@ -66,8 +96,21 @@ pub struct AllowlistProxy {
 impl AllowlistProxy {
     /// Starts the proxy on a free port of `127.0.0.1` for these host entries.
     pub fn start(rules: Vec<HostRule>) -> io::Result<Self> {
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
-        let port = listener.local_addr()?.port();
+        Self::start_on(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)), rules)
+    }
+
+    /// Starts the proxy on `addr` (port 0: a free one), the address a workspace's private network
+    /// gives the egress gateway (`SPEC-0387` behaviour 2). An unspecified address (`0.0.0.0`,
+    /// `::`) is refused: the gateway never listens on every interface.
+    pub fn start_on(addr: SocketAddr, rules: Vec<HostRule>) -> io::Result<Self> {
+        if addr.ip().is_unspecified() || addr.ip().is_multicast() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "the proxy listens on one address, never on every interface",
+            ));
+        }
+        let listener = TcpListener::bind(addr)?;
+        let addr = listener.local_addr()?;
         let shared = Arc::new(Shared {
             rules,
             stop: AtomicBool::new(false),
@@ -90,15 +133,20 @@ impl AllowlistProxy {
                 }
             })?;
         Ok(Self {
-            port,
+            addr,
             shared,
             accept: Some(accept),
         })
     }
 
-    /// The port on `127.0.0.1`.
+    /// The port it listens on.
     pub fn port(&self) -> u16 {
-        self.port
+        self.addr.port()
+    }
+
+    /// The address it listens on.
+    pub fn addr(&self) -> SocketAddr {
+        self.addr
     }
 
     /// The decisions so far, oldest first.
@@ -112,7 +160,7 @@ impl AllowlistProxy {
 
     /// The environment that points a process at the proxy.
     pub fn env(&self) -> Vec<(String, String)> {
-        let url = format!("http://127.0.0.1:{}", self.port);
+        let url = format!("http://{}", self.addr);
         ["HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY"]
             .iter()
             .flat_map(|k| [k.to_string(), k.to_ascii_lowercase()])
@@ -125,10 +173,7 @@ impl Drop for AllowlistProxy {
     fn drop(&mut self) {
         self.shared.stop.store(true, Ordering::SeqCst);
         // Wakes the accept loop.
-        let _ = TcpStream::connect_timeout(
-            &SocketAddr::from((Ipv4Addr::LOCALHOST, self.port)),
-            Duration::from_secs(1),
-        );
+        let _ = TcpStream::connect_timeout(&self.addr, Duration::from_secs(1));
         if let Some(t) = self.accept.take() {
             let _ = t.join();
         }
@@ -163,6 +208,10 @@ fn serve(mut client: TcpStream, shared: &Shared) {
     let Some((host, port)) = split_target(target) else {
         return refuse(&mut client, "not host:port");
     };
+    // Before the rules: no rule reaches a metadata address (SPEC-0387 behaviour 7).
+    if is_metadata_name(&host) || host.parse::<IpAddr>().is_ok_and(is_metadata) {
+        return refuse(&mut client, METADATA_REFUSED);
+    }
     if !shared.rules.iter().any(|r| r.matches(&host, port)) {
         return refuse(&mut client, "not in the allowlist");
     }
@@ -174,6 +223,9 @@ fn serve(mut client: TcpStream, shared: &Shared) {
             Err(e) => return refuse(&mut client, &format!("cannot be resolved: {e}")),
         },
     };
+    if addrs.iter().any(|a| is_metadata(a.ip())) {
+        return refuse(&mut client, METADATA_REFUSED);
+    }
     if host.parse::<IpAddr>().is_err()
         && let Some(local) = addrs.iter().find(|a| local_or_private(a.ip()))
     {
@@ -326,6 +378,36 @@ mod tests {
         for a in ["93.184.216.34", "100.128.0.1", "2001:4860::8888", "8.8.8.8"] {
             assert!(!local_or_private(a.parse().unwrap()), "{a}");
         }
+    }
+
+    /// SPEC-0387 AK-1: the metadata addresses and names.
+    #[test]
+    fn metadata_addresses_and_names() {
+        for a in [
+            "169.254.169.254",
+            "169.254.170.2",
+            "100.100.100.200",
+            "fd00:ec2::254",
+            "::ffff:169.254.169.254",
+        ] {
+            assert!(is_metadata(a.parse().unwrap()), "{a}");
+        }
+        for a in [
+            "169.254.169.253",
+            "100.100.100.201",
+            "fd00:ec2::253",
+            "8.8.8.8",
+        ] {
+            assert!(!is_metadata(a.parse().unwrap()), "{a}");
+        }
+        for n in [
+            "metadata",
+            "Metadata.Google.Internal.",
+            "metadata.google.internal",
+        ] {
+            assert!(is_metadata_name(n), "{n}");
+        }
+        assert!(!is_metadata_name("metadata.example.com"));
     }
 
     #[test]

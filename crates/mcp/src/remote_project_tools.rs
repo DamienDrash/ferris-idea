@@ -36,7 +36,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Reconnect a remote project at once (SPEC-0317, Experimental): resumes the session through `ferris-idea serve --attach` (missed changes replayed, pending edits applied once), or when the backend is gone starts a new one and reconciles each document (followed: the host file was unchanged and the edits went to the new backend; kept: the host file changed, the window's text stays as a local version). Needs the user-granted `ssh` right; logged."
+        description = "Reconnect a remote project at once (SPEC-0317, Experimental): resumes the session through `ferris-idea serve --attach` (missed changes replayed, pending edits applied once), or when the backend is gone starts a new one and reconciles each document (followed: the host file was unchanged and the edits went to the new backend; kept: the host file changed, the window's text stays as a local version). Needs the `ssh` right; logged."
     )]
     pub(crate) async fn remote_project_reconnect(
         &self,
@@ -81,7 +81,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Close a remote project (SPEC-0317, Experimental). dry_run defaults to true and lists the unsaved remote files and pending edits. A real close takes `unsaved`: `refuse` (default: nothing happens while files are unsaved), `save` (saves them on the host first; needs the user-granted `write` right) or `discard` (needs `quit`, as losing unsaved work does); the backend ends when no client is left. Logged."
+        description = "Close a remote project (SPEC-0317, Experimental). dry_run defaults to true and lists the unsaved remote files and pending edits. A real close takes `unsaved`: `refuse` (default: nothing happens while files are unsaved), `save` (saves them on the host first; needs the `write` right) or `discard` (needs `quit`, as losing unsaved work does); the backend ends when no client is left. Logged."
     )]
     pub(crate) async fn remote_project_close(
         &self,
@@ -235,7 +235,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Forward a port of an open remote project's host to this computer (SPEC-0318, Experimental): the local end listens on 127.0.0.1 only (same port number when free), each connection goes through the encrypted session to 127.0.0.1 on the host. Debug ports (JDWP, debugpy, lldb-server, gdbserver, Node inspector) are refused — the debugger reaches them through the session; database ports are refused for agents, because a forwarded port can be reached by every user of this computer and only the user may confirm that. dry_run defaults to true and says what would happen; dry_run=false needs the user-granted `ports` right and is logged."
+        description = "Forward a port of an open remote project's host to this computer (SPEC-0318, Experimental): the local end listens on 127.0.0.1 only (same port number when free), each connection goes through the encrypted session to 127.0.0.1 on the host. Debug ports (JDWP, debugpy, lldb-server, gdbserver, Node inspector) are refused — the debugger reaches them through the session; database ports are refused for agents, because a forwarded port can be reached by every user of this computer and only the user may confirm that. dry_run defaults to true and says what would happen; dry_run=false needs the `ports` right and is logged."
     )]
     pub(crate) async fn remote_port_forward(
         &self,
@@ -294,7 +294,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Debug a run configuration (or the run marker at doc+line) of an open remote project on its host (SPEC-0322, Experimental): the adapter runs on the host, nothing opens a port here. dry_run defaults to true and returns the host's plan; dry_run=false needs the user-granted `debug` right and returns a session id for debug_resume, debug_evaluate and the other debug_* tools."
+        description = "Debug a run configuration (or the run marker at doc+line) of an open remote project on its host (SPEC-0322, Experimental): the adapter runs on the host, nothing opens a port here. dry_run defaults to true and returns the host's plan; dry_run=false needs the `debug` right and returns a session id for debug_resume, debug_evaluate and the other debug_* tools."
     )]
     pub(crate) async fn remote_debug_start(
         &self,
@@ -474,7 +474,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Attach a debugger to a process, a debug port, a container or a pod of an open remote project's host (SPEC-0322, Experimental). The adapter runs on the host; an agent may only name a port on the host's own loopback, a container or a pod. dry_run defaults to true; dry_run=false needs the user-granted `debug` right and returns a session id for the debug_* tools."
+        description = "Attach a debugger to a process, a debug port, a container or a pod of an open remote project's host (SPEC-0322, Experimental). The adapter runs on the host; an agent may only name a port on the host's own loopback, a container or a pod. dry_run defaults to true; dry_run=false needs the `debug` right and returns a session id for the debug_* tools."
     )]
     pub(crate) async fn remote_debug_attach(
         &self,
@@ -628,7 +628,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Run a program on an SSH host without a shell: every element of `command` is passed as one argument, in `cwd` (default: the home folder), within `timeout` seconds (default 120, at most 600). dry_run defaults to true and returns the ssh command line; dry_run=false needs both the user-granted `ssh` and `run` rights, is logged in `.ferris-idea/agent-log.jsonl` and returns exit code, stdout and stderr (each capped at 256 KiB)."
+        description = "Run a program on an SSH host without a shell: every element of `command` is passed as one argument, in `cwd` (default: the home folder), within `timeout` seconds (default 120, at most 600). dry_run defaults to true and returns the ssh command line; dry_run=false needs both the `ssh` and `run` rights, is logged and returns exit code, stdout and stderr (each capped at 256 KiB)."
     )]
     pub(crate) async fn remote_exec(
         &self,

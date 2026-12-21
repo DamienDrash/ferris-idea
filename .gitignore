@@ -26,3 +26,7 @@
 /mobile/ios/*.xcodeproj/
 /mobile/ios/build/
 /mobile/android/generated/
+
+# Python bytecode written by the scripts
+__pycache__/
+*.pyc

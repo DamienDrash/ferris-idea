@@ -10,6 +10,9 @@
     enum SelfTest {
         static func runIfAsked(_ model: AppModel) async {
             let env = ProcessInfo.processInfo.environment
+            if let name = env["FERRIS_IDEA_SELFTEST_LOCAL"] {
+                return await runLocal(model, name: name)
+            }
             guard let address = env["FERRIS_IDEA_SELFTEST_ADDRESS"],
                 let code = env["FERRIS_IDEA_SELFTEST_CODE"],
                 let file = env["FERRIS_IDEA_SELFTEST_FILE"]
@@ -102,7 +105,23 @@
             guard await gitAndDebug(model, project, branch: branch, say: say) else {
                 return fail("v5")
             }
+            guard await noticesAndProblems(model, project, say: say) else { return fail("v10") }
             say("PASS")
+        }
+
+        /// v10 (behaviour 65): the host's notice of the push, and the problems of a file.
+        static func noticesAndProblems(
+            _ model: AppModel, _ project: RemoteProject, say: (String) -> Void
+        ) async -> Bool {
+            guard let notices = await model.run({ try project.notices(since: 0) }),
+                let editor = await model.run({ try project.openEditor(path: "selftest_problems.py") }),
+                let problems = await model.run({ try editor.problems() })
+            else { return false }
+            let push = notices.contains { $0.kind == "git" && $0.title == "Push finished" }
+            let line = problems.items.first { $0.message.contains("except") }?.line ?? 0
+            say("notices push=\(push) problems bare-except-line=\(line)")
+            _ = await model.run { try editor.closeDocument() }
+            return true
         }
 
         /// v5 (behaviour 40): a new branch pushed to the host's remote, and a Python program

@@ -58,6 +58,24 @@ fn run(action: &str) -> Result<(), String> {
             a.read_exact(&mut b).map_err(|e| e.to_string())?;
             Ok(())
         }
+        // `unix:<path>`: bind a Unix socket at `<path>`, connect to it and pass a byte through.
+        #[cfg(unix)]
+        "unix" => {
+            use std::os::unix::net::{UnixListener, UnixStream};
+            let _ = std::fs::remove_file(arg);
+            let l = UnixListener::bind(arg).map_err(|e| format!("bind: {e}"))?;
+            let mut c = UnixStream::connect(arg).map_err(|e| format!("connect: {e}"))?;
+            let (mut a, _) = l.accept().map_err(|e| format!("accept: {e}"))?;
+            c.write_all(b"x").map_err(|e| e.to_string())?;
+            let mut b = [0u8; 1];
+            a.read_exact(&mut b).map_err(|e| e.to_string())?;
+            Ok(())
+        }
+        // `reach:<path>`: connect to a Unix socket someone else listens on.
+        #[cfg(unix)]
+        "reach" => std::os::unix::net::UnixStream::connect(arg)
+            .map(|_| ())
+            .map_err(|e| format!("connect: {e}")),
         // `udp:<ip>`: bind a UDP socket on `<ip>:0`.
         "udp" => {
             let ip: std::net::IpAddr = arg.parse().map_err(|_| "bad address")?;

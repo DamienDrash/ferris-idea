@@ -371,10 +371,35 @@ pub fn respond<S: Read + Write>(
     respond_with(stream, identity, accept, prologue, &Fixed::default())
 }
 
+/// Runs the responder's side over `stream` and asks `claim` for the pairing key only once message
+/// 1 has arrived, has the length of a handshake and is not a paired device's `XKpsk3`
+/// (`SPEC-0321` behaviour 17): a silent or stalled connection never holds the pairing window.
+pub fn respond_claiming<S: Read + Write>(
+    stream: &mut S,
+    identity: &Identity,
+    claim: &dyn Fn() -> Option<Zeroizing<[u8; 32]>>,
+    pinned: &dyn Fn(&[u8; 32]) -> bool,
+    prologue: &str,
+) -> Result<(Finished, Kind), HandshakeError> {
+    respond_inner(stream, identity, claim, pinned, prologue, &Fixed::default())
+}
+
 pub(crate) fn respond_with<S: Read + Write>(
     stream: &mut S,
     identity: &Identity,
     accept: &Accept<'_>,
+    prologue: &str,
+    fixed: &Fixed,
+) -> Result<(Finished, Kind), HandshakeError> {
+    let claim = || accept.pairing.map(|k| Zeroizing::new(*k));
+    respond_inner(stream, identity, &claim, accept.pinned, prologue, fixed)
+}
+
+fn respond_inner<S: Read + Write>(
+    stream: &mut S,
+    identity: &Identity,
+    claim: &dyn Fn() -> Option<Zeroizing<[u8; 32]>>,
+    pinned: &dyn Fn(&[u8; 32]) -> bool,
     prologue: &str,
     fixed: &Fixed,
 ) -> Result<(Finished, Kind), HandshakeError> {
@@ -391,7 +416,7 @@ pub(crate) fn respond_with<S: Read + Write>(
     let (kind, pattern, pair, n) = match hs.read_message(&m1, &mut buf) {
         Ok(n) => (Kind::Known, KNOWN_PATTERN, None, n),
         Err(_) => {
-            let key = accept.pairing.ok_or(HandshakeError::Noise)?;
+            let key = claim().ok_or(HandshakeError::Noise)?;
             hs = builder(PAIR_PATTERN, prologue, &identity.private, fixed)?
                 .build_responder()
                 .map_err(HandshakeError::noise)?;
@@ -420,7 +445,7 @@ pub(crate) fn respond_with<S: Read + Write>(
     let key = psk3(
         hs.get_handshake_hash(),
         ss.as_ref(),
-        pair,
+        pair.as_deref(),
         pattern,
         prologue,
     );
@@ -436,7 +461,7 @@ pub(crate) fn respond_with<S: Read + Write>(
     }
     let device = hello["name"].as_str().unwrap_or("device").to_owned();
     let finished = finish(hs, device)?;
-    if kind == Kind::Known && !(accept.pinned)(&finished.peer) {
+    if kind == Kind::Known && !pinned(&finished.peer) {
         return Err(HandshakeError::NotPaired);
     }
     Ok((finished, kind))

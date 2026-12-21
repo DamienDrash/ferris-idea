@@ -94,9 +94,47 @@ impl TicketsToolView {
         self.set_info(note, cx);
     }
 
+    /// Save as PDF…: asks for the file, then writes the board shown as a PDF (`SPEC-0352` v9
+    /// behaviour 129).
+    pub fn save_pdf(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let name = format!("tickets-{}.pdf", self.model.board_settings().view.name());
+        let chosen = cx.prompt_for_new_path(&dirs_home(), Some(&name));
+        self.exporting = false;
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(target))) = chosen.await else {
+                return;
+            };
+            let _ = this.update(cx, |this, cx| this.save_pdf_to(&target, cx));
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Writes the board shown to `target` as a PDF and says so, or why not (behaviour 129).
+    pub fn save_pdf_to(&mut self, target: &Path, cx: &mut Context<Self>) {
+        let note = match self
+            .model
+            .export()
+            .map(|e| ferris_idea_core::tickets::pdf::pdf(&e))
+        {
+            Some(Ok(file)) => match ferris_idea_core::write_atomic(target, &file.bytes) {
+                Ok(()) => format!(
+                    "Saved the board as PDF ({} page{}) to {}",
+                    file.pages,
+                    if file.pages == 1 { "" } else { "s" },
+                    target.display()
+                ),
+                Err(e) => format!("Could not write {}: {e}", target.display()),
+            },
+            Some(Err(e)) => format!("No PDF: {e}"),
+            None => "Nothing to export yet".to_owned(),
+        };
+        self.set_info(note, cx);
+    }
+
     /// The row of Export ▾ under the toolbar.
     pub(super) fn export_row(&self, cx: &mut Context<Self>) -> AnyElement {
-        let entries: Vec<AnyElement> = ENTRIES
+        let mut entries: Vec<AnyElement> = ENTRIES
             .iter()
             .map(|&(id, title, format, save)| {
                 self.plain_button(id, title, cx, move |this, window, cx| {
@@ -108,6 +146,12 @@ impl TicketsToolView {
                 })
             })
             .collect();
+        entries.push(self.plain_button(
+            "tickets-export-save-pdf",
+            "Save as PDF…",
+            cx,
+            |this, window, cx| this.save_pdf(window, cx),
+        ));
         div()
             .flex_none()
             .px_2()

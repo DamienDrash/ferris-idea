@@ -18,7 +18,7 @@ use rmcp::ErrorData as McpError;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::CallToolResult;
 use rmcp::{schemars, tool, tool_router};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use ferris_idea_core::Grant;
@@ -28,6 +28,10 @@ use ferris_idea_core::agent_host::{
 
 use crate::effects::{AGENTS, ASKS, Change, Dry, Reach, ToolEffect, WRITE, tool};
 use crate::{Asked, CALL, IdeServer, json_result};
+
+pub(crate) mod compare;
+mod link;
+pub(crate) mod session_env;
 
 /// The rows of the agent host tools in the effects table (`SPEC-0053` v8 behaviour 13): every
 /// call reaches a hosted agent and is logged (`SPEC-0349` behaviour 2); all but the list need the
@@ -54,7 +58,7 @@ const MAX_WAIT_SECONDS: u64 = 120;
 pub struct AgentHostListArgs {}
 
 /// Arguments of `agent_host_start`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AgentHostStartArgs {
     /// The id of an agent in `agent-host.toml`.
@@ -67,10 +71,12 @@ pub struct AgentHostStartArgs {
     /// The key of a work item of the workspace's ticket store the session works on (`SPEC-0363`
     /// behaviour 63); the item is not changed.
     pub ticket: Option<String>,
+    /// The one prompt of a headless CLI (`SPEC-0348` behaviour 58); refused for an ACP agent.
+    pub prompt: Option<String>,
 }
 
 /// Arguments of `agent_host_prompt`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AgentHostPromptArgs {
     /// The hosted agent's id from `agent_host_start` or `agent_host_list`.
@@ -82,7 +88,7 @@ pub struct AgentHostPromptArgs {
 }
 
 /// Arguments of `agent_host_read`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AgentHostReadArgs {
     /// The hosted agent's id.
@@ -137,7 +143,7 @@ pub struct AgentHostChangesArgs {
 }
 
 /// Arguments of `agent_host_stop`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AgentHostStopArgs {
     /// The hosted agent's id.
@@ -456,12 +462,21 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Start an agent from `agent-host.toml` as an ACP agent. Dry run (shows program, args, allowlisted environment names, sandbox) unless `dry_run` false, which needs the user-granted `agents` right, opens a session and returns its state. Limited by `max_agents`, `control.max_per_conductor` and `control.max_depth`. `ticket`: a work item key to link the session to (item unchanged). You become its conductor, the only caller that may prompt, read, answer or stop it. The agent gets no file system, terminal, MCP server or rights; its permission requests are never auto-answered. Logged in `.ferris-idea/agent-log.jsonl`."
+        description = "Start an agent from `agent-host.toml` as an ACP agent. Dry run (shows program, args, allowlisted environment names, sandbox) unless `dry_run` false, which needs the `agents` right, opens a session and returns its state. Limited by `max_agents`, `control.max_per_conductor` and `control.max_depth`. `ticket`: a work item key to link the session to (item unchanged). You become its conductor, the only caller that may prompt, read, answer or stop it. The agent gets no file system, terminal, MCP server or rights; its permission requests are never auto-answered. A headless CLI (`[agent.adapter.headless]`) starts only with `prompt` and runs it once. Logged."
     )]
     async fn agent_host_start(
         &self,
         Parameters(args): Parameters<AgentHostStartArgs>,
     ) -> Result<CallToolResult, McpError> {
+        // Inside a linked hosted agent its conductor's host decides (SPEC-0349 v3 behaviour 3c).
+        if let Some(answer) = self.through_link("agent_host_start", &args).await {
+            return answer;
+        }
+        // A server inside a hosted agent without a link starts nothing, before it reads anything
+        // (behaviours 3a, 3e).
+        if let Some(why) = host::nested::start_refusal() {
+            return Err(invalid(why));
+        }
         let loaded = self.agent_host_config()?;
         if let Some(p) = &loaded.problem {
             return Err(invalid(format!(
@@ -487,16 +502,26 @@ impl IdeServer {
                 }
             )));
         };
+        // SPEC-0348 v9.2 behaviour 58: a headless CLI starts only with its one prompt.
+        let headless = def.adapter.headless.clone();
+        if headless.is_none() && args.prompt.is_some() {
+            return Err(invalid(format!(
+                "`{}` is an ACP agent: send its prompts with agent_host_prompt",
+                def.id
+            )));
+        }
         let mut plan = host::plan(&def, self.workspace.root(), |n| std::env::var_os(n))
             .and_then(|plan| host::with_ide_tools(plan, &def, &loaded.config))
             .map_err(invalid)?;
         // SPEC-0348 v5.7 behaviour 45: the project's rules and skills with the first prompt.
         let root = self.workspace.root();
-        plan.shared_config = Some(ferris_idea_ai::agent_config::for_hosted_agent(
-            root,
-            loaded.config.passes_shared_config(&def.id),
-            self.trust_settings().status(root).trusted,
-        ));
+        if headless.is_none() {
+            plan.shared_config = Some(ferris_idea_ai::agent_config::for_hosted_agent(
+                root,
+                loaded.config.passes_shared_config(&def.id),
+                self.trust_settings().status(root).trusted,
+            ));
+        }
         let ticket = match &args.ticket {
             Some(key) => Some(self.ticket_key(key)?),
             None => None,
@@ -525,11 +550,30 @@ impl IdeServer {
             "running": self.agent_host.running(),
             "max_agents": loaded.config.max_agents,
         });
+        if let Some(h) = &headless {
+            answer["protocol"] = json!("headless_cli");
+            answer["hosts"] = json!(h.hosts);
+        }
         if dry_run {
             return json_result(answer);
         }
+        let prompt = match (&headless, args.prompt) {
+            (Some(_), None) => {
+                return Err(invalid(format!(
+                    "`{}` is a headless CLI: it starts only with `prompt`",
+                    def.id
+                )));
+            }
+            (_, p) => p,
+        };
         self.require(Grant::Agents).await?;
-        self.vault_env_for(&def, &mut plan).await?;
+        // Use AI features off: the host refuses with `ai_off` (SPEC-0357 v5.4 behaviour 2a).
+        self.follow_ai_switch();
+        if headless.is_none() {
+            self.vault_env_for(&def, &mut plan).await?;
+        }
+        // SPEC-0349 v3 behaviour 3b: the agent's own server reaches this host through one link.
+        let link = self.open_link(&mut plan)?;
         let max = loaded.config.max_agents;
         let limits = loaded.config.control;
         let wait = wait_of(args.wait_seconds, 10);
@@ -541,8 +585,14 @@ impl IdeServer {
             let (id, depth) = {
                 let _starting = conductors.start_lock();
                 let depth = conductors.check_start(&who, &limits, &h.list())?;
-                let id = h.start(&def, plan, max)?;
+                // SPEC-0348 v9.6 behaviour 64: the caller's budget and the total, logged.
+                h.check_start_budget(&def, &who)?;
+                let id = match &prompt {
+                    Some(p) => h.start_headless(&def, plan, max, p)?,
+                    None => h.start(&def, plan, max)?,
+                };
                 conductors.record(&id, &who, depth);
+                h.conducted_by(&id, &who);
                 (id, depth)
             };
             Ok((
@@ -551,6 +601,9 @@ impl IdeServer {
             ))
         })
         .await?;
+        if let Some(link) = link {
+            self.serve_link(link, snapshot.id.clone(), snapshot.pid);
+        }
         if let Some(key) = &ticket {
             ferris_idea_core::ai_inbox::link_ticket(self.workspace.root(), &snapshot.id, key);
         }
@@ -567,6 +620,10 @@ impl IdeServer {
         &self,
         Parameters(args): Parameters<AgentHostPromptArgs>,
     ) -> Result<CallToolResult, McpError> {
+        // Inside a linked hosted agent its conductor's host decides (SPEC-0349 v3 behaviour 3c).
+        if let Some(answer) = self.through_link("agent_host_prompt", &args).await {
+            return answer;
+        }
         self.require(Grant::Agents).await?;
         self.refuse_plan_session(&args.id)?;
         self.require_conductor(&args.id)?;
@@ -586,6 +643,10 @@ impl IdeServer {
         &self,
         Parameters(args): Parameters<AgentHostReadArgs>,
     ) -> Result<CallToolResult, McpError> {
+        // Inside a linked hosted agent its conductor's host decides (SPEC-0349 v3 behaviour 3c).
+        if let Some(answer) = self.through_link("agent_host_read", &args).await {
+            return answer;
+        }
         self.require(Grant::Agents).await?;
         self.require_conductor(&args.id)?;
         let until: Option<Vec<AgentState>> = match &args.until {
@@ -632,7 +693,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Answer a hosted agent's waiting permission request: `id`, `request` (its number from agent_host_read), and either `option_id` (one of the request's options) or `cancel: true`; with a rejecting option an optional `reason`, which goes to the agent as its next prompt once its turn ended. An option of kind `allow_always` is always refused: the host never gives a standing approval. An approving option (`allow_once`) is the person's decision: the Ferris IDEA window asks the person for this request every time, and without a window or an answer it is refused; rejecting or cancelling needs no window. Needs the user-granted `agents` right and only the agent's conductor may call it; logged in `.ferris-idea/agent-log.jsonl`."
+        description = "Answer a hosted agent's waiting permission request: `id`, `request` (its number from agent_host_read), and either `option_id` (one of the request's options) or `cancel: true`; with a rejecting option an optional `reason`, which goes to the agent as its next prompt once its turn ended. An option of kind `allow_always` is always refused: the host never gives a standing approval. An approving option (`allow_once`) is the person's decision: the Ferris IDEA window asks the person for this request every time, and without a window or an answer it is refused; rejecting or cancelling needs no window. Needs the `agents` right and only the agent's conductor may call it; logged."
     )]
     async fn agent_host_respond(
         &self,
@@ -811,7 +872,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Switch a hosted agent's session `mode` and/or `model` to one it offers (`modes`, `models` in agent_host_list; SPEC-0348 v3 behaviours 32, 33): `id`, `mode`, `model`. The values shown are always the ones the agent reports. Modes without questions are refused (only the person switches). Needs the user-granted `agents` right and the agent's conductor (or, for an agent started in the window, any caller with the right). Signing in stays with the person in the window."
+        description = "Switch a hosted agent's session `mode` and/or `model` to one it offers (`modes`, `models` in agent_host_list; SPEC-0348 v3 behaviours 32, 33): `id`, `mode`, `model`. The values shown are always the ones the agent reports. Modes without questions are refused (only the person switches). Needs the `agents` right and the agent's conductor (or, for an agent started in the window, any caller with the right). Signing in stays with the person in the window."
     )]
     async fn agent_host_configure(
         &self,
@@ -862,6 +923,10 @@ impl IdeServer {
         &self,
         Parameters(args): Parameters<AgentHostStopArgs>,
     ) -> Result<CallToolResult, McpError> {
+        // Inside a linked hosted agent its conductor's host decides (SPEC-0349 v3 behaviour 3c).
+        if let Some(answer) = self.through_link("agent_host_stop", &args).await {
+            return answer;
+        }
         self.require(Grant::Agents).await?;
         self.require_conductor(&args.id)?;
         let id = args.id.clone();

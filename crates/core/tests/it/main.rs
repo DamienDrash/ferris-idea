@@ -8,14 +8,18 @@
 //! (`trust::enforce`), and the other tests here run outside it.
 
 mod agent_watch;
+mod attachments;
 mod baseline;
+mod costs;
 mod deptree;
 mod export;
+mod findings;
 mod history;
 mod ideaproject;
 mod java;
 mod java_build;
 mod jvm_resolve;
+mod knowledge;
 mod lean;
 mod memory;
 mod node;
@@ -38,11 +42,14 @@ mod run_http;
 mod run_stop;
 mod run_tasks;
 mod scheduler;
+mod scrumban;
 mod search;
 mod session_history;
 mod shell_env;
 mod stages;
 mod task_graph;
+mod task_runs;
+mod tasks_across;
 mod test_runners;
 mod testreport;
 mod ticket_messages;

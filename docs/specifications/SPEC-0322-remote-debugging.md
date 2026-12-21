@@ -1,6 +1,9 @@
 # SPEC-0322: Remote debugging — debug adapters on the host, attach, containers and pods
 
-- **Version:** 15 · **Date:** 2026-12-04 (v15: a Java source saved on the host during a remote Java
+- **Version:** 16 · **Date:** 2026-12-20 (v16: window tests of Attach to Process in a remote project
+  for the JVM, Node.js, lldb and the container and pod targets, and of a break during an attach,
+  AK-27; a Java attach waits for jdtls to import the project, behaviour 4; `remote_debug_start`
+  through the agent tools, AK-13; M6.13); 2026-12-04 (v15: a Java source saved on the host during a remote Java
   session is built for hot swap and offered as Reload Changed Classes, as a local save is, behaviour 16,
   AK-26; window check of 2026-12-04, M6.13); 2026-12-04 (v14: the window's Attach to Process attaches its Go row
   for `host:port` on the host's loopback to a headless Delve server, as agents do, behaviour 17,
@@ -82,6 +85,12 @@ port is opened on the window's machine, ever.
    on another interface, locally or on a host, also during hot swap. Only the java-debug version the
    bundle was built for (0.53) starts; another one is refused with a reason. `dap.start {adapter:
    "java-debug", main_class}` also answers `classpath: {modules, classes, project}` for the launch.
+   **(v16) Attach.** Without `main_class` the backend opens up to 20 Java sources of the project
+   (nearest first, no hidden folders or build output), waits up to 20 s until jdtls knows their
+   project and builds it before it answers, as a local attach does (SPEC-0147 v2 behaviour 3a):
+   java-debug finds a stop's source only in a project jdtls has imported. Before v16 the first
+   stops of an attach to a JVM on the host came without a source, so the window marked no line
+   (window test of 2026-12-20).
    `dap.host {session, action: "settings"|"sources"|"exception_types", value}` passes debug settings,
    changed files (hot swap, SPEC-0091 v12) and exception type filters to that jdtls. The same applies
    to a local Java session (SPEC-0097). [SPEC-0097, SPEC-0091, ADR-0025 §5 and §6, PO-STATUS question 35]
@@ -295,6 +304,19 @@ port is opened on the window's machine, ever.
   console says "Code changed", Reload Changed Classes reloads the class through the remote session
   and the program runs the new code (`remote_java_hot_swap::a_java_source_saved_on_the_host_is_hot_swapped`,
   macOS window test; skipped without jdtls or java-debug).
+- **AK-27** (v16) In a remote project's window on the (in-process) host, Attach to Process with the
+  target typed into the dialog and the runtime's row picked stops at a breakpoint set in the
+  stand-in folder, marks the line in the stand-in editor, shows a local, resumes to the next stop
+  and detaches on Stop, for: a JVM's JDWP agent at `127.0.0.1:<port>` (java-debug in jdtls), a
+  Node.js inspector at `127.0.0.1:<port>` (js-debug), a native process by its id (lldb-dap),
+  `docker:<container>:5678=/app` (debugpy in a real container, its port published on the host's
+  loopback; a break of the connection while paused says "Reconnecting…" and the session goes on),
+  `docker:<container>:9229=/app` (a Node.js inspector in a real container) and
+  `pod:<namespace>/<pod>:5678=/app` (the `kubectl port-forward --address 127.0.0.1` tunnel, whose
+  process ends with the session); a container port published on every interface ends the start with
+  the refusal (`crates/workbench/tests/it/remote_attach_window.rs`, macOS window tests; each skipped
+  with its reason without its tool, no image is pulled). `kubectl` is a stand-in there that checks
+  its arguments and relays to a container; a real cluster is hand test 231.
 
 ## Out of scope
 Containers and pods as attach targets of a local project (the same resolution would run locally;
@@ -377,3 +399,25 @@ window's Debug tool window not involved):**
   (behaviour 11) and "Reconnecting…" in the window's Debug console after a break: the person at the
   Mac was working, and every click of the window check was cancelled as their input from 20:15 on.
 - `docker:` and `pod:` targets: deferred, VMs off to free the Mac.
+
+## Window tests of 2026-12-20 (v16)
+The last open point of the window checks, `docker:` and `pod:` targets, and attaching to a JVM,
+Node.js and lldb on the host had no test that goes through the window. They are macOS window tests
+now (AK-27): the window of a remote project on an in-process host, Attach to Process as a user
+works it (the dialog lists the host's processes, the target is typed, the runtime's row pressed),
+then the Debug tool window. Docker runs in this Mac's own VM (Colima); the containers' ports are
+published on `127.0.0.1` only, nothing is downloaded (debugpy is the host's own package, copied
+into the container). No Kubernetes cluster runs here, so `kubectl` is a stand-in program; the
+backend's arguments, its wait for the forwarding line, the attach through the tunnel and the end of
+the tunnel with the session are real. [GEN]
+
+**Finding, fixed in this version (behaviour 4):** the first run of the JVM test stopped at the
+breakpoint, but the frames had no source (`Loop.tick(int):4 ()`), so the stand-in editor marked
+nothing: the jdtls on the host had not imported the folder's project when the stop came, and an
+attach opened no file of it.
+
+**Finding, not fixed here:** a refused container target ends the start with "Cannot debug: denied:
+port 5678 of the container is published on every interface", but the window drops the hint of the
+answer ("publish it with -p 127.0.0.1:5678:5678"); agents get it (`remote_project_tools`). The
+window should show it (`crates/workbench/src/debug_remote.rs`, `start`).
+

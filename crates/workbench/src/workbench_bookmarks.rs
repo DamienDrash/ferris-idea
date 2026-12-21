@@ -218,7 +218,7 @@ impl WorkbenchView {
     /// The active editor with its project file and the 0-based line of its caret; without a
     /// project file the status bar says why there is no bookmark (behaviour 1).
     fn bookmark_place(&mut self, cx: &mut Context<Self>) -> Option<(String, usize)> {
-        let why = if self.remote_project.is_some() {
+        let why = if self.files_elsewhere() {
             "Bookmarks are not available in a remote project yet"
         } else {
             match self.active_editor() {
@@ -279,7 +279,7 @@ impl WorkbenchView {
 
     /// `ShowBookmarks` (behaviour 20): the list of all bookmarks with a preview.
     fn open_bookmarks_popup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.remote_project.is_some() {
+        if self.files_elsewhere() {
             self.status = Some("Bookmarks are not available in a remote project yet".into());
             cx.notify();
             return;
@@ -296,7 +296,7 @@ impl WorkbenchView {
     /// `ShowTypeBookmarks`, Go to Mnemonic… (v3 behaviour 33): the bookmarks that have a
     /// mnemonic in a list; the chosen one is opened as `GotoBookmark0`…`9` opens it.
     fn open_mnemonic_bookmarks(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.remote_project.is_some() {
+        if self.files_elsewhere() {
             self.status = Some("Bookmarks are not available in a remote project yet".into());
             cx.notify();
             return;

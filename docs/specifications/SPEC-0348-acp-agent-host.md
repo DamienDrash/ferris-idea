@@ -1,6 +1,42 @@
 # SPEC-0348: Agent host over ACP
 
-- **Version:** 7 · **Date:** 2026-12-09 (v7 2026-12-09: an agent commits from its worktree into
+- **Version:** 10.3 · **Date:** 2026-12-16 (v10.3 2026-12-16: the lock of the sums file is the
+  whole wait, also between threads of one process, behaviour 68, AK-34; v10.2 2026-12-15: the wait for the lock of the kept
+  sums blocks instead of polling, so a process changing them back to back keeps no other out,
+  behaviour 68a, AK-34; v10.1 2026-12-15: the running confined terminal's
+  rows follow the height of its panel as its columns follow the view's width, behaviour 61b,
+  AK-35, ROADMAP M11.3; v10 2026-12-15: a lock around each change of the kept
+  sums, and use that cannot be counted yet is kept and counts as the cap, behaviour 68, AK-34;
+  v9.9 2026-12-15: a running confined terminal takes
+  the width of its view, set by the host from outside on the agent's own pseudo-terminal, and its
+  screen is a terminal tab that `terminal_read` reads with the `terminal-read` right, behaviour
+  61a, AK-33, ROADMAP M11.3; v9.8 2026-12-15: Settings › AI › Agents shows the
+  budget across agents read only, behaviour 67, AK-32; v9.7 2026-12-15: the sums of the budget across agents
+  are kept in the settings folder across a restart and a resume, and a missing or broken sums file
+  counts as the cap, behaviour 66, AK-31, open point 9; v9.6 2026-12-15: a budget across agents, for all
+  agents of the host and per conductor, kept and enforced by the host, every refusal logged,
+  behaviours 62–65, AK-29, AK-30, open point 9, SPEC-0349 open point 2, ROADMAP M19.6/M19.7;
+  v9.5 2026-12-15: the window names a terminal agent
+  `Terminal agent, in a confined terminal` with its network, and the person starts it from +,
+  SPEC-0357 v5.9 behaviour 35, behaviour 59, open point 9; v9.4 2026-12-15: a terminal agent runs in a confined
+  terminal, a new pseudo-terminal created inside its sandbox, under the rule of the headless CLI
+  (the project owner's decision of 2026-12-14, option b), behaviours 60–61, AK-28, open point 9, SPEC-0357
+  behaviour 35, ROADMAP M11.3; v9.3 2026-12-15: the window shows each configured
+  agent's record and limits in words, and the person runs a headless CLI from + with the prompt
+  typed into its Run once dialog, behaviour 59, AK-27, open point 9, ROADMAP M11.3; v9.2 2026-12-15: `agent_host_start` starts a headless CLI
+  with its one `prompt`, under the same rights, limits and conductor rules as every start,
+  behaviour 58, AK-26, ROADMAP M11.3; v9.1 2026-12-15: open point 9 names the boundary for
+  terminal agents, the project owner's decision of 2026-12-15, SPEC-0357 v5.6 behaviour 35; no behaviour
+  changes; v9 2026-12-14, the project owner's decision of 2026-12-14: a
+  headless CLI runs its one prompt without ACP in its own worktree, without Ferris IDEA's tools
+  and vault values; its network is off unless the person lists exact host names, reached over
+  HTTPS only through the allowlist proxy, and every connection is logged, behaviours 55–57,
+  AK-25, ADR-0013 amendment to rule 4, open point 9 closed for the host; v8.1 2026-12-14: a resume keeps the limits and the
+  spent use of the process it replaces and never widens them; a resumed agent with a budget whose
+  earlier use this host does not know takes no prompt, behaviour 54, AK-24, open point 9; v8 2026-12-14: an adapter record per agent declares its
+  features, and limits per agent deny features, restrict tool kinds and set a budget; nothing an
+  agent does not declare is offered or allowed, behaviours 49–53, AK-22, AK-23, ROADMAP M11.3,
+  ADR-0013 rule 4; v7 2026-12-09: an agent commits from its worktree into
   an object folder of its own, and Ferris IDEA takes the commits after each turn, checked,
   behaviour 48, AK-21, open point 8 closed with the owner's answer "c", SPEC-0340 v4; v6 2026-12-09: a hosted agent works in an agent
   worktree of its own by default, behaviour 47, AK-20, open point 8, SPEC-0340 v2.1; v5.9 2026-12-09: behaviour 43 made precise where
@@ -53,6 +89,16 @@
   folder; after each turn Ferris IDEA, outside the sandbox, takes the new objects into the
   repository with every object's name computed from its content and moves `agent/<name>` only
   then (behaviour 48, AK-21).
+- **Changes in v8:** ROADMAP M11.3, ADR-0013 rule 4 (an agent adapter layer: per agent type how
+  it is connected and what it can do): every configured agent gets an adapter record chosen by
+  Ferris IDEA from its program, which declares its features; `[agent.adapter]` in
+  `agent-host.toml` lets the person declare the report of use for a program Ferris IDEA does not
+  know, deny features, restrict the kinds of tool calls and set a budget of reported use; the
+  host refuses what is not effective; MCP `agent_host_adapters` shows records, limits and what
+  each hosted agent spent (behaviours 49–53, AK-22, AK-23). Sources added: ACP's tool kinds
+  (`read`, `edit`, `delete`, `move`, `search`, `execute`, `think`, `fetch`, `switch_mode`,
+  `other`), its permission options `reject_once` and `reject_always`, and its requirement that
+  every agent takes MCP servers over stdio in `session/new` [`GEN`].
 - **Changes in v5:** credentials from the vault for a hosted agent's environment, by handle,
   asked for on every start (behaviour 43, AK-14; SPEC-0353 v2 behaviour 12a; open point 3).
 - **Changes in v5.3:** the owner's decision of 2026-12-08 ("ja"): a hosted agent must be able to
@@ -581,6 +627,259 @@ it.
       repository's Git folder after a commit (it tries to tidy references it does not have);
       the commit is made.
 
+### Adapters: features and limits per agent (v8)
+49. **Adapter record.** Ferris IDEA gives every agent of `agent-host.toml` an adapter record,
+    chosen from its program's file name and its arguments when the file is read; never from the
+    agent's answers or a tool call. The records: `gemini` (program `gemini`) and `antigravity`
+    (`agy`), connection `native_acp`; `claude-code` (`claude-agent-acp`, `claude-code-acp`) and
+    `codex` (`codex-acp`), connection `acp_adapter`; `claude-agent`, Ferris IDEA's own adapter
+    (the agent `claude-plan` whose first argument is `claude-acp`, SPEC-0368), connection
+    `built_in`; and `generic` for every other program, connection `acp`. A record declares
+    features from a fixed list: `tool_calls`, `permission_requests`, `diffs` and `cancel` (how
+    the host sees, asks about and stops what the agent does; every ACP record has them),
+    `modes`, `models`, `sign_in`, `load_session` and `ide_tools` (an MCP server over stdio in
+    `session/new`, which ACP asks of every agent; every ACP record has them, and the host still
+    uses each only as far as the agent offers it, behaviours 32–35, 46), and `usage` (the report
+    of SPEC-0344 behaviour 29): only `claude-agent` declares it. [GEN, ADR-0013 rule 4]
+50. **The person's table.** An agent's table may have `[agent.adapter]` with `declares`, `deny`,
+    `tool_kinds` and `budget_micros`; unknown keys are problems of the file, as everywhere in it.
+    `declares` adds features to a `generic` record only, and only `usage`: the person vouches
+    for a program Ferris IDEA does not know, as they do for its `command`; for a known program
+    it is a problem, since its record is fixed. `deny` takes features away; `tool_calls`,
+    `permission_requests`, `diffs` and `cancel` cannot be denied (a problem), because they are
+    how the host keeps the agent in view. The **effective features** are the record's, plus
+    `declares`, minus `deny`; `load_session` counts only when the agent also advertises it
+    (behaviour 46). What is not effective is neither offered nor allowed: switching `modes` or
+    `models` and signing in through the agent (`sign_in`) are refused with "its adapter does not
+    allow `<feature>`"; without `load_session` the agent is not resumable and a resume is not
+    started; an agent named in `ide_tools` without `ide_tools` is a problem of the file, and no
+    MCP server is passed to it; without `usage` no budget can be set. Reports of use are still
+    recorded as the agent's own estimate (SPEC-0344 behaviour 29); only `usage` lets the host
+    count them against a budget. [GEN, CLAUDE.md rule 12]
+51. **Tool kinds.** `tool_kinds` lists the ACP tool kinds the agent may use (`read`, `edit`,
+    `delete`, `move`, `search`, `execute`, `think`, `fetch`, `switch_mode`, `other`; each at
+    most once); without it every kind. A tool call without a kind counts as `other`. A
+    permission request for a tool call of another kind is answered by the host itself, the one
+    exception to behaviour 15 and only ever a refusal: with the request's first `reject_once`
+    option, else the outcome `cancelled`, never `reject_always`; it is never pending and raises
+    no notice, and the output entry `refused` says "request for a `<kind>` tool call refused:
+    the agent's adapter allows <kinds>". A tool call of another kind that the agent reports
+    (`tool_call`, before or without asking) ends the turn: the host sends `session/cancel` once
+    per turn and the entry `refused` says why. The host cannot undo what the agent ran in its
+    own process before the report; the sandbox (behaviours 38–42) stays the boundary for that.
+    [GEN, CLAUDE.md rule 12]
+52. **Budget.** `budget_micros` (1 to 10^12, millionths of a US dollar) caps the use an agent
+    reports per process and its resumes (v8.1 behaviour 54). After each turn the host adds the
+    `cost_micros` of the report's entries; once the sum reaches the budget, or after a turn
+    whose cost is unknown (no report, an answer with an error, a stopped turn, an entry without
+    `cost_micros` or in a currency other than `USD`: unknown use cannot be checked against a
+    budget), every further prompt is refused with the reason, the watchdog's wake included,
+    until the agent is stopped and started again. A turn already running is not cut off.
+    [GEN, ADR-0023 rule 10]
+53. **MCP `agent_host_adapters`.** Read only, needs no right: `config_file`, `problems`, and per
+    configured agent `id`, `record` (`kind`, `connection`), the record's `features`,
+    `declares`, `deny`, `effective`, `tool_kinds` (absent: every kind), `budget_micros`, and per
+    hosted agent of it `id`, `spent_micros` and `blocked` (why a prompt is refused, else
+    absent). [ADR-0008]
+54. **Limits across a resume (v8.1).** A resume (behaviour 46) replaces an ended process under the
+    same hosted id; it is a new process but not a new budget. When this host still keeps the ended
+    agent of that id, the resumed agent gets the narrower of its limits and those the file gives
+    now: the features both allow, the tool kinds both allow and the smaller budget (a budget set
+    on either side counts); without `ide_tools` in them no MCP server is passed to it, whatever
+    the start asked for. It starts with the use the ended one had spent and its refusal, and is
+    refused at once when that use reaches the budget it keeps. When this host does not know the
+    ended agent (Ferris IDEA started again since, or the ended agent is no longer among the
+    finished ones it keeps), an agent whose file sets a budget is resumed but takes no prompt:
+    "its use before this resume is not known to this host …, so its budget cannot be checked",
+    the watchdog's wake included, until the person stops it and starts it again; its other limits
+    are the file's, which the person wrote. The start's output entries say "kept from before the
+    resume: <spent> of <budget> millionths of a US dollar spent" and, when it is refused,
+    "further prompts are refused: <why>". A start that is not a resume begins at 0, as before.
+    [GEN, ADR-0023 rule 10, CLAUDE.md rule 12]
+
+### Headless CLIs (v9, the project owner's decision of 2026-12-14)
+55. **A headless CLI.** An agent whose table has `[agent.adapter.headless]` is a headless CLI: a program
+    that takes one prompt and ends, without ACP and without permission requests (`claude -p`,
+    `codex exec` and the like). Its record has the connection `headless_cli`, its kind from the
+    program as in behaviour 49 (`claude` is `claude-code`, `codex` is `codex`, `gemini` is
+    `gemini`, any other `generic`), and the one feature `cancel`. It is started only with its
+    prompt, which the host writes to its standard input and then closes; it is never sent ACP.
+    Each line of its standard output becomes an output entry `message`, its standard error is
+    kept as for every agent; it is `working` while its process runs, `done` when it ends with exit
+    code 0, `failed` otherwise, and stopping it ends its process. It takes no further prompt, and
+    modes, models, signing in, resuming and tool kinds are not offered (behaviour 50). Since it
+    cannot be asked before it acts, it runs under stricter rules (ADR-0013 rule 4 with its
+    amendment), each a problem of the file when broken: it works in an agent worktree of its own
+    (`worktree = false` is a problem), it never gets Ferris IDEA's tools (`ide_tools` naming it is
+    a problem) or values from the vault (`env_from_vault` is a problem, and a start that carries
+    values is refused), the project's shared configuration is not sent to it, `[agent.sandbox]`
+    `hosts` and `listen_loopback` are problems (its network is behaviour 56 only), and
+    `[agent.adapter]` may only `deny` besides it. It runs in the sandbox like every agent (behaviours 38–40).
+    [GEN, ADR-0013 rule 4, ADR-0023 rule 11]
+56. **Its network, off by default.** Without `hosts` in `[agent.adapter.headless]`, or with an empty list,
+    the agent has no network at all: no hosts, no proxy, no proxy variables. With `hosts` it
+    reaches exactly those hosts and nothing else: each entry is an exact host name of at least two
+    labels of letters, digits and `-` (at most 253 characters, compared without case), at most 64
+    entries, each once; a wildcard (`*`), a port, an address, a URL or a path is a problem of the
+    file when it is read, so it never reaches a start. Only the person writes the list: it is read
+    from `agent-host.toml` in the user's settings folder, and no tool call writes it. Each name is
+    reached on port 443 only, through the allowlist proxy of SPEC-0347 behaviour 9, which serves
+    only `CONNECT`: plain HTTP through the proxy is refused (`405`), another port or host (`403`),
+    as is a name that resolves to a local or private address. The proxy does not look into the
+    tunnel; HTTPS is held by the port. [GEN, SPEC-0347, CLAUDE.md rule 12]
+57. **Every connection logged.** Every decision of its proxy, allowed or refused, becomes one line
+    of the agent log `.ferris-idea/agent-log.jsonl` (`time`, `agent` with the hosted id,
+    `action` `network`, `destination` as asked, `allowed`, `reason`) and an output entry
+    `network`, within a second of the decision and at the latest when the process ended. When a
+    line cannot be written, or the agent asked for more than 900 connections (the proxy keeps
+    1000 decisions, so more could not all be logged), the host ends the process and the agent is
+    `failed` with the reason. [GEN, ADR-0023 rule 7]
+58. **Started over MCP.** `agent_host_start` starts a headless CLI with its one `prompt` (1 to
+    20000 characters, no control characters but line breaks and tabs, as for
+    `agent_host_prompt`); without it, or with a prompt that breaks this rule, the start is refused
+    before any process runs, and a `prompt` for an ACP agent is refused too (an ACP agent gets its
+    prompts through `agent_host_prompt`). The dry run needs no prompt and shows the record's
+    connection `headless_cli` and the listed `hosts`; it offers no MCP server and sends no shared
+    configuration. The real start needs the `agents` right and follows the same limits
+    (`max_agents`, `control.max_per_conductor`, `control.max_depth`), conductor record, ticket link
+    and log as every start; the caller becomes its conductor. No tool call adds hosts, Ferris
+    IDEA's tools or values from the vault (behaviours 55–56). [GEN, ADR-0008, ADR-0013 rule 4]
+59. **In the window.** Settings › Tools › AI Assistant › Agents (SPEC-0138 v9 behaviour 1) shows
+    each configured agent's record and limits in words instead of "Configured.": `ACP agent` or
+    `Headless CLI, runs one prompt`, or since v9.5 `Terminal agent, in a confined terminal`; for a
+    headless CLI and a terminal agent its network (`no network`, or `HTTPS to` and the listed
+    hosts); the features it denies (`without` and their names); the
+    tool kinds when restricted (`tools:` and the kinds, or `no tool calls`); the budget in US
+    dollars when set (`budget $0.005`). Nothing there changes the file; Edit Agent Configuration
+    stays the only way. In the + menu (SPEC-0363 behaviour 3) a headless CLI's row says "Runs one
+    prompt" and opens **Run <name> once**: its record and limits in words, "It works without
+    asking, in its own worktree, without Ferris IDEA's tools.", a prompt field with the focus,
+    Cancel and Run. The chat's composer is not used, since it is replaced while the chat is not
+    set up (SPEC-0138 v9). Run is enabled only with text in the field and starts the agent with
+    that text, trimmed, as its one prompt, under the rule of behaviour 58 (no Ferris IDEA tools,
+    no vault values, no shared configuration), then closes the dialog and shows its session;
+    Enter in the field sends nothing, Escape and Cancel close the dialog. Since a headless CLI
+    cannot be asked before it acts, Run is reserved for the person (effect `trust`, reserved as a
+    decision): the UI driver and an agent operating the window cannot press it (ADR-0013 rule 4,
+    SPEC-0357 behaviour 35). While **Use AI features** is off the row says so and opens that
+    setting, as every agent's row. [GEN, ADR-0008, ADR-0013
+    rule 4, CLAUDE.md rule 12]
+60. **A terminal agent in a confined terminal.** An agent whose table has `[agent.adapter.terminal]`
+    is a terminal agent: an interactive program that the person works with in a terminal, not
+    over ACP. It falls under the full rule of a headless CLI (behaviours 55–57, the project owner's decision of
+    2026-12-14, option b; SPEC-0357 behaviour 35), checked when the file is read as there: its own
+    agent worktree, no Ferris IDEA tools, no vault values, no shared configuration, `[agent.sandbox]`
+    `hosts` and `listen_loopback` are problems, `[agent.adapter]` may only `deny` besides it, and
+    `[agent.adapter.headless]` beside it is a problem too. Its network is `[agent.adapter.terminal]`
+    `hosts` with the rules of behaviour 56: none by default; exact host names that only the person
+    writes; HTTPS only, through the allowlist proxy; every decision logged as in behaviour 57. Its
+    record has the connection `confined_terminal`, its kind from the program as in behaviour 49,
+    and the one feature `cancel`. [GEN, ADR-0013 rule 4, CLAUDE.md rule 12]
+61. **The confined terminal.** A terminal agent is started only through the host's terminal start
+    with a size of 20 to 500 columns and 5 to 200 rows; the ACP start, the headless start and
+    `agent_host_start` refuse it, so no tool call starts it (SPEC-0357 behaviour 35: only the person
+    does). Inside its sandbox the host runs the system's `script` (`/usr/bin/script`), which
+    creates a new pseudo-terminal pair of its own (SPEC-0347 behaviour 6b) and runs the agent's
+    program on it, after setting the terminal's size; the person's terminals and `/dev/tty` stay
+    closed to it. The host writes the person's keystrokes to it, at most 64 KiB per write, and
+    keeps the newest 1 MiB of what the terminal shows, read from a position, as bytes: nothing of
+    it is interpreted and no ACP is sent. Output entries hold only the host's lines, its standard
+    error and its `network` decisions. It is `working` while its process runs, `done` when it ends
+    with exit code 0, `failed` otherwise; stopping it closes its input and ends its process as for
+    every agent. `script` takes no size from a pipe; a running terminal's size changes only as
+    behaviour 61a says. [GEN, SPEC-0347 behaviour 6b]
+61a. **Its size and its readers (v9.9).** The host changes the size of a running confined terminal
+    from outside, within the limits of behaviour 61: it finds the agent's own pseudo-terminal as
+    the controlling terminal of the nearest process `script` started (never the terminal the host
+    itself runs in, never one outside the agent's process tree) and sets the size on it with the
+    system's `stty` (`/bin/stty`), so the kernel tells the program (`SIGWINCH`). Nothing is written
+    to the terminal, and no tool call changes the size. In the window the terminal takes the width
+    of its view in the agent's session and keeps its rows; the size is set at most once per poll
+    and only once the terminal showed something, and a failed attempt is not repeated. Its
+    emulated screen is a terminal tab `Agent <id> (confined)` of the workspace (SPEC-0313
+    behaviour 9): MCP `terminal_read` lists and reads it as any tab, with the `terminal-read`
+    right, secrets masked and every read logged; it is not shared with the chat unless the person
+    shares it. Typing into it stays the person's (option B): no tool writes to it, and Start in
+    terminal and Continue are unchanged. [GEN, SPEC-0313 behaviour 9, CLAUDE.md rule 12]
+61b. **Its rows (v10.1).** In the window the confined terminal's rows follow the height of the
+    visible part of the agent's transcript as its columns follow the view's width (behaviour
+    61a): set by the host from outside in the same way, at most once per poll, within the 5 to
+    200 rows of behaviour 61; before the panel is laid out the rows stay as they are. No tool
+    call changes the size. [GEN]
+
+### A budget across agents (v9.6)
+62. **The `[budget]` table.** `agent-host.toml` may cap the use of several agents together:
+    `total_micros` the use all agents of this host report, and `per_conductor_micros` the use of
+    the agents one MCP caller started (SPEC-0349 behaviour 3); each 1 to 10^12 millionths of a
+    US dollar, absent: no cap; unknown keys are problems of the file. Only the person sets them:
+    the file lies outside the workspace (behaviour 11) and no tool writes it, so an agent can
+    neither raise nor lift its own budget. The host takes the table each time the file is read
+    (every start, in the window and over MCP); a file with a problem leaves the table it had, so
+    breaking the file never lifts a budget. [GEN, ADR-0023 rule 10, CLAUDE.md rule 12]
+63. **The host keeps the sums.** After each turn of any agent the host adds the `cost_micros` in
+    `USD` of its report (behaviour 52) to the total and, for an agent an MCP caller started, to
+    that caller's sum, whether or not the agent has a budget of its own. The sums never go down
+    while Ferris IDEA runs on the workspace: an ended or stopped agent's use stays counted, and a
+    resume adds to the same sums. While a budget across agents is set, a start of an agent whose
+    adapter does not report its use (the feature `usage`, behaviour 50) is refused, and an agent
+    whose turn ended with unknown use takes no further prompt, as in behaviour 52, since unknown
+    use cannot be checked against it. [GEN, ADR-0023 rule 10]
+64. **Refusals.** Once the total reaches `total_micros`, every start and every prompt is refused,
+    the watchdog's wake included; once a caller's sum reaches `per_conductor_micros`, its starts
+    and the prompts of the agents it started are refused. A turn already running is not cut off.
+    The reason names the budget and the sum. Every refusal of this section is a line of the agent
+    log (`.ferris-idea/agent-log.jsonl`, SPEC-0053 behaviour 11): `time`, `agent` (the hosted id,
+    or the configured id of a refused start), `action` `budget`, `refused` (`start` or
+    `prompt`), `caller` for a caller's budget, and `reason`; a refused prompt is also an output
+    entry of the agent. [GEN, ADR-0014 rule 7]
+65. **MCP.** `agent_host_adapters` adds `budget`: `total_micros`, `per_conductor_micros` (absent
+    when not set), `spent_micros` (the total) and `conductors`, each caller's `spent_micros`.
+    Read only. [ADR-0008]
+66. **The sums are kept (v9.7).** The host keeps the sums of behaviour 63 in `agent-budget.json`
+    beside `agent-host.toml` (the same prefix), never in the workspace: per workspace its total,
+    each caller's sum and which caller started which hosted agent (the newest 500), so they go on
+    after Ferris IDEA starts again and a resumed agent still counts toward its caller. The file is
+    owner-only (0600 on Unix), written by the host alone, whole into a new file that then replaces
+    the old one, and read again before each check, so two Ferris IDEA processes on one workspace
+    add to the same sums. No tool writes, resets or deletes it. The host makes the file with
+    sums of 0 only when it reads `agent-host.toml` without a `[budget]` table, so no cap is in force
+    then. While a cap is set, a missing file, one that cannot be read or parsed, and a sum that
+    cannot be written all count as the cap reached: every start and prompt is refused with that
+    reason and logged as in behaviour 64, and use that cannot be written is a `budget` line with
+    `failed` `count`. The host never writes over a broken file. Only the person lifts that state,
+    as every cap, in their own file: once `agent-host.toml` is read without a `[budget]` table the
+    host makes a missing file again; a broken one the person removes. [GEN, ADR-0023 rule 10,
+    CLAUDE.md rule 12]
+
+67. **In the window (v9.8).** Settings › Tools › AI Assistant › Agents shows, below the configured
+    agents, the budget across agents as the host keeps it, each time the page opens: `All agents`
+    with the total spent and its cap (`$0.0045 of $0.01 spent`, or `$0.0045 spent, no cap`); one
+    line per MCP caller that started an agent, named by the caller, with its sum and the cap per
+    conductor; `Each conductor` with that cap while no caller started one; and `Last refusal`
+    with the time, what was refused, the agent and the reason of the newest `budget` line of the
+    agent log. The lines are left out while no budget is set, nothing was spent and nothing
+    refused. Caller names and reasons are masked as agent text. Nothing there changes
+    `agent-host.toml` or the sums; the person changes the caps with Edit Agent Configuration.
+    [ADR-0023 rule 9, CLAUDE.md rule 12]
+68. **One change at a time (v10).** Each change of the kept sums (read, add, write) holds an
+    advisory lock on `agent-budget.json.lock` beside it, an owner-only file (0600 on Unix) that
+    stays in place; the system frees the lock when its process ends, so a crashed process never
+    blocks the others. A process waits at most 2 seconds for it. The lock belongs to the open
+    file, so threads of one process take turns by it as processes do, and no other lock comes
+    before it (v10.3): a change never waits for a change of another sums file, and its whole wait
+    is the one for this lock. Use or a caller's start that
+    cannot be written (no lock in time, a missing or broken file, a failed write) is never
+    dropped: the host keeps it and adds it with the next change that succeeds; while it keeps
+    any, it counts as the cap reached, so every start and prompt is refused and logged as in
+    behaviour 64, and each failed change is a `budget` line with `failed` `count`. [GEN, ADR-0023
+    rule 10, CLAUDE.md rule 12]
+68a. **A fair wait (v10.2).** The wait for the lock blocks in the system instead of trying again
+    at intervals: the waiting process is woken as soon as the lock is free, so a process that
+    changes the sums back to back cannot keep another out past the wait. Past 2 seconds the
+    change is refused and kept as in behaviour 68; a lock that comes free after that is let go at
+    once. v10 tried again every 10 ms, which let a busy process keep the other out for the whole
+    wait, so the other's use counted as the cap. [GEN, CLAUDE.md rule 12]
+
 ## Acceptance criteria
 - **AK-1** Given a fake ACP agent (a shell script, no model, no network), when it is started, then
   `initialize` and `session/new` are spoken, the agent is `waiting_for_input` with an open session
@@ -734,6 +1033,120 @@ it.
   (`agent_host::worktree_tests::an_agent_in_its_worktree_cannot_touch_the_repository`)
   (behaviour 48).
 
+- **AK-22** v8: given programs named `gemini`, `agy`, `claude-agent-acp`, `codex-acp`,
+  `ferris-idea claude-acp` for `claude-plan`, and another, then the records are `gemini`,
+  `antigravity`, `claude-code`, `codex`, `claude-agent` and `generic` with their connections,
+  only `claude-agent` declares `usage`; `declares` for a known program, a feature other than
+  `usage` in it, denying `cancel`, an unknown tool kind, a budget without `usage` and
+  `ide_tools` for an agent that denies them are problems of the file
+  (`agent_host::adapter::tests`); a hosted agent that denies `modes` and `load_session` has its
+  mode switch refused and is not resumable
+  (`agent_host::adapter::tests::denied_features_are_refused_by_the_host`) (behaviours 49, 50).
+- **AK-23** v8: given the fake agent allowed only `read` tool calls, when it reports an `edit`
+  tool call and asks for it, then the turn is cancelled, the request is answered with
+  `reject_once` by the host, nothing is pending and the entry `refused` names the kind
+  (`agent_host::adapter::tests::a_tool_call_of_another_kind_is_refused_and_ends_the_turn`);
+  given a budget of 5000 and turns reporting 4500 each, the second prompt is sent and the third
+  refused, and a report in another currency refuses the next prompt
+  (`agent_host::adapter::tests::a_budget_refuses_prompts_once_reached_or_unknown`); MCP
+  `agent_host_adapters` lists records, limits and the spent use
+  (`crates/mcp/tests/it/agent_adapters.rs`) (behaviours 51–53).
+- **AK-24** v8.1: given the fake agent with `loadSession`, a budget of 5000, the tool kinds `read`
+  and `edit` and `ide_tools` denied, that spent 4500 and was stopped, when it is resumed from a
+  file with a budget of 100000 and every tool kind, then it keeps the budget 5000, the kinds
+  `edit, read`, no `ide_tools` and the spent 4500, and after one more turn of 4500 its next prompt
+  is refused; resumed again it is still refused; resumed by another host it is refused as unknown
+  (`agent_host::adapter::tests::a_resume_keeps_the_limits_and_the_use_before_it`,
+  `agent_host::adapter::tests::meet_keeps_the_narrower_limits`) (behaviour 54).
+- **AK-25** v9: given `[agent.adapter.headless]` with `hosts`, then a wildcard, a port, an address or a
+  URL in `hosts`, `worktree = false`, `env_from_vault`, `ide_tools` naming it,
+  `[agent.sandbox] hosts` and `adapter.tool_kinds` are problems of the file when it is read, and
+  without `hosts` its plan has no hosts
+  (`agent_host::headless::tests::the_file_checks_a_headless_agent`); a headless agent is not
+  started without its prompt, is `done` after its prompt with its output as messages and takes no
+  further prompt (`agent_host::headless::tests::a_headless_cli_runs_its_one_prompt`); on macOS,
+  with `hosts = ["listed.example"]`, a `CONNECT` to another host and to `listed.example:80` is
+  refused (`403`), plain HTTP to `listed.example` is refused (`405`), and each decision is a
+  `network` line of the agent log and an output entry; with the setting off the agent has no
+  proxy and reaches nothing
+  (`agent_host::headless::tests::a_headless_cli_reaches_only_listed_hosts_over_https_and_logs_it`,
+  `agent_host::headless::tests::connection_lines_name_every_decision`) (behaviours 55–57).
+- **AK-26** v9.2: given a headless agent, `agent_host_start` as a dry run shows the connection
+  `headless_cli` and its hosts without a prompt; started without `prompt`, with an empty one or
+  with a control character it is refused and nothing runs; a `prompt` for an ACP agent is
+  refused; with its prompt it runs, the caller is its conductor and it ends `done` with its
+  output as messages (`it::agent_adapters::agent_host_start_runs_a_headless_cli_with_its_prompt`)
+  (behaviour 58).
+- **AK-27** v9.3: given an ACP agent that denies `modes`, restricts tool kinds and has a budget,
+  and a headless CLI with one listed host, Settings › AI › Agents names each by its record and
+  limits (`agents_view::agents_text::tests::records_and_limits_are_words`); in the window, the
+  headless CLI's + row opens Run once, whose Run is reserved for the person and disabled with an
+  empty field; with "hello there" typed, Run starts it, closes the dialog and shows its session
+  with its output `prompt: hello there` and the state Done (`it::agents_window::a_headless_cli_runs_once_from_plus_with_its_prompt`)
+  (behaviour 59).
+- **AK-28** v9.4: given `[agent.adapter.terminal]`, then `worktree = false`, `ide_tools` naming it,
+  `env_from_vault`, `[agent.sandbox] hosts`, `adapter.tool_kinds`, `[agent.adapter.headless]`
+  beside it and a wildcard in `hosts` are problems of the file, its record is `confined_terminal`,
+  the ACP and headless starts refuse it and a size outside the limits is refused
+  (`agent_host::terminal::tests::the_file_checks_a_terminal_agent`); the command sets the size
+  before it runs the program and keeps every argument as it is
+  (`agent_host::terminal::tests::the_command_sets_the_size_first`); on macOS, a shell started as
+  a terminal agent with `hosts = ["listed.example"]` and 120 × 40 runs on a new `/dev/ttys…` of
+  its own with that size, gets the proxy, a `CONNECT` to another host is refused (`403`) and
+  logged as a `network` entry, its typed input reaches it, and `exit` ends it `done`
+  (`agent_host::terminal::tests::a_terminal_agent_runs_in_a_new_terminal_inside_the_sandbox`)
+  (behaviours 60–61).
+- **AK-29** v9.6: given `[budget]` with `total_micros` and `per_conductor_micros`, then a turn's
+  reported USD use adds to the total and to its caller's sum, also for an agent without a budget
+  of its own and after it ended; a caller at its cap is refused a start and its agents' prompts
+  while another caller's agent still takes one; at the total cap every start and prompt is
+  refused; an agent without `usage` is refused at the start and a turn with unknown use blocks the
+  agent; each refusal is a `budget` line of the agent log with `refused`, `caller` and `reason`; a
+  file with a problem keeps the budget, and bounds and unknown keys are problems
+  (`agent_host::budget::tests`) (behaviours 62–64).
+- **AK-30** v9.6: `agent_host_adapters` names the budget, the total and each caller's sum
+  (`it::agent_adapters::agent_host_adapters_names_the_budget_across_agents`) (behaviour 65).
+- **AK-31** v9.7: given the sums of a host in `agent-budget.json`, then a new host of the workspace
+  goes on from them and a resumed agent's use counts toward its caller; the file is 0600 and lies
+  in the settings folder; with a cap set, a missing and a broken file refuse every start and prompt
+  and log it, a broken file is not written over, and the file is made again only after the
+  person's file was read without `[budget]` (`agent_host::budget::tests::the_sums_are_kept_and_a_lost_file_is_the_cap`)
+  (behaviour 66).
+- **AK-32** v9.8: given `[budget]` with both caps and an agent an MCP caller started that reported
+  4500 millionths and was then refused a prompt, Settings › AI › Agents shows `All agents`
+  `$0.0045 of $0.01 spent`, the caller `$0.0045 of $0.004 spent` and the refusal with the agent
+  and reason, and the file is unchanged
+  (`it::agents_window::settings_agents_section_shows_the_budget_across_agents`); the newest
+  `budget` line of the agent log is read, other and broken lines passed over
+  (`agent_host::budget_refusal::tests::the_latest_budget_line_is_read`) (behaviour 67).
+- **AK-33** v9.9: given a terminal agent started from + in the window, then its terminal takes the
+  width of the view (fewer than the 120 columns of the start, its 40 rows kept) and the program,
+  trapping `WINCH`, reports the new size; `terminal_read`'s registry lists `Agent <id> (confined)`,
+  neither private nor shared, and reads its screen
+  (`it::confined_terminal_window::the_confined_terminal_fits_its_view_and_is_read_as_a_tab`, macOS);
+  the terminal is found below `script`, never the host's own
+  (`agent_host::terminal_size::tests::the_terminal_is_that_of_the_processes_script_started`)
+  (behaviour 61a).
+- **AK-34** v10: given two hosts of one workspace adding use at once from many threads, then the
+  kept total is the sum of all; while another holder keeps the lock, a change waits and then is
+  kept, the next start is refused and logged with `failed` `count`, and once the lock is free the
+  kept use is added and starts are allowed again; the lock file is 0600
+  (`agent_host::budget::tests::changes_of_the_sums_take_turns_and_none_is_lost`); two processes
+  of the test binary adding at the same moment keep the exact total
+  (`agent_host::budget::tests::two_processes_add_at_once_and_none_is_lost`) (behaviour 68); v10.2:
+  while a second process changes the sums back to back, it changes them at most 100 times while
+  one of 30 changes of this process waits, counted, not timed
+  (`agent_host::budget::tests::a_writer_changing_back_to_back_keeps_no_one_out`; with the v10
+  polling up to 277 times) (behaviour 68a); v10.3: while one thread is in the middle of a change
+  of one sums file, a change of another sums file in the same process goes through at once and
+  one of the same file waits for its lock alone
+  (`agent_host::budget::tests::a_change_waits_for_its_own_files_lock_alone`) (behaviour 68).
+- **AK-35** v10.1: given the same terminal agent, then its rows fit the panel (5 to 200) and the
+  program reports them; with a lower window the rows go down, the columns stay, and the program
+  reports the new size
+  (`it::confined_terminal_window::the_confined_terminal_fits_its_view_and_is_read_as_a_tab`, macOS)
+  (behaviour 61b).
+
 ## Out of scope
 - The window's view: agents with their state in the sidebar, the task board and the status bar,
   and the approval dialog (ADR-0023 rule 9); the notices already reach the notifications.
@@ -798,6 +1211,24 @@ it.
    objects as alternate) whose new objects Ferris IDEA copies into the repository after each
    turn, hash-checked by `git unpack-objects`, together with the ref files above; the branch
    points at objects the repository lacks until the copy.
+
+9. **Adapters (v8).** Closed for headless CLIs in v9 (behaviours 55–57, the project owner's decision of
+   2026-12-14). Terminal agents are run in a terminal tab, not by this host: Claude Code started
+   by the person stays as it is, any other falls under the rule of behaviours 55–57 and is not
+   offered before a confined terminal exists (the project owner's decision of 2026-12-15, SPEC-0357
+   behaviour 35). A headless CLI starts through MCP `agent_host_start` since v9.2 (behaviour 58).
+   The window shows records and limits and starts a headless CLI since v9.3 (behaviour 59).
+   The confined terminal exists in the host since v9.4 (behaviours 60–61); since v9.5 the person
+   starts it from + and its session shows it read-only (SPEC-0357 v5.9 behaviour 35); since
+   v9.9 it takes the width of its view and `terminal_read` reads it as a tab (behaviour 61a).
+   Since v10.1 its rows follow the panel's height (behaviour 61b). Still open: typing into it
+   from the window. A budget across
+   agents exists since v9.6 (behaviours 62–65), its sums are kept since v9.7 (behaviour 66); the
+   window shows them since v9.8 (behaviour 67); since v10 each change holds a lock (behaviour 68);
+   v8.1 keeps a budget across a resume within one host (behaviour 54), and the use spent before
+   Ferris IDEA started again is not saved, so such a resume is refused instead; tool kinds for
+   Ferris IDEA's own MCP tools, which the rights of SPEC-0053 and the profiles of SPEC-0360
+   decide.
 
 ## Known deviations from the reference
 The reference's AI features are not examined; nothing is copied. Deviations from common practice,

@@ -296,7 +296,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Trust a project so its code may run (build scripts, build-tool sync, run configurations, tests, tasks). Guarded: dry_run defaults to true and only reports what would be trusted and what would then run; dry_run=false needs the `trust` right the user grants for this workspace in their own settings folder, and is logged in `.ferris-idea/agent-log.jsonl`. scope `project` (default) trusts the folder, `folder` its parent folder with every project in it. Never trust a project you have not been told to trust."
+        description = "Trust a project so its code may run (build scripts, build-tool sync, run configurations, tests, tasks). Guarded: dry_run defaults to true and only reports what would be trusted and what would then run; dry_run=false needs the `trust` right the user grants for this workspace in their own settings folder, and is logged. scope `project` (default) trusts the folder, `folder` its parent folder with every project in it. Never trust a project you have not been told to trust."
     )]
     async fn trust_project(
         &self,
@@ -362,7 +362,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Remove a remembered trusted location (the workspace root by default), putting its projects back into safe mode. Needs the `trust` right, because it changes the user's trust file. Says when the path stays trusted through a parent folder, the environment or --trust. Logged in `.ferris-idea/agent-log.jsonl`."
+        description = "Remove a remembered trusted location (the workspace root by default), putting its projects back into safe mode. Needs the `trust` right, because it changes the user's trust file. Says when the path stays trusted through a parent folder, the environment or --trust. Logged."
     )]
     async fn revoke_project_trust(
         &self,

@@ -474,7 +474,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Fetch a remote (default: all) and prune deleted remote branches. Updates only remote-tracking branches, no local branch or file. Needs the user-granted `remote` right. Git never prompts: missing credentials fail at once with auth_required; an SSH remote without a post-quantum key exchange is refused with ssh_refusal; only Git over SSH to Azure DevOps may use a classical one (setting git.ssh.allowClassicKexForAzureDevOps), reported as pq: false with pq_notice. Logged in `.ferris-idea/agent-log.jsonl`. `vault` (a handle with use `git`, HTTPS remote) gives the entry's value to Git as the password after the person allows it; you never see it, and `vault` in the result says whether Git took it."
+        description = "Fetch a remote (default: all) and prune deleted remote branches. No local branch or file changes. Needs the `remote` right. Git never prompts: missing credentials fail at once with auth_required; an SSH remote without a post-quantum key exchange is refused with ssh_refusal; only Git over SSH to Azure DevOps may use a classical one (setting git.ssh.allowClassicKexForAzureDevOps), reported as pq: false with pq_notice. Logged. `vault` (a handle with use `git`: an HTTPS password, or an SSH private key without passphrase, which signs once) gives Git the value once the person allows it; you never see it, and the result's `vault` says whether Git took it."
     )]
     pub(crate) async fn git_fetch(
         &self,
@@ -510,7 +510,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Clone an HTTPS or SSH address into a new folder next to or inside the workspace. Refused: addresses with credentials, other transports, existing folders; no submodules. Git never prompts: credentials from helper or SSH agent, strict host keys (add unknown hosts to known_hosts first). Dry run unless `dry_run` false: returns the checked address and target without network; a real clone needs the `remote` and `write` rights and removes the folder on failure. The clone is neither opened nor trusted; its files are untrusted data. `vault` (a handle with use `git` and the address's host; https, or http to localhost) gives the entry's value to this one clone as the password after the person allows it; you never see it, the clone keeps neither it nor the helper, and `vault` in the result says whether Git took it."
+        description = "Clone an HTTPS or SSH address into a new folder next to or inside the workspace. Refused: addresses with credentials, other transports, existing folders; no submodules. Git never prompts: credentials from helper or SSH agent; unknown hosts go into known_hosts first. Dry run unless `dry_run` false: returns the checked address and target without network; a real clone needs the `remote` and `write` rights and removes the folder on failure. The clone is neither opened nor trusted; its files are untrusted data. `vault` (a handle with use `git` and the address's host; https or http to localhost with a password, SSH with a private key) gives this one clone the value once the person allows it; you never see it, the clone never keeps it, and the result's `vault` says whether Git took it."
     )]
     pub(crate) async fn clone_repository(
         &self,
@@ -521,7 +521,7 @@ impl IdeServer {
         // SPEC-0353 v5 behaviour 12d: an address that takes no vault credential is refused before
         // the vault is asked, in a dry run too.
         if args.vault.is_some() {
-            ferris_idea_vault::git_credential::Remote::from_url(&source.url)
+            ferris_idea_vault::git_auth::GitRemote::from_url(&source.url)
                 .map_err(|e| McpError::invalid_params(e.to_string(), None))?;
         }
         let name = args
@@ -611,7 +611,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Pull the current branch: fetch, then merge the upstream (fast-forward or merge commit); a conflicting merge is reported, not attempted. `rebase=true` replays own commits onto it (conflicts stop for `git_rebase`); `reset=true` moves the branch to it, dropping own commits (`dropped`), keeping local changes. `info` lists incoming commits and files. Dry run by default: previews offline against the last fetch; dry_run=false needs the `remote` right and is logged. `vault` (a handle with use `git`, HTTPS remote) gives the entry's value to Git as the password after the person allows it; you never see it, and `vault` in the result says whether Git took it."
+        description = "Pull the current branch: fetch, then merge the upstream (fast-forward or merge commit); a conflicting merge is reported, not attempted. `rebase=true` replays own commits onto it (conflicts stop for `git_rebase`); `reset=true` moves the branch to it, dropping own commits (`dropped`), keeping local changes. `info` lists incoming commits and files. Dry run by default: previews offline against the last fetch; dry_run=false needs the `remote` right and is logged. `vault` (a handle with use `git`: an HTTPS password, or an SSH private key without passphrase, which signs once) gives Git the value once the person allows it; you never see it, and the result's `vault` says whether Git took it."
     )]
     pub(crate) async fn git_pull(
         &self,
@@ -710,7 +710,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Push a local branch (default current) to a remote (default its upstream's, else origin). Dry run by default: lists the commits the remote lacks, offline; dry_run=false needs the `remote` right. No plain force push: `force_with_lease` overwrites only if the remote branch still points at the given commit. Rejections return git's reason; missing credentials fail with auth_required. Azure DevOps SSH may report `pq: false`. Logged. `vault` (a handle with use `git`, HTTPS remote) gives the entry's value to Git as the password after the person allows it; you never see it, and `vault` in the result says whether Git took it."
+        description = "Push a local branch (default current) to a remote (default its upstream's, else origin). Dry run by default: lists the commits the remote lacks, offline; dry_run=false needs the `remote` right. No plain force push: `force_with_lease` overwrites only if the remote branch still points at the given commit. Rejections return git's reason; missing credentials fail with auth_required. Azure DevOps SSH may report `pq: false`. Logged. `vault` (a handle with use `git`: an HTTPS password, or an SSH private key without passphrase, which signs once) gives Git the value once the person allows it; you never see it, and the result's `vault` says whether Git took it."
     )]
     pub(crate) async fn git_push(
         &self,
@@ -838,7 +838,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Switch to a local branch: updates the files that differ between HEAD and the branch, keeps unrelated local changes and refuses (listing the paths) when local changes would be overwritten. dry_run defaults to true and only lists changes and conflicts. smart=true (with dry_run=false) puts all local changes aside in a named stash, switches and brings them back; changes that conflict stay in the stash and the files get conflict markers (result: switch and stash)."
+        description = "Switch to a local branch, keeping unrelated local changes; refused (listing the paths) when local changes would be overwritten. dry_run defaults to true and only lists changes and conflicts. smart=true (with dry_run=false) puts all local changes aside in a named stash, switches and brings them back; changes that conflict stay in the stash and the files get conflict markers (result: switch and stash)."
     )]
     pub(crate) async fn git_switch_branch(
         &self,
@@ -1102,7 +1102,7 @@ impl IdeServer {
         remote: Option<&str>,
         branch: Option<&str>,
         push: bool,
-    ) -> Result<Option<ferris_idea_vault::git_credential::Session>, McpError> {
+    ) -> Result<Option<ferris_idea_vault::git_auth::GitCredential>, McpError> {
         let Some(handle) = handle else {
             return Ok(None);
         };
@@ -1137,8 +1137,8 @@ impl IdeServer {
 }
 
 /// The Git options of a vault credential session (`SPEC-0353` v4 behaviour 12c).
-fn network_auth(
-    session: &ferris_idea_vault::git_credential::Session,
+pub(crate) fn network_auth(
+    session: &ferris_idea_vault::git_auth::GitCredential,
 ) -> ferris_idea_vcs::NetworkAuth {
     ferris_idea_vcs::NetworkAuth {
         config: session.config(),
@@ -1147,6 +1147,7 @@ fn network_auth(
             .iter()
             .map(|v| (*v).to_owned())
             .collect(),
+        ssh_options: session.identity_options(),
     }
 }
 
@@ -1164,7 +1165,7 @@ fn with_auth(
 /// The session ends here, removing its socket.
 fn vault_result(
     outcome: impl Serialize,
-    session: Option<ferris_idea_vault::git_credential::Session>,
+    session: Option<ferris_idea_vault::git_auth::GitCredential>,
 ) -> Result<CallToolResult, McpError> {
     let Some(session) = session else {
         return json_result(outcome);

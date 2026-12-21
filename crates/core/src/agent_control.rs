@@ -60,7 +60,14 @@ pub struct ControlLimits {
     /// Running agents one caller may conduct at once.
     #[serde(default = "default_max_per_conductor")]
     pub max_per_conductor: u32,
+    /// Calls that change something one MCP client may make per minute (`SPEC-0367` v2
+    /// behaviour 14); unset: 120.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changes_per_minute: Option<u32>,
 }
+
+/// Bounds of `changes_per_minute` (`SPEC-0367` v2 behaviour 14).
+pub const CHANGES_PER_MINUTE_BOUNDS: [u32; 2] = [1, 10_000];
 
 fn default_max_depth() -> u32 {
     MAX_DEPTH_DEFAULT
@@ -75,6 +82,7 @@ impl Default for ControlLimits {
         ControlLimits {
             max_depth: MAX_DEPTH_DEFAULT,
             max_per_conductor: MAX_PER_CONDUCTOR_DEFAULT,
+            changes_per_minute: None,
         }
     }
 }
@@ -89,6 +97,13 @@ impl ControlLimits {
         let [lo, hi] = MAX_PER_CONDUCTOR_BOUNDS;
         if !(lo..=hi).contains(&self.max_per_conductor) {
             return Err(format!("control.max_per_conductor must be {lo} to {hi}"));
+        }
+        let [lo, hi] = CHANGES_PER_MINUTE_BOUNDS;
+        if self
+            .changes_per_minute
+            .is_some_and(|n| !(lo..=hi).contains(&n))
+        {
+            return Err(format!("control.changes_per_minute must be {lo} to {hi}"));
         }
         Ok(())
     }

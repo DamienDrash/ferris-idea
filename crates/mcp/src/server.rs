@@ -238,12 +238,17 @@ impl IdeServer {
             .into_iter()
             .find(|p| self.secret_family(p).is_some());
         let tool = request.name.to_string();
+        // The capability the caller named, resolved here and kept only when it is carried by this
+        // tool: the agent log records its id and version beside the tool (`SPEC-0361` v5
+        // behaviour 36). A name the registry does not know, or one of another tool, is left out.
+        let capability = crate::capabilities::named_in(&context.meta, &tool);
         let arguments = request.arguments.clone();
         // `find_tools` may widen the offer; the client hears of it (SPEC-0006 v58 behaviour 19).
         let peer = context.peer.clone();
         let offered_before = (tool == "find_tools").then(|| self.offer().clone());
         let rights = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let database = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let events = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let cancel = context.ct.clone();
         let call = rmcp::handler::server::tool::ToolCallContext::new(self, request, context);
         let started = std::time::Instant::now();
@@ -254,6 +259,7 @@ impl IdeServer {
             action,
             rights: rights.clone(),
             database: database.clone(),
+            events: events.clone(),
             cancel: cancel.clone(),
         };
         // A call the client cancels, or whose client goes away, stops: its future is dropped and
@@ -265,12 +271,20 @@ impl IdeServer {
                 if let Some(e) = self.unknown_arguments_error(&tool, arguments.as_ref()) {
                     return Err(e);
                 }
+                // The person's emergency stop and the rate limit refuse a change before it runs
+                // (`SPEC-0367` behaviours 3, 8).
+                if let Some(e) = self.control_refusal(&tool, arguments.as_ref(), &client) {
+                    return Err(e);
+                }
+                // Hybrid mode holds or refuses a change before it runs (`SPEC-0340` v6
+                // behaviour 50).
+                let gate = self.hybrid_gate(&tool, arguments.as_ref())?;
                 if let Some(path) = secret {
                     self.guard_secret(&tool, &path).await?;
                 }
                 tokio::select! {
                     biased;
-                    result = self.tool_router.call(call) => result,
+                    result = change_sets::hybrid::held(gate, self.tool_router.call(call)) => result,
                     _ = cancel.cancelled() => Err(McpError::new(
                         rmcp::model::ErrorCode::INTERNAL_ERROR,
                         "cancelled: the client cancelled the call; it stopped, and a program it started was ended",
@@ -336,8 +350,9 @@ impl IdeServer {
             &result,
             outcome,
             started.elapsed(),
+            std::mem::take(&mut *events.lock().unwrap_or_else(|e| e.into_inner())),
         );
-        if let Some(line) = effects::call_line(
+        let line = effects::call_line(
             &tool,
             arguments.as_ref(),
             &rights,
@@ -345,7 +360,15 @@ impl IdeServer {
             outcome,
             unix_time(),
             &caller,
-        ) && let Err(e) = ferris_idea_core::log_agent_action(self.workspace.root(), &line)
+        )
+        .map(|mut line| {
+            if let Some(c) = &capability {
+                line["capability"] = c.clone();
+            }
+            line
+        });
+        if let Some(line) = line
+            && let Err(e) = ferris_idea_core::log_agent_action(self.workspace.root(), &line)
         {
             // The answer stands; the client learns that the line is missing.
             if result.as_ref().is_ok_and(answered) {

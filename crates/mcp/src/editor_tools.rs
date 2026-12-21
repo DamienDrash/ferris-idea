@@ -4,6 +4,64 @@
 
 use crate::*;
 
+/// The tools of this module split into one capability per operation (`SPEC-0361` v4 behaviours
+/// 25, 33): every action of `editor_action` previews and writes nothing.
+#[rustfmt::skip]
+pub(crate) const TOOL_SPLITS: &[crate::capabilities::Split] = {
+    use crate::capabilities::{Bound, bound, split};
+    use crate::effects::{Dry, Reach};
+    const fn preview(verb: &'static str) -> Bound {
+        bound(verb, Some(verb), &[], Dry::None, &[Reach::Process], &[])
+    }
+    &[split("editor_action", "action", &[
+        preview("duplicate"),
+        preview("delete_lines"),
+        preview("move_lines_up"),
+        preview("move_lines_down"),
+        preview("join_lines"),
+        preview("toggle_comment"),
+        preview("indent"),
+        preview("outdent"),
+        preview("newline"),
+        preview("type"),
+        preview("backspace"),
+        preview("matching_bracket"),
+        preview("move_element_left"),
+        preview("move_element_right"),
+        preview("expand_word"),
+        preview("expand_word_backward"),
+        preview("sort_lines"),
+        preview("reverse_lines"),
+        preview("transpose"),
+        preview("add_carets_to_line_ends"),
+        preview("indents_to_spaces"),
+        preview("indents_to_tabs"),
+        preview("copy_absolute_path"),
+        preview("copy_file_name"),
+        preview("copy_content_root_path"),
+        preview("copy_source_root_path"),
+        preview("copy_path_with_line"),
+        preview("copy_reference"),
+        preview("cut_to_line_end"),
+        preview("auto_indent_lines"),
+        preview("context_info"),
+        preview("fold_block"),
+        preview("fold_selection"),
+        preview("collapse_all"),
+        preview("expand_all"),
+        preview("collapse_recursively"),
+        preview("expand_recursively"),
+        preview("expand_all_to_level"),
+        preview("expand_to_level"),
+        preview("collapse_doc_comments"),
+        preview("expand_doc_comments"),
+        preview("increase_font_size"),
+        preview("decrease_font_size"),
+        preview("complete_statement"),
+        preview("unwrap"),
+    ])]
+};
+
 #[tool_router(router = editor_router, vis = "pub(crate)")]
 impl IdeServer {
     #[tool(

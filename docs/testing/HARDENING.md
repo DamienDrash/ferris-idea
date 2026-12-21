@@ -25,6 +25,7 @@ must not panic, hang or allocate without bound. Several also check what their re
 | `plugin_answers` | plugin manifests and the answers of edit, inspect, complete, status and panel actions; file-type highlighting | edits inside the text, status on one line, highlight runs in order |
 | `keymap` | keymap XML, keystrokes, shortcuts | — |
 | `theme` | color-scheme XML and UI theme JSON | — |
+| `identity_formats` | passkey CBOR, JWS and key sets, OIDC discovery documents and token answers, headers of protected files (SPEC-0385) | the CBOR decoder takes exactly its input |
 | `settings` | settings TOML, run configurations, tool-window layout, saved breakpoints, `.editorconfig`, agent grants, recent projects, connection profiles, HTTP environments | — |
 | `idea_project` | `.idea` folder: `.name`, misc, modules, VCS mappings, libraries, module files | — |
 | `project_model` | Cargo, npm, pyproject, requirements, Maven and Gradle files, lock files | — |

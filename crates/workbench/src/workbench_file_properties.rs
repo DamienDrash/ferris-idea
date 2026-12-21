@@ -33,8 +33,8 @@ impl WorkbenchView {
         match id {
             "ChangeLineSeparators" => self.line_separator_popup(window, cx),
             "ChangeFileEncodingAction" => self.file_encoding_popup(window, cx),
-            "AddBom" => self.change_bom(true, cx),
-            "RemoveBom" => self.change_bom(false, cx),
+            "AddBom" => self.change_bom(true, window, cx),
+            "RemoveBom" => self.change_bom(false, window, cx),
             "ToggleReadOnlyAttribute" => self.toggle_read_only(window, cx),
             _ => return false,
         }
@@ -62,9 +62,10 @@ impl WorkbenchView {
         cx.notify();
     }
 
-    /// Whether the action stops here because this is a remote project (behaviour 4).
+    /// Whether the action stops here because the project's files are on another machine
+    /// (behaviour 4); a `local://` window's files are here (`SPEC-0317` v16.2 detail 14).
     fn no_properties_for_remote(&mut self, cx: &mut Context<Self>) -> bool {
-        let remote = self.remote_project.is_some();
+        let remote = self.files_elsewhere();
         if remote {
             self.say(model::REMOTE, cx);
         }
@@ -140,7 +141,11 @@ impl WorkbenchView {
 
     /// The active editor's file and editor for the encoding actions, when the file is one of
     /// this project (behaviours 1, 2, 4); else the status bar says why not.
-    fn encoding_target(&mut self, cx: &mut Context<Self>) -> Option<(PathBuf, Entity<EditorView>)> {
+    fn encoding_target(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<(PathBuf, Entity<EditorView>)> {
         if self.no_properties_for_remote(cx) {
             return None;
         }
@@ -155,13 +160,21 @@ impl WorkbenchView {
             );
             return None;
         }
+        // The store holds UTF-8 text only: the file opens from disk first (SPEC-0317 v16.2).
+        if let Err(why) = self.store_to_disk(&path, window, cx) {
+            self.say(
+                format!("The encoding of {} is not changed: {why}", name_of(&path)),
+                cx,
+            );
+            return None;
+        }
         let editor = self.views_of(&path).into_iter().next()?;
         Some((path, editor))
     }
 
     /// `ChangeFileEncodingAction`: the list of encodings for the active file (behaviour 12).
     pub(super) fn file_encoding_popup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((path, editor)) = self.encoding_target(cx) else {
+        let Some((path, editor)) = self.encoding_target(window, cx) else {
             return;
         };
         let (rows, selected) = model::encoding_rows(editor.read(cx).encoding());
@@ -171,9 +184,9 @@ impl WorkbenchView {
             items,
             window,
             cx,
-            move |this, i, _window, cx| match rows.get(i) {
-                Some(EncodingRow::AddBom) => this.change_bom(true, cx),
-                Some(EncodingRow::RemoveBom) => this.change_bom(false, cx),
+            move |this, i, window, cx| match rows.get(i) {
+                Some(EncodingRow::AddBom) => this.change_bom(true, window, cx),
+                Some(EncodingRow::RemoveBom) => this.change_bom(false, window, cx),
                 Some(EncodingRow::Charset(to)) => this.change_encoding(&path, *to, cx),
                 None => {}
             },
@@ -340,8 +353,8 @@ impl WorkbenchView {
     }
 
     /// `AddBom`, `RemoveBom` for the active file (behaviour 15).
-    pub(super) fn change_bom(&mut self, on: bool, cx: &mut Context<Self>) {
-        let Some((path, editor)) = self.encoding_target(cx) else {
+    pub(super) fn change_bom(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((path, editor)) = self.encoding_target(window, cx) else {
             return;
         };
         let current = editor.read(cx).encoding();
@@ -372,7 +385,11 @@ impl WorkbenchView {
         let results: Vec<model::ReadOnlyResult> = files
             .iter()
             .map(|path| {
-                let result = self.toggle_read_only_of(path, cx);
+                // The store does not look at the attribute: the file opens from disk first
+                // (SPEC-0317 v16.2 detail 14).
+                let result = self
+                    .store_to_disk(path, window, cx)
+                    .and_then(|()| self.toggle_read_only_of(path, cx));
                 (name_of(path), result)
             })
             .collect();

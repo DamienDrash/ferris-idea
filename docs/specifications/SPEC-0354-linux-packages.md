@@ -1,13 +1,16 @@
 # SPEC-0354: Linux packages
 
-- **Version:** 1 · **Date:** 2026-11-18
+- **Version:** 2 · **Date:** 2026-12-21 (v2: the AppImage carries update information for update
+  tools the user runs, a `.zsync` file and `X-AppImage-*` keys, after public issue
+  DamienDrash/idecraft#38; Ferris IDEA itself still never looks for updates)
 - **Sources:** STD (freedesktop.org Desktop Entry, Icon Theme and Shared MIME-info specifications;
   AppStream metainfo; Debian binary package format and policy for `control`, `md5sums` and
   `/usr/share/doc/<package>/copyright`; AppImage type 2 format; `SOURCE_DATE_EPOCH` of
   reproducible-builds.org; minisign and OpenPGP detached signatures; SHA-256 checksum lists as
   written by `sha256sum`); GEN (a developer tool is expected as a portable archive, as an AppImage
   and as a Debian package); ADR-0007 (no telemetry, no update that phones home), ADR-0025 and
-  CLAUDE.md rule 12 (security first), SPEC-0282 (macOS download, the model of this spec), SPEC-0008
+  CLAUDE.md rule 12 (security first); v2: STD (AppImage update information `gh-releases-zsync`,
+  zsync 0.6.2 control files, the `X-AppImage-*` desktop entry keys read by AppImage managers), SPEC-0282 (macOS download, the model of this spec), SPEC-0008
   v8 behaviour 18 (passwords in the Secret Service on Linux), SPEC-0094 v7 behaviour 18 (a file
   opens its project), QG-1 criterion 3 (window self-test on Linux)
 - **Feature matrix rows:** F-001
@@ -94,7 +97,8 @@ nothing; publishing the packages is a separate step that needs the project owner
 ### Packages
 9. **File names** (`<v>` the version, `<a>` the architecture, `<d>` the Debian architecture
    `amd64` or `arm64`, `<u>` empty or `-unsigned`): `ferris-idea-<v>-linux-<a><u>.tar.gz`,
-   `ferris-idea-<v>-<a><u>.AppImage`, `ferris-idea_<v>_<d><u>.deb`, the checksum list
+   `ferris-idea-<v>-<a><u>.AppImage` with `ferris-idea-<v>-<a><u>.AppImage.zsync` (v2),
+   `ferris-idea_<v>_<d><u>.deb`, the checksum list
    `ferris-idea-<v>-linux-<a><u>.sha256` and its signature `….sha256.minisig` or `….sha256.asc`. [STD]
 10. **Portable archive.** One top folder `ferris-idea-<v>-linux-<a>/` with `bin/`, `share/` (behaviour
     6), `README.md` and `install.sh`. `bin/ferris-idea` runs from where it was unpacked.
@@ -106,11 +110,38 @@ nothing; publishing the packages is a separate step that needs the project owner
 11. **AppImage.** Type 2, made with the pinned `appimagetool` and runtime, the contents of
     behaviour 6 under `usr/`, the desktop entry and the SVG icon at its root, and an `AppRun` that
     starts `usr/bin/ferris-idea` with the given arguments, or `ferris-idea launch` when there are none
-    (so a double click opens the most recent project). It carries no update information and no
-    zsync file, so it never looks for updates (ADR-0007); the script checks that
-    `--appimage-updateinformation` prints nothing. The command line is the AppImage itself
+    (so a double click opens the most recent project). The command line is the AppImage itself
     (`./ferris-idea-<v>-<a>.AppImage --version`); systems without FUSE run it with
     `--appimage-extract-and-run`. [STD]
+    - **Update information (v2).** The AppImage carries the update information
+      `gh-releases-zsync|<owner>|<repo>|latest|ferris-idea-*-<a>*.AppImage.zsync`, where `<owner>/<repo>`
+      is `FERRIS_IDEA_RELEASE_REPO` (default `DamienDrash/ferris-idea`, so a fork names its own
+      releases; only letters, digits, `.`, `_` and `-` around one `/`). The pattern matches the
+      AppImage's `.zsync` file of the same architecture with and without `-unsigned`, so the
+      information stays right after `--sign` (behaviour 16). `appimagetool -u` writes it and the
+      `.zsync` file `ferris-idea-<v>-<a><u>.AppImage.zsync` beside the AppImage. The script sets the
+      `.zsync` header's `MTime` to the fixed time of behaviour 5 (the block checksums after the
+      header stay as written), so the `.zsync` is as reproducible as the AppImage.
+    - **Who reads it (v2).** Ferris IDEA itself never looks for updates and never reads this
+      information (ADR-0007: network access only for actions the user starts). Only update tools
+      the user runs and points at the AppImage read it, such as AppImageUpdate or AppManager: they
+      ask GitHub for the newest release of that repository over HTTPS, download the `.zsync` file
+      and the changed blocks from the project's own release files over HTTPS, and AppImageUpdate
+      rejects the result unless the whole new file has the SHA-1 written in the `.zsync` file.
+      What vouches for the release files is unchanged: the immutable release, its `SHA256SUMS`
+      and the provenance attestations (docs/PACKAGING.md), or the signed checksum list of
+      behaviour 14.
+    - **Desktop entry of the AppImage (v2).** Only the desktop entry at the AppImage's root gains
+      `X-AppImage-Name=Ferris IDEA`, `X-AppImage-Version=<v>` (the Cargo version of behaviour 2,
+      written at build time), `X-AppImage-Arch=<a>`, and `X-AppImage-Homepage` and
+      `X-AppImage-UpdateURL`, both `https://github.com/<owner>/<repo>`. The copy under `usr/`, the
+      archive and the Debian package keep the entry of behaviour 6.
+    - **Not signed inside (v2, open point).** `appimagetool --sign` embeds an OpenPGP signature that
+      AppImageUpdate checks against the signature of the AppImage being replaced. It needs the
+      project owner's OpenPGP key at build time, which never enters CI (behaviour 3); signing
+      later (behaviour 16) cannot embed it without changing the AppImage, its `.zsync` and their
+      attested checksums. So the AppImage carries no embedded signature; a signing step on a
+      machine that holds the key, before the files are attested, is an open point.
 12. **Debian package.** Package `ferris-idea`, version `<v>`, section `devel`, the dependencies of
     behaviour 8, `Installed-Size`, a `Homepage` (the project's repository), a `Description`, and an
     `md5sums` list; the binary is `/usr/bin/ferris-idea`, so the command is on the `PATH`. It has no
@@ -125,8 +156,12 @@ nothing; publishing the packages is a separate step that needs the project owner
     and through the AppImage with `--appimage-extract-and-run`); the desktop entry passes
     `desktop-file-validate` and the metainfo `appstreamcli validate --no-net` when those tools are
     present (when absent, the script says so); `dpkg-deb --info` shows the fields of behaviour 12;
-    and the binary links to no library outside behaviour 8. [STD]
-14. **Checksums and signature.** The checksum list holds one `sha256sum` line per package. Signed
+    the binary links to no library outside behaviour 8; and (v2) the AppImage's
+    `--appimage-updateinformation` prints exactly the information of behaviour 11, its root desktop
+    entry passes `desktop-file-validate` (when present), and its `.zsync` file exists, names the
+    AppImage in `Filename` and `URL`, and gives its length and SHA-1. [STD]
+14. **Checksums and signature.** The checksum list holds one `sha256sum` line per package and
+    (v2) one for the AppImage's `.zsync` file. Signed
     builds sign it detached: minisign with a trusted comment naming version, architecture and
     commit, checked afterwards with the public key; or `gpg --detach-sign --armor`, checked
     afterwards with `gpg --verify`. Passphrases are asked for by minisign or gpg itself; the script
@@ -139,7 +174,9 @@ nothing; publishing the packages is a separate step that needs the project owner
     libraries and build path). [STD]
 16. **Signing later.** `scripts/release-linux.sh --sign <folder>` signs a finished `--unsigned`
     build without rebuilding it: it checks every file against the `-unsigned` checksum list,
-    renames the packages without `-unsigned`, writes the new list and signs it as in behaviour 14
+    renames the packages without `-unsigned` (v2: and writes the AppImage's new name into the
+    `Filename` and `URL` lines of its `.zsync` file, then checks the `.zsync` again as in behaviour
+    13), writes the new list and signs it as in behaviour 14
     with the key of behaviour 3. It needs no Linux (it runs on the project owner's Mac too), so
     the key stays on a machine the project owner controls and never goes to a shared build
     server. [GEN]
@@ -165,16 +202,25 @@ nothing; publishing the packages is a separate step that needs the project owner
   `-unsigned` build into a signed one with the same package checksums.
 - **AK-6** Packaging the same binary twice gives byte-identical archive and Debian package.
 - **AK-7** First signed release by the project owner with his key (open).
+- **AK-8 (v2)** An AppImage built by the script: `--appimage-updateinformation` prints
+  `gh-releases-zsync|DamienDrash|ferris-idea|latest|ferris-idea-*-<a>*.AppImage.zsync`, the `.zsync`
+  file names the AppImage and carries its length and SHA-1 and the fixed `MTime`, the root desktop
+  entry has the five `X-AppImage-*` keys and passes `desktop-file-validate`, and the checksum list
+  holds the `.zsync`. After `--sign`, the `.zsync` names the renamed AppImage.
+- **AK-9 (v2, open)** AppImageUpdate updates an AppImage of one release to the next from the
+  public releases.
 
 ## Out of scope
 Flatpak and `.rpm` (open points: Flatpak needs a runtime choice and a Flathub or own repository;
 `.rpm` needs the Fedora/openSUSE dependency names and a signing key of its own kind); an APT
-repository; automatic updates; packages for systems older than the build host's C library
+repository; automatic updates, and any update check by Ferris IDEA itself (v2: the update
+information of behaviour 11 is read only by update tools the user runs); packages for systems older than the build host's C library
 (glibc 2.39, Ubuntu 24.04, Debian 13, Fedora 40 or later; an older build base is an open point);
 cross-compiling; uploading or publishing the packages; a server-only package without the window.
 
 ## Known deviations from the reference
 The reference ships a tarball with its own runtime and an update service. Ferris IDEA's packages are
-built by one script that checks them, carry no update check (ADR-0007), declare the system
+built by one script that checks them, carry no update check (ADR-0007; v2: the AppImage only
+names its release place for update tools the user runs), declare the system
 libraries they need instead of bundling them, and are signed through a checksum list with the
 project owner's key, which never has to be on the build server (behaviour 16).

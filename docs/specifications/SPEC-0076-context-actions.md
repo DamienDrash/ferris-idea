@@ -183,7 +183,7 @@ editor.
   properties file with trailing spaces the resting pointer opens the problem's popup; ⌥↩ opens the list
   and the popup is gone; the pointer resting on the problem again opens nothing while the list is open.
 
-- **AK-7 (v6)** With jdtls (`crates/languages/tests/it/java_quick_fixes.rs`): an unused import, private
+- **AK-7 (v6)** With jdtls (`crates/languages/tests/java_quick_fixes.rs`): an unused import, private
   field, private method and local variable are warnings marked unnecessary with jdtls's messages, and
   its removal fixes are offered and applied; at a type error the fix "Change type of 'text' to 'int'"
   is offered at the literal and at the start of its line; through MCP
@@ -192,7 +192,7 @@ editor.
 - **AK-8 (v7)** Unit tests of `java_quick_fixes` (the wrapping replaces the reported expression, at the
   caret and at the line start; none for `Object`, a place jdtls covers or another language; the
   removal of an unused local without jdtls's own; own fixes after the server's quick fixes). With
-  jdtls (`crates/languages/tests/it/java_quick_fixes.rs`): at `String text = 5;` "Wrap using
+  jdtls (`crates/languages/tests/java_quick_fixes.rs`): at `String text = 5;` "Wrap using
   'String.valueOf()'" is offered once and gives `String text = String.valueOf(5);`; in a method with
   an unresolved type jdtls offers no removal of `unused` and "Remove variable 'unused'" removes its
   line.

@@ -20,10 +20,15 @@ base64 = "0.23"
 hmac = "0.13"
 sha1 = "0.11"
 serde_json = "1"
+# QR modules of the pairing link the desktop window shows (SPEC-0376, SPEC-0324 behaviour 3; MIT
+# or Apache-2.0, the version `ferris-idea-serve` already uses). No image or SVG features.
+qrcode = { version = "0.15", default-features = false }
 thiserror.workspace = true
 # The in-process SSH server of `testing::TestHost` (feature `test-host`): only test builds turn it
 # on, through the dev-dependencies of the crates that use the test host; never in the product.
-russh = { version = "0.65", default-features = false, features = ["ring"], optional = true }
+# Since 0.66 every algorithm family is a feature: only the ones `config` in `src/test_host.rs`
+# offers are on (no CBC, no SHA-1, no finite-field DH, no RSA or DSA keys).
+russh = { version = "0.66", default-features = false, features = ["ring", "kex-mlkem", "kex-ecdh", "cipher-aes-gcm", "cipher-aes-ctr"], optional = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "net", "process", "io-util", "sync", "time", "macros"], optional = true }
 portable-pty = { version = "0.9", optional = true }
 

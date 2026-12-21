@@ -22,6 +22,8 @@ pub const HISTORY_FOLDER: &str = "session-history";
 pub const FORMAT_VERSION: u32 = 1;
 /// What a secret is replaced by (behaviour 9).
 pub const REDACTED: &str = "‹redacted›";
+/// Characters a label of an event (a context target, a gate's name) keeps (v2 behaviour 7).
+pub const LABEL_MAX_CHARS: usize = 300;
 /// Texts longer than this many characters are cut (behaviour 9).
 pub const TEXT_MAX_CHARS: usize = 1000;
 /// Characters a cut text keeps.
@@ -148,6 +150,21 @@ pub enum Event {
         /// The client's name and version.
         client: String,
     },
+    /// A turn of a hosted agent: one prompt and its answer (v4 behaviour 26).
+    Turn {
+        /// The turn's number, from 1.
+        turn: u64,
+        /// The prompt's size in characters; never its text.
+        prompt_chars: u64,
+        /// From the prompt to the answer.
+        duration_ms: u64,
+        /// The agent's stop reason, or `error`.
+        stop_reason: String,
+        /// The agent reported no use for the turn: its cost is unknown, never a number (v6
+        /// behaviour 30).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        cost_unknown: bool,
+    },
     /// A tool call.
     ToolCall(ToolCall),
     /// A context pack handed to the agent (M19.2).
@@ -185,8 +202,19 @@ pub enum Event {
         input_tokens: u64,
         /// Output tokens.
         output_tokens: u64,
-        /// The cost in micro-units of a currency.
-        cost_micros: u64,
+        /// The cost in micro-units of `currency`; absent while no price is known (v2).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cost_micros: Option<u64>,
+        /// The currency of the cost, when known (v2).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        currency: Option<String>,
+        /// The cost is the agent's own estimate, not a price Ferris IDEA knows (v5).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        estimate: bool,
+        /// Whether the cost is billed, when the agent says so: `false` for a subscription that
+        /// is not billed per token (v5).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        billed: Option<bool>,
     },
     /// The session reached a limit; nothing after it is recorded.
     Truncated {
@@ -200,6 +228,7 @@ impl Event {
     pub fn kind(&self) -> &'static str {
         match self {
             Event::Start { .. } => "start",
+            Event::Turn { .. } => "turn",
             Event::ToolCall(_) => "tool_call",
             Event::Context { .. } => "context",
             Event::ChangeSet { .. } => "change_set",
@@ -250,6 +279,14 @@ fn key_words(key: &str) -> Vec<String> {
         words.push(current);
     }
     words
+}
+
+/// A label written in an event line other than a tool call (a context target, a gate's or a
+/// model's name, a change set's file): redacted like a text of behaviour 9, `mask` applied, cut
+/// to [`LABEL_MAX_CHARS`] (v2 behaviour 7).
+pub fn redact_label(text: &str, mask: &dyn Fn(&str) -> (String, usize)) -> String {
+    let mut n = 0;
+    cut_chars(&redact_text(text, mask, &mut n), LABEL_MAX_CHARS)
 }
 
 /// Whether a key's name says its value is secret (behaviour 9).
@@ -518,6 +555,62 @@ pub fn prune(dir: &Path, now_ms: u64, retention: &Retention) -> usize {
     gone
 }
 
+/// The file whose presence in a workspace's folder turns its recording off (v6 behaviour 31).
+pub const RECORDING_OFF: &str = "recording-off";
+
+/// Whether the workspace at `root` records sessions in the history folder `dir`: on unless
+/// switched off (v6 behaviour 31).
+pub fn recording_on(dir: &Path, root: &Path) -> bool {
+    std::fs::symlink_metadata(workspace_dir(dir, root).join(RECORDING_OFF)).is_err()
+}
+
+/// Switches the recording of the workspace at `root` on or off (v6 behaviour 31): off creates
+/// [`RECORDING_OFF`] owner-only in an owner-only folder, on removes it.
+pub fn set_recording(dir: &Path, root: &Path, on: bool) -> std::io::Result<()> {
+    let folder = workspace_dir(dir, root);
+    let marker = folder.join(RECORDING_OFF);
+    if on {
+        return match std::fs::remove_file(&marker) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        };
+    }
+    private_dir(dir)?;
+    private_dir(&folder)?;
+    if std::fs::symlink_metadata(&marker).is_ok() {
+        return Ok(());
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options
+        .open(&marker)?
+        .write_all(b"Session history recording is off for this workspace (SPEC-0344).\n")
+}
+
+/// Deletes session `id` of the workspace at `root` (v6 behaviour 33); an id not of the form of
+/// behaviour 2, a link and a missing session are refused.
+pub fn delete_session(dir: &Path, root: &Path, id: &str) -> Result<(), String> {
+    if !valid_id(id) {
+        return Err(format!(
+            "`{}` is no session id (13 digits, a dash, 8 hexadecimal digits)",
+            cut_chars(id, 40)
+        ));
+    }
+    let path = workspace_dir(dir, root).join(format!("{id}.jsonl"));
+    match std::fs::symlink_metadata(&path) {
+        Err(_) => Err(format!("this workspace has no session {id}")),
+        Ok(m) if !m.file_type().is_file() => Err(format!("session {id} is no file and stays")),
+        Ok(_) => {
+            std::fs::remove_file(&path).map_err(|e| format!("session {id} cannot be deleted: {e}"))
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------------------------
 // Writing (behaviours 1, 5 and 11)
 // ---------------------------------------------------------------------------------------------
@@ -662,6 +755,8 @@ pub struct SessionSummary {
     pub refused: u64,
     /// Check gates that failed (`SPEC-0351` v2 behaviour 14).
     pub gates_failed: u64,
+    /// Turns of a hosted agent whose cost is unknown (v6 behaviour 30).
+    pub cost_unknown: u64,
     /// The summed duration of its calls.
     pub duration_ms: u64,
     /// Whether it reached a limit.
@@ -716,6 +811,9 @@ fn summarize(id: &str, path: &Path) -> std::io::Result<SessionSummary> {
             }
             Event::Truncated { .. } => s.truncated = true,
             Event::CheckGate { passed: false, .. } => s.gates_failed += 1,
+            Event::Turn {
+                cost_unknown: true, ..
+            } => s.cost_unknown += 1,
             _ => {}
         }
     })?;

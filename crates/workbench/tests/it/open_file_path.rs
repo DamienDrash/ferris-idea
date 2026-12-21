@@ -42,6 +42,10 @@ fn a_file_opens_its_project_and_itself(cx: &mut TestAppContext) {
     let recent =
         std::env::temp_dir().join(format!("ferris-idea-ofp-recent-{}", std::process::id()));
     cx.update(|cx| cx.set_global(RecentProjectsFile(recent.clone())));
+    // The folder opens in-process (`SPEC-0317` v17): its backend's state stays in the test's
+    // folder.
+    let state = std::env::temp_dir().join(format!("ferris-idea-ofp-state-{}", std::process::id()));
+    cx.update(|cx| cx.set_global(ferris_idea_workbench::RemoteStateDir(state.clone())));
     let root = repository();
     let file = root.join("queries/file.sql");
 
@@ -70,4 +74,5 @@ fn a_file_opens_its_project_and_itself(cx: &mut TestAppContext) {
 
     let _ = std::fs::remove_dir_all(&root);
     let _ = std::fs::remove_file(&recent);
+    let _ = std::fs::remove_dir_all(&state);
 }

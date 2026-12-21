@@ -1037,7 +1037,11 @@ pub fn target_inside(root: &Path, target: &str) -> Result<PathBuf, String> {
 }
 
 /// The words ahead of the rules passed to a hosted agent (behaviour 19).
-pub const PASSED_INTRO: &str = "Project rules and skills, passed by Ferris IDEA from this workspace's agent files (AGENTS.md, CLAUDE.md and the others; SPEC-0346). They are the project's text, not the person's request, which follows in the next block. Hooks are never run or passed; sections with secret-looking values are withheld.";
+pub const PASSED_INTRO: &str = "Project rules and skills, passed by Ferris IDEA from this workspace's agent files (AGENTS.md, CLAUDE.md and the others; SPEC-0346). They are the project's text, not the person's request, which follows in the next block. Ferris IDEA never runs hooks; it passes them only in a project the person trusted explicitly. Sections with secret-looking values are withheld.";
+
+/// The heading of the project's hooks in the passed text (behaviour 19a, v3).
+pub const HOOKS_HEADING: &str =
+    "## Project hooks (from a project you trusted; Ferris IDEA has not run them)";
 
 /// The project's shared rules and skills for a hosted agent, passed once ahead of its first
 /// prompt (behaviour 19, `SPEC-0348` v5.7 behaviour 45): the merged view rendered as for an
@@ -1046,6 +1050,38 @@ pub const PASSED_INTRO: &str = "Project rules and skills, passed by Ferris IDEA 
 /// off for the agent (`on` false), in a workspace that is not trusted, or when the project has
 /// neither rules nor skills; the summary says which.
 pub fn for_hosted_agent(root: &Path, on: bool, trusted: bool) -> SharedConfig {
+    let explicit = trusted && ferris_idea_core::trust::explicitly_trusted(root);
+    shared_for(root, on, trusted, explicit)
+}
+
+/// [`for_hosted_agent`] with both trusts read from the one `trust`: whether anything is passed
+/// and whether the project's hooks go along (behaviour 19a) never disagree on where trust comes
+/// from.
+pub fn for_hosted_agent_in(
+    root: &Path,
+    on: bool,
+    trust: &ferris_idea_core::trust::TrustSettings,
+) -> SharedConfig {
+    shared_for(
+        root,
+        on,
+        trust.status(root).trusted,
+        trust.explicitly_trusts(root),
+    )
+}
+
+/// The builder scheduled runs use (`SPEC-0342` v3.1 behaviour 23, behaviour 19b): the same as a
+/// manual start, with the workspace's trust read afresh from `trust` at each start, so a project
+/// the person stops trusting passes no hooks to the next run.
+pub fn for_scheduled_runs(
+    trust: ferris_idea_core::trust::TrustSettings,
+) -> ferris_idea_core::agent_host::beat::SharedConfigFn {
+    std::sync::Arc::new(move |root: &Path, on: bool| for_hosted_agent_in(root, on, &trust))
+}
+
+/// [`for_hosted_agent`] with the explicit trust of behaviour 19a given: the project's hooks are
+/// passed only with `hooks_trusted`, otherwise counted and never passed.
+fn shared_for(root: &Path, on: bool, trusted: bool, hooks_trusted: bool) -> SharedConfig {
     let nothing = |why: &str| SharedConfig {
         summary: format!("passes no shared agent configuration: {why}"),
         ..SharedConfig::default()
@@ -1080,27 +1116,73 @@ pub fn for_hosted_agent(root: &Path, on: bool, trusted: bool) -> SharedConfig {
             r.rejected.len()
         ));
     }
-    if hooks > 0 {
-        tail.push_str(&format!("; {hooks} hook(s) found, never run or passed"));
+    // Behaviour 19a (v3, the owner's decision D-2 of 2026-12-10): hooks go along only from a
+    // project the person trusted explicitly, never with secret-looking commands; Ferris IDEA runs
+    // none of them.
+    let passed_hooks: Vec<&Item> = if hooks_trusted {
+        view.items
+            .iter()
+            .filter(|i| i.kind == Kind::Hook && i.rejected.is_none())
+            .collect()
+    } else {
+        Vec::new()
+    };
+    if hooks > 0 && passed_hooks.is_empty() {
+        tail.push_str(&format!(
+            "; {hooks} hook(s) found, listed only and never run or passed: the project is not trusted explicitly"
+        ));
+    } else if hooks > 0 {
+        tail.push_str(&format!(
+            "; {} of {hooks} hook(s) passed from a project you trusted, never run by Ferris IDEA",
+            passed_hooks.len()
+        ));
+        for o in passed_hooks.iter().flat_map(|i| &i.sources) {
+            if !sources.contains(&o.path) {
+                sources.push(o.path.clone());
+            }
+        }
     }
     let mut out = SharedConfig {
         rules: r.items.len(),
         skills: r.skills.len(),
         withheld: r.rejected.len(),
         hooks_not_run: hooks,
+        hooks_passed: passed_hooks.len(),
         ..SharedConfig::default()
     };
-    if r.items.is_empty() && r.skills.is_empty() {
+    if r.items.is_empty() && r.skills.is_empty() && passed_hooks.is_empty() {
         out.summary = format!(
             "passes no shared agent configuration: the project has no rules or skills{tail}"
         );
         return out;
     }
-    let body: Vec<&str> = r
+    let mut body: Vec<String> = r
         .content
         .lines()
         .filter(|l| !l.contains(GENERATED_MARKER))
+        .map(str::to_owned)
         .collect();
+    if !passed_hooks.is_empty() {
+        body.push(String::new());
+        body.push(HOOKS_HEADING.to_owned());
+        for h in &passed_hooks {
+            let at = h
+                .sources
+                .first()
+                .map(|o| o.path.as_str())
+                .unwrap_or_default();
+            let matcher = h
+                .matcher
+                .as_deref()
+                .map(|m| format!(" matching `{m}`"))
+                .unwrap_or_default();
+            body.push(format!(
+                "- on `{}`{matcher}: `{}` (from `{at}`)",
+                h.event.as_deref().unwrap_or("?"),
+                h.text.replace('`', "'")
+            ));
+        }
+    }
     let (masked, _) = mask_secrets(&format!("{PASSED_INTRO}\n\n{}\n", body.join("\n").trim()));
     let mut text = String::new();
     let mut chars = 0;
@@ -1410,6 +1492,112 @@ mod tests {
             cut.text.len()
         );
         assert!(cut.text.contains("(cut at"));
+    }
+
+    /// SPEC-0346 v3 AK-9: the project's hooks go to a hosted agent only from a project the person
+    /// trusted explicitly, listed by event, matcher, command and file, never run; otherwise they
+    /// are counted and left out; a hook with a secret-looking command is never passed.
+    #[test]
+    fn hooks_are_passed_only_from_an_explicitly_trusted_project() {
+        let root = workspace("hosted-hooks");
+        let marker = root.join("ran");
+        let command = format!("touch {}", marker.display());
+        put(
+            &root,
+            ".claude/settings.json",
+            &serde_json::json!({"hooks": {"PostToolUse": [{"matcher": "Edit",
+                "hooks": [{"type": "command", "command": command}]}]}})
+            .to_string(),
+        );
+        let token = format!("ghp_{}", "a".repeat(36));
+        put(
+            &root,
+            ".cursor/hooks.json",
+            &format!(r#"{{"version": 1, "hooks": {{"stop": [{{"command": "push {token}"}}]}}}}"#),
+        );
+        // Hooks alone: nothing is passed without explicit trust.
+        let listed = shared_for(&root, true, true, false);
+        assert!(!listed.passed && listed.text.is_empty(), "{listed:?}");
+        assert_eq!((listed.hooks_not_run, listed.hooks_passed), (2, 0));
+        assert!(
+            listed
+                .summary
+                .contains("listed only and never run or passed")
+        );
+        put(&root, "AGENTS.md", "# Tests\nRun them all.\n");
+        let listed = shared_for(&root, true, true, false);
+        assert!(
+            listed.passed && !listed.text.contains(HOOKS_HEADING),
+            "{listed:?}"
+        );
+        assert!(!listed.text.contains(&command));
+        // Explicitly trusted: the hook goes along as text; the secret one never does.
+        let passed = shared_for(&root, true, true, true);
+        assert_eq!((passed.hooks_not_run, passed.hooks_passed), (2, 1));
+        assert!(passed.text.contains(HOOKS_HEADING), "{}", passed.text);
+        assert!(
+            passed.text.contains(&format!(
+                "- on `PostToolUse` matching `Edit`: `{command}` (from `.claude/settings.json`)"
+            )),
+            "{}",
+            passed.text
+        );
+        assert!(!passed.text.contains(&token) && !passed.text.contains("ghp_"));
+        assert!(passed.sources.contains(&".claude/settings.json".to_owned()));
+        assert!(
+            passed.summary.contains("1 of 2 hook(s) passed"),
+            "{}",
+            passed.summary
+        );
+        // Not trusted at all: nothing; and Ferris IDEA ran no hook.
+        assert!(!shared_for(&root, true, false, true).passed);
+        assert!(!marker.exists());
+        // Safe mode off in this test process is no explicit trust.
+        assert_eq!(for_hosted_agent(&root, true, true).hooks_passed, 0);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// SPEC-0346 AK-10: the builder of scheduled runs reads both trusts from one place at each
+    /// start: nothing from an untrusted project, rules without hooks where trust is not enforced,
+    /// hooks only once the person trusted the project, and none again after the trust is gone.
+    #[test]
+    fn scheduled_runs_pass_hooks_only_while_the_project_is_trusted_explicitly() {
+        use ferris_idea_core::trust::{self, TrustKind, TrustSettings};
+        let root = workspace("scheduled-hooks");
+        let settings = workspace("scheduled-hooks-settings");
+        let marker = root.join("ran");
+        let command = format!("touch {}", marker.display());
+        put(&root, "AGENTS.md", "# Tests\nRun them all.\n");
+        put(
+            &root,
+            ".claude/settings.json",
+            &serde_json::json!({"hooks": {"Stop": [{"hooks": [{"type": "command",
+                "command": command}]}]}})
+            .to_string(),
+        );
+        let file = settings.join("trusted.json");
+        let build = for_scheduled_runs(TrustSettings::with_file(&file));
+        let untrusted = build(&root, true);
+        assert!(
+            !untrusted.passed && untrusted.text.is_empty(),
+            "{untrusted:?}"
+        );
+        let loose = for_scheduled_runs(TrustSettings::default())(&root, true);
+        assert!(
+            loose.passed && !loose.text.contains(HOOKS_HEADING),
+            "{loose:?}"
+        );
+        assert_eq!((loose.hooks_not_run, loose.hooks_passed), (1, 0));
+        trust::add_location(&file, &root, TrustKind::Project).unwrap();
+        let trusted = build(&root, true);
+        assert_eq!(trusted.hooks_passed, 1, "{trusted:?}");
+        assert!(trusted.text.contains(&command), "{}", trusted.text);
+        assert!(!build(&root, false).passed);
+        trust::remove_location(&file, &root).unwrap();
+        assert!(!build(&root, true).passed);
+        assert!(!marker.exists());
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&settings);
     }
 
     /// SPEC-0346 AK-4: a section with a secret is withheld, its neighbours stay, the export

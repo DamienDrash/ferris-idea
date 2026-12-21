@@ -8,6 +8,24 @@ use crate::groups::Group;
 use crate::untrusted::Source as S;
 use crate::*;
 
+/// The tools of this module split into one capability per operation (`SPEC-0361` v3.2
+/// behaviours 25, 31): every kind of `generate_code` writes its file and keeps the tool's row.
+#[rustfmt::skip]
+pub(crate) const TOOL_SPLITS: &[crate::capabilities::Split] = {
+    use crate::capabilities::{Bound, bound, split};
+    const fn kind(verb: &'static str) -> Bound {
+        bound(verb, Some(verb), &[Change::Files], Dry::DryRun(true), &[], &[WRITE])
+    }
+    &[split("generate_code", "kind", &[
+        kind("constructor"),
+        kind("getters"),
+        kind("setters"),
+        kind("getters_and_setters"),
+        kind("equals_hash_code"),
+        kind("to_string"),
+    ])]
+};
+
 /// The rows of these tools in the effects table (`SPEC-0053` v8 behaviour 13).
 #[rustfmt::skip]
 pub(crate) const TOOL_EFFECTS: &[ToolEffect] = &[

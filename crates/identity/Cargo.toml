@@ -1,0 +1,43 @@
+[package]
+name = "ferris-idea-identity"
+description = "Identity and audit of ferris-idea serve: OIDC sign-in, passkeys, people and room roles, a sealed hash-chained audit log, encryption at rest (SPEC-0385, ADR-0044)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+# Only crates already in the tree, the crypto ones pinned exactly (ADR-0044 "Dependencies"):
+# `ring` verifies signatures (RSA, ECDSA P-256, Ed25519) and gives SHA-256 and randomness,
+# `chacha20poly1305` seals at rest with XChaCha20-Poly1305 as the vault does. No JWT, OIDC,
+# WebAuthn, CBOR or HTTP crate: the checks are own code over these primitives, without network.
+[dependencies]
+chacha20poly1305 = { version = "=0.11.0", default-features = false, features = ["alloc"] }
+data-encoding = "2"
+# The platform key store of behaviour 40 on macOS and Windows, as the paired channel uses it.
+keyring.workspace = true
+ring = "=0.17.14"
+serde.workspace = true
+serde_json = "1"
+thiserror.workspace = true
+zeroize = "1"
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true
+
+# Owner-only files and folders on Windows (ADR-0036 D3).
+[target."cfg(windows)".dependencies]
+ferris-idea-win-acl.workspace = true
+
+# The Secret Service on Linux (behaviour 40): the same release and runtime feature as the window.
+[target.'cfg(target_os = "linux")'.dependencies]
+futures-lite.workspace = true
+oo7.workspace = true
+
+# The owner check of systemd credential files (SPEC-0385 behaviour 40).
+[target."cfg(unix)".dependencies]
+nix = { version = "0.32", default-features = false, features = ["user"] }

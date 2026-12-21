@@ -1,6 +1,9 @@
 # SPEC-0143: AI provider templates and model list
 
-- **Version:** 1 · **Date:** 2026-11-02
+- **Version:** 2 · **Date:** 2026-12-13 (v2: the templates are the **Service** of the
+  OpenAI-compatible API section, "Other URL" replaces "Custom", an empty endpoint is "Not set up";
+  behaviour 1, AK after SPEC-0160 v4 AK-11; AI settings redesign after hand test 223, approved by
+  the project owner 2026-12-13) · 2026-11-02 (v1)
 - **Sources:** SPEC-0138, STD (OpenAI-compatible API: `GET {base}/models` answers
   `{"data":[{"id":…}]}`; the public base URLs of OpenAI `https://api.openai.com/v1`, Anthropic's
   OpenAI compatibility layer `https://api.anthropic.com/v1` and Google's
@@ -20,6 +23,12 @@ account and chooses no model; what a request costs stays the user's decision.
    Endpoint with the next template (OpenAI → Anthropic → Google → Local (Ollama) → OpenAI; from
    Custom the first) and says so in the note. Model and key are left alone; nothing is applied
    or sent until Enter in a field. [STD]
+   **v2:** The row becomes **Service**, a combo box in the section **OpenAI-compatible API**
+   (shown while Chat uses or Completion uses names an API, SPEC-0160 v4): OpenAI, Google, Local
+   (Ollama) and **Other URL**; Anthropic is offered as "Claude — Anthropic API key" in Chat uses.
+   Choosing a service fills the endpoint, which is editable only for Other URL. "Custom" is gone:
+   an endpoint that matches no template is Other URL, and an empty endpoint is "Not set up", never
+   "Custom". Model and key stay as in behaviour 1. [hand test 223]
 2. **Model list:** after Enter applies a non-empty endpoint, Ferris IDEA asks `GET {endpoint}/models`
    in the background with the stored key (Bearer; for `api.anthropic.com` also `x-api-key` and
    `anthropic-version`) and appends the ids, sorted, to the note: the first 12 and "and n more",

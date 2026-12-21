@@ -1,6 +1,12 @@
 # SPEC-0363: AI Chat window — sessions, needs-you dock, queue and agent inbox
 
-- **Version:** 1.5 · **Date:** 2026-12-08 (v1.5: hand test 221 findings d, g and k — the
+- **Version:** 1.7 · **Date:** 2026-12-14 (v1.7: AK-43 — an item that cannot be used now stays
+  enabled, so choosing it can open its fix; it shows the reason as its second line) · 2026-12-13 (v1.6: the AI Chat part of the AI settings redesign
+  after hand test 223, approved by the project owner 2026-12-13 — one state word in the header and no switch
+  in it, a panel in place of the composer while chat is not ready, the + menu with a second line
+  saying where each item runs, every unavailable item listed with its reason and opening its fix,
+  AI Settings… as its last item, the sign-in token item moved to the Claude Agent session's ⋯;
+  behaviours 2, 3, 4, 5, AK-42, AK-43; SPEC-0368 v2.5) · 2026-12-08 (v1.5: hand test 221 findings d, g and k — the
   question card keeps every answer the agent offers, a failed tool call reads "Could not run …",
   a Markdown link in agent text is its label and one to a file of the project opens it; behaviours
   32, 41, 43, AK-41) · 2026-12-08 (v1.4: an agent with the login keychain is warned of in
@@ -83,6 +89,22 @@ sessions and tickets is gathered in an agent inbox, without making the tool wind
    standard tool-window buttons. The switcher takes the free width and shortens the title with
    "…"; the status word of the shown session is never dropped, only the title. [ADR-0009,
    BP-02, BP-03]
+   **v1.6: The chat's state in the header.** The switcher of a chat shows one state and never
+   "Off" beside a connection. The plan or key badge is plain text; switching Claude's backend
+   happens in Settings or in the model popup (SPEC-0368 behaviour 1), never in the header.
+
+   | State | Switcher | Tooltip | In place of the composer |
+   |---|---|---|---|
+   | AI features off | "Chat · Off" | "AI features are off in Settings › Tools › AI Assistant." | **"AI features are off."** "Nothing is sent to an AI service while they are off." **Open AI Settings** |
+   | not set up | "Chat · Not set up" | "Choose what chat uses." | **"Choose what chat uses."** **Open AI Settings** |
+   | the plan, not signed in | "Chat · Claude ⚠" | "Claude Code is not signed in." | **"Sign in to Claude Code to chat with your Claude plan."** **Sign in…** |
+   | ready, the plan | "Chat · Claude · your plan" | "Through Claude Code <version> with your Claude plan (<plan>)" | the composer |
+   | ready, Anthropic API key | "Chat · <model> · API key" | the endpoint | the composer |
+   | ready, another endpoint | "Chat · <model>" ("· local" for a loopback endpoint) | the endpoint | the composer |
+
+   In the three states that are not ready the composer is replaced by the panel, so there is no
+   Send that cannot send; **Open AI Settings** opens Settings › Tools › AI Assistant with the row
+   that fixes it selected ("Use AI features" or "Chat uses"). [hand test 223]
 3. **New session (+).** A menu: "Chat with <model>" (⌘N in the window; "Set up chat…" opening
    Settings › Tools › AI Assistant when the chat has no endpoint or model, "Switch on chat in
    Settings…" when it is off); under a separator, each configured agent of `agent-host.toml` by
@@ -95,11 +117,40 @@ sessions and tickets is gathered in an agent inbox, without making the tool wind
    editor). A configuration problem is a disabled line in the warning style in this menu, with
    "Edit agent configuration" as its fix. Agents are started only from this menu (or over MCP),
    never by choosing something in the composer. [BP-01, ARENA graft]
+   **v1.6: Rows with a reason, grouped without headings.** The menu reads, in groups divided by
+   separators and without section names: **New Chat** (⌘N; second line what chat uses, e.g.
+   "Claude — your plan"); **Claude Agent** ("in this window · your Claude plan") and **Claude Code
+   in Terminal…** ("Anthropic's program in a terminal tab"); each configured agent, **Find Agents
+   on This Computer…** (with the number found) and **Edit Agent Configuration**; then **AI
+   Settings…**. Item names are in title case as the reference's menus (ADR-0009). An item that
+   cannot be used now keeps its place, is disabled, says why as its second line and, when chosen,
+   opens its fix:
+
+   | Condition | Item | Second line | Choosing it |
+   |---|---|---|---|
+   | AI features off | New Chat, Claude Agent, each configured agent | "AI features are off" | opens Settings › Tools › AI Assistant with "Use AI features" selected |
+   | chat not set up | New Chat | "Choose what chat uses" | opens Settings › AI with "Chat uses" selected |
+   | Claude not on the plan | Claude Agent | "Needs your Claude plan — Set up…" | opens Settings › AI with the Claude section selected |
+   | Claude Code missing | Claude Agent | "Claude Code is not installed — Install…" | opens the install sheet (SPEC-0368 behaviour 10) |
+   | signed out | Claude Agent | "Not signed in — Sign in…" | runs Sign in… (SPEC-0368 behaviour 12) |
+   | no sign-in token (macOS) | Claude Agent | "Needs a sign-in token — Connect…" | opens the Connect sheet (SPEC-0368 behaviour 39a) |
+   | session limit | Claude Agent | "<n> Claude Agent sessions are running" | shows them |
+
+   "Set up chat…" and "Switch on chat in Settings…" of v1–v1.5 are replaced by New Chat with its
+   reason; they showed an empty chat instead of opening Settings, contrary to this behaviour. The
+   Claude Agent is listed whenever Claude Code is found (SPEC-0368 v2.5 behaviour 5); "Claude
+   Agent Sign-in Token…" is no longer in this menu. "Claude Code in Terminal…" depends on no switch
+   (SPEC-0368 behaviour 7). A disabled item stays reachable by the keyboard and announces its
+   reason as its accessible value; its fix is an ordinary action open to UI automation (opening a
+   settings page or a sheet), while the person-only controls it leads to stay reserved.
+   [hand test 223]
 4. **More (⋯)** of the shown session: Rename session…, Session changes (behaviour 46), Show
    agent log (behaviour 45), Show terminal (Claude Code only), Copy conversation as Markdown,
    Open inbox (behaviour 59), Close session…, then Notification settings… and AI settings….
    Stop is not in this menu: it has one place, the status line, and its key (behaviour 56).
    [BP-04, AP-09]
+   **v1.6:** A Claude Agent session's ⋯ adds **Sign-in Token…** (macOS), which opens the Connect
+   sheet of SPEC-0368 behaviour 39a.
 5. **Calm for chat-only use.** While no agent session exists, nothing of the agent machinery is
    drawn: no status line except while an answer streams, no mode control, no needs-you count, no
    banner; the + menu shows the chat item and, under Agents, only "Find agents on this
@@ -107,6 +158,9 @@ sessions and tickets is gathered in an agent inbox, without making the tool wind
    count, banner and F2 are inactive. The words "agent", "mode" and "ACP" appear only once the
    person starts an agent. A freshly opened session waiting for its first prompt is Ready, not
    Needs you. [P1, P2, P7, ARENA graft from Triage]
+   **v1.6:** "only Find agents on this computer…" reads: the chat item, Claude Agent when Claude
+   Code is found, Claude Code in Terminal… when installed, Find Agents on This Computer… and AI
+   Settings…; a Claude item's second line is not an agent word.
 
 ### Sessions and their status
 6. **Session.** A session is one of: a chat with the configured endpoint (several may exist;
@@ -992,6 +1046,16 @@ sessions and tickets is gathered in an agent inbox, without making the tool wind
   `tool_rows::tests::a_failed_call_never_reads_as_done`,
   `dock::question_tests::every_option_is_shown`,
   `ai_markdown::tests::agent_links_open_only_project_files`).
+- **AK-42** v1.6: for each state of behaviour 2's table the switcher label and tooltip are the
+  table's; in the three states that are not ready the window has no `ai-chat-send` node and the
+  panel's button opens Settings › AI with the named row selected; no header node carries a
+  `trust` switch (window test `ai_window::header_states`; `chat_only_shows_no_agent_machinery`
+  stays green).
+- **AK-43** v1.7: for each condition of behaviour 3's table the item is present, stays enabled (v1.6
+  said disabled, which would keep it from opening its fix), has the second line as its accessible
+  value, and choosing it opens the named fix; the menu ends with AI
+  Settings… and has no "Sign-in Token" item (window test
+  `ai_window::plus_menu_reasons_open_their_fix`).
 - **AK-38** Hand test 220 repeated with the Project Owner on the release that carries this spec's
   last PR: the window is understandable, every finding of hand test 220 is resolved (hand test 220).
 

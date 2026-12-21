@@ -15,8 +15,9 @@ use sha2::{Digest, Sha256};
 use super::{AgentDef, AgentHost, AgentState, LoadedHostConfig, SharedConfig, canon, lock, plan};
 use crate::agent_watch::WatchEvent;
 use crate::scheduler::{
-    AgentLog, Clock, EventSource, FileChangeSource, RunRequest, RunStatus, ScheduleEvent,
-    Scheduler, TaskHost, load_schedule, load_schedule_state, save_schedule_state, schedule_files,
+    AgentLog, Clock, EventSource, FileChangeSource, MergeConflictSource, RunRequest, RunStatus,
+    ScheduleEvent, Scheduler, TaskHost, TicketStatusSource, load_schedule, load_schedule_state,
+    save_schedule_state, schedule_files,
 };
 
 /// The first line of the block that carries the event of a run (`SPEC-0342` behaviour 23).
@@ -137,6 +138,11 @@ impl TaskHost for AgentTaskHost {
             ));
         }
         let agent = host.start(&def, plan, loaded.config.max_agents)?;
+        // Its session in the session history names the run (`SPEC-0344` v4 behaviour 27).
+        host.label_session(
+            &agent,
+            &format!("scheduled run {} of task {}", request.run, request.task),
+        );
         self.runs.insert(
             request.run.clone(),
             HostedRun {
@@ -274,6 +280,12 @@ pub struct Beat {
     held: Option<File>,
     host: AgentTaskHost,
     source: FileChangeSource,
+    /// Merge conflicts of the workspace's Git working tree (`SPEC-0342` v5 behaviour 28).
+    conflicts: MergeConflictSource,
+    /// States of the workspace's work items (`SPEC-0342` v5 behaviour 29).
+    tickets: TicketStatusSource,
+    /// Sources the caller adds, polled last (`SPEC-0342` v7 behaviour 30: GitHub).
+    added: Vec<Box<dyn EventSource + Send>>,
 }
 
 impl Beat {
@@ -285,7 +297,16 @@ impl Beat {
             held: None,
             host: AgentTaskHost::new(host, grant_file),
             source: FileChangeSource::new(host.root.clone()),
+            conflicts: MergeConflictSource::new(host.root.clone()),
+            tickets: TicketStatusSource::new(grant_file, host.root.clone()),
+            added: Vec::new(),
         }
+    }
+
+    /// The beat with `source` polled after the built-in sources.
+    pub fn with_source(mut self, source: Box<dyn EventSource + Send>) -> Self {
+        self.added.push(source);
+        self
     }
 
     /// Scheduled runs pass the project's shared agent configuration built by `build`.
@@ -332,7 +353,13 @@ impl Beat {
         let (state, _) = load_schedule_state(&state_file, &self.root);
         let mut s = Scheduler::new(loaded.schedule, grants, state.clone());
         let events = if s.schedule.enabled {
-            self.source.poll()
+            let mut events = self.source.poll();
+            events.extend(self.conflicts.poll());
+            events.extend(self.tickets.poll());
+            for source in &mut self.added {
+                events.extend(source.poll());
+            }
+            events
         } else {
             Vec::new()
         };
@@ -352,18 +379,31 @@ impl Beat {
 
 impl Drop for Beat {
     fn drop(&mut self) {
-        if self.held.take().is_some() {
+        if let Some(held) = self.held.take() {
+            // Unlocked, not only closed: the lock belongs to the open file, and a process this
+            // one forks at that moment holds a copy of it until its `exec`; closing alone left
+            // the workspace locked for the next beat of this process (`SPEC-0341` behaviour 21).
+            let _ = held.unlock();
             lock(&HERE).remove(&self.root);
         }
     }
 }
 
 /// Runs the beat of `host` every [`BEAT`] in a thread of its own until the host ends; scheduled
-/// runs pass the shared agent configuration `shared_config` builds.
-pub fn spawn(host: &Arc<AgentHost>, grant_file: &Path, shared_config: Option<SharedConfigFn>) {
+/// runs pass the shared agent configuration `shared_config` builds; `sources` are polled after
+/// the built-in ones.
+pub fn spawn(
+    host: &Arc<AgentHost>,
+    grant_file: &Path,
+    shared_config: Option<SharedConfigFn>,
+    sources: Vec<Box<dyn EventSource + Send>>,
+) {
     let mut beat = Beat::new(host, grant_file);
     if let Some(build) = shared_config {
         beat = beat.with_shared_config(build);
+    }
+    for source in sources {
+        beat = beat.with_source(source);
     }
     let _ = std::thread::Builder::new()
         .name("agent-beat".into())
@@ -517,6 +557,69 @@ mod tests {
         assert_eq!(said("prompt"), ["hello"]);
         assert_eq!(said("message"), ["echo: hello"]);
         assert_eq!(holder(&beat.grant_file, &beat.root), Holder::Here);
+    }
+
+    /// `SPEC-0344` AK-11 (v4 behaviours 24–27): a scheduled run on a recording host is a session
+    /// of its own in the session history, named by run and task, with the agent's finished tool
+    /// calls (redacted) and its turn; never the prompt's text.
+    #[test]
+    fn a_scheduled_run_is_a_session_of_the_history() {
+        use crate::session_history::{Event, Outcome, history_dir, list_sessions, read_session};
+        let (host, mut beat, grant) = setup(&[("tool", "run-tool", Some("fake"))]);
+        let dir = history_dir(&grant);
+        host.record_sessions(dir.clone());
+        let clock = At(Cell::new(T0));
+        let state = rounds(&mut beat, &clock, |s| s.history.len() == 1);
+        assert_eq!(reason(&state, "tool").0, RunState::Succeeded);
+        let list = list_sessions(&dir, &beat.root, 0, 10);
+        assert_eq!(list.total, 1, "{list:?}");
+        let session = &list.sessions[0];
+        assert!(
+            session.client.starts_with("hosted agent fake-")
+                && session.client.contains("scheduled run ")
+                && session.client.ends_with(" of task tool"),
+            "{}",
+            session.client
+        );
+        assert_eq!(session.tool_calls, 1);
+        let page = read_session(&dir, &beat.root, &session.id, 0, 100, &[]).unwrap();
+        let events: Vec<&Event> = page.lines.iter().map(|l| &l.line.event).collect();
+        assert_eq!(events.len(), 3, "{events:?}");
+        let Event::ToolCall(call) = events[1] else {
+            panic!("{events:?}")
+        };
+        assert_eq!((call.tool.as_str(), call.outcome), ("execute", Outcome::Ok));
+        let target = call.arguments["target"].as_str().unwrap();
+        assert!(
+            target.starts_with("curl")
+                && target.contains(crate::session_history::REDACTED)
+                && !target.contains(&format!("not-a-real-{}", "credential")),
+            "{target}"
+        );
+        assert!(call.redacted >= 1);
+        let Event::Turn {
+            turn,
+            prompt_chars,
+            stop_reason,
+            cost_unknown,
+            ..
+        } = events[2]
+        else {
+            panic!("{events:?}")
+        };
+        assert_eq!((*turn, *prompt_chars), (1, 8));
+        // The fake agent reports no use: the turn's cost is unknown and no `cost` line is made
+        // up (`SPEC-0344` v6 AK-13).
+        assert!(*cost_unknown);
+        assert!(!events.iter().any(|e| matches!(e, Event::Cost { .. })));
+        assert_eq!(session.cost_unknown, 1);
+        assert_eq!(stop_reason, "end_turn");
+        let file = std::fs::read_to_string(
+            crate::session_history::workspace_dir(&dir, &beat.root)
+                .join(format!("{}.jsonl", session.id)),
+        )
+        .unwrap();
+        assert!(!file.contains("run-tool"), "no prompt text: {file}");
     }
 
     /// `SPEC-0342` AK-9 (v3.1 behaviour 23): a scheduled run passes the project's shared rules

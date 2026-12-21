@@ -181,6 +181,9 @@ impl WorkbenchView {
         for gone in &outcome.gone {
             self.close_tabs_under(gone, window, cx);
         }
+        self.relist(&outcome.gone);
+        let moved_from: Vec<_> = outcome.moved.iter().map(|(from, _)| from.clone()).collect();
+        self.relist(&moved_from);
         for (from, to) in &outcome.moved {
             if to.is_file() {
                 self.tabs_follow(from, to, window, cx);
@@ -251,9 +254,11 @@ impl WorkbenchView {
         let done = match action {
             "list" => None,
             "undo" | "redo" => {
-                if self.remote_project.is_some() {
+                // A `local://` window's file operations are steps as in a local window
+                // (`SPEC-0317` v16 detail 11).
+                if self.files_elsewhere() {
                     return Err(
-                        "a remote project keeps no history of file operations (SPEC-0275 v16)"
+                        "a project on another machine keeps no history of file operations (SPEC-0275 v16)"
                             .into(),
                     );
                 }

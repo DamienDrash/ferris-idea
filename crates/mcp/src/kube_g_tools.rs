@@ -15,6 +15,18 @@ use ferris_idea_containers::kube_more::{DEBUG_IMAGE, KubeSection};
 use crate::effects::{Change, Dry, RUN, Reach, ToolEffect, tool};
 use crate::{IdeServer, json_result, unix_time};
 
+/// The tools of this module split into one capability per operation (`SPEC-0361` v3.1
+/// behaviours 25, 29).
+#[rustfmt::skip]
+pub(crate) const TOOL_SPLITS: &[crate::capabilities::Split] = {
+    use crate::capabilities::{bound, split};
+    const KUBECTL: &[Reach] = &[Reach::Process, Reach::Network];
+    &[split("kubernetes_object", "action", &[
+        bound("yaml", Some("yaml"), &[], Dry::None, KUBECTL, &[]),
+        bound("describe", Some("describe"), &[], Dry::None, KUBECTL, &[]),
+    ])]
+};
+
 /// Rows of the effects table (`SPEC-0053` v8 behaviour 13).
 #[rustfmt::skip]
 pub(crate) const TOOL_EFFECTS: &[ToolEffect] = &[
@@ -145,7 +157,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Runs one command in a new ephemeral debug container of a pod (`kubectl debug --profile=general`, output read from its logs once it ended), sharing the process namespace of `target` (default: the pod's first container); `image` defaults to the pinned busybox:1.36.1. The ephemeral container stays in the pod until the pod is deleted. Defaults to dry_run=true and returns the command; dry_run=false needs the user-granted `run` right and is logged in `.ferris-idea/agent-log.jsonl`."
+        description = "Runs one command in a new ephemeral debug container of a pod (`kubectl debug --profile=general`, output read from its logs once it ended), sharing the process namespace of `target` (default: the pod's first container); `image` defaults to the pinned busybox:1.36.1. The ephemeral container stays in the pod until the pod is deleted. Defaults to dry_run=true and returns the command; dry_run=false needs the `run` right and is logged."
     )]
     async fn kubernetes_debug(
         &self,

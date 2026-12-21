@@ -17,6 +17,24 @@ use ferris_idea_core::ai_sessions::{self as sessions, FocusRequest, Say, Session
 use crate::effects::{Dry, Reach, ToolEffect, tool};
 use crate::{IdeServer, json_result};
 
+/// The tools of this module split into one capability per operation (`SPEC-0361` v3.3
+/// behaviours 25, 32): every value of `ai_session_focus` changes only the view and needs no
+/// right.
+#[rustfmt::skip]
+pub(crate) const TOOL_SPLITS: &[crate::capabilities::Split] = {
+    use crate::capabilities::{Bound, bound, split};
+    const fn view(verb: &'static str) -> Bound {
+        bound(verb, Some(verb), &[], Dry::None, &[], &[])
+    }
+    &[split("ai_session_focus", "action", &[
+        view("show"),
+        view("next_needs_you"),
+        view("previous_needs_you"),
+        view("open_switcher"),
+        view("close_popup"),
+    ])]
+};
+
 /// The rows of the effects table (behaviour 80): both read or change only the view.
 #[rustfmt::skip]
 pub(crate) const TOOL_EFFECTS: &[ToolEffect] = &[

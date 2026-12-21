@@ -62,6 +62,14 @@ async fn making_and_removing_need_vcs_write() {
     assert!(is_error(&refused), "{refused}");
     assert!(error_message(&refused).contains("vcs-write"), "{refused}");
     assert!(!root.join(".ferris-idea/worktrees/fix-1").exists());
+    // Integrating a branch for real needs `vcs-write` too (SPEC-0365 v2 behaviour 15).
+    let refused = client
+        .call(
+            "agent_worktree_integrate",
+            json!({"name": "fix-1", "dry_run": false}),
+        )
+        .await;
+    assert!(error_message(&refused).contains("vcs-write"), "{refused}");
 }
 
 #[tokio::test]
@@ -127,4 +135,115 @@ async fn an_agent_worktree_is_made_listed_and_removed() {
     let log = std::fs::read_to_string(root.join(".ferris-idea/agent-log.jsonl")).unwrap();
     assert!(log.contains("\"agent_worktree_create\""), "{log}");
     assert!(log.contains("\"agent_worktree_remove\""), "{log}");
+}
+
+/// SPEC-0365 AK-6 (v2): an agent's committed branch comes in as a change set — merged with HEAD
+/// in memory, nothing written by the dry run, refused while a changed file differs from HEAD in
+/// the workspace, and applied through `change_set_apply`.
+#[tokio::test]
+async fn an_agent_branch_is_integrated_as_a_change_set() {
+    let (mut client, root) = connect_custom(&[], |s, _| s).await;
+    if !repository(&root) {
+        eprintln!("git is not available; skipped");
+        return;
+    }
+    let made = client
+        .call(
+            "agent_worktree_create",
+            json!({"name": "fix-1", "dry_run": false}),
+        )
+        .await;
+    assert!(!is_error(&made), "{made}");
+    // The agent commits a change and a new file on its branch.
+    let wt = root.join(".ferris-idea/worktrees/fix-1");
+    std::fs::write(wt.join("main.py"), "print(2)\n").unwrap();
+    std::fs::write(wt.join("new.py"), "x = 1\n").unwrap();
+    let git = |args: &[&str]| {
+        std::process::Command::new("git")
+            .args(["-c", "user.name=T", "-c", "user.email=t@example.invalid"])
+            .args(["-c", "core.hooksPath=/dev/null"])
+            .args(args)
+            .current_dir(&wt)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .status()
+            .is_ok_and(|s| s.success())
+    };
+    assert!(git(&["add", "main.py", "new.py"]) && git(&["commit", "-q", "-m", "agent"]));
+
+    // The dry run lists the files and writes nothing.
+    let dry = json_text(
+        &client
+            .call("agent_worktree_integrate", json!({"name": "fix-1"}))
+            .await,
+    );
+    assert_eq!(dry["dry_run"], true, "{dry}");
+    assert_eq!(dry["branch"], "agent/fix-1");
+    assert_eq!(
+        dry["files"],
+        json!([
+            {"path": "main.py", "new_file": false, "delete": false},
+            {"path": "new.py", "new_file": true, "delete": false},
+        ]),
+        "{dry}"
+    );
+    assert!(!root.join(".ferris-idea/change-sets").exists());
+    assert_eq!(
+        std::fs::read_to_string(root.join("main.py")).unwrap(),
+        "print(1)\n"
+    );
+
+    // A changed file that differs from HEAD in the workspace refuses the integration.
+    std::fs::write(root.join("main.py"), "print(9)\n").unwrap();
+    let refused = client
+        .call(
+            "agent_worktree_integrate",
+            json!({"name": "fix-1", "dry_run": false}),
+        )
+        .await;
+    assert!(
+        error_message(&refused).starts_with("conflict:"),
+        "{refused}"
+    );
+    assert!(!root.join(".ferris-idea/change-sets").exists());
+    std::fs::write(root.join("main.py"), "print(1)\n").unwrap();
+
+    // The set is made, reviewed and applied like any other.
+    let made = json_text(
+        &client
+            .call(
+                "agent_worktree_integrate",
+                json!({"name": "fix-1", "task": "T-9", "dry_run": false}),
+            )
+            .await,
+    );
+    let id = made["id"].as_str().unwrap().to_owned();
+    let status = json_text(&client.call("change_set_status", json!({"id": id})).await);
+    assert_eq!(status["meta"]["agent"], "agent/fix-1", "{status}");
+    assert_eq!(status["meta"]["task"], "T-9");
+    assert_eq!(status["counts"]["pending"], 2, "{status}");
+    let applied = json_text(
+        &client
+            .call("change_set_apply", json!({"id": id, "dry_run": false}))
+            .await,
+    );
+    assert_eq!(applied["applied"].as_array().unwrap().len(), 2, "{applied}");
+    assert_eq!(
+        std::fs::read_to_string(root.join("main.py")).unwrap(),
+        "print(2)\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.join("new.py")).unwrap(),
+        "x = 1\n"
+    );
+    let log = std::fs::read_to_string(root.join(".ferris-idea/agent-log.jsonl")).unwrap();
+    assert!(log.contains("\"agent_worktree_integrate\""), "{log}");
+    // An unknown branch is refused.
+    let unknown = client
+        .call("agent_worktree_integrate", json!({"name": "nope"}))
+        .await;
+    assert!(
+        error_message(&unknown).contains("no branch agent/nope"),
+        "{unknown}"
+    );
 }

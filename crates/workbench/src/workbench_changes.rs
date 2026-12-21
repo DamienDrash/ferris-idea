@@ -98,8 +98,7 @@ impl WorkbenchView {
     /// Reads the authors of the declarations of `path` in the background and hands them to its
     /// views (`SPEC-0292` v4 behaviour 7d).
     pub(super) fn request_code_authors(&mut self, path: &Path, cx: &mut Context<Self>) {
-        if !crate::appearance::ide_settings(cx).editor.code_authors || self.remote_project.is_some()
-        {
+        if !crate::appearance::ide_settings(cx).editor.code_authors || self.files_elsewhere() {
             return;
         }
         let Some(editor) = self.editors.get(path) else {

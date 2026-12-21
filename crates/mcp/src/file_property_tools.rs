@@ -8,6 +8,24 @@ use crate::groups::Group;
 use crate::untrusted::Source as S;
 use crate::*;
 
+/// The tools of this module split into one capability per operation (`SPEC-0361` v3.2
+/// behaviours 25, 31): `get` is the call without `action` and needs no right;
+/// `reload_encoding` writes nothing but keeps the tool's dry run and right.
+#[rustfmt::skip]
+pub(crate) const TOOL_SPLITS: &[crate::capabilities::Split] = {
+    use crate::capabilities::{Bound, bound, split};
+    const fn set(verb: &'static str) -> Bound {
+        bound(verb, Some(verb), &[Change::Files], Dry::DryRun(true), &[], &[WRITE])
+    }
+    &[split("file_properties", "action", &[
+        bound("get", None, &[], Dry::None, &[], &[]),
+        set("set_line_separator"),
+        set("convert_encoding"),
+        bound("reload_encoding", Some("reload_encoding"), &[], Dry::DryRun(true), &[], &[WRITE]),
+        set("set_read_only"),
+    ])]
+};
+
 /// The rows of these tools in the effects table (`SPEC-0053` v8 behaviour 13).
 #[rustfmt::skip]
 pub(crate) const TOOL_EFFECTS: &[ToolEffect] = &[

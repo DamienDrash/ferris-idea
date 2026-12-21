@@ -21,6 +21,23 @@ use crate::effects::{
 };
 use crate::{IdeServer, json_result, unix_time};
 
+/// The tools of this module split into one capability per operation (`SPEC-0361` v3.3
+/// behaviours 25, 32): `list_recent` is the call without `action`; every value but `show` names
+/// entries of the list and needs `recent-projects`.
+#[rustfmt::skip]
+pub(crate) const TOOL_SPLITS: &[crate::capabilities::Split] = {
+    use crate::capabilities::{bound, split};
+    &[split("welcome", "action", &[
+        bound("list_recent", None, &[], Dry::None, &[], &[RECENT_PROJECTS]),
+        bound("remove_recent", Some("remove_recent"), &[Change::Settings], Dry::DryRun(true), &[], &[RECENT_PROJECTS, SETTINGS]),
+        bound("open_recent", Some("open_recent"), &[Change::Ide], Dry::DryRun(true), &[], &[RECENT_PROJECTS, UI]),
+        bound("show", Some("show"), &[Change::Ide], Dry::None, &[], &[UI]),
+        bound("list_ssh", Some("list_ssh"), &[], Dry::None, &[Reach::Process], &[RECENT_PROJECTS]),
+        bound("remove_ssh", Some("remove_ssh"), &[Change::Settings], Dry::DryRun(true), &[], &[RECENT_PROJECTS, SETTINGS]),
+        bound("open_ssh", Some("open_ssh"), &[Change::Ide, Change::Processes, Change::Remote], Dry::DryRun(true), &[Reach::Process, Reach::Network], &[RECENT_PROJECTS, SSH, RUN, UI]),
+    ])]
+};
+
 /// The row of `welcome` in the effects table (`SPEC-0053` v8 behaviour 13): removing changes the
 /// user's list (`settings`), opening and showing change the window (`ui`); naming a folder of the
 /// list needs `recent-projects`; opening an SSH project (v3) connects and starts the backend on

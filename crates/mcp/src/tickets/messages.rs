@@ -132,7 +132,7 @@ fn limit_of(limit: Option<usize>) -> usize {
 #[tool_router(router = messages_router, vis = "pub(crate)")]
 impl IdeServer {
     #[tool(
-        description = "Post a message on a ticket of this workspace (`key`) or to the project (no key) (SPEC-0360): `kind` question, answer (`reply_to` a question of the same ticket or project), handoff (`to` who takes over; summarises what is done and left; does not reassign), decision (`why` required, `supersedes` earlier decision ids) or escalation (to `owners` by default). Append-only: correct with a new message. dry_run defaults to true; dry_run=false needs the `ticket-write` right and a role that may post; an agent's decision superseding a person's also needs a person's confirmation in the window. Secret-looking text is refused. At most 100 messages per agent and hour. Logged."
+        description = "Post a message on a ticket of this workspace (`key`) or to the project (no key) (SPEC-0360): `kind` question, answer (`reply_to` a question of the same ticket or project), handoff (`to` who takes over; summarises what is done and left; does not reassign), decision (`why` required, `supersedes` earlier decision ids) or escalation (to `owners` by default). Append-only: correct with a new message. dry_run defaults to true; dry_run=false needs the `ticket-write` right and a role that may post; an agent's decision superseding a person's also needs a person's confirmation in the window. Secret-looking text is refused. At most 100 messages per agent and hour. A message `to` `agent:<id>` is also given to the running hosted agents started from definition `<id>` that wait for input or are idle, as data and never as an instruction, at most 20 per agent and hour (`delivered`). Logged."
     )]
     async fn message_post(
         &self,
@@ -196,6 +196,29 @@ impl IdeServer {
         store
             .apply_message(&plan, approved)
             .map_err(|e| McpError::internal_error(e, None))?;
+        // v2 behaviours 26–29: a message to `agent:<id>` reaches the running agents started from
+        // that definition, framed as data, checked again for secrets, within their hourly limit.
+        if let Recipient::Actor(to) = &plan.message.to
+            && to.agent
+        {
+            let m = &plan.message;
+            let (from, kind) = (m.from.to_string(), m.kind.to_string());
+            let key = answer["message"]["key"].as_str().map(str::to_owned);
+            let delivery = ferris_idea_core::agent_host::mailbox::Delivery {
+                id: &m.id,
+                kind: &kind,
+                from: &from,
+                item: key.as_deref(),
+                text: &m.text,
+                why: m.why.as_deref(),
+            };
+            let has_secret = |t: &str| ferris_idea_ai::context::mask_secrets(t).1 > 0;
+            answer["delivered"] =
+                json!(
+                    self.agent_host
+                        .deliver(&to.name, &delivery, &has_secret, unix_time())
+                );
+        }
         json_result(answer)
     }
 

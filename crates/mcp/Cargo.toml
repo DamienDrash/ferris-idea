@@ -36,6 +36,10 @@ ferris-idea-uidriver.workspace = true
 ferris-idea-sandbox.workspace = true
 # The internal vault for agents (ADR-0033, SPEC-0353).
 ferris-idea-vault.workspace = true
+# `identity_status`, `audit_verify`, `audit_query` and `encryption_rotate` (SPEC-0385).
+ferris-idea-identity.workspace = true
+# MCP tools of the workspace network, previews and credentials (SPEC-0387, M18.5).
+ferris-idea-netguard.workspace = true
 zeroize = "1"
 rmcp = { version = "3.9", features = ["server", "macros", "transport-io", "transport-streamable-http-server"] }
 # Streamable HTTP for the running window (SPEC-0221).

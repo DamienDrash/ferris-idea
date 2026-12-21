@@ -557,6 +557,7 @@ mod tests {
             config: vec!["-c".into(), "credential.helper=".into()],
             env: vec![("FERRIS_IDEA_T".into(), "1".into())],
             env_remove: vec!["GIT_TRACE_CURL".into()],
+            ssh_options: Vec::new(),
         };
         let cmd = clone_command(&local, Path::new("/tmp/b"), Some(&auth));
         let args: Vec<_> = cmd.get_args().filter_map(|a| a.to_str()).collect();

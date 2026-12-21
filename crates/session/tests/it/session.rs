@@ -679,6 +679,14 @@ fn the_reattach_socket_is_private_and_speaks_only_resume() {
     let mut w = open(&b, &dir, None);
     let sock = b.socket_of(&w.info.session).unwrap();
     assert_eq!(std::fs::metadata(&run).unwrap().mode() & 0o777, 0o700);
+    // The socket is 0600 under its name, and only it lies there: it was bound under a hidden name
+    // and renamed once private, so no client meets it between bind and chmod.
+    assert_eq!(std::fs::metadata(&sock).unwrap().mode() & 0o777, 0o600);
+    let names: Vec<_> = std::fs::read_dir(&run)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert!(names.iter().all(|n| !n.ends_with(".new")), "{names:?}");
     // Plain JSON and an HTTP request: closed without any content in reply.
     for probe in [
         &b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"session.resume\"}\n"[..],
@@ -917,5 +925,56 @@ fn a_stream_passing_the_limit_ends_while_it_arrives() {
         c.call("session.ping", json!({}), Duration::from_secs(5))
             .is_ok()
     );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// SPEC-0385 behaviour 52: with the server's sealed audit log as sink, the lines go there and no
+/// plain `remote/audit.jsonl` is written.
+#[test]
+fn audit_lines_go_to_the_servers_sink_and_not_to_a_plain_file() {
+    use ferris_idea_session::audit_sink::{AuditLine, AuditSink};
+
+    #[derive(Default)]
+    struct Collect(std::sync::Mutex<Vec<(String, String, String)>>);
+    impl AuditSink for Collect {
+        fn record(&self, l: &AuditLine<'_>) {
+            self.0.lock().unwrap().push((
+                l.peer.to_owned(),
+                l.method.to_owned(),
+                l.outcome.to_owned(),
+            ));
+        }
+    }
+
+    let dir = scratch("audit-sink");
+    let sink = Arc::new(Collect::default());
+    let b = Backend::new(BackendConfig {
+        folder: Some(dir.join("project")),
+        state_dir: Some(dir.join("state")),
+        peer: "person:prs_abc:Ada".into(),
+        audit: Some(sink.clone()),
+        ..BackendConfig::default()
+    });
+    let s = open(&b, &dir, None);
+    assert!(wait_until(Duration::from_secs(5), || {
+        sink.0
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(_, m, o)| m == "session.hello" && o == "ok")
+    }));
+    let lines = sink.0.lock().unwrap().clone();
+    assert!(
+        lines.iter().all(|(p, _, _)| p == "person:prs_abc:Ada"),
+        "{lines:?}"
+    );
+    let token = s.resume_token().expose().to_owned();
+    assert!(
+        lines
+            .iter()
+            .all(|(p, m, o)| !(p.clone() + m + o).contains(&token))
+    );
+    assert!(!dir.join("state/remote/audit.jsonl").exists());
+    drop(s);
     let _ = std::fs::remove_dir_all(dir);
 }

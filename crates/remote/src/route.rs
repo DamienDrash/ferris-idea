@@ -61,6 +61,8 @@ pub enum HostSpec {
         /// `host:port`.
         address: String,
     },
+    /// This computer, served by a backend in this process (`local://`, `SPEC-0317` v12).
+    Local,
 }
 
 /// Whether `part` of a host string is safe to give to a program as one argument.
@@ -125,11 +127,19 @@ impl HostSpec {
                         .transpose()?,
                 })
             }
+            "local" if rest.is_empty() => Ok(Self::Local),
+            "local" => Err(RemoteError::Failed(format!(
+                "{spec:?}: local:// names this computer and takes nothing after it"
+            ))),
             "wsl" => Ok(Self::Wsl {
                 distribution: checked(rest, "distribution", &[])?,
             }),
             "paired" => {
                 let address = rest.split('#').next().unwrap_or_default();
+                // `<relay>[:port]@relay?k=<relay key>&h=<host key>` (`SPEC-0324` v5 behaviour 7f).
+                if let Some((bare, query)) = address.split_once("@relay?") {
+                    return relay_address(bare, query).map(|address| Self::Paired { address });
+                }
                 // `<alias>[:port]@ssh` goes through an SSH tunnel (`SPEC-0324` behaviour 6).
                 let (bare, suffix) = match address.strip_suffix("@ssh") {
                     Some(b) => (b, "@ssh"),
@@ -148,7 +158,7 @@ impl HostSpec {
                 })
             }
             other => Err(RemoteError::Failed(format!(
-                "unknown host type {other}://; use an SSH host, docker://, podman://, k8s://, wsl:// or paired://"
+                "unknown host type {other}://; use an SSH host, docker://, podman://, k8s://, wsl://, paired:// or local://"
             ))),
         }
     }
@@ -186,12 +196,52 @@ impl HostSpec {
             }
             Self::Wsl { distribution } => format!("wsl://{distribution}"),
             Self::Paired { address } => format!("paired://{address}"),
+            Self::Local => crate::local::LOCAL.to_owned(),
         }
     }
 
     /// Whether this is an SSH host.
     pub fn is_ssh(&self) -> bool {
         matches!(self, Self::Ssh(_))
+    }
+}
+
+/// The store key of a relay path: the relay with its port, both keys as lowercase hex.
+fn relay_address(bare: &str, query: &str) -> Result<String, RemoteError> {
+    let bare = checked(bare, "relay address", &[':', '[', ']'])?;
+    let has_port = bare
+        .rsplit_once(':')
+        .is_some_and(|(_, p)| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()));
+    let full = if has_port {
+        bare
+    } else {
+        format!("{bare}:{}", ferris_idea_pairing::relay::DEFAULT_RELAY_PORT)
+    };
+    let (mut k, mut h) = (None, None);
+    for pair in query.split('&') {
+        let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
+        let slot = match name {
+            "k" => &mut k,
+            "h" => &mut h,
+            _ => {
+                return Err(RemoteError::Failed(format!(
+                    "a relay path takes only k=<relay key> and h=<host key>, not {name:?}"
+                )));
+            }
+        };
+        let value = value.to_ascii_lowercase();
+        if slot.is_some() || value.len() != 64 || !value.chars().all(|c| c.is_ascii_hexdigit()) {
+            return Err(RemoteError::Failed(format!(
+                "{name}= of a relay path is one key of 64 hex digits"
+            )));
+        }
+        *slot = Some(value);
+    }
+    match (k, h) {
+        (Some(k), Some(h)) => Ok(format!("{full}@relay?k={k}&h={h}")),
+        _ => Err(RemoteError::Failed(
+            "a relay path is paired://<relay>:<port>@relay?k=<relay key>&h=<host key>".into(),
+        )),
     }
 }
 
@@ -311,6 +361,9 @@ impl Route {
             HostSpec::Ssh(s) => Ok(Self::Ssh(Remote::new(SshTarget::parse(s, extra)))),
             HostSpec::Paired { .. } => Err(RemoteError::Failed(
                 "a paired host is not reached through a route".into(),
+            )),
+            HostSpec::Local => Err(RemoteError::Failed(
+                "local:// is served in this process, not reached through a route".into(),
             )),
             other => ExecRoute::new(other.clone())
                 .map(Self::Exec)
@@ -518,6 +571,32 @@ mod tests {
             Some("ABCDEFGH23")
         );
         assert_eq!(HostSpec::pairing_code("paired://host"), None);
+    }
+
+    #[test]
+    fn relay_paths_are_read_with_both_keys_and_a_port() {
+        let (k, h) = ("AB".repeat(32), "cd".repeat(32));
+        let label = |s: &str| HostSpec::parse(s).map(|h| h.label());
+        assert_eq!(
+            label(&format!("paired://relay.example@relay?k={k}&h={h}#CODE")).unwrap(),
+            format!(
+                "paired://relay.example:47200@relay?k={}&h={h}",
+                "ab".repeat(32)
+            )
+        );
+        assert_eq!(
+            label(&format!("paired://r:9@relay?h={h}&k={k}")).unwrap(),
+            format!("paired://r:9@relay?k={}&h={h}", "ab".repeat(32))
+        );
+        for bad in [
+            format!("paired://r:9@relay?k={k}"),
+            format!("paired://r:9@relay?k={k}&h={h}&x=1"),
+            format!("paired://r:9@relay?k={k}&h={h}&h={h}"),
+            format!("paired://r:9@relay?k=abc&h={h}"),
+            format!("paired://-oProxy=x@relay?k={k}&h={h}"),
+        ] {
+            assert!(HostSpec::parse(&bad).is_err(), "{bad}");
+        }
         assert_eq!(
             HostSpec::parse("user@dev:2222").unwrap(),
             HostSpec::Ssh("user@dev:2222".into())

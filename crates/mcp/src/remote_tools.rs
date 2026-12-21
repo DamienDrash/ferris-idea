@@ -60,7 +60,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Remove a host from Ferris IDEA's own SSH host list; a host of `~/.ssh/config` is refused, Ferris IDEA never changes that file. dry_run defaults to true; applying it needs the user-granted `settings` right; logged."
+        description = "Remove a host from Ferris IDEA's own SSH host list; a host of `~/.ssh/config` is refused, Ferris IDEA never changes that file. dry_run defaults to true; applying it needs the `settings` right; logged."
     )]
     pub(crate) async fn remote_host_remove(
         &self,
@@ -93,7 +93,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "List a folder on an SSH host (default: the home folder): resolved absolute path, then folders and files by name with a flag for symbolic links. Uses the system ssh with the user's keys and agent, batch mode and strict host key checking (unknown or changed host keys are refused with what to do). Needs the user-granted `ssh` right."
+        description = "List a folder on an SSH host (default: the home folder): resolved absolute path, then folders and files by name with a flag for symbolic links. Uses the system ssh with the user's keys and agent, batch mode and strict host key checking (unknown or changed host keys are refused with what to do). Needs the `ssh` right."
     )]
     pub(crate) async fn remote_list(
         &self,
@@ -116,7 +116,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Read a file on an SSH host (at most 10 MiB) as UTF-8 text (invalid bytes replaced) with its `stamp` (POSIX cksum; SHA-256 and size on a Windows host), to pass to `remote_write` so a change made on the host meanwhile is not overwritten. Needs the user-granted `ssh` right."
+        description = "Read a file on an SSH host (at most 10 MiB) as UTF-8 text (invalid bytes replaced) with its `stamp` (POSIX cksum; SHA-256 and size on a Windows host), to pass to `remote_write` so a change made on the host meanwhile is not overwritten. Needs the `ssh` right."
     )]
     pub(crate) async fn remote_read(
         &self,
@@ -137,7 +137,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Write a file on an SSH host (temporary file renamed into place, mode kept). With `expected_stamp` (from `remote_read`) a file changed meanwhile is left alone: error `conflict` with `expected_stamp` and `host_stamp`; pass `host_stamp` to overwrite. Without it only a new file is written. dry_run (default true) only reports; dry_run=false needs the user-granted `ssh` right and is logged (path and size)."
+        description = "Write a file on an SSH host (temporary file renamed into place, mode kept). With `expected_stamp` (from `remote_read`) a file changed meanwhile is left alone: error `conflict` with `expected_stamp` and `host_stamp`; pass `host_stamp` to overwrite. Without it only a new file is written. dry_run (default true) only reports; dry_run=false needs the `ssh` right and is logged (path and size)."
     )]
     pub(crate) async fn remote_write(
         &self,
@@ -200,7 +200,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Create an empty file (`kind` file, default) or a folder (`kind` dir) on an SSH host; refused when something of that name exists. dry_run defaults to true and only describes it; dry_run=false needs the user-granted `ssh` right and is logged in `.ferris-idea/agent-log.jsonl`."
+        description = "Create an empty file (`kind` file, default) or a folder (`kind` dir) on an SSH host; refused when something of that name exists. dry_run defaults to true and only describes it; dry_run=false needs the `ssh` right and is logged."
     )]
     pub(crate) async fn remote_create(
         &self,
@@ -241,7 +241,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Rename or move an entry on an SSH host: `to` must not exist yet and its folder must. dry_run defaults to true; dry_run=false needs the user-granted `ssh` right and is logged in `.ferris-idea/agent-log.jsonl`."
+        description = "Rename or move an entry on an SSH host: `to` must not exist yet and its folder must. dry_run defaults to true; dry_run=false needs the `ssh` right and is logged."
     )]
     pub(crate) async fn remote_rename(
         &self,
@@ -274,7 +274,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Delete a file, link (never followed) or empty folder on an SSH host; a non-empty folder only with `recursive: true`. `/`, the home folder and folders that hold it are always refused. dry_run defaults to true and reports how many entries a folder holds (needs `ssh`); dry_run=false needs the user-granted `ssh` right and is logged in `.ferris-idea/agent-log.jsonl`."
+        description = "Delete a file, link (never followed) or empty folder on an SSH host; a non-empty folder only with `recursive: true`. `/`, the home folder and folders that hold it are always refused. dry_run defaults to true and reports how many entries a folder holds (needs `ssh`); dry_run=false needs the `ssh` right and is logged."
     )]
     pub(crate) async fn remote_delete(
         &self,
@@ -311,7 +311,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Start Ferris IDEA's backend on an SSH host for a project folder there: `ferris-idea mcp <folder>` runs on the host, so search, inspections, language servers and builds work where the code is. It uses a Ferris IDEA of the same version found on the host (`~/.cache/ferris-idea/bin/ferris-idea-<version>` or `ferris-idea` on PATH), else uploads this Ferris IDEA when the host has the same system and processor, else says what to install. dry_run defaults to true and reports the platforms and the plan; dry_run=false needs the user-granted `ssh` and `run` rights, is logged in `.ferris-idea/agent-log.jsonl` and returns how it was installed, the backend's version and its tools. Call them with `remote_backend_call`."
+        description = "Start Ferris IDEA's backend (`ferris-idea mcp <folder>`) on an SSH host for a project folder there, so search, inspections, language servers and builds run where the code is. It uses the same version found on the host (`~/.cache/ferris-idea/bin/` or PATH), else uploads this one when system and processor match, else says what to install. dry_run defaults to true and reports the platforms and the plan; dry_run=false needs the `ssh` and `run` rights, is logged and returns how it was installed, the backend's version and its tools. Call them with `remote_backend_call`."
     )]
     pub(crate) async fn remote_backend_start(
         &self,
@@ -378,7 +378,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Call a tool of a Ferris IDEA backend started with `remote_backend_start`, e.g. `search_in_files`, `inspect_code`, `workspace_info` on the host's project; the backend applies the host project's own agent rights. Needs the user-granted `ssh` right; the call (not its arguments) is logged in `.ferris-idea/agent-log.jsonl`."
+        description = "Call a tool of a Ferris IDEA backend started with `remote_backend_start`, e.g. `search_in_files`, `inspect_code`, `workspace_info` on the host's project; the backend applies the host project's own agent rights. Needs the `ssh` right; the call (not its arguments) is logged."
     )]
     pub(crate) async fn remote_backend_call(
         &self,
@@ -467,7 +467,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Open a folder on an SSH host as a remote project (experimental): this build's backend runs on the host (found or uploaded, checked by SHA-256) and owns the documents; the session survives network breaks. Dry run by default: returns the plan without connecting. dry_run=false needs the user-granted `ssh` and `run` rights and is logged. See `remote_projects`, `remote_documents`, `remote_project_reconnect`, `remote_project_close`."
+        description = "Open a folder on an SSH host as a remote project (experimental): this build's backend runs on the host (found or uploaded, checked by SHA-256) and owns the documents; the session survives network breaks. Dry run by default: returns the plan without connecting. dry_run=false needs the `ssh` and `run` rights and is logged. See `remote_projects`, `remote_documents`, `remote_project_reconnect`, `remote_project_close`."
     )]
     pub(crate) async fn remote_project_open(
         &self,
@@ -565,7 +565,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "What opening a host would use, without changing anything (SPEC-0321, Experimental): the transport, the host's system and processor, and the backend build picked for it. SSH, Docker, Podman, Kubernetes and WSL hosts are asked with `uname` or PowerShell; a paired host says only whether it is paired. Never starts or uploads a backend. Needs the user-granted `ssh` right."
+        description = "What opening a host would use, without changing anything (SPEC-0321, Experimental): the transport, the host's system and processor, and the backend build picked for it. SSH, Docker, Podman, Kubernetes and WSL hosts are asked with `uname` or PowerShell; a paired host says only whether it is paired. Never starts or uploads a backend. Needs the `ssh` right."
     )]
     pub(crate) async fn remote_host_probe(
         &self,
@@ -615,7 +615,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Start pairing this window with a host running `ferris-idea serve --pair` (SPEC-0321, Experimental): runs the handshake with the host's short code and shows six digits in the window. Only the user can confirm them there; no tool can, and without a window the call is refused. Answers once the user decided. Needs the user-granted `ssh` right; logged without the code."
+        description = "Start pairing this window with a host running `ferris-idea serve --pair` (SPEC-0321, Experimental): runs the handshake with the host's short code and shows six digits in the window. Only the user can confirm them there; no tool can, and without a window the call is refused. Answers once the user decided. Needs the `ssh` right; logged without the code."
     )]
     pub(crate) async fn remote_pair_start(
         &self,
@@ -646,7 +646,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Forget a paired host (SPEC-0321, Experimental): removes its pinned key from this window; pairing again needs a new code from the host. Needs the user-granted `ssh` right; logged."
+        description = "Forget a paired host (SPEC-0321, Experimental): removes its pinned key from this window; pairing again needs a new code from the host. Needs the `ssh` right; logged."
     )]
     pub(crate) async fn remote_pair_forget(
         &self,
@@ -671,7 +671,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "List the devices paired with this machine (SPEC-0324, Experimental): name, fingerprint, rights, when paired. Never a key. Needs the user-granted `ssh` right; logged."
+        description = "List the devices paired with this machine (SPEC-0324, Experimental): name, fingerprint, rights, when paired. Never a key. Needs the `ssh` right; logged."
     )]
     pub(crate) async fn device_list(&self) -> Result<CallToolResult, McpError> {
         self.require(ferris_idea_core::Grant::Ssh).await?;
@@ -681,7 +681,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Narrow the rights of a paired device (SPEC-0324, Experimental): only a subset of its rights; widening is the user's, with `ferris-idea serve --rights`. A live session of the device ends so that nothing keeps a right that was taken. Needs the user-granted `ssh` right; logged."
+        description = "Narrow the rights of a paired device (SPEC-0324, Experimental): only a subset of its rights; widening is the user's, with `ferris-idea serve --rights`. A live session of the device ends so that nothing keeps a right that was taken. Needs the `ssh` right; logged."
     )]
     pub(crate) async fn device_restrict(
         &self,
@@ -697,7 +697,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Revoke a paired device (SPEC-0324, Experimental): removes its key, keeps its fingerprint on the revocation list, and a running listener closes its sessions within a second. Needs the user-granted `ssh` right; logged."
+        description = "Revoke a paired device (SPEC-0324, Experimental): removes its key, keeps its fingerprint on the revocation list, and a running listener closes its sessions within a second. Needs the `ssh` right; logged."
     )]
     pub(crate) async fn device_revoke(
         &self,
@@ -712,7 +712,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Read the log of remote actions (SPEC-0324, Experimental): time, peer, method, target and outcome of what paired devices did, newest last. Never content. Needs the user-granted `ssh` right; logged."
+        description = "Read the log of remote actions (SPEC-0324, Experimental): time, peer, method, target and outcome of what paired devices did, newest last. Never content. Needs the `ssh` right; logged."
     )]
     pub(crate) async fn device_log(
         &self,
@@ -729,7 +729,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Whether remote access of this machine is switched off and how many devices are paired (SPEC-0324, Experimental). Needs the user-granted `ssh` right; logged."
+        description = "Whether remote access is off, how many devices are paired, the relay attachment and the listeners of the desktop windows (SPEC-0324, SPEC-0376, Experimental). Needs the `ssh` right; logged."
     )]
     pub(crate) async fn remote_access_status(&self) -> Result<CallToolResult, McpError> {
         self.require(ferris_idea_core::Grant::Ssh).await?;
@@ -739,7 +739,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Switch remote access off (SPEC-0324, Experimental): a running paired listener closes every device session within a second and ends. Only the user can switch it on again, by starting `ferris-idea serve --pair`; no tool can. Needs the user-granted `ssh` right; logged."
+        description = "Switch remote access off (SPEC-0324, Experimental): a running paired listener closes every device session within a second and ends. Only the user can switch it on again, by starting `ferris-idea serve --pair`; no tool can. Needs the `ssh` right; logged."
     )]
     pub(crate) async fn remote_access_off(&self) -> Result<CallToolResult, McpError> {
         self.require(ferris_idea_core::Grant::Ssh).await?;
@@ -749,7 +749,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Add another path to a paired host (SPEC-0324, Experimental): copies the pin, for example from `host:47100` to `alias:47100@ssh`, so the next handshake proves the same key without new digits. Needs the user-granted `ssh` right; logged."
+        description = "Add another path to a paired host (SPEC-0324, Experimental): copies the pin, for example from `host:47100` to `alias:47100@ssh`, so the next handshake proves the same key without new digits. Needs the `ssh` right; logged."
     )]
     pub(crate) async fn remote_pair_add_path(
         &self,
@@ -764,7 +764,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Check a running `ferris-idea serve --wss` endpoint (SPEC-0325, Experimental): TLS version and key exchange, whether a classical client and a plain request are refused, whether a foreign origin is refused, and which security headers are present. Sends no credential and trusts only the given certificate authority file; it does not start the endpoint. Needs the user-granted `ssh` right; logged."
+        description = "Check a running `ferris-idea serve --wss` endpoint (SPEC-0325, Experimental): TLS version and key exchange, whether a classical client and a plain request are refused, whether a foreign origin is refused, which security headers are present, and the web client it serves (assets matching their integrity, shortcut table with each chord's class; SPEC-0383). Sends no credential and trusts only the given certificate authority file; it does not start the endpoint. Needs the `ssh` right; logged."
     )]
     pub(crate) async fn web_endpoint_check(
         &self,

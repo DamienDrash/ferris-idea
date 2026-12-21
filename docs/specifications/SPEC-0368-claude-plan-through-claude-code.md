@@ -1,6 +1,24 @@
 # SPEC-0368: Claude with the person's own plan through their installed Claude Code
 
-- **Version:** 2.1 · **Date:** 2026-12-07 (v2.1: the process sandbox of SPEC-0347 wraps
+- **Version:** 2.7 · **Date:** 2026-12-14 (v2.7: Connect… in Settings opens the sheet over
+  Settings, which stays open; Open in Terminal sets both aside while the private tab is in front;
+  behaviour 39a; after a save the sheet stays with Close Tab as its primary button only while
+  the private tab is open, behaviour 12a; the project owner's decision of 2026-12-14) · 2026-12-14 (v2.6: `agent_sign_in` answers `refused` only after a
+  refused start; Entscheidung Koordinator (Autopilot) 2026-12-14) · 2026-12-13 (v2.5: the AI settings and AI Chat redesign after hand
+  test 223, approved by the project owner 2026-12-13, with the coordinator's decisions under CLAUDE.md rule 12 —
+  a Claude section with **Connect with**, a status block with one line per feature and one next
+  step, the Claude Agent independent of what the chat uses and always listed with its reason, the
+  **Connect the Claude Agent** sheet in place of the token card, a start without a token that never
+  reaches the host, `claude setup-token` typed (not run) into a private terminal tab, the token per
+  project said in plain words, no implementation terms in primary text; behaviours 1, 3, 5, 12,
+  12a, 31, 35, 39, 39a, AK-29–AK-34, D4, IMP-0610) · 2026-12-10 (v2.4: the person assigns the vault entry with the
+  sign-in token to the Claude Agent in the window, and each start takes its value from the vault;
+  open point 9 decided by the project owner 2026-12-10: allowed; behaviour 39a, AK-28) · 2026-12-10 (v2.3: the Project Owner's decision D-1 of 2026-12-10,
+  revised the same day — the Claude Agent's sandbox opens its bridge socket and no keychain; on
+  macOS its sign-in is a token the person makes with `claude setup-token` and keeps in the Ferris
+  IDEA vault; closes open point 8; behaviour 39, S1, S9, AK-27, open point 9) · 2026-12-10 (v2.2: `no_answer` in its two cases — the start
+  fails, a silent turn stays open with Stop or Wait, an approval's wait is not silence; the models
+  reach the host as an ACP extension notification; behaviours 28, 30, 33) · 2026-12-07 (v2.1: the process sandbox of SPEC-0347 wraps
   Claude Code, S9; open point 8) · 2026-12-04 (v2: OBS-0131, Claude Code 2.1.334 observed in print mode
   with `stream-json` and the Project Owner's own sign-in, closes open point 1 — environment with
   `USER` and without a `CLAUDE_CONFIG_DIR` of Ferris IDEA's own, `init` before every turn, sign-in
@@ -89,6 +107,12 @@ plan through Claude Code (behaviour 14).
    in the model popup of a Claude chat in the AI Chat window ("Claude via: API key · My plan").
    Only the person switches: both controls carry `Effect::Trust` (SPEC-0319), and MCP can read
    the value but not set it (behaviour 36). [Project Owner 2026-12-04]
+   **v2.5:** The switch is the first row of a section **Claude** of its own, labelled **Connect
+   with** with the two parts **My Claude plan** and **Anthropic API key** (the same values; still
+   `Effect::Trust` and the first-time confirmation of behaviour 3). The model popup keeps its
+   switch; the AI Chat header no longer carries one (SPEC-0363 v1.6 behaviour 2). What the chat
+   uses is chosen apart from it, in **Chat uses** (SPEC-0160 v4 behaviour 1); **Connect with**
+   decides what Claude runs on wherever Claude is used. [hand test 223]
 2. **API key** is SPEC-0143's Anthropic template with its key in the system keychain, unchanged:
    Claude Code is never started for an answer, and the key is never handed to Claude Code (not in
    its environment, not as an `apiKeyHelper`). [SPEC-0143]
@@ -97,6 +121,28 @@ plan through Claude Code (behaviour 14).
    against your plan's limits, which Anthropic sets and may change. Ferris IDEA never sees your
    sign-in." The first switch to the plan shows this sentence once in a confirmation ("Use my
    Claude plan" / "Keep the API key"); the answer is remembered. [DOC]
+   **v2.5: One line per feature, one next step.** The status block has a headline about Claude
+   Code, then one line for **Chat** and one for **Claude Agent**, then the sentence above and a
+   **Details** disclosure (the program's path, the version, "newer than tested", **Check again**).
+   It has at most one primary button, the next step of its state:
+
+   | State | Headline | Chat | Claude Agent | Primary button |
+   |---|---|---|---|---|
+   | not installed | "Claude Code is not installed." | — | — | **Install Claude Code…** (behaviour 10) |
+   | too old | "Claude Code X is too old. Version 2.1.334 or newer is needed." | — | — | **Update in Terminal** |
+   | not signed in | "Claude Code is installed but not signed in." | "Sign in first." | "Sign in first." | **Sign in…** |
+   | Console or another provider | the sentence of behaviour 11 | "Uses the Console account." | "Needs your Claude plan." | **Sign in with your plan…** |
+   | plan, macOS, no token | "Signed in with your Claude plan (Max)." | "Ready." | "Needs its own sign-in token." | **Connect…** (behaviour 39a) |
+   | plan, token assigned | the same | "Ready." | "Ready, with a sign-in token for this project." | none; its ▾ menu: Replace Token…, Remove Token |
+   | plan, Linux or Windows | the same | "Ready." | "Ready." | none |
+   | token refused or expired | the same | "Ready." | "Its sign-in token no longer works." | **Replace Token…** |
+
+   With **Anthropic API key** chosen the Chat line names the key's state ("Ready." when a key is
+   stored, else "Needs an Anthropic API key.") and the Claude Agent line says "Needs your Claude
+   plan." The Chat line reads "Not used: chat uses <name>." when Chat uses names another service.
+   The program's full path and the reason codes are only under Details. The lines are computed in
+   one pure function of the settings, the checked status, the token state and the system, so the
+   settings page, the + menu, the chat header and MCP say the same (behaviour 35). [hand test 223]
 4. **Taking over SPEC-0160 v2's setting.** At the first start with this version, a saved
    `ai.subscription = claude` together with `ai.claude_plan_mode = chat` (the person had chosen
    Claude with the plan behind the chat) becomes `plan`; everything else becomes `api_key`.
@@ -107,6 +153,23 @@ plan through Claude Code (behaviour 14).
    actions of SPEC-0138 run as plan sessions; the + menu of the AI Chat window (SPEC-0363
    behaviour 3) offers **Claude Agent (your plan)**, which opens a plan session with the start
    card of behaviour 18. With **API key** the + item is not shown. [SPEC-0363]
+   **v2.5:** What needs what, in one table (it replaces the sentence above):
+
+   | Feature | Needs |
+   |---|---|
+   | anything of AI | **Use AI features** on (SPEC-0138 v9 behaviour 1) |
+   | chat on "Claude — your plan" | Chat uses = Claude — your plan, Connect with = My Claude plan, Claude Code found and signed in with a plan |
+   | chat on "Claude — Anthropic API key" | Chat uses = Claude — Anthropic API key (it sets Connect with = Anthropic API key, SPEC-0160 v4), a key stored |
+   | Claude Agent | Connect with = My Claude plan, Claude Code found and signed in with a plan; on macOS a sign-in token assigned for this project (behaviour 39a). It does **not** depend on what the chat uses: a person may chat through Ollama and run the Claude Agent on their plan. |
+   | inline completion | an API (behaviour 6), never the plan |
+
+   The + item **Claude Agent** is always listed when Claude Code is found. When a need of the table
+   is missing the item is disabled, its second line names the missing need, and choosing it opens
+   the fix (SPEC-0363 v1.6 behaviour 3): "Needs your Claude plan — Set up…" (Settings › AI ›
+   Claude), "Not signed in — Sign in…", "Needs a sign-in token — Connect…" (behaviour 39a), "AI
+   features are off". When Claude Code is not found the item reads "Claude Code is not installed —
+   Install…" and opens the install sheet of behaviour 10. Hiding the item without a word, as v1–v2.4
+   did with the API key, is gone. [hand test 223]
 6. **Inline completion never uses the plan.** It runs on typing without the person asking for each
    request — not the ordinary individual use a plan is for — and a process start per keystroke
    pause would eat the plan's limits. With the plan chosen, inline completion through Claude needs
@@ -168,6 +231,31 @@ plan through Claude Code (behaviour 14).
     waiting session update by themselves, with no "refresh". **Sign out** runs `claude auth logout`
     the same way. Ferris IDEA has no "Sign in with Claude" button of its own, no OAuth client, opens
     no browser itself, and never offers `claude setup-token`. [DOC]
+    **v2.5:** The last clause is amended by behaviour 12a: Ferris IDEA offers `claude setup-token`
+    only **typed, not run**, into a private terminal tab, and never runs it, reads its output or
+    takes the token from the screen. [the project owner, 2026-12-13, coordinator decision under rule 12]
+12a. **v2.5: The private terminal tab for the sign-in token.** **Open in Terminal** in the Connect
+    sheet (behaviour 39a) opens a terminal tab of the project named "Sign-in token (private)" with
+    the command `claude setup-token` (the full path in quotes when the program is outside `PATH`)
+    typed at the prompt and not run: the person reads it and presses Return, and Claude Code's own
+    flow opens its browser page and prints the token once. The tab is **private**:
+    - it is not offered to Attach, never part of the terminal lines a chat or agent gets
+      (SPEC-0313), and never shared with a remote peer or a remote project's host (SPEC-0318);
+    - MCP and the window's terminal readers never return its text: `terminal_read` lists it as
+      `private` without lines and refuses to read it with "private tab"; `terminal_sessions` does
+      not list it;
+    - it is not saved at quit and does not come back with the workspace (SPEC-0205);
+    - when it closes — by the person, by **Close Tab** in the sheet, with the project window or at
+      quit — its screen and scrollback are overwritten and freed and its shell is ended;
+    - it shows a lock icon and "private" in its title, so the person sees why it is not offered.
+    After a successful save the sheet says "Close the terminal tab: it still shows the token." and
+    offers **Close Tab**. **v2.7:** this holds only while the private tab that the sheet opened is still
+    open: the sheet stays after the save with **Close Tab**, its primary button (Return closes the
+    tab, whose screen and scrollback are wiped), and **Done**, which closes only the sheet. Without
+    such a tab — the token came from elsewhere or from **Use** — the sheet closes at once, as
+    behaviour 39a says. This resolves the difference between 12a and 39a. [the project owner's decision of
+    2026-12-14] The private flag is set only by this button; no project file, setting or
+    MCP tool makes a tab private or public. [rule 12]
 
 ### Starting a plan session
 13. **Environment.** Claude Code is started without a shell, with the argument list of behaviour 15,
@@ -438,7 +526,8 @@ plan through Claude Code (behaviour 14).
     on standard input, chips as text after it; the queue of SPEC-0363 behaviours 49–52 applies.
     **v2:** Right after the start, before the first prompt, Ferris IDEA sends the control request
     `initialize`; its answer (no model call) is the first sign of life, and none within 10 s is
-    `no_answer`. Control requests have the form
+    `no_answer`: **v2.2:** the session does not open, its process is ended, and the card says
+    "Claude Code did not answer after its start." with **Retry**. Control requests have the form
     `{"type":"control_request","request_id":<own id>,"request":{"subtype":…}}` and are answered by a
     `control_response` with the same id. [DOC, SPEC-0363 behaviour 56, OBS-0131 R6]
     - **v2: Stop.** **Stop** and Escape send the control request `interrupt`. Claude Code answers
@@ -473,7 +562,10 @@ plan through Claude Code (behaviour 14).
     latest `assistant.message.model`, and at a turn's end the keys of `result.modelUsage` — not
     `init.model`: in Plans only mode Claude Code 2.1.334 answered with Sonnet although Haiku was
     chosen and `init` reported Haiku. When the model used differs from the one chosen, the header
-    shows both, the chosen one in the warning style ("Sonnet 5.5 · chosen: Haiku"). The mode
+    shows both, the chosen one in the warning style ("Sonnet 5.5 · chosen: Haiku"). **v2.2:** A
+    plan session hosted as an ACP agent (behaviour 14) sends the ACP extension notification
+    `_ferris-idea/model` (`sessionId`, `modelChosen`, `modelUsed`, `header`, `warning`) whenever
+    the model chosen or used changes; hosts that do not know it ignore it. The mode
     shown comes from `init` and `system` / `status`. The model popup and the mode switch change
     them in the running process through the control requests `set_model` (answered with the
     resolved model name; it applies from the next turn) and `set_permission_mode` (answered with
@@ -485,6 +577,13 @@ plan through Claude Code (behaviour 14).
     terminal-style surface, no Anthropic logo or mascot, no Claude Code colours. "Claude Code" is
     said only where it names the program the person installs and signs in to (settings, install
     and sign-in, errors) and for the Terminal item of behaviour 7. [DOC]
+    **v2.5:** In the + menu the two Claude items are told apart by where they run, as a dim second
+    line: **Claude Agent** — "in this window · your Claude plan", and **Claude Code in Terminal…** —
+    "Anthropic's program in a terminal tab". The item **Claude Agent Sign-in Token…** leaves the +
+    menu (behaviour 39a). One name per thing in every text of this area: "your Claude plan" in
+    sentences ("your plan" after "Claude —"; the segment keeps "My Claude plan" as the person's own
+    choice; never "My plan" or "Claude subscription"), "Anthropic API key", "Claude Agent", "Claude Code" only for
+    the program, "sign-in token", and "Ferris IDEA's vault for this project". [hand test 223]
 32. **Concurrent sessions.** At most `ai.claude_plan_max_sessions` plan sessions run at once
     (default 2, 1–4): a plan is meant for one person's use. Starting one more is refused with
     `session_limit`, naming the running ones with **Show**. [DOC]
@@ -493,6 +592,11 @@ plan through Claude Code (behaviour 14).
 33. Every failure is the session's error card (SPEC-0363) and the settings' status block with one
     sentence, one fix action, and its code over MCP. Nothing falls back silently to the API key or
     another provider; the card offers **Use the API key instead** when a key is stored.
+    **v2.2:** `no_answer` in a turn does not end the turn or the process: Stop is behaviour 28's
+    Stop, Wait keeps waiting and the card comes again after another 300 s without a message. Time
+    an approval card waits for the person is not Claude Code's silence. An ACP-hosted session sends
+    it as the extension notification `_ferris-idea/failure` (`sessionId`, `code`, `sentence`,
+    `fix`) and as a thought line.
 
     | Code | When | Sentence and fix |
     |---|---|---|
@@ -508,7 +612,7 @@ plan through Claude Code (behaviour 14).
     | `session_limit` | behaviour 32 | "<n> plan sessions are running." · Show |
     | `bridge_failed` | behaviour 27 | "Ferris IDEA's tools did not connect to Claude Code." · Retry |
     | `protocol_mismatch` | a line that is not JSON, too long, a missing `init`, a forbidden tool, **v2:** approval arguments of another shape | "Claude Code <version> answered in a form Ferris IDEA does not know." · Show log |
-    | `no_answer` | no message for 300 s while a turn runs; **v2:** no answer to `initialize` within 10 s | "Claude Code did not answer for 5 minutes." · Stop / Wait |
+    | `no_answer` | no message for 300 s while a turn runs; **v2:** no answer to `initialize` within 10 s | "Claude Code did not answer for 5 minutes." · Stop / Wait; **v2.2:** after the start "Claude Code did not answer after its start." · Retry |
     | `program_exited` | the process ends during a turn | "Claude Code stopped (exit <code>)": the last five log lines · Retry |
     | `cancelled` | Stop; **v2:** a `result` `error_during_execution` / `aborted_streaming` | no card; the turn is marked stopped |
 
@@ -539,6 +643,13 @@ plan through Claude Code (behaviour 14).
     prompt text beyond the masked title; **v2:** never `credential_expires_at` or `loginExpiresAt`,
     never hook output or the person's plugin, skill and command names; a displacing credential
     source only by the name Claude Code gives in `apiKeySource`, never a value. [ADR-0008, OBS-0131 R1, R4]
+    **v2.5:** It also answers `agent_sign_in` (`assigned` | `missing` | `not_needed` | `refused`;
+    **v2.6:** `refused` only after a start of this project was refused with the assigned token —
+    before that MCP claims nothing it does not know; Entscheidung Koordinator (Autopilot) 2026-12-14),
+    `features` (per feature `chat` and `agent`: `state` `ready` | `needs` | `not_used` and the line
+    of behaviour 3) and `next_step` (the primary button's action: `install`, `update`, `sign_in`,
+    `connect`, `replace_token` or none), all from the function of behaviour 3; never the entry's
+    handle or name. [ADR-0008, hand test 223]
 36. **`claude_plan_check`** runs behaviours 8, 9 and 11 now and answers as `claude_plan`; it runs
     only `claude --version` and `claude auth status` and changes nothing. **`claude_plan_stop`**
     stops a plan session as Stop does. No MCP tool switches the backend, answers the trust question,
@@ -564,8 +675,10 @@ plan through Claude Code (behaviour 14).
 ### Security
 38. In one place, what holds for every plan session (CLAUDE.md rule 12):
     - **S1** Ferris IDEA never reads, copies, stores, logs or passes on Claude Code's credentials
-      (keychain entry, `.credentials.json`, cookies, tokens), never offers `setup-token`, and has no
-      sign-in of its own (behaviours 11, 12).
+      (keychain entry, `.credentials.json`, cookies, tokens), never runs or offers to run
+      `setup-token`, and has no sign-in of its own (behaviours 11, 12). **v2.3:** The one
+      exception is behaviour 39: a token the person made with `claude setup-token` and put in the
+      vault themselves reaches the Claude Agent's Claude Code inside its sandbox, and nothing else.
     - **S2** No key reaches Claude Code: the environment is an allowlist (behaviour 13); **v2:**
       `CLAUDE_CODE_SIMPLE` is blocked, `CLAUDE_CONFIG_DIR` is never set by Ferris IDEA, and every
       `init` must report `apiKeySource` `none` (behaviour 27).
@@ -593,9 +706,121 @@ plan through Claude Code (behaviour 14).
       Code's own settings `~/.claude` and `~/.claude.json` (those that exist), and reach only
       `api.anthropic.com` through the allowlist proxy; no other part of the home folder, no
       telemetry hosts. When the sandbox cannot be applied, the start is refused with its reason
-      (SPEC-0347); there is no start without it. See open point 8.
+      (SPEC-0347); there is no start without it. See open point 8. **v2.3:** Of the Unix sockets
+      only the bridge's own in the session folder; no keychain (behaviour 39).
+39. **v2.3: Sign-in and socket in the sandbox (the Project Owner's decision D-1 of 2026-12-10,
+    revised the same day).** Asked whether the sandbox may open the adapter's Unix socket and
+    Claude Code's keychain item, the Project Owner first allowed both, then decided against the
+    keychain, because Seatbelt cannot narrow the keychain to one item (SPEC-0347 behaviour 9b K1).
+    - **Socket.** The Claude Agent's sandbox names its bridge socket `adapter.sock` in its session
+      folder as its one Unix socket (SPEC-0347 v3.10 behaviour 9c); every other socket stays
+      closed. The session folder is `fi-claude-<16 hex>` in the system's temporary folder (the
+      person's own on macOS), short enough that the resolved socket path fits a socket address;
+      the earlier name `ferris-idea-claude-plan-<uuid>` did not (130 bytes resolved on macOS).
+      Only this launch sets the socket; the agent host refuses one for any other agent and never
+      reads it from `agent-host.toml`.
+    - **Token.** On macOS Claude Code keeps the plan sign-in in the keychain, which the sandbox
+      never opens. The sign-in therefore is a long-lived token the person makes with Claude Code's
+      own `claude setup-token` in a terminal (Anthropic's *Authentication* page: it prints a
+      one-year token for the person's plan, saves it nowhere, and Claude Code reads it from
+      `CLAUDE_CODE_OAUTH_TOKEN`) and adds to the Ferris IDEA vault themselves (SPEC-0353), assigned
+      to the Claude Agent. The window takes the value only for the person's own start, as a value
+      from the vault for this one start (SPEC-0348 behaviour 43, the use allowed by the person);
+      the agent host starts `ferris-idea claude-acp` with it as `CLAUDE_CODE_OAUTH_TOKEN` in that
+      process's environment only, and that process passes it to the Claude Code it starts and to
+      no other program (`auth status` and `--version` runs get none); a token in Ferris IDEA's own
+      environment, from the person's shell, still never reaches Claude Code (behaviour 13). With
+      the token Claude Code also gets `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1` and
+      `CLAUDE_CODE_MCP_ALLOWLIST_ENV=1`, its own switches that keep credentials out of the
+      commands, hooks and MCP servers it starts. The token is never logged, shown, written to a
+      file or put on a command line; the start entry names the variable only.
+    - **No token.** On macOS a session without a token fails at `session/new`, answered by the
+      adapter before Claude Code is started, with `no_sign_in_token` and the sentence "the Claude Agent runs in the sandbox, which never opens
+      the keychain where Claude Code keeps your sign-in. Create a sign-in token with `claude
+      setup-token` in a terminal, add it to the Ferris IDEA vault and assign it to the Claude
+      Agent." On other systems Claude Code's sign-in lives in `~/.claude`, a write root of the
+      sandbox, and the token is used only when one is assigned.
+    - **v2.5: No token, said for a person.** The window checks for an assigned entry before it
+      asks the host to start; on macOS without one the start does not reach the host and the
+      Connect sheet opens (behaviour 39a). The adapter's check stays as the second line of
+      defence. Its error card leads with "The Claude Agent needs its own sign-in token." and "It
+      works in a sandbox that cannot open your keychain." with **Connect…**; the code
+      `no_sign_in_token`, `claude setup-token` and `CLAUDE_CODE_OAUTH_TOKEN` stay in the failure's
+      `reason`, the agent log and the start entry, never in the card's sentence.
+39a. **v2.4: Assigning the token in the window.** The Agents part of the window shows a card
+    **Sign-in token for the Claude Agent** that lists by name the vault entries of this project
+    whose scope allows `process-env` (SPEC-0353 behaviour 8), never a value, with **Use** for each,
+    **No token** and **Close**; it names the entry assigned now. Below the list a single-purpose
+    paste field adds a token to the vault, since the window has no vault view (SPEC-0353 D10): a
+    **Name** (proposed "Claude Agent sign-in token"), a **Token** password field that shows a dot
+    per character, is marked secret in the semantic tree and whose typing is reserved for the
+    person (`secret`), and **Save to vault**, reserved for the person (`decision`, `trust`). Save
+    stores a new entry of kind `token` for this project with the one use `process-env`, created
+    by the person in the window (`seen_by_agent` false), registers the value for redaction,
+    records "stored" in the audit log and assigns the entry; the field is replaced by an empty one
+    at once and the window holds the value only until the vault has it. An empty field saves
+    nothing and says so. On macOS it opens by itself when a
+    Claude Agent starts with no entry assigned; the + menu of the AI chat opens it with **Claude
+    Agent Sign-in Token…** beside Claude Agent (your plan). The assignment is the entry's handle in `claude-agent-token.toml` beside the agent host's
+    file in the person's settings folder, which no MCP tool reads or writes; **No token** deletes the
+    file. Each start of the Claude Agent by the person takes the assigned entry's value from the
+    vault off the window's thread as a `process-env` use towards "the Claude Agent in its sandbox",
+    with the scope checked at that moment and the use recorded in the vault's audit log as the
+    person's in the window (approval "window: assigned to the Claude Agent"), and hands it to the
+    host as `CLAUDE_CODE_OAUTH_TOKEN` (`env_from_vault` names the handle), as behaviour 39 says.
+    A refused, expired or deleted entry stops the start with the vault's sentence and opens the
+    card again. While an entry is assigned, a start uses the person's token, so **Claude Agent
+    (your plan)** in the + menu is reserved for the person too (`decision`, besides its `run`):
+    UI automation's click is refused with the reason, and without an assignment it stays an action
+    of `run` (Project Owner's coordinator decision of 2026-12-10, CLAUDE.md rule 12). Use and No
+    token are reserved for the person (`decision`) and declare `trust`, so UI automation reaches none of them; the value lives in the window's memory
+    only for the start and is wiped after it, and never reaches a log, a note or the semantic tree.
+    [ADR-0023 rule 7, SPEC-0353, CLAUDE.md rule 12]
+    **v2.5: The Connect the Claude Agent sheet.** The card leaves the conversation and becomes a
+    sheet **Connect the Claude Agent**, over Settings or over the AI Chat window, opened by the
+    **Connect…** buttons (the Claude block, the Agents section of the settings), the + item's
+    "Needs a sign-in token — Connect…", the error card's **Connect…**, the session's ⋯ ›
+    **Sign-in Token…**, and on macOS by a start that finds no entry. It reads:
+    - "The Claude Agent works in a sandbox that cannot open your keychain, so it needs its own
+      sign-in token from your Claude plan."
+    - **1 Create a token** with **Open in Terminal** (behaviour 12a) and "Claude Code creates the
+      token and shows it once, after you confirm in the browser. Copy it."
+    - **2 Paste the token**: the visible label **Sign-in token** on the password field of v2.4
+      (`secret`, reserved for the person's typing) with the placeholder "Paste the token here",
+      and "Stored in Ferris IDEA's vault for this project only. Only the Claude Agent gets it, only
+      when you start it. It is never shown again."
+    - a disclosure **Use a token already in the vault** listing this project's entries by name
+      with **Use** each (as v2.4), the assigned one named, **No token**, and "No token in the
+      vault for this project yet." when there is none;
+    - **Cancel** and **Save and Connect**, disabled while the field is empty with the tooltip
+      "Paste the token first".
+    There is no Name field: the entry is named "Claude Agent sign-in token" (with " 2", " 3" … when
+    the name is taken). Save and Connect does what v2.4's Save to vault did (kind `token`, the one
+    use `process-env`, `seen_by_agent` false, redaction, audit "stored", assignment) and stays
+    reserved for the person (`decision`, `trust`); Use and No token stay as in v2.4. On success
+    the sheet closes, the Claude block's agent line turns to "Ready, with a sign-in token for this
+    project." and, when a start opened the sheet, that start continues without a second trip to
+    +. Failures are sentences with a fix: "The vault could not store the token: <the vault's
+    sentence>.", "The vault refused this token for the Claude Agent. Paste a new one.", "No vault
+    is available in this window." with Details opening the agent log. The words `process-env`,
+    `CLAUDE_CODE_OAUTH_TOKEN`, `setup-token` and `no_sign_in_token` appear in none of the sheet,
+    the Claude block, the + menu and the error card. **Claude Agent Sign-in Token…** leaves the +
+    menu. The token stays per project (SPEC-0353 scope); the sheet and the block say "for this
+    project" so a person in a second project expects to connect again. [the project owner, 2026-12-13, hand
+    test 223]
+    **v2.7: Over Settings.** **Connect…** in Settings › Tools › AI Assistant (the Claude block, the
+    Agents section) opens the sheet over the Settings dialog; Settings does not close and does not
+    switch to the AI Chat window. Escape and Cancel close the sheet only. **Open in Terminal** sets
+    Settings and the sheet aside so that the private tab (behaviour 12a) is in front; when that tab
+    closes — by Close Tab or by the tab's own close — Settings comes back with the sheet in the
+    state it had, a pasted token included. Settings that stepped aside is no window of its own: it
+    goes with the project window, so none is left behind. The other openers (the + item, the
+    error card, the session's ⋯, a start without a token) keep the sheet over the AI Chat window.
+    [the project owner's decision of 2026-12-14; way (a), coordinator 2026-12-14]
 
 ## Changes to other specifications
+- **SPEC-0353** (applied with v2.4): the vault view in the window (D10) stays out of scope, but
+  for the paste field of behaviour 39a.
 - **SPEC-0160 → v3** (applied with this spec): for Claude, behaviours 1, 2, 5 and 6 are replaced by
   behaviours 1–6 here; behaviour 7 (Claude Code in the Terminal) stays; Codex and Gemini CLI stay
   unchanged. AK-1's Claude part, AK-2's `claude_plan_mode`, AK-7, AK-8 and AK-10 are replaced by
@@ -605,6 +830,12 @@ plan through Claude Code (behaviour 14).
   adapter (behaviour 37 here).
 - **SPEC-0363 → v1.1** (applied): behaviour 3's + menu gains "Claude Agent (your plan)", behaviour
   73's kinds gain `claude_plan`, behaviour 75's `ai_queue` `add` refuses a plan session.
+- **v2.5:** SPEC-0160 → v4 (Chat uses, Claude — Anthropic API key as one state), SPEC-0138 → v9
+  (Use AI features gates agents, the not-ready panel), SPEC-0363 → v1.6 (+ menu and header),
+  SPEC-0357 (configured agents refused while AI features are off), SPEC-0143 (Service, Other URL),
+  SPEC-0157 (completion section), SPEC-0353 (the sheet's paste field is the exception to D10 in
+  place of 39a's card). The private tab of behaviour 12a holds over SPEC-0205 (not saved),
+  SPEC-0313 (not attached), SPEC-0318 (not shared with a host) and SPEC-0006's `terminal_read`.
 - **ADR-0017**: amended 2026-12-04 (the plan through Claude Code as an agent with Ferris IDEA's
   tools).
 
@@ -724,13 +955,63 @@ uses a real account.
   displacing key: 401) with `auth status` signed in give `sign_in_not_used`; with `auth status`
   signed out `signed_out`; the `<synthetic>` message is not drawn as an answer and the turn is
   never shown as done (behaviour 33).
+- **AK-27 (v2.3)** The host refuses a Unix socket in the sandbox of any agent but the Claude
+  Agent and never takes it from `agent-host.toml`; the Claude Agent's token from the vault is in
+  its process's environment and in no entry or snapshot
+  (`agent_host::tests::only_the_claude_agent_has_a_socket_and_its_token_reaches_only_its_process`);
+  where the token is needed and none was taken, `session/new` fails with `no_sign_in_token` and
+  `claude setup-token` in the sentence and Claude Code is not started
+  (`claude_acp::tests::without_the_sign_in_token_nothing_starts`);
+  Claude Code gets the token and the two scrub switches only when `claude-acp` took one, and the
+  session folder's socket path stays within 103 bytes
+  (`claude_plan::tests::the_sign_in_token_reaches_claude_code_only_from_the_agent`); the sandbox
+  part is SPEC-0347 AK-21 (behaviour 39).
+- **AK-28 (v2.4)** `crates/workbench/tests/it/ai_assistant_handtests.rs`:
+  `the_person_assigns_the_sign_in_token_to_the_claude_agent`: with a stand-in vault source the
+  card lists only the entries' names, Use and No token are reserved for the person
+  (`decision`, `trust`), the start in the + menu is open to UI automation without an assignment
+  and refused as reserved (`decision`) with one, typing into the paste field and Save to vault
+  are refused to UI automation as reserved (`secret`, `decision`), the person's paste and Save
+  store the value through the source with only the name given and assign the new entry while
+  the field is empty again and the value is in no note, no file and not in the semantic tree,
+  Use writes only the handle to `claude-agent-token.toml`, a start takes
+  the value from the source for that handle and hands it to the host as `CLAUDE_CODE_OAUTH_TOKEN`
+  while the window's notes and semantic tree never hold it, a refused value stops the start with
+  the source's sentence and opens the card, and No token deletes the file (behaviour 39a).
+- **AK-29 (v2.5)** The function of behaviour 3 gives, for every state of its table on macOS and on
+  Linux, the table's headline, chat line, agent line and exactly one next step or none; no line
+  holds a reason code, a path or an environment variable name
+  (`ai::setup::tests::every_state_has_one_next_step`); the Claude block draws the same lines with
+  one primary button (window test `settings_pages::ai_claude_block_states`) (behaviour 3).
+- **AK-30 (v2.5)** With Chat uses on an OpenAI-compatible endpoint and Connect with = My Claude
+  plan, signed in, the + menu offers the Claude Agent enabled; with Anthropic API key it is listed
+  disabled with "Needs your Claude plan — Set up…" and choosing it opens Settings › AI › Claude;
+  without Claude Code it reads "Claude Code is not installed — Install…" (window test
+  `ai_window::plus_menu_reasons_open_their_fix`) (behaviour 5).
+- **AK-31 (v2.5, macOS)** A start of the Claude Agent without an assigned entry never reaches the
+  host and opens the Connect sheet; Save and Connect stores, assigns and continues that start
+  once; the sheet has no Name field, its field is named "Sign-in token", is `secret` and reserved,
+  and its text and the error card hold none of `process-env`, `CLAUDE_CODE_`, `setup-token`,
+  `no_sign_in_token` (window test `ai_window::claude_agent_connects_before_it_starts`; AK-28
+  adapted) (behaviour 39a).
+- **AK-32 (v2.5)** Open in Terminal opens a tab with the command typed and not run; the tab is not
+  offered to Attach, `terminal_read` refuses it with "private tab", `terminal_sessions` and the
+  saved workspace omit it, and on close its screen and scrollback are wiped (unit in `terminal`,
+  protocol `terminal_read_refuses_private_tab`, window `private_tab_is_not_attachable`) (behaviour
+  12a).
+- **AK-33 (v2.5)** `claude_plan` answers `agent_sign_in`, `features` and `next_step` and never an
+  entry's handle or name (protocol `claude_plan_reports_agent_sign_in`) (behaviour 35).
+- **AK-34 (v2.5)** The + menu names "Claude Agent" with "in this window · your Claude plan" and
+  "Claude Code in Terminal…" with "Anthropic's program in a terminal tab", and has no "Sign-in
+  Token" item (window test `ai_window::plus_menu_reasons_open_their_fix`) (behaviour 31).
 - **AK-26 (v2)** A chat from the chat item starts the stand-in with `--permission-mode manual` and
   `--tools ""`, and its bridge lists only tools of effect None (behaviour 18).
 
 ## Out of scope
 Claude Code driven with an API key (the person can set that up in Claude Code itself; Ferris IDEA
 hands it no key); bundling or installing Claude Code; any other way to the plan (OAuth of Ferris
-IDEA's own, `setup-token`, direct API calls with plan credentials); Claude Code's user-level MCP
+IDEA's own, Ferris IDEA running `setup-token`, direct API calls with plan credentials; v2.3: the
+token the person makes and puts in the vault is behaviour 39); Claude Code's user-level MCP
 servers, slash commands and Remote Control in plan sessions; Codex and Gemini CLI (SPEC-0160).
 
 ## Known deviations from the reference
@@ -746,6 +1027,14 @@ servers, slash commands and Remote Control in plan sessions; Codex and Gemini CL
   instead of happening silently (behaviours 22, 30).
 - **D3** Against ADR-0008's "everything over MCP": agents cannot start, prompt or approve plan
   sessions, because the plan is for the person's own use.
+- **D4** **v2.5:** The reference offers Claude with a plan only in a terminal (OBS-0121 R6, R14), so
+  a person learns what it needs only there. Ferris IDEA's Claude Agent needs its own sign-in token
+  on macOS (behaviour 39); that need is shown before the first start, in the settings and the +
+  menu, with a guided Connect step, and a start without the token never runs but opens Connect and
+  continues after Save (behaviours 3, 5, 39a; IMP-0610). Weaknesses of Ferris IDEA's own earlier
+  versions fixed in v2.5 without a reference basis: one status line that was true for the chat and
+  false for the Claude Agent; a token card that opened after the start had already gone on; a
+  hidden + item; implementation terms in primary text (hand test 223).
 
 ## Open points
 1. **Observation before the implementation** — **closed in v2** by OBS-0131 (Claude Code 2.1.334,
@@ -779,3 +1068,14 @@ servers, slash commands and Remote Control in plan sessions; Codex and Gemini CL
    root is refused, the sign-in item is not found). Until the Project Owner decides whether the
    profile may allow Unix sockets below the write roots and which keychain access, if any, a
    Claude Agent session on macOS ends with the sandbox's error; the API key path is unaffected.
+   **Closed in v2.3** by the Project Owner's decision D-1 of 2026-12-10: the bridge socket only,
+   no keychain, the sign-in from a `setup-token` token in the vault (behaviour 39).
+9. **v2.3: The token and Anthropic's terms.** The *Legal and compliance* page says products that
+   work with Claude Code do not collect, store or intermediate the plan's credentials. Ferris IDEA
+   never runs `setup-token`, never sends the token anywhere but into the unmodified Claude Code on
+   the same computer, and keeps it only in the person's own local vault, where the person put it.
+   Whether that counts as storing or intermediating is the Project Owner's call; until he
+   confirms it after reading the terms again, behaviour 39 stands as decided. **Closed in v2.4:**
+   decided by the project owner 2026-12-10: allowed. Still open until the hand test of AK-21: what
+   `init.apiKeySource` says when Claude Code signs in with the token (behaviour 27 accepts only
+   `none`).

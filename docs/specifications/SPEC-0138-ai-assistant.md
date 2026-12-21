@@ -1,6 +1,10 @@
 # SPEC-0138: AI Assistant with an endpoint of the user's choice
 
-- **Version:** 8.1 · **Date:** 2026-12-08 (v8.1: a `file://` link to an existing file of the
+- **Version:** 9.1 · **Date:** 2026-12-14 (v9.1: AK-15 for v9 behaviour 1) · 2026-12-13 (v9: "Enable AI Assistant" becomes **Use AI features**
+  and also gates every agent start, with SPEC-0357 v5.4 and SPEC-0363 v1.6; the page is ordered in
+  sections; the not-ready panel replaces the composer; behaviour 1, AK after SPEC-0363 AK-42; AI
+  settings redesign after hand test 223, approved by the project owner 2026-12-13, the gate on agents decided
+  by the coordinator under CLAUDE.md rule 12) · 2026-12-08 (v8.1: a `file://` link to an existing file of the
   project opens that file in the editor on click, without the confirmation; behaviour 7, after
   hand test 221 finding d, SPEC-0363 v1.5) · 2026-12-01 (v8: the window's layout, its Escape rule and Enter while an
   answer arrives are specified by [SPEC-0363](SPEC-0363-ai-chat-window.md), the AI Chat window with
@@ -48,6 +52,22 @@ goes decided by the user alone. Ferris IDEA ships no provider, no account and no
    **v7:** Enter is no longer the only way to apply and the key no longer vanishes without a
    trace: behaviour 13. Enter in any of the page's text fields still applies every field of the
    page that is not applied.
+   **v9: Use AI features, and the page in sections.** The checkbox is named **Use AI features**
+   with the line "Chat, Explain Code, inline completion and agents. While this is off, nothing is
+   sent to an AI service and no agent starts." It gates everything of AI: chats, Explain Code,
+   inline completion, the Claude Agent and every configured agent (SPEC-0357 v5.4 behaviour 2a).
+   Switching it off ends nothing silently: running agent sessions are told in their transcript
+   ("AI features were switched off; this session was stopped.") and stopped as Stop and Close
+   would, a streaming answer stops, and the AI Chat window shows its off panel (SPEC-0363 v1.6
+   behaviour 2). The page is ordered top to bottom: Use AI features; **Claude** (SPEC-0368 v2.5
+   behaviours 1, 3); **Chat** (Chat uses, model; SPEC-0160 v4); **OpenAI-compatible API**
+   (SPEC-0143 v2, only when used); **Inline completion** (SPEC-0157 v4); **Agents** (one line per
+   agent with its state and next step: the Claude Agent with **Connect…**, each configured agent,
+   Find Agents on This Computer…, Edit Agent Configuration); **Sessions and agents** (as before);
+   **Automation** (MCP over HTTP, Allow agents and scripts to operate the window, Terminal lines to
+   attach). Keyboard instructions are not labels ("Enter cycles", "Enter switches"); controls are
+   combo boxes, segmented buttons and spin fields operable by the keyboard by convention, and
+   shortcuts go into tooltips (ADR-0009). [hand test 223, rule 12]
 2. **Sending:** only when switched on with endpoint and model; otherwise the chat names what is
    missing. One request per question to `{endpoint}/chat/completions` with a short system prompt,
    the conversation so far and the question; no streaming; timeout 120 s. The key goes only to that
@@ -253,6 +273,11 @@ goes decided by the user alone. Ferris IDEA ships no provider, no account and no
   no semantic node and not in `settings.toml`; Replace empties the field and Escape returns to
   the masked key; Remove asks, Cancel keeps the key, Remove deletes it and says "Key removed";
   the key's Apply with a changed endpoint stores the key for the new host.
+- **AK-15** (v9.1) Window test without a screen: Use AI features with its line, then the sections
+  Claude, Chat, OpenAI-compatible API, Inline completion and Automation are drawn top to bottom;
+  Request style is a segmented control; no label says "Enter cycles" or "Enter switches"; ↓ walks
+  the rows in the drawn order (`ai_assistant_handtests::ai_page_sections_in_order`) (v9
+  behaviour 1).
 
 ## Out of scope
 Inline completion, commit messages, several providers at once, rating answers (thumbs: no

@@ -6,7 +6,7 @@ use crate::*;
 #[tool_router(router = room_router, vis = "pub(crate)")]
 impl IdeServer {
     #[tool(
-        description = "Create the shared room of a remote project (SPEC-0323, Experimental): one ordering authority for typing, change sets, file operations and changes from outside, per-person undo, roles and a shared history. Needs the user-granted `ssh` right; the calling session becomes admin."
+        description = "Create the shared room of a remote project (SPEC-0323, Experimental): one ordering authority for typing, change sets, file operations and changes from outside, per-person undo, roles and a shared history. Needs the `ssh` right; the calling session becomes admin."
     )]
     pub(crate) async fn room_create(
         &self,
@@ -77,7 +77,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Follow another participant of a remote project's room in its window (SPEC-0323 v5, Experimental): the window opens that person's document at their caret and keeps going along until the user types, moves the caret or brings another document to the front. `client` is the participant's client number from `room_presence`; without it, following stops. Refused without a window, for an unknown participant and for the window itself. Changes only what the window shows; needs the user-granted `ui` right; logged. Answers with what `room_presence` shows."
+        description = "Follow another participant of a remote project's room in its window (SPEC-0323 v5, Experimental): the window opens that person's document at their caret and keeps going along until the user types, moves the caret or brings another document to the front. `client` is the participant's client number from `room_presence`; without it, following stops. Refused without a window, for an unknown participant and for the window itself. Changes only what the window shows; needs the `ui` right; logged. Answers with what `room_presence` shows."
     )]
     pub(crate) async fn room_follow(
         &self,
@@ -129,7 +129,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Join the room of a remote project (SPEC-0323, Experimental), with a link or as a known member; with `agent` as an agent under that name, shown with it in the history, its role at most the person's and never admin (a named version is recorded first). Needs the user-granted `write` right."
+        description = "Join the room of a remote project (SPEC-0323, Experimental), with a link or as a known member; with `agent` as an agent under that name, shown with it in the history, its role at most the person's and never admin (a named version is recorded first). Needs the `write` right."
     )]
     pub(crate) async fn room_join(
         &self,
@@ -144,7 +144,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Join a project room by a full room link (SPEC-0323 v7, Experimental): the link names host, port, project folder and the host key's SHA-256 fingerprint. A dry run (the default) reads the link and checks the fingerprint against the user's known_hosts (`matches`, `different` = refused as a possible attack, `unknown` = steps to add it; Ferris IDEA never adds host keys) without connecting and without the secret. With dry_run false it connects through the front window with the host key narrowed to the matching key, joins the room and opens a remote project window. Needs the user-granted `ssh`, `run` and `write` rights; the link never reaches a log."
+        description = "Join a project room by a full room link (SPEC-0323 v7, Experimental): the link names host, port, project folder and the host key's SHA-256 fingerprint. A dry run (the default) reads the link and checks the fingerprint against the user's known_hosts (`matches`, `different` = refused as a possible attack, `unknown` = steps to add it; Ferris IDEA never adds host keys) without connecting and without the secret. With dry_run false it connects through the front window with the host key narrowed to the matching key, joins the room and opens a remote project window. Needs the `ssh`, `run` and `write` rights; the link never reaches a log."
     )]
     pub(crate) async fn room_join_link(
         &self,
@@ -229,7 +229,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Make a link to the room of a remote project (SPEC-0323, Experimental): role viewer and audience organisation unless given; `anonymous` is read-only, always expires and never runs anything. The link's secret appears only in this answer and in no log. Needs the user-granted `ssh` right and the admin role."
+        description = "Make a link to the room of a remote project (SPEC-0323, Experimental): role viewer and audience organisation unless given; `anonymous` is read-only, always expires and never runs anything. The link's secret appears only in this answer and in no log. Needs the `ssh` right and the admin role."
     )]
     pub(crate) async fn room_share(
         &self,
@@ -260,7 +260,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Withdraw a link of a room (SPEC-0323, Experimental); guests who came through it leave within a second. Needs the user-granted `ssh` right and the admin role."
+        description = "Withdraw a link of a room (SPEC-0323, Experimental); guests who came through it leave within a second. Needs the `ssh` right and the admin role."
     )]
     pub(crate) async fn room_revoke_link(
         &self,
@@ -279,7 +279,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Change a person's role in a room, or remove them with role `removed` (SPEC-0323, Experimental); takes effect within a second by closing their session, and a removed person cannot return through a link. Needs the user-granted `ssh` right and the admin role."
+        description = "Change a person's role in a room, or remove them with role `removed` (SPEC-0323, Experimental); takes effect within a second by closing their session, and a removed person cannot return through a link. Needs the `ssh` right and the admin role."
     )]
     pub(crate) async fn room_set_role(
         &self,
@@ -299,7 +299,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Apply one atomic change to the room of a remote project (SPEC-0323, Experimental): text edits of several files and file operations together, one group in the history and one undo step; nothing changes when one member is invalid, and concurrent typing is transformed, never overwritten. Needs the user-granted `write` right and the editor role."
+        description = "Apply one atomic change to the room of a remote project (SPEC-0323, Experimental): text edits of several files and file operations together, one group in the history and one undo step; nothing changes when one member is invalid, and concurrent typing is transformed, never overwritten. Needs the `write` right and the editor role."
     )]
     pub(crate) async fn room_apply(
         &self,
@@ -312,7 +312,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Undo or redo this session's last change in a room (SPEC-0323, Experimental); other participants' later work stays. Needs the user-granted `write` right."
+        description = "Undo or redo this session's last change in a room (SPEC-0323, Experimental); other participants' later work stays. Needs the `write` right."
     )]
     pub(crate) async fn room_undo(
         &self,
@@ -349,7 +349,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Record a named version in a room's history (SPEC-0323, Experimental). Needs the user-granted `write` right and the editor role."
+        description = "Record a named version in a room's history (SPEC-0323, Experimental). Needs the `write` right and the editor role."
     )]
     pub(crate) async fn room_version(
         &self,
@@ -368,7 +368,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Restore a file of a room (`doc`), or several as one change (`docs`, 1 to 200 paths), to a journal position, or bring a deleted file back (SPEC-0323, Experimental): an ordinary new change, one group in the history, that the room's undo takes back; nothing changes when one file cannot be restored, and it is refused when a file changed where the room could not see it. Needs the user-granted `write` right and the editor role."
+        description = "Restore a file of a room (`doc`), or several as one change (`docs`, 1 to 200 paths), to a journal position, or bring a deleted file back (SPEC-0323, Experimental): an ordinary new change, one group in the history, that the room's undo takes back; nothing changes when one file cannot be restored, and it is refused when a file changed where the room could not see it. Needs the `write` right and the editor role."
     )]
     pub(crate) async fn room_restore(
         &self,

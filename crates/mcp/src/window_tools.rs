@@ -3,6 +3,58 @@
 
 use crate::*;
 
+/// The window tools split into one capability per operation (`SPEC-0361` v3.3 behaviours 25,
+/// 32): `window_layouts` of this module and `editor_tabs` and `project_tree` of
+/// `window_state_tools`. `list` is the call without `action` and needs no right.
+#[rustfmt::skip]
+pub(crate) const TOOL_SPLITS: &[crate::capabilities::Split] = {
+    use crate::capabilities::{Bound, bound, split};
+    use crate::effects::{Change as C, Dry, SETTINGS, UI, WRITE};
+    const fn view(verb: &'static str) -> Bound {
+        bound(verb, Some(verb), &[C::Ide], Dry::None, &[], &[UI])
+    }
+    const fn named(verb: &'static str) -> Bound {
+        bound(verb, Some(verb), &[C::Settings], Dry::DryRun(true), &[], &[SETTINGS])
+    }
+    const fn written(verb: &'static str) -> Bound {
+        bound(verb, Some(verb), &[C::Files, C::Settings], Dry::DryRun(true), &[], &[WRITE, SETTINGS])
+    }
+    &[
+        split("editor_tabs", "action", &[
+            bound("list", None, &[], Dry::None, &[], &[]),
+            view("open"),
+            view("activate"),
+            view("close"),
+            view("close_others"),
+            view("close_all"),
+            view("pin"),
+            view("unpin"),
+            view("reopen_closed"),
+            view("split_right"),
+            view("split_down"),
+            view("move_to_group"),
+            view("unsplit_all"),
+        ]),
+        split("project_tree", "action", &[
+            bound("list", None, &[], Dry::None, &[], &[]),
+            view("expand"),
+            view("collapse"),
+            view("select"),
+            view("expand_all"),
+            view("collapse_all"),
+            bound("compact", Some("compact"), &[C::Settings], Dry::None, &[], &[SETTINGS]),
+        ]),
+        split("window_layouts", "action", &[
+            bound("list", None, &[], Dry::None, &[], &[]),
+            named("save"),
+            named("rename"),
+            named("delete"),
+            written("apply"),
+            written("restore"),
+        ]),
+    ]
+};
+
 #[tool_router(router = window_router, vis = "pub(crate)")]
 impl IdeServer {
     #[tool(

@@ -16,7 +16,7 @@ use crate::permissions::inside_workspace;
 pub const COCKPIT_FILE: &str = "cockpit.toml";
 
 /// The values a threshold may be set on (behaviour 18).
-pub const THRESHOLD_VALUES: [&str; 12] = [
+pub const THRESHOLD_VALUES: [&str; 17] = [
     "tests.green_share",
     "coverage.line_coverage_percent",
     "dependencies.affected",
@@ -27,9 +27,34 @@ pub const THRESHOLD_VALUES: [&str; 12] = [
     "flow.throughput_per_week",
     "agents.errors",
     "agents.waiting_approvals",
+    "agents.budget_share",
+    "agents.success_rate",
     "pull_requests.open",
     "pull_requests.age_median",
+    "databases.slow",
+    "databases.failed",
+    "databases.run_time_median",
 ];
+
+/// The values of a portfolio row, as `tile.value` (v6 behaviour 38).
+pub const PORTFOLIO_VALUES: [&str; 12] = [
+    "tests.green_share",
+    "coverage.line_coverage_percent",
+    "dependencies.affected",
+    "delivery.deployment_frequency_per_week",
+    "flow.throughput",
+    "flow.wip",
+    "flow.blocked",
+    "agents.sessions",
+    "agents.budget_share",
+    "databases.slow",
+    "pull_requests.open",
+    // Open items waiting for another project (`SPEC-0373` behaviour 17).
+    "tasks.blocked_by_other_projects",
+];
+
+/// Bounds of `slow_ms` (v5 behaviour 34).
+pub const SLOW_MS_RANGE: (u32, u32) = (1, 600_000);
 
 /// A bound of one value (behaviour 18).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
@@ -41,6 +66,100 @@ pub struct Threshold {
     /// A hint when the value is above it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max: Option<f64>,
+}
+
+/// The largest budget amount (v5 behaviour 30).
+pub const BUDGET_MAX: f64 = 1_000_000.0;
+
+/// The period of a budget (v5 behaviour 30).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BudgetPeriod {
+    /// Monday to Sunday, UTC.
+    Week,
+    /// The calendar month, UTC.
+    Month,
+}
+
+impl BudgetPeriod {
+    /// Its name.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Week => "week",
+            Self::Month => "month",
+        }
+    }
+
+    /// Reads `week` or `month`.
+    pub fn from_name(s: &str) -> Result<Self, String> {
+        match s {
+            "week" => Ok(Self::Week),
+            "month" => Ok(Self::Month),
+            _ => Err(format!("the budget's `period` is week or month, not `{s}`")),
+        }
+    }
+
+    /// The start of the period that holds `secs`, seconds since the Unix epoch, UTC.
+    pub fn start(self, secs: u64) -> u64 {
+        let day = crate::tickets::planning::Day::of_secs(secs);
+        let first = match self {
+            // 1970-01-01 was a Thursday: Monday is 3 days before it.
+            Self::Week => day.plus(-(day.0 + 3).rem_euclid(7)),
+            Self::Month => {
+                let text = day.to_string();
+                crate::tickets::planning::Day::parse(&format!("{}-01", &text[..7])).unwrap_or(day)
+            }
+        };
+        u64::try_from(first.0 * 86_400).unwrap_or(0)
+    }
+}
+
+/// A budget of one project (v5 behaviour 30): it informs and never limits an agent.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Budget {
+    /// The amount, above 0, at most [`BUDGET_MAX`], with at most 2 decimal places.
+    pub amount: f64,
+    /// Three capital letters (ISO 4217 form).
+    pub currency: String,
+    /// Week or month.
+    pub period: BudgetPeriod,
+}
+
+impl Budget {
+    /// A budget from its parts, checked as behaviour 30 says.
+    pub fn new(amount: f64, currency: &str, period: &str) -> Result<Self, String> {
+        let budget = Budget {
+            amount,
+            currency: currency.to_owned(),
+            period: BudgetPeriod::from_name(period)?,
+        };
+        budget.check()?;
+        Ok(budget)
+    }
+
+    /// The amount in micro-units of the currency.
+    pub fn micros(&self) -> u64 {
+        (self.amount * 1_000_000.0).round() as u64
+    }
+
+    /// Checks behaviour 30.
+    pub fn check(&self) -> Result<(), String> {
+        let a = self.amount;
+        let cents = a * 100.0;
+        if !a.is_finite() || a <= 0.0 || a > BUDGET_MAX || (cents - cents.round()).abs() > 1e-6 {
+            return Err(format!(
+                "the budget's `amount` is above 0, at most {BUDGET_MAX}, with at most 2 decimal places, not {a}"
+            ));
+        }
+        let c = &self.currency;
+        if c.len() != 3 || !c.bytes().all(|b| b.is_ascii_uppercase()) {
+            return Err(format!(
+                "the budget's `currency` is three capital letters such as EUR, not `{c}`"
+            ));
+        }
+        Ok(())
+    }
 }
 
 /// The GitHub repository of the pull request tile (behaviour 15).
@@ -100,6 +219,12 @@ pub struct CockpitSettings {
     /// The connected GitHub repository.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub github: Option<GitHub>,
+    /// The run time from which a statement counts as slow, in milliseconds (v5 behaviour 34).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slow_ms: Option<u32>,
+    /// The project's budget (v5 behaviour 30).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub budget: Option<Budget>,
 }
 
 impl CockpitSettings {
@@ -124,6 +249,17 @@ impl CockpitSettings {
         if let Some(g) = &self.github {
             g.check()?;
         }
+        if let Some(ms) = self.slow_ms
+            && !(SLOW_MS_RANGE.0..=SLOW_MS_RANGE.1).contains(&ms)
+        {
+            return Err(format!(
+                "slow_ms is {} to {} milliseconds, not {ms}",
+                SLOW_MS_RANGE.0, SLOW_MS_RANGE.1
+            ));
+        }
+        if let Some(b) = &self.budget {
+            b.check()?;
+        }
         Ok(())
     }
 }
@@ -131,8 +267,71 @@ impl CockpitSettings {
 #[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct File {
+    /// The person's portfolio (v6 behaviour 37).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    portfolio: Vec<PathBuf>,
     #[serde(default)]
     workspace: Vec<Entry>,
+}
+
+/// The most projects of the portfolio (v6 behaviour 37).
+pub const PORTFOLIO_MAX: usize = 50;
+
+/// The person's portfolio in `file` (v6 behaviour 37); empty without one or with a damaged file.
+pub fn load_portfolio(file: &Path) -> Vec<PathBuf> {
+    std::fs::read_to_string(file)
+        .ok()
+        .and_then(|text| toml::from_str::<File>(&text).ok())
+        .map(|f| f.portfolio)
+        .unwrap_or_default()
+}
+
+/// The person's portfolio in `file`, failing closed: no file is an empty list, but a file that
+/// cannot be read or parsed is an error (`SPEC-0373` behaviour 2).
+pub fn read_portfolio(file: &Path) -> Result<Vec<PathBuf>, String> {
+    let text = match std::fs::read_to_string(file) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(format!("{}: {e}", file.display())),
+    };
+    toml::from_str::<File>(&text)
+        .map(|f| f.portfolio)
+        .map_err(|e| format!("{}: {}", file.display(), e.message()))
+}
+
+/// Writes the portfolio `projects` to `file`, keeping every project's cockpit entry; at most
+/// [`PORTFOLIO_MAX`] projects, each named once (v6 behaviour 37).
+pub fn save_portfolio(file: &Path, projects: &[PathBuf]) -> Result<(), String> {
+    let mut list: Vec<PathBuf> = Vec::new();
+    for p in projects {
+        if !list.contains(p) {
+            list.push(p.clone());
+        }
+    }
+    if list.len() > PORTFOLIO_MAX {
+        return Err(format!(
+            "a portfolio has at most {PORTFOLIO_MAX} projects, not {}",
+            list.len()
+        ));
+    }
+    if let Some(p) = list.iter().find(|p| !p.is_absolute()) {
+        return Err(format!("{} is no absolute folder path", p.display()));
+    }
+    let _in_process = SAVING.lock().unwrap_or_else(|e| e.into_inner());
+    let _across_processes = lock_beside(file)?;
+    let mut parsed: File = match std::fs::read_to_string(file) {
+        Ok(text) => toml::from_str(&text).map_err(|e| {
+            format!(
+                "{}: {}; nothing was changed, fix the file first",
+                file.display(),
+                e.message()
+            )
+        })?,
+        Err(_) => File::default(),
+    };
+    parsed.portfolio = list;
+    let text = toml::to_string(&parsed).map_err(|e| e.to_string())?;
+    write_atomic(file, text).map_err(|e| format!("{}: {e}", file.display()))
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -149,6 +348,10 @@ struct Entry {
     github: Option<GitHub>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     thresholds: BTreeMap<String, Threshold>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    slow_ms: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    budget: Option<Budget>,
 }
 
 impl Entry {
@@ -159,6 +362,8 @@ impl Entry {
             deploy_tags: self.deploy_tags,
             thresholds: self.thresholds,
             github: self.github,
+            slow_ms: self.slow_ms,
+            budget: self.budget,
         }
     }
 }
@@ -250,6 +455,8 @@ pub fn save(file: &Path, root: &Path, settings: &CockpitSettings) -> Result<(), 
             deploy_tags: s.deploy_tags,
             github: s.github,
             thresholds: s.thresholds,
+            slow_ms: s.slow_ms,
+            budget: s.budget,
         });
     }
     parsed.workspace.sort_by(|a, b| a.path.cmp(&b.path));
@@ -368,6 +575,41 @@ mod tests {
     /// Saves of several projects at the same time keep every project's entry: the file holds all
     /// of them, so a save that read it before another one wrote it must not drop that entry
     /// (SPEC-0351 v2 behaviour 17; the public CI lost the thresholds of one test this way).
+    /// v6 behaviour 37: the portfolio is kept beside every project's entry, each folder once,
+    /// at most 50.
+    #[test]
+    fn the_portfolio_is_kept_beside_the_projects() {
+        let dir =
+            std::env::temp_dir().join(format!("ferris-idea-portfolio-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join(COCKPIT_FILE);
+        let a = dir.join("a");
+        let settings = CockpitSettings {
+            period_days: Some(7),
+            ..CockpitSettings::default()
+        };
+        save(&file, &a, &settings).unwrap();
+        save_portfolio(&file, &[a.clone(), dir.join("b"), a.clone()]).unwrap();
+        assert_eq!(load_portfolio(&file), [a.clone(), dir.join("b")]);
+        assert_eq!(load(&file, &a).0.period_days, Some(7));
+        save(&file, &a, &CockpitSettings::default()).unwrap();
+        assert_eq!(
+            load_portfolio(&file).len(),
+            2,
+            "a project's save keeps the portfolio"
+        );
+        let many: Vec<PathBuf> = (0..51).map(|i| dir.join(i.to_string())).collect();
+        assert!(
+            save_portfolio(&file, &many)
+                .unwrap_err()
+                .contains("at most 50")
+        );
+        assert!(save_portfolio(&file, &[PathBuf::from("rel")]).is_err());
+        assert_eq!(load_portfolio(&file).len(), 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn saves_at_the_same_time_keep_every_project() {
         let dir = std::env::temp_dir().join(format!(

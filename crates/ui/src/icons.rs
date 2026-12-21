@@ -83,6 +83,8 @@ pub const ICONS: &[Icon] = &[
     icon!("ferris-idea/gitTag"),
     // Favourite branches: the star filled and as an outline (SPEC-0068 v8, SPEC-0086 v10).
     icon!("ferris-idea/star"),
+    // The private terminal tab (SPEC-0368 behaviour 12a).
+    icon!("ferris-idea/lock"),
     icon!("ferris-idea/starOutline"),
     // The build tools window's toolbar, the folder roles of Maven and Gradle modules and the POM
     // file icon (SPEC-0100 v2, SPEC-0048 v3).
@@ -351,7 +353,11 @@ mod tests {
 
     #[test]
     fn every_icon_has_both_variants_and_files_map_to_bundled_icons() {
-        assert_eq!(ICONS.len(), 187);
+        assert_eq!(ICONS.len(), 188);
+        // SPEC-0368 v2.5 behaviour 12a: the lock of the private terminal tab, light and dark.
+        assert!(
+            svg("ferris-idea/lock", true).is_some() && svg("ferris-idea/lock", false).is_some()
+        );
         // SPEC-0068 v8 AK-15: the favourite stars, light and dark.
         assert!(
             svg("ferris-idea/star", true).is_some()

@@ -79,8 +79,9 @@ the source; formatters, linters and language servers start under trust alone; th
 contents). Not allowed: "every
 capability is a tool", "where a preview is possible", "nothing runs without a right",
 "everything is logged", "audit trail", "tamper-proof", "safe", "secure",
-"quantum-safe", "audited", "works with any agent", "better for agents than a shell", tool counts
-next to those of other products. Remote paths: say what is enforced and where the code is, with
+"quantum-safe", "audited", "works with any agent", "better for agents than a shell". Tool counts
+next to those of another product only in the sourced comparison of the README, with the sentence
+that a count says nothing about depth (project owner, 2026-12-22). Remote paths: say what is enforced and where the code is, with
 the sentence that no independent audit exists.
 
 ## 4. Symbol and assets

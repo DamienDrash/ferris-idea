@@ -29,7 +29,9 @@ Bad: "The world's fastest IDE." / "A perfect IntelliJ replacement."
 - Every capability claim must be true for the current `main` branch and backed by a test, a
   command the reader can run, or a linked document.
 - Numbers carry their kind: *measured* (with method link) or *estimated*.
-- Comparisons to the reference products describe targets, never achievements.
+- Comparisons to the reference products describe targets, or what was checked side by side, with the
+  count. Comparisons to other projects are sourced in `docs/COMPARISON.md`, dated, and name the
+  other project's strengths too (project owner, 2026-12-22).
 - A number names the commit or date it was taken at, in the sentence or in the caption below it.
 - License wording: Ferris IDEA is **open source** under the Apache License 2.0 (since 2026-11-25,
   ADR-0038). Never "source-available" for the current version; "free" never stands alone. A
@@ -38,8 +40,8 @@ Bad: "The world's fastest IDE." / "A perfect IntelliJ replacement."
   workspace", "loopback only, token per start", "no sandbox for started programs". The allowed
   and banned phrases are in BRAND_GUIDELINES §3.
 - Parity is a "feature-presence score": the project's own weighted checklist of how much of the
-  reference's functional scope exists. Never a quality claim, never "replace". It is stated once
-  in the README's status section, not on the first screen; the first screen uses the count of
+  reference's functional scope exists. Never a quality claim, never "replace". It is explained
+  in the README's section "Parity and Beyond"; the head of the page uses the count of
   rows compared side by side.
 - Each number is stated once on a page, with its kind and date, and referred to elsewhere.
 - A rule is written as a rule ("the rule is: every feature has a specification"), not as a

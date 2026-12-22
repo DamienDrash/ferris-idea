@@ -29,6 +29,11 @@
 </p>
 
 <p align="center">
+  <b>以 IntelliJ IDEA Ultimate 的功能范围为目标，57 个功能领域中有 53 个做过并排对比；<br>
+  同时也是一款 AI 智能体可以直接操作的 IDE，权限由你授予。</b>
+</p>
+
+<p align="center">
   <a href="#development-status"><img alt="阶段：stable" src="https://img.shields.io/badge/stage-stable-A3BE8C?style=flat-square"></a>
   <a href="https://github.com/DamienDrash/ferris-idea/actions/workflows/ci.yml"><img alt="公开仓库的 CI" src="https://github.com/DamienDrash/ferris-idea/actions/workflows/ci.yml/badge.svg?branch=main"></a>
   <a href="https://github.com/DamienDrash/ferris-idea/releases/latest"><img alt="最新发布版本" src="https://img.shields.io/github/v/release/DamienDrash/ferris-idea?style=flat-square&label=release&color=88C0D0"></a>
@@ -41,13 +46,13 @@
 </p>
 
 <p align="center">
+  <a href="#install-in-one-line">安装</a> ·
+  <a href="#parity-and-beyond">对齐与扩展</a> ·
+  <a href="#ferris-idea-and-openidea">与 OpenIDEA 对比</a> ·
   <a href="#what-an-agent-can-do-with-it">AI 工具层</a> ·
-  <a href="#quick-start">快速上手</a> ·
-  <a href="#install">安装</a> ·
   <a href="#features">功能</a> ·
   <a href="#development-status">开发状态</a> ·
   <a href="#faq">常见问题</a> ·
-  <a href="docs/COMPARISON.md">对比（英文）</a> ·
   <a href="docs/README.md">文档（英文）</a>
 </p>
 
@@ -57,15 +62,27 @@
 
 <p align="center"><sub>Java 程序停在断点处，显示行内变量值和 Debug 工具窗口 · 演示项目 · 主题 Ferris IDEA Dark · 提交 <code>970f18e3</code> 的调试构建，2026-11-14</sub></p>
 
-Ferris IDEA 是一款用 Rust 编写的开源桌面 IDE（Rust IDE）：编辑器、基于语言服务器的代码智能、调试器、Git、
-数据库工具（内置数据库客户端 / SQL 客户端）、HTTP 客户端和终端都在同一个窗口里。它同时也是我们所说的
-**IDE AI 工具层**（IDE AI harness）：它有 400 多个操作以带类型的 MCP 工具形式提供，也就是说，Ferris IDEA
-本身就是一个 MCP 服务器。你接入的 AI 智能体（agent）可以通过 IDE 而不是 shell 来重命名符号、在断点处停下、执行
-SQL；每个会修改内容的工具都会检查你按工作区授予的 18 项权限之一，或你按连接授予的数据库权限。
+Ferris IDEA 是一款用 Rust 编写的开源桌面 IDE：编辑器、代码智能、重构、调试器、Git、数据库工具、HTTP 客户端和终端都在同一个原生窗口里。
+它的目标是 IntelliJ IDEA Ultimate 的功能范围（包括数据库工具），并在此之上继续扩展：它也是我们所说的 **IDE AI 工具层**（IDE AI harness），
+有 500 多个操作以带类型的 MCP 工具形式提供。你接入的 AI 智能体（agent）可以通过 IDE 而不是 shell 来重命名符号、在断点处停下、执行 SQL；
+每个会修改内容的工具都会检查你授予的权限。
 
-第一次提交是 2026-10-30；代码几乎全部由 AI 编程智能体编写，没有任何人完整读过全部代码。由一位人类项目负责人决定范围和审批。
-项目的功能目标是 IntelliJ IDEA Ultimate 的功能范围（包括数据库工具）。如果你是搜索“IntelliJ 替代”或“开源 IDE”
-找到这里的：这个目标还没有达到，Ferris IDEA 目前不能替代 IntelliJ IDEA，差距都列在[开发状态](#development-status)里。
+<a id="install-in-one-line"></a>
+### 一行命令安装
+
+macOS（Apple Silicon），已签名并经过公证：
+
+```sh
+brew install --cask damiendrash/tap/ferris-idea
+```
+
+把 IDE 交给你的智能体（以 Claude Code 为例），不需要打开窗口：
+
+```sh
+claude mcp add ferris-idea -- ferris-idea mcp /path/to/project
+```
+
+Linux 安装包、容器镜像和其他方式见[安装](#install)。
 
 <sub>独立项目：与 JetBrains 没有隶属关系，也未获其认可或赞助。完整声明见<a href="#independent-project-notice">独立项目声明</a>。</sub>
 
@@ -74,16 +91,75 @@ SQL；每个会修改内容的工具都会检查你按工作区授予的 18 项�
 > 本译文借助 AI 起草，尚未经过以中文为母语的审校者审阅；欢迎通过 pull request 提交修正（[CONTRIBUTING.md](CONTRIBUTING.md)）。
 
 > [!WARNING]
-> **阶段 stable（即 1.0 阶段，自 v1.0.0 起），仅针对两个工作流；翻译时的当前版本为 v1.8.0。**
-> [最新发布](https://github.com/DamienDrash/ferris-idea/releases/latest)中有适用于 Apple Silicon 版 macOS
-> 的签名并经过公证（notarized）的安装包，也有未签名的 Linux 安装包；没有 Windows 版本。窗口界面只在 Apple Silicon
-> 版 macOS 上验证过。57 个功能条目中，53 个与参照 IDE 做过并排对比；许多较新的功能（其中包括 1.5 到 1.8 的全部新功能）
-> 只有自动化测试。没有经过外部安全审查。所有已知的不足见[开发状态](#development-status)。
+> **阶段 stable（即 1.0 阶段，自 v1.0.0 起），针对两个工作流：** 使用优先语言的项目，以及 PostgreSQL 或 MySQL 上的 SQL 工作。
+> 窗口界面只在 Apple Silicon 版 macOS 上验证过；有 Linux 安装包，Windows 版本处于 Planned（计划中）。代码自 2026-10-30 起几乎全部由
+> AI 智能体编写，没有任何人完整读过全部代码，也没有经过外部安全审查。v1.4 之后的许多新功能只有自动化测试。所有已知的不足见[开发状态](#development-status)。
 
 > [!TIP]
 > **Ferris IDEA 开源、免费，并将一直如此：没有订阅，不需要账号，没有许可证检查。** 面向组织的 IntelliJ IDEA
 > Ultimate 许可证标价为每位开发者每年 719 欧元，十人团队三年合计 21,570 欧元（[对比](docs/COMPARISON.md)，英文，
 > 价格读取于 2026-12-03）。如果 Ferris IDEA 对你有用，欢迎[赞助项目](https://github.com/sponsors/DamienDrash)。
+
+<a id="parity-and-beyond"></a>
+## 对齐与扩展
+
+### 对齐：用对比说话
+
+IntelliJ IDEA Ultimate 的功能范围被写成一份包含 57 个功能领域的清单。只有把 Ferris IDEA 与原版并排操作并记录差异之后，一个领域才算“已对比”。
+
+| IDE 的组成部分 | 已并排对比 | 尚未对比 |
+|---|---|---|
+| 项目、设置、编辑器、搜索、标签页、本地历史 | 15 个中的 14 个 | 与原版兼容的键位映射 |
+| 代码智能、检查、快速修复、导航、语言和框架 | 11 个中的 11 个 | |
+| 数据库工具：SQL 控制台、数据编辑、ER 图、模式比较、查询计划 | 11 个中的 11 个 | |
+| 调试器、重构、Git、终端、运行和测试、HTTP 客户端、插件、AI | 17 个中的 14 个 | AI 助手；性能分析器、容器和远程；协作 |
+| 主题、图标、窗口布局 | 3 个中的 3 个 | |
+| **全部** | **57 个中的 53 个** | 其余 4 个都可以使用，只是尚未对比 |
+
+按“日常用户缺少它会有多不便”加权后，功能覆盖分数为 **98.5 %**。这是项目自己的指标，只说明功能是否存在、能否使用，不衡量深度和打磨程度；
+一行可能代表很多内容，例如整个 Java 和 Kotlin 支持。明细见 [PARITY.md](docs/research/PARITY.md)（德文）。
+
+### 扩展：Ferris IDEA 增加了什么
+
+| 扩展 | 带来什么 | 状态 |
+|---|---|---|
+| **IDE 作为任意智能体的工具** | 代码智能、调试器、数据库、Git、容器和窗口本身都可以通过 MCP 使用；也可以不开窗口，通过 stdio 或容器运行 | Experimental |
+| **智能体无法给自己授权** | 每个工作区 21 项权限，每个数据库连接 4 项，都保存在项目之外；每次修改类调用都会在本地日志中留下一行 | Experimental |
+| **窗口中的智能体** | Claude Code 和 ACP 智能体在沙箱和各自的 Git worktree 中运行，按代码块审查变更集，支持预算和定时任务 | Experimental |
+| **代码旁边的项目规划** | 工单是文本文件，提供 Kanban、Scrum、Gantt、艾森豪威尔、Flow 和 To do 看板，人和智能体共用；可与 GitHub、GitLab、Jira、Linear 同步 | Experimental |
+| **项目驾驶舱** | 流程、智能体、费用和 pull request 集中在一页，可设置阈值 | Experimental |
+| **每个能力都是一条命令** | `ferris-idea <domain> <verb>`，带 JSON 输出、稳定的 ID 和 Rust SDK | Experimental |
+| **可以撤回的 Git 操作** | reset、merge、rebase、stash 和 pull 可以精确撤销和重做，包括 stash 和本地修改 | Experimental |
+| **没有附加条件** | Apache-2.0，无需账号，没有试用期，没有许可证检查 | Works |
+
+<a id="ferris-idea-and-openidea"></a>
+## Ferris IDEA 与 OpenIDEA
+
+[OpenIDEA](https://github.com/l0ng-ai/openidea) 是另一个围绕 Rust 重建 IntelliJ 工作方式的开源项目。两者都采用 Apache-2.0，都很年轻，
+都面向与智能体协作，但做了不同的取舍：
+
+| | Ferris IDEA | OpenIDEA |
+|---|---|---|
+| **窗口** | 由 Rust 在 GPU 上原生绘制（GPUI），没有 WebView | Rust 内核；界面是系统 WebView 中的 React 和 CodeMirror（Tauri） |
+| **与 IntelliJ IDEA 的对照** | 公开清单，57 个领域中 53 个做过并排对比 | 公开了速度和内存基准测试；未找到功能清单 |
+| **供外部智能体使用的 MCP 工具** | 505 个 | 文档中列出 69 个 |
+| **不运行 IDE 时使用 MCP** | 可以：stdio 或容器 | 需要应用在运行；可以在不开窗口的情况下提供项目 |
+| **智能体能做什么** | 每个工作区 21 项权限，每个数据库连接 4 项，dry run，修改类调用的本地日志 | 服务器和单个工具的开关，项目信任，运行、构建和执行 SQL 前询问 |
+| **智能体执行 SQL** | 可读可写，各有单独的权限；写入先预览 | 只读语句，逐条确认 |
+| **数据库** | ER 图、查询计划、**带迁移脚本的模式比较**；MongoDB 和 Redis（Experimental） | ER 图、查询计划、任意 JDBC 驱动；没有 MongoDB 和 Redis 原生驱动 |
+| **Kubernetes** | 内置，通过 `kubectl`（Experimental） | 通过插件 |
+| **工单和看板** | Kanban、Scrum、Gantt 等（Experimental） | 未找到 |
+| **实时协作** | 项目房间，带角色和按人撤销（In progress） | 未找到 |
+| **窗口中的智能体** | Claude Code 和 ACP 智能体、worktree、定时任务（Experimental） | 命令行和 ACP 智能体、worktree、自动化任务 |
+| **平台** | Apple Silicon 版 macOS（已签名）；Linux 安装包；Windows 计划中 | **macOS、Windows 和 Linux**，x64 和 arm64 |
+| **语言工具** | 语言服务器和调试器由你自己安装 | **在 IDE 内安装，60 多种语言** |
+| **插件** | WebAssembly 沙箱，没有市场 | WebAssembly 沙箱，**有插件目录** |
+| **另外还有** | | 覆盖率视图、Jupyter 笔记本、Vim 模式、Perforce、应用内更新 |
+
+**适合选择 Ferris IDEA：** 你想要与原版做过对比的数据库工具和重构、一个在清晰权限下操作整个 IDE 的智能体，以及同一窗口里的项目规划。
+**适合选择 OpenIDEA：** 你现在就需要 Windows、能自动安装的语言工具，或者插件目录。
+
+<sub>2026-12-22 读取自 OpenIDEA 自己的 README、文档和源码，提交 <a href="https://github.com/l0ng-ai/openidea/tree/b6a312223af44b14614c632310bc2d0ef60f8f22">b6a3122</a>（v0.1.62）。“未找到”表示其文档没有提到。工具数量不代表深度。Ferris IDEA 没有参加 OpenIDEA 的基准测试，因此这里不比较速度。每一行的来源见 <a href="docs/COMPARISON.md#ferris-idea-and-openidea">docs/COMPARISON.md</a>（英文）。如有错误或过时之处，欢迎<a href="https://github.com/DamienDrash/ferris-idea/issues">提交 issue</a>。</sub>
 
 <a id="highlights"></a>
 ## 亮点
@@ -112,8 +188,8 @@ SQL；每个会修改内容的工具都会检查你按工作区授予的 18 项�
 
 **暂时不要用它，如果你**
 
-- 需要一个日常工作用的 IDE；
-- 使用 Windows（没有 Windows 版本），或使用 Linux 且需要经过验证的窗口界面；
+- 需要一个经过多年日常使用检验的 IDE；
+- 使用 Windows（Planned，尚无版本），或使用 Linux 且需要经过验证的窗口界面；
 - 需要屏幕阅读器；
 - 需要智能体与你的机器之间有经过审计的安全边界。
 
@@ -135,7 +211,18 @@ SQL；每个会修改内容的工具都会检查你按工作区授予的 18 项�
 **[docs/COMPARISON.md](docs/COMPARISON.md)**（英文）。
 
 <a id="whats-new"></a>
-## 1.5 到 1.7 的新功能
+## 新功能
+
+当前版本是 v1.15.1（2026-12-22），这是一个安全版本，请从更早的版本升级。1.6 之后的主要新增（均为 **Experimental**）：
+
+- **可以撤回的 Git**（1.15）：reset、merge、rebase、cherry-pick、stash 和 pull 可以精确撤销和重做。
+- **逐行作者**（1.15）：每一行旁边显示由哪个智能体、由你，还是未知来源写成。
+- **主题**（1.15）：Darcula、高对比度，以及 Catppuccin、Dracula、Gruvbox、Nord、Solarized、Tokyo Night 等十一种配色。
+- **工单同步**（1.14）：GitHub、GitLab、Jira Cloud 和 Linear，写回前需要你确认。
+- **自托管**（1.14、1.15）：一个配置文件，可多人同时编辑的 Web 客户端，passkey 和 OpenID Connect 登录。
+- **智能体的预算、定时任务和变更集审查**（1.10 到 1.13）；智能体使用凭据但看不到其内容的保险库（1.10 到 1.12）。
+
+### 1.5 到 1.7
 
 1.3.0 到 1.7.0 版本（2026-11-24 到 2026-12-04）新增了以下功能。每项都有自动化测试，但都还没有纳入并排对比，所以都是
 **Experimental**。完整列表见 [CHANGELOG.md](CHANGELOG.md)（英文）。
@@ -277,21 +364,21 @@ The grant holds while the connection keeps this target.
 
 智能体这条路径整体是 **Experimental**：可用，有协议测试，手动测试尚未完成。无论同一功能在窗口中的状态如何，这一点对每一行都成立。
 
-按能力注册表的领域分组（`ferris-idea capabilities <domain>` 列出各领域的工具及其模式、效果和权限）。以 v1.8.0 于 2026-12-07 计数；
+按能力注册表的领域分组（`ferris-idea capabilities <domain>` 列出各领域的工具及其模式、效果和权限）。以 v1.15.1 于 2026-12-22 计数；
 数量不代表深度。
 
 | 领域 | 内容 | 工具数 |
 |---|---|---|
 | `workspace` | 文件、搜索、本地历史、书签、TODO | 33 |
-| `code` | 通过你安装的语言服务器提供的代码智能和检查、重构、代码操作、格式化、变更集 | 77 |
-| `git` | 从状态到 rebase，含 hooks 和冲突 | 28 |
+| `code` | 通过你安装的语言服务器提供的代码智能和检查、重构、代码操作、格式化、变更集 | 80 |
+| `git` | 从状态到 rebase，含 hooks 和冲突 | 40 |
 | `debug` | 断点、单步、变量、求值 | 27 |
 | `database` | 模式、SQL、数据、比较、导出 | 42 |
 | `execution` | 运行配置、构建、终端、环境、性能分析器 | 39 |
 | `web` | HTTP 客户端、端点 | 7 |
-| `containers` | Docker 和 Kubernetes | 15 |
-| `remote` | SSH 主机、远程项目、配对、项目房间 | 54 |
-| `ui` | 窗口及工具窗口、工单和计划、驾驶舱、Agents 标签页和 AI 助手、设置、插件、UI 驱动（`ui_*`） | 125 |
+| `containers` | Docker 和 Kubernetes | 18 |
+| `remote` | SSH 主机、远程项目、配对、项目房间 | 60 |
+| `ui` | 窗口及工具窗口、工单和计划、驾驶舱、Agents 标签页和 AI 助手、设置、插件、UI 驱动（`ui_*`） | 159 |
 
 MCP 客户端启动时，`tools/list` 只显示九个核心工具，其中包括按任务查找其他工具的 `find_tools`；在 HTTP 地址中加
 `?tools=all`，或在命令行中加 `--tools all`，即可一次列出全部工具。
@@ -300,9 +387,9 @@ MCP 客户端启动时，`tools/list` 只显示九个核心工具，其中包括
 ### 你如何保持控制
 
 - **按工作区授予权限。** 读取工作区文件和预览不需要权限。每个会修改内容的工具（项目文件、仓库、你的设置、窗口状态、进程、数据库）
-  都会检查 18 项权限之一：`write`、`vcs-write`、`run`、`http`、`debug`、`remote`、`ssh`、`trust`、`quit`、
+  都会检查 21 项权限之一：`write`、`vcs-write`、`run`、`http`、`debug`、`remote`、`ssh`、`trust`、`quit`、
   `terminal-read`、`ports`、`ui`、`secret-read`、`settings`、`recent-projects`（读取你其他最近项目的目录）、`agents`
-  （启动并操控你为智能体宿主配置的编程智能体）、`vault`（向内部保险库存入条目，从不读取值）、`ticket-write`（创建、评论和移动工单）。
+  （启动并操控你为智能体宿主配置的编程智能体）、`vault`（向内部保险库存入条目，从不读取值）、`ticket-write`（创建、评论和移动工单）、`portfolio`（读取你组合中其他项目的主要数值，默认关闭）、`audit-read`（读取服务器审计日志，默认关闭）、`vcs-history`（改写 Git 历史，默认关闭）。
   一张表为每个工具记录它修改什么、检查哪些权限；缺少表行的工具、或修改内容却没有权限检查的工具，测试都会失败
   （[SPEC-0053](docs/specifications/SPEC-0053-agent-permissions.md)）。
 - **项目文件永远不会给智能体授权。** 权限和数据库权限保存在你设置目录下的 `agent-permissions.toml` 中。项目中的文件只能收回、
@@ -498,7 +585,7 @@ MCP 服务器从第一天起就在计划中（[ADR-0008](docs/adr/0008-mcp-serve
 [ADR-0023](docs/adr/0023-ferris-idea-as-agent-harness.md)。每个版本的变化见 [CHANGELOG.md](CHANGELOG.md)，接下来的计划见
 [路线图](ROADMAP.md)（均为英文）。
 
-**大约一个月写了约 79 万行 Rust，谁读过？** 没有人完整读过。代码几乎全部由 AI 智能体编写，由一个协调智能体按书面规则审查和合并。请据此看待这些代码。
+**不到两个月写了约 100 万行 Rust，谁读过？** 没有人完整读过。代码几乎全部由 AI 智能体编写，由一个协调智能体按书面规则审查和合并。请据此看待这些代码。
 代替逐行人工审查的是：每个功能在写代码之前都有规格说明，测试对应到验收标准；从外部驱动 Ferris IDEA 的功能测试；按下真实按键和点击的窗口自检；
 与参照 IDE 的并排对比；以及在项目状态落后于书面记录时就会失败的“棘轮”测试。这些都不能说明代码质量、可维护性或没有缺陷。
 
@@ -538,17 +625,17 @@ MCP 服务器从第一天起就在计划中（[ADR-0008](docs/adr/0008-mcp-serve
 <a id="development-status"></a>
 ## 开发状态
 
-**阶段：stable，即 1.0 阶段，自 v1.0.0（2026-11-17）起；翻译时的当前版本为 v1.8.0（2026-12-07）。该阶段针对两个优先工作流：**
+**阶段：stable，即 1.0 阶段，自 v1.0.0（2026-11-17）起；当前版本为 v1.15.1（2026-12-22）。该阶段针对两个优先工作流：**
 使用一种优先语言的项目（打开、编辑、导航、运行或调试、用 Git 提交），以及针对 PostgreSQL 或 MySQL 的 SQL 工作。这两个工作流的每个手动测试都在智能体运行中通过，
 窗口自检在打上标签的提交上为绿色，v1.0.0 是一个带签名并经过公证的 macOS 下载的 GitHub 发布版本。1.0 是关于这两个工作流的声明，而不是关于每个功能的声明：
 下面列出的不足依然存在。
 
 | | |
 |---|---|
-| 版本和阶段 | v1.8.0，`stable`（1.0 阶段，自 v1.0.0 起） |
-| 时间 | 首次提交 2026-10-30；到 2026-12-07 共 31 个带标签的版本 |
-| 规模 | 34 个 crate，约 79 万行 Rust |
-| 面向智能体 | 400 多个 MCP 工具，18 项工作区权限，每个数据库连接 4 种权限 |
+| 版本和阶段 | v1.15.1，`stable`（1.0 阶段，自 v1.0.0 起） |
+| 时间 | 首次提交 2026-10-30；到 2026-12-22 共 40 个带标签的版本 |
+| 规模 | 39 个 crate，约 100.5 万行 Rust |
+| 面向智能体 | 505 个 MCP 工具，21 项工作区权限，每个数据库连接 4 种权限 |
 | 并排对比过的功能条目 | 57 个中的 53 个；其余 4 个可在窗口中或通过 MCP 使用 |
 | 功能覆盖分数（项目自己的加权指标，不代表质量） | 98.5 %；94.9 % 的权重做过并排对比 |
 | 下载 | 自 v1.0.0 起每个版本：用 Developer ID 签名、经过公证的 Apple Silicon 版 macOS DMG；自 v1.5.1 起还有未签名的 Linux 安装包和 Homebrew cask |
@@ -560,15 +647,15 @@ MCP 服务器从第一天起就在计划中（[ADR-0008](docs/adr/0008-mcp-serve
 - **手动测试尚未完成。** 至少五个失败的手动测试没有记录到通过的复测：查询计划、插件、Ruby、ER 图、模式比较。许多较新的功能只经过自动化测试或窗口中的部分智能体运行，没有经过人工检查。
 - **只验证了一个平台。** 窗口在 macOS（Apple Silicon）上构建和测试。在 Linux 上运行无界面测试，窗口自检在虚拟机的虚拟 X 显示上通过过一次
   （[报告](docs/quality/QG-1-LINUX-WINDOW.md)）；窗口在真实 Linux 桌面上未经验证。没有 Windows 桌面版本。
-- **只有 macOS 下载是签名的。** Linux 安装包未签名，由 `SHA256SUMS` 和构建来源证明（build provenance）覆盖。没有 Windows 安装包，没有自动更新。
+- **只有 macOS 下载是签名的。** Linux 安装包未签名，由 `SHA256SUMS` 和构建来源证明（build provenance）覆盖。没有 Windows 安装包。Ferris IDEA 自己不检查更新；可通过 Homebrew 或 AppImageUpdate 更新。
 - **语言工具需要你自己安装。** 不捆绑语言服务器和调试适配器。
 - **还有四个条目没有并排对比：** 参照 IDE 的兼容键位映射、AI 助手、带容器和远程的性能分析器、协作。41 个数据库连接器中有 28 个从未在真实系统上运行过。
 - **智能体方面。** 见[安全模型未覆盖的内容](#what-the-model-does-not-cover)。
-- **已实现但没有窗口验证：** 远程调试、更多主机类型、配对设备。Web IDE 没有客户端。移动应用只在模拟器中运行过。
+- **已实现但没有窗口验证：** 远程调试、更多主机类型、配对设备。Web 客户端是新功能。移动应用只在模拟器中运行过。
 - **无障碍。** 当前使用的 UI 工具包版本不提供屏幕阅读器树。已接受的方案是切换到上游 GPUI（[ADR-0019](docs/adr/0019-accessibility-path-for-gpui.md)）。
 - **没有对远程设计或智能体模型做过独立安全审计。**
 - **部分跟踪文档是德文**（分数、功能矩阵、部分可追溯性矩阵、研究规则）。
-- **界面语言只有英文。** 应用界面没有中文版本。
+- **界面只有一部分是简体中文**（自 v1.8.0 起）：欢迎窗口和 Settings › Appearance；其余部分仍为英文，正在逐步翻译。
 
 <a id="platforms-and-requirements"></a>
 ## 平台与要求
@@ -581,7 +668,7 @@ x86_64 和 aarch64 的未签名 Linux 安装包（便携压缩包、AppImage、D
 |---|---|
 | 桌面窗口，Apple Silicon 版 macOS | Experimental：已构建、已自检、已手动测试 |
 | 桌面窗口，Linux（X11、Wayland） | In progress：运行无界面测试；窗口自检在虚拟 X 显示上通过过一次；未在真实桌面上检查 |
-| 桌面窗口，Windows | Planned：还没有 Windows 版本（[ADR-0036](docs/adr/0036-windows-support.md)，提议中） |
+| 桌面窗口，Windows | Planned：在 M20 及之前的里程碑全部完成之后推出（[ADR-0036](docs/adr/0036-windows-support.md)，提议中） |
 | 无界面后端 `ferris-idea serve`，macOS、Linux、Windows | In progress：构建脚本已存在；并非每个目标都运行过 |
 | macOS 应用包 | Works：发布的 DMG 用 Developer ID 签名、经过公证并附有公证票据；你自己构建的应用包为本机临时签名（ad-hoc） |
 | iOS 和 Android 应用 | In progress：只在模拟器中运行；未上架应用商店 |
@@ -763,7 +850,7 @@ http = true
 <details>
 <summary><b>应用程序有中文界面吗？</b></summary>
 
-目前没有。应用程序的用户界面目前只有英文。README 和文档网站的部分页面已有中文译文；两者不一致时以英文版为准。
+部分支持。自 v1.8.0 起，欢迎窗口和 Settings › Appearance 有简体中文，其余界面仍为英文。README 和文档网站的部分页面已有中文译文；两者不一致时以英文版为准。
 
 </details>
 
@@ -802,7 +889,7 @@ Ferris IDEA 在已信任项目中为你启动的工具会使用网络。
 <details>
 <summary><b>有中文界面吗？</b></summary>
 
-没有。应用界面目前只有英文。这份 README 有简体中文译文，以英文版为准。
+部分有：欢迎窗口和 Settings › Appearance 自 v1.8.0 起有简体中文，其余界面仍为英文。这份 README 有简体中文译文，以英文版为准。
 
 </details>
 

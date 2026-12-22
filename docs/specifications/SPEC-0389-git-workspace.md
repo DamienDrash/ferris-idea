@@ -1,6 +1,10 @@
 # SPEC-0389: Git workspace: one view for references, graph and changes; line staging, undo, flows, pipelines, pull requests
 
-- **Version:** 1 · **Date:** 2026-12-22
+- **Version:** 4 · **Date:** 2026-12-22 (v4: which undos of a merge, rebase or pull need
+  `vcs-history`, behaviour 63; v3: every tool that rewrites history is named,
+  behaviour 63, and the index after the undo of a commit, AK-5; v2: when an agent's undo needs only `vcs-write` and when
+  `vcs-history`, behaviour 63 and AK-18, decided by the product owner on
+  2026-12-22; behaviour 63 of v1 contradicted AK-18)
 - **Sources:** `GEN` (what a Git client offers: a commit graph with a row for uncommitted work,
   staging of parts of a file, an action history with undo, scripted sequences, views of pipelines
   and pull requests, several repositories in one list); `STD` (Git: the index, references and
@@ -333,7 +337,7 @@ terminal, tickets, agents, attribution and the MCP tools are used as they are.
     | `git_workspace` | repositories, references, worktrees, operation in progress | – | – |
     | `git_graph` | one page of the graph | – | – |
     | `git_stage` | staged and unstaged lines | stage, unstage, discard | `vcs-write` |
-    | `git_undo` | the journal | undo, redo of an entry | `vcs-write`; `vcs-history` if a commit leaves a branch |
+    | `git_undo` | the journal | undo, redo of an entry | `vcs-write`; also `vcs-history` for what behaviour 63 names |
     | `git_worktree` | list | add, remove (clean only) | `vcs-write` |
     | `git_tag` | list | create; delete | `vcs-write`; `vcs-history` |
     | `git_identity` | read | set | `vcs-config` |
@@ -345,11 +349,26 @@ terminal, tickets, agents, attribution and the MCP tools are used as they are.
 
     [ADR-0008, ADR-0035, Security]
 63. **Destructive actions and agents.** `vcs-history` (reset, rebase, deleting a branch or tag,
-    undo that takes a commit out of a branch), `remote-force`, `flows`, `forge-write` and
+    and the undos named below), `remote-force`, `flows`, `forge-write` and
     `vcs-config` are off for every agent until the person grants them per project; granting
     says what it exposes. The existing tools that rewrite history (`git_rebase`, the reset and
     drop actions of `git_commit_action`, delete of `git_branch_action`) move from `vcs-write` to
-    `vcs-history`; a grant file written before does not gain the new right. [Security]
+    `vcs-history`; a grant file written before does not gain the new right. **v3:** So do the
+    other ways to the same end: undo and edit-message of `git_commit_action`,
+    checkout_and_rebase of `git_branch_action`, and `git_pull` with `rebase` or `reset`.
+    Continuing or aborting a merge or cherry-pick with `git_rebase` rewrites nothing and stays
+    with `vcs-write`.
+    **v2:** For undo and redo `vcs-write` is enough only while all of this holds: the entry was
+    made by the same actor (the same agent in the same session, or the person); it is that
+    actor's newest entry on the references it moved, not counting entries already undone; no
+    remote-tracking reference contains a commit that would leave its branch; the branch still
+    points where the entry left it; and the undo is exact (behaviour 21) and keeps the changes
+    in the working tree. Everything else that can be undone at all needs `vcs-history` too, also a
+    redo that deletes a branch again. An entry of another actor stays refused for an agent with
+    any right (behaviour 64). **v4:** An undo or redo after which commits leave a branch together
+    with their changes (a merge, a rebase, a cherry-pick, a revert, a pull, and a reset made again)
+    is among what needs `vcs-history`; that of a stash, of a
+    switch and of a reset that only cut commits off is not. [Security]
 64. **Limits no right lifts.** An agent undoes only journal entries it made itself. No tool
     approves a flow, overwrites a protected branch, returns a token or removes a worktree that
     has changes. `git_flow` runs only a flow whose current text the person approved. Every call
@@ -372,7 +391,8 @@ terminal, tickets, agents, attribution and the MCP tools are used as they are.
 - **AK-5** Given a commit, a hard reset, a merge, a switch, a rebase, a deleted branch, a
   dropped stash and discarded lines, each made in Ferris IDEA, when each is undone, then every
   reference, the index and all tracked files equal the state before, byte for byte; redo gives
-  the state after.
+  the state after. **v3:** The index after the undo of a commit is that of behaviour 21: the
+  committed changes stay staged, and what was staged but not part of the commit stays as it was.
 - **AK-6** Given a journal entry and a later `git commit` in a terminal on the same branch, when
   undo of the entry is asked, then it is refused with the reason and no reference moves.
 - **AK-7** Given a commit contained in `origin/dev`, when its undo is asked, then the dialog of
@@ -406,7 +426,11 @@ terminal, tickets, agents, attribution and the MCP tools are used as they are.
 - **AK-17** Given the workspace, when every action of the views is done with the keyboard
   alone, then each is reachable, the focus is always visible, and a closed dialog returns it.
 - **AK-18** Given an agent without the new rights, then every changing call of behaviour 63 is
-  refused and logged; with `vcs-write` it undoes its own commit and not the person's.
+  refused and logged; with `vcs-write` it undoes its own commit and not the person's. **v2:** With
+  `vcs-write` alone these are refused and move nothing: the undo of its own commit that a
+  remote-tracking reference contains, of an entry with a newer one of its own on the same
+  reference, and the redo of a branch deletion; with `vcs-history` they work. The undo of an entry
+  of a person, of another agent, or of another session of the same agent is refused with either.
 - **AK-19** Given a remote project, then line staging and undo work on the host, no forge token
   is in any message to the host, and a `run` step starts only after approval on the person's
   computer.
@@ -441,9 +465,8 @@ forge sign-in, pipelines (M28.6) and pull requests (M28.7). The first five need 
 - Owner: should the checkbox of a whole file also write the index (pure staging: checkbox equals
   index everywhere)? This specification keeps today's checkbox (behaviour 11) to leave the
   Commit tool window as it is. Recommendation: keep; decide again after M28.3 is in use.
-- Owner: behaviour 63 takes reset, rebase and branch deletion away from agents that have
-  `vcs-write` today. Recommendation: do it (security first); agents working in their own
-  worktree get `vcs-history` for that worktree only, as a follow-up to SPEC-0053.
+- Behaviour 63 was decided on 2026-12-22 as recommended. Open as a follow-up to SPEC-0053: agents
+  working in their own worktree get `vcs-history` for that worktree only.
 - Owner: `forge-read` off by default means an agent cannot read a failed pipeline log until
   allowed. Recommendation: keep off; offer the grant in the place where the log is shown.
 - The list of protected branches beyond `main`, `master`, `release/*`: per project setting, or

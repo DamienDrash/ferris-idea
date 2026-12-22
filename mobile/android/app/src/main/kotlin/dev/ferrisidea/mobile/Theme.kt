@@ -1,6 +1,7 @@
 package dev.ferrisidea.mobile
 
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
@@ -11,6 +12,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
@@ -96,3 +98,20 @@ private fun scheme(p: Tokens.Palette, dark: Boolean): ColorScheme =
         surfaceContainerHigh = p.island,
         surfaceContainerHighest = p.island,
     )
+
+/** Material's buttons with the desktop's corners; theirs are pills whatever the theme's shapes. */
+@Composable
+internal fun Button(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    content: @Composable RowScope.() -> Unit,
+) = androidx.compose.material3.Button(onClick, modifier, enabled, shapes.small, content = content)
+
+@Composable
+internal fun OutlinedButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    content: @Composable RowScope.() -> Unit,
+) = androidx.compose.material3.OutlinedButton(onClick, modifier, enabled, shapes.small, content = content)

@@ -42,9 +42,9 @@ impl Repo {
     /// Path of hook `name` as Git resolves it (`core.hooksPath`, linked worktrees), if it exists and
     /// is executable.
     pub fn hook_path(&self, name: &str) -> Option<PathBuf> {
-        let dir = self.workdir()?;
+        let dir = self.for_git().ok()?;
         let out = Command::new("git")
-            .current_dir(dir)
+            .current_dir(&*dir)
             .args(["rev-parse", "--git-path", &format!("hooks/{name}")])
             .stdin(Stdio::null())
             .stderr(Stdio::null())
@@ -84,10 +84,15 @@ impl Repo {
         let Some(path) = self.hook_path(name) else {
             return Ok(None);
         };
-        let dir = self
-            .workdir()
-            .ok_or_else(|| GitError::Rejected("the repository has no working tree".into()))?;
-        Ok(Some(run_program(&path, name, args, env, dir, HOOK_TIMEOUT)))
+        let dir = self.for_git()?;
+        Ok(Some(run_program(
+            &path,
+            name,
+            args,
+            env,
+            &dir,
+            HOOK_TIMEOUT,
+        )))
     }
 }
 

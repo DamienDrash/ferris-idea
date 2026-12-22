@@ -505,18 +505,31 @@ fn serve(
             continue;
         }
         let mut length = 0usize;
+        let mut chunked = false;
         let mut header = String::new();
         while reader.read_line(&mut header).is_ok_and(|n| n > 2) {
             if let Some(v) = header.to_ascii_lowercase().strip_prefix("content-length:") {
                 length = v.trim().parse().unwrap_or(0);
             }
+            chunked |= header.eq_ignore_ascii_case("transfer-encoding: chunked\r\n");
             header.clear();
         }
         let mut body = vec![0u8; length];
         if length > 0 && std::io::Read::read_exact(&mut reader, &mut body).is_err() {
             continue;
         }
-        let raw = body;
+        let mut raw = body;
+        if chunked {
+            match workspaces::chunks(&mut reader) {
+                Some(whole) => raw = whole,
+                None => {
+                    if let Ok(mut st) = state.lock() {
+                        workspaces::cut_off(&mut st);
+                    }
+                    continue;
+                }
+            }
+        }
         let body: serde_json::Value =
             serde_json::from_slice(&raw).unwrap_or(serde_json::Value::Null);
         let request: Vec<&str> = line.split_whitespace().collect();
@@ -528,6 +541,16 @@ fn serve(
             r.push(format!("{method} {path}"));
         }
         let Ok(mut st) = state.lock() else { break };
+        if let Some(run) = workspaces::local(&mut st, (method, path), &body) {
+            drop(st);
+            let state = Arc::clone(&state);
+            std::thread::spawn(move || workspaces::run_local(stream, &state, run));
+            continue;
+        }
+        if path.starts_with("/images/load") {
+            workspaces::load(&mut st, &raw, &mut stream);
+            continue;
+        }
         if workspaces::answer(&mut st, (method, path), &body, &mut stream) {
             continue;
         }

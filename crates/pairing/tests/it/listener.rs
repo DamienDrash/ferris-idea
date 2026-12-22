@@ -581,6 +581,51 @@ fn ak9_sec3_revocation_closes_the_session_and_blocks_new_ones() {
     );
 }
 
+/// `SPEC-0321` v11 behaviour 19, AK-31: a device list that cannot be read ends the device
+/// sessions instead of skipping the check.
+#[test]
+fn ak31_an_unreadable_device_list_ends_the_device_sessions() {
+    let h = start(true, vec![Right::View], Timing::default(), false);
+    let (_t, store, id) = window_store();
+    pair(&h, &store, &id);
+    let mut s = open(&h, &store, &id);
+    assert!(s.connected());
+    let host_store = Store::open_file(Side::Serve, &h.state.join("remote")).unwrap();
+    let list = host_store.list_path();
+    let damaged = list.with_extension("damaged");
+    std::fs::write(&damaged, "this is [[ not a device list").unwrap();
+    std::fs::set_permissions(&damaged, std::fs::Permissions::from_mode(0o600)).unwrap();
+    std::fs::rename(&damaged, &list).unwrap();
+    assert!(host_store.devices().is_err());
+    assert!(wait(Duration::from_millis(1000), || {
+        s.pump(Duration::from_millis(10));
+        !s.connected()
+    }));
+    assert!(wait(Duration::from_millis(1000), || {
+        h.console
+            .lines
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|l| l.contains("device list cannot be read"))
+    }));
+    let audit = std::fs::read_to_string(h.state.join("remote/audit.jsonl")).unwrap_or_default();
+    assert!(
+        audit.lines().any(|l| l.contains("device.list_unreadable")),
+        "{audit}"
+    );
+    // No new connection. The handshake itself may finish; the listener then closes it.
+    let refused = match connect_known(&h.addr.to_string(), &store, &id, "laptop") {
+        Err(_) => true,
+        Ok(t) => {
+            let (c, _rx) = Connection::start(t);
+            c.call("session.ping", json!({}), Duration::from_secs(3))
+                .is_err()
+        }
+    };
+    assert!(refused);
+}
+
 #[test]
 fn ak10_sec7_loopback_only_unless_allowed() {
     let (_d, root) = scratch();

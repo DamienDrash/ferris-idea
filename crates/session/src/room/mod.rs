@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use crate::backend::SessionHandle;
+use crate::backend::{Right, SessionHandle};
 use crate::docs::{SetChange, StoreEvent, StoreRecord};
 use crate::hello::hex;
 use crate::ot::{Op, TextOp, text_hash};
@@ -171,6 +171,8 @@ struct Participant {
     away_since: Option<u64>,
     gone: bool,
     window: (u64, u32),
+    /// What the person's channel may do before the role narrows it (`SPEC-0323` v23 behaviour 98).
+    channel: Vec<Right>,
 }
 
 impl Participant {
@@ -944,7 +946,7 @@ impl Room {
                 .iter()
                 .map(|l| {
                     json!({
-                        "id": l.id, "role": l.role.name(), "audience": l.audience.name(),
+                        "id": l.id, "role": l.admits().name(), "audience": l.audience.name(),
                         "by": l.by, "created": l.created, "expires": l.end(),
                         "revoked": l.revoked, "live": self.meta.access.link_live(&l.id, now),
                     })
@@ -953,8 +955,14 @@ impl Room {
         )
     }
 
-    fn enter(&mut self, session: SessionHandle, admission: &Admission) {
+    /// `channel` are the rights of the session's channel; a session that is here already keeps
+    /// what it came with, because the role has narrowed it since.
+    fn enter(&mut self, session: SessionHandle, admission: &Admission, channel: &[Right]) {
         let sid = session.id().to_owned();
+        let channel = self
+            .participants
+            .get(&sid)
+            .map_or_else(|| channel.to_vec(), |p| p.channel.clone());
         let color = Sha256::digest(admission.person.id.as_bytes())[0] % 12;
         let client = session.client().to_owned();
         let p = Participant {
@@ -968,6 +976,7 @@ impl Room {
             away_since: None,
             gone: false,
             window: (0, 0),
+            channel,
         };
         self.by_client.insert(client, sid.clone());
         self.participants.insert(sid.clone(), p);
@@ -1016,10 +1025,18 @@ impl Room {
     fn need(&self, sid: &str, role: Role) -> Result<&Participant, RpcError> {
         let p = self.participant(sid)?;
         if p.role < role {
-            return Err(not_granted(format!(
-                "not granted: this needs the role {}",
-                role.name()
-            )));
+            let e = not_granted(format!("not granted: this needs the role {}", role.name()));
+            // The person holds the role and only this session does not act with it.
+            let held = self
+                .meta
+                .access
+                .role(&p.person.id)
+                .is_some_and(|r| r >= role);
+            let signed_in = p.person.id.starts_with(crate::backend::SIGNED_IN);
+            return Err(match held && signed_in {
+                true => e.hint(crate::backend::NEEDS_PASSKEY),
+                false => e,
+            });
         }
         Ok(p)
     }

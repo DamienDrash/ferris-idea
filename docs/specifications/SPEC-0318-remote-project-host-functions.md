@@ -1,6 +1,6 @@
 # SPEC-0318: Remote project — language servers, inspections, search, Git, terminal and running on the host
 
-- **Version:** 11 · **Date:** 2026-12-16 (v11: `lsp.highlights`, the usages of the symbol at a position in the document, behaviour 10 and window detail 8, AK-26); 2026-12-04 (v10: `remote_backend_call` on a disconnected remote project points to `remote_project_reconnect`, behaviour 29, AK-25); 2026-12-03 (v9: the shell of a terminal on a Windows host, behaviour 17a, AK-24); 2026-11-12 (v8: `search.text` searches the project's own sources, `include_non_project`, `files`, `not_searched`; behaviour 13, decision of the Project Owner of 2026-11-12; v7: `search.files` and `search.everywhere` list the project's own files, `include_non_project`, `recent`, `not_listed`; behaviour 14); 2026-11-09 (v6: merge, rebase, rename and delete of the Branches popup and the log's path filter on the host; section "Branches and the log's path filter (v6)"; v5: the remaining host actions — network Git, rollback, stash, the log's commit actions, the comments/strings filter, the preview of file and symbol hits, the Ports node; section "Remaining host actions (v5)". v4: `run.stop` asks the program to end first, as SPEC-0087 v4; v1 written before the observation of the reference's
+- **Version:** 12 · **Date:** 2026-12-22 (v12: a session without a right that runs programs starts none, behaviours 48 and 49, 39 corrected, AK-27, AK-28); 2026-12-16 (v11: `lsp.highlights`, the usages of the symbol at a position in the document, behaviour 10 and window detail 8, AK-26); 2026-12-04 (v10: `remote_backend_call` on a disconnected remote project points to `remote_project_reconnect`, behaviour 29, AK-25); 2026-12-03 (v9: the shell of a terminal on a Windows host, behaviour 17a, AK-24); 2026-11-12 (v8: `search.text` searches the project's own sources, `include_non_project`, `files`, `not_searched`; behaviour 13, decision of the Project Owner of 2026-11-12; v7: `search.files` and `search.everywhere` list the project's own files, `include_non_project`, `recent`, `not_listed`; behaviour 14); 2026-11-09 (v6: merge, rebase, rename and delete of the Branches popup and the log's path filter on the host; section "Branches and the log's path filter (v6)"; v5: the remaining host actions — network Git, rollback, stash, the log's commit actions, the comments/strings filter, the preview of file and symbol hits, the Ports node; section "Remaining host actions (v5)". v4: `run.stop` asks the program to end first, as SPEC-0087 v4; v1 written before the observation of the reference's
   remote development, like SPEC-0317 v1; the open points at the end are compared after it. v2: the
   window side of step 4 — the tool windows of a remote project and four protocol precisions; see
   "Window details fixed in v2" and "Protocol details" 5–8. v3: the window check of details 2–12,
@@ -54,7 +54,7 @@ machine, and nothing unauthenticated is exposed on either machine.
    such a request only once its own edits of that document are acknowledged (at most one round trip;
    typing never waits for it). [ADR-0026 §6]
 5. **Trust on the host:** `serve` runs in safe mode (SPEC-0278): a host project that the host's
-   trust list does not trust starts its language servers in their safe configuration and runs
+   trust list does not trust starts only the language servers SPEC-0278 behaviour 9 allows and runs
    none of its code (run configurations, terminals in its folder still open, Git hooks are skipped
    with a note). The window shows the trust banner for an untrusted host project; "Trust Project"
    sends `run.trust` (right `run`, audited), which adds the folder to the host's trust list. The
@@ -359,8 +359,10 @@ moves to the host. [GEN]
     process reads the repository's configuration, and that may name programs (hooks, filter and
     credential helpers, `core.fsmonitor`, an `ext::` remote). For a host project that is not trusted
     these methods are refused with the trust message and start nothing; the Git library's
-    `git.status`, `git.diff`, `git.log`, `git.show`, `git.branches` and `git.rollback` stay
-    available, because they run no process. Deviation from a local project in the
+    `git.status`, `git.diff`, `git.log`, `git.show`, `git.branches`, `git.commit_diff` and
+    `git.text_at` stay available, read as behaviour 49 says, and `git.rollback` does too.
+    (**v12:** up to v11 this said that they run no process. `git.status` ran the content filters of
+    the repository's configuration.) Deviation from a local project in the
     more secure direction: AGENTS.md rule 12. [SPEC-0278]
 
 ### Search
@@ -405,6 +407,31 @@ moves to the host. [GEN]
     is what the filter is for. Git library only: it needs no trust (behaviour 39). The log's path
     filter uses it. [SPEC-0086 v5 behaviour 10]
 
+### Who may start a program (v12)
+48. **Rights that run something.** Only a session with at least one of `run`, `debug`, `vcs-write`,
+    `push` and `agents` starts a program on the host; each of them runs programs anyway. A session
+    without (`view`, also with `edit`, `ports` or `ui`; viewers, commenters and guests of a room)
+    starts none, on any project, trusted or not:
+    - A document it opens starts no language server. The document follows a server that already runs,
+      and starts one as soon as a session with such a right has it open too.
+    - `lsp.*` questions are answered by a server that already runs for the project and the file's
+      language. Without one they are `unavailable`, saying that the server is not running and that
+      this session may not start programs. That is checked again at the one place where servers are
+      started, so a server that ends meanwhile is not started again. `lsp.status` and `lsp.inspect` need no server;
+      `lsp.status` may ask the host's own `rustup` for a path.
+    - The methods of behaviours 31 to 39 that start `git` are `not_granted`: `git.outgoing`,
+      `git.stashes`, `git.stash_files`, `git.patch`, `git.fixup_message`, `git.files_at`,
+      `git.worktree_changes` and `git.rebase_todo`.
+    [ADR-0025 §4, rule 12]
+49. **Reading a repository without its programs.** The reading methods that use the Git library
+    (`git.status`, `git.base`, `git.diff`, `git.log`, `git.show`, `git.branches`,
+    `git.commits_touching`, `git.commit_diff`, `git.text_at`) open the repository without any program
+    Git's configuration names, unless the project is trusted and the session has a right of
+    behaviour 48. Of the configuration only the sections that describe the repository are read, so an
+    unknown section counts as one that names a program. Two things look different then: a file that
+    goes through a content filter (Git LFS) is compared as it lies on the disk and may show as
+    modified, and a submodule shows as modified only when it is at another commit. [rule 12]
+
 ### Acceptance (v5)
 - **AK-15** (`crates/host`, in-process backend): fetch, pull and push against a bare repository in
   the test's folder; a rejected ref update reported; a credential the host lacks (a URL needing a
@@ -440,6 +467,14 @@ moves to the host. [GEN]
 - **AK-26 (v11)** In the test of AK-2: `lsp.highlights` on a call of `add` answers `found` with the
   declaration and the two calls. Window: SPEC-0317 AK-24 (Highlight Usages in File in a `local://`
   window, whose documents are the backend's).
+- **AK-27 (v12)** (`crates/host`, a test program of its own): with a repository, and a submodule in it,
+  whose configuration names a program wherever Git takes one, and a language server that leaves a
+  mark, a session with `view` and one with `view` and `edit` open a document and try every bound
+  method; no mark appears and the status names the changed file. With every right the marks appear.
+  A submodule at another commit is told.
+- **AK-28 (v12)** A viewer's hover is `unavailable` before anyone started the language server, answered
+  once a session with every right opened the document, and `unavailable` again after the server ended;
+  the server started once.
 
 ## Security (ADR-0025 section 9)
 - **SEC-1, SEC-3, SEC-6, SEC-12, SEC-13, SEC-15, SEC-16:** not applicable — this spec adds no

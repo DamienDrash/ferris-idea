@@ -180,7 +180,18 @@ pub(crate) trait Conn: Read + Write + Send {
     /// Sets the read timeout where the connection has one (streams look at their stop flag
     /// between reads); an SSH connection has none.
     fn read_timeout(&self, _t: Option<Duration>) {}
+    /// A writing half and a way to end the connection from another thread; `None` where the
+    /// connection has neither, so that no input is lost without a word.
+    fn handles(&self) -> Option<Handles> {
+        None
+    }
 }
+
+/// See [`Conn::handles`].
+pub(crate) type Handles = (
+    Box<dyn Write + Send>,
+    Box<dyn Fn(std::net::Shutdown) + Send + Sync>,
+);
 
 /// A connection over a Unix socket. When the other end closes only its writing half, as the
 /// forwarder of a virtual machine does, macOS sometimes does not wake a reader that already waits;
@@ -240,6 +251,15 @@ impl Conn for UnixConn {
     }
     fn read_timeout(&self, t: Option<Duration>) {
         self.limit.set(t);
+    }
+    fn handles(&self) -> Option<Handles> {
+        let (writer, end) = (self.stream.try_clone().ok()?, self.stream.try_clone().ok()?);
+        Some((
+            Box::new(writer),
+            Box::new(move |how| {
+                let _ = end.shutdown(how);
+            }),
+        ))
     }
     fn split(self: Box<Self>) -> (Box<dyn Read + Send>, Box<dyn Write + Send>) {
         match self.stream.try_clone() {
@@ -704,7 +724,7 @@ impl DockerHost {
     }
 
     /// Creates an exec in container `id` (`SPEC-0240`).
-    fn exec_create(
+    pub(crate) fn exec_create(
         &self,
         id: &str,
         command: &[String],
@@ -978,7 +998,7 @@ pub(crate) fn message(body: &[u8]) -> String {
 
 /// Reads the answer's head of an exec start byte by byte, so no byte of the stream is taken with
 /// it; an error status with the engine's message.
-fn read_upgrade_head(conn: &mut dyn Conn) -> Result<Vec<u8>, DockerError> {
+pub(crate) fn read_upgrade_head(conn: &mut dyn Conn) -> Result<Vec<u8>, DockerError> {
     let mut head = Vec::new();
     let mut byte = [0u8; 1];
     while !head.ends_with(b"\r\n\r\n") {

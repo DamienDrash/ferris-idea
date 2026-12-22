@@ -16,30 +16,30 @@ struct LocalEditorView: View {
     @State private var modified = false
     @State private var conflict = false
     @State private var finding = false
+    @State private var marks = FindMarks()
     @State private var history = false
 
     var body: some View {
         VStack(spacing: 0) {
             EditorBar(file: file) { actions }
+            LargeFileNote(text: typed.text)
+            if finding, editor != nil {
+                FindBar(text: typed.text, marks: $marks, editable: true, apply: replaced) { finding = false }
+            }
             if editor != nil {
-                TextEditor(text: $typed.text)
-                    .font(Theme.mono(.body))
-                    .autocorrectionDisabled()
-                    .textInputAutocapitalization(.never)
-                    .accessibilityIdentifier("editor")
-                    .foregroundStyle(Theme.editorText)
-                    .scrollContentBackground(.hidden)
-                    .background(Theme.editorBackground)
-                    .editorFocus()
-                    .onChange(of: typed.text) {
-                        guard typed.pending else { return }
-                        modified = true
-                        pause?.cancel()
-                        pause = Task {
-                            try? await Task.sleep(for: .milliseconds(300))
-                            if !Task.isCancelled { await flush() }
-                        }
+                CodeEditor(
+                    text: $typed.text, path: path, line: file.line, marks: marks, focused: { shell.hide() },
+                    caret: { shell.carets[path] = $0 }, command: command
+                )
+                .onChange(of: typed.text) {
+                    guard typed.pending else { return }
+                    modified = true
+                    pause?.cancel()
+                    pause = Task {
+                        try? await Task.sleep(for: .milliseconds(300))
+                        if !Task.isCancelled { await flush() }
                     }
+                }
             } else {
                 ScrollView {
                     Text(other ?? "")
@@ -53,6 +53,9 @@ struct LocalEditorView: View {
         // Off the screen the app may be suspended: hand over what was typed before that.
         .onChange(of: phase) { _, now in if now == .background { Task { await flush() } } }
         .onChange(of: modified) { _, now in shell.mark(path, modified: now) }
+        .onChange(of: shell.diskChanges) {
+            if shell.changedPaths.contains(path) { Task { await diskChanged() } }
+        }
         .safeAreaInset(edge: .top) {
             if let error = model.error {
                 Text(error).foregroundStyle(Theme.error).font(.footnote).padding(.horizontal)
@@ -65,7 +68,7 @@ struct LocalEditorView: View {
             Button("Reload") { Task { await reload() } }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Another app changed or removed the file since it was opened.")
+            Text("The file was changed or removed since it was opened.")
         }
         .confirmationDialog(
             "Unsaved changes in \(file.name)", isPresented: shell.closing(path),
@@ -78,14 +81,6 @@ struct LocalEditorView: View {
             }
             Button("Discard", role: .destructive) { shell.close(path) }
             Button("Cancel", role: .cancel) {}
-        }
-        .sheet(isPresented: $finding) {
-            if let editor {
-                FindReplaceSheet(editor: editor) { now in
-                    typed.show(now)
-                    await refreshModified()
-                }
-            }
         }
         .sheet(isPresented: $history) {
             LocalHistorySheet(project: project, path: path) { id in
@@ -106,13 +101,39 @@ struct LocalEditorView: View {
             Button("Undo") { Task { await step(undo: true) } }
             Button("Redo") { Task { await step(undo: false) } }
             Button("Save") { Task { await save(overwrite: false) } }
+            Button { finding.toggle() } label: { Icon("search", size: 20) }
+                .accessibilityLabel("Find and replace")
+                .accessibilityIdentifier("find")
             Menu {
-                Button("Find and replace") { finding = true }
                 Button("Local history") { history = true }
             } label: {
                 Icon("more", size: 20)
             }
             .accessibilityLabel("More")
+        }
+    }
+
+    /// Ctrl and a letter from the key bar, as in the desktop keymap (behaviour 13).
+    private func command(_ key: Character) {
+        switch key {
+        case "z": Task { await step(undo: true) }
+        case "y": Task { await step(undo: false) }
+        case "s": Task { await save(overwrite: false) }
+        case "f": finding = true
+        default: break
+        }
+    }
+
+    /// A replace of the find bar, as one undo step.
+    private func replaced(_ now: String) {
+        let from = typed.text
+        pause?.cancel()
+        Task {
+            // What was typed before stays a step of its own.
+            guard await flush(), typed.text == from else { return }
+            typed.text = now
+            modified = true
+            await flush()
         }
     }
 
@@ -172,68 +193,21 @@ struct LocalEditorView: View {
         return false
     }
 
-    private func reload() async {
-        guard let editor else { return }
-        if let now = await model.run({ try editor.reload() }) { typed.show(now) }
+    /// The file was written behind the editor: shown again, or, with unsaved changes, asked.
+    private func diskChanged() async {
+        pause?.cancel()
+        await flush()
         await refreshModified()
+        if modified || typed.pending { conflict = true } else { await reload(keepTyped: true) }
     }
-}
 
-/// Find in the editor's text and replace every match as one undo step, unsaved (v7 b. 50).
-struct FindReplaceSheet: View {
-    @EnvironmentObject private var model: AppModel
-    @Environment(\.dismiss) private var dismiss
-    let editor: LocalEditor
-    let replaced: (String) async -> Void
-    @State private var query = ""
-    @State private var replacement = ""
-    @State private var matchCase = false
-    @State private var matches: [SearchMatch] = []
-
-    var body: some View {
-        NavigationStack {
-            PanelList {
-                TextField("Find", text: $query)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                TextField("Replace with", text: $replacement)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                Toggle("Match case", isOn: $matchCase)
-                Section("\(matches.count) matches") {
-                    ForEach(Array(matches.prefix(100).enumerated()), id: \.offset) { _, m in
-                        Text("\(m.line):\(m.column)  \(m.text)").font(Theme.mono(.caption))
-                            .lineLimit(1)
-                    }
-                }
-            }
-            .navigationTitle("Find and replace")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Replace all") { Task { await replaceAll() } }
-                        .disabled(matches.isEmpty)
-                }
-            }
-            .task(id: "\(query)\u{0}\(matchCase)") { await find() }
+    /// `keepTyped`: nobody asked, so what was typed meanwhile stays.
+    private func reload(keepTyped: Bool = false) async {
+        guard let editor else { return }
+        if let now = await model.run({ try editor.reload() }), !(keepTyped && typed.pending) {
+            typed.show(now)
         }
-    }
-
-    private func find() async {
-        let (editor, query, matchCase) = (editor, query, matchCase)
-        matches = await Task.detached { editor.find(query: query, caseSensitive: matchCase) }.value
-    }
-
-    private func replaceAll() async {
-        let (editor, query, with, matchCase) = (editor, query, replacement, matchCase)
-        guard
-            await model.run({
-                try editor.replaceAll(query: query, replacement: with, caseSensitive: matchCase)
-            }) != nil
-        else { return }
-        await replaced(await Task.detached { editor.text() }.value)
-        dismiss()
+        await refreshModified()
     }
 }
 

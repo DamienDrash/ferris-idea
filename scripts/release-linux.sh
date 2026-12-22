@@ -1,7 +1,7 @@
 #!/bin/sh
 # Builds the Linux packages of Ferris IDEA (SPEC-0354): release build, then a portable archive
 # (.tar.gz), an AppImage and a Debian package (.deb) for the machine's architecture (x86_64 or
-# aarch64), their checks, a SHA-256 checksum list and a detached signature of that list.
+# aarch64), the archive of the headless server ferris-idea-serve, their checks, a SHA-256 checksum list and a detached signature of that list.
 #
 # It uploads nothing and publishes nothing: publishing the packages is a separate step that needs
 # the project owner's approval (GO-4). It talks only to the pinned tools' release places and to
@@ -297,10 +297,14 @@ triple=$(rustc -vV | sed -n 's/^host: //p')
 cargo_home="${CARGO_HOME:-$HOME/.cargo}"
 cargo_home=$(cd "$cargo_home" && pwd -P)
 case "$src$cargo_home" in *\"* | *\\*) fail "the source or Cargo folder has a quote or backslash in its name" ;; esac
-cargo build --release --locked -p ferris-idea \
-  --config "target.$triple.rustflags=[\"--remap-path-prefix=$src=/build/ferris-idea\", \"--remap-path-prefix=$cargo_home=/build/cargo\"]"
+rustflags="target.$triple.rustflags=[\"--remap-path-prefix=$src=/build/ferris-idea\", \"--remap-path-prefix=$cargo_home=/build/cargo\"]"
+cargo build --release --locked -p ferris-idea --config "$rustflags"
 bin="$target/release/ferris-idea"
 [ -x "$bin" ] || fail "$bin was not built"
+# A build of its own, so that no feature of the desktop application is unified into the server.
+cargo build --release --locked -p ferris-idea-serve --config "$rustflags"
+serve_bin="$target/release/ferris-idea-serve"
+[ -x "$serve_bin" ] || fail "$serve_bin was not built"
 
 # Only the script's own working folder is replaced; other files in --out stay.
 work="$out/work-$arch"
@@ -374,6 +378,30 @@ tarball="$out/$name$sfx.tar.gz"
 mkdir -p "$work/check-tar"
 tar -xzf "$tarball" -C "$work/check-tar"
 [ "$("$work/check-tar/$name/bin/ferris-idea" --version)" = "$said" ] || fail "the unpacked archive's binary does not start"
+
+# Server archive (behaviour 10a): for self-hosting, without the window.
+step "server archive"
+serve_name="ferris-idea-serve-$version-linux-$arch"
+s="$work/serve/$serve_name"
+mkdir -p "$s/bin"
+strip --strip-all -o "$s/bin/ferris-idea-serve" "$serve_bin"
+for lib in $(readelf -d "$s/bin/ferris-idea-serve" | sed -n 's/.*Shared library: \[\(.*\)\]/\1/p'); do
+  case "$lib" in
+    libc.so.6 | libm.so.6 | libdl.so.2 | libpthread.so.0 | librt.so.1 | libutil.so.1 | ld-linux-*.so.*) ;;
+    libgcc_s.so.1 | libstdc++.so.6) ;;
+    *) fail "the server links to $lib (SPEC-0354 behaviour 10a)" ;;
+  esac
+done
+cp packaging/server/README.md packaging/server/selfhost.toml LICENSE.md NOTICE THIRD-PARTY-NOTICES.md "$s/"
+cp -R LICENSES "$s/LICENSES"
+find "$s" -type d -exec chmod 755 {} +
+find "$s" -type f -exec chmod 644 {} +
+chmod 755 "$s/bin/ferris-idea-serve"
+stamp "$work/serve"
+serve_tarball="$out/$serve_name$sfx.tar.gz"
+(cd "$work/serve" && tar --sort=name --mtime="@$SOURCE_DATE_EPOCH" --owner=0 --group=0 --numeric-owner \
+  --format=gnu -cf - "$serve_name") | gzip -n -9 >"$serve_tarball"
+scripts/packaging/check-serve-archive.sh "$serve_tarball" "$version" || fail "the server archive does not check"
 
 # Debian package (behaviour 12).
 step "Debian package"
@@ -469,7 +497,7 @@ check_zsync "$appimage" "$zsync"
 # Checksums and signature (behaviour 14).
 step "checksums"
 sums="$out/ferris-idea-$version-linux-$arch$sfx.sha256"
-(cd "$out" && for f in "$(basename "$tarball")" "$(basename "$appimage")" "$(basename "$zsync")" "$(basename "$deb")"; do
+(cd "$out" && for f in "$(basename "$tarball")" "$(basename "$serve_tarball")" "$(basename "$appimage")" "$(basename "$zsync")" "$(basename "$deb")"; do
   printf '%s  %s\n' "$(sha256 "$f")" "$f"
 done) | LC_ALL=C sort -k2 >"$sums"
 if [ "$unsigned" = 0 ]; then
@@ -480,7 +508,7 @@ rm -rf "$work"
 
 step "done"
 printf 'Ferris IDEA %s for Linux %s from commit %s (%s)\n' "$version" "$arch" "$commit" "$tag_note"
-for f in "$tarball" "$appimage" "$zsync" "$deb" "$sums"; do
+for f in "$tarball" "$serve_tarball" "$appimage" "$zsync" "$deb" "$sums"; do
   printf '  %-48s %10s bytes  %s\n' "$(basename "$f")" "$(file_size "$f")" "$(sha256 "$f")"
 done
 if [ "$unsigned" = 0 ]; then

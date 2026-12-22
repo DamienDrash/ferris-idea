@@ -7,12 +7,15 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import uniffi.ferris_idea_mobile.LocalProject
 import uniffi.ferris_idea_mobile.MobileCore
+import uniffi.ferris_idea_mobile.MobileException
 import uniffi.ferris_idea_mobile.PairedHostInfo
 import uniffi.ferris_idea_mobile.PairingInProgress
 import uniffi.ferris_idea_mobile.Reconnection
@@ -33,46 +36,21 @@ sealed interface Screen {
     data class Digits(val pairing: PairingInProgress) : Screen
 
     /**
-     * A project; `tab` is Files, Search, Run, Git, Shell (the terminal) or Debug; `folders` is the path from the project's root
-     * to the folder shown, `file` an open file. `name` is read once: the project's calls lock its
-     * session while a request runs.
+     * A project on the host. `name` is read once: the project's calls lock its session while a
+     * request runs. `shell` holds its open files and tool windows (SPEC-0382 behaviour 5).
      */
     data class Files(
         val project: RemoteProject,
         val name: String,
-        val tab: Tab = Tab.FILES,
-        val folders: List<String> = listOf("."),
-        val file: String? = null,
-        val line: UInt? = null,
+        val shell: Shell = Shell(project, name),
     ) : Screen
 
-    /**
-     * A project on the phone itself (SPEC-0326 v9 behaviour 59): `folders` from its root (`""`) to
-     * the folder shown, `file` an open file.
-     */
+    /** A project on the phone itself (SPEC-0326 v9 behaviour 59). */
     data class Local(
         val project: LocalProject,
         val name: String,
-        val tab: LocalTab = LocalTab.FILES,
-        val folders: List<String> = listOf(""),
-        val file: String? = null,
-        val line: UInt? = null,
+        val shell: Shell = Shell(null, name),
     ) : Screen
-}
-
-enum class LocalTab(val label: String) {
-    FILES("Files"),
-    SEARCH("Search"),
-    RUN("Run"),
-}
-
-enum class Tab(val label: String) {
-    FILES("Files"),
-    SEARCH("Search"),
-    RUN("Run"),
-    GIT("Git"),
-    TERMINAL("Shell"),
-    DEBUG("Debug"),
 }
 
 /** The app's state. Calls into the core block, so they run on the IO dispatcher. */
@@ -97,11 +75,16 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     /** Beside the projects, never in one (behaviour 41). */
     private val historyFolder = File(application.filesDir, "LocalHistory").path
 
-    /** The open editor asks before it is left with unsaved changes (v4 behaviour 26). */
-    var leaveEditor: (() -> Boolean)? = null
+    /** Each open editor's way to hand what was typed to the core at once, by its path. */
+    val handOver = mutableMapOf<String, suspend () -> Boolean>()
 
-    /** The open editor hands what was typed to the core, without waiting for a pause in typing. */
-    var handOver: (suspend () -> Boolean)? = null
+    /** The host answered the last call (the status line, SPEC-0382 behaviour 5). */
+    var connected by mutableStateOf(true)
+        private set
+
+    /** How long the host's last call took, in milliseconds (SPEC-0382 behaviour 5). */
+    var latency by mutableStateOf<Int?>(null)
+        private set
 
     val vault = KeystoreVault(application)
     val core: MobileCore = MobileCore(vault, deviceName(application))
@@ -116,19 +99,29 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             }
     }
 
-    /** Runs `work` off the main thread; a failure is shown and `null` returned. */
-    suspend fun <T> run(work: () -> T): T? {
-        busy = true
+    /**
+     * Runs `work` off the main thread; a failure is shown and `null` returned. A `quiet` call, which
+     * hands over what was typed or waits for output, shows no spinner and is no measure of latency.
+     */
+    suspend fun <T> run(quiet: Boolean = false, work: () -> T): T? {
+        if (!quiet) busy = true
         error = null
+        val start = System.nanoTime()
         return try {
-            withContext(Dispatchers.IO) { work() }
+            withContext(Dispatchers.IO) { work() }.also {
+                if (screen is Screen.Files) {
+                    if (!quiet) latency = ((System.nanoTime() - start) / 1_000_000).toInt()
+                    connected = true
+                }
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            if (e is MobileException.Disconnected) connected = false
             error = describe(e)
             null
         } finally {
-            busy = false
+            if (!quiet) busy = false
         }
     }
 
@@ -180,7 +173,13 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     /** Opens the folder the host serves; nothing to type (v4 behaviour 14). */
     suspend fun open(address: String) {
         val project = run { core.openProject(address, "") } ?: return
-        screen = Screen.Files(project, withContext(Dispatchers.IO) { project.name() })
+        screen =
+            withContext(Dispatchers.IO) {
+                val name = project.name()
+                Screen.Files(project, name, Shell(project, name, project.address(), project.rights().toSet()))
+            }
+        connected = true
+        latency = null
         refreshHosts()
     }
 
@@ -236,6 +235,18 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         refreshHosts()
     }
 
+    /** Closes the project shown, then opens another one, if any (the header's project widget). */
+    fun leaveProject(open: suspend () -> Unit) {
+        viewModelScope.launch {
+            when (val s = screen) {
+                is Screen.Files -> close(s.project)
+                is Screen.Local -> closeLocal()
+                else -> {}
+            }
+            open()
+        }
+    }
+
     /** One step back; `false` when there is nothing to go back to. */
     fun back(): Boolean {
         when (val s = screen) {
@@ -246,28 +257,8 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             }
             is Screen.Scan -> screen = Screen.Pair
             is Screen.Files ->
-                when {
-                    s.file != null -> {
-                        if (leaveEditor?.invoke() == false) return true
-                        screen = s.copy(file = null, line = null)
-                    }
-                    s.tab != Tab.FILES -> screen = s.copy(tab = Tab.FILES)
-                    s.folders.size > 1 -> screen = s.copy(folders = s.folders.dropLast(1))
-                    else -> {
-                        screen = Screen.Pair
-                        Thread { s.project.disconnect(); s.project.close() }.start()
-                    }
-                }
-            is Screen.Local ->
-                when {
-                    s.file != null -> {
-                        if (leaveEditor?.invoke() == false) return true
-                        screen = s.copy(file = null, line = null)
-                    }
-                    s.tab != LocalTab.FILES -> screen = s.copy(tab = LocalTab.FILES)
-                    s.folders.size > 1 -> screen = s.copy(folders = s.folders.dropLast(1))
-                    else -> closeLocal()
-                }
+                if (!s.shell.back()) s.shell.leave { leaveProject {} }
+            is Screen.Local -> if (!s.shell.back()) s.shell.leave { leaveProject {} }
         }
         error = null
         return true

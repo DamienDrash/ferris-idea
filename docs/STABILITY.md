@@ -1,8 +1,8 @@
 # Stability from 1.0
 
-**Status:** proposed · 2026-11-17 · takes effect with the 1.0 release
-([CONTENT_STYLE_GUIDE §5](design/CONTENT_STYLE_GUIDE.md#5-project-maturity)). Until then Ferris IDEA is
-`0.x`, and nothing on this page is a promise.
+**Status:** in effect since version 1.0 (2026-11-17,
+[CONTENT_STYLE_GUIDE §5](design/CONTENT_STYLE_GUIDE.md#5-project-maturity)) · notice period changed on
+2026-12-22. What version 2.0 keeps and changes is planned in [ADR-0046](adr/0046-version-2-0.md).
 
 This page lists what Ferris IDEA keeps working from 1.0 on: the command line, the MCP tools and their
 rights, the HTTP transport, and the files you write or share. It also lists what may change at any
@@ -19,9 +19,13 @@ time. It was derived from the code and specifications on `main` at commit `a5398
 - **Internal** means: no promise. It may change or disappear in any version without a note.
 - **Removing or changing a stable interface incompatibly** needs a new major version. Before that,
   a released minor version marks it deprecated, and it keeps working until the next major version
-  and for at least 90 days after that release: the changelog names
+  and for at least twelve months after that release: the changelog names
   it under *Changed* with the word "Deprecated" and the replacement, and a deprecated MCP tool or
   argument says so in its description.
+- **Capability ids** (`ferris-idea capabilities`) follow the rule of their registry
+  ([SPEC-0361](specifications/SPEC-0361-capability-registry.md) behavior 18): a replaced id is answered
+  with a note until the day the note names, at least 180 days, and may go in the first version cut
+  after that day. MCP tool names are not affected.
 - **Security fixes may tighten a stable interface** in any version: refuse an input, require a
   right, or narrow a default. The changelog lists such a change under *Security* with what to do.
 - Human-readable text is not an interface: messages, hints, refusal wording, `--help`-style usage
@@ -97,7 +101,8 @@ tool leaves this list when its description drops the word and the changelog says
 
 - The workspace rights by name and meaning: `run`, `http`, `debug`, `remote`, `ssh`, `trust`,
   `write`, `vcs-write`, `quit`, `terminal-read`, `ports`, `ui`, `secret-read`, `settings`,
-  `recent-projects`, `agents` (`crates/core/src/permissions.rs`).
+  `recent-projects`, `agents` (`crates/core/src/permissions.rs`). Since 2026-12-22 rewriting Git
+  history needs `vcs-history` in addition to `vcs-write` (SPEC-0053 v16, a security change).
 - The database permissions per connection and target: `read-schema`, `read-data`, `modify-data`,
   `modify-schema`; nothing granted by default.
 - Grants live only in `agent-permissions.toml` in your settings folder, with `[[workspace]]` and

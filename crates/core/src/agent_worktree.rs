@@ -117,8 +117,23 @@ fn text(path: &Path) -> Result<&str, String> {
         .ok_or_else(|| format!("{} is not valid UTF-8", path.display()))
 }
 
-/// The workspace with links resolved, and the top of its working tree.
+/// The workspace with links resolved, and the top of its working tree; refused in safe mode,
+/// where Git could start programs the repository names (`SPEC-0278` v6 behaviour 5b).
 fn locate(workspace: &Path) -> Result<(PathBuf, PathBuf), String> {
+    require_trusted(workspace)?;
+    find_top(workspace)
+}
+
+fn require_trusted(dir: &Path) -> Result<(), String> {
+    if crate::trust::allows_project_code(dir) {
+        Ok(())
+    } else {
+        Err(crate::trust::git_refusal(dir))
+    }
+}
+
+/// [`locate`] whatever the trust: finding the top starts nothing the repository names.
+fn find_top(workspace: &Path) -> Result<(PathBuf, PathBuf), String> {
     let ws = workspace
         .canonicalize()
         .map_err(|e| format!("{}: {e}", workspace.display()))?;
@@ -254,6 +269,7 @@ pub fn changes_since(dir: &Path, base: &str) -> Result<Changes, String> {
     if !(base.len() == 40 || base.len() == 64) || !base.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(format!("{base:?} is no full commit id"));
     }
+    require_trusted(dir)?;
     let numstat = git(dir, &["diff", "--numstat", "--no-renames", base, "--"])?;
     let mut files: Vec<FileChange> = numstat
         .lines()
@@ -357,7 +373,7 @@ fn changed_files(ws: &Path, wt: &Path) -> Result<usize, String> {
 
 /// Whether the workspace lies in a Git repository.
 pub fn in_repository(workspace: &Path) -> bool {
-    locate(workspace).is_ok()
+    find_top(workspace).is_ok()
 }
 
 /// Whether the name `name` is taken: its folder or its branch exists (behaviour 28).

@@ -373,24 +373,42 @@ impl TurnChanges {
     /// files without recorded content are named only.
     pub fn diff(&self) -> String {
         let mut out = String::new();
-        for f in &self.files {
-            let part = if f.binary {
-                format!("Binary or unrecorded file {} ({:?})\n", f.path, f.kind)
-            } else {
-                let s = |x: &Option<Vec<u8>>| {
-                    x.as_deref()
-                        .map(|b| String::from_utf8_lossy(b).into_owned())
-                        .unwrap_or_default()
-                };
-                unified_diff(&f.path, &s(&f.before), &s(&f.after))
-            };
-            if out.len() + part.len() > DIFF_BYTES {
+        for part in self.file_diffs() {
+            let Some(part) = part else {
                 out.push_str("… (diff cut at the size limit)\n");
                 break;
-            }
+            };
             out.push_str(&part);
         }
         out
+    }
+
+    /// The diff of each file, in the order of `files`; `None` from the file on that would pass the
+    /// size limit of them all (`SPEC-0326` v12 behaviour 74).
+    pub fn file_diffs(&self) -> Vec<Option<String>> {
+        let mut size = 0;
+        let mut full = false;
+        self.files
+            .iter()
+            .map(|f| {
+                if full {
+                    return None;
+                }
+                let part = if f.binary {
+                    format!("Binary or unrecorded file {} ({:?})\n", f.path, f.kind)
+                } else {
+                    let s = |x: &Option<Vec<u8>>| {
+                        x.as_deref()
+                            .map(|b| String::from_utf8_lossy(b).into_owned())
+                            .unwrap_or_default()
+                    };
+                    unified_diff(&f.path, &s(&f.before), &s(&f.after))
+                };
+                size += part.len();
+                full = size > DIFF_BYTES;
+                (!full).then_some(part)
+            })
+            .collect()
     }
 
     /// Marks every file no edit call of the agent named (`edited`, paths relative to the

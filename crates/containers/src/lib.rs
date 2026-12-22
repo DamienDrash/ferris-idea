@@ -11,6 +11,7 @@
 //! describe and debug containers ([`kube_more`], [`yaml`]). `SPEC-0371` reads `devcontainer.json`
 //! into a hardened start plan ([`devcontainer`]).
 
+pub mod channel;
 pub mod compose;
 pub mod details;
 pub mod devcontainer;

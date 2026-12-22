@@ -16,6 +16,10 @@ use crate::{HostOptions, add, backend_of, internal, invalid, text};
 const MAX_TOUCHING: usize = 5000;
 
 pub(crate) fn git_error(e: ferris_idea_vcs::GitError) -> RpcError {
+    if let ferris_idea_vcs::GitError::SafeMode(why) = e {
+        return RpcError::new(ErrorCode::Denied, why)
+            .hint("trust the host project with run.trust (the window's trust banner)");
+    }
     let s = e.to_string();
     if s.contains("not a Git repository") || s.contains("NotARepository") {
         RpcError::new(ErrorCode::NotFound, s).hint("the host project is not in a Git repository")
@@ -27,10 +31,29 @@ pub(crate) fn git_error(e: ferris_idea_vcs::GitError) -> RpcError {
 /// The repository of the project and the project's path inside its working tree (`""` when the
 /// project is the working tree).
 pub(crate) fn open(backend: &Backend) -> Result<(Repo, PathBuf, String), RpcError> {
+    open_as(backend, false)
+}
+
+/// [`open`] for a method that only reads: without the programs the repository's configuration names,
+/// unless the project is trusted and the session may start programs (`SPEC-0318` v12 behaviour 49).
+pub(crate) fn open_to_read(
+    call: &ferris_idea_session::Call,
+) -> Result<(Repo, PathBuf, String), RpcError> {
+    let own_programs =
+        crate::may_start_programs(call) && ferris_idea_core::trust::allows_project_code(&call.root);
+    open_as(&backend_of(call)?, !own_programs)
+}
+
+fn open_as(backend: &Backend, reading: bool) -> Result<(Repo, PathBuf, String), RpcError> {
     let root = backend
         .root()
         .ok_or_else(|| RpcError::new(ErrorCode::Unavailable, "no workspace"))?;
-    let repo = Repo::discover(&root).map_err(git_error)?;
+    let repo = if reading {
+        Repo::discover_reading(&root)
+    } else {
+        Repo::discover(&root)
+    }
+    .map_err(git_error)?;
     let work = repo
         .workdir()
         .and_then(|w| std::fs::canonicalize(w).ok())
@@ -89,14 +112,14 @@ pub(crate) fn out<T: serde::Serialize>(value: T, prefix: &str) -> Result<Value, 
 fn open_doc(call: &ferris_idea_session::Call) -> Result<(Repo, String, String), RpcError> {
     let doc = ferris_idea_session::paths::check_relative(text(&call.params, "path")?)?;
     crate::resolve(&call.root, &doc)?;
-    let (repo, _, prefix) = open(&backend_of(call)?)?;
+    let (repo, _, prefix) = open_to_read(call)?;
     Ok((repo, prefix, doc))
 }
 
 /// Binds `git.*` and the watcher of `git.changed`.
 pub fn bind(backend: &Backend, options: &HostOptions) {
     add(backend, "git", "git.status", Right::View, false, |call| {
-        let (repo, _, prefix) = open(&backend_of(call)?)?;
+        let (repo, _, prefix) = open_to_read(call)?;
         let status = repo.status().map_err(git_error)?;
         let branch = repo.current_branch().map_err(git_error)?;
         Ok(json!({ "branch": branch, "files": out(status, &prefix)? }))
@@ -114,7 +137,7 @@ pub fn bind(backend: &Backend, options: &HostOptions) {
         Ok(json!({ "path": doc, "rows": out(rows, &prefix)? }))
     });
     add(backend, "git", "git.log", Right::View, false, |call| {
-        let (repo, _, prefix) = open(&backend_of(call)?)?;
+        let (repo, _, prefix) = open_to_read(call)?;
         let limit = call.params["limit"].as_u64().unwrap_or(50).min(1000) as usize;
         let log = match call.params["branch"].as_str() {
             Some(b) => repo.log_from(b, limit),
@@ -131,7 +154,7 @@ pub fn bind(backend: &Backend, options: &HostOptions) {
         Right::View,
         false,
         |call| {
-            let (repo, _, prefix) = open(&backend_of(call)?)?;
+            let (repo, _, prefix) = open_to_read(call)?;
             let list = |key: &str| {
                 call.params[key]
                     .as_array()
@@ -156,7 +179,7 @@ pub fn bind(backend: &Backend, options: &HostOptions) {
         },
     );
     add(backend, "git", "git.show", Right::View, false, |call| {
-        let (repo, _, prefix) = open(&backend_of(call)?)?;
+        let (repo, _, prefix) = open_to_read(call)?;
         let id = text(&call.params, "id")?;
         if id.starts_with('-') || id.contains(['\n', ' ']) {
             return Err(invalid("`id` is not a revision"));
@@ -167,7 +190,7 @@ pub fn bind(backend: &Backend, options: &HostOptions) {
         Ok(details)
     });
     add(backend, "git", "git.branches", Right::View, false, |call| {
-        let (repo, _, prefix) = open(&backend_of(call)?)?;
+        let (repo, _, prefix) = open_to_read(call)?;
         out(repo.branches().map_err(git_error)?, &prefix)
     });
     add(
@@ -264,7 +287,7 @@ fn watch(backend: &Backend, options: &HostOptions) {
                 if b.sessions() == 0 {
                     continue;
                 }
-                let Ok((repo, root, _)) = open(&b) else {
+                let Ok((repo, root, _)) = open_as(&b, true) else {
                     continue;
                 };
                 let now = stamp(&root.join(repo.git_dir()));

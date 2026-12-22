@@ -131,7 +131,7 @@ fn members_watch_runs_and_shared_terminals_and_only_runners_act() {
             .unwrap()
             .to_owned()
     };
-    let (viewer_link, editor_link, runner_link) = (link("viewer"), link("editor"), link("runner"));
+    let (viewer_link, editor_link) = (link("viewer"), link("editor"));
     let anon = call(
         &own,
         "room.share",
@@ -146,7 +146,14 @@ fn members_watch_runs_and_shared_terminals_and_only_runners_act() {
     };
     let mut viewer = join("vera", json!(viewer_link));
     let editor = join("eddie", json!(editor_link));
-    let runner = join("rita", json!(runner_link));
+    let _editor_too = join("rita", json!(editor_link));
+    let role = json!({"person": "device:rita", "role": "runner"});
+    call(&own, "room.set_role", role).unwrap();
+    let runner = open(&b, &dir, Some("rita"));
+    assert_eq!(
+        call(&runner, "room.join", json!({})).unwrap()["role"],
+        "runner"
+    );
     let mut guest = join("visitor", anon);
     let viewer_rx = viewer.listen_host("room.");
     let guest_rx = guest.listen_host("room.");

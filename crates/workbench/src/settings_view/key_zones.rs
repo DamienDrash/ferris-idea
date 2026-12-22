@@ -1,0 +1,330 @@
+//! Where the keys of the Settings dialog go (`SPEC-0388` behaviours 27, 29, 67, 69, 70): Tab and
+//! Shift+Tab move between the search, the page list, the rows of the page and the header's
+//! buttons and never change the page; Enter and Down in the search hand the keys to the first
+//! hit and never press it; the selected row rolls into view after a key.
+
+use gpui::{Context, Modifiers, Window, prelude::*, px};
+
+use super::{
+    AI_COMPLETION_ENDPOINT, AI_COMPLETION_MODEL, AI_COMPLETION_USES_ROW, AI_ENDPOINT, AI_KEY,
+    AI_MODEL, AI_OPTION_ROWS, AI_SERVICE_ROW, SettingsView,
+};
+use crate::settings_model::{Page, label_matches};
+use ferris_idea_i18n::t;
+use ferris_idea_ui::theme::ThemeId;
+
+/// The part of the dialog that has the keys.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyZone {
+    /// The search field.
+    Search,
+    /// The page list.
+    List,
+    /// The rows of the page shown.
+    Page,
+    /// A button of the page's header.
+    Header(usize),
+}
+
+/// The rows of Editor › General in their order.
+const EDITOR_ROWS: [&str; 12] = [
+    "Remove trailing spaces on save (not on the caret line)",
+    "Ensure every saved file ends with a line break",
+    "Semantic highlighting from the language server",
+    "Show parameter name hints",
+    "Show usages of declarations",
+    "Show usages above the declaration (else at the line end)",
+    "Show code author",
+    "Highlight usages of the symbol at the caret",
+    "Fold one-line methods when a file opens",
+    "Fold the imports of Java and Kotlin files when a file opens",
+    "Show configuration values in place of ${…} placeholders",
+    "Show code folding arrows",
+];
+
+/// The rows of the AI Assistant page as they are drawn, with the labels that name them.
+const AI_ROWS: [(usize, &[&str]); 15] = [
+    (0, &["Use AI features"]),
+    (
+        7,
+        &[
+            "Claude",
+            "Connect with",
+            "My Claude plan",
+            "Anthropic API key",
+        ],
+    ),
+    (1, &["Chat uses"]),
+    (AI_OPTION_ROWS + AI_MODEL, &["Model"]),
+    (AI_SERVICE_ROW, &["Service"]),
+    (AI_OPTION_ROWS + AI_ENDPOINT, &["Endpoint"]),
+    (AI_OPTION_ROWS + AI_KEY, &["API key"]),
+    (2, &["Inline completion", "Suggest code at the caret"]),
+    (8, &["Request style"]),
+    (AI_OPTION_ROWS + AI_COMPLETION_MODEL, &["Completion model"]),
+    (AI_COMPLETION_USES_ROW, &["Completion uses"]),
+    (
+        AI_OPTION_ROWS + AI_COMPLETION_ENDPOINT,
+        &["Completion endpoint"],
+    ),
+    (4, &["Serve MCP to local agents over HTTP"]),
+    (6, &["Allow agents and scripts to operate the window"]),
+    (5, &["Terminal lines to attach"]),
+];
+
+impl SettingsView {
+    /// The part of the dialog that has the keys. A dialog just opened gives them to the page.
+    pub fn key_zone(&self) -> KeyZone {
+        if let Some(i) = self.header_at {
+            KeyZone::Header(i)
+        } else if self.list_has_keys {
+            KeyZone::List
+        } else if self.search_keys && !self.list_keys {
+            KeyZone::Search
+        } else {
+            KeyZone::Page
+        }
+    }
+
+    fn take_zone(&mut self, zone: KeyZone) {
+        self.header_at = match zone {
+            KeyZone::Header(i) => Some(i),
+            _ => None,
+        };
+        self.list_has_keys = zone == KeyZone::List;
+        self.search_keys = zone == KeyZone::Search;
+        self.list_keys = matches!(zone, KeyZone::Page | KeyZone::Header(_));
+        self.query_marked = false;
+        self.ai_list = None;
+        match zone {
+            KeyZone::Page => {
+                if !self.row_chosen && !self.query.is_empty() {
+                    self.selected = self.first_hit_row();
+                }
+                self.row_chosen = true;
+                self.reveal_row.set(true);
+            }
+            KeyZone::List => self.reveal_page = true,
+            _ => {}
+        }
+    }
+
+    /// The search field has the keys.
+    pub(super) fn take_search_keys(&mut self) {
+        self.take_zone(KeyZone::Search);
+    }
+
+    /// The buttons the page's header shows now, in their order.
+    pub(super) fn header_buttons(&self) -> Vec<&'static str> {
+        let mut all = Vec::new();
+        if self.page_changed() {
+            all.push("settings-revert");
+        }
+        if self.page_not_default() {
+            all.push("settings-restore-defaults");
+        }
+        all
+    }
+
+    /// The zones Tab goes through: the page only when it has rows.
+    fn zones(&self) -> Vec<KeyZone> {
+        let mut all = vec![KeyZone::Search, KeyZone::List];
+        if self.count() > 0 || self.page == Page::Terminal {
+            all.push(KeyZone::Page);
+        }
+        if !self.misses() {
+            all.extend((0..self.header_buttons().len()).map(KeyZone::Header));
+        }
+        all
+    }
+
+    /// A key that belongs to a zone rather than to a row: `Some(true)` when it is done,
+    /// `Some(false)` when it is text for the search, `None` when the zone's own keys go on.
+    pub(super) fn zone_key(
+        &mut self,
+        key: &str,
+        m: &Modifiers,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<bool> {
+        let zone = self.key_zone();
+        if key == "tab" {
+            let all = self.zones();
+            let at = all.iter().position(|z| *z == zone).unwrap_or(0);
+            let by = if m.shift { all.len() - 1 } else { 1 };
+            self.enter_zone(all[(at + by) % all.len()], window, cx);
+            return Some(true);
+        }
+        if self.misses() && zone == KeyZone::Page && matches!(key, "enter" | "space") {
+            self.press_miss_offer(self.selected, window, cx);
+            return Some(true);
+        }
+        match (zone, key) {
+            (KeyZone::Search, "enter") if self.query.is_empty() || self.misses() => Some(true),
+            (KeyZone::Search, "enter" | "down") => {
+                if self.zones().contains(&KeyZone::Page) {
+                    self.enter_zone(KeyZone::Page, window, cx);
+                }
+                Some(true)
+            }
+            // The first Escape clears the text, the next one closes (behaviour 29).
+            (KeyZone::Search, "escape") if !self.query.is_empty() => {
+                self.query.clear();
+                self.after_query(cx);
+                Some(true)
+            }
+            (KeyZone::Search, "escape") => None,
+            // Taken here: on Trusted Locations and Dev Containers ⌫ removes the selected entry,
+            // and it did so while a search was typed.
+            (KeyZone::Search, "backspace") if !self.query.is_empty() => {
+                self.query.pop();
+                self.after_query(cx);
+                Some(true)
+            }
+            // No other key of the search reaches a row (behaviour 69).
+            (KeyZone::Search, k) => Some(k.chars().count() > 1),
+            (KeyZone::Header(i), "enter" | "space") => {
+                match self.header_buttons().get(i).copied() {
+                    Some("settings-revert") => self.revert_page(cx),
+                    Some(_) => self.restore_page_defaults(cx),
+                    None => {}
+                }
+                if i >= self.header_buttons().len() {
+                    let on_page = self.zones().contains(&KeyZone::Page);
+                    self.take_zone(if on_page {
+                        KeyZone::Page
+                    } else {
+                        KeyZone::List
+                    });
+                }
+                Some(true)
+            }
+            (KeyZone::Header(_), "escape") => None,
+            (KeyZone::Header(_), _) => Some(true),
+            _ => None,
+        }
+    }
+
+    fn enter_zone(&mut self, zone: KeyZone, window: &mut Window, cx: &mut Context<Self>) {
+        self.take_zone(zone);
+        // The page of Terminal is one field: the keys go into it.
+        if zone == KeyZone::Page && self.page == Page::Terminal && !self.misses() {
+            self.focus_shell(window, cx);
+        }
+    }
+
+    /// The first row of the page shown whose label holds the search text, else its first row.
+    fn first_hit_row(&self) -> usize {
+        let hit = |labels: Vec<String>| labels.iter().position(|l| label_matches(l, &self.query));
+        let fixed = |l: &[&str]| l.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        if self.misses() {
+            return 0;
+        }
+        match self.page {
+            Page::Appearance => {
+                let mut rows: Vec<String> =
+                    ThemeId::ALL.iter().map(|t| t.name().to_owned()).collect();
+                rows.extend([
+                    t!("settings-appearance-editor-scheme"),
+                    t!("settings-appearance-sync-with-os"),
+                    t!("settings-appearance-compact-mode"),
+                    t!("settings-appearance-startup-animation"),
+                    t!("settings-appearance-language"),
+                ]);
+                hit(rows)
+            }
+            Page::Editor => {
+                let mut rows = fixed(&EDITOR_ROWS);
+                rows.extend(self.ide.intentions.disabled.iter().cloned());
+                hit(rows)
+            }
+            Page::EditorTabs => hit(
+                crate::settings_model::tab_setting_rows(&self.ide.editor.tabs)
+                    .into_iter()
+                    .map(|(l, _)| l.to_owned())
+                    .collect(),
+            ),
+            Page::CodeStyle => {
+                let mut rows = fixed(&["Hard wrap at", "Show the right margin in the editor"]);
+                rows.extend(fixed(&ferris_idea_core::CODE_STYLE_LANGUAGES));
+                hit(rows)
+            }
+            Page::NaturalLanguages => hit(ferris_idea_languages::dictionaries::CATALOG
+                .iter()
+                .map(|e| e.name.to_owned())
+                .collect()),
+            Page::Ai => {
+                let shown = self.ai_row_order(self.count());
+                AI_ROWS
+                    .iter()
+                    .filter(|(row, _)| shown.contains(row))
+                    .find(|(_, labels)| labels.iter().any(|l| label_matches(l, &self.query)))
+                    .map(|(row, _)| *row)
+            }
+            // Their labels stand in the order of the rows.
+            Page::SystemSettings | Page::Font | Page::VersionControl | Page::DevContainers => {
+                hit(fixed(self.page.fixed_labels()))
+            }
+            // Keymap, Inspections and Advanced Settings list only what matches.
+            _ => None,
+        }
+        .unwrap_or(0)
+        .min(self.count().saturating_sub(1))
+    }
+
+    /// [`row_in_view`] with this dialog's roll.
+    pub(super) fn row_in_view(&self) -> impl IntoElement + use<> {
+        row_in_view(self.reveal_row.clone(), self.page_scroll.clone())
+    }
+
+    /// The same for the lists that Keymap, Inspections and Grammar roll themselves.
+    pub(super) fn reveal_in_table(&self) {
+        if !self.reveal_row.get() || self.misses() {
+            return;
+        }
+        match self.page {
+            Page::Keymap => self
+                .keymap_scroll
+                .scroll_to_item(self.selected, gpui::ScrollStrategy::Top),
+            Page::Inspections | Page::Grammar => self.table_scroll.scroll_to_item(self.selected),
+            _ => return,
+        }
+        self.reveal_row.set(false);
+    }
+}
+
+/// Measures the selected row it is a child of and rolls the page until the row is in view.
+pub(super) fn row_in_view(
+    reveal: std::rc::Rc<std::cell::Cell<bool>>,
+    page: gpui::ScrollHandle,
+) -> impl IntoElement {
+    gpui::canvas(
+        move |row, window, cx| {
+            if !reveal.take() {
+                return;
+            }
+            let area = page.bounds();
+            // A margin of 4 shows that the row ends there.
+            let below = row.bottom() + px(4.) - area.bottom();
+            let above = area.top() + px(4.) - row.top();
+            let by = if above > px(0.) {
+                above
+            } else if below > px(0.) {
+                -below
+            } else {
+                return;
+            };
+            let mut offset = page.offset();
+            offset.y = (offset.y + by).min(px(0.));
+            page.set_offset(offset);
+            // The next frame draws the page rolled.
+            let view = window.current_view();
+            cx.defer(move |cx| cx.notify(view));
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
+}

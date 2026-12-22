@@ -103,8 +103,8 @@ not in the keymap.
 
 ## For agents
 
-`git_conflicts` lists the conflicted files with their sides. Merging, rebasing, cherry-picking and
-resolving need the right `vcs-write`. `git_merge` refuses up front when the merge would conflict,
+`git_conflicts` lists the conflicted files with their sides. Merging, cherry-picking and
+resolving need the right `vcs-write`; rebasing needs `vcs-history` as well. `git_merge` refuses up front when the merge would conflict,
 and names the files; `git_resolve_conflict` takes a side or a resolved text for one file and adds
 it.
 

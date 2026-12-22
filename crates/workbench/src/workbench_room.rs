@@ -48,6 +48,8 @@ pub(crate) struct RoomState {
     pub share: Option<super::room_share::ShareDialog>,
     /// The Room History dialog while it is open (`SPEC-0323` v9 behaviour 61).
     pub history: Option<super::room_history::HistoryDialog>,
+    /// The debug sessions others share (`SPEC-0323` v21 behaviour 95).
+    pub debugs: Vec<crate::room_debug::SharedDebug>,
     /// The room's comments (`SPEC-0323` v8).
     pub comments: super::room_comments::CommentsState,
 }
@@ -141,6 +143,11 @@ impl WorkbenchView {
                     self.status = Some(note.text());
                 }
             }
+        }
+        if self.room_view().is_some() {
+            self.room_debug_load(cx);
+        } else {
+            self.room_debug_show(cx);
         }
         cx.notify();
     }

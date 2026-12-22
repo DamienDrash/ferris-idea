@@ -947,6 +947,7 @@ fn a_session_cookie_buys_a_ticket_as_its_person() {
                 names: Arc::new(|id: &str| (id == "prs_ada").then(|| "Ada".to_owned())),
                 rights: vec![Right::View, Right::Run],
                 passkeys: None,
+                oidc: None,
             }),
             limits: limits(),
         },
@@ -1026,6 +1027,7 @@ fn a_signed_in_person_edits_only_in_a_room() {
                 names: Arc::new(|_: &str| Some("Ada".to_owned())),
                 rights: vec![Right::View, Right::Edit, Right::VcsWrite],
                 passkeys: None,
+                oidc: None,
             }),
             limits: limits(),
         },
@@ -1063,6 +1065,135 @@ fn a_signed_in_person_edits_only_in_a_room() {
     let joined = ada.call("room.join", json!({"link": share["link"]}));
     assert_eq!(joined.unwrap()["role"], "editor");
     edit(&ada, "Ada: ").unwrap();
+}
+
+/// `SPEC-0385` AK-45 over the wire: in a room a signed-in person does what the role, the rights of
+/// the server and the sign-in all allow. A runner runs only in a passkey session, a lowered role
+/// ends the connection within one second, and a server that gives `view` gives an editor no more.
+#[test]
+fn a_room_role_limits_a_signed_in_person() {
+    use ferris_idea_identity::sessions::{Method, Sessions};
+    let f = fixture();
+    let backend = backend_for(&f);
+    let ran = |_: &ferris_idea_session::Call| Ok(json!({"ran": true}));
+    backend.register("run", "run.start", Right::Run, Arc::new(ran));
+    let sessions = Arc::new(Sessions::default());
+    let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    let now = since.unwrap().as_secs();
+    let passkey = Method::Passkey(vec![1]);
+    let passkey = sessions.create("prs_ada", passkey, now).unwrap();
+    let oidc = Method::Oidc("corp".into());
+    let oidc = sessions.create("prs_ada", oidc, now).unwrap();
+    let server = |rights: &[Right]| {
+        let config = WebConfig {
+            addr: SocketAddr::from(([127, 0, 0, 1], 0)),
+            allow_network: false,
+            origins: Vec::new(),
+            tls: load_server_config(&f.cert, &f.key).unwrap(),
+            owner_rights: rights.to_vec(),
+            signed_in: Some(ferris_idea_web::signed_in::SignedIn {
+                review: Arc::new(|| {}),
+                sessions: Arc::clone(&sessions),
+                names: Arc::new(|_: &str| Some("Ada".to_owned())),
+                rights: rights.to_vec(),
+                passkeys: None,
+                oidc: None,
+            }),
+            limits: limits(),
+        };
+        listen(config, backend.clone()).unwrap()
+    };
+    let (all, only_view) = (server(&Right::ALL), server(&[Right::View]));
+    let enter = |running: &Running, cookie: &str| {
+        let origin = origin_of(running);
+        let cookie = format!("__Host-ferris-sid={cookie}");
+        let request = post_ticket(running.addr().port(), &origin, &cookie);
+        let answer = raw(running.addr(), client_config(&f.ca).unwrap(), &request);
+        let ticket = json_of(&rt().block_on(answer).unwrap())["ticket"].clone();
+        let (addr, ticket) = (running.addr(), ticket.as_str());
+        let (transport, _) = upgrade_with(addr, "localhost", &f.ca, &origin, ticket).unwrap();
+        open(transport, &f).unwrap()
+    };
+    let edit = |s: &ClientSession| {
+        let doc = s.call("doc.open", json!({"path": "a.txt"})).unwrap();
+        let change = json!({"doc": "a.txt", "base": doc["revision"], "cseq": 1,
+            "ops": [{"at": 0, "insert": "x"}]});
+        s.call("doc.edit", change)
+    };
+    let names_passkey = |r: Result<serde_json::Value, ferris_idea_session::RpcError>| {
+        let e = r.unwrap_err();
+        assert_eq!(e.code, ErrorCode::NotGranted, "{e}");
+        assert!(format!("{e:?}").contains("sign-in with a passkey"), "{e:?}");
+    };
+    let run = |s: &ClientSession| s.call("run.start", json!({}));
+    let ends = |s: &ClientSession, since: Instant| {
+        while s.call("session.ping", json!({})).is_ok() {
+            assert!(since.elapsed() < Duration::from_secs(1), "still connected");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+
+    let secret = all.take_owner_secret().unwrap();
+    let origin = origin_of(&all);
+    let (transport, _) = connect(all.addr(), "localhost", &f.ca, &origin, &secret).unwrap();
+    let owner = open(transport, &f).unwrap();
+    owner.call("room.create", json!({"name": "web"})).unwrap();
+    let share = owner.call("room.share", json!({"role": "editor"})).unwrap();
+    let role = |role: &str| {
+        let change = json!({"person": "person:prs_ada", "role": role});
+        owner.call("room.set_role", change)
+    };
+
+    // An editor edits and does not run, whatever the server would allow.
+    let strong = enter(&all, &passkey);
+    strong
+        .call("room.join", json!({"link": share["link"]}))
+        .unwrap();
+    edit(&strong).unwrap();
+    assert_eq!(run(&strong).unwrap_err().code, ErrorCode::NotGranted);
+
+    // Nobody becomes a runner in a session that could not run.
+    let weak = enter(&all, &oidc);
+    edit(&weak).unwrap();
+    names_passkey(role("runner"));
+    weak.call("session.bye", json!({})).unwrap();
+    let since = Instant::now();
+    while role("runner").is_err() {
+        assert!(since.elapsed() < Duration::from_secs(5), "she has left");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    ends(&strong, Instant::now());
+    let strong = enter(&all, &passkey);
+    run(&strong).unwrap();
+    let weak = enter(&all, &oidc);
+    edit(&weak).unwrap();
+    names_passkey(run(&weak));
+
+    // An admin of the room administers it only after a passkey sign-in.
+    weak.call("session.bye", json!({})).unwrap();
+    let since = Instant::now();
+    while role("admin").is_err() {
+        assert!(since.elapsed() < Duration::from_secs(5), "she has left");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let weak = enter(&all, &oidc);
+    names_passkey(weak.call("room.share", json!({})));
+    let strong = enter(&all, &passkey);
+    strong.call("room.share", json!({})).unwrap();
+
+    // Lowered: both connections end, and the next one only reads.
+    let since = Instant::now();
+    role("viewer").unwrap();
+    ends(&strong, since);
+    ends(&weak, since);
+    let strong = enter(&all, &passkey);
+    assert_eq!(edit(&strong).unwrap_err().code, ErrorCode::NotGranted);
+
+    // `--wss-rights view` gives an editor no more than looking.
+    role("editor").unwrap();
+    let looking = enter(&only_view, &passkey);
+    assert_eq!(edit(&looking).unwrap_err().code, ErrorCode::NotGranted);
+    edit(&enter(&all, &passkey)).unwrap();
 }
 
 /// base64url without padding, as WebAuthn fields travel.
@@ -1243,6 +1374,7 @@ fn a_passkey_registers_signs_in_and_signs_out_over_the_wire() {
                 names: Arc::new(names_of),
                 rights: vec![Right::View, Right::Run],
                 passkeys: Some(Passkeys { desk, audit }),
+                oidc: None,
             }),
             limits: limits(),
         },
@@ -1455,6 +1587,7 @@ fn a_live_connection_ends_with_its_session_within_one_second() {
                     desk: Arc::new(desk),
                     audit: Arc::new(|_: &str, _: &str, _: &str, _: &str, _: &str| true),
                 }),
+                oidc: None,
             }),
             limits: limits(),
         },
@@ -1517,6 +1650,7 @@ fn people_server(
         names: Arc::new(|_: &str| Some("Ada".to_owned())),
         rights: vec![Right::View],
         passkeys,
+        oidc: None,
     };
     let config = WebConfig {
         addr: SocketAddr::from(([127, 0, 0, 1], 0)),

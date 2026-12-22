@@ -993,7 +993,7 @@ fn offers(list: &Value, id_key: &str) -> Vec<Offer> {
 }
 
 /// A permission request waiting for an answer (behaviour 15).
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct PendingPermission {
     /// The host's number of the request, to answer it.
     pub request: u64,

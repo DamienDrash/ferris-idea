@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 
 use crate::GitError;
+use crate::reading::GitDir;
 use crate::remote::{NetworkAuth, apply_auth, auth_failure, git_cmd};
 
 /// How a repository address reaches its host.
@@ -262,7 +263,7 @@ pub fn clone_args(source: &CloneSource, target: &Path) -> Vec<String> {
 /// before the subcommand, so the new repository's configuration never holds them.
 fn clone_command(source: &CloneSource, target: &Path, auth: Option<&NetworkAuth>) -> Command {
     let parent = target.parent().unwrap_or(target);
-    let mut cmd = git_cmd(parent);
+    let mut cmd = git_cmd(GitDir::new_folder(parent));
     apply_auth(&mut cmd, auth);
     cmd.args(clone_args(source, target));
     cmd
@@ -395,7 +396,7 @@ pub fn new_project(target: &Path, git: bool) -> Result<(), GitError> {
     std::fs::create_dir(target)
         .map_err(|e| GitError::Rejected(format!("{}: {e}", target.display())))?;
     if git {
-        let out = git_cmd(target)
+        let out = git_cmd(GitDir::new_folder(target))
             .args(["init", "--quiet"])
             .output()
             .map_err(|e| GitError::Git(format!("cannot start git: {e}")))?;

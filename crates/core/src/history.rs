@@ -1,13 +1,14 @@
 //! Local history of workspace files (`SPEC-0044` v2: bounded log, stable revision ids).
 
 use std::collections::{BTreeMap, HashSet};
-use std::io::{BufRead, Read, Seek, SeekFrom, Write};
+use std::io::{BufRead, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::beneath;
 use crate::watch::FileChange;
 
 /// Directory of the history, relative to the workspace root.
@@ -97,7 +98,11 @@ pub struct Revision {
 /// The local history of one workspace.
 pub struct LocalHistory {
     root: PathBuf,
-    dir: PathBuf,
+    /// The history is reached beneath this folder, no part of `place` a link (`SPEC-0317`
+    /// behaviour 18b).
+    base: PathBuf,
+    /// Where it is there.
+    place: PathBuf,
     entries: Vec<Entry>,
     /// Identity of the log file and how far it has been read, for [`LocalHistory::refresh`].
     read: (u64, u64),
@@ -132,9 +137,34 @@ impl LocalHistory {
     pub fn open(root: &Path) -> Result<Self, HistoryError> {
         let dir = root.join(HISTORY_DIR);
         std::fs::create_dir_all(dir.join("objects")).map_err(io)?;
+        // Of this machine's user, who may have put the history elsewhere with a link.
+        let dir = std::fs::canonicalize(&dir).unwrap_or(dir);
+        Self::at(root, dir, PathBuf::new())
+    }
+
+    /// Records `contents`, which `path` had one after the other, in the history at `place` beneath
+    /// the project folder `root` (canonical; no part of `place` a link): nothing is read or
+    /// written outside of it, whatever its programs do meanwhile (`SPEC-0317` behaviour 18b).
+    pub fn record_saved(
+        root: &Path,
+        place: &Path,
+        path: &str,
+        contents: &[&[u8]],
+    ) -> Result<(), HistoryError> {
+        let mut history = Self::at(root, root.to_path_buf(), place.to_path_buf())?;
+        for bytes in contents {
+            if bytes.len() as u64 <= MAX_RECORDED_BYTES {
+                history.add(path, now_ms(), RevisionKind::Change, Some(bytes))?;
+            }
+        }
+        Ok(())
+    }
+
+    fn at(root: &Path, base: PathBuf, place: PathBuf) -> Result<Self, HistoryError> {
         let mut history = Self {
             root: root.to_path_buf(),
-            dir,
+            base,
+            place,
             entries: Vec::new(),
             read: (0, 0),
         };
@@ -142,12 +172,28 @@ impl LocalHistory {
         Ok(history)
     }
 
+    fn log(&self) -> std::io::Result<beneath::Entry> {
+        beneath::Entry::inside(&self.base, &self.place.join("revisions.jsonl"), true)
+    }
+
+    fn objects(&self) -> std::io::Result<beneath::Entry> {
+        beneath::Entry::inside(&self.base, &self.place.join("objects"), true)
+    }
+
+    /// The stored contents `hash`, which a damaged log may name as anything.
+    fn object(&self, hash: &str) -> std::io::Result<beneath::Entry> {
+        if hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(std::io::Error::other("a damaged entry names no contents"));
+        }
+        let place = self.place.join("objects").join(hash);
+        beneath::Entry::inside(&self.base, &place, true)
+    }
+
     /// Reads what other processes appended to the log since it was last read, or the whole log
     /// again when it was replaced by a compaction, so a long-lived holder stays current without
     /// parsing the whole log for every request (behaviour 8).
     pub fn refresh(&mut self) -> Result<(), HistoryError> {
-        let log = self.dir.join("revisions.jsonl");
-        let mut file = match std::fs::File::open(&log) {
+        let mut file = match self.log().and_then(|log| log.open()) {
             Ok(file) => file,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 self.entries.clear();
@@ -209,11 +255,8 @@ impl LocalHistory {
         entry.id = Some(self.next_id());
         let mut line = serde_json::to_string(&entry).map_err(io)?;
         line.push('\n');
-        std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(self.dir.join("revisions.jsonl"))
-            .and_then(|mut f| f.write_all(line.as_bytes()))
+        self.log()
+            .and_then(|log| log.append(line.as_bytes()))
             .map_err(io)?;
         let path = entry.path.clone();
         let time = entry.time;
@@ -227,9 +270,9 @@ impl LocalHistory {
 
     fn store(&self, bytes: &[u8]) -> Result<String, HistoryError> {
         let h = hash(bytes);
-        let object = self.dir.join("objects").join(&h);
-        if !object.exists() {
-            std::fs::write(&object, bytes).map_err(io)?;
+        let object = self.object(&h).map_err(io)?;
+        if !object.stat().is_ok_and(|m| m.regular) {
+            object.replace(bytes).map_err(io)?;
         }
         Ok(h)
     }
@@ -254,19 +297,31 @@ impl LocalHistory {
         time: u64,
         kind: RevisionKind,
     ) -> Result<bool, HistoryError> {
-        self.refresh()?;
         let file = self.root.join(path);
-        let (hash, size) = match std::fs::metadata(&file) {
+        let bytes = match std::fs::metadata(&file) {
             Ok(m) if m.is_file() => {
                 if m.len() > MAX_RECORDED_BYTES {
                     return Ok(false);
                 }
-                let bytes = std::fs::read(&file).map_err(io)?;
-                (Some(self.store(&bytes)?), bytes.len() as u64)
+                Some(std::fs::read(&file).map_err(io)?)
             }
             Ok(_) => return Ok(false),
-            Err(_) => (None, 0),
+            Err(_) => None,
         };
+        self.add(path, time, kind, bytes.as_deref())
+    }
+
+    /// Records `bytes` as the contents of `path`, `None` when it is gone.
+    fn add(
+        &mut self,
+        path: &str,
+        time: u64,
+        kind: RevisionKind,
+        bytes: Option<&[u8]>,
+    ) -> Result<bool, HistoryError> {
+        self.refresh()?;
+        let hash = bytes.map(|b| self.store(b)).transpose()?;
+        let size = bytes.map_or(0, |b| b.len() as u64);
         match self.latest(path) {
             Some(last) if last == hash.as_deref() => return Ok(false),
             // Never seen and not there: nothing to remember.
@@ -371,8 +426,10 @@ impl LocalHistory {
     /// Content of a revision; `None` for a deletion.
     pub fn content(&self, path: &str, revision: usize) -> Result<Option<Vec<u8>>, HistoryError> {
         match &self.entry(path, revision)?.hash {
-            Some(h) => std::fs::read(self.dir.join("objects").join(h))
-                .map(Some)
+            Some(h) => self
+                .object(h)
+                .and_then(|o| o.read())
+                .map(|(_, bytes)| Some(bytes))
                 .map_err(io),
             None => Ok(None),
         }
@@ -449,22 +506,23 @@ impl LocalHistory {
             text.push_str(&serde_json::to_string(e).map_err(io)?);
             text.push('\n');
         }
-        let log = self.dir.join("revisions.jsonl");
-        let tmp = self.dir.join("revisions.jsonl.tmp");
-        std::fs::write(&tmp, text).map_err(io)?;
-        std::fs::rename(&tmp, &log).map_err(io)?;
-        let meta = std::fs::metadata(&log).map_err(io)?;
-        self.read = (file_id(&meta), meta.len());
+        let log = self.log().map_err(io)?;
+        log.replace(text.as_bytes()).map_err(io)?;
+        let meta = log.stat().map_err(io)?;
+        self.read = (meta.inode.unwrap_or(0), meta.len);
         self.entries = kept;
         let used: HashSet<&str> = self
             .entries
             .iter()
             .filter_map(|e| e.hash.as_deref())
             .collect();
-        for object in std::fs::read_dir(self.dir.join("objects")).map_err(io)? {
-            let object = object.map_err(io)?;
-            if !used.contains(object.file_name().to_string_lossy().as_ref()) {
-                std::fs::remove_file(object.path()).map_err(io)?;
+        let objects = self.objects().map_err(io)?;
+        for (name, meta) in objects.list().map_err(io)? {
+            if meta.kind != "dir" && !used.contains(name.to_string_lossy().as_ref()) {
+                let place = objects.place.join(name);
+                beneath::Entry::inside(&self.base, &place, false)
+                    .and_then(|object| object.remove())
+                    .map_err(io)?;
             }
         }
         Ok(removed)
@@ -472,6 +530,6 @@ impl LocalHistory {
 
     /// Number of stored contents.
     pub fn object_count(&self) -> usize {
-        std::fs::read_dir(self.dir.join("objects")).map_or(0, |d| d.count())
+        self.objects().and_then(|o| o.list()).map_or(0, |o| o.len())
     }
 }

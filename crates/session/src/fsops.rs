@@ -1,39 +1,18 @@
 //! The `fs` family on the backend (`ADR-0026` §6): listing, reading and changing files of the
-//! project, every path relative to its root and checked to stay inside it.
+//! project, every path relative to its root and opened beneath it (`SPEC-0317` behaviour 18b).
 
 use std::path::Path;
 
 use serde_json::{Value, json};
 
-use crate::paths::{relative, resolve};
+use crate::beneath::{Entry, Meta, Wire as _, io_error, wire};
 use crate::rpc::{ErrorCode, RpcError};
 
 /// Files up to this size are sent inline in answers; larger ones go through a stream.
 pub const INLINE_LIMIT: usize = 512 << 10;
 
-fn io_error(path: &str, e: &std::io::Error) -> RpcError {
-    let code = match e.kind() {
-        std::io::ErrorKind::NotFound => ErrorCode::NotFound,
-        std::io::ErrorKind::PermissionDenied => ErrorCode::Denied,
-        std::io::ErrorKind::AlreadyExists => ErrorCode::Conflict,
-        _ => ErrorCode::Internal,
-    };
-    RpcError::new(code, format!("{path}: {e}"))
-}
-
-fn kind(meta: &std::fs::Metadata) -> &'static str {
-    if meta.file_type().is_symlink() {
-        "link"
-    } else if meta.is_dir() {
-        "dir"
-    } else {
-        "file"
-    }
-}
-
-fn mtime(meta: &std::fs::Metadata) -> u64 {
-    meta.modified()
-        .ok()
+fn mtime(meta: &Meta) -> u64 {
+    meta.modified
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
         .map_or(0, |d| d.as_secs())
 }
@@ -47,40 +26,36 @@ fn str_param<'a>(params: &'a Value, name: &str) -> Result<&'a str, RpcError> {
 /// `fs.list {path}`: the entries of a folder, folders first, then by name.
 pub fn list(root: &Path, params: &Value) -> Result<Value, RpcError> {
     let path = params["path"].as_str().unwrap_or(".");
-    let dir = resolve(root, path)?;
-    let mut entries = Vec::new();
-    for e in std::fs::read_dir(&dir).map_err(|e| io_error(path, &e))? {
-        let e = e.map_err(|e| io_error(path, &e))?;
-        let Ok(meta) = std::fs::symlink_metadata(e.path()) else {
-            continue;
-        };
-        let Some(rel) = relative(root, &e.path()) else {
-            continue;
-        };
-        entries.push(json!({
-            "name": e.file_name().to_string_lossy(),
-            "path": rel,
-            "kind": kind(&meta),
-            "size": meta.len(),
-        }));
-    }
+    let dir = Entry::find(root, path)?;
+    let listed = dir.list().map_err(|e| io_error(path, &e))?;
+    let mut entries: Vec<Value> = listed
+        .into_iter()
+        .map(|(name, meta)| {
+            json!({
+                "name": name.to_string_lossy(),
+                "path": wire(&dir.place.join(&name)),
+                "kind": meta.kind,
+                "size": meta.len,
+            })
+        })
+        .collect();
     entries.sort_by(|a, b| {
         (a["kind"] != "dir", a["name"].as_str()).cmp(&(b["kind"] != "dir", b["name"].as_str()))
     });
-    Ok(json!({ "path": relative(root, &dir), "entries": entries }))
+    Ok(json!({ "path": dir.rel(), "entries": entries }))
 }
 
 /// `fs.stat {path}`.
 pub fn stat(root: &Path, params: &Value) -> Result<Value, RpcError> {
     let path = str_param(params, "path")?;
-    let full = resolve(root, path)?;
-    let meta = std::fs::symlink_metadata(&full).map_err(|e| io_error(path, &e))?;
+    let entry = Entry::find(root, path)?;
+    let meta = entry.stat().map_err(|e| io_error(path, &e))?;
     #[cfg(unix)]
-    let mode = std::os::unix::fs::PermissionsExt::mode(&meta.permissions()) & 0o7777;
+    let mode = std::os::unix::fs::PermissionsExt::mode(&meta.permissions) & 0o7777;
     #[cfg(not(unix))]
     let mode = 0u32;
     Ok(json!({
-        "path": relative(root, &full), "kind": kind(&meta), "size": meta.len(),
+        "path": entry.rel(), "kind": meta.kind, "size": meta.len,
         "modified": mtime(&meta), "mode": format!("{mode:o}"),
     }))
 }
@@ -89,70 +64,51 @@ pub fn stat(root: &Path, params: &Value) -> Result<Value, RpcError> {
 /// streams `bytes`.
 pub fn read(root: &Path, params: &Value) -> Result<(Value, Option<Vec<u8>>), RpcError> {
     let path = str_param(params, "path")?;
-    let full = resolve(root, path)?;
-    let bytes = std::fs::read(&full).map_err(|e| io_error(path, &e))?;
-    let rel = relative(root, &full);
+    let entry = Entry::find(root, path)?;
+    let (_, bytes) = entry.read().map_err(|e| io_error(path, &e))?;
     if bytes.len() <= INLINE_LIMIT
         && let Ok(text) = std::str::from_utf8(&bytes)
     {
-        return Ok((json!({ "path": rel, "text": text }), None));
+        return Ok((json!({ "path": entry.rel(), "text": text }), None));
     }
-    Ok((json!({ "path": rel, "bytes": bytes.len() }), Some(bytes)))
+    Ok((
+        json!({ "path": entry.rel(), "bytes": bytes.len() }),
+        Some(bytes),
+    ))
 }
 
 /// `fs.write {path, text}`: writes through a temporary file renamed into place, keeping the mode.
 pub fn write(root: &Path, params: &Value) -> Result<Value, RpcError> {
     let path = str_param(params, "path")?;
     let text = str_param(params, "text")?;
-    let full = resolve(root, path)?;
-    let mode = std::fs::metadata(&full).ok().map(|m| m.permissions());
-    let mut name = full.file_name().unwrap_or_default().to_os_string();
-    name.push(format!(".ferris-idea-write-{}", std::process::id()));
-    let tmp = full.with_file_name(name);
-    let done = std::fs::write(&tmp, text)
-        .and_then(|()| match mode {
-            Some(m) => std::fs::set_permissions(&tmp, m),
-            None => Ok(()),
-        })
-        .and_then(|()| std::fs::rename(&tmp, &full));
-    if let Err(e) = done {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(io_error(path, &e));
-    }
-    Ok(json!({ "path": relative(root, &full), "bytes": text.len() }))
+    let entry = Entry::find(root, path)?;
+    entry
+        .replace(text.as_bytes())
+        .map_err(|e| io_error(path, &e))?;
+    Ok(json!({ "path": entry.rel(), "bytes": text.len() }))
 }
 
 /// `fs.create {path, kind}`: a new empty file or folder; an existing one is a `conflict`.
 pub fn create(root: &Path, params: &Value) -> Result<Value, RpcError> {
     let path = str_param(params, "path")?;
-    let full = resolve(root, path)?;
-    if full.exists() {
+    let entry = Entry::make(root, path)?;
+    if entry.exists() {
         return Err(RpcError::new(ErrorCode::Conflict, format!("{path} exists")));
     }
     match params["kind"].as_str().unwrap_or("file") {
-        "dir" => std::fs::create_dir_all(&full),
-        _ => {
-            if let Some(p) = full.parent() {
-                std::fs::create_dir_all(p).map_err(|e| io_error(path, &e))?;
-            }
-            std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&full)
-                .map(drop)
-        }
+        "dir" => entry.create_folder(),
+        _ => entry.create(b""),
     }
     .map_err(|e| io_error(path, &e))?;
-    Ok(json!({ "path": relative(root, &full) }))
+    Ok(json!({ "path": entry.rel() }))
 }
 
 /// `fs.rename {from, to}`; an existing target is a `conflict`.
 pub fn rename(root: &Path, params: &Value) -> Result<Value, RpcError> {
     let from = str_param(params, "from")?;
     let to = str_param(params, "to")?;
-    let a = resolve(root, from)?;
-    let b = resolve(root, to)?;
-    if a == root {
+    let (a, b) = (Entry::find(root, from)?, Entry::find(root, to)?);
+    if a.is_root() {
         return Err(RpcError::new(
             ErrorCode::Invalid,
             "the project folder itself",
@@ -161,33 +117,28 @@ pub fn rename(root: &Path, params: &Value) -> Result<Value, RpcError> {
     if b.exists() {
         return Err(RpcError::new(ErrorCode::Conflict, format!("{to} exists")));
     }
-    std::fs::rename(&a, &b).map_err(|e| io_error(from, &e))?;
-    Ok(json!({ "from": relative(root, &a), "to": relative(root, &b) }))
+    a.rename(&b).map_err(|e| io_error(from, &e))?;
+    Ok(json!({ "from": a.rel(), "to": b.rel() }))
 }
 
 /// `fs.delete {path, recursive}`; a folder needs `recursive: true`.
 pub fn delete(root: &Path, params: &Value) -> Result<Value, RpcError> {
     let path = str_param(params, "path")?;
-    let full = resolve(root, path)?;
-    if full == root {
+    let entry = Entry::find(root, path)?;
+    if entry.is_root() {
         return Err(RpcError::new(
             ErrorCode::Invalid,
             "the project folder itself",
         ));
     }
-    let meta = std::fs::symlink_metadata(&full).map_err(|e| io_error(path, &e))?;
-    if meta.is_dir() {
-        if params["recursive"].as_bool() != Some(true) {
-            return Err(RpcError::new(
-                ErrorCode::Invalid,
-                format!("{path} is a folder; pass recursive: true"),
-            ));
-        }
-        std::fs::remove_dir_all(&full)
-    } else {
-        std::fs::remove_file(&full)
+    let meta = entry.stat().map_err(|e| io_error(path, &e))?;
+    if meta.kind == "dir" && params["recursive"].as_bool() != Some(true) {
+        return Err(RpcError::new(
+            ErrorCode::Invalid,
+            format!("{path} is a folder; pass recursive: true"),
+        ));
     }
-    .map_err(|e| io_error(path, &e))?;
+    entry.remove().map_err(|e| io_error(path, &e))?;
     Ok(json!({ "path": path }))
 }
 

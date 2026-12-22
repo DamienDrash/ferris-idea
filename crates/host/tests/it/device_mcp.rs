@@ -66,9 +66,12 @@ impl McpBridge for Bridge {
         _root: &Path,
         caller: &str,
         tool: &str,
-        _arguments: Value,
+        arguments: Value,
     ) -> Result<Value, String> {
-        self.0.0.lock().unwrap().push(tool.to_owned());
+        self.0.0.lock().unwrap().push(match tool {
+            "agent_host_changes" => format!("{tool} {arguments}"),
+            _ => tool.to_owned(),
+        });
         self.0.1.lock().unwrap().push(caller.to_owned());
         Ok(match tool {
             "agent_host_start" => {
@@ -85,6 +88,20 @@ impl McpBridge for Bridge {
     }
     fn contract(&self, name: &str) -> Option<Value> {
         contract_of(name)
+    }
+    fn answer_agent(
+        &self,
+        _root: &Path,
+        caller: &str,
+        id: &str,
+        request: u64,
+        seen: &str,
+        approve: bool,
+    ) -> Result<Value, String> {
+        let line = format!("answer {id} {request} {seen} {approve}");
+        self.0.0.lock().unwrap().push(line);
+        self.0.1.lock().unwrap().push(caller.to_owned());
+        Ok(json!({"answered": "ok"}))
     }
 }
 
@@ -416,4 +433,79 @@ fn a_device_grants_give_only_their_own_agent_rights() {
     ] {
         assert!(!all.contains(&never), "{never}");
     }
+}
+
+/// SPEC-0324 v11 AK-26: refusing needs `agents`, approving also `edit` and `run`; the window's own
+/// session is refused; the changes need no `edit` and never undo.
+#[test]
+fn v11_a_device_answers_only_within_its_grants() {
+    let dir = scratch("answer");
+    let ran = Arc::new(Recording::default());
+    let b = backend(&dir, &ran);
+    let answer = |s: &ClientSession, approve: bool| {
+        let p = json!({"id": "a1", "request": 1, "seen": "m", "approve": approve});
+        s.call("agent.answer", p)
+    };
+    use Right::{Agents, Edit, Run, View};
+    for (n, rights, missing) in [
+        ("a1", vec![View, Agents], "`edit`"),
+        ("a2", vec![View, Agents, Edit], "`run`"),
+        ("a3", vec![View, Agents, Run], "`edit`"),
+    ] {
+        let device = open(&b, &dir, Some((n, rights)));
+        let e = answer(&device, true).unwrap_err();
+        assert_eq!(e.code, ErrorCode::NotGranted);
+        assert!(e.message.contains(missing), "{e:?}");
+        assert!(ran.ran().is_empty());
+    }
+    let reader = open(&b, &dir, Some(("b1", vec![View, Agents])));
+    answer(&reader, false).unwrap();
+    let undo = json!({"id": "a1", "undo": true, "dry_run": false});
+    reader.call("agent.changes", undo).unwrap();
+    let full = open(&b, &dir, Some(("b2", vec![View, Agents, Edit, Run])));
+    answer(&full, true).unwrap();
+    let without = open(&b, &dir, Some(("b3", vec![View, Edit, Run])));
+    assert_eq!(
+        answer(&without, false).unwrap_err().code,
+        ErrorCode::NotGranted
+    );
+    let owner = open(&b, &dir, None);
+    assert_eq!(answer(&owner, true).unwrap_err().code, ErrorCode::Denied);
+    let ran = ran.ran();
+    assert_eq!(ran.len(), 3, "{ran:?}");
+    assert_eq!(ran[0], "answer a1 1 m false");
+    assert!(ran[1].contains("\"diff\":true") && !ran[1].contains("undo"));
+    assert_eq!(ran[2], "answer a1 1 m true");
+}
+
+/// SPEC-0324 v11 AK-28: one key runs once and answers the same; a key asked for before it arrived
+/// is burned; another device's key is its own.
+#[test]
+fn v11_an_order_runs_at_most_once() {
+    let dir = scratch("once");
+    let ran = Arc::new(Recording::default());
+    let b = backend(&dir, &ran);
+    let rights = vec![Right::View, Right::Run, Right::Agents];
+    let one = open(&b, &dir, Some(("c1", rights.clone())));
+    let two = open(&b, &dir, Some(("c2", rights)));
+    let read = |s: &ClientSession, key: &str| {
+        let p = json!({"tool": "read_file", "arguments": {}, "once": key});
+        s.call("mcp.call", p)
+    };
+    let fate = |s: &ClientSession, key: &str| {
+        s.call("agent.order", json!({"once": key})).unwrap()["state"].clone()
+    };
+    assert_eq!(read(&one, "k").unwrap(), read(&one, "k").unwrap());
+    assert_eq!(ran.ran().len(), 1);
+    assert_eq!(fate(&one, "k"), "done");
+    read(&two, "k").unwrap();
+    assert_eq!(ran.ran().len(), 2);
+    assert_eq!(fate(&one, "late"), "never_arrived");
+    assert_eq!(read(&one, "late").unwrap_err().code, ErrorCode::Conflict);
+    assert_eq!(ran.ran().len(), 2, "a burned key runs nothing");
+    let bad = json!({"tool": "read_file", "once": 7});
+    assert_eq!(
+        one.call("mcp.call", bad).unwrap_err().code,
+        ErrorCode::Invalid
+    );
 }

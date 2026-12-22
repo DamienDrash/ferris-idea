@@ -8,6 +8,8 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use crate::git::{CommitInfo, GitError, Repo};
+use crate::journal::JournalAction;
+use crate::journaled::{Local, Reach};
 use crate::ops::{LOCAL_TIMEOUT, OpOutcome};
 use crate::remote::{PullOutcome, run_git, valid_branch_name};
 
@@ -59,7 +61,7 @@ pub const RECENT_BRANCHES: usize = 5;
 
 /// Text of a local git query, Git's message as the error.
 fn query(repo: &Repo, args: &[&str]) -> Result<String, GitError> {
-    let (ok, out, err, timed_out) = run_git(repo.dir()?, args, LOCAL_TIMEOUT)?;
+    let (ok, out, err, timed_out) = run_git(repo.for_git()?, args, LOCAL_TIMEOUT)?;
     if timed_out {
         return Err(GitError::Git(format!("git {} timed out", args.join(" "))));
     }
@@ -203,7 +205,7 @@ impl Repo {
     /// renamed since).
     pub fn recent_branches(&self, limit: usize) -> Result<Vec<String>, GitError> {
         let (ok, text, _, _) = run_git(
-            self.dir()?,
+            self.for_git()?,
             &["reflog", "show", "--format=%gs", "-n", "500", "HEAD", "--"],
             LOCAL_TIMEOUT,
         )?;
@@ -257,8 +259,17 @@ impl Repo {
                 "{name} is checked out; switch to another branch first"
             )));
         }
+        let tip = self
+            .repo
+            .try_find_reference(format!("refs/heads/{name}").as_str())
+            .map_err(crate::git::git)?
+            .and_then(|r| r.try_id().map(|id| id.to_string()));
+        let settings = self.branch_settings(name)?;
         let done = self.git_run(&["branch", "-d", name])?;
         if done.ok {
+            if tip.is_some() {
+                self.record_branch(name, tip, None, settings);
+            }
             Ok(done)
         } else {
             Err(GitError::Rejected(
@@ -297,14 +308,18 @@ impl Repo {
             return Err(GitError::Rejected(format!("{branch} is not a branch name")));
         }
         let onto = revision(onto)?;
-        self.git_run(&["rebase", onto, branch])
+        self.journaled(
+            JournalAction::Rebase,
+            self.reach_of_rebase(onto, branch),
+            || self.git_run(&["rebase", onto, branch]),
+        )
     }
 
     /// Whether every commit of `branch` is in HEAD's history (`SPEC-0068` v5 behaviour 22).
     pub fn is_merged(&self, branch: &str) -> Result<bool, GitError> {
         let rev = revision(branch)?;
         let (ok, _, _, _) = run_git(
-            self.dir()?,
+            self.for_git()?,
             &["merge-base", "--is-ancestor", rev, "HEAD"],
             LOCAL_TIMEOUT,
         )?;
@@ -324,7 +339,14 @@ impl Repo {
         if let Some(m) = options.message.as_deref().filter(|m| !m.trim().is_empty()) {
             args.extend(["--message", m]);
         }
-        self.git_run(&args)
+        let local = if options.include_untracked {
+            Local::All
+        } else {
+            Local::Tracked
+        };
+        self.journaled(JournalAction::StashPush, Ok(Reach::of(local)), || {
+            self.git_run(&args)
+        })
     }
 
     /// Puts untracked `paths` under version control (`git add`; `SPEC-0109` v2 behaviour 6, "Add
@@ -492,18 +514,39 @@ impl Repo {
             return Ok(out);
         }
         let before = self.head_id();
+        let reach = self
+            .reach_of_move(&out.upstream)
+            .map(|r| r.with(Local::All));
+        let done = self.journaled(JournalAction::Pull, reach, || {
+            self.reset_around(&out.upstream)
+        })?;
+        if let (Some(from), Some(to)) = (before, self.head_id())
+            && from != to
+        {
+            out.info = Some(self.update_info(&from, &to)?);
+        }
+        out.reset = Some(done);
+        Ok(out)
+    }
+
+    /// Resets to `upstream` with the local changes put aside around it.
+    fn reset_around(&self, upstream: &str) -> Result<OpOutcome, GitError> {
         let dirty = !self.status()?.is_empty();
         if dirty {
-            let stashed = self.stash_push_with(&StashOptions {
-                message: Some(format!("Ferris IDEA reset to {}", out.upstream)),
-                include_untracked: true,
-                keep_index: false,
-            })?;
+            let message = format!("Ferris IDEA reset to {upstream}");
+            let args = [
+                "stash",
+                "push",
+                "--include-untracked",
+                "--message",
+                &message,
+            ];
+            let stashed = self.git_run(&args)?;
             if !stashed.ok {
                 return Err(GitError::Git(stashed.output));
             }
         }
-        let mut done = self.git_run(&["reset", "--hard", &out.upstream])?;
+        let mut done = self.git_run(&["reset", "--hard", upstream])?;
         if dirty {
             let back = self.git_run(&["stash", "pop"])?;
             done.output.push('\n');
@@ -514,13 +557,7 @@ impl Repo {
                     .push_str("\nlocal changes kept in the stash: they conflict with the upstream");
             }
         }
-        if let (Some(from), Some(to)) = (before, self.head_id())
-            && from != to
-        {
-            out.info = Some(self.update_info(&from, &to)?);
-        }
-        out.reset = Some(done);
-        Ok(out)
+        Ok(done)
     }
 }
 

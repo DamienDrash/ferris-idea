@@ -18,6 +18,7 @@ pub mod ai_inbox;
 pub mod ai_notify;
 pub mod ai_sessions;
 mod appearance;
+pub mod beneath;
 pub mod bookmarks;
 mod branch_favorites;
 pub mod build_errors;

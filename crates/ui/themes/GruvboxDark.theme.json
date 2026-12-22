@@ -1,0 +1,33 @@
+{
+  "name": "Gruvbox Dark",
+  "dark": true,
+  "author": "Ferris IDEA contributors; colours: Gruvbox (Pavel Pertsev, MIT)",
+  "parentTheme": "Islands Dark",
+  "editorScheme": "Gruvbox Dark",
+  "colors": {
+    "text-default": "#EBDBB2", "text-muted": "#C4BAAB", "text-secondary": "#C7BAA3", "text-disabled": "#7C6F64",
+    "text-over-accent": "#282828", "text-over-accent-inverted": "#FBF1C7", "text-link": "#8CAB9F", "text-error": "#FB4934",
+    "text-warning": "#FABD2F", "text-success": "#B8BB26", "editor-text": "#EBDBB2", "layer-0-bg": "#282828",
+    "layer-0-border": "#3C3836", "layer-0-bg-inline": "#32302F", "layer-0-border-inline": "#3C3836", "layer-1-bg": "#3C3836",
+    "layer-1-border": "#504945", "layer-1-bg-inline": "#504945", "layer-1-border-inline": "#665C54", "layer-2-bg": "#504945",
+    "layer-2-bg-inline": "#665C54", "layer-2-border": "#665C54", "layer-2-border-inline": "#7C6F64", "accent-brand-bg": "#FABD2F",
+    "accent-brand-border": "#FABD2F", "accent-brand-bg-secondary": "#756034", "accent-brand-border-secondary": "#7C642B", "accent-error-bg": "#FB4934",
+    "accent-error-border": "#FB4934", "accent-error-bg-secondary": "#623B36", "accent-error-border-secondary": "#924035", "accent-warning-bg": "#FABD2F",
+    "accent-warning-border": "#FABD2F", "accent-warning-bg-secondary": "#625335", "accent-warning-border-secondary": "#927433", "accent-success-bg": "#B8BB26",
+    "accent-success-border": "#B8BB26", "accent-success-bg-secondary": "#555233", "accent-success-border-secondary": "#74732F", "accent-neutral-bg": "#665C54",
+    "editor-border-alt": "#504945", "tool-window-bg-alt": "#32302F", "main-window-bg-alt": "#504945", "control-bg-raised": "#3C3836",
+    "control-border": "#665C54", "control-border-disabled": "#504945", "control-border-raised": "#7C6F64", "control-bg-small": "#665C54",
+    "control-bg-small-disabled": "#504945", "control-border-small": "#7C6F64", "control-error-border-secondary": "#924035", "control-warning-border-secondary": "#927433",
+    "toolbar-selected-bg": "#665C54", "toolbar-selected-bg-hovered": "#5C4D2A", "toolbar-selected-bg-active": "#5C4D2A", "toolbar-run-bg-hovered": "#9FA129",
+    "toolbar-stop-bg-hovered": "#D54634", "selection-bg-active": "#434E4A", "selection-bg-active-muted": "#414744", "selection-bg-inactive": "#504945",
+    "tab-selected-bg-active": "#3A413E", "tab-selected-bg-inactive": "#3C3836", "tab-selected-border-active": "#FABD2F", "tab-selected-border-inactive": "#665C54",
+    "tab-file-color-mask-bg": "#28282880", "got-it-bg": "#5C4D2A", "got-it-border": "#5C4D2A", "got-it-text-link": "#FBF1C7",
+    "got-it-text-step": "#EBDBB2", "toggle-on-notch": "#282828", "toggle-off-notch": "#EBDBB2", "popup-completion-match-text": "#8CAB9F",
+    "presentation-assistant-bg": "#5C4D2A", "tree-indent-guide-border": "#3C3836", "icon-default-stroke": "#EBDBB2", "icon-disabled": "#7C6F64",
+    "icon-over-accent": "#282828", "icon-green-stroke": "#B8BB26"
+  },
+  "ui": {
+    "*": { "foreground": "text-default" },
+    "ToolTip": { "infoForeground": "#C4BAAB", "shortcutForeground": "#C4BAAB" }
+  }
+}

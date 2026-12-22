@@ -1496,13 +1496,13 @@ fn guests_see_no_ids_or_names_of_others() {
 /// Every link ends, one day by default and at most 30 days, and no link makes an admin
 /// (`SPEC-0323` v15 behaviours 77 and 78, AK-50).
 #[test]
-fn links_end_and_never_make_an_admin() {
+fn links_end_and_never_make_a_runner_or_an_admin() {
     let dir = scratch("link-ends");
     let (clk, _) = still_clock();
     let (b, _rooms) = make_backend(&dir, clk);
     let own = owner(&b, &dir);
     own.call("room.create", json!({})).unwrap();
-    let link = own.call("room.share", json!({"role": "runner"})).unwrap();
+    let link = own.call("room.share", json!({"role": "editor"})).unwrap();
     assert_eq!(link["expires"], 1_000_000 + 24 * 3600 * 1000);
     let month = own
         .call("room.share", json!({"ttl_seconds": 30 * 24 * 3600}))
@@ -1510,6 +1510,7 @@ fn links_end_and_never_make_an_admin() {
     assert_eq!(month["expires"], 1_000_000 + 30 * 24 * 3600 * 1000_u64);
     for params in [
         json!({"role": "admin"}),
+        json!({"role": "runner"}),
         json!({"ttl_seconds": 30 * 24 * 3600 + 1}),
         json!({"ttl_seconds": 0}),
         json!({"ttl_seconds": -5}),
@@ -1524,12 +1525,14 @@ fn links_end_and_never_make_an_admin() {
             .as_array()
             .unwrap()
             .iter()
-            .all(|l| l["expires"].as_u64().is_some() && l["role"] != "admin"),
+            .all(|l| l["expires"].as_u64().is_some()
+                && l["role"] != "admin"
+                && l["role"] != "runner"),
         "{listed}"
     );
     let bob = device(&b, &dir, "bob", &Right::ALL);
     let joined = join(&bob, link["link"].as_str().unwrap());
-    assert_eq!(joined["role"], "runner");
+    assert_eq!(joined["role"], "editor", "with every right too");
     assert_eq!(
         bob.call("room.share", json!({})).unwrap_err().code,
         ErrorCode::NotGranted
@@ -1720,4 +1723,165 @@ fn undo_per_person_survives_a_restart() {
     let log = entries(&own, 0);
     assert!(log.iter().any(|e| e["undo_of"].is_u64()), "{log:?}");
     assert!(log.iter().any(|e| e["redo_of"].is_u64()), "{log:?}");
+}
+
+/// The audit lines of `method`, oldest first, as `person: capability (outcome)`.
+fn audit_of(dir: &Path, method: &str) -> Vec<String> {
+    let mut files = Vec::new();
+    collect(dir, &mut files);
+    files
+        .iter()
+        .filter(|p| p.ends_with("remote/audit.jsonl"))
+        .flat_map(|p| {
+            std::fs::read_to_string(p)
+                .unwrap()
+                .lines()
+                .map(|l| serde_json::from_str::<Value>(l).unwrap())
+                .collect::<Vec<_>>()
+        })
+        .filter(|l| l["method"] == method)
+        .map(|l| {
+            format!(
+                "{} {} {} ({})",
+                l["peer"].as_str().unwrap_or("-"),
+                l["path"].as_str().unwrap_or("-"),
+                l["capability"].as_str().unwrap_or("-"),
+                l["outcome"].as_str().unwrap_or("-")
+            )
+        })
+        .collect()
+}
+
+/// SPEC-0323 v23 AK-68.
+#[test]
+fn an_admin_gives_and_takes_runner_and_no_link_or_restart_brings_it_back() {
+    let dir = scratch("roles-v23");
+    write(&dir, "a.txt", "text\n");
+    let (clk, _) = clock();
+    let (b, rooms) = make_backend(&dir, clk);
+    let (own, link) = room_with_link(&b, &dir, "editor");
+    let rita = device(&b, &dir, "rita", &Right::ALL);
+    let weak = device(&b, &dir, "weak", &editor_rights());
+    join(&rita, &link);
+    join(&weak, &link);
+    let set = |by: &ClientSession, who: &str, role: &str| {
+        by.call("room.set_role", json!({"person": who, "role": role}))
+    };
+    let role_seen_by = |s: &ClientSession, who: &str| {
+        s.call("room.status", json!({})).unwrap()["participants"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["id"] == who)
+            .map(|p| p["role"].as_str().unwrap().to_owned())
+    };
+    // The host decides, not a window: nobody but an admin changes a role, their own included.
+    for (by, who) in [(&rita, "device:rita"), (&weak, "device:rita")] {
+        assert_eq!(
+            set(by, who, "runner").unwrap_err().code,
+            ErrorCode::NotGranted
+        );
+    }
+    // Only within what the device may do; nothing is stored for later.
+    let e = set(&own, "device:weak", "runner").unwrap_err();
+    assert_eq!(e.code, ErrorCode::NotGranted);
+    assert!(e.message.contains("run, debug, agents"), "{e}");
+    assert_eq!(
+        saved_access(&dir)["members"]["device:weak"]["role"],
+        "editor"
+    );
+    assert!(weak.call("fs.list", json!({"path": "."})).is_ok());
+
+    // Given: she comes back as runner, and everybody sees it.
+    set(&own, "device:rita", "runner").unwrap();
+    assert!(rita.call("session.ping", json!({})).is_err());
+    let rita = device(&b, &dir, "rita", &Right::ALL);
+    rita.call("room.join", json!({})).unwrap();
+    for s in [&own, &weak, &rita] {
+        assert_eq!(role_seen_by(s, "device:rita").as_deref(), Some("runner"));
+    }
+    // A runner is no admin.
+    assert_eq!(
+        set(&rita, "device:weak", "viewer").unwrap_err().code,
+        ErrorCode::NotGranted
+    );
+    // Another device is another person and gets the link's role.
+    let second = device(&b, &dir, "rita-2", &Right::ALL);
+    assert_eq!(join(&second, &link)["role"], "editor");
+
+    // Taken: saved and effective when the call returns, even while the pump is busy.
+    let busy = rooms.hold_flush();
+    own.call_within(
+        "room.set_role",
+        json!({"person": "device:rita", "role": "viewer"}),
+        Duration::from_secs(1),
+    )
+    .unwrap();
+    assert!(rita.call("session.ping", json!({})).is_err());
+    assert_eq!(
+        saved_access(&dir)["members"]["device:rita"]["role"],
+        "viewer"
+    );
+    drop(busy);
+    // Not here: nobody is made a runner in advance.
+    assert_eq!(
+        set(&own, "device:rita", "runner").unwrap_err().code,
+        ErrorCode::Invalid
+    );
+    // A link for more that still works does not raise the role the admin set.
+    let rita = device(&b, &dir, "rita", &Right::ALL);
+    assert_eq!(join(&rita, &link)["role"], "viewer");
+    // Nor does a restart of the backend.
+    drop((own, rita, weak, second));
+    rooms.flush(&b);
+    drop((rooms, b));
+    let (clk, _) = clock();
+    let (b, _rooms) = make_backend(&dir, clk);
+    let rita = device(&b, &dir, "rita", &Right::ALL);
+    assert_eq!(join(&rita, &link)["role"], "viewer");
+
+    let lines = audit_of(&dir, "room.set_role");
+    let owner = "ssh:owner@10.0.0.9";
+    for line in [
+        format!("{owner} device:rita role editor -> runner (ok)"),
+        format!("{owner} device:rita role runner -> viewer (ok)"),
+        "device:weak:weak device:rita - (not_granted)".to_owned(),
+    ] {
+        assert!(lines.contains(&line), "{line} in {lines:#?}");
+    }
+}
+
+/// SPEC-0323 v23 AK-68: like a removal, a change of role is saved or refused.
+#[test]
+fn a_role_that_cannot_be_saved_is_refused_and_stays() {
+    let dir = scratch("role-unsaved");
+    write(&dir, "a.txt", "text\n");
+    let (clk, _) = clock();
+    let (b, rooms) = make_backend(&dir, clk);
+    let (own, link) = room_with_link(&b, &dir, "editor");
+    let bob = device(&b, &dir, "bob", &editor_rights());
+    join(&bob, &link);
+    rooms.flush(&b);
+    let blocked = room_json(&dir).with_file_name(format!("room.json.tmp-{}", std::process::id()));
+    std::fs::create_dir(&blocked).unwrap();
+    let to_viewer = json!({"person": "device:bob", "role": "viewer"});
+    let refused = own.call("room.set_role", to_viewer.clone());
+    std::fs::remove_dir(&blocked).unwrap();
+    let e = refused.unwrap_err();
+    assert_eq!(e.code, ErrorCode::Internal, "{e}");
+    assert!(e.message.contains("keeps the role"), "{e}");
+    assert!(
+        bob.call("fs.write", json!({"path": "b.txt", "text": "x"}))
+            .is_ok()
+    );
+    assert_eq!(
+        saved_access(&dir)["members"]["device:bob"]["role"],
+        "editor"
+    );
+    own.call("room.set_role", to_viewer).unwrap();
+    assert!(bob.call("session.ping", json!({})).is_err());
+    assert_eq!(
+        saved_access(&dir)["members"]["device:bob"]["role"],
+        "viewer"
+    );
 }

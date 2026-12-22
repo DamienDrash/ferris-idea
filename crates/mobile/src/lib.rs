@@ -28,8 +28,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use zeroize::Zeroizing;
 
+mod agents;
 mod debug;
 mod editor;
+mod find;
 mod git;
 mod highlight;
 mod history;
@@ -38,15 +40,23 @@ mod local_db;
 mod local_editor;
 mod local_ops;
 mod local_projects;
+mod marks;
 mod notices;
 mod terminal;
 mod tests_report;
 mod work;
 
+pub use agents::{
+    AgentChanges, AgentEdit, AgentEntry, AgentFileChange, AgentInfo, AgentKind, AgentOverview,
+    AgentRequest, AgentState, AgentView, OrderFate, OrderOutcome, UnclearOrder,
+};
 pub use debug::{
     Breakpoint, BreakpointState, DebugState, DebugUpdate, RemoteDebug, Scope, StackFrame, Variable,
 };
 pub use editor::{ReloadOutcome, RemoteEditor, SaveOutcome};
+pub use find::{
+    FIND_MATCHES_MAX, FindOptions, FindResult, TextMatch, find_in_text, replace_in_text,
+};
 pub use git::{GitBranch, GitBranches, GitOutcome};
 pub use highlight::{HIGHLIGHT_MAX_BYTES, HighlightKind, HighlightRun, Highlighter};
 pub use history::{HISTORY_BYTES, HISTORY_VERSIONS, HistoryEntry, HistoryReason};
@@ -61,6 +71,7 @@ pub use local_projects::{
     PROJECT_NAME_MAX, create_local_project, local_project_name_problem, local_projects,
     open_named_local_project,
 };
+pub use marks::{ProblemMark, problem_marks};
 pub use notices::{HostNotice, NOTICES_MAX, PROBLEMS_MAX, Problem, ProblemSeverity, Problems};
 pub use terminal::{MAX_TERMINAL_TEXT, PlainText, RemoteTerminal, TerminalKey, TerminalOutput};
 pub use tests_report::{TestCounts, TestReport, TestResult, TestStatus};
@@ -483,6 +494,7 @@ impl MobileCore {
             generation: AtomicU64::new(0),
             epoch: AtomicU64::new(0),
             reports: Mutex::new(Vec::new()),
+            agent_memory: Mutex::default(),
         }))
     }
 }
@@ -637,6 +649,8 @@ pub struct RemoteProject {
     pub(crate) epoch: AtomicU64,
     /// The test reports of the last runs, from the host's `run.event` (v5 behaviour 31).
     pub(crate) reports: Mutex<Vec<(String, serde_json::Value)>>,
+    /// What this phone knows of the agents (v12).
+    pub(crate) agent_memory: Mutex<agents::AgentMemory>,
 }
 
 /// Test reports kept per project.

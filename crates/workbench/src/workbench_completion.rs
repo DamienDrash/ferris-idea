@@ -42,9 +42,10 @@ impl WorkbenchView {
         // Plugins' completion contributors add to the language's items, or stand alone in files
         // without a language server (SPEC-0210 behaviours 1–2).
         let language = ferris_idea_languages::LanguageId::detect(&path);
-        // A remote document asks the host's language server (SPEC-0318 behaviour 11); the
-        // window's plugins do not see host text.
-        let remote = self.remote_ask(&path);
+        // A document on another machine asks the host's language server (SPEC-0318 behaviour 11);
+        // the window's plugins do not see host text. Items that came through a backend cannot be
+        // resolved any more, so a `local://` folder asks here (`SPEC-0317` v26 detail 31).
+        let remote = self.host_ask(&path);
         let jobs = if remote.is_some() {
             Vec::new()
         } else {
@@ -516,7 +517,8 @@ impl WorkbenchView {
             || c.initial.is_some()
             || ferris_idea_languages::LanguageId::detect(&path)
                 != Some(ferris_idea_languages::LanguageId::Python)
-            || self.remote_ask(&path).is_some()
+            // Read in this project's files (`SPEC-0317` v26 detail 31).
+            || self.files_elsewhere()
         {
             return;
         }

@@ -2,11 +2,14 @@
 //! IDEA supports into a [`Plan`] with every refusal named, and the hardened Engine API request that
 //! starts it. Nothing here contacts an engine.
 
+pub mod builder;
+mod built_image;
 pub mod context;
 mod features;
 pub mod install;
 pub mod jsonc;
 pub mod private;
+pub mod session;
 mod switches;
 pub mod up;
 

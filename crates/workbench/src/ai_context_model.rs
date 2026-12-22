@@ -73,9 +73,36 @@ pub fn problems_text(problems: &[Located], root: &Path) -> String {
         .join("\n")
 }
 
+/// [`git_diff`] of a project in safe mode: read without the `git` executable, which could start
+/// programs the repository names (`SPEC-0278` v6 behaviour 5a).
+fn read_diff(root: &Path) -> Option<(String, usize)> {
+    use ferris_idea_vcs::ChangeKind;
+    let repo = ferris_idea_vcs::Repo::discover(root).ok()?;
+    let status = repo.status().ok()?;
+    let (new, changed): (Vec<_>, Vec<_>) = status
+        .iter()
+        .partition(|s| s.staged.is_none() && s.unstaged == Some(ChangeKind::Added));
+    let mut parts = Vec::new();
+    for s in changed {
+        let hunks = repo
+            .diff_file(&s.path)
+            .map(|d| d.hunks.join("\n"))
+            .unwrap_or_default();
+        parts.push(format!("diff --git a/{0} b/{0}\n{hunks}", s.path));
+    }
+    if !new.is_empty() {
+        let names: Vec<&str> = new.iter().map(|s| s.path.as_str()).collect();
+        parts.push(format!("Untracked files:\n{}", names.join("\n")));
+    }
+    Some((parts.join("\n\n"), status.len()))
+}
+
 /// The working tree's diff against `HEAD` (staged and unstaged changes of tracked files) and the
 /// untracked files, with the number of files; `None` outside a repository.
 pub fn git_diff(root: &Path) -> Option<(String, usize)> {
+    if !ferris_idea_core::trust::allows_project_code(root) {
+        return read_diff(root);
+    }
     let git = |args: &[&str]| {
         std::process::Command::new("git")
             .arg("-C")
@@ -198,12 +225,18 @@ const NOT_LISTED: &[&str] = &[
 /// the files Git tracks or would add, outside a repository the folder's files without hidden
 /// folders and build output.
 pub fn structure(root: &Path) -> (String, usize) {
-    let listed = std::process::Command::new("git")
-        .arg("-C")
-        .arg(root)
-        .args(["ls-files", "--cached", "--others", "--exclude-standard"])
-        .output()
-        .ok()
+    // Listing the untracked files may start the repository's file system monitor, so not in safe
+    // mode (`SPEC-0278` v6 behaviour 5a).
+    let listed = ferris_idea_core::trust::allows_project_code(root)
+        .then(|| {
+            std::process::Command::new("git")
+                .arg("-C")
+                .arg(root)
+                .args(["ls-files", "--cached", "--others", "--exclude-standard"])
+                .output()
+                .ok()
+        })
+        .flatten()
         .filter(|o| o.status.success())
         .map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
     let mut files: Vec<String> = match listed {
@@ -284,6 +317,17 @@ pub fn commits_of(log: &str) -> Vec<CommitLine> {
 
 /// The 20 newest commits of `HEAD`; `None` outside a repository or without a commit.
 pub fn commits(root: &Path) -> Option<Vec<CommitLine>> {
+    if !ferris_idea_core::trust::allows_project_code(root) {
+        let log = ferris_idea_vcs::Repo::discover(root).ok()?.log(20).ok()?;
+        let list: Vec<CommitLine> = log
+            .into_iter()
+            .map(|c| CommitLine {
+                hash: c.id.chars().take(9).collect(),
+                subject: c.summary,
+            })
+            .collect();
+        return (!list.is_empty()).then_some(list);
+    }
     let out = std::process::Command::new("git")
         .arg("-C")
         .arg(root)
@@ -300,6 +344,18 @@ pub fn commits(root: &Path) -> Option<Vec<CommitLine>> {
 pub fn commit_text(root: &Path, hash: &str) -> Option<String> {
     if hash.is_empty() || !hash.chars().all(|c| c.is_ascii_hexdigit()) {
         return None;
+    }
+    if !ferris_idea_core::trust::allows_project_code(root) {
+        // The message and the changed files; the differences need Git (`SPEC-0278` v6 behaviour 5a).
+        let d = ferris_idea_vcs::Repo::discover(root)
+            .and_then(|r| r.commit_details(hash))
+            .ok()?;
+        let files: Vec<&str> = d.changes.iter().map(|c| c.path.as_str()).collect();
+        return Some(format!(
+            "commit {hash}\n\n{}\n\n{}",
+            d.message.trim_end(),
+            files.join("\n")
+        ));
     }
     let out = std::process::Command::new("git")
         .arg("-C")

@@ -47,6 +47,8 @@ ios() {
   bindgen swift "$out"
   # The desktop's New UI icons as an asset catalogue (SPEC-0382 behaviour 4).
   python3 -I scripts/mobile-icons.py "$out/Icons.xcassets"
+  # The app icon from the brand's master (M17.4).
+  python3 -I scripts/mobile-app-icon.py "$out/AppIcon.xcassets"
   cp "$out"/ferris_idea_mobileFFI.h "$out/headers/"
   cp "$out"/ferris_idea_mobileFFI.modulemap "$out/headers/module.modulemap"
   xcodebuild -create-xcframework \

@@ -31,14 +31,14 @@ fn ak14_the_deprecation_register_is_listed() {
 }
 
 #[cfg(unix)]
-fn mode(path: &Path, mode: u32) {
+pub(crate) fn mode(path: &Path, mode: u32) {
     use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
 }
 
 /// A data folder with one project, and an owner-only configuration file pointing at it.
 #[cfg(unix)]
-fn setup(root: &Path, c: &Certs, port: u16, extra: &str) -> (PathBuf, PathBuf) {
+pub(crate) fn setup(root: &Path, c: &Certs, port: u16, extra: &str) -> (PathBuf, PathBuf) {
     let data = root.join("data");
     std::fs::create_dir_all(data.join("projects/demo")).unwrap();
     mode(&data, 0o700);
@@ -86,21 +86,14 @@ fn ak12_a_file_with_problems_does_not_start_and_never_echoes_a_value() {
     assert!(err.contains("0644"), "{err}");
 }
 
+/// `selfhost` of `file` once it listens, with what it said until then; `env` for its environment.
 #[cfg(unix)]
-#[test]
-fn ak12_selfhost_serves_the_projects_of_the_data_folder() {
-    use ferris_idea_session::{ClientSession, ErrorCode};
-    use ferris_idea_web::client::connect;
-    use serde_json::json;
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
-    let c = certs(&root);
-    let port = free_port();
-    let (data, file) = setup(&root, &c, port, "");
+pub(crate) fn selfhost(file: &Path, env: &[(&str, &Path)]) -> (Kill, String) {
     let mut child = Kill(
         Command::new(env!("CARGO_BIN_EXE_ferris-idea-serve"))
             .args(["selfhost", "--config"])
-            .arg(&file)
+            .arg(file)
+            .envs(env.iter().copied())
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
@@ -124,6 +117,21 @@ fn ak12_selfhost_serves_the_projects_of_the_data_folder() {
             sink.clear();
         }
     });
+    (child, said)
+}
+
+#[cfg(unix)]
+#[test]
+fn ak12_selfhost_serves_the_projects_of_the_data_folder() {
+    use ferris_idea_session::{ClientSession, ErrorCode};
+    use ferris_idea_web::client::connect;
+    use serde_json::json;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let c = certs(&root);
+    let port = free_port();
+    let (data, file) = setup(&root, &c, port, "");
+    let (_child, said) = selfhost(&file, &[]);
     // The start summary, without secrets (behaviour 10).
     assert!(said.contains("server.listen = 127.0.0.1:"), "{said}");
     assert!(said.contains("organisation.ai = off (default)"), "{said}");
@@ -166,9 +174,52 @@ fn ak12_selfhost_serves_the_projects_of_the_data_folder() {
     assert!(log.contains("\"action\":\"policy.ai\""), "{log}");
 }
 
+/// SPEC-0385 behaviours 1, 7 and 52: a provider whose secret the server cannot read does not start
+/// it, a file others can read is named without its content, and neither does a server whose address
+/// is no host name a provider could send people back to.
+#[cfg(unix)]
+#[test]
+fn a_provider_the_server_cannot_offer_does_not_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let c = certs(&root);
+    let secret = |name: &str, bits: u32| {
+        let path = root.join(name);
+        std::fs::write(&path, "hunter2\n").unwrap();
+        mode(&path, bits);
+        format!("file:{}", path.display())
+    };
+    let (open, closed) = (secret("open", 0o644), secret("closed", 0o600));
+    for (reference, origin, says) in [
+        ("vault:oidc/corp", None, "cannot open the vault"),
+        (&open, None, "0644"),
+        (&closed, Some("https://192.0.2.1"), "server.origin"),
+    ] {
+        let provider = format!(
+            "\n[identity.provider.corp]\nissuer = \"https://id.example\"\nclient_id = \"ide\"\n\
+             client_secret = \"{reference}\"\nsubjects = [\"42\"]\n"
+        );
+        let (_, file) = setup(&root, &c, free_port(), &provider);
+        if let Some(origin) = origin {
+            let text = std::fs::read_to_string(&file).unwrap();
+            let named = text.replace("[server]\n", &format!("[server]\norigin = \"{origin}\"\n"));
+            std::fs::write(&file, named).unwrap();
+        }
+        let out = serve(&["selfhost", "--config", file.to_str().unwrap()]);
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(2), "{err}");
+        let refusal: String = err.lines().filter(|l| l.starts_with("error:")).collect();
+        assert!(
+            refusal.contains("identity") && refusal.contains(says),
+            "{err}"
+        );
+        assert!(!err.contains("hunter2"), "{err}");
+    }
+}
+
 /// Ends the server when the test ends, passed or failed.
 #[cfg(unix)]
-struct Kill(std::process::Child);
+pub(crate) struct Kill(pub(crate) std::process::Child);
 
 impl Drop for Kill {
     fn drop(&mut self) {

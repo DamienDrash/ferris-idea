@@ -1,6 +1,17 @@
 # SPEC-0323: Project room on the server (first slice of M6.15)
 
-- **Version:** 20 · **Date:** 2026-12-21 (v20: everybody follows a member's step: when the
+- **Version:** 24 · **Date:** 2026-12-21 (v24: no link hands out more than `editor`, links that
+  exist already included; `runner` is given only to a person, and for people signed in by account
+  only to one signed-in session; behaviours 78, 84, 101 and 102, AK-72); 2026-12-21 (v23: an admin gives and takes a person's role in the
+  Share dialog, `runner` only after a sentence that says what it allows; a change is saved before
+  it is final, works at once also against what the person was just typing, is audited with the old
+  and the new role, and no link raises a role an admin chose; behaviours 97–100, AK-68 to AK-71);
+  2026-12-21 (v22: the owner of a debug session chooses in the Debug
+  tool window whether others in the room may watch or control it; behaviour 96, AK-67);
+  2026-12-21 (v21: the Debug tool window lists the
+  debug sessions others in the room share and opens them there, to watch or to control;
+  behaviour 95, AK-65 and AK-66);
+  2026-12-21 (v20: everybody follows a member's step: when the
   program of a shared debug session runs again for a member, the owner and the watchers are told
   so with the member's name, and the owner's window follows; behaviour 94, AK-64); 2026-12-21
   (v19: links to a paired host in the window: the Join
@@ -696,13 +707,16 @@ comes from a role, and a link hands out a role.
     a room lives on the server without anyone watching it, so a link without an end would admit
     people long after its purpose (the backend now holds the rule the Share dialog keeps since
     v6, IMP-0507). [GEN, ADR-0025]
-78. **No link hands out `admin`.** `room.share` with role `admin` is refused as `invalid` with
-    the hint that an admin makes a member admin with `room.set_role`, naming the person.
+78. **No link hands out `runner` or `admin`** (v24; `runner` was possible before). `room.share`
+    with one of them is refused as `invalid` with the hint that an admin gives it to a member
+    with `room.set_role` (behaviours 97 to 100), naming the person.
     Whoever held an admin link could make further links, change every role and remove people;
-    that right goes only to a person an admin names. Links hand out `viewer`,
-    `commenter`, `editor` and `runner`; a person's role stays capped by the channel
+    that right goes only to a person an admin names. A `runner` link would let whoever holds it
+    run commands with the owner's rights. Links hand out `viewer`, `commenter` and `editor`; a
+    person's role stays capped by the channel
     (behaviour 13) and, for a signed-in person, by the step-up of SPEC-0385 behaviour 24.
-    A stored admin link of an earlier version admits as `runner`. [GEN, ADR-0044]
+    A stored `runner` or `admin` link of an earlier version admits as `editor`,
+    and lists and dialogs show it as that. [GEN, ADR-0044, PO decision 2026-12-21]
 79. **A presence names a document inside the project.** The room refuses a presence update as
     `invalid` (it reaches nobody) whose `doc` is not empty and is not a relative path inside the
     project: a root, a drive, a `.` or `..` part, a backslash or a control character. The window
@@ -755,10 +769,10 @@ comes from a role, and a link hands out a role.
     joiner reaches. [GEN, ADR-0025]
 85. **The device is the person.** Over the paired channel the person in the room is the device,
     `device:<fingerprint>` of the key the handshake authenticated; the device's chosen name is only
-    its shown name (behaviour 18). Its role is the link's (at most `runner`, behaviour 78), capped
+    its shown name (behaviour 18). Its role is the link's (at most `editor`, behaviour 78), capped
     by the rights the host granted the device at pairing (behaviour 13): a device with `view`,
-    `edit` and `vcs-write` holding a `runner` link is an `editor`, one with every right is a
-    `runner`, and none becomes `admin` through a link. [GEN, ADR-0025 §4]
+    `edit` and `vcs-write` or with more is an `editor`, and none becomes `runner` or `admin`
+    through a link. [GEN, ADR-0025 §4]
 86. **Joining.** The joiner opens the link's folder over that path with its own device key and calls
     `room.join` with the whole link before anything else; a room whose id differs from the link's is
     left at once and the join refused (as behaviour 50). The room's refusals are those of behaviour
@@ -836,6 +850,81 @@ comes from a role, and a link hands out a role.
     earlier stop may fail then; that never ends the session. Only a `continued` event with `by`
     counts for this, and only one that came after the stop shown. [GEN, STD (DAP)]
 
+### Others' debug sessions in the window (v21)
+
+95. **Others' sessions.** The Debug tool window lists the sessions other members share, from
+    `dap.list` when the window learns the room's state and from `room.debug` after that, as
+    "<adapter> of <person> · watch only" or "… · watch and control"; the status line says when one
+    is shared or not any more. Open shows it in the same tool window through `dap.watch`, from the
+    beginning of what the host kept: output, whether the program runs or why it stopped, and the
+    call stack. A session of the window's own that still runs is never ended for it; the window
+    asks to stop it first.
+    - With **watch only** the call stack is the one the owner's window asked for, and variables
+      are not shown.
+    - With **control** the window asks for the stack and the variables itself, and Resume, the
+      steps, Pause, choosing a frame or a thread, evaluating and watches go through `dap.request`
+      (behaviour 89). The host decides each time; its refusal is shown in the console.
+    - What stays the owner's (breakpoints, changing values, running to a line, restarting,
+      ending) is refused in the window with whose session it is.
+    Stop only ends watching. When the owner stops sharing or the session ends, the console says
+    so. File paths of the host are shown as those of the window's project. Names from the host are
+    shown without control characters, at most 80 characters. [GEN, ADR-0025 §4]
+
+### Sharing one's debug session in the window (v22)
+
+96. **The owner's choice.** While a debug session of a remote project window runs on the host and
+    the window is in a room, the Debug tool window shows "Others in the room may" with Off (the
+    default), Watch and Watch and control. A click calls `dap.share` (behaviour 87); the choice
+    shown is the one the host took. A new session starts at Off. The choice is not offered for
+    JavaScript sessions: their adapter runs the program in a second session that sharing the first
+    would not show. [GEN]
+
+### A role per person (v23)
+
+97. **Choosing a person's role in the Share dialog.** At every other member who is in the room an
+    admin sees Viewer, Editor and Runner with the role that counts now marked. Nobody else gets
+    the choice; the host refuses `room.set_role` to anyone but an admin (`not_granted`), whatever
+    a window shows. Viewer and Editor are set with the click. Runner first asks under the row: "<name>
+    can then run any command on <host> with the project owner's rights: terminals, programs and
+    the debugger." with Make Runner and Cancel; only Make Runner calls the host. Everybody in the room sees each person's role in the dialog's list
+    (behaviour 41), guests included. Links stay at Viewer and Editor in the dialog (behaviour 39).
+    [GEN, PO decision 2026-12-21]
+98. **`runner` is given to a person who is here, within what their device may do.** `room.set_role`
+    with `runner` or `admin` is refused as `invalid` for a member who is not in the room, and as
+    `not_granted` when that person's channel holds fewer rights than the role needs, naming the
+    missing rights; so a role never lies in wait for rights a device gets later. `runner` is never
+    a default. It belongs to this person's identity (behaviour 18) in this room: a new room starts
+    without it, and another device is another person. [GEN, ADR-0025 §4]
+99. **A changed role counts at once.** The change is saved before it is final, like a removal
+    (behaviour 16): one that cannot be saved is refused and changes nothing, so a restart never
+    brings back a role that was taken. When the call returns, the person's sessions and those of
+    their agents are out of the room and ended; what they had started (terminals, runs, debug
+    sessions) ends with them. What such a person typed into another member's terminal, or a
+    request to another member's debug session, that had passed its checks but was not handed over
+    yet, is dropped: the role is checked and the bytes are handed over in one step that a change
+    of role cannot come between. The window reconnects with the new role. A link never raises the
+    role an admin set for a person; behaviour 18 holds for roles that came from a link. [GEN]
+100. **Every change is an audit entry** with who changed it, the person it is about and "role
+    <old> -> <new>", a removal as "role <old> -> removed"; a refused attempt is an entry with its
+    reason's code. The MCP tool `room_set_role` calls the same method under the same rules, and
+    refuses `runner` and `admin` with the sentence of behaviour 97 unless the call says
+    `allow_commands: true`. [GEN, ADR-0008]
+
+### Runner only for a person (v24)
+
+101. **Links that exist already.** A `runner` or `admin` link an earlier version stored works until
+    its end and admits as `editor`; `room.links`, the Share dialog and the Join dialog show it as
+    Editor, also when the link's own text says Runner. A person who became a `runner` through such
+    a link before keeps the role until an admin changes it: the member list and the dialog show
+    it. [GEN, PO decision 2026-12-21]
+102. **People signed in by account** (`person:` identities, SPEC-0385; the code comes with the Web
+    and OIDC part of M18, where this is a condition of its release). The identity of such a person
+    is the account and not the device, so behaviour 98's "another device is another person" does not
+    hold for them. `runner` is therefore granted to one signed-in session and never to the
+    account: it is not stored with the member, a second device or a new sign-in of the same
+    account starts without it, and it ends with that session's sign-in. The step-up of SPEC-0385
+    behaviour 24 applies on top. [GEN, PO decision 2026-12-21]
+
 ## Acceptance criteria
 
 - **AK-1** Given two clients and an agent editing concurrently, with disk changes and a change set in between, then all replicas and the server have the same text and hash, and the journal lists every change in one order.
@@ -880,11 +969,11 @@ comes from a role, and a link hands out a role.
   of `.ferris-idea/memory/team.toml` from outside is a room change; other paths under
   `.ferris-idea/` stay local (behaviour 76).
 
-- **AK-49** (v15) `crates/session/src/room/access.rs`: `every_link_ends_and_none_hands_out_admin`:
+- **AK-49** (v15) `crates/session/src/room/access.rs`: `every_link_ends_and_none_hands_out_runner_or_admin`:
   an organisation link without `ttl_seconds` ends after 1 day, one of 30 days is accepted, zero
   and 30 days plus one second are refused, a role `admin` is refused, a stored link without an end
-  stops admitting 30 days after it was made, and a stored admin link admits as `runner`.
-- **AK-50** (v15) `crates/session/tests/it/room.rs`: `links_end_and_never_make_an_admin`: over
+  stops admitting 30 days after it was made, and a stored `runner` or `admin` link admits as `editor` (v24).
+- **AK-50** (v15) `crates/session/tests/it/room.rs`: `links_end_and_never_make_a_runner_or_an_admin`: over
   real sessions, `room.share` answers an end one day ahead without `ttl_seconds`, refuses
   `admin` and a lifetime above 30 days, and a person joining with the link is no admin.
 - **AK-51** (v15) `crates/session/tests/it/room.rs`: `presence_names_only_paths_inside_the_project`:
@@ -911,8 +1000,9 @@ comes from a role, and a link hands out a role.
   short link and the host's key reads back the same.
 - **AK-56** (v17) `crates/remote/tests/it/room_paired.rs`: `a_paired_device_joins_a_room_by_link`:
   over a real paired listener with the Noise handshake, a device granted `view`, `edit` and
-  `vcs-write` joins with a `runner` link as `editor`, the owner sees it as `device:<fingerprint>`;
-  a device with every right joins as `runner`; a window not paired with the host is refused before
+  `vcs-write` joins with an `editor` link as `editor`, the owner sees it as `device:<fingerprint>`;
+  a device with every right joins as `editor` too and becomes `runner` only when an admin sets
+  it, one with `view` alone joins as `viewer` (v24); a window not paired with the host is refused before
   connecting and keeps no pin; a link naming another key is refused alike.
 - **AK-57** (v17) `crates/host/src/dap/room.rs`: `a_members_request_waits_for_the_owners_message`
   and `a_members_answer_reaches_only_the_member`: the owner's bytes pass unchanged in any
@@ -944,6 +1034,41 @@ comes from a role, and a link hands out a role.
   paired one joins from the dialog and its window opens in the room with the link's role capped by
   the device's rights; the secret is in neither the status bar nor the window's parts (behaviours
   91 to 93).
+- **AK-72** (v24) `room::access` and `crates/session/tests/it/room.rs`: `room.share` with `runner` or
+  `admin` is `invalid` and names `room.set_role` and the tool `room_set_role`; stored `runner` and `admin` links admit as
+  `editor` and are listed as `editor`; a device with every right joins as `editor` and is a
+  `runner` after an admin says so. `room_join_model`: a link whose text says `runner` is shown as
+  Editor. `room_debug_window`: a real window whose person is made a runner comes back into the room
+  as runner by itself (behaviours 78, 99 and 101).
+- **AK-68** (v23) `crates/session/tests/it/room.rs`: an editor's and a runner's `room.set_role` is
+  `not_granted`; `runner` for an absent member is `invalid` and for a device without `run`
+  `not_granted`; after a change to `runner` the person rejoins as runner and everybody's
+  participant list says so; after a change back they rejoin as editor, also with a link that
+  still works and after a restart of the backend; each change has its audit line with both
+  roles; a change that cannot be saved is refused and the role stays (behaviours 97 to 100).
+- **AK-69** (v23) `term::unshare_tests` and `dap::room`: the owner takes `runner` away between the
+  check of a typed chunk and the shell, and between the check of a `dap.request` and the adapter;
+  neither ever gets there. The order is forced, not timed. A terminal the person had opened ends
+  (behaviour 99).
+- **AK-70** (v23) `crates/workbench/tests/it/room_share_window.rs` and `room_share_model`: the choice
+  shows only to an admin and only at other members who are here; Runner asks first, Cancel changes
+  nothing, Make Runner makes the person a runner on the host; Editor takes it back; a refusal is
+  shown in the dialog (behaviours 97 and 98).
+- **AK-71** (v23) `room_set_role` without `allow_commands` refuses `runner` and `admin` with the
+  sentence and calls nothing (behaviour 100).
+- **AK-67** (v22) `crates/workbench/tests/it/room_debug_window.rs`: a new session shows Off and
+  nobody else sees it; Watch, Watch and control and Off are clicked in the owner's window, which
+  shows each choice once the host took it, and the other member's window follows (behaviour 96).
+- **AK-65** (v21) `crates/workbench/tests/it/room_debug_window.rs`, two windows on one backend with
+  the host's real `dap` family: a session shared for watching is listed and opens in the other
+  window with output, stop and stack, and a step from there is refused and moves nothing; shared
+  for control the step moves the program in both windows and the variables are shown; the owner's
+  own commands are refused by name; Off ends watching and the owner's session goes on
+  (behaviours 94 and 95).
+- **AK-66** (v21) `room_debug`: the list follows `room.debug`, ignores malformed and own entries and
+  shows names without control characters; the adapter's messages, from the middle of one and in
+  any pieces, give output, stop, stack and running, also when the adapter tells of a step only by
+  its answer (behaviour 95).
 - **AK-64** (v20) Given a session shared for control: after a member's successful step the owner
   and the watchers read a `continued` event with the member's name in its place among the
   adapter's messages, none after a failed step or `pause`; the owner's client reports that person
@@ -986,8 +1111,9 @@ comparison with the reference. The web client and the anonymous path over TLS 1.
 "organisation" means the server's own users and paired devices for now. Encryption at rest (M18.6).
 A long-running or on-demand-woken room service: a room survives on disk and is live in any running
 `ferris-idea serve` (`--pair` runs until stopped; `--stdio` ends with its session). Runtime state per
-person beyond v11 and v17 (the shared debug session in the window's Debug tool window, following
-someone into their run or terminal tab in the window, forwarded ports of others), chat, separate branch working states, restoring a range rather
+person beyond v11, v17, v21 and v22 (JavaScript debug sessions of others, variables of a session shared
+for watching only, following someone into their terminal tab in the window, forwarded ports of
+others), chat, separate branch working states, restoring a range rather
 than a whole file, commits crediting every author (`Co-authored-by`), the peer session from a
 desktop window (after M16), latency over a real network and in the window (v12 budgets the room's
 own part), audio and video.

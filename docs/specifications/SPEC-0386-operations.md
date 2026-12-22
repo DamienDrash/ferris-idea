@@ -1,6 +1,15 @@
 # SPEC-0386: Operations — self-host configuration, full export, compute budgets, AI per organisation, provider control plane
 
-- **Version:** 3.2 · **Date:** 2026-12-22 (v3.2: how often a lost right is looked at, a gained one,
+- **Version:** 3.6 · **Date:** 2026-12-22 (v3.6: until workspaces run, `selfhost` starts no program for a
+  project, whoever asks, behaviour 10b, AK-32;
+  v3.4: isolation `container` is the engine's default runtime
+  also where gVisor is offered, gVisor on a rootless engine is refused before anything is made with the
+  two set-ups that work, a size above the machine's memory is refused, how `runtime/` is cleaned,
+  behaviours 8, 53, 72, AK-20, AK-27, a part of AK-31 measured on a Linux disk;
+  v3.3: size limits are read from the running container's
+  figures, since a rootless engine with gVisor reports limits nothing enforces, behaviours 53, 54, 57,
+  AK-20, Q3 answered by a measurement;
+  v3.2: how often a lost right is looked at, a gained one,
   opening one inner session without holding others, streams from inside with their limits and the
   window's input, the room's events from inside, and the table of paths in answers, behaviours 60, 64,
   64a, AK-25, AK-26; v3.1: the capability tools are forwarded as `mcp.*` is, and
@@ -84,6 +93,16 @@ organisation can leave for self-hosting with the same protocol and its export.
    canonical form (`[::ffff:192.0.2.7]` as `192.0.2.7`), which is the form a workspace has to ask
    the gateway for; the start summary (behaviour 10) prints each entry in that form. [ADR-0045 B2,
    REMOTE_AND_MOBILE M18 item 5, RFC 3056, RFC 4291 §2.5.5, RFC 4380, RFC 6052, RFC 8215]
+   **v3.4:** `container` means the engine's default runtime, named in the request so that the
+   engine's inspection must repeat it, also when the engine offers `runsc` too. Neither value ever
+   falls back to the other. gVisor cannot limit a workspace on a rootless engine (Q3), so the two
+   defaults, `gvisor` and the rootless socket of behaviour 49, start nothing together. The default stays
+   `gvisor` all the same: which protection to give up is the operator's decision. Two set-ups work, and
+   the refusal names both and how to choose: (1) `gvisor` with an engine that runs as root and offers
+   `runsc`: project code does not reach the host's kernel, but whoever controls the server controls the
+   host; for projects whose code is not trusted. (2) `container` with a rootless engine: nothing of the
+   server or the engine is root on the host, but project code shares the host's kernel; for projects
+   whose code is trusted. [Q3, rule 12]
 8a. **v2.3: Gateway image.** `workspaces.gateway_image` names the image the egress gateway of each
     workspace runs from (SPEC-0387 behaviour 34): the server's own image, written with its registry
     host and pinned by digest (`<host>/<path>@sha256:<64 hex digits>`; a tag before the digest is
@@ -102,6 +121,17 @@ organisation can leave for self-hosting with the same protocol and its export.
      grants its sessions only the View right, with no option to widen it: they read the projects,
      change nothing and start no terminal, run or agent. **v3:** behaviour 75 says when that ends and
      behaviour 50 what replaces it. [rule 12]
+10b. **v3.6: No program for a project in the server.** The View right alone did not keep project code
+     out: opening a document started its language server, most questions of the family `lsp` did, and
+     the status of the repository ran the content filters its Git configuration names, all in the
+     server's own process space with its account. Until behaviour 46 holds, a `selfhost` process
+     starts no program for a project: not for the owner, not for a role with more rights, and not when
+     the host trusts the project (SPEC-0278). What reads goes on: files, documents, the room, search,
+     the server's own inspections, and status, differences, log, commits and branches of the
+     repository, read as SPEC-0318 behaviour 49 says. **Deny by default:** the functions that answer
+     are a list in the code, each checked by hand; any other one, also one added later, is
+     `unavailable: … this server runs no programs for a project until each project has an isolated
+     workspace`. No setting turns this off. The forwarder of behaviour 58 replaces it. [rule 12]
 
 ### Organisation policy
 11. **Organisation.** `organisation.id` is required: 1–63 characters of `a`–`z`, `0`–`9` and `-`,
@@ -296,10 +326,24 @@ container of one project, started as SPEC-0371 and SPEC-0387 say. The **inner ba
     take the start's record; the plan is refused (SPEC-0371, SPEC-0387 behaviour 32a). A
     `devcontainer.json` with `overrideCommand: false` is refused too, for behaviour 63. The start
     names every difference in image and lifecycle commands from the project's last start. [rule 12]
+    **v3.3:** What the engine says about itself and about the container's settings is not enough: gVisor
+    told to ignore cgroups on a rootless engine runs without any limit, while the inspection repeats
+    the memory, processor and process limits that were asked for (measured, Q3). Right after the
+    container's start, before the secrets and any program of the project, the server therefore reads
+    its running figures: the memory and process limits equal those asked for, and the kernel counts
+    processor periods, which it does only for a group with a processor limit. Otherwise the start
+    fails with the way out. The inspection must also name the runtime, user, first process, size and
+    mounts that were asked for, and no other mount from the host. [rule 12]
+    **v3.4:** Before anything is made, a start is also refused when gVisor is asked for on an engine that
+    is rootless or does not offer it (with the text of behaviour 8), when `memory_mib` is above the memory
+    of the engine's machine, since such a limit bounds nothing, and when the system does not say how much
+    of the disk is free. The free disk is what the server's user may still write on the disk of
+    `<data_dir>/runtime`. [rule 12]
 54. **Order.** The start is SPEC-0387 behaviour 32 with two steps after (g): (g1) the home folder of
     behaviour 57; (g2) the backend check: `ferris-idea-serve --version` in the container answers the
     server's own version line. After (h), the inner backend starts and answers a hello within 20 s.
-    `running` is said only then. A start takes at most 30 minutes; a failure in any step removes the
+    `running` is said only then. **v3.3:** The file of behaviour 57 is made between (g2) and (h), by the
+    image's shell as the workspace's user, so no program of the project has run before it. A start takes at most 30 minutes; a failure in any step removes the
     container, gateway and network and ends as `failed`. [SPEC-0387 b31–32]
 
 #### The backend in the container
@@ -493,6 +537,9 @@ container of one project, started as SPEC-0371 and SPEC-0387 say. The **inner ba
 72. **Upgrade.** Another build means stop: at its first start a new version stops every workspace of
     the old one, and the next start uses the new backend. No old inner backend is ever served.
     `runtime/` keeps only builds in use and is not exported. [ADR-0045 decision 1]
+    **v3.4:** After the workspaces of other builds were stopped, the server's start removes every other
+    build from `runtime/` and what an interrupted copy left. What is not named like a build stays, and
+    a link is neither followed nor removed. [GEN]
 
 #### Audit and failure
 73. **Audit.** The server records, in the log of SPEC-0385: each start asked for, with person, outcome,
@@ -606,7 +653,9 @@ container of one project, started as SPEC-0371 and SPEC-0387 say. The **inner ba
 - **AK-20** Fake engine and fake clock, v3: every refusal of behaviour 53 happens before any request
   that creates something; ten starts at once make one container; a failure in each step of
   behaviour 54 removes everything and gives `failed`; a wrong version line, a changed backend file and
-  a probe file owned by someone else each end the start (behaviours 51–57).
+  a probe file owned by someone else each end the start (behaviours 51–57). v3.4: gVisor on a rootless
+  engine or on one without it makes nothing and names both set-ups; `container` runs in the engine's
+  default runtime although `runsc` is offered, and another runtime in the inspection ends the start.
 - **AK-21** Fake engine, v3: the create request holds the one read-only backend mount, the size
   limits, the user of behaviour 57 for an engine as root and a rootless one, the first process with
   the time of `max_hours`, and neither an engine socket nor any value of the data folder's `secrets/`
@@ -660,6 +709,20 @@ container of one project, started as SPEC-0371 and SPEC-0387 say. The **inner ba
   gets none, each with a control that shows the target exists; the server is killed and started
   again; the workspace stops idle. Repeated on an engine as root, and with `runsc` where available;
   what was not run is named as not measured (behaviours 46–74).
+  v3.4, measured for the container's part only (behaviours 8, 53 to 59 and SPEC-0387 AK-15; Docker
+  Engine 29.10.2, runsc release-20261222.0, Ubuntu 24.04, arm64, projects on the machine's own ext4
+  disk): the whole start, the channel and the network lock pass with gVisor and with `runc` on an engine as
+  root, and with `runc` on a rootless engine that offers `runsc` too. Refused as specified: gVisor on the
+  rootless engine, gVisor not offered, gVisor told to ignore cgroups on an engine as root, and a data
+  folder on a disk of 1 GiB. Not measured: everything that needs the server (browser, roles, restart,
+  idle).
+
+- **AK-32** v3.6: over the whole table of functions the host binds, a session with every right on a
+  trusted project gets an answer only from the listed ones; every other one, also one bound later, is
+  refused with the reason; opening a document starts nothing; no program named by the Git
+  configuration of the project or of a submodule runs. The same with a real `selfhost` process, a
+  language server on its search path and every project trusted by the operator, with status, log,
+  differences and search still answered (behaviour 10b).
 
 ## Order of implementation (v3)
 Each line is one pull request below 400 changed lines that lands alone; "AK" names what it proves.
@@ -726,10 +789,19 @@ development environments:
 - **Q2** Answered 2026-12-16 (Project Owner): confidential computing (AMD SEV-SNP or Intel TDX)
   stays optional for operators; the honesty note of behaviour 41 says that an operator without it
   can read running workspaces.
-- **Q3** (v3) Do size limits, the isolated private network and gVisor work together on a rootless
-  engine? SPEC-0387's measurements used an engine as root with `runc`. *Default:* measure before
-  pull request 7. Where they do not, the operator chooses between an engine as root and isolation
-  `container`, both named as loosened; the server never picks one.
+- **Q3** (v3) Answered 2026-12-22 by a measurement (Docker Engine 29.10.2, runsc
+  release-20261222.0, Ubuntu 24.04 with cgroup v2, arm64). The isolated private network, the file
+  owner and the input and output of a program work in every combination that starts. The limits hold on an
+  engine as root with gVisor and with `runc`, and on a rootless engine with `runc`. A rootless engine
+  with gVisor does not start a container with limits, since gVisor asks the system's service manager for
+  the group and may not; with its option to ignore cgroups it starts, and nothing is limited:
+  600 MiB were used under a limit of 256 MiB. The two defaults (rootless socket, `gvisor`) thus start
+  nothing. As before, the operator chooses between an engine as root with gVisor and
+  isolation `container` on a rootless engine, both named as loosened; the server never picks one,
+  and behaviour 53 refuses the combination in which the limits are only claimed.
+  A folder that the engine's virtual machine shares from a Mac (virtiofs) belongs to whoever looks at it,
+  so gVisor there refuses the server's user the project, and behaviour 57 ends the start; on a
+  Linux disk the same start's user could write; v3.4: there the whole start passes (AK-31).
 - **Q4** (v3) Images without a matching C library (Alpine, old distributions) cannot run the backend
   and are refused. Ship a static build for them? *Default:* no, until someone needs one; the refusal
   names the reason.

@@ -880,6 +880,8 @@ pub(crate) struct Opened {
     /// The server publishes an opened file's diagnostics in steps; the last list is the answer
     /// (`SPEC-0042` v23 behaviour 41).
     publishes_in_steps: bool,
+    /// The server may carry out commands (`SPEC-0278` v7 behaviour 9b).
+    pub(crate) may_run_commands: bool,
     /// The document version last sent to a server of its own.
     version: i64,
 }
@@ -903,6 +905,7 @@ impl Opened {
             .ok_or_else(|| LspError::NoServer(file.display().to_string()))?;
         let server = crate::servers::resolve_for(language, root)?;
         let pulls_diagnostics = server.candidate.pulls_diagnostics;
+        let may_run_commands = server.may_run_commands();
         let publishes_twice = server.candidate.publishes_twice;
         let publishes_in_steps = server.candidate.publishes_in_steps;
         // The newest list is the answer also after bash-language-server got its text again.
@@ -946,6 +949,7 @@ impl Opened {
                 refines_diagnostics,
                 publishes_twice,
                 publishes_in_steps,
+                may_run_commands,
                 version: 2,
             });
         }
@@ -1073,6 +1077,7 @@ impl Opened {
                 refines_diagnostics,
                 publishes_twice,
                 publishes_in_steps,
+                may_run_commands,
                 version: 2,
             }),
             Err(e) => {
@@ -1338,6 +1343,7 @@ impl Opened {
             refines_diagnostics: false,
             publishes_twice: false,
             publishes_in_steps: false,
+            may_run_commands: true,
             version: 2,
         }
     }

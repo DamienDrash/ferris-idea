@@ -192,6 +192,20 @@ impl Rule {
     }
 }
 
+/// The name a new record gets from the provider's claims: `name`, else the e-mail address, without
+/// control characters and at most 128 characters long.
+fn display_name(id: &Identity) -> String {
+    [&id.name, &id.email]
+        .into_iter()
+        .flatten()
+        .map(|n| {
+            let clean: String = n.chars().filter(|c| !c.is_control()).take(128).collect();
+            clean.trim().to_owned()
+        })
+        .find(|n| !n.is_empty())
+        .unwrap_or_else(|| "Member".into())
+}
+
 /// An enrolment link as stored: only the SHA-256 of its secret (behaviour 12).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Enrolment {
@@ -307,39 +321,44 @@ impl People {
         Ok(id)
     }
 
-    /// The person an OIDC sign-in of `provider` with `rules` is (behaviour 28): an existing
-    /// active record of the identity, or a new one when a rule admits it. Nothing is stored for
-    /// someone no rule admits.
-    pub fn admit(
-        &mut self,
+    /// The person an OIDC sign-in with the provider's `rules` is, and whether their record is new
+    /// (behaviour 28). The rules decide at every sign-in, so someone they no longer admit is
+    /// refused although a record exists. Nothing is stored here.
+    pub fn admitted(
+        &self,
         id: &Identity,
         rules: &[Rule],
         now: u64,
-    ) -> Result<String, IdentityError> {
+    ) -> Result<(Person, bool), IdentityError> {
         let pair = (id.iss.clone(), id.sub.clone());
-        if let Some(p) = self.people.iter().find(|p| p.identities.contains(&pair)) {
-            return if p.active {
-                Ok(p.id.clone())
-            } else {
-                Err(refused("this person was removed"))
-            };
+        let known = self.people.iter().find(|p| p.identities.contains(&pair));
+        if known.is_some_and(|p| !p.active) {
+            return Err(refused("this person was removed"));
         }
         if !rules.iter().any(|r| r.admits(id)) {
             return Err(refused(
                 "no membership rule of the provider admits this account",
             ));
         }
-        let name = id
-            .name
-            .clone()
-            .or_else(|| id.email.clone())
-            .unwrap_or_else(|| "Member".into());
-        let new = self.add(&name, false, now)?;
-        if let Some(p) = self.people.iter_mut().find(|p| p.id == new) {
-            p.identities.push(pair);
+        if let Some(p) = known {
+            return Ok((p.clone(), false));
         }
-        self.save()?;
-        Ok(new)
+        let mut person = Person::new(&display_name(id), false, now)?;
+        person.identities.push(pair);
+        Ok((person, true))
+    }
+
+    /// [`People::admitted`], and stores a new record.
+    pub fn admit(
+        &mut self,
+        id: &Identity,
+        rules: &[Rule],
+        now: u64,
+    ) -> Result<String, IdentityError> {
+        match self.admitted(id, rules, now)? {
+            (person, true) => self.insert(person),
+            (person, false) => Ok(person.id),
+        }
     }
 
     /// Removes a person (behaviour 22); their record stays, inactive.

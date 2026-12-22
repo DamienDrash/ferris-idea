@@ -377,6 +377,46 @@ pub fn pages(query: &str) -> Vec<Page> {
         .collect()
 }
 
+/// Up to three words of the settings' labels that are near the search text `query`, the nearest
+/// first (`SPEC-0388` behaviour 26): what a miss offers instead.
+pub fn nearest_words(query: &str) -> Vec<String> {
+    let q: Vec<char> = query.trim().to_lowercase().chars().collect();
+    // Of a short text a single slip, of a longer one two; a text of two letters is near anything.
+    let most = match q.len() {
+        0..=2 => return Vec::new(),
+        3..=5 => 1,
+        _ => 2,
+    };
+    let mut words: Vec<(usize, String)> = Page::ALL
+        .into_iter()
+        .flat_map(|p| p.labels().into_iter().chain([p.title()]))
+        .flat_map(|l| l.split(|c: char| !c.is_alphanumeric()))
+        .filter(|w| w.chars().count() > 2)
+        .map(str::to_lowercase)
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .map(|w| (letters_apart(&q, &w), w))
+        .filter(|(d, _)| *d <= most)
+        .collect();
+    words.sort();
+    words.into_iter().take(3).map(|(_, w)| w).collect()
+}
+
+/// How many letters must be added, taken away or replaced to turn `a` into `b`.
+fn letters_apart(a: &[char], b: &str) -> usize {
+    let mut row: Vec<usize> = (0..=a.len()).collect();
+    for (i, y) in b.chars().enumerate() {
+        let mut corner = row[0];
+        row[0] = i + 1;
+        for (j, x) in a.iter().enumerate() {
+            let replaced = corner + usize::from(*x != y);
+            corner = row[j + 1];
+            row[j + 1] = replaced.min(corner + 1).min(row[j] + 1);
+        }
+    }
+    row[a.len()]
+}
+
 /// The rows Advanced Settings lists for the dialog's search text `query` (`SPEC-0337` behaviour
 /// 5a).
 pub fn advanced_rows(
@@ -530,7 +570,8 @@ pub fn keymap_rows(keymap: &Keymap, extra: &[&str], query: &str) -> Vec<KeymapRo
         .collect();
     ids.sort();
     ids.dedup();
-    ids.into_iter()
+    let all: Vec<KeymapRow> = ids
+        .into_iter()
         .map(|action| {
             let shortcuts = keymap
                 .shortcuts(&action)
@@ -550,13 +591,28 @@ pub fn keymap_rows(keymap: &Keymap, extra: &[&str], query: &str) -> Vec<KeymapRo
                 system,
             }
         })
+        .collect();
+    let found: Vec<KeymapRow> = all
+        .iter()
         .filter(|r| {
             q.is_empty()
                 || fold(&r.action).contains(&q)
                 || fold(&r.title).contains(&q)
                 || fold(&r.shortcuts).contains(&q)
         })
-        .collect()
+        .cloned()
+        .collect();
+    // A text that names the page itself ("shortcut") lists every action, as Inspections does, so
+    // the page never comes up empty (SPEC-0388 behaviour 26).
+    let named = query.trim().to_lowercase();
+    if found.is_empty()
+        && !named.is_empty()
+        && (Page::Keymap.title().to_lowercase().contains(&named)
+            || Page::Keymap.keywords().contains(&named))
+    {
+        return all;
+    }
+    found
 }
 
 /// Copies the settings page `page` shows from `from` into `to` (`SPEC-0105` v7 behaviour 8):

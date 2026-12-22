@@ -70,16 +70,9 @@ impl Target {
             .map_err(|e| format!("TLS: {e}"))
     }
 
-    /// A `POST` of a JSON body: the status line and the answer's body, as JSON or as text.
-    async fn post(&self, path: &str, body: &Value) -> Result<(String, Value), String> {
+    /// Sends `request` as it is and answers everything the server says until it closes.
+    async fn exchange(&self, request: &str) -> Result<String, String> {
         let mut tls = self.tls().await?;
-        let body = body.to_string();
-        let request = format!(
-            "POST {path} HTTP/1.1\r\nHost: {}\r\nOrigin: {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
-            self.authority,
-            self.origin,
-            body.len()
-        );
         tls.write_all(request.as_bytes())
             .await
             .map_err(|e| e.to_string())?;
@@ -88,7 +81,19 @@ impl Target {
             .await
             .map_err(|_| "no answer".to_owned())?
             .map_err(|e| e.to_string())?;
-        let answer = String::from_utf8_lossy(&answer);
+        Ok(String::from_utf8_lossy(&answer).into_owned())
+    }
+
+    /// A `POST` of a JSON body: the status line and the answer's body, as JSON or as text.
+    async fn post(&self, path: &str, body: &Value) -> Result<(String, Value), String> {
+        let body = body.to_string();
+        let request = format!(
+            "POST {path} HTTP/1.1\r\nHost: {}\r\nOrigin: {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+            self.authority,
+            self.origin,
+            body.len()
+        );
+        let answer = self.exchange(&request).await?;
         let status = answer.lines().next().unwrap_or_default().to_owned();
         let body = answer.split("\r\n\r\n").nth(1).unwrap_or_default();
         let value = serde_json::from_str(body).unwrap_or_else(|_| Value::String(body.into()));
@@ -190,6 +195,18 @@ pub fn post(
 ) -> Result<(String, Value), String> {
     let target = Target::new(addr, host, ca_file, origin)?;
     runtime()?.block_on(async move { target.post(path, body).await })
+}
+
+/// One HTTP `request` as it is, headers included: the whole answer, for what [`post`] does not show
+/// (cookies, redirects).
+pub fn exchange(
+    addr: SocketAddr,
+    host: &str,
+    ca_file: &Path,
+    request: &str,
+) -> Result<String, String> {
+    let target = Target::new(addr, host, ca_file, "")?;
+    runtime()?.block_on(async move { target.exchange(request).await })
 }
 
 /// Only the upgrade, with a ticket bought before or none.

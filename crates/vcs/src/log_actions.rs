@@ -5,6 +5,8 @@
 use serde::Serialize;
 
 use crate::git::{GitError, Repo};
+use crate::journal::JournalAction;
+use crate::journaled::Local;
 use crate::ops::{OpOutcome, TodoAction};
 use crate::remote::{run_git, valid_branch_name};
 
@@ -342,7 +344,7 @@ pub fn commit_actions(facts: &CommitFacts) -> Vec<ActionState> {
 
 impl Repo {
     fn plain_git(&self, args: &[&str]) -> Result<(bool, String, String), GitError> {
-        let (ok, out, err, timed_out) = run_git(self.dir()?, args, crate::ops::LOCAL_TIMEOUT)?;
+        let (ok, out, err, timed_out) = run_git(self.for_git()?, args, crate::ops::LOCAL_TIMEOUT)?;
         if timed_out {
             return Err(GitError::Git(format!("git {} timed out", args.join(" "))));
         }
@@ -385,7 +387,13 @@ impl Repo {
             let (_, out, _) = self.plain_git(&["rev-list", "--merges", &range, "--"])?;
             !out.trim().is_empty()
         };
-        let (_, children, _) = self.plain_git(&["rev-list", "--all", "--children"])?;
+        let (_, children, _) = self.plain_git(&[
+            "rev-list",
+            // The snapshots of the journal are nobody's children.
+            "--exclude=refs/ferris-idea/*",
+            "--all",
+            "--children",
+        ])?;
         let has_child = children.lines().any(|l| {
             let mut words = l.split_whitespace();
             words.next() == Some(id.as_str()) && words.next().is_some()
@@ -432,7 +440,9 @@ impl Repo {
     pub fn checkout_revision(&self, rev: &str) -> Result<OpOutcome, GitError> {
         self.refuse_while_in_progress()?;
         let id = self.commit_id(rev)?;
-        self.git_run(&["checkout", "--detach", &id])
+        self.journaled(JournalAction::Switch, self.reach_of_move(&id), || {
+            self.git_run(&["checkout", "--detach", &id])
+        })
     }
 
     /// Moves the current branch to `rev` (`git reset --<mode>`). A hard reset first keeps the
@@ -446,6 +456,11 @@ impl Repo {
                 "HEAD is detached: there is no branch to reset".into(),
             ));
         }
+        let reach = self.reach_of_move(&id).map(|r| r.with(Local::Tracked));
+        self.journaled(JournalAction::Reset, reach, || self.reset_now(&id, mode))
+    }
+
+    fn reset_now(&self, id: &str, mode: ResetMode) -> Result<OpOutcome, GitError> {
         let mut kept = None;
         if mode == ResetMode::Hard {
             let (ok, stash, err) = self.plain_git(&["stash", "create"])?;
@@ -463,7 +478,7 @@ impl Repo {
             }
         }
         let flag = format!("--{}", mode.id());
-        let mut done = self.git_run(&["reset", &flag, &id])?;
+        let mut done = self.git_run(&["reset", &flag, id])?;
         if let Some(message) = kept {
             done.output = format!("local changes kept in stash \"{message}\"\n{}", done.output)
                 .trim_end()
@@ -477,7 +492,13 @@ impl Repo {
     pub fn revert_commit(&self, rev: &str) -> Result<OpOutcome, GitError> {
         self.refuse_while_in_progress()?;
         let id = self.commit_id(rev)?;
-        let mut done = self.git_run(&["revert", "--no-edit", &id])?;
+        self.journaled(JournalAction::Revert, self.reach_of_change(&id), || {
+            self.revert_now(&id)
+        })
+    }
+
+    fn revert_now(&self, id: &str) -> Result<OpOutcome, GitError> {
+        let mut done = self.git_run(&["revert", "--no-edit", id])?;
         if !done.ok && !done.conflicts.is_empty() {
             let _ = self.plain_git(&["revert", "--abort"]);
             done.output = format!(
@@ -494,7 +515,9 @@ impl Repo {
     pub fn undo_commit(&self, rev: &str) -> Result<OpOutcome, GitError> {
         self.refuse_while_in_progress()?;
         self.check_commit_action(rev, CommitAction::Undo)?;
-        self.git_run(&["reset", "--soft", "HEAD~1"])
+        self.journaled(JournalAction::Reset, self.reach_of_move("HEAD~1"), || {
+            self.git_run(&["reset", "--soft", "HEAD~1"])
+        })
     }
 
     /// Rebases from the parent of `rev` with that commit's action changed: `Drop` removes it,

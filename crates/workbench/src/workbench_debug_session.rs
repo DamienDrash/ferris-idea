@@ -417,6 +417,13 @@ impl WorkbenchView {
                 // Values after the lines of the paused function (SPEC-0091 v5 behaviour 13).
                 // SPEC-0091 v19 behaviour 44.
                 DebugViewEvent::Quick(text) => this.show_hint(text.clone(), cx),
+                // Debugging together in a room (SPEC-0323 v21).
+                DebugViewEvent::Share(session, mode) => {
+                    this.room_debug_share(session.clone(), mode, cx);
+                }
+                DebugViewEvent::WatchShared(shared) => {
+                    this.room_debug_watch(shared.clone(), window, cx);
+                }
                 DebugViewEvent::Values(values) => {
                     for e in this.editors.values() {
                         e.update(cx, |e, cx| {
@@ -433,6 +440,7 @@ impl WorkbenchView {
             },
         ));
         self.debug_view = Some(view.clone());
+        self.room_debug_show(cx);
         view
     }
 

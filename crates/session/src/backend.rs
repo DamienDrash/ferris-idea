@@ -98,7 +98,11 @@ pub const RESERVED_UI_FAMILY: &str = "ui";
 
 /// How the peer name of a person signed in on the server starts (`SPEC-0385` behaviour 23); no
 /// device, SSH user or link has such a name.
-const SIGNED_IN: &str = "person:";
+pub(crate) const SIGNED_IN: &str = "person:";
+
+/// What a signed-in person needs for the rights of the step-up (`SPEC-0385` behaviours 24, 29).
+pub(crate) const NEEDS_PASSKEY: &str = "this needs all of: a sign-in with a passkey in the last 12 \
+     hours, a role in the project's room that allows it, and the server's --wss-rights";
 
 /// Whether `method` belongs to the reserved `ui` family.
 pub fn is_ui_method(method: &str) -> bool {
@@ -312,7 +316,7 @@ struct Session {
 struct Workspace {
     root: PathBuf,
     store: DocStore,
-    _watch: Option<ferris_idea_core::WatchHandle>,
+    _watch: Option<crate::watch::WatchHandle>,
 }
 
 #[derive(Default)]
@@ -348,6 +352,8 @@ struct Shared {
     idle: Condvar,
     handlers: Mutex<HashMap<String, Registered>>,
     families: Mutex<BTreeSet<String>>,
+    /// The only bound methods that answer, and why the others do not ([`Backend::allow_only`]).
+    only: std::sync::OnceLock<(&'static [&'static str], &'static str)>,
     next_stream: AtomicU32,
     inputs: Mutex<HashMap<u32, (String, StreamSink)>>,
     room: std::sync::OnceLock<Arc<dyn RoomLink>>,
@@ -395,6 +401,12 @@ pub trait RoomLink: Send + Sync {
     /// is not in it (`SPEC-0323` v11 behaviours 68–71).
     fn seat(&self, _sid: &str) -> Option<RoomSeat> {
         None
+    }
+    /// Runs `act` while the session `sid` is a member of the room whose role grants `right`, and
+    /// says whether it ran. No change of roles and no removal comes between the check and `act`,
+    /// which therefore must not wait for anything (`SPEC-0323` v23 behaviour 99).
+    fn while_granted(&self, _sid: &str, _right: Right, _act: &mut dyn FnMut()) -> bool {
+        false
     }
     /// Sends `method` to every member of the room but `except`, never to guests (`SPEC-0323` v11
     /// behaviour 73).
@@ -454,6 +466,7 @@ impl Backend {
             idle: Condvar::new(),
             handlers: Mutex::new(HashMap::new()),
             families: Mutex::new(BTreeSet::new()),
+            only: std::sync::OnceLock::new(),
             next_stream: AtomicU32::new(2),
             inputs: Mutex::new(HashMap::new()),
             room: std::sync::OnceLock::new(),
@@ -645,8 +658,11 @@ impl Backend {
                 let root = self
                     .root()
                     .ok_or_else(|| RpcError::new(ErrorCode::Unavailable, "no workspace"))?;
-                let full = crate::paths::resolve(&root, &path)?;
-                if full.is_dir() && params["recursive"].as_bool() != Some(true) {
+                let meta =
+                    <crate::beneath::Entry as crate::beneath::Wire>::find(&root, &path)?.stat();
+                if meta.is_ok_and(|m| m.kind == "dir")
+                    && params["recursive"].as_bool() != Some(true)
+                {
                     return Err(RpcError::new(
                         ErrorCode::Invalid,
                         format!("{path} is a folder; pass recursive: true"),
@@ -732,6 +748,28 @@ impl Backend {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .insert(family.to_owned());
+    }
+
+    /// From now on only `methods` of the bound methods answer; every other one, also one bound
+    /// later, is `unavailable` with `reason` (`SPEC-0386` v3.6 behaviour 10b). The first call holds.
+    pub fn allow_only(&self, methods: &'static [&'static str], reason: &'static str) {
+        let _ = self.0.only.set((methods, reason));
+    }
+
+    /// Whether [`Backend::allow_only`] was called.
+    pub fn is_limited(&self) -> bool {
+        self.0.only.get().is_some()
+    }
+
+    /// `handler`, or the refusal of [`Backend::allow_only`] in its place.
+    fn allowed(&self, method: &str, handler: Handler) -> Handler {
+        match self.0.only.get() {
+            Some((methods, reason)) if !methods.contains(&method) => {
+                let said = format!("{method} is not available: {reason}");
+                Arc::new(move |_| Err(RpcError::new(ErrorCode::Unavailable, said.clone())))
+            }
+            _ => handler,
+        }
     }
 
     /// Whether this backend runs in the process that owns the window and may bind the `ui`
@@ -855,6 +893,16 @@ impl Backend {
     /// The session `sid`'s place in the project room, if it has one (`SPEC-0323` v11).
     pub fn room_seat(&self, sid: &str) -> Option<RoomSeat> {
         self.0.room.get().and_then(|r| r.seat(sid))
+    }
+
+    /// Runs `act` while the session `sid` is a member of the room whose role grants `right`; `false`
+    /// without running it otherwise. A change of role waits for `act`, which must not block
+    /// (`SPEC-0323` v23 behaviour 99).
+    pub fn while_granted(&self, sid: &str, right: Right, act: &mut dyn FnMut()) -> bool {
+        self.0
+            .room
+            .get()
+            .is_some_and(|r| r.while_granted(sid, right, act))
     }
 
     /// Sends `method` to the room's members but `except`, never to guests (`SPEC-0323` v11
@@ -989,6 +1037,23 @@ impl Backend {
             .collect()
     }
 
+    /// Whether a session that holds one of `rights` now has `doc` open.
+    pub fn open_with(&self, doc: &str, rights: &[Right]) -> bool {
+        let sessions: Vec<String> = {
+            let st = self.state();
+            let clients = st.ws.as_ref().map(|w| w.store.clients(doc));
+            clients
+                .unwrap_or_default()
+                .iter()
+                .filter_map(|c| st.by_client.get(c).cloned())
+                .collect()
+        };
+        sessions.iter().any(|sid| {
+            let held = self.session_rights(sid);
+            held.iter().any(|r| rights.contains(r))
+        })
+    }
+
     /// Sends `method` to every session that has `doc` open (bulk priority: diagnostics).
     pub fn notify_doc(&self, doc: &str, method: &str, params: Value) {
         let mut st = self.state();
@@ -1065,6 +1130,7 @@ impl Backend {
         let mut st = self.state();
         let ws = st.ws.as_mut().ok_or("no workspace")?;
         let applied = ws.store.agent_change(edits)?;
+        let gaps = ws.store.take_history_gaps();
         let notes: Vec<(Vec<String>, &crate::docs::AgentApplied)> = applied
             .iter()
             .map(|a| (ws.store.clients(&a.doc), a))
@@ -1088,6 +1154,8 @@ impl Backend {
                 }
             }
         }
+        drop(st);
+        self.report_history_gaps(&gaps);
         Ok(applied.iter().map(|a| a.edited).collect())
     }
 
@@ -1867,13 +1935,11 @@ impl Backend {
         }
     }
 
-    fn start_watch(&self, root: &Path) -> Option<ferris_idea_core::WatchHandle> {
-        let ws = ferris_idea_core::Workspace::open(root).ok()?;
+    fn start_watch(&self, root: &Path) -> Option<crate::watch::WatchHandle> {
         // The one file of `.ferris-idea/` a room shares (`SPEC-0323` behaviour 76); the rest of
         // that folder holds settings and local state and is never looked at.
         let shared = vec![PathBuf::from(crate::room::TEAM_MEMORY_FILE)];
-        let (handle, rx) =
-            ferris_idea_core::watch_with(ws, self.0.config.watch_interval, shared).ok()?;
+        let (handle, rx) = crate::watch::watch(root, self.0.config.watch_interval, shared).ok()?;
         let weak = Arc::downgrade(&self.0);
         let root = root.to_path_buf();
         std::thread::spawn(move || {
@@ -2055,6 +2121,13 @@ impl Backend {
         let hint = if rights.len() < held {
             "this project has no room, so a signed-in person may only look; ask the server's owner \
              to make a room and share it"
+        } else if peer.as_deref().is_some_and(|p| p.starts_with(SIGNED_IN))
+            && matches!(
+                need,
+                Some(Right::Run | Right::Debug | Right::Agents | Right::Ports)
+            )
+        {
+            NEEDS_PASSKEY
         } else {
             "this session was opened without that right"
         };
@@ -2141,7 +2214,7 @@ impl Backend {
             }
             "fs.write" => self.with_root(|r| crate::fsops::write(r, &params)),
             "fs.create" => self.with_root(|r| crate::fsops::create(r, &params)),
-            "fs.rename" => self.with_root(|r| crate::fsops::rename(r, &params)),
+            "fs.rename" => self.fs_rename(&params),
             "fs.delete" => self.with_root(|r| crate::fsops::delete(r, &params)),
             "fs.watch" => {
                 let exclude: Vec<String> = params["exclude"]
@@ -2173,6 +2246,7 @@ impl Backend {
             "notice.list" => Ok(self.notice_list(params["since"].as_u64().unwrap_or(0))),
             _ => match registered {
                 Some((_, handler, audit)) => {
+                    let handler = self.allowed(method, handler);
                     let device = self.is_device_session(sid);
                     let audit = (audit || (device && audited_for_device(method)))
                         .then(|| method.to_owned());
@@ -2350,6 +2424,27 @@ impl Backend {
         }
     }
 
+    /// `fs.rename` without a room: the open documents move with their files, and their clients
+    /// are told (`SPEC-0317` v26 detail 29).
+    fn fs_rename(&self, params: &Value) -> Result<Value, RpcError> {
+        let mut st = self.state();
+        let ws = st
+            .ws
+            .as_mut()
+            .ok_or_else(|| RpcError::new(ErrorCode::Unavailable, "no workspace"))?;
+        let (answer, moved) = ws.store.rename(params)?;
+        let told: Vec<_> = moved
+            .into_iter()
+            .map(|(old, new)| (ws.store.clients(&new), old, new))
+            .collect();
+        for (clients, old, new) in told {
+            for c in clients {
+                st.notify_client(&c, "doc.renamed", json!({"doc": old, "to": new}));
+            }
+        }
+        Ok(answer)
+    }
+
     fn doc_save(&self, client: &str, params: &Value) -> Result<Value, RpcError> {
         let doc = params["doc"].as_str().unwrap_or_default().to_owned();
         let revision = params["revision"].as_u64().unwrap_or(0);
@@ -2359,7 +2454,10 @@ impl Backend {
             .ws
             .as_mut()
             .ok_or_else(|| RpcError::new(ErrorCode::Unavailable, "no workspace"))?;
+        // By the name it has now: it may have moved since the client asked.
+        let doc = ws.store.canonical(&doc);
         let saved = ws.store.save(&doc, revision, overwrite)?;
+        let gaps = ws.store.take_history_gaps();
         let others: Vec<String> = ws
             .store
             .clients(&doc)
@@ -2369,7 +2467,17 @@ impl Backend {
         for c in others {
             st.notify_client(&c, "doc.saved", json!({"doc": doc, "revision": saved}));
         }
-        Ok(json!({ "doc": doc, "revision": saved, "saved": true }))
+        drop(st);
+        self.report_history_gaps(&gaps);
+        Ok(json!({ "doc": doc, "revision": saved, "saved": true, "history_gap": gaps.first() }))
+    }
+
+    /// A save that is missing in the local history is said, never passed over (`SPEC-0317`
+    /// behaviour 18b).
+    fn report_history_gaps(&self, gaps: &[String]) {
+        for gap in gaps {
+            self.post_notice("history", "Not in the local history", Some(gap));
+        }
     }
 
     fn handle_of(&self, sid: &str) -> Option<SessionHandle> {
@@ -2432,6 +2540,7 @@ impl Backend {
             if let Some(method) = audit {
                 let target = [
                     "path", "doc", "name", "term", "run", "forward", "tool", "adapter", "session",
+                    "person",
                 ]
                 .iter()
                 .find_map(|k| match &call.params[*k] {

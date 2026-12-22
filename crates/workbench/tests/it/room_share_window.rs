@@ -85,11 +85,20 @@ fn status(bench: &Entity<WorkbenchView>, cx: &mut VisualTestContext) -> String {
 
 /// Another server user `name` with editor rights, on a session of its own.
 fn device(backend: &Backend, folder: &str, name: &str) -> ClientSession {
+    device_with(
+        backend,
+        folder,
+        name,
+        &[Right::View, Right::Edit, Right::VcsWrite],
+    )
+}
+
+fn device_with(backend: &Backend, folder: &str, name: &str, rights: &[Right]) -> ClientSession {
     let (side, server) = in_process();
     let b = backend.clone();
     let peer = Peer {
         name: format!("ssh:{name}@10.0.0.7"),
-        rights: vec![Right::View, Right::Edit, Right::VcsWrite],
+        rights: rights.to_vec(),
     };
     std::thread::spawn(move || b.serve_as(server, peer));
     ClientSession::open(side, folder, "t", "h", None).unwrap()
@@ -270,6 +279,74 @@ fn the_owner_shares_revokes_and_removes_from_the_window(cx: &mut TestAppContext)
                 .iter()
                 .all(|p| p.name != "bob")
         })
+    });
+
+    // v23 AK-70: roles per person. Rita's device may do everything, Eve's only edit.
+    let link = live.call("room.share", json!({"role": "editor"})).unwrap()["link"].clone();
+    let come = |name: &str, rights: &[Right]| {
+        let s = device_with(&b, &folder, name, rights);
+        s.call("room.join", json!({ "link": link })).unwrap();
+        s
+    };
+    let role_of = |name: &str, cx: &mut VisualTestContext| {
+        bench.read_with(cx, |b, _| {
+            let m = b.share_model().unwrap();
+            m.people()
+                .iter()
+                .find(|p| p.name == name && p.here)
+                .map(|p| p.role.clone())
+        })
+    };
+    let on_host = |name: &str| {
+        live.call("room.status", json!({})).unwrap()["members"][format!("ssh:{name}")]["role"]
+            .clone()
+    };
+    let rita = come("rita", &Right::ALL);
+    let _eve = come("eve", &[Right::View, Right::Edit, Right::VcsWrite]);
+    wait_for(cx, "Rita and Eve are listed as editors", |cx| {
+        role_of("rita", cx).as_deref() == Some("editor")
+            && role_of("eve", cx).as_deref() == Some("editor")
+    });
+    assert!(!drawn("room-share-person-runner-ssh-owner", cx));
+    // Runner asks first; Cancel changes nothing.
+    assert!(!drawn("room-share-runner-yes-ssh-rita", cx));
+    click("room-share-person-runner-ssh-rita", cx);
+    assert!(drawn("room-share-runner-yes-ssh-rita", cx));
+    assert_eq!(on_host("rita"), "editor");
+    click("room-share-runner-no-ssh-rita", cx);
+    assert!(!drawn("room-share-runner-yes-ssh-rita", cx));
+    assert!(rita.call("session.ping", json!({})).is_ok());
+    // Make Runner: she reconnects as a runner and the list says so.
+    click("room-share-person-runner-ssh-rita", cx);
+    click("room-share-runner-yes-ssh-rita", cx);
+    wait_for(cx, "Rita's session ends for the new role", |_| {
+        rita.call("session.ping", json!({})).is_err()
+    });
+    let rita = come("rita", &Right::ALL);
+    wait_for(cx, "Rita is listed as runner", |cx| {
+        role_of("rita", cx).as_deref() == Some("runner")
+    });
+    // The host refuses it for Eve's device, and the dialog says why.
+    click("room-share-person-runner-ssh-eve", cx);
+    click("room-share-runner-yes-ssh-eve", cx);
+    wait_for(cx, "the refusal is shown", |cx| {
+        bench.read_with(cx, |b, _| {
+            b.share_model()
+                .unwrap()
+                .error
+                .as_ref()
+                .is_some_and(|e| e.contains("run, debug, agents"))
+        })
+    });
+    assert_eq!(on_host("eve"), "editor");
+    // Editor takes it back with one click.
+    click("room-share-person-editor-ssh-rita", cx);
+    wait_for(cx, "Rita's session ends again", |_| {
+        rita.call("session.ping", json!({})).is_err()
+    });
+    let _rita = come("rita", &Right::ALL);
+    wait_for(cx, "Rita is listed as editor", |cx| {
+        role_of("rita", cx).as_deref() == Some("editor")
     });
 
     // Closing forgets the link; opening again shows none.

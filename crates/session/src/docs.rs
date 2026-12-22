@@ -9,11 +9,13 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
 
+use ferris_idea_core::{HISTORY_DIR, LocalHistory};
 use ferris_idea_editor::TextSnapshot;
 use ferris_idea_editor::documents::{DocumentEdit, DocumentEdited, DocumentRegistry};
 use ropey::Rope;
 use serde_json::{Value, json};
 
+use crate::beneath::{Entry, Wire as _, io_error, place, wire};
 use crate::ot::{Op, TextOp, text_hash};
 use crate::paths::resolve;
 use crate::rpc::{ErrorCode, RpcError};
@@ -40,9 +42,8 @@ struct DiskState {
     hash: String,
 }
 
-fn disk_state(path: &Path) -> Option<(DiskState, Vec<u8>)> {
-    let meta = std::fs::metadata(path).ok()?;
-    let bytes = std::fs::read(path).ok()?;
+fn disk_state(root: &Path, path: &str) -> Option<(DiskState, Vec<u8>)> {
+    let (meta, bytes) = Entry::find(root, path).ok()?.read().ok()?;
     let hash = crate::hello::hex(&<sha2::Sha256 as sha2::Digest>::digest(&bytes)[..8]);
     Some((
         DiskState {
@@ -276,6 +277,8 @@ pub struct DocStore {
     aliases: HashMap<String, String>,
     /// The change set being applied; set by [`DocStore::apply_set`].
     group: Option<u64>,
+    /// What the local history could not keep, until [`DocStore::take_history_gaps`].
+    history_gaps: Vec<String>,
 }
 
 /// Shows `d` in the registry as the store holds it, at the store's revision (`SPEC-0317` v13
@@ -303,6 +306,7 @@ impl DocStore {
             log_limit: LOG_LIMIT,
             room: None,
             blobs: None,
+            history_gaps: Vec::new(),
             aliases: HashMap::new(),
             group: None,
         }
@@ -451,11 +455,13 @@ impl DocStore {
         })
     }
 
-    fn stash(&self, full: &Path, path: &str) -> Result<String, RpcError> {
+    fn stash(&self, place: &Path) -> Result<String, RpcError> {
         let Some(dir) = &self.blobs else {
             return Err(RpcError::new(ErrorCode::Unavailable, "no room is open"));
         };
-        let bytes = std::fs::read(full)
+        let path = wire(place);
+        let (_, bytes) = Entry::inside(&self.root, place, false)
+            .and_then(|e| e.read())
             .map_err(|e| RpcError::new(ErrorCode::Denied, format!("{path}: {e}")))?;
         let name = crate::hello::hex(&<sha2::Sha256 as sha2::Digest>::digest(&bytes));
         let blob = dir.join(&name);
@@ -517,7 +523,7 @@ impl DocStore {
         let mut gone = BTreeSet::new();
         let mut made = BTreeSet::new();
         let exists = |rel: &str, full: &Path, gone: &BTreeSet<String>, made: &BTreeSet<String>| {
-            made.contains(rel) || (full.exists() && !gone.contains(rel))
+            made.contains(rel) || (there(&self.root, full) && !gone.contains(rel))
         };
         let mut edited = BTreeSet::new();
         for c in changes {
@@ -641,17 +647,18 @@ impl DocStore {
                 text,
                 blob,
             } => {
-                let full = resolve(&self.root, path)?;
+                let entry = Entry::make(&self.root, path)?;
                 let rel = crate::paths::check_relative(path)?;
-                if let Some(p) = full.parent() {
-                    std::fs::create_dir_all(p).map_err(|e| failed(&rel, e))?;
-                }
+                let (root, place) = (self.root.clone(), entry.place.clone());
+                let again = move || {
+                    let _ = Entry::inside(&root, &place, false).and_then(|e| e.remove());
+                };
                 if *dir {
-                    std::fs::create_dir_all(&full).map_err(|e| failed(&rel, e))?;
-                    let again = full.clone();
-                    undo.push(Box::new(move || {
-                        let _ = std::fs::remove_dir_all(&again);
-                    }));
+                    match entry.create_folder() {
+                        Err(_) if entry.stat().is_ok_and(|m| m.kind == "dir") => {}
+                        made => made.map_err(|e| failed(&rel, e))?,
+                    }
+                    undo.push(Box::new(again));
                     events.push(FileChange {
                         kind: "created-dir",
                         path: rel,
@@ -664,11 +671,8 @@ impl DocStore {
                     Some(b) => self.blob_bytes(b)?,
                     None => text.clone().unwrap_or_default().into_bytes(),
                 };
-                std::fs::write(&full, bytes).map_err(|e| failed(&rel, e))?;
-                let again = full.clone();
-                undo.push(Box::new(move || {
-                    let _ = std::fs::remove_file(&again);
-                }));
+                entry.create(&bytes).map_err(|e| failed(&rel, e))?;
+                undo.push(Box::new(again));
                 self.revived(&rel);
                 events.push(FileChange {
                     kind: "created",
@@ -678,19 +682,17 @@ impl DocStore {
                 });
             }
             SetChange::Rename { from, to } => {
-                let a = resolve(&self.root, from)?;
-                let b = resolve(&self.root, to)?;
+                let a = Entry::find(&self.root, from)?;
+                let b = Entry::make(&self.root, to)?;
                 let (rf, rt) = (
                     crate::paths::check_relative(from)?,
                     crate::paths::check_relative(to)?,
                 );
-                if let Some(p) = b.parent() {
-                    std::fs::create_dir_all(p).map_err(|e| failed(&rt, e))?;
-                }
-                std::fs::rename(&a, &b).map_err(|e| failed(&rf, e))?;
-                let (ra, rb) = (a.clone(), b.clone());
+                a.rename(&b).map_err(|e| failed(&rf, e))?;
+                let (root, a, b) = (self.root.clone(), a.place, b.place);
                 undo.push(Box::new(move || {
-                    let _ = std::fs::rename(&rb, &ra);
+                    let at = |place| Entry::inside(&root, place, false);
+                    let _ = at(&b).and_then(|b| b.rename(&at(&a)?));
                 }));
                 self.move_docs(&rf, &rt, &mut out.moved);
                 events.push(FileChange {
@@ -701,37 +703,28 @@ impl DocStore {
                 });
             }
             SetChange::Delete { path } => {
-                let full = resolve(&self.root, path)?;
+                let entry = Entry::find(&self.root, path)?;
                 let rel = crate::paths::check_relative(path)?;
-                let files = walk_files(&full).map_err(|e| failed(&rel, e))?;
+                // Links and pipes go without a copy: what a link names is not the project's to keep.
+                let files = entry.files(&|_| false).map_err(|e| failed(&rel, e))?;
                 if files.len() > MAX_STASH {
                     return Err(invalid_set(format!(
                         "{rel} holds more than {MAX_STASH} files; delete it from a terminal"
                     )));
                 }
                 let mut kept = Vec::new();
-                for f in &files {
-                    let name = crate::paths::relative(&self.root, f)
-                        .ok_or_else(|| invalid_set("a file left the project"))?;
-                    let blob = self.stash(f, &name)?;
-                    kept.push((name, blob));
+                for (place, _) in files {
+                    let blob = self.stash(&place)?;
+                    kept.push((place, blob));
                 }
-                if full.is_dir() {
-                    std::fs::remove_dir_all(&full)
-                } else {
-                    std::fs::remove_file(&full)
-                }
-                .map_err(|e| failed(&rel, e))?;
+                entry.remove().map_err(|e| failed(&rel, e))?;
                 let (root, list) = (self.root.clone(), kept.clone());
                 let blobs = self.blobs.clone().unwrap_or_default();
                 undo.push(Box::new(move || {
-                    for (name, blob) in &list {
-                        let to = root.join(name);
-                        if let Some(p) = to.parent() {
-                            let _ = std::fs::create_dir_all(p);
-                        }
+                    for (place, blob) in &list {
                         if let Ok(bytes) = std::fs::read(blobs.join(blob)) {
-                            let _ = std::fs::write(to, bytes);
+                            let _ =
+                                Entry::inside(&root, place, true).and_then(|e| e.create(&bytes));
                         }
                     }
                 }));
@@ -742,10 +735,10 @@ impl DocStore {
                         d.disk = None;
                     }
                 }
-                for (name, blob) in kept {
+                for (place, blob) in kept {
                     events.push(FileChange {
                         kind: "deleted",
-                        path: name,
+                        path: wire(&place),
                         from: None,
                         blob: Some(blob),
                     });
@@ -762,6 +755,33 @@ impl DocStore {
             // Reads the file again, so the automatic save knows the disk state it writes over.
             let _ = self.disk_check(id);
         }
+    }
+
+    /// `fs.rename` in a project without a room: the file, or the folder, and its open documents
+    /// move in one step, so no save falls between (`SPEC-0317` v26 detail 29). Returns the answer
+    /// and the documents moved. A name an open document still has is refused: its text would go.
+    #[allow(clippy::type_complexity)]
+    pub fn rename(&mut self, params: &Value) -> Result<(Value, Vec<(String, String)>), RpcError> {
+        if let Some(to) = params["to"].as_str() {
+            let to = crate::paths::check_relative(to)?;
+            let below = format!("{to}/");
+            if let Some(held) = self
+                .docs
+                .keys()
+                .find(|k| **k == to || k.starts_with(&below))
+            {
+                return Err(RpcError::new(
+                    ErrorCode::Conflict,
+                    format!("{held} is still open; close it first"),
+                ));
+            }
+        }
+        let answer = crate::fsops::rename(&self.root, params)?;
+        let mut moved = Vec::new();
+        if let (Some(from), Some(to)) = (answer["from"].as_str(), answer["to"].as_str()) {
+            self.move_docs(from, to, &mut moved);
+        }
+        Ok((answer, moved))
     }
 
     /// Moves open documents after a rename; old ids stay usable.
@@ -898,21 +918,22 @@ impl DocStore {
             }
             return Ok(Self::info(&id, d));
         }
-        let meta = std::fs::metadata(&full)
+        let meta = Entry::find(&self.root, path)?
+            .stat()
             .map_err(|e| RpcError::new(ErrorCode::NotFound, format!("{id}: {e}")))?;
-        if !meta.is_file() {
+        if !meta.regular {
             return Err(RpcError::new(
                 ErrorCode::Invalid,
                 format!("{id} is not a file"),
             ));
         }
-        if meta.len() > MAX_DOCUMENT {
+        if meta.len > MAX_DOCUMENT {
             return Err(RpcError::new(
                 ErrorCode::TooLarge,
-                format!("{id} has {} bytes, more than the editor opens", meta.len()),
+                format!("{id} has {} bytes, more than the editor opens", meta.len),
             ));
         }
-        let (disk, bytes) = disk_state(&full)
+        let (disk, bytes) = disk_state(&self.root, &id)
             .ok_or_else(|| RpcError::new(ErrorCode::Denied, format!("{id} cannot be read")))?;
         let text = String::from_utf8(bytes)
             .map_err(|_| RpcError::new(ErrorCode::Invalid, format!("{id} is not UTF-8 text")))?;
@@ -1107,8 +1128,10 @@ impl DocStore {
             )
             .hint("save the current revision"));
         }
-        let now = disk_state(&d.path).map(|(s, _)| s);
-        if !overwrite && now.as_ref().map(|s| &s.hash) != d.disk.as_ref().map(|s| &s.hash) {
+        let before = disk_state(&self.root, doc);
+        let now = before.as_ref().map(|(s, _)| &s.hash);
+        let known = d.disk.as_ref().map(|s| s.hash.clone());
+        if !overwrite && now != known.as_ref() {
             // In a room the merge follows the file change; a save is never a question.
             if in_room {
                 return Ok(d.revision);
@@ -1119,38 +1142,48 @@ impl DocStore {
             )
             .hint("compare, overwrite or reload"));
         }
-        let mode = std::fs::metadata(&d.path).ok().map(|m| m.permissions());
-        let mut name = d.path.file_name().unwrap_or_default().to_os_string();
-        name.push(format!(".ferris-idea-save-{}", std::process::id()));
-        let tmp = d.path.with_file_name(name);
         let text = d.text.to_string();
-        let write = std::fs::write(&tmp, text.as_bytes())
-            .and_then(|()| match &mode {
-                Some(m) => std::fs::set_permissions(&tmp, m.clone()),
-                None => Ok(()),
-            })
-            .and_then(|()| std::fs::rename(&tmp, &d.path));
-        if let Err(e) = write {
-            let _ = std::fs::remove_file(&tmp);
+        let write = Entry::find(&root, doc)
+            .and_then(|e| e.replace(text.as_bytes()).map_err(|e| io_error(doc, &e)));
+        if let Err(RpcError { message: e, .. }) = write {
             return Err(RpcError::new(
                 ErrorCode::Denied,
                 format!("{doc} could not be written: {e}"),
             ));
         }
-        d.disk = disk_state(&d.path).map(|(s, _)| s);
+        d.disk = disk_state(&self.root, doc).map(|(s, _)| s);
         d.modified = false;
         d.synced = d.text.clone();
         d.synced_rev = d.revision;
         mirror(&self.registry, d);
         // A room's journal is the history (SPEC-0323 behaviour 24); autosaving must not flood it.
-        if !in_room && let Ok(mut history) = ferris_idea_core::LocalHistory::open(&root) {
-            let _ = history.record(doc);
+        if !in_room {
+            // What another program wrote goes into the history before this save replaces it.
+            let replaced = before.filter(|(s, _)| known.as_ref() != Some(&s.hash));
+            let mut contents: Vec<&[u8]> = replaced.iter().map(|(_, b)| b.as_slice()).collect();
+            contents.push(text.as_bytes());
+            let kept = place(&root, HISTORY_DIR)
+                .map_err(|e| e.message)
+                .and_then(|place| {
+                    LocalHistory::record_saved(&root, &place, doc, &contents)
+                        .map_err(|e| e.to_string())
+                });
+            if let Err(e) = kept {
+                self.history_gaps
+                    .push(format!("{doc} was saved without an entry: {e}"));
+            }
         }
         Ok(d.revision)
     }
 
+    /// Why saves since the last call are missing in the local history.
+    pub fn take_history_gaps(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.history_gaps)
+    }
+
     /// `client` closed `doc`; the document goes with its last client.
     pub fn close(&mut self, doc: &str, client: &str) {
+        let doc = &self.canonical(doc);
         let gone = match self.docs.get_mut(doc) {
             Some(d) => {
                 d.clients.remove(client);
@@ -1193,14 +1226,16 @@ impl DocStore {
     /// Looks at the file of `doc` on disk after a change event.
     pub fn disk_check(&mut self, doc: &str) -> Option<DiskEvent> {
         let d = self.docs.get_mut(doc)?;
-        let now = disk_state(&d.path);
+        let now = disk_state(&self.root, doc);
         let same = now.as_ref().map(|(s, _)| &s.hash) == d.disk.as_ref().map(|s| &s.hash);
         if same {
             return None;
         }
         let Some((state, bytes)) = now else {
-            d.disk = None;
+            // Without a room the state it had stays: a save still finds the file gone and asks,
+            // as it did before this look (`SPEC-0317` v26 detail 30).
             if self.room.is_some() {
+                d.disk = None;
                 d.deleted = true;
                 return None;
             }
@@ -1244,6 +1279,7 @@ impl DocStore {
     /// The changes of `doc` after revision `since` with their authors (`doc.changes`, for a
     /// window whose replay is gone); `stale_revision` when the log no longer reaches back.
     pub fn changes(&self, doc: &str, since: u64) -> Result<Value, RpcError> {
+        let doc = &self.canonical(doc);
         let d = self.docs.get(doc).ok_or_else(|| not_open(doc))?;
         let oldest = d.log.front().map_or(d.revision, |(r, ..)| r - 1);
         if since < oldest || since > d.revision {
@@ -1276,25 +1312,10 @@ fn invalid_set(message: impl Into<String>) -> RpcError {
     RpcError::new(ErrorCode::Invalid, message)
 }
 
-/// The files below `path` (or `path` itself), never through links.
-fn walk_files(path: &Path) -> std::io::Result<Vec<PathBuf>> {
-    let meta = std::fs::symlink_metadata(path)?;
-    if !meta.is_dir() {
-        return Ok(vec![path.to_path_buf()]);
-    }
-    let mut out = Vec::new();
-    let mut stack = vec![path.to_path_buf()];
-    while let Some(dir) = stack.pop() {
-        for e in std::fs::read_dir(&dir)? {
-            let e = e?;
-            if e.file_type()?.is_dir() {
-                stack.push(e.path());
-            } else {
-                out.push(e.path());
-            }
-        }
-    }
-    Ok(out)
+/// Whether `full`, a path under `root` with its links resolved, is there.
+fn there(root: &Path, full: &Path) -> bool {
+    full.strip_prefix(root)
+        .is_ok_and(|place| Entry::inside(root, place, false).is_ok_and(|e| e.exists()))
 }
 
 #[cfg(test)]
@@ -1457,7 +1478,46 @@ mod tests {
         // Overwrite is the window's choice.
         store.save("run.sh", 4, true).unwrap();
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "#echo c\n");
+        // The text another program wrote is in the history too (`SPEC-0317` AK-43).
+        let history = ferris_idea_core::LocalHistory::open(&root).unwrap();
+        let texts: Vec<_> = history
+            .revisions("run.sh")
+            .iter()
+            .map(|r| history.content("run.sh", r.id).unwrap().unwrap())
+            .collect();
+        assert_eq!(texts[..2], [b"#echo c\n".to_vec(), b"echo d\n".to_vec()]);
+        assert!(store.take_history_gaps().is_empty());
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// `SPEC-0317` v26 AK-49: the file moved away by another program is asked about whether the
+    /// watcher told the backend before the save or not.
+    #[test]
+    fn a_save_of_a_file_that_is_gone_asks_in_both_orders() {
+        for noticed in [false, true] {
+            let root = scratch(&format!("gone-{noticed}"));
+            let file = root.join("a.txt");
+            std::fs::write(&file, "alpha\n").unwrap();
+            let mut store = DocStore::new(root.clone(), DocumentRegistry::default());
+            store.open("a.txt", "c1").unwrap();
+            store.edit("a.txt", 1, "c1", 1, &[op(0, 0, "#")]).unwrap();
+            std::fs::rename(&file, root.join("b.txt")).unwrap();
+            if noticed {
+                let gone = store.disk_check("a.txt");
+                let doc = "a.txt".to_owned();
+                assert_eq!(gone, Some(DiskEvent::Changed { doc, deleted: true }));
+            }
+            let refused = store.save("a.txt", 2, false).map_err(|e| e.code);
+            assert_eq!(refused, Err(ErrorCode::Conflict), "noticed: {noticed}");
+            assert!(!file.exists(), "nothing is written");
+            store.save("a.txt", 2, true).unwrap();
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), "#alpha\n");
+            assert_eq!(
+                std::fs::read_to_string(root.join("b.txt")).unwrap(),
+                "alpha\n"
+            );
+            let _ = std::fs::remove_dir_all(root);
+        }
     }
 
     /// Random concurrent edits of two clients and an agent, each on a stale revision, end in the
@@ -1523,7 +1583,7 @@ mod tests {
             .unwrap();
         // What the merge read: the file truncated, nothing written yet.
         std::fs::write(&path, "").unwrap();
-        let (truncated, bytes) = disk_state(&path).unwrap();
+        let (truncated, bytes) = disk_state(&root, "a.txt").unwrap();
         // The writer finishes before the merge writes back.
         std::fs::write(&path, "one\ntwo\n").unwrap();
         store.merge_disk("a.txt", truncated, &String::from_utf8(bytes).unwrap());

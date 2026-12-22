@@ -1,6 +1,12 @@
 # SPEC-0387: Workspace network and previews — egress allowlist, metadata block, private ports, preview domains, forwarding proxy, secrets as files, short-lived OIDC credentials, plugin allowlist
 
-- **Version:** 5.1 · **Date:** 2026-12-21 (v5.1: refers to SPEC-0386 v3 for the session inside the
+- **Version:** 5.4 · **Date:** 2026-12-22 (v5.4: the contained build exists for a Dockerfile; what makes
+  a result refused, its size limit and what stays refused, behaviours 36, 36b, AK-20 measured with the
+  product's own code; v5.3: the builder is chosen and measured, and how its
+  container is started, checked and read is settled, behaviours 36a, 36b, AK-20, Q2; still not built;
+  v5.2: measured which build can run under the workspace's
+  lock: the engine's own builders cannot, a build program in a container like the workspace's can,
+  behaviour 36b, AK-20, Q2; nothing is built yet; v5.1 of 2026-12-21: refers to SPEC-0386 v3 for the session inside the
   workspace; v5: a correction measured on a real engine: a started
   workspace cannot reach the host, but a build step can, because the engine runs `RUN` with
   `NET_RAW` on a bridge the host shares; behaviours 33, 36 and 36b say how a build is closed off or
@@ -258,8 +264,8 @@ exactly that file.
     written straight to the shared bridge reached the host's own services over the bridge's IPv6
     link-local address, while the engine still reported the network as having no address and no
     gateway. `install.sh` runs in such a build and is the same. So a build is allowed only when the
-    step itself cannot do this: it runs with neither `NET_RAW` nor `NET_ADMIN` (behaviour 36b, a
-    later version). **Until then, under the network lock a plan that needs a build — a
+    step itself cannot do this: it runs with neither `NET_RAW` nor `NET_ADMIN` (behaviour
+    36b, since v5.4 for a Dockerfile, when the operator names a builder). **Otherwise, under the network lock a plan that needs a build — a
     `build.dockerfile`, or features, which are installed in a build — is refused before anything is
     created, and a workspace starts only from a finished image pinned by digest.** The refusal says
     what to do: build the image elsewhere, push it to a registry on `workspaces.egress_allow` and
@@ -267,7 +273,7 @@ exactly that file.
     images may be left behind for a looser mode is the operator's setting (SPEC-0386 behaviour 8),
     described in the self-hosting guide with its cost, and never a project's `devcontainer.json`.
     [GEN, rule 12]
-36b. **A contained build (a later version).** The server's build runs so that its `RUN` steps hold neither
+36b. **A contained build.** The server's build runs so that its `RUN` steps hold neither
     `NET_RAW` nor `NET_ADMIN`, so no step can forge or inject link-layer or raw frames, and on the
     workspace's private network with the gateway as its proxy. Which engine mechanism gives that
     (a build backend whose steps drop those capabilities, or a build with no network at all plus the
@@ -276,6 +282,53 @@ exactly that file.
     step lacks both capabilities, exactly as behaviour 35 verifies the container, and the Dockerfile
     checks of behaviour 36a then apply. A host firewall may only be added on top and is never the
     guarantee. [GEN, rule 12]
+    **v5.2: Settled by measurement (AK-20).** The engine's own builders are ruled out. The builder is a
+    program that needs no right of its own (measured with kaniko 1.24.0), run in a container with
+    exactly the workspace's rights, private network, gateway, isolation and size limits, so that
+    behaviour 35 and SPEC-0386 behaviour 53 check it with the same code, before its first step. Rules for the
+    implementation:
+    - **The builder (v5.3).** kaniko as maintained in `osscontainertools/kaniko`, 1.29.2 or newer: older
+      versions of it do not compare a base image's layers with their digests (GHSA-93vm-6qv9-pg8m), so
+      an image named by digest was not verified. Its image is the operator's
+      (`workspaces.builder_image`), pinned by digest, never named by a project, and one whose entrypoint is
+      not `/kaniko/executor` is refused. Without the setting behaviour 36 holds.
+    - **Checked while it waits (v5.3).** The build context is the builder's standard input, a gzip
+      archive, not a mounted folder. The builder starts and waits for it; meanwhile behaviour 35's checks
+      and the limits of SPEC-0386 behaviour 53 are read from the running container, and only then is the
+      context sent. So no project code runs before the checks, and the project cannot change the context
+      after it was read. No folder of the server is mounted, and no secret reaches the builder.
+    - **Rights.** The builder runs as user 0 of its container with the workspace's seven capabilities,
+      since it writes files of any owner; everything else is as in the workspace. The project's build
+      arguments pass behaviour 23's check; the only other ones are the gateway's proxy variables.
+    - **Fetched through the gateway.** Base images come through the gateway, not through the engine, so
+      every host a registry sends the builder to must be on `egress_allow`; behaviour 36a's limit does
+      not apply to them.
+    - **The result is project content.** A `RUN` step runs in the builder's container and can change its
+      result. The result is written to an unnamed volume of that container, because under gVisor the
+      engine does not see the container's own file system. After the builder ended it is read with a
+      size limit and rebuilt on the way into the engine: one configuration, the layers its list names, every
+      name of the form the builder writes, no link, and a list of the server's own with the one image name
+      the server chose. Then the engine must show the layers of that configuration under that name, and
+      the workspace starts from the image id the engine answered, with every check of behaviour 35.
+      **Limit:** the size limit counts packed layers; what they unpack to is not known before.
+      **v5.4:** at most 4 GiB are taken. The configuration and each layer must match the digest in their
+      own name, and the list must name exactly the layers that are there; the builder must have left a file,
+      not a link. A result that fails any of this never gets its list into the engine, so the engine has no
+      image of it, and the refusal says what was wrong. **What this does not show:** a step can replace the
+      whole result by another image that is consistent in itself, since everything the builder could
+      vouch with is within the step's reach. That image is one the project could as well have built; it
+      starts under the same name of the server's, the same lock and the same checks.
+    - **No cache (v5.3).** Each build has a fresh builder that is removed with its volume; nothing of one
+      project's build is there for another's. The image belongs to its workspace and goes with it, and no
+      project may name an image of that kind in its configuration.
+    - **The log is untrusted text.** The engine keeps at most 1 MiB of it; a failure shows its last
+      64 KiB without control characters.
+    - A step that uses up the memory ends the step, or the whole build under gVisor. That is a failed
+      build with this reason, as is one that outlasts the start's time.
+    - **Still refused (v5.4).** Features, on a finished image and on a Dockerfile: the server fetches them
+      itself, so their hosts must be checked first (behaviour 36a), and those on a Dockerfile need its
+      result as their base, which this builder cannot take from the engine. The refusal says so.
+    [GEN, rule 12]
 36a. **Registries.** The engine pulls an image outside the gateway, from a host a project chooses.
     The registry host of the workspace's image must be an `egress_allow` entry with port 443; an
     image without a registry host counts as `registry-1.docker.io`. The refusal names the host and
@@ -284,7 +337,10 @@ exactly that file.
     pinned image a workspace starts from today, and, with the contained build (behaviour 36b), for
     each image a Dockerfile names (`FROM`, `COPY --from`, `RUN --mount=…,from=`, `# syntax=`; one
     only known while building is refused; the Dockerfile is read from the context that is sent, not
-    the file in the project). Then also refused, because the engine itself fetches what they name:
+    the file in the project). **v5.3:** not with the builder of behaviour 36b: there nothing a
+    Dockerfile names is fetched by the engine, and the gateway refuses an unlisted host whatever the
+    Dockerfile's spelling, so this check and the refusals below are only for a build by the engine,
+    which stays ruled out. Then also refused, because the engine itself fetches what they name:
     `ADD` from an address, a Git repository or a variable, and a base image with `ONBUILD`
     instructions, which nobody read; each such refusal names the Dockerfile line and the way out.
     Features are fetched by the server itself, so there every redirect and the token realm are
@@ -406,6 +462,58 @@ exactly that file.
   does not build, instead verifies from the engine's answer that the started workspace holds neither
   capability and confirms a raw socket in it is refused (AK-14, AK-15). Run on its own, never in the
   gate.
+  **v5.2,** measured on Docker Engine 29.10.2 (Ubuntu 24.04, arm64) with a Dockerfile whose steps ask for
+  their rights, open a raw socket, call addresses outside and use up memory:
+  | Builder | Network block | Limits | Raw frames |
+  |---|---|---|---|
+  | the engine's older builder on the private network | holds | the memory limit holds | **possible:** `NET_RAW` in the step (`CapBnd a80425fb`); the engine refuses security options for a build |
+  | the engine's BuildKit | refuses a private network | not reached | not reached |
+  | kaniko in a container like the workspace's, `runc`, engine as root and rootless | holds | the memory limit holds | the engine's inspection shows the workspace's seven rights only; what the step itself said was not kept |
+  | the same with gVisor on an engine as root | holds | holds; the whole build ends | refused (`CapBnd fb`, `NoNewPrivs 1` in the step; the socket call fails) |
+
+  In the last two rows the base image came through the gateway, a host missing on the list ended the
+  pull with "Forbidden", a package manager in a step got the gateway's 403 for such a host, and the
+  finished image started. Not measured: a raw socket from a step with `runc` (in a workspace with the
+  same rights it is refused, AK-15), a package that is installed, a build of more than one stage,
+  an image larger than 20 MB.
+  **v5.3,** the choice, 2026-12-22. From the projects' own pages; all are Apache-2.0 and have images for
+  amd64 and arm64 unless said otherwise:
+  | Builder | Upkeep | Under the workspace's rights |
+  |---|---|---|
+  | Buildah 1.46.1 (`quay.io/buildah/stable`), chroot isolation | released 2026-11-11, active | **does not start:** `unshare(CLONE_NEWUSER): Operation not permitted`, engine as root and rootless |
+  | BuildKit 0.35.2 (`moby/buildkit:v0.35.2-rootless`) | released 2026-12-10, active | **does not start:** rootlesskit cannot start its child, engine as root and rootless |
+  | kaniko, `chainguard-forks/kaniko` 1.25.25 | security fixes only; its page says no images are published | not run |
+  | kaniko, `osscontainertools/kaniko` 1.29.4 (`ghcr.io/osscontainertools/kaniko@sha256:2084151adcfcc56b8809a229d21511e799c90b13f10bc8ecc8c4e2a010367bc5`) | released 2026-12-21, about every two weeks; most commits by two people | **builds** |
+
+  Buildah and BuildKit would need the right to make user namespaces, which the workspace's lock does not
+  give. They were not run under gVisor. The chosen kaniko on the VM of v5.2 with 1 GiB, one processor and 512 processes, two stages:
+  | Step | `runc`, engine as root | `runc`, rootless | gVisor, engine as root |
+  |---|---|---|---|
+  | rights in the step | `CapBnd fb`, `NoNewPrivs 1` | the same | the same |
+  | raw socket, packet and ICMP | refused | refused | refused |
+  | 1.1.1.1:443, 169.254.169.254:80, the host's bridge:22 | unreachable | unreachable | unreachable |
+  | package `tree` through two listed hosts | installed | installed | installed |
+  | 2 GB of memory | the step ends; the build goes on when the step allows it | the same | the whole build ends, 137 |
+  | write to `/proc/sys`, `/sys`; mount, device node, user namespace | refused | refused | refused |
+  | limits of the builder that waits for its context | memory, processes and processor time hold | hold | hold |
+  | whole build | 15 to 26 s | 16 to 22 s | 47 to 80 s |
+
+  The finished image started in all three, held the second stage's files and user, and no proxy variable.
+  Under gVisor the result in the container's own file system was not found by the engine; in a
+  volume it was. Not measured: amd64, an image larger than 20 MB, a result a step changed on purpose.
+  **v5.4,** the product's own start with a Dockerfile, on Docker Engine 29.10.2 (Ubuntu 24.04, arm64), with
+  1 processor and 1 GiB:
+  | | root, `runc` | rootless, `runc` | root, gVisor |
+  |---|---|---|---|
+  | in a step: `CapBnd`, `NoNewPrivs`, raw socket | `fb`, 1, refused | `fb`, 1, refused | `fb`, 1, refused |
+  | in a step: outside, metadata address, the host | unreachable | unreachable | unreachable |
+  | in a step: the secrets' folder | not there | not there | not there |
+  | an image with a layer of 64 MiB, two stages | starts, whole | starts, whole | starts, whole |
+  | a process a step left behind changes the result | refused, no image left | refused, no image left | refused, no image left |
+  | `FROM` a host that is not listed | build fails, log names the host | the same | the same |
+  | a step that wants more memory | fails with this reason | the same | the same |
+
+  Not measured: amd64, Docker Desktop, an image near the size limit.
 - **AK-19** Unit: the registry of every image of behaviour 36a is found and an unlisted one is
   refused with its host and the line to add; an image by digest that is present needs no pull; an
   image name that depends on a build argument is refused (behaviour 36a). **v4:** so are `ADD` from an
@@ -421,10 +529,9 @@ exactly that file.
   not, and the engine shows no published port (behaviours 8, 15, 24, 39).
 
 ## Out of scope
-- The contained build (behaviour 36b) and its Dockerfile checks (behaviour 36a's `FROM`,
-  `COPY --from`, `ADD`-from-an-address and `ONBUILD` rules): the first version refuses a build
-  under isolation and starts only from a pinned image, so these are a later version (candidate (a),
-  recorded in the roadmap). The `ADD` and `ONBUILD` findings are kept here for it.
+- Features in a contained build (behaviour 36b), and the Dockerfile checks of behaviour 36a (`FROM`,
+  `COPY --from`, `ADD`-from-an-address and `ONBUILD` rules), which only a build by the engine would
+  need. The `ADD` and `ONBUILD` findings are kept here for it.
 - Wiring into `ferris-idea-serve` (the `gateway` command in its image, handing over the settings,
   the TLS listener, routes, the people of SPEC-0385, behaviours 37 and 39): AK-16 and AK-18 follow.
   How sessions, terminals, runs, debuggers, language servers and agents reach the inside of a started
@@ -456,3 +563,7 @@ The reference has no hosted workspaces; deviations are from common hosted develo
   accepts nothing unsafe it can see. Ship a copy of the list (a new dependency) to accept those
   pairs? *Default:* no; v1 refuses them and the operator picks domains under different last two
   labels.
+- **Q2** (v5.2, settled in v5.3) Which builder does the contained build use? `osscontainertools/kaniko`,
+  for the reasons and with the numbers of AK-20. Its upkeep rests on few people, so the operator names the
+  image (`workspaces.builder_image`) and the product ships no default; without it a plan that needs a
+  build stays refused.

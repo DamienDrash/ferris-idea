@@ -10,3 +10,4 @@ mod host;
 #[cfg(unix)]
 mod room_debug;
 mod room_share;
+mod workspace;

@@ -558,6 +558,11 @@ impl Drop for Starting {
     }
 }
 
+tokio::task_local! {
+    /// Set while a question runs that may not start a server ([`only_running`]).
+    static ONLY_RUNNING: ();
+}
+
 static POOL: OnceLock<Pool> = OnceLock::new();
 
 /// The newest update number and, per file, the update that set its diagnostics and the diagnostics.
@@ -609,6 +614,47 @@ pub(crate) fn pool() -> Option<&'static Pool> {
     POOL.get()
 }
 
+/// Asks `question` about `file` of the project `root` without starting anything: it is refused when
+/// no server of the file's language runs for the project, and also when the running one ends before
+/// the question reaches it (`SPEC-0318` v12 behaviour 48).
+pub async fn only_running<T>(
+    root: &Path,
+    file: &Path,
+    question: impl Future<Output = Result<T, LspError>>,
+) -> Result<T, LspError> {
+    if !serves(root, file) {
+        return Err(not_running());
+    }
+    ONLY_RUNNING.scope((), question).await
+}
+
+/// Refuses a start inside [`only_running`].
+pub(crate) fn may_start() -> Result<(), LspError> {
+    ONLY_RUNNING
+        .try_with(|()| ())
+        .map_or(Ok(()), |()| Err(not_running()))
+}
+
+fn not_running() -> LspError {
+    LspError::Refused(
+        "the language server of this file is not running, and this session may not start programs"
+            .into(),
+    )
+}
+
+/// Whether a language server of `file`'s language runs for the project `root`.
+pub fn serves(root: &Path, file: &Path) -> bool {
+    let (Some(pool), Some(language)) = (pool(), LanguageId::detect(file)) else {
+        return false;
+    };
+    let candidates = crate::servers::candidates(language);
+    lock(&pool.started)
+        .iter()
+        .filter(|((r, _), _)| r == root)
+        .filter_map(|(_, s)| s.upgrade())
+        .any(|s| candidates.iter().any(|c| c.program == s.program) && !s.client.is_closed())
+}
+
 impl Pool {
     /// Runs `future` on the pool's runtime, where its servers' connections live.
     pub(crate) async fn run<F>(&self, future: F) -> Result<F::Output, LspError>
@@ -636,6 +682,8 @@ impl Pool {
             .clone();
         let root = root.to_path_buf();
         let key = (root.clone(), server.command.clone());
+        // Asked here: the pool's own thread knows nothing of the question.
+        let may_start = may_start();
         self.run(async move {
             let mut slot = slot.lock().await;
             if let Some(s) = slot.as_ref()
@@ -643,6 +691,7 @@ impl Pool {
             {
                 return Ok(Arc::clone(s));
             }
+            may_start?;
             lock(&self.starting).insert(key.clone(), server.candidate.program);
             let _starting = Starting(self, key.clone());
             let mut client = server.spawn(&root)?;

@@ -26,6 +26,9 @@ fn open(b: &Backend, folder: &str, peer: Option<&str>) -> ClientSession {
     ClientSession::open(window, folder, "t", "h", None).unwrap()
 }
 
+/// The hook and the counter are the module's; one test at a time uses them.
+static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+
 /// A room with its owner and a runner, and the owner's terminal with its stream.
 fn shared_room(dir: &PathBuf) -> (Backend, ClientSession, ClientSession, String, u32) {
     let _ = std::fs::remove_dir_all(dir);
@@ -47,9 +50,18 @@ fn shared_room(dir: &PathBuf) -> (Backend, ClientSession, ClientSession, String,
     let folder = dir.join("p").display().to_string();
     let own = open(&b, &folder, None);
     own.call("room.create", json!({"name": "demo"})).unwrap();
-    let link = own.call("room.share", json!({"role": "runner"})).unwrap()["link"].clone();
+    let link = own.call("room.share", json!({"role": "editor"})).unwrap()["link"].clone();
     let rita = open(&b, &folder, Some("rita"));
     rita.call("room.join", json!({"link": link})).unwrap();
+    // Only an admin makes a runner; the session ends and she comes back with the role.
+    own.call(
+        "room.set_role",
+        json!({"person": "device:rita", "role": "runner"}),
+    )
+    .unwrap();
+    let rita = open(&b, &folder, Some("rita"));
+    let back = rita.call("room.join", json!({})).unwrap();
+    assert_eq!(back["role"], "runner");
     let t = own.call("term.open", json!({})).unwrap();
     let (id, stream) = (
         t["term"].as_str().unwrap().to_owned(),
@@ -78,6 +90,7 @@ fn read_until(conn: &Connection, stream: u32, needle: &str) -> String {
 
 #[test]
 fn unsharing_at_the_moment_a_member_joins_or_types_wins() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
     let dir = std::env::temp_dir().join(format!("idc-term-unshare-{}", std::process::id()));
     let (_b, own, rita, term, stream) = shared_room(&dir);
     let (oc, rc) = (own.connection().unwrap(), rita.connection().unwrap());
@@ -119,6 +132,75 @@ fn unsharing_at_the_moment_a_member_joins_or_types_wins() {
     let seen = read_until(&oc, stream, "own-42");
     assert!(seen.contains("own-42"), "{seen}");
     assert!(!seen.contains("sneaked"), "{seen}");
+    drop((own, rita));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// SPEC-0323 v23 AK-69: `runner` taken away between the check of a typed chunk and the shell.
+#[test]
+fn taking_runner_away_at_the_moment_a_member_types_wins() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = std::env::temp_dir().join(format!("idc-term-role-{}", std::process::id()));
+    let (_b, own, rita, term, stream) = shared_room(&dir);
+    let (oc, rc) = (own.connection().unwrap(), rita.connection().unwrap());
+    // A terminal the runner opened, which runs with the owner's account.
+    let hers = rita.call("term.open", json!({})).unwrap()["stream"]
+        .as_u64()
+        .unwrap() as u32;
+    rc.open_sending(hers);
+    let alive = dir.join("p/alive");
+    let gone = dir.join("p/gone");
+    rc.send_data(
+        hers,
+        format!(
+            "trap 'touch {0}; exit' HUP; touch {1}; while :; do sleep 0.05; done\n",
+            gone.display(),
+            alive.display()
+        )
+        .as_bytes(),
+        LIMIT,
+    )
+    .unwrap();
+    let appears = |p: &PathBuf| {
+        let t0 = Instant::now();
+        while !p.exists() && t0.elapsed() < LIMIT {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        p.exists()
+    };
+    assert!(appears(&alive), "her shell runs");
+
+    own.call("term.share", json!({"term": term, "mode": "write"}))
+        .unwrap();
+    let joined = rita.call("term.attach", json!({"term": term})).unwrap();
+    let watching = joined["stream"].as_u64().unwrap() as u32;
+    rc.open_sending(watching);
+    // While she is a runner, what she types arrives.
+    rc.send_data(watching, b"echo rita-$((40+1))\n", LIMIT)
+        .unwrap();
+    assert!(read_until(&oc, stream, "rita-41").contains("rita-41"));
+
+    let before = HANDED_OVER.load(Ordering::SeqCst);
+    let owner = oc.clone();
+    *BEFORE_LOCK.lock().unwrap() = Some(Box::new(move || {
+        let params = json!({"person": "device:rita", "role": "editor"});
+        owner.call("room.set_role", params, LIMIT).unwrap();
+    }));
+    rc.send_data(watching, b"echo sneaked-$((40+2))\n", LIMIT)
+        .unwrap();
+    let t0 = Instant::now();
+    while HANDED_OVER.load(Ordering::SeqCst) == before && t0.elapsed() < LIMIT {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(HANDED_OVER.load(Ordering::SeqCst) > before);
+    assert!(BEFORE_LOCK.lock().unwrap().is_none(), "the owner acted");
+    oc.send_data(stream, b"echo own-$((40+2))\n", LIMIT)
+        .unwrap();
+    let seen = read_until(&oc, stream, "own-42");
+    assert!(seen.contains("own-42"), "{seen}");
+    assert!(!seen.contains("sneaked"), "{seen}");
+    assert!(rita.call("session.ping", json!({})).is_err());
+    assert!(appears(&gone), "her shell ended with her role");
     drop((own, rita));
     let _ = std::fs::remove_dir_all(&dir);
 }

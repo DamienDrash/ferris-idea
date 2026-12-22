@@ -95,7 +95,7 @@ fn ignored(rules: &[Rule], path: &str) -> bool {
 }
 
 /// Appends one ustar header for `name` (`kind` `0` file, `2` link, `5` folder).
-fn header(
+pub(super) fn header(
     out: &mut Vec<u8>,
     name: &str,
     kind: u8,

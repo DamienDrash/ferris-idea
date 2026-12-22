@@ -315,6 +315,14 @@ pub fn refusal(root: &Path) -> String {
     )
 }
 
+/// The message for a Git action refused in safe mode (behaviour 5b).
+pub fn git_refusal(root: &Path) -> String {
+    format!(
+        "Safe mode: {} is not trusted, so Ferris IDEA only reads its repository: running Git could start programs the repository names (filters, hooks, helpers). Trust it with \"Trust Project…\" in the banner, `ferris-idea trust add <folder>`, or the MCP tool trust_project.",
+        root.display()
+    )
+}
+
 /// `Err` with [`refusal`] when `root`'s code may not run.
 pub fn require_trusted(root: &Path) -> Result<(), String> {
     if allows_project_code(root) {
@@ -341,6 +349,14 @@ const MARKERS: &[(&str, &str)] = &[
     ),
     ("build.rs", "a Cargo build script"),
     (
+        ".cargo/config.toml",
+        "programs Cargo and rust-analyzer start",
+    ),
+    (
+        "rust-toolchain.toml",
+        "the Rust toolchain it names, also from a folder",
+    ),
+    (
         "build.gradle",
         "Gradle build logic when the project is synced",
     ),
@@ -364,6 +380,11 @@ const MARKERS: &[(&str, &str)] = &[
     ("Gemfile", "Ruby code run by Bundler"),
     (".Rprofile", "R code run when R starts in the project"),
     ("package.json", "npm scripts"),
+    (
+        "svelte.config.js",
+        "a script the Svelte language server runs",
+    ),
+    (".factorypath", "Java annotation processors"),
     (
         "node_modules",
         "ESLint, Prettier and TypeScript of the project",

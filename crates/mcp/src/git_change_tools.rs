@@ -324,9 +324,12 @@ impl IdeServer {
             amend: args.amend.unwrap_or(false),
             author: args.author,
         };
+        let actor = self.actor();
         // Hooks may run for minutes; keep them off the protocol thread.
         let done = tokio::task::spawn_blocking(move || {
-            let repo = ferris_idea_vcs::Repo::discover(dir.as_deref().unwrap_or(Path::new(".")))?;
+            let mut repo =
+                ferris_idea_vcs::Repo::discover(dir.as_deref().unwrap_or(Path::new(".")))?;
+            repo.set_actor(actor);
             repo.commit_opts(&message, &paths, dry_run, &options)
         })
         .await

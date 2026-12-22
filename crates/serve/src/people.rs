@@ -1,6 +1,7 @@
 //! People of the server from its own command line (`SPEC-0385` v5 behaviour 53): `--people`,
-//! `--add-person`, `--enrol`, `--passkeys`, `--remove-passkey` and `--remove-person`. Only the owner of the state folder may use them; every change is
-//! in the audit log before it is made; the enrolment code is shown once, on the controlling
+//! `--add-person`, `--enrol`, `--passkeys`, `--remove-passkey`, `--remove-person`, `--make-admin` and
+//! `--revoke-admin`. Only the owner of the state folder may use them; every change is in the audit
+//! log before it is made; the enrolment code is shown once, on the controlling
 //! terminal or in an owner-only file, and is in no log.
 
 use std::io::IsTerminal;
@@ -11,7 +12,7 @@ use std::sync::Arc;
 use ferris_idea_identity::IdentityError;
 use ferris_idea_identity::people::Passkey;
 use ferris_idea_identity::provider;
-use ferris_idea_identity::service::{Identity, LAST_PASSKEY};
+use ferris_idea_identity::service::{Identity, LAST_ADMIN, LAST_PASSKEY};
 
 use crate::identity;
 use crate::wss::{Secret, deliver_secret, open_controlling_terminal, secret_destination};
@@ -65,6 +66,15 @@ fn told<'a>(record: impl Fn(&str, &str) -> bool + 'a) -> impl Fn(&str, &str) -> 
         }
         written
     }
+}
+
+/// A refusal, with the way out where the last administrator is what stands in it.
+fn kept(e: &IdentityError) -> ExitCode {
+    let code = failed(e);
+    if matches!(e, IdentityError::Refused(why) if why == LAST_ADMIN) {
+        eprintln!("Name another one: ferris-idea serve --make-admin <person id>");
+    }
+    code
 }
 
 fn used(key: &Passkey, now: u64) -> String {
@@ -155,11 +165,43 @@ pub fn remove(state: &Path, allow_key_file: bool, id: &str) -> ExitCode {
             );
             ExitCode::SUCCESS
         }
-        Err(e) => failed(&e),
+        Err(e) => kept(&e),
     }
 }
 
-/// `--people`: id, passkeys and name of everyone active.
+/// `--make-admin <person>` and `--revoke-admin <person>`: who administers the organisation. A
+/// running server ends the sessions of someone who no longer does; the last one stays.
+pub fn set_admin(state: &Path, allow_key_file: bool, id: &str, admin: bool) -> ExitCode {
+    let identity = match open(state, allow_key_file) {
+        Ok(identity) => identity,
+        Err(code) => return code,
+    };
+    let (given, taken);
+    let record: &dyn Fn(&str, &str) -> bool = if admin {
+        given = recorder(&identity, "person.admin");
+        &given
+    } else {
+        taken = told(recorder(&identity, "person.admin_revoke"));
+        &taken
+    };
+    match identity.set_admin(id, admin, identity::now(), record) {
+        Ok(before) => {
+            let name = shown(&before.name);
+            match (before.admin, admin) {
+                (false, true) => println!("{name} is an administrator of the organisation now."),
+                (true, false) => {
+                    println!("{name} is no administrator any more; every session of theirs ends.");
+                }
+                (true, true) => println!("{name} is an administrator already."),
+                (false, false) => println!("{name} is no administrator."),
+            }
+            ExitCode::SUCCESS
+        }
+        Err(e) => kept(&e),
+    }
+}
+
+/// `--people`: id, passkeys and name of everyone active, and who is an administrator.
 pub fn list(state: &Path, allow_key_file: bool) -> ExitCode {
     let people = match open(state, allow_key_file) {
         Ok(identity) => identity.people(),
@@ -169,10 +211,11 @@ pub fn list(state: &Path, allow_key_file: bool) -> ExitCode {
         Ok(people) => {
             for p in people.people.iter().filter(|p| p.active) {
                 println!(
-                    "{}  {} passkeys  {}",
+                    "{}  {} passkeys  {}{}",
                     p.id,
                     p.passkeys.len(),
-                    shown(&p.name)
+                    shown(&p.name),
+                    if p.admin { "  administrator" } else { "" }
                 );
             }
             ExitCode::SUCCESS

@@ -1,5 +1,5 @@
 //! What typing, saving and opening a file start, and the navigation by file, in both kinds of
-//! windows (`SPEC-0317` v25 details 25 to 28, AK-44 to AK-47): a local window and the `local://`
+//! windows (`SPEC-0317` v25 details 25 to 28, AK-44 to AK-47; v26 detail 31, AK-50): a local window and the `local://`
 //! window every project opens in since v17, whose files are documents of a backend in this
 //! process. Each case runs on both and expects the same. The Quick Definition case uses clangd and
 //! is skipped without it.
@@ -297,4 +297,67 @@ fn navigation_by_file_in_a_local_window(cx: &mut TestAppContext) {
 #[gpui::test]
 fn navigation_by_file_in_a_store_window(cx: &mut TestAppContext) {
     navigation_by_file(true, cx);
+}
+
+/// AK-50 (v26 detail 31): the completion list of a Python file names the class a member comes from
+/// (with pyright).
+fn python_members_name_their_origin(in_process: bool, cx: &mut TestAppContext) {
+    let python = ferris_idea_languages::servers::resolve(ferris_idea_languages::LanguageId::Python);
+    if !python
+        .is_ok_and(|r| ferris_idea_languages::python_server::is_python_server(r.candidate.program))
+    {
+        eprintln!("skipped: no pyright");
+        return;
+    }
+    let root = workspace(
+        "origins",
+        in_process,
+        &[
+            (
+                "base.py",
+                "class Base:\n    def area(self) -> float:\n        return 0.0\n",
+            ),
+            (
+                "main.py",
+                "from base import Base\n\n\nclass Item(Base):\n    def total(self) -> float:\n        return 1.0\n\n\nitem = Item()\nitem\n",
+            ),
+        ],
+    );
+    ferris_idea_core::trust::trust_for_process(&root);
+    let (bench, cx) = window_of(&root, in_process, cx);
+    let editor = open(&bench, cx, &root.join("main.py"));
+    editor.update(cx, |e, cx| e.go_to(9, 4, cx));
+    // Not saved: the origins come from the text the editor shows.
+    cx.simulate_input(".");
+    let mut asked = 0;
+    until(cx, 120, "the members name their classes", |cx| {
+        let list = bench.read_with(cx, |b, _| b.completion_rows());
+        // The server may still be starting: a list without the members is asked for again.
+        if !list.iter().flatten().any(|(label, _)| label == "total") {
+            asked += 1;
+            if asked % 100 == 0 {
+                bench.update_in(cx, |b, window, cx| {
+                    b.menu_action("CodeCompletion", window, cx)
+                });
+            }
+            return false;
+        }
+        let from = |member: &str, class: &str| {
+            list.iter()
+                .flatten()
+                .any(|(label, at_right)| label == member && at_right.ends_with(class))
+        };
+        from("total", "· Item") && from("area", "Base")
+    });
+    done(&root);
+}
+
+#[gpui::test]
+fn python_members_name_their_origin_in_a_local_window(cx: &mut TestAppContext) {
+    python_members_name_their_origin(false, cx);
+}
+
+#[gpui::test]
+fn python_members_name_their_origin_in_a_store_window(cx: &mut TestAppContext) {
+    python_members_name_their_origin(true, cx);
 }

@@ -220,4 +220,4 @@ fn dechunk(mut rest: &[u8], max: usize) -> Result<Vec<u8>, String> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

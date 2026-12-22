@@ -63,11 +63,14 @@ pub(crate) fn action(path: &str) -> &'static str {
     }
 }
 
+/// `e` as the reason in an audit record, whose outcome says "refused" already.
+pub(crate) fn reason(e: &impl std::fmt::Display) -> String {
+    let text = e.to_string();
+    text.strip_prefix("refused: ").unwrap_or(&text).to_owned()
+}
+
 fn refused(e: impl std::fmt::Display) -> Answer {
-    let reason = e.to_string();
-    // The outcome of the record says "refused" already.
-    let reason = reason.strip_prefix("refused: ").unwrap_or(&reason);
-    Answer::Refused(reason.to_owned())
+    Answer::Refused(reason(&e))
 }
 
 impl Passkeys {

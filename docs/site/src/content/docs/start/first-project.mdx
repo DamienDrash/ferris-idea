@@ -60,7 +60,7 @@ programs.
 
 | Button | What happens |
 |---|---|
-| **Preview in Safe Mode** (the default, <kbd>↩</kbd>) | The project opens. You read, edit, search and commit; nothing of the project runs. |
+| **Preview in Safe Mode** (the default, <kbd>↩</kbd>) | The project opens. You read, edit and search, and see status, differences and history of its Git repository; nothing of the project runs. Committing and everything else that needs Git waits until you trust it. |
 | **Trust Projects in "Projects"** | Trusts the parent folder: every project in it and below opens trusted. |
 | **Trust Project** | Trusts this folder. |
 | **Don't Open** (<kbd>Esc</kbd>) | The window does not open. |
@@ -183,6 +183,9 @@ To move between open project windows:
 - **`Safe mode: … is not trusted, so Ferris IDEA runs none of its code …`**: a run, test or build
   was asked for in an untrusted project. Choose **Trust Project…** in the banner or run
   `ferris-idea trust add <folder>`.
+- **`Safe mode: … is not trusted, so Ferris IDEA only reads its repository …`**: Git could start
+  programs the repository names, such as filters and hooks. Trust the project to commit, switch
+  branches, fetch or push.
 - **A language server says it `is not started in safe mode`**: the server would run project code.
   Trust the project, and it starts.
 - **The Welcome window shows a project as missing**: the folder was moved or deleted. Remove it from

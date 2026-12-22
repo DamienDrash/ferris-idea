@@ -195,7 +195,7 @@ impl Repo {
     /// file, removes the file and stages the removal. Returns whether the file is there afterwards.
     /// The base can only be taken when it has the file.
     pub fn resolve_conflict_with_side(&self, path: &str, side: Side) -> Result<bool, GitError> {
-        let dir = self.dir()?;
+        let dir = self.for_git()?;
         let git = |args: &[&str]| -> Result<String, GitError> {
             let (ok, out, err, timed_out) = run_git(dir, args, LOCAL_TIMEOUT)?;
             if timed_out {

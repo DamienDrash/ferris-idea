@@ -638,7 +638,10 @@ fn keymap_rows_take_the_keys_after_a_click_or_tab(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(value("settings-search", cx), "reformat");
 
-    // Tab from the search gives the keys to the list again: ⌫ removes.
+    // Tab from the search goes over the page list (SPEC-0388 behaviour 67) to the keymap list,
+    // which has the keys again: ⌫ removes.
+    keys(cx, "tab");
+    assert_eq!(view.read_with(cx, |v, _| v.page()), Page::Keymap);
     keys(cx, "tab");
     assert_eq!(
         view.read_with(cx, |v, _| v.page()),
@@ -656,9 +659,14 @@ fn keymap_rows_take_the_keys_after_a_click_or_tab(cx: &mut TestAppContext) {
         Some(format!("{chosen}: bundled shortcuts restored"))
     );
 
-    // Escape twice: back to the search, then the dialog closes.
+    // Escape: back to the search with its text, then the text goes (SPEC-0388 behaviour 29), then
+    // the dialog closes.
     keys(cx, "escape");
     assert!(bench.read_with(cx, |b, _| b.settings_dialog()).is_some());
+    assert_eq!(value("settings-search", cx), "reformat");
+    keys(cx, "escape");
+    assert!(bench.read_with(cx, |b, _| b.settings_dialog()).is_some());
+    assert_eq!(value("settings-search", cx), "");
     keys(cx, "escape");
     assert!(
         bench.read_with(cx, |b, _| b.settings_dialog()).is_none(),

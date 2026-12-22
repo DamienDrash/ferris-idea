@@ -14,8 +14,10 @@ use ferris_idea_netguard::{SecretFiles, check_env};
 use serde::Serialize;
 use serde_json::{Value, json};
 
+use super::builder;
 use super::context::query_value;
-use super::up::UpError;
+use super::session::{Inner, SET_UPS, at_home, rootless};
+use super::up::{Isolation, STEP_TIMEOUT, UpError};
 use super::{CAPABILITIES, Plan, Source, Switches};
 use crate::images::ImageRef;
 use crate::{ContainerAction, DockerError, DockerHost, ExecOptions, StopFlag};
@@ -23,7 +25,7 @@ use crate::{ContainerAction, DockerError, DockerHost, ExecOptions, StopFlag};
 /// How long a gateway may take until it answers, and a secret until it is written.
 const READY: Duration = Duration::from_secs(20);
 /// What the engine must say about each namespace: `""` is the container's own.
-const NAMESPACES: [(&str, &str); 5] = [
+pub(super) const NAMESPACES: [(&str, &str); 5] = [
     ("PidMode", ""),
     ("UTSMode", ""),
     ("UsernsMode", ""),
@@ -44,11 +46,17 @@ pub enum Network {
 /// What the server hands over for a workspace.
 #[derive(Debug)]
 pub struct Private {
-    workspace: String,
+    pub(super) workspace: String,
     egress: Vec<Egress>,
     gateway_image: String,
     secrets: SecretFiles,
+    pub(super) inner: Box<Inner>,
+    /// The image that builds, by digest; without it nothing is built.
+    pub(super) builder: Option<String>,
+    pub(super) result_limit: u64,
     ready: Duration,
+    /// How long a start may take, its build included.
+    time: Duration,
 }
 
 /// The private network of a started workspace (behaviour 40).
@@ -62,7 +70,7 @@ pub struct PrivateNetwork {
     pub egress_entries: usize,
 }
 
-fn refuse(e: impl ToString) -> UpError {
+pub(super) fn refuse(e: impl ToString) -> UpError {
     UpError::Network(e.to_string())
 }
 
@@ -74,6 +82,7 @@ impl Private {
         egress: Vec<Egress>,
         gateway_image: Option<&str>,
         secrets: SecretFiles,
+        inner: Inner,
     ) -> Result<Self, UpError> {
         network_name(workspace).map_err(refuse)?;
         let image = gateway_image.ok_or_else(|| {
@@ -84,8 +93,38 @@ impl Private {
             egress,
             gateway_image: parse_gateway_image(image).map_err(refuse)?,
             secrets,
+            inner: Box::new(inner),
+            builder: None,
+            result_limit: builder::RESULT_LIMIT,
             ready: READY,
+            time: STEP_TIMEOUT,
         })
+    }
+
+    /// Lets this workspace build its image with the operator's builder `image`
+    /// (`workspaces.builder_image`), named by its digest. Without it a plan that needs a build is
+    /// refused (behaviours 36, 36b).
+    pub fn with_builder(mut self, image: &str) -> Result<Self, UpError> {
+        let r = pinned(image).map_err(|_| {
+            refuse(format!(
+                "workspaces.builder_image {image:?} must be pinned by its digest: \
+                 <image>@sha256:<64 hex digits>"
+            ))
+        })?;
+        self.builder = Some(r.full());
+        Ok(self)
+    }
+
+    /// The largest packed image a build may leave, [`builder::RESULT_LIMIT`] unless said otherwise.
+    pub fn with_result_limit(mut self, bytes: u64) -> Self {
+        self.result_limit = bytes;
+        self
+    }
+
+    /// How long a start may take, [`STEP_TIMEOUT`] unless said otherwise.
+    pub fn start_within(mut self, time: Duration) -> Self {
+        self.time = time;
+        self
     }
 
     /// How long the gateway may take until it answers, 20 seconds unless said otherwise.
@@ -96,6 +135,7 @@ impl Private {
 
     /// Refuses what a workspace may not have before anything is touched (behaviours 23, 32a, 36).
     pub(super) fn check_plan(&self, plan: &Plan) -> Result<(), UpError> {
+        self.inner.backend.check_disk()?;
         let env = plan.container_env.iter().chain(&plan.remote_env);
         check_env(env.map(|(k, v)| (k.as_str(), v.as_str()))).map_err(refuse)?;
         // Nothing of the project may lie over the secrets, beside them or above them.
@@ -116,17 +156,23 @@ impl Private {
                 "its hardening cannot be loosened under the network lock ({on})"
             )));
         }
-        // A build step cannot be contained yet (behaviour 36): only a finished image pinned by its
-        // digest starts. The message does not mention the isolation setting.
-        let image = match &plan.source {
-            Some(Source::Image(image)) => image,
-            _ => return Err(no_build("a Dockerfile build (build.dockerfile)")),
-        };
+        // The engine's own build is not contained (behaviour 36): a finished image pinned by its digest
+        // starts, or one the operator's builder makes. The message does not mention the isolation.
         if !plan.features.is_empty() {
             return Err(no_build("features, which are installed in a build,"));
         }
-        pinned(image)?;
-        Ok(())
+        match &plan.source {
+            Some(Source::Image(image)) => {
+                project_image(image)?;
+            }
+            Some(Source::Build { args, .. }) if self.builder.is_some() => {
+                // They are in the engine's inspection of the builder and may stay in the image.
+                check_env(args.iter().map(|(k, v)| (k.as_str(), v.as_str())))
+                    .map_err(|e| refuse(format!("build.args: {e}")))?;
+            }
+            _ => return Err(no_builder()),
+        }
+        self.inner.check_plan(plan)
     }
 
     fn lists(&self, host: &str, port: u16) -> bool {
@@ -142,6 +188,28 @@ pub(super) fn no_build(what: &str) -> UpError {
          image elsewhere, push it to a registry listed in workspaces.egress_allow, and name it in \
          devcontainer.json by its @sha256: digest"
     ))
+}
+
+/// A Dockerfile without a builder.
+pub(super) fn no_builder() -> UpError {
+    let UpError::NoBuildUnderIsolation(why) = no_build("a Dockerfile build (build.dockerfile)")
+    else {
+        return refuse("no build");
+    };
+    UpError::NoBuildUnderIsolation(format!(
+        "{why}; or the server's operator names a builder in workspaces.builder_image"
+    ))
+}
+
+/// [`pinned`] for a name a project gives: never an image that was built for some workspace.
+fn project_image(image: &str) -> Result<ImageRef, UpError> {
+    let r = pinned(image)?;
+    if r.repository.eq_ignore_ascii_case(builder::BUILT) {
+        return Err(refuse(format!(
+            "image {image:?} was built for a workspace, and no project may name one of those"
+        )));
+    }
+    Ok(r)
 }
 
 /// Reads an image reference that names a whole SHA-256 digest; any other is refused, since what a
@@ -232,13 +300,17 @@ fn missing(host: &str, port: u16) -> String {
 
 /// A workspace's network with its gateway running.
 pub(super) struct Ready<'a> {
-    host: &'a DockerHost,
+    pub(super) host: &'a DockerHost,
     pub(super) private: &'a Private,
     network_id: String,
     uplink_id: String,
     gateway_id: String,
     /// The part of the container's request that joins it, and its proxy variables.
-    container: Value,
+    pub(super) container: Value,
+    /// User and group everything of the workspace runs as (`SPEC-0386` behaviour 57).
+    user: (u32, u32),
+    /// When the start began; it ends after [`Private::start_within`] (`SPEC-0386` behaviour 54).
+    since: Instant,
 }
 
 /// Removes what belongs to `workspace` by its label: its containers, then the gateway, then the
@@ -266,6 +338,10 @@ pub(super) fn close(host: &DockerHost, workspace: &str, keep: Option<&str>) -> R
             Err(e) => failed = failed.or(Some(e)),
         }
     }
+    // The image built for it goes with it, once no container uses it.
+    if let Err(e) = builder::remove_image(host, workspace) {
+        failed = failed.or(Some(e));
+    }
     if let Some(e) = failed {
         return Err(e.into());
     }
@@ -287,11 +363,43 @@ pub(super) fn workspace_of(inspect: &Value) -> Option<String> {
     labels.get(egress::LABEL)?.as_str().map(str::to_owned)
 }
 
+/// Refuses, before anything is made, an isolation in which this engine starts no workspace
+/// (`SPEC-0386` behaviours 8, 53): gVisor where it is missing, and gVisor on a rootless engine, which
+/// starts nothing with size limits. Nothing else is taken in its place.
+pub(super) fn check_isolation(
+    info: &Value,
+    isolation: Isolation,
+    gvisor: bool,
+) -> Result<(), UpError> {
+    match isolation {
+        Isolation::Container => return Ok(()),
+        Isolation::Gvisor => {}
+        // It would fall back to a looser isolation without saying so.
+        Isolation::Prefer => {
+            return Err(refuse("a web IDE workspace needs its isolation named"));
+        }
+    }
+    let why = if rootless(info)? {
+        "gVisor cannot limit a workspace's size on a rootless engine, which this one is"
+    } else if !gvisor {
+        "gVisor (runsc) was asked for, but this engine does not offer it"
+    } else {
+        return Ok(());
+    };
+    Err(refuse(format!("{why}. {SET_UPS}")))
+}
+
 /// Makes the network and starts the gateway (behaviours 32c, 32d); on a failure removes both.
-pub(super) fn open<'a>(host: &'a DockerHost, private: &'a Private) -> Result<Ready<'a>, UpError> {
+/// `info` is the engine's `/info`.
+pub(super) fn open<'a>(
+    host: &'a DockerHost,
+    private: &'a Private,
+    info: &Value,
+) -> Result<Ready<'a>, UpError> {
+    let user = private.inner.user(info)?;
     check_engine(&host.info()?.version).map_err(refuse)?;
     close(host, &private.workspace, None)?;
-    open_inner(host, private).map_err(|why| take_back(host, private, None, why))
+    open_inner(host, private, user).map_err(|why| take_back(host, private, None, why))
 }
 
 /// Removes what a failed start made; when that fails too, the reason says so.
@@ -304,7 +412,7 @@ fn take_back(host: &DockerHost, private: &Private, keep: Option<&str>, why: UpEr
     }
 }
 
-fn id_of(v: &Value) -> Result<String, UpError> {
+pub(super) fn id_of(v: &Value) -> Result<String, UpError> {
     let id = v.get("Id").and_then(Value::as_str).unwrap_or_default();
     if id.is_empty() {
         return Err(DockerError::Parse("no id".into()).into());
@@ -329,7 +437,12 @@ fn uplink(host: &DockerHost) -> Result<String, UpError> {
     gateway::check_uplink(&found).map_err(refuse)
 }
 
-fn open_inner<'a>(host: &'a DockerHost, private: &'a Private) -> Result<Ready<'a>, UpError> {
+fn open_inner<'a>(
+    host: &'a DockerHost,
+    private: &'a Private,
+    user: (u32, u32),
+) -> Result<Ready<'a>, UpError> {
+    let since = Instant::now();
     let ws = private.workspace.as_str();
     let body = network_create(ws).map_err(refuse)?;
     let network_id = id_of(&host.call_json("POST", "/networks/create", &body)?)?;
@@ -373,6 +486,8 @@ fn open_inner<'a>(host: &'a DockerHost, private: &'a Private) -> Result<Ready<'a
         uplink_id,
         gateway_id,
         container: Value::Null,
+        user,
+        since,
     };
     let network = ready.check_gateway(&[])?;
 
@@ -399,7 +514,7 @@ fn open_inner<'a>(host: &'a DockerHost, private: &'a Private) -> Result<Ready<'a
     Ok(Ready { container, ..ready })
 }
 
-fn image_of(host: &DockerHost, reference: &str) -> Result<Option<Value>, UpError> {
+pub(super) fn image_of(host: &DockerHost, reference: &str) -> Result<Option<Value>, UpError> {
     let r = ImageRef::parse(reference)
         .ok_or_else(|| refuse(format!("{reference:?} is no image reference")))?;
     match host.json(&format!("/images/{}/json", r.full())) {
@@ -426,13 +541,23 @@ impl Ready<'_> {
         Ok(network)
     }
 
-    /// Checks what the engine made of the workspace's container `id`, before and after its start
-    /// (behaviour 35).
-    pub(super) fn check(&self, id: &str, started: bool) -> Result<(), UpError> {
+    /// Checks what the engine made of the request `asked`, the workspace's container `id`, before
+    /// and after its start (behaviour 35).
+    pub(super) fn check(&self, id: &str, asked: &Value, started: bool) -> Result<(), UpError> {
         let inspect = self.host.json(&format!("/containers/{id}/json"))?;
         egress::check_container(&self.private.workspace, &self.network_id, &inspect)
             .map_err(refuse)?;
         check_rights(&inspect)?;
+        self.private.inner.check_made(asked, &inspect)?;
+        // An image that was built is named by its id, which the engine then repeats.
+        let built = asked["Image"]
+            .as_str()
+            .is_some_and(|i| i.starts_with("sha256:"));
+        if built && inspect["Image"] != asked["Image"] {
+            return Err(refuse(
+                "the engine started another image than the one built",
+            ));
+        }
         let own = [id];
         self.check_gateway(if started { &own } else { &[] })?;
         Ok(())
@@ -441,7 +566,7 @@ impl Ready<'_> {
     /// Fetches the pinned image a project names, or uses the one the engine has (behaviour 36a);
     /// answers its reference by digest.
     pub(super) fn fetch(&self, reference: &str) -> Result<String, UpError> {
-        let r = pinned(reference)?;
+        let r = project_image(reference)?;
         let (name, port) = registry(&r);
         let full = r.full();
         if self.private.lists(&name, port) {
@@ -487,25 +612,42 @@ impl Ready<'_> {
             host[field] = json!(own);
         }
         host["Tmpfs"] = SecretFiles::tmpfs();
+        self.private.inner.apply(body, self.user);
     }
 
-    /// Writes the secrets into container `id` for the group of `user` and compares each with the
+    /// What follows the container's start before any program of the project: its limits hold, the
+    /// secrets, its home, the backend's version and a file it writes (`SPEC-0386` behaviours 53-57).
+    pub(super) fn settle(&self, plan: &Plan, id: &str) -> Result<(), UpError> {
+        let inner = &self.private.inner;
+        inner.check_limits(self.host, id)?;
+        self.write_secrets(id)?;
+        inner.prepare(self.host, id, self.user)?;
+        inner.probe(self.host, plan, id, self.user)
+    }
+
+    /// How a lifecycle command runs: as the workspace's user, whatever the project names, in its
+    /// home and behind the gateway.
+    pub(super) fn options(&self, plan: &Plan, env: Vec<String>) -> ExecOptions {
+        ExecOptions {
+            workdir: Some(plan.workspace_folder.clone()),
+            env: at_home(self.proxied(env)),
+            user: Some(format!("{}:{}", self.user.0, self.user.1)),
+        }
+    }
+
+    /// The time a start has left.
+    pub(super) fn time_left(&self) -> Duration {
+        self.private.time.saturating_sub(self.since.elapsed())
+    }
+
+    /// Writes the secrets into container `id` for the workspace's group and compares each with the
     /// plan (behaviour 38).
-    pub(super) fn write_secrets(&self, id: &str, user: Option<&str>) -> Result<(), UpError> {
+    fn write_secrets(&self, id: &str) -> Result<(), UpError> {
         let secrets = &self.private.secrets;
         if secrets.names().is_empty() {
             return Ok(());
         }
-        let group = ExecOptions {
-            user: user.map(str::to_owned),
-            ..ExecOptions::default()
-        };
-        let asked = ["id".to_owned(), "-g".to_owned()];
-        let out = self.host.exec(id, &asked, &group, READY)?;
-        let gid: u32 = (out.exit_code == Some(0))
-            .then(|| out.output.trim().parse().ok())
-            .flatten()
-            .ok_or_else(|| refuse("the group of the workspace's user cannot be read"))?;
+        let gid = self.user.1;
         let root = ExecOptions {
             user: Some("0:0".into()),
             ..ExecOptions::default()

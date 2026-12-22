@@ -270,10 +270,13 @@ impl Shared {
         }))
     }
 
-    /// Sends the request of the member `by` and waits for the adapter's answer.
+    /// Sends the request of the member `by` and waits for the adapter's answer. `granted` runs
+    /// what it is given while the member's role grants `debug`, and says whether it did; no change
+    /// of the role comes between the two (`SPEC-0323` v23 behaviour 99).
     fn request(
         &self,
         input: &mpsc::SyncSender<In>,
+        granted: &dyn Fn(&mut dyn FnMut()) -> bool,
         by: &str,
         command: &str,
         arguments: Value,
@@ -307,14 +310,20 @@ impl Shared {
                 return Err(watching_only());
             }
             // A member never waits for a full queue; that is the owner's.
-            input
-                .try_send(In::Member(ferris_idea_debugger::frame(&message)))
-                .map_err(|e| match e {
-                    mpsc::TrySendError::Full(_) => unavailable("the debug adapter is busy"),
-                    mpsc::TrySendError::Disconnected(_) => {
-                        unavailable("the debug session has ended")
-                    }
-                })?;
+            let mut sent = Ok(());
+            if !granted(&mut || {
+                sent = input.try_send(In::Member(ferris_idea_debugger::frame(&message)));
+            }) {
+                let _ = unavailable("");
+                return Err(RpcError::new(
+                    ErrorCode::NotGranted,
+                    "your role in the room does not allow debugging any more",
+                ));
+            }
+            sent.map_err(|e| match e {
+                mpsc::TrySendError::Full(_) => unavailable("the debug adapter is busy"),
+                mpsc::TrySendError::Disconnected(_) => unavailable("the debug session has ended"),
+            })?;
         }
         rx.recv_timeout(ANSWER).map_err(|e| match e {
             // A late answer still tells everybody that the program runs.
@@ -327,6 +336,25 @@ impl Shared {
             }
             mpsc::RecvTimeoutError::Disconnected => unavailable("the debug session has ended"),
         })
+    }
+}
+
+/// Where a member's request has passed its checks and has not been handed over yet; a test lets an
+/// admin act at exactly this point.
+#[cfg(test)]
+static BEFORE_LOCK: Mutex<Option<Box<dyn FnOnce() + Send>>> = Mutex::new(None);
+
+/// How many requests have been handed over or dropped after their first checks.
+#[cfg(test)]
+static HANDED_OVER: AtomicU64 = AtomicU64::new(0);
+
+fn before_lock() {
+    #[cfg(test)]
+    {
+        let act = BEFORE_LOCK.lock().unwrap_or_else(|e| e.into_inner()).take();
+        if let Some(act) = act {
+            act();
+        }
     }
 }
 
@@ -472,15 +500,20 @@ pub(super) fn bind(backend: &Backend, channels: &Arc<Channels>) {
                 _ => return Err(invalid("`arguments` must be an object of at most 64 KiB")),
             };
             let _ = call.capability.set(format!("dap {command}"));
-            let by = call
-                .session
-                .backend_now()
-                .and_then(|b| b.room_seat(call.session.id()))
-                .map(|s| s.name)
-                .unwrap_or_default();
-            let answer = channel
-                .shared
-                .request(&channel.input, &by, command, arguments)?;
+            let b = crate::backend_of(call)?;
+            let sid = call.session.id();
+            let by = b.room_seat(sid).map(|s| s.name).unwrap_or_default();
+            before_lock();
+            let granted = |act: &mut dyn FnMut()| {
+                let ran = b.while_granted(sid, Right::Debug, act);
+                #[cfg(test)]
+                HANDED_OVER.fetch_add(1, Ordering::SeqCst);
+                ran
+            };
+            let answer =
+                channel
+                    .shared
+                    .request(&channel.input, &granted, &by, command, arguments)?;
             Ok(json!({ "session": id, "response": answer }))
         },
     );
@@ -490,6 +523,12 @@ pub(super) fn bind(backend: &Backend, channels: &Arc<Channels>) {
 mod tests {
     use super::*;
     use ferris_idea_debugger::frame;
+
+    /// A member whose role stays.
+    fn always(act: &mut dyn FnMut()) -> bool {
+        act();
+        true
+    }
 
     fn message(seq: u64, kind: &str, extra: Value) -> Vec<u8> {
         let mut v = json!({ "seq": seq, "type": kind });
@@ -567,7 +606,7 @@ mod tests {
         shared.set_mode(&output, Mode::Control);
         let asking = {
             let shared = Arc::clone(&shared);
-            std::thread::spawn(move || shared.request(&tx, "Rita", "threads", json!({})))
+            std::thread::spawn(move || shared.request(&tx, &always, "Rita", "threads", json!({})))
         };
         let In::Member(sent) = rx.recv().unwrap() else {
             panic!("a member's message")
@@ -613,7 +652,7 @@ mod tests {
             let asking = {
                 let shared = Arc::clone(&shared);
                 std::thread::spawn(move || {
-                    shared.request(&tx, "Rita", command, json!({"threadId": 3}))
+                    shared.request(&tx, &always, "Rita", command, json!({"threadId": 3}))
                 })
             };
             let In::Member(sent) = rx.recv().unwrap() else {
@@ -640,24 +679,124 @@ mod tests {
         let (tx, rx) = mpsc::sync_channel(1);
         for mode in [Mode::Off, Mode::Read] {
             shared.set_mode(&output, mode);
-            let e = shared.request(&tx, "Rita", "pause", json!({})).unwrap_err();
+            let e = shared
+                .request(&tx, &always, "Rita", "pause", json!({}))
+                .unwrap_err();
             assert_eq!(e.code, ErrorCode::NotGranted);
             assert!(rx.try_recv().is_err(), "nothing reaches the adapter");
         }
         shared.set_mode(&output, Mode::Control);
         tx.send(In::Owner(b"x".to_vec())).unwrap();
-        let e = shared.request(&tx, "Rita", "pause", json!({})).unwrap_err();
+        let e = shared
+            .request(&tx, &always, "Rita", "pause", json!({}))
+            .unwrap_err();
         assert_eq!(e.code, ErrorCode::Unavailable);
         assert!(e.message.contains("busy"), "{e}");
         assert!(shared.waiting.lock().unwrap().is_empty());
         let _ = rx.recv().unwrap();
         let asking = {
             let shared = Arc::clone(&shared);
-            std::thread::spawn(move || shared.request(&tx, "Rita", "pause", json!({})))
+            std::thread::spawn(move || shared.request(&tx, &always, "Rita", "pause", json!({})))
         };
         assert!(matches!(rx.recv().unwrap(), In::Member(_)));
         shared.ended(&output);
         let e = asking.join().unwrap().unwrap_err();
         assert!(e.message.contains("has ended"), "{e}");
+    }
+
+    /// SPEC-0323 v23 AK-69: `runner` taken away between the check of a request and the adapter.
+    /// The adapter is `cat`, so the owner reads back whatever reaches it.
+    #[cfg(unix)]
+    #[test]
+    fn taking_runner_away_at_the_moment_a_member_steps_wins() {
+        use ferris_idea_session::room::{self, RoomConfig};
+        use ferris_idea_session::{BackendConfig, ClientSession, Peer, in_process};
+        const LIMIT: Duration = Duration::from_secs(30);
+        let dir = std::env::temp_dir().join(format!("idc-dap-role-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("p")).unwrap();
+        let dir = dir.canonicalize().unwrap();
+        ferris_idea_core::trust::trust_for_process(&dir.join("p"));
+        let b = Backend::new(BackendConfig {
+            folder: Some(dir.join("p")),
+            state_dir: Some(dir.join("state")),
+            peer: "ssh:owner@10.0.0.9".into(),
+            rights: Right::ALL.to_vec(),
+            ..BackendConfig::default()
+        });
+        room::bind(&b, RoomConfig::default());
+        crate::bind(
+            &b,
+            crate::HostOptions {
+                language_servers: false,
+                extra_adapters: vec![("echo".into(), vec!["cat".into()])],
+                ..crate::HostOptions::default()
+            },
+        );
+        let folder = dir.join("p").display().to_string();
+        let open = |peer: Option<Peer>| {
+            let (window, server) = in_process();
+            let bb = b.clone();
+            std::thread::spawn(move || match peer {
+                Some(p) => bb.serve_as(server, p),
+                None => bb.serve(server),
+            });
+            ClientSession::open(window, &folder, "t", "h", None).unwrap()
+        };
+        let own = open(None);
+        own.call("room.create", json!({"name": "demo"})).unwrap();
+        let link = own.call("room.share", json!({"role": "editor"})).unwrap()["link"].clone();
+        let hers = || {
+            open(Some(Peer {
+                name: "device:rita:rita".into(),
+                rights: Right::ALL.to_vec(),
+            }))
+        };
+        let rita = hers();
+        rita.call("room.join", json!({"link": link})).unwrap();
+        let runner = json!({"person": "device:rita", "role": "runner"});
+        own.call("room.set_role", runner).unwrap();
+        let rita = hers();
+        let back = rita.call("room.join", json!({})).unwrap();
+        assert_eq!(back["role"], "runner");
+        let started = own.call("dap.start", json!({"adapter": "echo"})).unwrap();
+        let stream = started["stream"].as_u64().unwrap() as u32;
+        let oc = own.connection().unwrap();
+        oc.open_sending(stream);
+        own.call(
+            "dap.share",
+            json!({"session": started["session"], "mode": "control"}),
+        )
+        .unwrap();
+
+        let owner = oc.clone();
+        *BEFORE_LOCK.lock().unwrap() = Some(Box::new(move || {
+            let params = json!({"person": "device:rita", "role": "editor"});
+            owner.call("room.set_role", params, LIMIT).unwrap();
+        }));
+        let step = json!({"session": started["session"], "command": "next"});
+        assert!(rita.call("dap.request", step).is_err());
+        assert!(BEFORE_LOCK.lock().unwrap().is_none(), "the owner acted");
+        // Her session ended before the request was answered; wait until it was handled.
+        let t0 = std::time::Instant::now();
+        while HANDED_OVER.load(Ordering::SeqCst) == 0 && t0.elapsed() < LIMIT {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(HANDED_OVER.load(Ordering::SeqCst), 1);
+        oc.send_data(
+            stream,
+            &message(1, "request", json!({"command": "threads"})),
+            LIMIT,
+        )
+        .unwrap();
+        let t0 = std::time::Instant::now();
+        let mut seen = Vec::new();
+        while t0.elapsed() < LIMIT && !String::from_utf8_lossy(&seen).contains("threads") {
+            seen.extend(oc.read_stream(stream, Duration::from_millis(100)).0);
+        }
+        let seen = String::from_utf8_lossy(&seen).into_owned();
+        assert!(seen.contains("threads") && !seen.contains("next"), "{seen}");
+        drop((own, rita));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -10,6 +10,7 @@ pub mod client;
 pub mod fetch;
 pub mod http;
 pub mod keymap;
+pub mod oidc;
 pub mod passkey;
 pub mod pq;
 pub mod probe;

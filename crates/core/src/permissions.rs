@@ -37,6 +37,11 @@ pub enum Grant {
     /// merge, stash, cherry-pick, rebase, resolve, pull, push (`SPEC-0053` v4 behaviour 6).
     #[serde(rename = "vcs-write")]
     VcsWrite,
+    /// Rewrite Git history: rebase, reset, change or drop commits, delete a branch, undo more
+    /// than one's own newest unpushed work (`SPEC-0053` v16 behaviour 6). Off by default, asked
+    /// in addition to `vcs-write`, which does not include it.
+    #[serde(rename = "vcs-history")]
+    VcsHistory,
     /// Quit the window while work is unsaved or running (`SPEC-0261` v2 behaviour 8).
     Quit,
     /// Read the window's terminal tabs, masked (`SPEC-0313` behaviour 9).
@@ -92,6 +97,7 @@ impl Grant {
             Grant::Trust => "trust",
             Grant::Write => "write",
             Grant::VcsWrite => "vcs-write",
+            Grant::VcsHistory => "vcs-history",
             Grant::Quit => "quit",
             Grant::TerminalRead => "terminal-read",
             Grant::Ports => "ports",
@@ -119,6 +125,9 @@ impl Grant {
             Grant::Write => "create, change, move or delete files of the workspace",
             Grant::VcsWrite => {
                 "change the repository: commit, branch, switch, merge, stash, rebase, pull, push"
+            }
+            Grant::VcsHistory => {
+                "rewrite Git history: rebase, reset, change or drop commits, delete branches, undo pushed or older work"
             }
             Grant::Quit => "quit Ferris IDEA or close a project's window",
             Grant::TerminalRead => "read the output of the terminal tabs, with secrets masked",

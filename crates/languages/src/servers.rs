@@ -667,11 +667,8 @@ impl Resolved {
             dir.display().to_string(),
         ];
         // Lombok's annotations are understood when the build declares Lombok and its jar is in the
-        // local Maven or Gradle cache (SPEC-0122 v3 behaviour 9); never in safe mode, because the
-        // agent is code of the project's dependencies.
-        if !self.safe
-            && let Some(jar) = lombok_agent(root, &home_dir())
-        {
+        // local Maven or Gradle cache (SPEC-0122 v3 behaviour 9); in safe mode jdtls does not start.
+        if let Some(jar) = lombok_agent(root, &home_dir()) {
             args.insert(0, format!("--jvm-arg=-javaagent:{}", jar.display()));
         }
         Ok(args)
@@ -702,47 +699,103 @@ impl Resolved {
         root: &Path,
         project: Vec<String>,
     ) -> Result<crate::lsp::LspClient, LspError> {
+        crate::pool::may_start()?;
+        // Whoever built this: nothing outside the list starts in safe mode.
+        if self.safe
+            && let Some(why) = not_in_safe_mode(self.candidate.program)
+        {
+            return Err(LspError::NoServer(why));
+        }
         let mut args = self.args();
         args.extend(project.iter().map(String::as_str));
         crate::lsp::LspClient::spawn_with_env(
             &self.command.to_string_lossy(),
             &args,
-            root,
+            &self.working_folder(root),
             self.path.as_deref().map(OsStr::new),
             &self.environment(),
         )
     }
 
+    /// The folder the server runs in: the project; in safe mode one without project content, so
+    /// that no program, module or version file looked up there is the project's (`SPEC-0278` v7
+    /// behaviour 9a). The project is given to the server as its workspace either way.
+    fn working_folder(&self, root: &Path) -> PathBuf {
+        if !self.safe {
+            root.to_path_buf()
+        } else if cfg!(windows) {
+            std::env::var_os("SystemRoot")
+                .map_or_else(|| PathBuf::from("C:\\Windows"), PathBuf::from)
+        } else {
+            PathBuf::from("/")
+        }
+    }
+
     /// Variables set for the server. bash-language-server logs at least its informational lines,
     /// so the end of its background read is seen (`SPEC-0042` v29 behaviour 34); a user's `debug`
     /// stays.
+    ///
+    /// In safe mode the Go command gets [`GO_SAFE_ENVIRONMENT`] and bash-language-server its tools by
+    /// full path, or none (`SPEC-0278` v7 behaviour 9).
     fn environment(&self) -> Vec<(&'static str, String)> {
-        if !self.candidate.rereads_saved_files {
-            return Vec::new();
+        let mut vars = Vec::new();
+        if self.candidate.rereads_saved_files {
+            let level = std::env::var(BASH_LOG_LEVEL).ok();
+            vars.push((BASH_LOG_LEVEL, bash_log_level(level.as_deref()).to_owned()));
         }
-        let level = std::env::var(BASH_LOG_LEVEL).ok();
-        vec![(BASH_LOG_LEVEL, bash_log_level(level.as_deref()).to_owned())]
+        if self.safe {
+            match self.candidate.program {
+                "gopls" => vars.extend(
+                    GO_SAFE_ENVIRONMENT
+                        .iter()
+                        .map(|(k, v)| (*k, (*v).to_owned())),
+                ),
+                "bash-language-server" => {
+                    for (var, tool) in [("SHELLCHECK_PATH", "shellcheck"), ("SHFMT_PATH", "shfmt")]
+                    {
+                        vars.push((var, self.tool(tool).unwrap_or_default()));
+                    }
+                }
+                _ => {}
+            }
+        }
+        vars
+    }
+
+    /// The full path of `program` on the server's own search path.
+    fn tool(&self, program: &str) -> Option<String> {
+        match find_in(OsStr::new(self.path.as_deref()?), program) {
+            Availability::Ready(p) => Some(p.display().to_string()),
+            _ => None,
+        }
+    }
+
+    /// Whether the server may carry out the command of a code action: in safe mode only a server
+    /// whose commands change text and nothing else (`SPEC-0278` v7 behaviour 9b).
+    pub(crate) fn may_run_commands(&self) -> bool {
+        !self.safe
+            || matches!(
+                self.candidate.program,
+                "typescript-language-server" | "vtsls" | "tsc" | "pyright-langserver" | "clangd"
+            )
     }
 
     /// `initializationOptions` for the server. typescript-language-server gets the TypeScript
     /// installed next to it as fallback, so a project without its own `node_modules/typescript`
     /// still works; jdtls gets signature help switched on, which it leaves off by default
-    /// (`SPEC-0042` v3 behaviour 7). In safe mode build execution is switched off where the server
-    /// allows it (`SPEC-0278` behaviour 9). jdtls in a `root` without a build file gets the inferred
+    /// (`SPEC-0042` v3 behaviour 7). In safe mode the limits of `SPEC-0278` behaviour 9. jdtls in a `root` without a build file gets the inferred
     /// Java source roots (`SPEC-0042` v8 behaviour 17).
     pub fn initialization_options(&self, root: &Path) -> serde_json::Value {
         self.initialization_options_with(root, crate::java_roots::local_maven_repository())
     }
 
-    /// The jars of a reference project's libraries for jdtls in a trusted project; none in safe
-    /// mode, where the project's own jars are not handed to the server (`SPEC-0042` v28 behaviour
-    /// 17a).
+    /// The jars of a reference project's libraries for jdtls (`SPEC-0042` v28 behaviour 17a).
     fn referenced_libraries(&self, root: &Path) -> Vec<String> {
         self.referenced_libraries_with(root, crate::java_roots::local_maven_repository())
     }
 
     fn referenced_libraries_with(&self, root: &Path, maven: Option<PathBuf>) -> Vec<String> {
-        if self.safe || self.candidate.program != "jdtls" {
+        if self.candidate.program != "jdtls" {
             return Vec::new();
         }
         crate::java_roots::referenced_libraries(root, maven.as_deref())
@@ -766,16 +819,17 @@ impl Resolved {
                         tsserver["path"] = serde_json::json!(lib);
                     }
                 }
-                serde_json::json!({ "tsserver": tsserver })
+                let mut options = serde_json::json!({ "tsserver": tsserver });
+                if self.safe {
+                    options["disableAutomaticTypingAcquisition"] = serde_json::json!(true);
+                }
+                options
             }
             // `classFileContentsSupport`: declarations in JDK and library classes come back as
             // `jdt://` places instead of nothing (`SPEC-0042` v7 behaviour 16).
             "jdtls" => {
-                let mut settings = if self.safe {
-                    jdtls_safe_settings()
-                } else {
-                    serde_json::json!({"java": {"signatureHelp": {"enabled": true}}})
-                };
+                let mut settings =
+                    serde_json::json!({"java": {"signatureHelp": {"enabled": true}}});
                 // Parameter names before literal arguments (SPEC-0291 behaviour 1).
                 settings["java"]["inlayHints"] =
                     serde_json::json!({"parameterNames": {"enabled": "literals"}});
@@ -801,7 +855,7 @@ impl Resolved {
                     "extendedClientCapabilities": {"classFileContentsSupport": true}
                 })
             }
-            "rust-analyzer" => rust_analyzer_options(self.safe),
+            "rust-analyzer" => rust_analyzer_options(),
             // These servers announce and do formatting only when asked to in `initialize`
             // (`SPEC-0043` v4 behaviour 10): HTML, CSS, SCSS, Less and JSON.
             "vscode-html-language-server"
@@ -824,28 +878,12 @@ impl Resolved {
 }
 
 /// rust-analyzer's options: its reference lenses switched on for usage counts (`SPEC-0292` v8
-/// behaviour 11; they read code and run nothing), in safe mode with [`rust_analyzer_safe_options`].
-fn rust_analyzer_options(safe: bool) -> serde_json::Value {
-    let mut options = if safe {
-        rust_analyzer_safe_options()
-    } else {
-        serde_json::json!({})
-    };
+/// behaviour 11; they read code and run nothing).
+fn rust_analyzer_options() -> serde_json::Value {
     let on = serde_json::json!({"enable": true});
-    options["lens"] = serde_json::json!({"references": {
+    serde_json::json!({"lens": {"references": {
         "adt": on, "method": on, "trait": on, "enumVariant": on,
-    }});
-    options
-}
-
-/// rust-analyzer without build scripts, procedural macros and `cargo check` (`SPEC-0278`
-/// behaviour 9).
-fn rust_analyzer_safe_options() -> serde_json::Value {
-    serde_json::json!({
-        "cargo": {"buildScripts": {"enable": false}},
-        "procMacro": {"enable": false},
-        "checkOnSave": false
-    })
+    }}})
 }
 
 /// How jdtls completes (`SPEC-0072` v7 behaviour 21): no guessed arguments, so a method call is
@@ -858,17 +896,16 @@ fn jdtls_completion_settings() -> serde_json::Value {
     })
 }
 
-/// jdtls without Gradle and Maven import (`SPEC-0278` behaviour 9).
-fn jdtls_safe_settings() -> serde_json::Value {
-    serde_json::json!({"java": {
-        "signatureHelp": {"enabled": true},
-        "import": {
-            "gradle": {"enabled": false, "wrapper": {"enabled": false}},
-            "maven": {"enabled": false}
-        },
-        "configuration": {"updateBuildConfiguration": "disabled"}
-    }})
-}
+/// What the Go command gets in safe mode: no compiler, version control, download, other Go
+/// version or package driver, whatever the project's files ask for (`SPEC-0278` v7 behaviour 9).
+const GO_SAFE_ENVIRONMENT: &[(&str, &str)] = &[
+    ("CGO_ENABLED", "0"),
+    ("GOTOOLCHAIN", "local"),
+    ("GOPROXY", "off"),
+    ("GOVCS", "*:off"),
+    ("GOFLAGS", "-buildvcs=false"),
+    ("GOPACKAGESDRIVER", "off"),
+];
 
 /// What a server does in safe mode (`SPEC-0278` behaviour 9).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -882,38 +919,71 @@ pub enum SafeMode {
     NotStarted,
 }
 
-/// How `program` behaves in safe mode, and why it does not start when it does not.
+/// How `program` behaves in safe mode, and why it does not start when it does not. A server nobody
+/// has checked does not start: one added later is off in safe mode until it has its line here, with
+/// what shows that it runs nothing of the project (`SPEC-0278` v7 behaviour 9).
 pub fn safe_mode(program: &str) -> (SafeMode, Option<&'static str>) {
-    match program {
-        "rust-analyzer"
-        | "jdtls"
-        | "typescript-language-server"
-        | "ngserver"
+    let why = match program {
+        // They read files; clangd starts a project's compiler only with `--query-driver`.
+        "clangd"
+        | "intelephense"
+        | "vscode-html-language-server"
+        | "vscode-css-language-server"
+        | "vscode-json-language-server"
+        | "yaml-language-server"
+        | "docker-langserver"
+        | "lemminx"
+        | "marksman"
+        | "taplo" => return (SafeMode::Unchanged, None),
+        "typescript-language-server"
+        | "vtsls"
+        | "tsc"
         | "pyright-langserver"
-        | "basedpyright-langserver" => (SafeMode::Restricted, None),
-        "kotlin-language-server" => (
-            SafeMode::NotStarted,
-            Some("it runs Gradle or Maven to find the class path"),
-        ),
-        "metals" => (SafeMode::NotStarted, Some("it imports the sbt build")),
-        "sourcekit-lsp" => (
-            SafeMode::NotStarted,
-            Some("it compiles and runs Package.swift"),
-        ),
-        "lua-language-server" => (
-            SafeMode::NotStarted,
-            Some("it runs plugins named in the workspace"),
-        ),
-        "R" => (
-            SafeMode::NotStarted,
-            Some("R reads the project's .Rprofile"),
-        ),
-        "ruby-lsp" => (
-            SafeMode::NotStarted,
-            Some("it runs Bundler, which evaluates the Gemfile"),
-        ),
-        _ => (SafeMode::Unchanged, None),
-    }
+        | "gopls"
+        | "bash-language-server" => return (SafeMode::Restricted, None),
+        "rust-analyzer" => {
+            "it runs Cargo and rustup, whose settings in the project can name programs"
+        }
+        "jdtls" => "it runs annotation processors the project's settings name",
+        "vue-language-server" => "it loads plugins the project's tsconfig.json names",
+        "svelteserver" => "it runs the project's svelte.config.js",
+        "ngserver" => "older versions run the project's Angular compiler",
+        "basedpyright-langserver" => "it starts the Python of a .venv in the project",
+        "pylsp" => "its plugins run code the project's configuration names",
+        "phpactor" => "the project's .phpactor.json can name programs",
+        "solargraph" => "it loads plugins and gem specifications of the project",
+        "groovy-language-server" => "its compiler can run code the sources name in annotations",
+        "kotlin-language-server" => "it runs Gradle or Maven to find the class path",
+        "metals" => "it imports the sbt build",
+        "sourcekit-lsp" => "it compiles and runs Package.swift",
+        "lua-language-server" => "it runs plugins named in the workspace",
+        "R" => "R reads the project's .Rprofile",
+        "ruby-lsp" => "it runs Bundler, which evaluates the Gemfile",
+        _ => "it has not been checked that it runs nothing of the project",
+    };
+    (SafeMode::NotStarted, Some(why))
+}
+
+/// The search path for a server in safe mode: `path_var` without relative folders and without those
+/// inside the project `root` (`SPEC-0278` v7 behaviour 9a).
+fn safe_path(path_var: &OsStr, root: &Path) -> OsString {
+    let outside = std::env::split_paths(path_var)
+        .filter(|dir| dir.is_absolute() && !crate::python_tools::inside(root, dir));
+    std::env::join_paths(outside).unwrap_or_default()
+}
+
+/// Whether the typescript-language-server at `program` takes `tsserver.path` (version 3 and later):
+/// an older one would start the project's TypeScript.
+fn typescript_server_takes_path(program: &Path) -> bool {
+    let version = || {
+        let real = program.canonicalize().ok()?;
+        let modules = real.ancestors().find(|a| a.ends_with("node_modules"))?;
+        let text = std::fs::read_to_string(modules.join("typescript-language-server/package.json"))
+            .ok()?;
+        let package: serde_json::Value = serde_json::from_str(&text).ok()?;
+        package["version"].as_str()?.split('.').next()?.parse().ok()
+    };
+    version().is_some_and(|major: u32| major >= 3)
 }
 
 /// Why `program` is not started in safe mode, if it is not.
@@ -930,17 +1000,21 @@ fn not_in_safe_mode(program: &str) -> Option<String> {
 impl Resolved {
     /// Settings answered to the server's `workspace/configuration` requests in the workspace
     /// `root`: the selected interpreter for pyright and basedpyright (`SPEC-0170` behaviour 2),
-    /// none (null) for other servers. In safe mode Python servers get no project interpreter and
-    /// rust-analyzer its safe options (`SPEC-0278` behaviour 9).
+    /// none (null) for other servers. In safe mode pyright gets the first Python of its search path,
+    /// never the project's, and TypeScript servers download no types (`SPEC-0278` behaviour 9).
     pub fn settings(&self, root: &Path) -> serde_json::Value {
         if crate::python_server::is_python_server(self.candidate.program) {
             if self.safe {
-                crate::python_server::settings_for(None)
+                let python = self.tool("python3").or_else(|| self.tool("python"));
+                crate::python_server::settings_for(python.as_deref().map(Path::new))
             } else {
                 crate::python_server::settings(root)
             }
         } else if self.candidate.program == "typescript-language-server" {
             typescript_inlay_settings()
+        } else if self.safe && matches!(self.candidate.program, "vtsls" | "tsc") {
+            let off = serde_json::json!({"disableAutomaticTypeAcquisition": true});
+            serde_json::json!({"typescript": off, "javascript": off})
         } else if self.candidate.program == "kotlin-language-server" {
             // Parameter names only; the editor keeps those before literals (SPEC-0291 v5
             // behaviour 3d).
@@ -962,7 +1036,7 @@ impl Resolved {
             // behaviour 3e).
             serde_json::json!({"gopls": {"hints": {"parameterNames": true}}})
         } else if self.candidate.program == "rust-analyzer" {
-            serde_json::json!({"rust-analyzer": rust_analyzer_options(self.safe)})
+            serde_json::json!({"rust-analyzer": rust_analyzer_options()})
         } else {
             serde_json::Value::Null
         }
@@ -1083,16 +1157,20 @@ fn resolve_mode(
             Availability::Ready(command)
                 if safe
                     && candidate.program == "typescript-language-server"
-                    && typescript_beside(&command).is_none() =>
+                    && !(typescript_beside(&command).is_some()
+                        && typescript_server_takes_path(&command)) =>
             {
                 problems.push(format!(
-                    "{} is not started in safe mode: no TypeScript is installed with it, and the project's would run (trust the project to use it)",
+                    "{} is not started in safe mode: it is older than version 3 or no TypeScript is installed with it, and the project's would run (trust the project to use it)",
                     candidate.program
                 ));
             }
             Availability::Ready(command) => {
                 let mut r = Resolved::plain(*candidate, command);
-                r.safe = safe;
+                if safe {
+                    r.safe = true;
+                    r.path = Some(path_var.to_string_lossy().into_owned());
+                }
                 return Ok(r);
             }
             Availability::Missing => problems.push(format!(
@@ -1162,22 +1240,27 @@ pub fn resolve_for_mode(
     root: &Path,
     safe: bool,
 ) -> Result<Resolved, LspError> {
+    let outside;
+    let path_var = if safe {
+        outside = safe_path(path_var, root);
+        outside.as_os_str()
+    } else {
+        path_var
+    };
+    // In safe mode templates go to the HTML server (`SPEC-0278` v7 behaviour 9).
     if language == LanguageId::Html
+        && !safe
         && is_angular(root)
         && let Availability::Ready(command) = find_in(path_var, ANGULAR.program)
     {
         // TypeScript and the Angular language service: the project's first, else the ones
-        // installed with the server; in safe mode only the server's own.
+        // installed with the server.
         let modules = command.canonicalize().ok().and_then(|real| {
             real.ancestors()
                 .find(|a| a.ends_with("node_modules"))
                 .map(Path::to_path_buf)
         });
-        let mut probes = if safe {
-            Vec::new()
-        } else {
-            vec![root.display().to_string()]
-        };
+        let mut probes = vec![root.display().to_string()];
         if let Some(m) = &modules {
             probes.push(m.display().to_string());
             probes.push(m.join("@angular/language-server").display().to_string());
@@ -1194,7 +1277,7 @@ pub fn resolve_for_mode(
                 "--ngProbeLocations".into(),
                 probes,
             ],
-            safe,
+            safe: false,
         });
     }
     if language == LanguageId::Ruby {
@@ -1247,19 +1330,15 @@ fn resolve_ruby_mode(
             problems.push(why);
             continue;
         }
-        if !safe
-            && locked
-            && let Some(bundle) = &bundle
-        {
+        // In safe mode no Ruby server is left here.
+        if locked && let Some(bundle) = &bundle {
             let mut r = Resolved::plain(*candidate, bundle.clone());
             r.prefix_args = vec!["exec".into(), candidate.program.into()];
             return Ok(with_path(r));
         }
         match find_in(&path, candidate.program) {
             Availability::Ready(command) => {
-                let mut r = Resolved::plain(*candidate, command);
-                r.safe = safe;
-                return Ok(with_path(r));
+                return Ok(with_path(Resolved::plain(*candidate, command)));
             }
             Availability::Missing => problems.push(format!(
                 "{} not found{} (install: {})",
@@ -1315,6 +1394,8 @@ pub fn overview_for(root: &Path) -> Vec<LanguageServers> {
 
 fn overview_at(root: Option<&Path>) -> Vec<LanguageServers> {
     let path = path_var();
+    // What would start in this project, as [`resolve_for`] decides it (`SPEC-0278` v7 behaviour 9).
+    let safe = root.is_some_and(|r| !ferris_idea_core::trust::allows_project_code(r));
     LanguageId::ALL
         .iter()
         .map(|&language| {
@@ -1330,7 +1411,10 @@ fn overview_at(root: Option<&Path>) -> Vec<LanguageServers> {
                 language: language.lsp_id(),
                 selected: candidates
                     .iter()
-                    .find(|c| matches!(c.availability, Availability::Ready(_)))
+                    .find(|c| {
+                        matches!(c.availability, Availability::Ready(_))
+                            && !(safe && c.safe_mode == SafeMode::NotStarted)
+                    })
                     .map(|c| c.candidate.program),
                 candidates,
             }
@@ -1583,7 +1667,12 @@ mod tests {
         std::fs::write(with.join("has-ra"), "").unwrap();
         let path = std::env::join_paths([&cargo]).unwrap();
         assert!(resolve_for_mode(&path, LanguageId::Rust, &with, false).is_ok());
-        assert!(resolve_for_mode(&path, LanguageId::Rust, &with, true).is_ok());
+        // SPEC-0278 v7 behaviour 9: not in safe mode, whatever the toolchain.
+        let err = resolve_for_mode(&path, LanguageId::Rust, &with, true).unwrap_err();
+        assert!(
+            err.to_string().contains("not started in safe mode"),
+            "{err}"
+        );
         let err = resolve_for_mode(&path, LanguageId::Rust, &without, false)
             .unwrap_err()
             .to_string();

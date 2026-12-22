@@ -185,6 +185,16 @@ fn a_split_verb_binds_its_operation() {
     git(&["init", "-q"]);
     git(&["add", "src/a.txt"]);
     git(&["commit", "-q", "-m", "one"]);
+    // SPEC-0278 v6: running Git waits for the project's trust, on the command line too.
+    let untrusted = ferris_idea(&config, &["git", "stash-list", "--project", d, "--json"]);
+    assert_eq!(untrusted.status.code(), Some(8), "{}", stderr(&untrusted));
+    assert!(
+        stderr(&untrusted).contains("safe_mode"),
+        "{}",
+        stderr(&untrusted)
+    );
+    let trusted = ferris_idea(&config, &["trust", "add", d]);
+    assert!(trusted.status.success(), "{}", stderr(&trusted));
     let verb = ferris_idea(&config, &["git", "stash-list", "--project", d, "--json"]);
     assert!(verb.status.success(), "{}", stderr(&verb));
     let call = ferris_idea(&config, &["call", d, "git_stash", r#"{"action": "list"}"#]);

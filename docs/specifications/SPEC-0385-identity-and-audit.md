@@ -1,6 +1,9 @@
 # SPEC-0385: Identity and audit — OIDC sign-in, passkeys, room roles, tamper-evident audit log, encryption at rest
 
-- **Version:** 10 · **Date:** 2026-12-21 (v10: behaviour 13 refuses a registration whose session has
+- **Version:** 11 · **Date:** 2026-12-22 (v11: behaviours 24 and 29 say what holds together in a room, the
+  role, `--wss-rights` and the passkey sign-in, and what a refusal names; behaviours 30 and 53 let the
+  server's owner name the administrators of the organisation, of whom the last one stays, with AK-45
+  and AK-46; v10: behaviour 13 refuses a registration whose session has
   ended since its options were issued, with AK-44; v9: behaviour 11 asks for a passkey sign-in of the last
   10 minutes before a session registers another passkey, everyone else enrols with an administrator's
   code of behaviour 12; behaviour 29 leaves a signed-in person `view` where a project has no room; with
@@ -215,7 +218,9 @@ is encrypted at rest under keys that can be rotated.
     any other session the person's role in every room is capped at `editor`, and a call that needs
     `run`, `debug`, `agents`, `ports` or an admin action is refused with `not_granted` naming the
     missing passkey sign-in (PO-STATUS question 58 c, decided 2026-12-16: unchanged; an `amr` claim
-    of the provider never counts as a strong sign-in).
+    of the provider never counts as a strong sign-in). **v11:** an admin action of the room is refused
+    the same way when the person is an admin of the room and only this session is not strong; the
+    person's role itself stays as it is and acts again after a passkey sign-in.
 25. **Rate limits.** Failed sign-ins (OIDC callbacks and passkey checks) count with SPEC-0325
     behaviour 14's failures of the address. Starting more than 10 sign-ins per minute from one
     address is refused.
@@ -244,10 +249,16 @@ is encrypted at rest under keys that can be rotated.
     has no roles, so there a signed-in person holds `view` at most, whatever `--wss-rights` allows;
     everything else is `not_granted`, making the room included. The rule follows the room: from the
     moment it exists, its membership and the person's role decide. The owner credential keeps the
-    rights of `--wss-rights` in both cases.
+    rights of `--wss-rights` in both cases. **v11:** in a room a signed-in person may do what the role,
+    `--wss-rights` and behaviour 24 all allow, so `--wss-rights` is a limit and grants nothing. Someone
+    who is no member of the room may only join it. A changed role ends the person's live connections
+    within one second (SPEC-0323 behaviour 16); the sign-in stays, and the next connection has the
+    new role.
 30. **Administrators of the organisation** are the people the owner credential names; they add and
     remove people, create enrolment links and clear cloned marks. These actions are the person's in
-    the browser or window, never an MCP tool's (behaviour 50).
+    the browser or window, never an MCP tool's (behaviour 50). **v11:** the owner names the first and
+    every further one on the server's own command line (behaviour 53). Once there is one, the last
+    active administrator neither loses the role nor is removed; naming another one first is the way.
 
 ### Audit log
 
@@ -431,6 +442,13 @@ is encrypted at rest under keys that can be rotated.
       The person's only usable passkey stays unless `--last-passkey` is given, so nobody is locked
       out by accident; the command then names `--enrol` as the way to a new one.
     - **v8:** `--remove-person <person id>` removes a person (behaviour 22).
+    - **v11:** `--make-admin <person id>` makes an active person an administrator of the organisation
+      (behaviour 30); `--revoke-admin <person id>` takes that back and ends the person's sessions
+      (behaviour 22). `--people` marks the administrators. The last one is refused by
+      `--revoke-admin` and `--remove-person`, naming `--make-admin` as the way. Doing either again
+      changes nothing and makes no record. The records are `person.admin` and `person.admin_revoke`:
+      the first is written before the change, and without it nothing changes; the second is treated
+      like a removal.
     - **v8:** Both removals write their record first; since they take access away they are done even
       when the record cannot be written, which the command says.
 
@@ -587,6 +605,16 @@ is encrypted at rest under keys that can be rotated.
   stores no passkey, also while another session of the person is live; with the session live it
   completes, and one started with an administrator's code completes whatever sessions end.
   (behaviours 11, 13, 22, 32)
+
+- **AK-45** (v11) Over a real connection with every right in `--wss-rights`: a person whom a room gives
+  `editor` edits and does not run; as `runner` a session of an identity provider edits, and `run` is
+  `not_granted` naming the passkey sign-in, while a passkey session runs; a role lowered to `viewer`
+  ends the connection within one second and the next one only reads; with `view` in `--wss-rights` an
+  editor's session only reads. (behaviours 24, 29)
+- **AK-46** (v11) The owner of the state folder names an administrator and a second one and revokes the
+  first, whose sessions end; the last one is neither revoked nor removed; each change is one record,
+  written before an administrator is made, and without it nobody becomes one; another user's
+  folder and an unknown or removed person are refused. (behaviours 30, 53)
 
 ## Out of scope
 

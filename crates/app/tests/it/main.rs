@@ -15,5 +15,6 @@ mod remote_backend;
 mod remote_project;
 mod shell_env;
 mod start_link;
+mod theme_reach;
 mod ui_driver_background;
 mod version_cli;

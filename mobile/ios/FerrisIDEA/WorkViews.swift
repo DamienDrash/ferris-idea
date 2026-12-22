@@ -16,37 +16,42 @@ struct EditorView: View {
     @State private var modified = false
     @State private var conflict = false
     @State private var showingProblems = false
+    @State private var finding = false
+    @State private var marks = FindMarks()
+    @State private var problems: [Problem] = []
+    /// The line whose problems a tap in the gutter shows.
+    @State private var problemLine: Int?
 
     var body: some View {
         VStack(spacing: 0) {
             EditorBar(file: file) { actions }
-            if let editor, !editor.isReadOnly() {
-                TextEditor(text: $typed.text)
-                    .font(Theme.mono(.body))
-                    .autocorrectionDisabled()
-                    .textInputAutocapitalization(.never)
-                    .accessibilityIdentifier("editor")
-                    .foregroundStyle(Theme.editorText)
-                    .scrollContentBackground(.hidden)
-                    .background(Theme.editorBackground)
-                    .editorFocus()
-                    .onChange(of: typed.text) {
-                        guard typed.pending else { return }
-                        modified = true
-                        pause?.cancel()
-                        pause = Task {
-                            try? await Task.sleep(for: .milliseconds(500))
-                            if !Task.isCancelled { await flush() }
-                        }
+            LargeFileNote(text: typed.text)
+            if finding, let editor {
+                FindBar(text: typed.text, marks: $marks, editable: !editor.isReadOnly(), apply: replaced) {
+                    finding = false
+                }
+            }
+            if let editor {
+                CodeEditor(
+                    text: $typed.text, path: path, line: file.line, editable: !editor.isReadOnly(), marks: marks,
+                    problems: problems, focused: { shell.hide() }, caret: { shell.carets[path] = $0 },
+                    problemTapped: { problemLine = $0 }, command: command
+                )
+                .onChange(of: typed.text) {
+                    guard typed.pending else { return }
+                    modified = true
+                    pause?.cancel()
+                    pause = Task {
+                        try? await Task.sleep(for: .milliseconds(500))
+                        if !Task.isCancelled { await flush() }
                     }
+                }
             } else {
                 ScrollView {
-                    Text(other ?? typed.text)
+                    Text(other ?? "")
                         .font(Theme.mono(.body))
-                        .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding()
-                        .accessibilityIdentifier("file-text")
                 }
             }
         }
@@ -81,9 +86,20 @@ struct EditorView: View {
             Button("Discard", role: .destructive) { shell.close(path) }
             Button("Cancel", role: .cancel) {}
         }
+        .alert(
+            problemLine.map { "Line \($0)" } ?? "", isPresented: Binding { problemLine != nil } set: { if !$0 { problemLine = nil } }
+        ) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(problems.filter { Int($0.line) == problemLine && $0.severity != .weak }.map(\.message).joined(separator: "\n"))
+        }
         .task {
             await open()
-            await countProblems()
+            // The problems again every few seconds while the file is open (behaviour 14).
+            while !Task.isCancelled {
+                if shell.selected == path || shell.problems[path] == nil { await countProblems() }
+                try? await Task.sleep(for: .seconds(10))
+            }
         }
         .onDisappear {
             pause?.cancel()
@@ -98,6 +114,9 @@ struct EditorView: View {
             Button("Save") { Task { await save(overwrite: false) } }
         }
         if editor != nil {
+            Button { finding.toggle() } label: { Icon("search", size: 20) }
+                .accessibilityLabel("Find and replace")
+                .accessibilityIdentifier("find")
             Button { showingProblems = true } label: { Icon("tw.problems", size: 20) }
                 .accessibilityLabel("Problems")
         }
@@ -107,7 +126,33 @@ struct EditorView: View {
     private func countProblems() async {
         guard let editor else { return }
         let found = try? await Task.detached { try editor.problems() }.value
+        // A file over 1 MB gets no marks (behaviour 15); the count stays.
+        problems = typed.text.utf8.count > 1 << 20 ? [] : found?.items ?? problems
         shell.problems[path] = found?.items.filter { $0.severity != .weak }.count
+    }
+
+    /// Ctrl and a letter from the key bar, as in the desktop keymap (behaviour 13).
+    private func command(_ key: Character) {
+        switch key {
+        case "z": Task { await step(undo: true) }
+        case "y": Task { await step(undo: false) }
+        case "s": Task { await save(overwrite: false) }
+        case "f": finding = true
+        default: break
+        }
+    }
+
+    /// A replace of the find bar, as one undo step.
+    private func replaced(_ now: String) {
+        let from = typed.text
+        pause?.cancel()
+        Task {
+            // What was typed before stays a step of its own.
+            guard await flush(), typed.text == from else { return }
+            typed.text = now
+            modified = true
+            await flush()
+        }
     }
 
     private func refreshModified() async {

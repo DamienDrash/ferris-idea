@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use ferris_idea_languages::insight::{self, LocationKind, Range};
+use ferris_idea_languages::lsp::LspError;
 use ferris_idea_languages::{LanguageId, actions, occurrences, pool, rename, semantic};
 use ferris_idea_session::{Backend, Call, ErrorCode, Op, Right, RpcError};
 use serde_json::{Value, json};
@@ -21,14 +22,31 @@ const WAIT: Duration = Duration::from_secs(30);
 /// How soon a document change reaches its server.
 const FOLLOW: Duration = Duration::from_millis(150);
 
-fn lsp_error(e: ferris_idea_languages::lsp::LspError) -> RpcError {
+fn lsp_error(e: LspError) -> RpcError {
     let text = e.to_string();
-    if matches!(e, ferris_idea_languages::lsp::LspError::NoServer(_)) {
+    if matches!(e, LspError::NoServer(_)) {
         RpcError::new(ErrorCode::Unavailable, text)
             .hint("no language server for this file is installed on the host")
     } else {
         RpcError::new(ErrorCode::Internal, text)
     }
+}
+
+/// The answer to `question` about the document `c`. A session without a right that runs programs is
+/// answered by a server that already runs and starts none (behaviour 48).
+fn ask<T>(
+    call: &Call,
+    c: &DocCtx,
+    question: impl Future<Output = Result<T, LspError>>,
+) -> Result<T, RpcError> {
+    if crate::may_start_programs(call) {
+        return block_on(question)?.map_err(lsp_error);
+    }
+    block_on(pool::only_running(&c.root, &c.file, question))?.map_err(|e| match e {
+        LspError::Refused(why) => RpcError::new(ErrorCode::Unavailable, why)
+            .hint("it answers once someone who may run programs has opened such a file"),
+        e => lsp_error(e),
+    })
 }
 
 fn range_of(v: &Value) -> Result<Range, RpcError> {
@@ -94,7 +112,7 @@ pub fn bind(backend: &Backend, options: &HostOptions) {
                 Some(t) => t.clone(),
                 None => std::fs::read_to_string(&c.file).map_err(internal)?,
             };
-            block_on(pool::sync_text(&c.root, &c.file, &text))?.map_err(lsp_error)?;
+            ask(call, &c, pool::sync_text(&c.root, &c.file, &text))?;
             let items = pool::diagnostics_since(0)
                 .1
                 .into_iter()
@@ -127,16 +145,11 @@ pub fn bind(backend: &Backend, options: &HostOptions) {
         let (_, c) = ctx(call)?;
         let (line, ch) = position(call)?;
         let limit = call.params["limit"].as_u64().unwrap_or(200) as usize;
-        let items = block_on(insight::complete_in(
-            &c.root,
-            &c.file,
-            c.text.as_deref(),
-            line,
-            ch,
-            limit,
-            WAIT,
-        ))?
-        .map_err(lsp_error)?;
+        let items = ask(
+            call,
+            &c,
+            insight::complete_in(&c.root, &c.file, c.text.as_deref(), line, ch, limit, WAIT),
+        )?;
         Ok(json!({ "revision": c.revision, "items": items }))
     });
     // The usages of the symbol at a position in the document (SPEC-0295 behaviours 2, 3, 11).
@@ -149,17 +162,20 @@ pub fn bind(backend: &Backend, options: &HostOptions) {
         |call| {
             let (_, c) = ctx(call)?;
             let (line, ch) = position(call)?;
-            let h = block_on(occurrences::document_highlights_in(
-                &c.root,
-                &c.file,
-                c.text.as_deref(),
-                line,
-                ch,
-                WAIT,
-                None,
-                true,
-            ))?
-            .map_err(lsp_error)?;
+            let h = ask(
+                call,
+                &c,
+                occurrences::document_highlights_in(
+                    &c.root,
+                    &c.file,
+                    c.text.as_deref(),
+                    line,
+                    ch,
+                    WAIT,
+                    None,
+                    true,
+                ),
+            )?;
             let (state, program, items) = match h {
                 occurrences::Highlights::Found(items) => ("found", None, items),
                 occurrences::Highlights::NotOffered(p) => ("not_offered", Some(p), Vec::new()),
@@ -174,15 +190,11 @@ pub fn bind(backend: &Backend, options: &HostOptions) {
     add(backend, "lsp", "lsp.hover", Right::View, false, |call| {
         let (_, c) = ctx(call)?;
         let (line, ch) = position(call)?;
-        let h = block_on(insight::hover_in(
-            &c.root,
-            &c.file,
-            c.text.as_deref(),
-            line,
-            ch,
-            WAIT,
-        ))?
-        .map_err(lsp_error)?;
+        let h = ask(
+            call,
+            &c,
+            insight::hover_in(&c.root, &c.file, c.text.as_deref(), line, ch, WAIT),
+        )?;
         Ok(json!({ "revision": c.revision, "hover": h }))
     });
     add(
@@ -194,15 +206,11 @@ pub fn bind(backend: &Backend, options: &HostOptions) {
         |call| {
             let (_, c) = ctx(call)?;
             let (line, ch) = position(call)?;
-            let s = block_on(insight::signature_help_in(
-                &c.root,
-                &c.file,
-                c.text.as_deref(),
-                line,
-                ch,
-                WAIT,
-            ))?
-            .map_err(lsp_error)?;
+            let s = ask(
+                call,
+                &c,
+                insight::signature_help_in(&c.root, &c.file, c.text.as_deref(), line, ch, WAIT),
+            )?;
             Ok(json!({ "revision": c.revision, "signature": s }))
         },
     );
@@ -222,29 +230,22 @@ pub fn bind(backend: &Backend, options: &HostOptions) {
                 "implementation" => LocationKind::Implementation,
                 other => return Err(invalid(format!("unknown kind {other:?}"))),
             };
-            let found = block_on(insight::found_in(
-                &c.root,
-                &c.file,
-                c.text.as_deref(),
-                line,
-                ch,
-                kind,
-                WAIT,
-            ))?
-            .map_err(lsp_error)?;
+            let found = ask(
+                call,
+                &c,
+                insight::found_in(&c.root, &c.file, c.text.as_deref(), line, ch, kind, WAIT),
+            )?;
             Ok(locations_json(&c.root, c.revision, &found))
         },
     );
     add(backend, "lsp", "lsp.symbols", Right::View, false, |call| {
         let b = backend_of(call)?;
         let c = doc_ctx(&b, &call.params, false)?;
-        let symbols = block_on(insight::symbols_in(
-            &c.root,
-            &c.file,
-            c.text.as_deref(),
-            WAIT,
-        ))?
-        .map_err(lsp_error)?;
+        let symbols = ask(
+            call,
+            &c,
+            insight::symbols_in(&c.root, &c.file, c.text.as_deref(), WAIT),
+        )?;
         // An inherited member's file is a host path; it goes out as a relative path or not at all.
         let list: Vec<Value> = symbols
             .iter()
@@ -260,13 +261,11 @@ pub fn bind(backend: &Backend, options: &HostOptions) {
     });
     add(backend, "lsp", "lsp.semantic", Right::View, false, |call| {
         let (_, c) = ctx(call)?;
-        let tokens = block_on(semantic::semantic_tokens_in(
-            &c.root,
-            &c.file,
-            c.text.as_deref(),
-            WAIT,
-        ))?
-        .map_err(lsp_error)?;
+        let tokens = ask(
+            call,
+            &c,
+            semantic::semantic_tokens_in(&c.root, &c.file, c.text.as_deref(), WAIT),
+        )?;
         Ok(json!({ "revision": c.revision, "tokens": tokens }))
     });
     add(
@@ -278,14 +277,11 @@ pub fn bind(backend: &Backend, options: &HostOptions) {
         |call| {
             let (_, c) = ctx(call)?;
             let range = range_of(&call.params["range"])?;
-            let list = block_on(actions::code_actions_in(
-                &c.root,
-                &c.file,
-                c.text.as_deref(),
-                &range,
-                WAIT,
-            ))?
-            .map_err(lsp_error)?;
+            let list = ask(
+                call,
+                &c,
+                actions::code_actions_in(&c.root, &c.file, c.text.as_deref(), &range, WAIT),
+            )?;
             Ok(json!({ "revision": c.revision, "actions": list }))
         },
     );
@@ -299,15 +295,18 @@ pub fn bind(backend: &Backend, options: &HostOptions) {
             let (b, c) = ctx(call)?;
             let range = range_of(&call.params["range"])?;
             let title = text(&call.params, "title")?;
-            let files = block_on(actions::plan_code_action_in(
-                &c.root,
-                &c.file,
-                c.text.as_deref(),
-                &range,
-                title,
-                WAIT,
-            ))?
-            .map_err(lsp_error)?;
+            let files = ask(
+                call,
+                &c,
+                actions::plan_code_action_in(
+                    &c.root,
+                    &c.file,
+                    c.text.as_deref(),
+                    &range,
+                    title,
+                    WAIT,
+                ),
+            )?;
             let apply = call.params["apply"].as_bool() == Some(true);
             if apply && !session_may_edit(call) {
                 return Err(not_granted_edit());
@@ -324,16 +323,19 @@ pub fn bind(backend: &Backend, options: &HostOptions) {
         let (b, c) = ctx(call)?;
         let (line, ch) = position(call)?;
         let new_name = text(&call.params, "new_name")?;
-        let plan = block_on(rename::plan_rename_in(
-            &c.root,
-            &c.file,
-            c.text.as_deref(),
-            line,
-            ch,
-            new_name,
-            WAIT,
-        ))?
-        .map_err(lsp_error)?;
+        let plan = ask(
+            call,
+            &c,
+            rename::plan_rename_in(
+                &c.root,
+                &c.file,
+                c.text.as_deref(),
+                line,
+                ch,
+                new_name,
+                WAIT,
+            ),
+        )?;
         let apply = call.params["apply"].as_bool() == Some(true);
         if apply && !session_may_edit(call) {
             return Err(not_granted_edit());
@@ -506,16 +508,22 @@ fn follow(backend: &Backend) {
     std::thread::Builder::new()
         .name("host-lsp-follow".into())
         .spawn(move || {
-            let mut synced: HashMap<String, u64> = HashMap::new();
+            // The revision each server has, and whether it was sent for someone who may start one.
+            let mut synced: HashMap<String, (u64, bool)> = HashMap::new();
             let mut since = 0;
-            let (tx, rx) = std::sync::mpsc::channel::<(PathBuf, PathBuf, Option<String>)>();
+            type Text = (String, bool);
+            let (tx, rx) = std::sync::mpsc::channel::<(PathBuf, PathBuf, Option<Text>)>();
             // Server starts can take seconds; they happen on a thread of their own.
             std::thread::spawn(move || {
                 while let Ok((root, file, text)) = rx.recv() {
                     let _ = block_on(async {
                         match text {
-                            Some(t) => {
+                            Some((t, true)) => {
                                 let _ = pool::sync_text(&root, &file, &t).await;
+                            }
+                            Some((t, false)) => {
+                                let sync = pool::sync_text(&root, &file, &t);
+                                let _ = pool::only_running(&root, &file, sync).await;
                             }
                             None => pool::close_text(&file).await,
                         }
@@ -528,18 +536,27 @@ fn follow(backend: &Backend) {
                 let Some(root) = b.root() else { continue };
                 let open: HashSet<String> = b.documents().into_iter().map(|(d, _)| d).collect();
                 for (doc, rev) in b.documents() {
-                    if synced.get(&doc) == Some(&rev) {
+                    // A document open only for sessions that may not start programs starts no
+                    // server; it follows one that runs (behaviour 48).
+                    let starts = b.open_with(&doc, &crate::PROGRAM_RIGHTS);
+                    if synced
+                        .get(&doc)
+                        .is_some_and(|(r, started)| *r == rev && (*started || !starts))
+                    {
                         continue;
                     }
                     let file = root.join(&doc);
                     if LanguageId::detect(&file).is_none() {
-                        synced.insert(doc, rev);
+                        synced.insert(doc, (rev, true));
+                        continue;
+                    }
+                    if !starts && !pool::serves(&root, &file) {
                         continue;
                     }
                     if let Some(d) = b.document(&doc) {
-                        let _ = tx.send((root.clone(), file, Some(d.text)));
+                        let _ = tx.send((root.clone(), file, Some((d.text, starts))));
                     }
-                    synced.insert(doc, rev);
+                    synced.insert(doc, (rev, starts));
                 }
                 let gone: Vec<String> = synced
                     .keys()

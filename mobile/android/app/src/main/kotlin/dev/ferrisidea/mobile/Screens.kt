@@ -16,13 +16,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -48,7 +44,13 @@ import uniffi.ferris_idea_mobile.RemoteEntry
 
 @Composable
 fun App(model: AppModel) {
-    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+    val project = model.screen is Screen.Files || model.screen is Screen.Local
+    // Behind the system bars: the colour of the header and of the status line.
+    Surface(
+        Modifier.fillMaxSize(),
+        color = if (project) Theme.colours.window else Theme.colours.island,
+        contentColor = Theme.colours.text,
+    ) {
         Box(Modifier.safeDrawingPadding().imePadding()) {
             when (val s = model.screen) {
                 is Screen.Pair -> PairScreen(model)
@@ -73,6 +75,7 @@ fun App(model: AppModel) {
 
 @Composable
 internal fun Title(text: String, action: (@Composable () -> Unit)? = null) {
+    LocalShell.current?.let { return ToolWindowTitle(it, text, action) }
     Row(
         Modifier.fillMaxWidth().padding(16.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -85,19 +88,12 @@ internal fun Title(text: String, action: (@Composable () -> Unit)? = null) {
 
 @Composable
 internal fun ErrorText(model: AppModel) {
-    val scope = rememberCoroutineScope()
     model.error?.let {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                it,
-                color = MaterialTheme.colorScheme.error,
-                modifier =
-                    Modifier.weight(1f).padding(horizontal = 16.dp, vertical = 8.dp).testTag("error"),
-            )
-            if (model.screen is Screen.Files) {
-                TextButton(onClick = { scope.launch { model.reconnect() } }) { Text("Reconnect") }
-            }
-        }
+        Text(
+            it,
+            color = MaterialTheme.colorScheme.error,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp).testTag("error"),
+        )
     }
 }
 
@@ -219,66 +215,46 @@ private fun DigitsScreen(model: AppModel, s: Screen.Digits) {
     }
 }
 
-/** A project with its tabs (v4 behaviour 24, v5 behaviour 39). */
+/** A project on the host with its editors and tool windows (v4 behaviour 24, v5 behaviour 39). */
 @Composable
-private fun ProjectScreen(model: AppModel, s: Screen.Files) {
-    Column(Modifier.fillMaxSize()) {
-        Box(Modifier.weight(1f)) {
-            when {
-                s.file != null -> EditorScreen(model, s.project, s.file, s.line)
-                s.tab == Tab.FILES -> FolderScreen(model, s)
-                s.tab == Tab.SEARCH -> SearchScreen(model, s)
-                s.tab == Tab.RUN -> RunScreen(model, s.project)
-                s.tab == Tab.TERMINAL -> TerminalScreen(model, s.project)
-                s.tab == Tab.DEBUG -> DebugScreen(model, s.project)
-                else -> GitScreen(model, s.project)
-            }
-        }
-        if (s.file == null) {
-            NavigationBar {
-                for (tab in Tab.entries) {
-                    NavigationBarItem(
-                        selected = s.tab == tab,
-                        onClick = { model.screen = s.copy(tab = tab, folders = listOf(".")) },
-                        icon = {},
-                        label = { Text(tab.label) },
-                        modifier = Modifier.testTag("tab-${tab.name.lowercase()}"),
-                    )
-                }
-            }
+private fun ProjectScreen(model: AppModel, s: Screen.Files) =
+    ProjectShell(model, s.shell, { EditorScreen(model, s.shell, s.project, it) }) { tool ->
+        when (tool) {
+            Tool.PROJECT -> FolderScreen(model, s)
+            Tool.SEARCH -> SearchScreen(model, s)
+            Tool.RUN -> RunScreen(model, s.shell, s.project)
+            Tool.COMMIT -> GitScreen(model, s.shell, s.project)
+            Tool.TERMINAL -> TerminalScreen(model, s.project)
+            Tool.DEBUG -> DebugScreen(model, s.project)
         }
     }
-}
 
 @Composable
 private fun FolderScreen(model: AppModel, s: Screen.Files) {
-    val scope = rememberCoroutineScope()
-    val path = s.folders.last()
+    val shell = s.shell
+    val path = shell.folders.last()
+    val shown = shell.tool == Tool.PROJECT
     var entries by remember(s.project, path) { mutableStateOf<List<RemoteEntry>>(emptyList()) }
     var showingNotices by remember { mutableStateOf(false) }
-    LaunchedEffect(s.project, path) {
-        model.run { s.project.list(path) }?.let { entries = it }
+    LaunchedEffect(s.project, path, shown) {
+        if (shown) model.run { s.project.list(path) }?.let { entries = it }
     }
     Column(Modifier.fillMaxSize()) {
-        Title(if (path == ".") s.name else path) {
+        Title(if (path == ".") "Project" else path) {
             if (path == ".") {
-                Row {
-                    TextButton(onClick = { showingNotices = true }, Modifier.testTag("notices")) {
-                        Text("Notices")
-                    }
-                    TextButton(onClick = { scope.launch { model.close(s.project) } }) { Text("Close") }
+                IconButton(R.drawable.tw_notifications, "Notices", Modifier.testTag("notices")) {
+                    showingNotices = true
                 }
             }
         }
-        ErrorText(model)
         if (showingNotices) NoticesDialog(s.project) { showingNotices = false }
         LazyColumn(Modifier.fillMaxSize().testTag("entries")) {
             items(entries, key = { it.path }) { entry ->
                 val (label, onClick) =
                     when (entry.kind) {
                         EntryKind.DIRECTORY ->
-                            entry.name to { model.screen = s.copy(folders = s.folders + entry.path) }
-                        EntryKind.FILE -> entry.name to { model.screen = s.copy(file = entry.path) }
+                            entry.name to { shell.folders += entry.path }
+                        EntryKind.FILE -> entry.name to { shell.open(entry.path) }
                         EntryKind.LINK -> "${entry.name} (link)" to null
                     }
                 EntryRow(

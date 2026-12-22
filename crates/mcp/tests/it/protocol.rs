@@ -4285,7 +4285,7 @@ async fn git_tools_on_a_scratch_repository() {
         status,
         json!([{
             "path": "src/app.py", "staged": null, "unstaged": "modified",
-            "changelist": "Changes",
+            "changelist": "Changes", "staged_state": "none",
         }])
     );
     let log = json_text(&client.call("git_log", json!({"limit": 5})).await);
@@ -4456,7 +4456,7 @@ async fn git_tools_on_a_scratch_repository() {
     // control (SPEC-0053 v7 behaviour 11, SPEC-0069 behaviour 3).
     assert_eq!(
         json_text(&client.call("git_status", json!({})).await),
-        json!([{"path": ".ferris-idea/.gitignore", "staged": null, "unstaged": "added", "changelist": null}])
+        json!([{"path": ".ferris-idea/.gitignore", "staged": null, "unstaged": "added", "changelist": null, "staged_state": "none"}])
     );
     let again = client.call("git_commit", commit(Some(false))).await;
     assert!(is_error(&again));
@@ -12368,7 +12368,11 @@ async fn granted_remote_pushes_fetches_and_logs() {
 
 #[tokio::test]
 async fn git_update_with_rebase_and_push_options() {
-    let (mut client, root) = connect_with(&[ferris_idea_core::Grant::Remote]).await;
+    let (mut client, root) = connect_with(&[
+        ferris_idea_core::Grant::Remote,
+        ferris_idea_core::Grant::VcsHistory,
+    ])
+    .await;
     let bare = clone_setup(&root);
     sh_git(&root, &["tag", "-a", "v2", "-m", "v2"]);
     let pushed = json_text(
@@ -13489,7 +13493,7 @@ async fn unselect_occurrence_over_mcp() {
 
 #[tokio::test]
 async fn git_stash_cherry_pick_and_rebase_tools() {
-    let (mut client, root) = connect().await;
+    let (mut client, root) = connect_with(&[ferris_idea_core::Grant::VcsHistory]).await;
     let git = |args: &[&str]| {
         std::process::Command::new("git")
             .args(args)
@@ -13574,7 +13578,7 @@ async fn git_stash_cherry_pick_and_rebase_tools() {
 
 #[tokio::test]
 async fn git_stash_show_and_interactive_rebase() {
-    let (mut client, root) = connect().await;
+    let (mut client, root) = connect_with(&[ferris_idea_core::Grant::VcsHistory]).await;
     let git = |args: &[&str]| {
         std::process::Command::new("git")
             .args(args)
@@ -13647,7 +13651,7 @@ async fn git_stash_show_and_interactive_rebase() {
 /// entry with the same reason, and runs tag, edit-message, patch and reset.
 #[tokio::test]
 async fn git_commit_action_lists_and_runs_the_commit_menu() {
-    let (mut client, root) = connect().await;
+    let (mut client, root) = connect_with(&[ferris_idea_core::Grant::VcsHistory]).await;
     let git = |args: &[&str]| {
         std::process::Command::new("git")
             .args(args)
@@ -14815,10 +14819,30 @@ async fn themes_tool() {
             "Islands Dark",
             "Islands Light",
             "Dark",
-            "Light"
+            "Light",
+            "Darcula",
+            "High Contrast",
+            "Catppuccin Latte",
+            "Catppuccin Mocha",
+            "Dracula",
+            "GitHub Dark",
+            "GitHub Light",
+            "Gruvbox Dark",
+            "Nord",
+            "One Dark",
+            "Solarized Dark",
+            "Solarized Light",
+            "Tokyo Night"
         ],
-        "Islands Light too (SPEC-0131)"
+        "Islands Light too (SPEC-0131), then the classics and the palette themes (SPEC-0060 v16)"
     );
+    // The classics and the palette themes: dark but for the three light palettes.
+    for theme in &listed["themes"].as_array().unwrap()[6..] {
+        let light = ["Catppuccin Latte", "GitHub Light", "Solarized Light"];
+        let name = theme["name"].as_str().unwrap();
+        assert_eq!(theme["dark"], !light.contains(&name), "{listed}");
+        assert_eq!(theme["brand"], false, "{listed}");
+    }
     assert_eq!(listed["themes"][0]["brand"], true);
     assert_eq!(listed["themes"][1]["dark"], false);
     assert_eq!(listed["themes"][2]["brand"], false);
@@ -15741,7 +15765,7 @@ async fn git_outgoing_tool() {
 /// `git_branch_action`, and a stash that keeps the index.
 #[tokio::test]
 async fn git_branch_popup_tools() {
-    let (mut client, root) = connect().await;
+    let (mut client, root) = connect_with(&[ferris_idea_core::Grant::VcsHistory]).await;
     let git = |args: &[&str]| {
         std::process::Command::new("git")
             .args(args)

@@ -42,6 +42,11 @@ final class Shell: ObservableObject {
     /// The configuration the header asked Run to start.
     @Published var starting: String?
     @Published var problems: [String: Int] = [:]
+    /// Where the caret of each open file is (behaviour 5, v2: with P1's editor).
+    @Published var carets: [String: Caret] = [:]
+    /// Counts the times files changed on storage behind their editors (Replace all in Search).
+    @Published private(set) var diskChanges = 0
+    private(set) var changedPaths: Set<String> = []
     /// The keyboard is up: the bars give way to it.
     @Published var typing = false
 
@@ -96,6 +101,12 @@ final class Shell: ObservableObject {
         if modified.contains(path) { closing = path } else { close(path) }
     }
 
+    /// Files written behind their editors: an open editor shows the new text (SPEC-0382 P1).
+    func changedOnDisk(_ paths: [String]) {
+        changedPaths = Set(paths)
+        diskChanges += 1
+    }
+
     func mark(_ path: String, modified now: Bool) {
         if now { modified.insert(path) } else { modified.remove(path) }
     }
@@ -110,6 +121,7 @@ final class Shell: ObservableObject {
         files.remove(at: i)
         modified.remove(path)
         problems[path] = nil
+        carets[path] = nil
         if closing == path { closing = nil }
         if selected == path { selected = files.isEmpty ? nil : files[min(i, files.count - 1)].path }
     }
@@ -257,22 +269,5 @@ struct OpenRow<Label: View>: View {
             label().frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-    }
-}
-
-extension View {
-    /// An editor's text: typing hides the tool window, and a drag hides the keyboard.
-    func editorFocus() -> some View { modifier(EditorFocus()) }
-}
-
-private struct EditorFocus: ViewModifier {
-    @EnvironmentObject private var shell: Shell
-    @FocusState private var focused: Bool
-
-    func body(content: Content) -> some View {
-        content
-            .focused($focused)
-            .scrollDismissesKeyboard(.interactively)
-            .onChange(of: focused) { _, now in if now { shell.hide() } }
     }
 }

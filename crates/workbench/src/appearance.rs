@@ -24,14 +24,40 @@ pub fn theme_file(cx: &App) -> Option<PathBuf> {
 /// Draws with the saved theme; an unknown or missing name gives the default, `Ferris IDEA Dark`
 /// (`SPEC-0060` v6). A saved choice is never replaced.
 pub fn apply_saved_theme(cx: &App) {
-    // `appearance.theme` of the IDE settings, else the theme file of older versions (SPEC-0303
-    // behaviour 14).
+    show_theme(saved_theme(cx), cx);
+}
+
+/// The saved theme: `appearance.theme` of the IDE settings, else the theme file of older versions
+/// (SPEC-0303 behaviour 14); the default when neither names a theme.
+fn saved_theme(cx: &App) -> ThemeId {
     let legacy = theme_file(cx);
     let saved = match ide_settings_file(cx) {
         Some(f) => ferris_idea_core::chosen_theme(&f, legacy.as_deref()),
         None => legacy.and_then(|f| ferris_idea_core::load_theme(&f)),
     };
-    show_theme(ThemeId::from_saved(saved.as_deref()), cx);
+    ThemeId::from_saved(saved.as_deref())
+}
+
+/// Takes the theme choice another writer saved (the MCP tool `themes`) into the running
+/// application and shows it in every window at once, as the theme popup does (`SPEC-0060` v15.1
+/// behaviour 18). Only the four theme fields of the appearance are taken; returns the theme shown.
+pub fn take_saved_theme(cx: &mut App) -> ThemeId {
+    let mut settings = ide_settings(cx);
+    if let Some(file) = ide_settings_file(cx) {
+        let saved = ferris_idea_core::load_ide_settings(&file).appearance;
+        let a = &mut settings.appearance;
+        a.theme = saved.theme;
+        a.sync_with_os = saved.sync_with_os;
+        a.dark_theme = saved.dark_theme;
+        a.light_theme = saved.light_theme;
+        cx.set_global(CurrentIdeSettings(settings.clone()));
+    }
+    let theme = os_theme(&settings, os_is_dark(cx)).unwrap_or_else(|| saved_theme(cx));
+    if theme != crate::palette::current_theme() {
+        show_theme(theme, cx);
+        cx.refresh_windows();
+    }
+    theme
 }
 
 /// The log that takes the notes of themes (`SPEC-0060` v10 behaviour 15). Only a process that

@@ -183,6 +183,13 @@ impl SettingsView {
     /// The row ↑ or ↓ selects from the selected one, in the order the sections draw them
     /// (`SPEC-0138` v9 behaviour 1); Service is skipped while hidden.
     pub(super) fn next_ai_row(&self, step: isize, n: usize) -> usize {
+        let order = self.ai_row_order(n);
+        let at = order.iter().position(|r| *r == self.selected).unwrap_or(0) as isize;
+        order[(at + step).clamp(0, order.len() as isize - 1) as usize]
+    }
+
+    /// The rows of the AI page that are drawn, in their order.
+    pub(super) fn ai_row_order(&self, n: usize) -> Vec<usize> {
         let field = |i: usize| AI_OPTION_ROWS + i;
         let mut order: Vec<usize> = vec![0, 7, 1, field(AI_MODEL)];
         if self.api_section_shown() {
@@ -197,8 +204,7 @@ impl SettingsView {
         }
         order.extend([4, 6, 5]);
         order.retain(|r| *r < n);
-        let at = order.iter().position(|r| *r == self.selected).unwrap_or(0) as isize;
-        order[(at + step).clamp(0, order.len() as isize - 1) as usize]
+        order
     }
 
     /// The service the Endpoint field names: a template, Other URL, or "Not set up" when empty.
@@ -312,7 +318,9 @@ impl SettingsView {
                 .gap_2()
                 .px_2()
                 .rounded(px(4.))
-                .when(selected, |d| d.bg(c(p.tree_selection_inactive)))
+                .when(selected, |d| {
+                    d.bg(c(p.tree_selection_inactive)).child(self.row_in_view())
+                })
                 .cursor_pointer()
                 .relative()
                 .semantics(
@@ -492,7 +500,9 @@ impl SettingsView {
                 .gap_2()
                 .px_2()
                 .rounded(px(4.))
-                .when(selected, |d| d.bg(c(p.tree_selection_inactive)))
+                .when(selected, |d| {
+                    d.bg(c(p.tree_selection_inactive)).child(self.row_in_view())
+                })
                 .cursor_pointer()
                 .relative()
                 .semantics(

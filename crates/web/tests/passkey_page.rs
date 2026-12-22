@@ -17,17 +17,21 @@ const node = (id) => {
   if (!nodes.has(id)) nodes.set(id, {
     id, value: "", textContent: "", hidden: false, listeners: {}, dataset: {}, children: [],
     addEventListener(kind, f) { this.listeners[kind] = f; },
-    replaceChildren() {}, append() {}, focus() {}, setAttribute() {}, querySelector: () => null,
+    replaceChildren(...all) { this.children = all; }, append() {}, focus() {}, setAttribute() {}, querySelector: () => null,
     querySelectorAll: () => [],
   });
   return nodes.get(id);
 };
 node("keymap").textContent = "{\"mac\":[],\"other\":[]}";
-globalThis.document = { getElementById: node, addEventListener() {}, createElement: () => node("x") };
+globalThis.document = { getElementById: node, addEventListener() {}, createElement: () => {
+  const made = { listeners: {}, addEventListener(kind, f) { this.listeners[kind] = f; } };
+  return made;
+} };
 globalThis.window = globalThis;
 const heard = {};
 globalThis.addEventListener = (kind, f) => { (heard[kind] = heard[kind] || []).push(f); };
-globalThis.location = { host: "ide.test:8443" };
+const went = [];
+globalThis.location = { host: "ide.test:8443", assign: (url) => went.push(url) };
 const sent = [];
 const bytes = (...b) => new Uint8Array(b).buffer;
 const answers = {
@@ -39,7 +43,10 @@ const answers = {
   "/ticket": { ticket: "t".repeat(64), as: "person" },
 };
 let status = 200;
+// What the page asks when it opens; a test sets it before the script runs.
+const opened = globalThis.OPENED || { providers: [], signed_in: false };
 globalThis.fetch = async (path, o) => {
+  if (path === "/auth/status") return { status: 200, ok: true, json: async () => opened };
   sent.push({ path, method: o.method, credentials: o.credentials, body: JSON.parse(o.body) });
   return { status, ok: status === 200, json: async () => answers[path] };
 };
@@ -63,9 +70,15 @@ globalThis.WebSocket = class {
 "#;
 
 fn run(steps: &str) -> Option<Value> {
+    run_opened("{}", steps)
+}
+
+/// [`run`] with `status` as the server's answer to `/auth/status`.
+fn run_opened(status: &str, steps: &str) -> Option<Value> {
     let script = format!(
-        "{BROWSER}\n{CLIENT_JS}\n;(async () => {{\n{steps}\n\
-         process.stdout.write(JSON.stringify({{ sent, asked, out }}));\n}})();"
+        "const status_ = {status};\n\
+         if (status_.providers) globalThis.OPENED = status_;\n{BROWSER}\n{CLIENT_JS}\n;(async () => {{\n{steps}\n\
+         process.stdout.write(JSON.stringify({{ sent, asked, went, out }}));\n}})();"
     );
     let output = match Command::new("node").arg("-e").arg(&script).output() {
         Ok(o) => o,
@@ -150,7 +163,7 @@ fn a_passkey_sign_in_buys_the_ticket_with_the_session_cookie_only() {
     assert_eq!(sent[2]["credentials"], "same-origin");
     assert_eq!(
         got["out"]["said"],
-        "Not signed in: this server has no passkey sign-in."
+        "Not signed in: this server has no such sign-in."
     );
 }
 
@@ -182,4 +195,49 @@ fn only_input_of_the_person_keeps_the_session() {
         got["out"],
         json!({"byScript": 0, "said": ["active"], "later": 2})
     );
+}
+
+/// `SPEC-0385` behaviours 5, 6 and 52: each provider has a button, which sends the browser where
+/// the server says; a page opened with a live session buys its ticket at once.
+#[test]
+fn a_provider_button_leaves_for_the_provider_and_a_live_session_enters() {
+    let Some(got) = run_opened(
+        r#"{ providers: ["corp", "lab"], signed_in: false }"#,
+        r#"
+        answers["/auth/oidc/start"] = { url: "https://id.test/authorize?state=s" };
+        await new Promise((r) => setTimeout(r, 0));
+        const buttons = node("providers").children;
+        const out = { names: buttons.map((b) => b.textContent) };
+        await buttons[1].listeners.click();
+        status = 502;
+        await buttons[1].listeners.click();
+        out.said = node("signin-error").textContent;
+        "#,
+    ) else {
+        return;
+    };
+    assert_eq!(
+        got["out"]["names"],
+        json!(["Sign in with corp", "Sign in with lab"])
+    );
+    assert_eq!(
+        got["sent"][0],
+        json!({"path": "/auth/oidc/start", "method": "POST",
+               "credentials": "same-origin", "body": {"provider": "lab"}})
+    );
+    assert_eq!(got["went"], json!(["https://id.test/authorize?state=s"]));
+    assert_eq!(
+        got["out"]["said"],
+        "Not signed in: the identity provider cannot be used now."
+    );
+
+    let got = run_opened(
+        r#"{ providers: ["corp"], signed_in: true }"#,
+        "await new Promise((r) => setTimeout(r, 20)); const out = {};",
+    )
+    .unwrap();
+    let ticket = json!({"path": "/ticket", "method": "POST",
+                        "credentials": "same-origin", "body": {}});
+    assert_eq!(got["sent"][0], ticket);
+    assert_eq!(got["sent"][1]["path"], "wss://ide.test:8443/");
 }

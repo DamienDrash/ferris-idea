@@ -15,8 +15,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -41,29 +39,27 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.ferris_idea_mobile.GitStatus
 import uniffi.ferris_idea_mobile.MobileException
+import uniffi.ferris_idea_mobile.ProblemSeverity
 import uniffi.ferris_idea_mobile.TestReport
 import uniffi.ferris_idea_mobile.RemoteEditor
 import uniffi.ferris_idea_mobile.RemoteProject
-import uniffi.ferris_idea_mobile.RemoteRun
-import uniffi.ferris_idea_mobile.RunConfigurations
 import uniffi.ferris_idea_mobile.SaveOutcome
 import uniffi.ferris_idea_mobile.SearchResult
 
 /** A host file in an editor (SPEC-0326 v4 behaviours 16 to 18, 26). */
 @Composable
-internal fun EditorScreen(model: AppModel, project: RemoteProject, path: String, line: UInt?) {
+internal fun EditorScreen(model: AppModel, shell: Shell, project: RemoteProject, file: OpenFile) {
+    val path = file.path
     val scope = rememberCoroutineScope()
     var editor by remember(project, path) { mutableStateOf<RemoteEditor?>(null) }
     var readOnly by remember(project, path) { mutableStateOf(true) }
     val typed =
         remember(project, path) {
             // The core returns the text merged with what others wrote meanwhile.
-            TypedText { base, now -> editor?.let { e -> model.run { e.typeText(base, now) } } }
+            TypedText { base, now -> editor?.let { e -> model.run(quiet = true) { e.typeText(base, now) } } }
         }
     var other by remember(project, path) { mutableStateOf<String?>(null) }
-    var modified by remember(project, path) { mutableStateOf(false) }
     var conflict by remember(project, path) { mutableStateOf(false) }
-    var leaving by remember(project, path) { mutableStateOf(false) }
     var showingProblems by remember(project, path) { mutableStateOf(false) }
 
     suspend fun save(overwrite: Boolean): Boolean {
@@ -73,7 +69,7 @@ internal fun EditorScreen(model: AppModel, project: RemoteProject, path: String,
             SaveOutcome.SAVED -> {
                 if (overwrite) model.run { e.text() }?.let { if (!typed.pending) typed.show(it) }
                 // Something may have been typed while the file was written.
-                modified = typed.pending
+                shell.mark(path, typed.pending)
                 return true
             }
             SaveOutcome.CONFLICT -> conflict = true
@@ -86,7 +82,7 @@ internal fun EditorScreen(model: AppModel, project: RemoteProject, path: String,
         if (!typed.flush()) return
         val e = editor ?: return
         model.run { if (undo) e.undo() else e.redo() }?.let(typed::show)
-        modified = model.run { e.isModified() } ?: modified
+        model.run { e.isModified() }?.let { shell.mark(path, it) }
     }
 
     LaunchedEffect(project, path) {
@@ -97,7 +93,7 @@ internal fun EditorScreen(model: AppModel, project: RemoteProject, path: String,
             editor = opened
             typed.show(shown)
             if (withContext(Dispatchers.IO) { opened.hasLocalVersion() }) {
-                modified = true
+                shell.mark(path, true)
                 conflict = true
             }
         } catch (e: MobileException.NotText) {
@@ -106,24 +102,29 @@ internal fun EditorScreen(model: AppModel, project: RemoteProject, path: String,
             model.error = describe(e)
         }
     }
+    // The status line's count: after opening and after each save.
+    LaunchedEffect(editor, path in shell.modified) {
+        val e = editor ?: return@LaunchedEffect
+        withContext(Dispatchers.IO) { runCatching { e.problems() } }
+            .onSuccess { found -> shell.problems[path] = found.items.count { it.severity != ProblemSeverity.WEAK } }
+    }
     LaunchedEffect(typed.text) {
         if (!typed.pending || editor == null) return@LaunchedEffect
-        modified = true
         delay(500)
         typed.flush()
     }
     DisposableEffect(project, path) {
-        model.handOver = { typed.flush() }
-        model.leaveEditor = { if (modified || typed.pending) { leaving = true; false } else true }
+        model.handOver[path] = { typed.flush() }
         onDispose {
-            model.leaveEditor = null
-            model.handOver = null
-            editor?.let { e -> Thread { runCatching { e.closeDocument(); e.close() } }.start() }
+            model.handOver.remove(path)
+            val closing = editor
+            editor = null  // a handover on its way ends without a call to the closed editor
+            closing?.let { e -> Thread { runCatching { e.closeDocument(); e.close() } }.start() }
         }
     }
 
     Column(Modifier.fillMaxSize()) {
-        Title(if (line != null) "$path:$line" else path) {
+        EditorBar(file) {
             Row {
                 if (editor != null) {
                     TextButton(onClick = { showingProblems = true }) { Text("Problems") }
@@ -137,11 +138,14 @@ internal fun EditorScreen(model: AppModel, project: RemoteProject, path: String,
                 }
             }
         }
-        ErrorText(model)
         if (editor != null && !readOnly) {
             OutlinedTextField(
                 typed.text,
-                { typed.text = it },
+                {
+                    typed.text = it
+                    // At once, not after a pause: closing the tab right after the last key asks.
+                    if (typed.pending) shell.mark(path, true)
+                },
                 textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = Mono),
                 keyboardOptions =
                     KeyboardOptions(
@@ -187,7 +191,7 @@ internal fun EditorScreen(model: AppModel, project: RemoteProject, path: String,
                                         model.notice = "Another window has unsaved changes in $path; they stay."
                                     }
                                 }
-                                modified = model.run { e.isModified() } ?: modified
+                                model.run { e.isModified() }?.let { shell.mark(path, it) }
                             }
                         }
                     ) { Text("Reload") }
@@ -196,31 +200,32 @@ internal fun EditorScreen(model: AppModel, project: RemoteProject, path: String,
             },
         )
     }
-    if (leaving) {
-        AlertDialog(
-            onDismissRequest = { leaving = false },
-            title = { Text("Unsaved changes") },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        leaving = false
-                        scope.launch {
-                            if (save(false)) {
-                                modified = false
-                                model.back()
-                            }
-                        }
-                    }
-                ) { Text("Save") }
-            },
-            dismissButton = {
-                Row {
-                    TextButton(onClick = { leaving = false; modified = false; model.back() }) { Text("Discard") }
-                    TextButton(onClick = { leaving = false }) { Text("Cancel") }
-                }
-            },
-        )
+    if (shell.closing == path) {
+        UnsavedDialog(shell, path) { scope.launch { if (save(false) && path !in shell.modified) shell.close(path) } }
     }
+}
+
+/**
+ * Closing a tab with unsaved changes asks first (v4 behaviour 26). `save` starts in the editor's
+ * scope: one of the dialog's own would end with the dialog, before anything is saved.
+ */
+@Composable
+internal fun UnsavedDialog(shell: Shell, path: String, save: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = { shell.closing = null },
+        title = { Text("${path.substringAfterLast('/')} has unsaved changes") },
+        confirmButton = {
+            TextButton(onClick = { shell.closing = null; save() }) { Text("Save") }
+        },
+        dismissButton = {
+            Row {
+                TextButton(onClick = { shell.close(path) }) {
+                    Text("Discard", color = MaterialTheme.colorScheme.error)
+                }
+                TextButton(onClick = { shell.closing = null }) { Text("Cancel") }
+            }
+        },
+    )
 }
 
 /** Search in the host's files (v4 behaviour 19). */
@@ -233,7 +238,6 @@ internal fun SearchScreen(model: AppModel, s: Screen.Files) {
     var result by remember(s.project) { mutableStateOf<SearchResult?>(null) }
     Column(Modifier.fillMaxSize()) {
         Title("Search")
-        ErrorText(model)
         Column(Modifier.padding(horizontal = 16.dp)) {
             OutlinedTextField(
                 query,
@@ -243,10 +247,8 @@ internal fun SearchScreen(model: AppModel, s: Screen.Files) {
                 modifier = Modifier.fillMaxWidth().testTag("query"),
             )
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(regex, { regex = it })
-                Text("Regex")
-                Checkbox(matchCase, { matchCase = it })
-                Text("Match case")
+                CheckRow("Regex", regex, { regex = it })
+                CheckRow("Match case", matchCase, { matchCase = it })
                 Button(
                     onClick = { scope.launch { result = model.run { s.project.search(query, regex, matchCase) } } },
                     enabled = query.isNotEmpty() && !model.busy,
@@ -263,7 +265,7 @@ internal fun SearchScreen(model: AppModel, s: Screen.Files) {
                     items(file.matches) { m ->
                         Column(
                             Modifier.fillMaxWidth()
-                                .clickable { model.screen = s.copy(file = file.path, line = m.line) }
+                                .clickable { s.shell.open(file.path, m.line) }
                                 .padding(horizontal = 16.dp, vertical = 8.dp)
                         ) {
                             Text("${file.path}:${m.line}", style = MaterialTheme.typography.bodySmall)
@@ -279,21 +281,48 @@ internal fun SearchScreen(model: AppModel, s: Screen.Files) {
 
 /** The host's run configurations and one run's output (v4 behaviour 20). */
 @Composable
-internal fun RunScreen(model: AppModel, project: RemoteProject) {
+internal fun RunScreen(model: AppModel, shell: Shell, project: RemoteProject) {
     val scope = rememberCoroutineScope()
-    var configs by remember(project) { mutableStateOf<RunConfigurations?>(null) }
-    var run by remember(project) { mutableStateOf<RemoteRun?>(null) }
+    val configs = shell.configs
+    val run = shell.run
     var output by remember(project) { mutableStateOf("") }
     var state by remember(project) { mutableStateOf("") }
     var report by remember(project) { mutableStateOf<TestReport?>(null) }
-    var mayRun by remember(project) { mutableStateOf(false) }
-    LaunchedEffect(project) {
-        mayRun = withContext(Dispatchers.IO) { project.rights().contains("run") }
-        configs = model.run { project.runConfigurations() }
+    val mayRun = "run" in shell.rights
+    LaunchedEffect(project) { model.run { project.runConfigurations() }?.let { shell.configs = it } }
+
+    suspend fun start(name: String) {
+        val started = model.run { project.startRun(name) } ?: return
+        shell.run = started
+        output = ""
+        report = null
+        state = "running"
+        while (true) {
+            val now = model.run(quiet = true) { started.output(500u) } ?: break
+            output = (output + now.stdout + now.stderr).takeLast(1 shl 20)
+            if (now.finished) {
+                state = now.exitCode?.let { "exited with $it" } ?: "ended"
+                break
+            }
+        }
+        if (state == "running") state = "lost; reconnect and look again"
+        // The report arrives right after the end of the output (v5 behaviour 31).
+        for (i in 0 until 10) {
+            if (state == "running") break
+            report = withContext(Dispatchers.IO) { started.testReport() }
+            if (report != null) break
+            delay(200)
+        }
+        shell.run = null
+    }
+    // The header's Run button; in `scope`, since clearing the wish ends this effect.
+    LaunchedEffect(shell.starting) {
+        val name = shell.starting ?: return@LaunchedEffect
+        shell.starting = null
+        scope.launch { start(name) }
     }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         Title("Run")
-        ErrorText(model)
         configs?.let { c ->
             if (!c.trusted) {
                 Text(
@@ -305,30 +334,7 @@ internal fun RunScreen(model: AppModel, project: RemoteProject) {
                 TextButton(
                     enabled = mayRun && run == null && !model.busy,
                     onClick = {
-                        scope.launch {
-                            val started = model.run { project.startRun(name) } ?: return@launch
-                            run = started
-                            output = ""
-                            report = null
-                            state = "running"
-                            while (true) {
-                                val now = model.run { started.output(500u) } ?: break
-                                output = (output + now.stdout + now.stderr).takeLast(1 shl 20)
-                                if (now.finished) {
-                                    state = now.exitCode?.let { "exited with $it" } ?: "ended"
-                                    break
-                                }
-                            }
-                            if (state == "running") state = "lost; reconnect and look again"
-                            // The report arrives right after the end of the output (v5 behaviour 31).
-                            for (i in 0 until 10) {
-                                if (state == "running") break
-                                report = withContext(Dispatchers.IO) { started.testReport() }
-                                if (report != null) break
-                                delay(200)
-                            }
-                            run = null
-                        }
+                        scope.launch { start(name) }
                     },
                 ) { Text(if (name in c.tests) "✓ $name (tests)" else name) }
             }
@@ -353,19 +359,16 @@ internal fun RunScreen(model: AppModel, project: RemoteProject) {
 
 /** Changed files and a commit (v4 behaviour 21), branches, fetch, pull and push (v5). */
 @Composable
-internal fun GitScreen(model: AppModel, project: RemoteProject) {
+internal fun GitScreen(model: AppModel, shell: Shell, project: RemoteProject) {
     val scope = rememberCoroutineScope()
     var status by remember(project) { mutableStateOf<GitStatus?>(null) }
     var message by remember(project) { mutableStateOf("") }
     var done by remember(project) { mutableStateOf<String?>(null) }
-    var mayCommit by remember(project) { mutableStateOf(false) }
-    LaunchedEffect(project) {
-        mayCommit = withContext(Dispatchers.IO) { project.rights().contains("vcs-write") }
-        status = model.run { project.gitStatus() }
-    }
+    val mayCommit = "vcs-write" in shell.rights
+    val shown = shell.tool == Tool.COMMIT
+    LaunchedEffect(project, shown) { if (shown) status = model.run { project.gitStatus() } }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        Title("Git")
-        ErrorText(model)
+        Title("Commit")
         status?.let { st ->
             Text("Branch ${st.branch ?: "(detached)"}", modifier = Modifier.padding(16.dp))
             if (st.files.isEmpty()) Text("No changes", modifier = Modifier.padding(horizontal = 16.dp))
@@ -394,6 +397,9 @@ internal fun GitScreen(model: AppModel, project: RemoteProject) {
             }
         }
         done?.let { Text("Committed $it", modifier = Modifier.padding(16.dp)) }
-        BranchesPanel(model, project) { status = model.run { project.gitStatus() } }
+        BranchesPanel(model, project) {
+            status = model.run { project.gitStatus() }
+            shell.load()
+        }
     }
 }

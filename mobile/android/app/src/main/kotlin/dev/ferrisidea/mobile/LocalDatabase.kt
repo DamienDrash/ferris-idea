@@ -12,9 +12,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -66,8 +64,7 @@ internal fun LocalDatabaseScreen(model: AppModel, project: LocalProject, path: S
     DisposableEffect(project, path) { onDispose { database?.close() } }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        Title(path)
-        ErrorText(model)
+        EditorBar(OpenFile(path))
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("Allow changes")

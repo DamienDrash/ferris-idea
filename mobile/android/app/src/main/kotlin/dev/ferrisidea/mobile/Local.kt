@@ -12,14 +12,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -89,34 +85,23 @@ internal fun LocalProjectsSection(model: AppModel) {
     }
 }
 
-/** A project on the phone: Files, Search and Run (v9 behaviour 60). */
+/** A project on the phone: Project, Search and Run (v9 behaviour 60). */
 @Composable
-internal fun LocalProjectScreen(model: AppModel, s: Screen.Local) {
-    Column(Modifier.fillMaxSize()) {
-        Box(Modifier.weight(1f)) {
-            when {
-                s.file != null && isDatabaseName(s.file) -> LocalDatabaseScreen(model, s.project, s.file)
-                s.file != null -> LocalEditorScreen(model, s.project, s.file, s.line)
-                s.tab == LocalTab.FILES -> LocalFolderScreen(model, s)
-                s.tab == LocalTab.SEARCH -> LocalSearchScreen(model, s)
-                else -> LocalRunScreen(model)
-            }
-        }
-        if (s.file == null) {
-            NavigationBar {
-                for (tab in LocalTab.entries) {
-                    NavigationBarItem(
-                        selected = s.tab == tab,
-                        onClick = { model.screen = s.copy(tab = tab, folders = listOf("")) },
-                        icon = {},
-                        label = { Text(tab.label) },
-                        modifier = Modifier.testTag("local-tab-${tab.name.lowercase()}"),
-                    )
-                }
-            }
+internal fun LocalProjectScreen(model: AppModel, s: Screen.Local) =
+    ProjectShell(
+        model,
+        s.shell,
+        { file ->
+            if (isDatabaseName(file.path)) LocalDatabaseScreen(model, s.project, file.path)
+            else LocalEditorScreen(model, s.shell, s.project, file)
+        },
+    ) { tool ->
+        when (tool) {
+            Tool.PROJECT -> LocalFolderScreen(model, s)
+            Tool.SEARCH -> LocalSearchScreen(model, s)
+            else -> LocalRunScreen(model, s.shell)
         }
     }
-}
 
 private sealed interface Ask {
     data object NewFile : Ask
@@ -134,7 +119,9 @@ private sealed interface Ask {
 @Composable
 private fun LocalFolderScreen(model: AppModel, s: Screen.Local) {
     val scope = rememberCoroutineScope()
-    val path = s.folders.last()
+    val shell = s.shell
+    val path = shell.folders.last()
+    val shown = shell.tool == Tool.PROJECT
     var entries by remember(s.project, path) { mutableStateOf<List<RemoteEntry>>(emptyList()) }
     var reloads by remember { mutableIntStateOf(0) }
     var query by remember(s.project) { mutableStateOf("") }
@@ -145,8 +132,8 @@ private fun LocalFolderScreen(model: AppModel, s: Screen.Local) {
     var menu by remember { mutableStateOf<String?>(null) }
     var adding by remember { mutableStateOf(false) }
 
-    LaunchedEffect(s.project, path, reloads) {
-        model.run { s.project.list(path) }?.let { entries = it }
+    LaunchedEffect(s.project, path, reloads, shown) {
+        if (shown) model.run { s.project.list(path) }?.let { entries = it }
     }
     LaunchedEffect(query) {
         found = if (query.isEmpty()) null else withContext(Dispatchers.IO) { s.project.findFiles(query) }
@@ -163,7 +150,7 @@ private fun LocalFolderScreen(model: AppModel, s: Screen.Local) {
     }
 
     Column(Modifier.fillMaxSize()) {
-        Title(if (path.isEmpty()) s.name else path) {
+        Title(if (path.isEmpty()) "Project" else path) {
             Row {
                 Box {
                     TextButton(onClick = { adding = true }, Modifier.testTag("local-new")) { Text("New") }
@@ -176,10 +163,8 @@ private fun LocalFolderScreen(model: AppModel, s: Screen.Local) {
                         )
                     }
                 }
-                if (path.isEmpty()) TextButton(onClick = { model.closeLocal() }) { Text("Close") }
             }
         }
-        ErrorText(model)
         if (path.isEmpty()) {
             OutlinedTextField(
                 query,
@@ -190,21 +175,21 @@ private fun LocalFolderScreen(model: AppModel, s: Screen.Local) {
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).testTag("find-file"),
             )
         }
-        val shown = found
+        val matching = found
         LazyColumn(Modifier.fillMaxSize().testTag("local-entries")) {
-            if (shown != null && query.isNotEmpty()) {
-                items(shown.files, key = { it.path }) { file ->
-                    EntryRow(file.path, Modifier.fillMaxWidth().clickable { model.screen = s.copy(file = file.path) })
+            if (matching != null && query.isNotEmpty()) {
+                items(matching.files, key = { it.path }) { file ->
+                    EntryRow(file.path, Modifier.fillMaxWidth().clickable { shell.open(file.path) })
                     HorizontalDivider()
                 }
-                if (shown.truncated) item { Text("Stopped after 20,000 files", Modifier.padding(16.dp)) }
+                if (matching.truncated) item { Text("Stopped after 20,000 files", Modifier.padding(16.dp)) }
             } else {
                 items(entries, key = { it.path }) { entry ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         val open: (() -> Unit)? =
                             when (entry.kind) {
-                                EntryKind.DIRECTORY -> { -> model.screen = s.copy(folders = s.folders + entry.path) }
-                                EntryKind.FILE -> { -> model.screen = s.copy(file = entry.path) }
+                                EntryKind.DIRECTORY -> { -> shell.folders += entry.path }
+                                EntryKind.FILE -> { -> shell.open(entry.path) }
                                 EntryKind.LINK -> null
                             }
                         EntryRow(
@@ -333,7 +318,6 @@ private fun LocalSearchScreen(model: AppModel, s: Screen.Local) {
 
     Column(Modifier.fillMaxSize()) {
         Title("Search")
-        ErrorText(model)
         Column(Modifier.padding(horizontal = 16.dp)) {
             OutlinedTextField(
                 query,
@@ -344,8 +328,7 @@ private fun LocalSearchScreen(model: AppModel, s: Screen.Local) {
                 modifier = Modifier.fillMaxWidth().testTag("local-query"),
             )
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(matchCase, { matchCase = it })
-                Text("Match case", Modifier.weight(1f))
+                CheckRow("Match case", matchCase, { matchCase = it }, Modifier.weight(1f))
                 Button(onClick = { done = null; scope.launch { search() } }, enabled = query.isNotEmpty()) {
                     Text("Find")
                 }
@@ -366,7 +349,7 @@ private fun LocalSearchScreen(model: AppModel, s: Screen.Local) {
                     items(file.matches) { m ->
                         Column(
                             Modifier.fillMaxWidth()
-                                .clickable { model.screen = s.copy(file = file.path, line = m.line) }
+                                .clickable { s.shell.open(file.path, m.line) }
                                 .padding(horizontal = 16.dp, vertical = 8.dp)
                         ) {
                             Text("${file.path}:${m.line}", style = MaterialTheme.typography.bodySmall)
@@ -425,12 +408,12 @@ private fun LocalSearchScreen(model: AppModel, s: Screen.Local) {
  * is a paired computer (v9 behaviour 60).
  */
 @Composable
-private fun LocalRunScreen(model: AppModel) {
+private fun LocalRunScreen(model: AppModel, shell: Shell) {
     Column(Modifier.fillMaxSize()) {
         Title("Run")
         Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("This version of the app runs no code on the phone. Run, test and debug the project on a paired computer.")
-            Button(onClick = { model.closeLocal() }) { Text("Choose a paired computer") }
+            Button(onClick = { shell.leave { model.leaveProject {} } }) { Text("Choose a paired computer") }
         }
     }
 }

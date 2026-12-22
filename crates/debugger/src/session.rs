@@ -786,6 +786,23 @@ pub struct Frame {
     pub deemphasized: bool,
 }
 
+/// The frames of a `stackTrace` answer.
+pub fn parse_frames(body: &Value) -> Vec<Frame> {
+    body["stackFrames"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|f| Frame {
+            id: f["id"].as_i64().unwrap_or_default(),
+            name: f["name"].as_str().unwrap_or_default().to_owned(),
+            path: f["source"]["path"].as_str().map(PathBuf::from),
+            line: f["line"].as_i64().unwrap_or_default(),
+            deemphasized: f["presentationHint"] == "subtle"
+                || f["source"]["presentationHint"] == "deemphasize",
+        })
+        .collect()
+}
+
 /// The variables of a `variables` answer and the references of those marked lazy.
 pub fn parse_variables(body: &Value) -> (Vec<Variable>, Vec<i64>) {
     let mut lazy = Vec::new();
@@ -2426,19 +2443,7 @@ impl DebugSession {
         let body = self
             .client
             .request("stackTrace", json!({"threadId": thread_id}), REQUEST)?;
-        Ok(body["stackFrames"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .map(|f| Frame {
-                id: f["id"].as_i64().unwrap_or_default(),
-                name: f["name"].as_str().unwrap_or_default().to_owned(),
-                path: f["source"]["path"].as_str().map(PathBuf::from),
-                line: f["line"].as_i64().unwrap_or_default(),
-                deemphasized: f["presentationHint"] == "subtle"
-                    || f["source"]["presentationHint"] == "deemphasize",
-            })
-            .collect())
+        Ok(parse_frames(&body))
     }
 
     /// Scopes of a frame as (name, variables reference).

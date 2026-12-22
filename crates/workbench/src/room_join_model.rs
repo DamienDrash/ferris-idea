@@ -202,8 +202,13 @@ pub fn ago(end: u64, now: u64) -> String {
     }
 }
 
-/// The capitalised role (`Editor`).
+/// The capitalised role (`Editor`) a link of `role` admits with: a link of an earlier version may
+/// still say `runner` or `admin`, which no link hands out (`SPEC-0323` v24 behaviour 101).
 fn role_label(role: &str) -> String {
+    let role = match role {
+        "runner" | "admin" => "editor",
+        other => other,
+    };
     let mut c = role.chars();
     c.next()
         .map(|f| f.to_uppercase().collect::<String>() + c.as_str())
@@ -460,7 +465,7 @@ mod tests {
         );
         assert_eq!(
             (get("Project"), get("Role")),
-            ("/srv/app".into(), "Runner".into())
+            ("/srv/app".into(), "Editor".into())
         );
         assert!(get("Pasted").ends_with("#••••cdef"));
         assert!(rows.iter().all(|(_, v)| !v.contains(SECRET)));

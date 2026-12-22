@@ -27,6 +27,7 @@ use zeroize::Zeroizing;
 
 use crate::assets;
 use crate::http::{self, Head, HeadError};
+use crate::oidc;
 use crate::passkey::{self, Answer};
 use crate::ticket::{self, Tickets};
 use crate::tls::{normalize_authority, normalize_origin};
@@ -416,7 +417,15 @@ impl Inner {
         // A session the people store no longer carries starts and completes no registration
         // (behaviours 13, 17, 22), also when no live connection looks at the store.
         (door.review)();
-        match routes.answer(&head.path, body, cookie, &ip.to_string(), unix_now()) {
+        let answer = routes.answer(&head.path, body, cookie, &ip.to_string(), unix_now());
+        self.http_answer(answer, ip, passkey::action(&head.path))
+    }
+
+    /// The HTTP answer of a sign-in route; a refusal counts as a failure of the address and gets
+    /// an audit record of `action` with its reason.
+    fn http_answer(&self, answer: Answer, ip: IpAddr, action: &str) -> Vec<u8> {
+        let strict = self.strict;
+        match answer {
             Answer::Json(v) => http::response(
                 "200 OK",
                 "application/json",
@@ -432,7 +441,7 @@ impl Inner {
             ),
             Answer::Refused(reason) => {
                 self.record_failure(ip);
-                self.refused(passkey::action(&head.path), &reason, ip);
+                self.refused(action, &reason, ip);
                 not_authenticated(strict)
             }
             Answer::Unrecorded => {
@@ -447,7 +456,7 @@ impl Inner {
             Answer::TooMany(first) => {
                 if first {
                     let reason = "too many sign-in starts in a minute";
-                    self.refused(passkey::action(&head.path), reason, ip);
+                    self.refused(action, reason, ip);
                 }
                 http::response(
                     "429 Too Many Requests",
@@ -463,6 +472,76 @@ impl Inner {
     fn refused(&self, action: &str, reason: &str, ip: IpAddr) {
         if let Some(door) = &self.signed_in {
             door.refused(action, reason, &ip.to_string());
+        }
+    }
+
+    fn providers(&self) -> Option<&oidc::Providers> {
+        self.signed_in.as_ref()?.oidc.as_deref()
+    }
+
+    /// `POST /auth/status`: the providers a person can sign in with, and whether the browser's
+    /// session cookie is live. Asking is no sign-in attempt and no use of the session.
+    fn status_answer(&self, head: &Head) -> Vec<u8> {
+        let signed_in = head
+            .header("cookie")
+            .and_then(crate::signed_in::session_cookie)
+            .zip(self.signed_in.as_ref())
+            .is_some_and(|(c, door)| door.keeps(&SessionRef::of(c), false, unix_now()));
+        let ids = self.providers().map_or_else(Vec::new, |p| p.ids());
+        let body = json!({"providers": ids, "signed_in": signed_in}).to_string();
+        http::response("200 OK", "application/json", body.as_bytes(), self.strict)
+    }
+
+    /// `POST /auth/oidc/start` (`SPEC-0385` behaviour 5); 502 when the provider gives no usable
+    /// discovery document, with the reason on the server's standard error only.
+    async fn oidc_start(&self, body: &[u8], ip: IpAddr) -> Vec<u8> {
+        let text = "text/plain; charset=utf-8";
+        let Some(providers) = self.providers() else {
+            return http::response("404 Not Found", text, b"refused", self.strict);
+        };
+        match providers.start(body, &ip.to_string(), unix_now()).await {
+            Ok(answer) => self.http_answer(answer, ip, oidc::ACTION),
+            Err(reason) => {
+                eprintln!("ferris-idea serve: no sign-in: {reason}");
+                self.audit(ip, "oidc_unavailable");
+                http::response("502 Bad Gateway", text, b"refused", self.strict)
+            }
+        }
+    }
+
+    /// `GET /auth/oidc/callback` (`SPEC-0385` behaviours 6 to 9): the session cookie and the way
+    /// back to the page, or a page that says nobody was signed in.
+    async fn oidc_callback(&self, head: &Head, query: &str, ip: IpAddr) -> Vec<u8> {
+        let page = "text/html; charset=utf-8";
+        let Some(providers) = self.providers() else {
+            return http::response("404 Not Found", page, b"not found", self.strict);
+        };
+        let gone = oidc::binding_gone();
+        let done = providers
+            .callback(query, head.header("cookie"), &ip.to_string(), unix_now())
+            .await;
+        match done {
+            Ok(cookie) => {
+                let fields = [
+                    ("Location", "/"),
+                    ("Set-Cookie", cookie.as_str()),
+                    ("Set-Cookie", gone.as_str()),
+                ];
+                http::response_with("303 See Other", page, &fields, b"", self.strict)
+            }
+            Err(refusal) => {
+                self.record_failure(ip);
+                self.refused(oidc::ACTION, &refusal.reason, ip);
+                let body = oidc::refusal_page(refusal.code.as_deref());
+                let fields = [("Set-Cookie", gone.as_str())];
+                http::response_with(
+                    "401 Unauthorized",
+                    page,
+                    &fields,
+                    body.as_bytes(),
+                    self.strict,
+                )
+            }
         }
     }
 
@@ -500,7 +579,7 @@ impl Inner {
     }
 }
 
-fn unix_now() -> u64 {
+pub(crate) fn unix_now() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs())
@@ -552,15 +631,20 @@ async fn handle(
         return;
     }
     if !head.is_upgrade() {
-        let bytes = match assets::lookup(&head.path) {
-            Some(a) => http::response_with(
+        let callback = head
+            .path
+            .split_once('?')
+            .filter(|(path, _)| *path == oidc::CALLBACK);
+        let bytes = match (callback, assets::lookup(&head.path)) {
+            (Some((_, query)), _) => inner.oidc_callback(&head, query, peer.ip()).await,
+            (None, Some(a)) => http::response_with(
                 "200 OK",
                 a.content_type,
                 &[("ETag", &a.etag)],
                 &a.body,
                 inner.strict,
             ),
-            None => http::response(
+            (None, None) => http::response(
                 "404 Not Found",
                 "text/plain; charset=utf-8",
                 b"not found",
@@ -659,15 +743,16 @@ async fn ticket_answer<S: AsyncRead + Unpin>(
     let strict = inner.strict;
     let plain =
         |status: &str| http::response(status, "text/plain; charset=utf-8", b"refused", strict);
-    if head.path != "/ticket" && !passkey::is_route(&head.path) {
+    let known = ["/ticket", oidc::START, oidc::STATUS].contains(&head.path.as_str());
+    if !known && !passkey::is_route(&head.path) {
         return plain("404 Not Found");
     }
     if !inner.check_origin(head) {
-        if passkey::is_route(&head.path) {
-            let reason = "the request comes from another origin";
-            inner.refused(passkey::action(&head.path), reason, ip);
-        } else {
-            inner.audit(ip, "origin_refused");
+        let reason = "the request comes from another origin";
+        match head.path.as_str() {
+            path if passkey::is_route(path) => inner.refused(passkey::action(path), reason, ip),
+            oidc::START => inner.refused(oidc::ACTION, reason, ip),
+            _ => inner.audit(ip, "origin_refused"),
         }
         return plain("403 Forbidden");
     }
@@ -703,8 +788,11 @@ async fn ticket_answer<S: AsyncRead + Unpin>(
                 return not_authenticated(strict);
             }
         };
-    if head.path != "/ticket" {
-        return inner.passkey_answer(head, &body, ip);
+    match head.path.as_str() {
+        "/ticket" => {}
+        oidc::STATUS => return inner.status_answer(head),
+        oidc::START => return inner.oidc_start(&body, ip).await,
+        _ => return inner.passkey_answer(head, &body, ip),
     }
     let credential = serde_json::from_slice::<Value>(&body).ok().and_then(|v| {
         v["credential"]

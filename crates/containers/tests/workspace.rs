@@ -2,6 +2,8 @@
 //! fake Engine API, and every way in which it is not started.
 #![cfg(unix)]
 
+mod common;
+
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -38,6 +40,7 @@ fn setup(tag: &str) -> Setup {
     let dir = PathBuf::from(format!("/tmp/idp-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("shop/.devcontainer")).unwrap();
+    common::own(&dir.join("shop"));
     let engine = FakeEngine::start(&dir.join("d.sock")).unwrap();
     engine.workspaces();
     let host = DockerHost::Unix(engine.socket.clone());
@@ -58,7 +61,14 @@ fn private(entries: &[(&str, u16)]) -> Network {
     let mut secrets = SecretFiles::default();
     secrets.add("npmrc", VALUE.into()).unwrap();
     secrets.add("oidc/aws", b"x".to_vec()).unwrap();
-    let p = Private::new(WS, egress.collect(), Some(&image()), secrets).unwrap();
+    let p = Private::new(
+        WS,
+        egress.collect(),
+        Some(&image()),
+        secrets,
+        common::inner(),
+    )
+    .unwrap();
     Network::Private(p.ready_within(Duration::from_millis(300)))
 }
 
@@ -80,7 +90,7 @@ fn nothing_left(s: &Setup, why: &str) {
 fn a_workspace_starts_behind_its_gateway() {
     let s = setup("ok");
     let p = workspace(&s.dir, FILE);
-    let started = up(&s.host, &p, Isolation::Prefer, &private(&[HUB])).unwrap();
+    let started = up(&s.host, &p, Isolation::Container, &private(&[HUB])).unwrap();
     assert!(started.network_isolated);
     let net = started.private_network.unwrap();
     assert_eq!((net.network.as_str(), net.egress_entries), (NET, 1));
@@ -126,7 +136,7 @@ fn a_workspace_starts_behind_its_gateway() {
     assert!(at("head -c") < at("echo made"));
 
     // A second start is fresh; stopping removes the container, the gateway and the network.
-    up(&s.host, &p, Isolation::Prefer, &private(&[HUB])).unwrap();
+    up(&s.host, &p, Isolation::Container, &private(&[HUB])).unwrap();
     assert_eq!(s.engine.running_made().len(), 2);
     assert!(down(&s.host, &p).unwrap());
     nothing_left(&s, "after down");
@@ -168,7 +178,7 @@ fn a_wrong_answer_of_the_engine_ends_the_start() {
         let s = setup(&format!("f{n}"));
         let p = workspace(&s.dir, FILE);
         s.engine.misbehave(fault);
-        let e = up(&s.host, &p, Isolation::Prefer, &private(&[HUB]))
+        let e = up(&s.host, &p, Isolation::Container, &private(&[HUB]))
             .unwrap_err()
             .to_string();
         assert!(e.contains(says), "{fault}: {e}");
@@ -187,14 +197,21 @@ fn a_wrong_answer_of_the_engine_ends_the_start() {
         );
         // The next start of a healthy engine works: nothing is in its way.
         s.engine.misbehave("");
-        up(&s.host, &p, Isolation::Prefer, &private(&[HUB])).unwrap();
+        up(&s.host, &p, Isolation::Container, &private(&[HUB])).unwrap();
         let _ = std::fs::remove_dir_all(&s.dir);
     }
 }
 
 #[test]
 fn without_the_servers_settings_nothing_starts_or_nothing_is_claimed() {
-    let none = Private::new(WS, Vec::new(), None, SecretFiles::default()).unwrap_err();
+    let none = Private::new(
+        WS,
+        Vec::new(),
+        None,
+        SecretFiles::default(),
+        common::inner(),
+    )
+    .unwrap_err();
     assert!(
         none.to_string()
             .contains("workspaces.gateway_image is not set"),
@@ -205,9 +222,19 @@ fn without_the_servers_settings_nothing_starts_or_nothing_is_claimed() {
         Vec::new(),
         Some("ghcr.io/a/b:1"),
         SecretFiles::default(),
+        common::inner(),
     );
     assert!(moved.unwrap_err().to_string().contains("pinned by digest"));
-    assert!(Private::new("../x", Vec::new(), Some(&image()), SecretFiles::default()).is_err());
+    assert!(
+        Private::new(
+            "../x",
+            Vec::new(),
+            Some(&image()),
+            SecretFiles::default(),
+            common::inner()
+        )
+        .is_err()
+    );
 
     // A local dev container: as before, on `bridge`, with its ports, and it says so.
     let s = setup("open");
@@ -243,7 +270,7 @@ fn a_plan_with_credentials_or_a_mount_over_the_secrets_is_refused_first() {
         ),
     ] {
         let p = workspace(&s.dir, text);
-        let e = up(&s.host, &p, Isolation::Prefer, &private(&[HUB]))
+        let e = up(&s.host, &p, Isolation::Container, &private(&[HUB]))
             .unwrap_err()
             .to_string();
         assert!(e.contains(says) && !e.contains("abc"), "{e}");
@@ -265,7 +292,7 @@ fn more_rights_are_refused_by_name_before_anything_is_touched() {
         (r#""securityOpt": ["seccomp=unconfined"]"#, "securityOpt"),
     ] {
         let p = workspace(&s.dir, &format!(r#"{{"image": "PINNED", {more}}}"#));
-        let e = up(&s.host, &p, Isolation::Prefer, &private(&[HUB])).unwrap_err();
+        let e = up(&s.host, &p, Isolation::Container, &private(&[HUB])).unwrap_err();
         assert!(
             matches!(&e, UpError::Refused(r) if r.len() == 1 && r[0].property == name),
             "{more}: {e}"
@@ -276,7 +303,7 @@ fn more_rights_are_refused_by_name_before_anything_is_touched() {
         (false, true, "no-new-privileges"),
     ] {
         let p = workspace(&s.dir, FILE).with_switches(Switches { debugger, sudo });
-        let e = up(&s.host, &p, Isolation::Prefer, &private(&[HUB]))
+        let e = up(&s.host, &p, Isolation::Container, &private(&[HUB]))
             .unwrap_err()
             .to_string();
         assert!(e.contains(says), "{e}");
@@ -296,7 +323,7 @@ fn an_image_without_a_digest_is_refused_before_anything_is_touched() {
     ] {
         s.engine.has_image(image);
         let p = workspace(&s.dir, &format!(r#"{{"image": "{image}"}}"#));
-        let e = up(&s.host, &p, Isolation::Prefer, &private(&[HUB]))
+        let e = up(&s.host, &p, Isolation::Container, &private(&[HUB]))
             .unwrap_err()
             .to_string();
         assert!(e.contains("not pinned by its digest"), "{image}: {e}");
@@ -310,7 +337,7 @@ fn images_come_only_from_listed_registries() {
     let s = setup("reg");
     let try_with = |image: &str, list: &[(&str, u16)]| {
         let p = workspace(&s.dir, &format!(r#"{{"image": "{image}"}}"#));
-        up(&s.host, &p, Isolation::Prefer, &private(list)).map_err(|e| e.to_string())
+        up(&s.host, &p, Isolation::Container, &private(list)).map_err(|e| e.to_string())
     };
     let e = try_with("PINNED", &[]).unwrap_err();
     assert!(
@@ -364,7 +391,7 @@ fn a_build_or_feature_is_refused_under_isolation() {
             p = p.with_registries(&["ghcr.io/devcontainers/features".to_owned()]);
         }
         assert!(p.can_start(), "{what}: {:?}", p.refused);
-        let e = up(&s.host, &p, Isolation::Prefer, &private(&[HUB])).unwrap_err();
+        let e = up(&s.host, &p, Isolation::Container, &private(&[HUB])).unwrap_err();
         assert!(
             matches!(e, UpError::NoBuildUnderIsolation(_)),
             "{what}: {e}"
@@ -395,7 +422,7 @@ fn a_failing_command_leaves_a_stopped_container() {
         &s.dir,
         r#"{"image": "PINNED", "postCreateCommand": "exit 3"}"#,
     );
-    let e = up(&s.host, &p, Isolation::Prefer, &private(&[HUB])).unwrap_err();
+    let e = up(&s.host, &p, Isolation::Container, &private(&[HUB])).unwrap_err();
     assert!(matches!(e, UpError::Step { .. }), "{e}");
     nothing_left(&s, "after the failing command");
     let all = s.host.containers().unwrap();
@@ -410,7 +437,7 @@ fn a_failing_command_leaves_a_stopped_container() {
 fn a_part_that_cannot_be_removed_is_reported() {
     let s = setup("stuck");
     let p = workspace(&s.dir, FILE);
-    up(&s.host, &p, Isolation::Prefer, &private(&[HUB])).unwrap();
+    up(&s.host, &p, Isolation::Container, &private(&[HUB])).unwrap();
     s.engine.misbehave("the gateway cannot be removed");
     let e = down(&s.host, &p).unwrap_err().to_string();
     assert!(e.contains("removal failed"), "{e}");
@@ -419,7 +446,7 @@ fn a_part_that_cannot_be_removed_is_reported() {
     let s = setup("stuck2");
     let p = workspace(&s.dir, &FILE.replace("echo made", "exit 3"));
     s.engine.misbehave("the gateway cannot be removed");
-    let e = up(&s.host, &p, Isolation::Prefer, &private(&[HUB]))
+    let e = up(&s.host, &p, Isolation::Container, &private(&[HUB]))
         .unwrap_err()
         .to_string();
     assert!(

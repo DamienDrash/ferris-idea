@@ -202,7 +202,7 @@ impl SettingsView {
                     .flex()
                     .items_center()
                     .rounded(px(4.))
-                    .when(on, |d| d.bg(c(p.tree_selection)))
+                    .when(on, |d| d.bg(c(p.tree_selection)).child(self.row_in_view()))
                     .when(!on, |d| d.hover(|s| s.bg(c(p.tree_hover))))
                     .child(div().flex_1().min_w_0().truncate().child(r.clone()))
                     .semantics(person(

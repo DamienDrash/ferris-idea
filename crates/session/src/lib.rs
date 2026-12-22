@@ -11,6 +11,7 @@
 
 pub mod audit_sink;
 pub mod backend;
+pub(crate) mod beneath;
 pub mod client;
 pub mod docs;
 pub mod events;
@@ -26,6 +27,7 @@ pub mod room;
 pub mod rpc;
 pub mod testing;
 pub mod transport;
+mod watch;
 pub mod workspaces;
 
 pub use backend::{

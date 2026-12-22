@@ -14,14 +14,15 @@ use gpui::{AnyElement, Context, FocusHandle, KeyDownEvent, Window, div, prelude:
 
 use super::{WorkbenchView, c};
 use crate::pair_device_model::{
-    NETWORK_WARNING, PairBridge, PairModel, Step, network_address, right_line,
+    NETWORK_WARNING, PairBridge, PairModel, Step, network_address, right_line, take_held_note,
 };
 use crate::palette::Palette;
 use crate::semantics::{Annotated, AxAction, Role, Semantics};
 
-/// Why the window offers no pairing for a project it does not serve itself (behaviour 1).
-pub const NOT_IN_PROCESS: &str = "Pair a device needs a local project opened through the \
-     in-process backend (Settings › Appearance & Behavior › System Settings).";
+/// Why the window offers no pairing for a project it does not serve itself (behaviour 1; v1.4:
+/// no longer the setting SPEC-0317 v19 removed).
+pub const NOT_IN_PROCESS: &str = "This window has no project of this computer to pair a device \
+     with; open the folder with File › Open.";
 /// The same for a project another machine serves.
 pub const SERVED_ELSEWHERE: &str =
     "This project is served by another machine; pair with that machine.";
@@ -92,7 +93,17 @@ impl WorkbenchView {
             live.with(|l| l.stop_access(ACCESS_OFF));
             self.status = Some("Remote access is off; device sessions were closed.".into());
         }
+        self.tell_held_address(cx);
         cx.notify();
+    }
+
+    /// Says that a stop could not free its address, of this window or of one that has closed
+    /// (behaviour 12a). As a failure it stays in the Notifications window.
+    pub(super) fn tell_held_address(&mut self, cx: &mut Context<Self>) {
+        if let Some(note) = take_held_note() {
+            self.status = Some(note);
+            cx.notify();
+        }
     }
 
     /// Ticks or clears *Reachable from the network* (behaviour 3).

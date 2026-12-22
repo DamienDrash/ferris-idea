@@ -465,7 +465,9 @@ impl AuditLog {
                     segment: n,
                 },
                 segment_day: now / 86_400,
-                segment_bytes: 0,
+                segment_bytes: std::fs::metadata(segment_path(&self.dir, n))
+                    .map_err(io)?
+                    .len(),
                 since_anchor: 0,
                 anchored_at: now,
             }),
@@ -538,14 +540,39 @@ impl AuditLog {
     /// Appends `record` at `now` (Unix seconds) and answers the new head (behaviours 33–35).
     pub fn append(&self, record: Record, now: u64) -> Result<Head, IdentityError> {
         let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        // Another process of the same state folder may append too (a device action of the
+        // command line beside a running listener): one writer at a time, and a log the other one
+        // wrote to since is read again, so no sequence number is given twice.
+        let _writer = self.writer_lock()?;
         let mut st = match guard.take() {
-            Some(st) => st,
-            None => self.load(now)?,
+            Some(st) if !self.written_elsewhere(&st) => st,
+            _ => self.load(now)?,
         };
         // A failed write leaves no state behind: the next record verifies the log again.
         let head = self.write(&mut st, record, now)?;
         *guard = Some(st);
         Ok(head)
+    }
+
+    /// The lock beside the log's folder, held while a record is written; beside it, not in it,
+    /// because a log with a finding moves aside whole (behaviour 38).
+    fn writer_lock(&self) -> Result<std::fs::File, IdentityError> {
+        let mut name = self.dir.file_name().unwrap_or_default().to_os_string();
+        name.push(".lock");
+        let path = self.dir.with_file_name(name);
+        if let Some(parent) = path.parent() {
+            private::create_dir_all(parent).map_err(io)?;
+        }
+        let file = private::append(&path).map_err(io)?;
+        file.lock().map_err(io)?;
+        Ok(file)
+    }
+
+    /// Whether the log on disk is no longer where `st` left it.
+    fn written_elsewhere(&self, st: &State) -> bool {
+        let last = segments(&self.dir).ok().and_then(|s| s.last().copied());
+        let bytes = std::fs::metadata(segment_path(&self.dir, st.head.segment)).map(|m| m.len());
+        last != Some(st.head.segment) || bytes.ok() != Some(st.segment_bytes)
     }
 
     fn write(&self, st: &mut State, mut record: Record, now: u64) -> Result<Head, IdentityError> {

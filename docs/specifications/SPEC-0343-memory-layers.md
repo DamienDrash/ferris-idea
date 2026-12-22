@@ -1,6 +1,9 @@
 # SPEC-0343: Memory layers for agents
 
-- **Version:** 8 · **Date:** 2026-12-21 (v8: the team layer in the Memory tool window, ROADMAP
+- **Version:** 9 · **Date:** 2026-12-21 (v9: a team entry is never passed on as the person's:
+  context packs say "by a team member", the graph's actor for it is the tool `team memory`, a node
+  the person confirmed stays confirmed while the entry says the same, and an edit where the
+  workspace is not trusted keeps the trust the file holds; behaviours 25, 29, 23a, AK-14; 2026-12-21 v8: the team layer in the Memory tool window, ROADMAP
   M14.6: a Team heading between Project and User, the team trust and "by a team member" for what
   the file holds as the person's, Delete declaring `write`, Edit and Save as for the other layers,
   and *Confirm for the team* in place of *Confirm as mine*; the window reads the team layer with
@@ -231,8 +234,9 @@ shared through the project (ROADMAP M6.15) and the link to the knowledge graph (
     owner-only, since it is meant to be shared. [GEN]
 25. **Origin.** An entry names its author as `user` or `agent` with the agent's client name and
     version (behaviour 2); nothing else about a person — no login, name, machine, address or
-    participant id — is written. A name the writer chooses to show comes with the window's part.
-    [SPEC-0323 v2 AK-15, GEN]
+    participant id — is written. **(v9)** Because the file's `user` may be anyone of the team, such
+    an entry is never passed on as the person's: context packs (behaviour 10a) say "by a team
+    member" as the window does (behaviour 23a). [SPEC-0323 v2 AK-15, GEN]
 26. **Trust when read.** The file can be changed by anyone who can change the project, so what it
     claims is never taken as the person's word: an entry it holds as `user` is read with the trust
     **team** (a member of the team wrote or confirmed it, not necessarily the person at this
@@ -254,7 +258,10 @@ shared through the project (ROADMAP M6.15) and the link to the knowledge graph (
 29. **Knowledge graph.** Team entries become `memory` nodes as project entries do (behaviour 13a,
     SPEC-0372 behaviour 27) with the key `team/<id>`, the source `memory:<id>` and the trust
     `team` → `inferred`, `agent` → `inferred`, `untrusted` → `untrusted`: what another member
-    wrote is never `confirmed` until the person confirms the node in the Knowledge window. [GEN]
+    wrote is never `confirmed` until the person confirms the node in the Knowledge window.
+    **(v9)** The actor of an entry the file holds as `user` is the tool `team memory`, not the
+    person. A node the person confirmed stays `confirmed` in a trusted workspace while the entry
+    says the same (text, end of validity); a changed entry is `inferred` again. [GEN]
 23a. **(v8) In the Memory tool window.** The window reads the team layer as recall does
     (behaviours 26, 27), with the trust of the workspace (SPEC-0278): its entries stand under the
     heading **Team** between Project and User, with their count, newest change first, and the
@@ -264,7 +271,8 @@ shared through the project (ROADMAP M6.15) and the link to the knowledge graph (
     trusted every team entry reads `untrusted` in the warning colour. **Delete** of a team entry
     deletes it from the team file and declares `write`, like `memory_forget` of a team id
     (behaviour 28); **Edit** and **Save** are the person's (`decision`) as in behaviour 18a and keep
-    author and trust. In place of *Confirm as mine* a team entry an agent wrote offers **Confirm
+    author and trust; **(v9)** also in a workspace that is not trusted they keep the trust the
+    file holds, so one checkout's view never lowers an entry for the rest of the team. In place of *Confirm as mine* a team entry an agent wrote offers **Confirm
     for the team** (`decision`, test id `memory-confirm-<id>`): through behaviour 11a the file then
     holds it as a member's (`by` and `trust` `user`, no agent, its source kept), it reads `team`
     and "by a team member" again, and the window says "Confirmed t… for the team"; an entry a
@@ -370,6 +378,11 @@ shared through the project (ROADMAP M6.15) and the link to the knowledge graph (
   `crates/workbench/src/memory_model.rs`: `a_team_entry_is_by_a_team_member` (behaviour 23a).
 - **AK-12 (v7)** The room shares the team file and nothing else of `.ferris-idea/`: SPEC-0323 v14
   AK-48.
+- **AK-14 (v9)** `crates/core/tests/it/memory.rs`: `a_team_entry_is_never_the_persons`: a context
+  pack says "by a team member" and not "by you" for an entry the file holds as `user`; its node's
+  actor is the tool `team memory`; a node the person confirmed stays confirmed through a sync of
+  the same entry and is `inferred` again once the text changes; an edit in a workspace that is
+  not trusted reads `untrusted` there and keeps `trust = "user"` in the file.
 
 ## Out of scope
 Changing kind, tags and validity in the window (the store's change allows it; the window edits

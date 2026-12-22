@@ -1498,7 +1498,8 @@ impl WorkbenchView {
         let Some(language) = ferris_idea_languages::LanguageId::detect(&here.path) else {
             return;
         };
-        if self.remote_ask(&here.path).is_some() {
+        // A document of a `local://` folder is a file here (`SPEC-0317` v25 detail 28).
+        if self.host_ask(&here.path).is_some() {
             self.status = Some("Quick Definition is not available for a remote document".into());
             cx.notify();
             return;
@@ -1647,7 +1648,8 @@ impl WorkbenchView {
     }
 
     /// The active file when Go to Test and Go to Related can ask about it: a file of this
-    /// project on this machine. Says why not in the status line.
+    /// project on this machine, a document of a `local://` folder included (`SPEC-0317` v25
+    /// detail 28). Says why not in the status line.
     pub(super) fn local_project_file(
         &mut self,
         what: &str,
@@ -1658,7 +1660,7 @@ impl WorkbenchView {
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
-        if self.remote_ask(&path).is_some() {
+        if self.host_ask(&path).is_some() {
             self.status = Some(format!("{what} is not available for a remote document"));
             cx.notify();
             return None;

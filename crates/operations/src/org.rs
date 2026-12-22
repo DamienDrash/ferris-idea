@@ -111,6 +111,36 @@ pub enum PublicUrls {
     Verified,
 }
 
+/// What a person may do at most, in rising order (behaviour 50). A role that only comments counts
+/// as [`Role::Viewer`] here.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Default)]
+pub enum Role {
+    /// Reads (the default).
+    #[default]
+    Viewer,
+    /// Also changes files.
+    Editor,
+    /// Also starts workspaces and runs programs.
+    Runner,
+    /// Everything, sharing and roles included.
+    Admin,
+}
+
+impl Role {
+    /// Every role, lowest first.
+    pub const ALL: [Self; 4] = [Self::Viewer, Self::Editor, Self::Runner, Self::Admin];
+
+    /// The role's name in the configuration.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Viewer => "viewer",
+            Self::Editor => "editor",
+            Self::Runner => "runner",
+            Self::Admin => "admin",
+        }
+    }
+}
+
 /// Monthly compute budgets (behaviour 20); `None` is no limit (stage 1 only).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct Budgets {

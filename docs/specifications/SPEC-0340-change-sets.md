@@ -1,6 +1,9 @@
 # SPEC-0340: Change sets as the unit of an agent's work
 
-- **Version:** 7.1 · **Date:** 2026-12-20 (v7.1: the attribution records are written under a
+- **Version:** 9 · **Date:** 2026-12-21 (v9: the line authors in the editor's annotation column,
+  ROADMAP M11.5; behaviours 67–70, AK-19 and AK-20; v8: the hybrid-mode switch in the Change Sets tool
+  window, with Allow runs, the person's only way to turn it off or allow runs without a
+  question, ROADMAP M11.5; behaviour 66, AK-18; v7.1: the attribution records are written under a
   lock and owner-only, behaviour 56; v7: the other editing tools and creating, deleting
   and renaming a plain file are held too, behaviours 63–65, AK-16 and AK-17; v6: hybrid mode and attribution, ROADMAP M11.5: while
   the person's hybrid mode is on, an agent's writes are held as pending files of its held set
@@ -346,8 +349,8 @@ needs no right to write: an agent that may only read can still hand over a finis
     (`agent_worktree_integrate`, SPEC-0365), and the ACP client offers them no file writes: hybrid
     mode and the attribution cover them through that set. [SPEC-0348 behaviour 47]
 62. Not yet held in v6: the other tools of the `SPEC-0220` buffer list, `create_file`,
-    `delete_file`, `rename_file` (held since v7, behaviour 63); the window's switch and its gutter
-    of authors come with the window's part of ROADMAP M11.5. [GEN]
+    `delete_file`, `rename_file` (held since v7, behaviour 63); the window's switch (v8, behaviour
+    66) and its column of authors (v9, behaviours 67–70). [GEN]
 
 ### More held tools (v7)
 63. Held as well are the tools of the `SPEC-0220` buffer list that change only the text of project
@@ -374,6 +377,62 @@ needs no right to write: an agent that may only read can still hand over a finis
     `git_rollback`, `restore_local_revision`, `undo_refactoring`, `redo_refactoring`, `move_file`,
     `copy_file`, `file_properties`, `rename_sql_object`, `agent_config_export` and the change-set
     tools that write. [ADR-0023 rule 6]
+
+### The switch in the window (v8)
+66. The Change Sets tool window shows the switch of behaviour 49 above its list, read beside the
+    person's grant file each time the window is shown and on Refresh:
+    - a checkbox **Hybrid mode** with the line "Agents' writes wait here for your review"
+      (test id `hybrid-mode`); while it is on, "On since <local time>, turned on by <by>" and a
+      second checkbox **Allow runs** with the line "Agents may still start programs, tests and
+      terminals" (test id `hybrid-allow-runs`);
+    - a switch file that cannot be read shows its reason in the warning colour and the checkbox
+      ticked, since it counts as on (behaviour 49); Allow runs is then not offered;
+    - ticking turns hybrid mode on as `window` (`turn_on`, an existing switch keeps its
+      `allow_runs`); clearing it turns it off as `window`, which also removes a broken file;
+      ticking or clearing Allow runs keeps the switch on and writes only `allow_runs`. Each is a
+      line of the switch's log (behaviour 49), and the window says "Hybrid mode is on", "Hybrid
+      mode is off" or "Agents may start programs again" / "Agents may no longer start programs",
+      or the reason it could not write the file;
+    - in the semantic tree (SPEC-0319) every part of the switch is the person's: ticking Hybrid
+      mode is reserved as `settings` (an agent turns it on with `hybrid_mode_set` and the
+      `settings` right instead), clearing it and both ways of Allow runs are reserved as
+      `decision`, since no tool turns it off without the person's answer or sets `allow_runs`
+      (behaviour 55);
+    - without a settings folder the window says "No settings folder: hybrid mode cannot be read"
+      and offers no checkbox; for a project on another machine the switch is not shown (the
+      switch applies to the agents of this computer's settings folder).
+    [ADR-0009, ADR-0023 rule 6, SPEC-0319, CLAUDE.md rule 12]
+
+### Line authors in the editor (v9)
+67. The action **Line Authors** (`FerrisIDEA.LineAuthors`; Git › Current File, Find Action, and as
+    Show or Hide Line Authors in the menu of the line-number gutter and of the column) shows who
+    wrote each line in the annotation column of `SPEC-0277`, for the editor view with the focus
+    only, and closes it again. It is off until switched on and not remembered. An editor has one
+    annotation column: showing the line authors replaces Git annotations and the other way round;
+    Close Annotations closes either. [ADR-0009, SPEC-0277, GEN]
+68. Each line has one of three origins, decided in this order for the text as it stands:
+    - an **agent**: the author behaviour 57 gives the line, as `change_attribution` returns it;
+    - **the person**: an undo step of this editor since the file was opened last changed the line,
+      and the step is neither a reload from disk nor an agent's edit through the buffer
+      (`SPEC-0220`). Commands the person ran count as theirs, and so does typing through the
+      window's UI automation, which no record tells apart. An undone step counts for nothing;
+      saving changes nothing;
+    - **unknown**: everything else. Lines that were there before, that another program wrote, or
+      that the person wrote before the file was opened are not guessed to be anyone's.
+    The mapping runs off the window's thread after each change of the text and whenever the
+    records were written, looked at once a second while the column is shown. [ADR-0023 rule 6, GEN]
+69. The column shows an agent's name (at most 16 characters) on one of the scheme's annotation
+    backgrounds, the same for the same agent in a file, "You" for the person and "unknown", the
+    latter two without a background, so the origin is always in words, never in colour alone. An agent
+    that calls itself "You", "unknown" or nothing is shown as "agent <name>"; control and
+    text-direction characters of a name become spaces. Hovering shows the agent's full name, the
+    time and the change set, or what "You" and "unknown" mean; a click does nothing. In the
+    semantic tree each run of shown lines with one origin is a label with the test id
+    `line-author-<first line>`: "Lines 3 to 5: agent <name>, <time>", "Line 2: you", "Lines 1 to
+    9: unknown author". [ADR-0009, SPEC-0319, CLAUDE.md rule 12]
+70. Without an editor, for a file outside the project, in a project on another machine and when the
+    records cannot be read, the column is not opened and the status bar says why. Records that
+    become unreadable while the column is shown leave the ones read last. [GEN]
 
 ## Acceptance criteria
 - **AK-1** Given a base and a proposed text with three separate changes, when the hunks are read
@@ -461,6 +520,23 @@ needs no right to write: an agent that may only read can still hand over a finis
   through its helpers, then it writes files only through the shared write paths or through a
   writer that checks first whether the call is held (behaviour 63).
 
+- **AK-18 (v8)** `crates/workbench/tests/it/change_sets_window.rs`:
+  `the_hybrid_switch_is_the_persons`: given a settings folder without the switch, the window
+  shows Hybrid mode unticked and no Allow runs; ticking it writes the switch with `by` `window`
+  and a log line, and `hybrid_mode::state` reads it on; Allow runs writes `allow_runs` and keeps
+  `since`; clearing Hybrid mode removes the file; ticking is reserved as `settings`, clearing and
+  Allow runs as `decision`; a broken switch file shows its reason ticked,
+  without Allow runs, and clearing removes it (behaviour 66).
+- **AK-19 (v9)** Given a buffer with the user's edits, a step of somebody else, undo and redo, then
+  the user's own lines are exactly those their steps last changed, moved along with the text; and
+  an agent named "You", with control or direction characters, never reads as the person
+  (behaviours 68 and 69).
+- **AK-20 (v9)** `crates/workbench/tests/it/line_authors_window.rs`: given a file with an agent's
+  recorded line, the column is off; the action shows it in the focused editor only, with the
+  agent's line, unknown lines and, after typing, the person's line told apart in the column and in
+  the semantic tree; it follows typing, saving, a second agent's write with its record and undo;
+  the action closes it; unreadable records give a reason instead of a column (behaviours 67–70).
+
 ## Out of scope
 - Since v3 the window has its review view (behaviours 35–43). Not yet: reading the sets again by
   itself when an agent changes one (Refresh does it), and a side-by-side diff of a whole file.
@@ -515,3 +591,5 @@ that write at once:
   is refused rather than written, and accepting is the person's (behaviours 49 and 50).
 - **D7** (v6) Authorship of agent lines is kept by line hashes, not by positions or text: it
   survives undo, redo, save and restart and never stores the code (behaviours 56 and 57).
+- **D8** (v9) The editor says who wrote a line, person or which agent, and says "unknown" where
+  nothing is recorded instead of crediting the person (behaviour 68).

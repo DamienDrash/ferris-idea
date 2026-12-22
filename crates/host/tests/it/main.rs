@@ -7,4 +7,6 @@
 mod device_mcp;
 mod git_ops;
 mod host;
+#[cfg(unix)]
+mod room_debug;
 mod room_share;

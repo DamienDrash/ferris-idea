@@ -6,6 +6,7 @@ pub mod context;
 mod features;
 pub mod install;
 pub mod jsonc;
+pub mod private;
 mod switches;
 pub mod up;
 
@@ -27,9 +28,7 @@ pub(crate) fn write_private(file: &Path, value: &Value) -> Result<(), String> {
     let tmp = file.with_extension("json.tmp");
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let written = options.open(&tmp).and_then(|mut f| {
+    let written = ferris_idea_core::private_fs::open(&tmp, &mut options).and_then(|mut f| {
         std::io::Write::write_all(&mut f, text.as_bytes())?;
         f.sync_all()
     });

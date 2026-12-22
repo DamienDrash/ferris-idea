@@ -8,6 +8,9 @@
 //! window's thread; the window implements none of it (behaviour 39). Accept and Undo declare the
 //! effect `write`; for a file whose name commonly holds secrets its hunks' text is a secret value
 //! and the buttons that would write it are reserved for the person (behaviour 41).
+//!
+//! Above the list stands the person's hybrid-mode switch with Allow runs (v8 behaviour 66),
+//! read beside the grant file with the sets; every part of it is reserved for the person.
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -16,8 +19,8 @@ use gpui::{Context, FocusHandle, Window, div, prelude::*, px};
 use serde_json::{Value, json};
 
 use crate::change_sets_model::{
-    Action, ChangeSetCall, FileView, HunkView, SetDetail, SetRow, call, outcome, parse_detail,
-    parse_sets, request, selection,
+    Action, ChangeSetCall, FileView, HunkView, HybridShown, HybridToggle, SetDetail, SetRow, call,
+    hybrid_shown, hybrid_toggle, outcome, parse_detail, parse_sets, request, selection,
 };
 use crate::palette::{Palette, Status};
 use crate::semantics::{Annotated, AxAction, Effect, Reserved, Role, Semantics};
@@ -54,6 +57,10 @@ pub struct ChangeSetsToolView {
     message: Option<(String, bool)>,
     /// The project lies on another machine.
     remote: bool,
+    /// The grant file the hybrid-mode switch lies beside (behaviour 66).
+    grant: Option<PathBuf>,
+    /// The switch as last read.
+    hybrid: HybridShown,
 }
 
 fn secret(path: &str) -> bool {
@@ -115,7 +122,36 @@ impl ChangeSetsToolView {
             loaded: false,
             message: None,
             remote: false,
+            grant: None,
+            hybrid: HybridShown::NoSettings,
         }
+    }
+
+    /// The grant file the hybrid-mode switch lies beside (behaviour 66); read on Refresh.
+    pub fn set_grant(&mut self, grant: Option<PathBuf>) {
+        self.grant = grant;
+    }
+
+    /// The hybrid-mode switch as last read (behaviour 66).
+    pub fn hybrid(&self) -> &HybridShown {
+        &self.hybrid
+    }
+
+    /// Ticks or clears Hybrid mode or Allow runs as the person (behaviour 66), then reads the
+    /// switch again.
+    pub fn toggle_hybrid(&mut self, what: HybridToggle, cx: &mut Context<Self>) {
+        let Some(grant) = self.grant.clone() else {
+            return;
+        };
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        self.message = Some(match hybrid_toggle(&grant, &self.hybrid, what, now) {
+            Ok(said) => (said, false),
+            Err(why) => (why, true),
+        });
+        self.hybrid = hybrid_shown(Some(&grant));
+        cx.notify();
     }
 
     /// Focus handle of the window.
@@ -160,13 +196,16 @@ impl ChangeSetsToolView {
             return;
         }
         self.busy = true;
-        let (root, kept) = (self.root.clone(), self.selected.clone());
+        let (root, kept, grant) = (self.root.clone(), self.selected.clone(), self.grant.clone());
         let task = cx
             .background_executor()
-            .spawn(async move { read(root, kept) });
+            .spawn(async move { (read(root, kept), hybrid_shown(grant.as_deref())) });
         cx.spawn(async move |this, cx| {
-            let r = task.await;
-            let _ = this.update(cx, |this, cx| this.take(r, cx));
+            let (r, hybrid) = task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.hybrid = hybrid;
+                this.take(r, cx)
+            });
         })
         .detach();
         cx.notify();
@@ -292,6 +331,117 @@ impl ChangeSetsToolView {
                 window.focus(&this.focus);
                 this.act(action.clone(), cx);
             }))
+    }
+
+    /// The hybrid-mode switch and Allow runs (behaviour 66).
+    fn hybrid_row(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let p = Palette::current();
+        let check = |id: &'static str,
+                     label: &'static str,
+                     line: String,
+                     on: bool,
+                     reserved: Reserved,
+                     what: HybridToggle,
+                     cx: &mut Context<Self>| {
+            div()
+                .id(id)
+                .px_1()
+                .flex()
+                .gap_2()
+                .items_center()
+                .rounded(px(4.))
+                .hover(|s| s.bg(c(p.toolbar_hover)))
+                .child(
+                    div()
+                        .text_color(c(p.ui_text))
+                        .child(format!("{} {label}", if on { "☑" } else { "☐" })),
+                )
+                .child(div().text_color(c(p.ui_dim)).child(line.clone()))
+                .semantics(
+                    Semantics::new(Role::CheckBox)
+                        .name(label)
+                        .value(line)
+                        .checked(on)
+                        .test_id(id)
+                        .action(AxAction::Click)
+                        .reserved(reserved),
+                )
+                .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
+                    window.focus(&this.focus);
+                    this.toggle_hybrid(what, cx);
+                }))
+        };
+        let row = div().flex_none().px_2().pb_1().flex().flex_col();
+        let switch_line = "Agents' writes wait here for your review".to_owned();
+        match &self.hybrid {
+            HybridShown::NoSettings => row
+                .child(
+                    div()
+                        .text_color(c(p.ui_dim))
+                        .child("No settings folder: hybrid mode cannot be read"),
+                )
+                .into_any_element(),
+            HybridShown::Off => row
+                .child(check(
+                    "hybrid-mode",
+                    "Hybrid mode",
+                    switch_line,
+                    false,
+                    Reserved::Settings,
+                    HybridToggle::Switch,
+                    cx,
+                ))
+                .into_any_element(),
+            HybridShown::Broken(why) => row
+                .child(check(
+                    "hybrid-mode",
+                    "Hybrid mode",
+                    switch_line,
+                    true,
+                    Reserved::Decision,
+                    HybridToggle::Switch,
+                    cx,
+                ))
+                .child(
+                    div()
+                        .id("hybrid-mode-problem")
+                        .pl_3()
+                        .text_color(c(p.status_text(Status::Warning)))
+                        .child(format!("Counts as on: {why}"))
+                        .semantics(
+                            Semantics::new(Role::Status)
+                                .name(format!("Counts as on: {why}"))
+                                .test_id("hybrid-mode-problem"),
+                        ),
+                )
+                .into_any_element(),
+            HybridShown::On {
+                since,
+                by,
+                allow_runs,
+            } => {
+                let when = crate::history_model::stamp(since * 1000, &jiff::tz::TimeZone::system());
+                row.child(check(
+                    "hybrid-mode",
+                    "Hybrid mode",
+                    format!("{switch_line} · On since {when}, turned on by {by}"),
+                    true,
+                    Reserved::Decision,
+                    HybridToggle::Switch,
+                    cx,
+                ))
+                .child(div().pl_3().child(check(
+                    "hybrid-allow-runs",
+                    "Allow runs",
+                    "Agents may still start programs, tests and terminals".to_owned(),
+                    *allow_runs,
+                    Reserved::Decision,
+                    HybridToggle::AllowRuns,
+                    cx,
+                )))
+                .into_any_element()
+            }
+        }
     }
 
     fn set_row(&self, i: usize, r: &SetRow, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -634,6 +784,7 @@ impl Render for ChangeSetsToolView {
                         )
                     }),
             )
+            .when(!self.remote, |d| d.child(self.hybrid_row(cx)))
             .child(
                 div()
                     .flex_1()

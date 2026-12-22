@@ -3,10 +3,202 @@
 
 use crate::*;
 
+/// Arguments of `remote_list`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct RemoteListArgs {
+    /// Host alias from `~/.ssh/config` or `[user@]host[:port]`.
+    pub host: String,
+    /// Absolute folder on the host (default: the home folder).
+    pub path: Option<String>,
+}
+
+/// Arguments of `remote_read`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct RemoteReadArgs {
+    /// Host alias from `~/.ssh/config` or `[user@]host[:port]`.
+    pub host: String,
+    /// Absolute path of the file on the host.
+    pub path: String,
+}
+
+/// Arguments of `remote_write`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct RemoteWriteArgs {
+    /// Host alias from `~/.ssh/config` or `[user@]host[:port]`.
+    pub host: String,
+    /// Absolute path of the file on the host.
+    pub path: String,
+    /// New content (UTF-8).
+    pub content: String,
+    /// `remote_read`'s `stamp`; refused when the file changed since. Omit for a new file, which
+    /// must not exist.
+    pub expected_stamp: Option<String>,
+    /// Dry run (default true).
+    pub dry_run: Option<bool>,
+}
+
+/// Arguments of `remote_create`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct RemoteCreateArgs {
+    /// Host alias from `~/.ssh/config` or `[user@]host[:port]`.
+    pub host: String,
+    /// Absolute path of the new file or folder on the host.
+    pub path: String,
+    /// `file` (default, empty) or `dir`.
+    pub kind: Option<String>,
+    /// Dry run (default true).
+    pub dry_run: Option<bool>,
+}
+
+/// Arguments of `remote_rename`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct RemoteRenameArgs {
+    /// Host alias from `~/.ssh/config` or `[user@]host[:port]`.
+    pub host: String,
+    /// Absolute path of the entry.
+    pub from: String,
+    /// Absolute new path; must not exist yet, its folder must.
+    pub to: String,
+    /// Dry run (default true).
+    pub dry_run: Option<bool>,
+}
+
+/// Arguments of `remote_delete`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct RemoteDeleteArgs {
+    /// Host alias from `~/.ssh/config` or `[user@]host[:port]`.
+    pub host: String,
+    /// Absolute path of the file, link or folder.
+    pub path: String,
+    /// Delete a non-empty folder with everything in it (default false).
+    pub recursive: Option<bool>,
+    /// Only describe the change (default true; reads how many entries a folder holds).
+    pub dry_run: Option<bool>,
+}
+
+/// Arguments of `remote_backend_start` and `remote_backend_stop`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct RemoteBackendArgs {
+    /// Host alias from `~/.ssh/config` or `[user@]host[:port]`.
+    pub host: String,
+    /// Absolute project folder on the host.
+    pub folder: String,
+    /// Dry run (default true; start only).
+    pub dry_run: Option<bool>,
+}
+
+/// Arguments of `remote_host_probe`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct RemoteHostArgs {
+    /// Any host string: SSH host, `docker://`, `podman://`, `k8s://`, `wsl://` or `paired://`.
+    pub host: String,
+}
+
+/// Arguments of `remote_pair_start`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct RemotePairArgs {
+    /// Address of the listener: `host:port`.
+    pub address: String,
+    /// The 10-character code `ferris-idea serve --pair` showed.
+    pub code: String,
+}
+
+/// Arguments of `remote_host_add` (`SPEC-0121` v5 behaviour 7).
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct RemoteHostAddArgs {
+    /// The alias to connect with: 1–64 letters, digits, `.`, `_`, `-`, starting with a letter or
+    /// digit; not a host of either list yet.
+    pub alias: String,
+    /// The host name or address (letters, digits, `.`, `-`, `:`).
+    pub hostname: String,
+    /// The port (default 22).
+    pub port: Option<u16>,
+    /// The login user (default: the local one).
+    pub user: Option<String>,
+    /// Private key file, absolute or `~/…`; never copied. Without it the user's keys and agent are
+    /// used.
+    pub identity_file: Option<String>,
+    /// Dry run (default true).
+    pub dry_run: Option<bool>,
+}
+
+/// Arguments of `remote_host_remove`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct RemoteHostRemoveArgs {
+    /// The alias of one of Ferris IDEA's own hosts.
+    pub alias: String,
+    /// Dry run (default true).
+    pub dry_run: Option<bool>,
+}
+
+/// Arguments of `remote_pair_forget`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct RemoteForgetArgs {
+    /// Address of the paired host: `host:port`.
+    pub address: String,
+}
+
+/// Arguments of the device tools naming one device (`SPEC-0324`).
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct DeviceArgs {
+    /// Fingerprint of the paired device.
+    pub fingerprint: String,
+}
+
+/// Arguments of `device_restrict`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct DeviceRestrictArgs {
+    /// Fingerprint of the paired device.
+    pub fingerprint: String,
+    /// The rights to keep: a subset of the device's rights. `view` always stays.
+    pub rights: Vec<String>,
+}
+
+/// Arguments of `device_log`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct DeviceLogArgs {
+    /// Fingerprint of one device; all when absent.
+    pub fingerprint: Option<String>,
+    /// Newest lines to return (default 100, at most 2000).
+    pub limit: Option<usize>,
+}
+
+/// Arguments of `remote_pair_add_path`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct RemoteAddPathArgs {
+    /// Address of the paired host: `host:port`.
+    pub address: String,
+    /// Another path to the same host: `host:port` or `<alias>[:port]@ssh`.
+    pub path: String,
+}
+
+/// Arguments of `web_endpoint_check` (`SPEC-0325`).
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct WebEndpointCheckArgs {
+    /// Address of the endpoint: `wss://host[:port]`.
+    pub url: String,
+    /// PEM file of the certificate authority to trust for this check.
+    pub ca_file: String,
+}
+
+/// Arguments of `remote_backend_call`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct RemoteBackendCallArgs {
+    /// Host the backend was started on.
+    pub host: String,
+    /// Its project folder.
+    pub folder: String,
+    /// Tool of the backend, e.g. `search_in_files`.
+    pub tool: String,
+    /// The tool's arguments.
+    #[serde(default)]
+    pub arguments: serde_json::Value,
+}
+
 #[tool_router(router = remote_router, vis = "pub(crate)")]
 impl IdeServer {
     #[tool(
-        description = "SSH hosts: Ferris IDEA's own host list first (`source` \"ferris-idea\", changed with remote_host_add and remote_host_remove), then the hosts of `~/.ssh/config` and its includes (`source` \"ssh_config\", never changed by Ferris IDEA), each with the `config` file it comes from and the user, host name and port `ssh -G` resolves; nothing is connected. Use an alias as `host` in the other remote_* tools, or `[user@]host[:port]`."
+        description = "SSH hosts: Ferris IDEA's own host list first (`source` \"ferris-idea\", changed with remote_host_add and remote_host_remove), then the hosts of `~/.ssh/config` and its includes (`source` \"ssh_config\", never changed by Ferris IDEA), each with its `config` file and what `ssh -G` resolves; nothing is connected. Use an alias as `host` in the other remote_* tools, or `[user@]host[:port]`."
     )]
     pub(crate) async fn remote_hosts(&self) -> Result<CallToolResult, McpError> {
         let extra = self.ssh_extra.clone();
@@ -60,7 +252,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Remove a host from Ferris IDEA's own SSH host list; a host of `~/.ssh/config` is refused, Ferris IDEA never changes that file. dry_run defaults to true; applying it needs the `settings` right; logged."
+        description = "Remove a host from Ferris IDEA's own SSH host list; a host of `~/.ssh/config` is refused, Ferris IDEA never changes that file. Dry run by default; applying it needs the `settings` right; logged."
     )]
     pub(crate) async fn remote_host_remove(
         &self,
@@ -200,7 +392,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Create an empty file (`kind` file, default) or a folder (`kind` dir) on an SSH host; refused when something of that name exists. dry_run defaults to true and only describes it; dry_run=false needs the `ssh` right and is logged."
+        description = "Create an empty file (`kind` file, default) or a folder (`kind` dir) on an SSH host; refused when something of that name exists. Dry run by default: only describes it; dry_run=false needs the `ssh` right and is logged."
     )]
     pub(crate) async fn remote_create(
         &self,
@@ -241,7 +433,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Rename or move an entry on an SSH host: `to` must not exist yet and its folder must. dry_run defaults to true; dry_run=false needs the `ssh` right and is logged."
+        description = "Rename or move an entry on an SSH host: `to` must not exist yet and its folder must. Dry run by default; dry_run=false needs the `ssh` right and is logged."
     )]
     pub(crate) async fn remote_rename(
         &self,
@@ -274,7 +466,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Delete a file, link (never followed) or empty folder on an SSH host; a non-empty folder only with `recursive: true`. `/`, the home folder and folders that hold it are always refused. dry_run defaults to true and reports how many entries a folder holds (needs `ssh`); dry_run=false needs the `ssh` right and is logged."
+        description = "Delete a file, link (never followed) or empty folder on an SSH host; a non-empty folder only with `recursive: true`. `/`, the home folder and folders that hold it are always refused. Dry run by default: reports how many entries a folder holds (needs `ssh`); dry_run=false needs the `ssh` right and is logged."
     )]
     pub(crate) async fn remote_delete(
         &self,
@@ -311,7 +503,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Start Ferris IDEA's backend (`ferris-idea mcp <folder>`) on an SSH host for a project folder there, so search, inspections, language servers and builds run where the code is. It uses the same version found on the host (`~/.cache/ferris-idea/bin/` or PATH), else uploads this one when system and processor match, else says what to install. dry_run defaults to true and reports the platforms and the plan; dry_run=false needs the `ssh` and `run` rights, is logged and returns how it was installed, the backend's version and its tools. Call them with `remote_backend_call`."
+        description = "Start Ferris IDEA's backend (`ferris-idea mcp <folder>`) on an SSH host for a project folder there, so search, inspections, language servers and builds run where the code is. It uses the same version found on the host (`~/.cache/ferris-idea/bin/` or PATH), else uploads this one when system and processor match, else says what to install. Dry run by default: reports the platforms and the plan; dry_run=false needs the `ssh` and `run` rights, is logged and returns how it was installed, the backend's version and its tools. Call them with `remote_backend_call`."
     )]
     pub(crate) async fn remote_backend_start(
         &self,
@@ -800,6 +992,16 @@ fn no_backend(open_project: bool) -> String {
     } else {
         "no backend for this host and folder; start it with remote_backend_start".to_owned()
     }
+}
+
+/// Runs a blocking call into the paired-device store.
+async fn paired_task<T: Send + 'static>(
+    f: impl FnOnce() -> Result<T, ferris_idea_remote::RemoteError> + Send + 'static,
+) -> Result<T, McpError> {
+    tokio::task::spawn_blocking(f)
+        .await
+        .map_err(|e| McpError::internal_error(e.to_string(), None))?
+        .map_err(|e| McpError::invalid_params(e.to_string(), None))
 }
 
 #[cfg(test)]

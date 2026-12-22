@@ -598,6 +598,7 @@ fn kubernetes_g_live() {
 /// a new container. The project lives below the home folder, which VM engines such as Lima share.
 #[test]
 fn devcontainer_live() {
+    use ferris_idea_containers::devcontainer::private::Network;
     use ferris_idea_containers::devcontainer::up::{Isolation, down, up};
     let Some(host) = engine() else {
         eprintln!("skipped: FERRIS_IDEA_TEST_DOCKER not set or not reachable");
@@ -625,7 +626,7 @@ fn devcontainer_live() {
     )
     .unwrap();
     let plan = ferris_idea_containers::devcontainer::plan(&project, &file).unwrap();
-    let first = up(&host, &plan, Isolation::Prefer).unwrap();
+    let first = up(&host, &plan, Isolation::Prefer, &Network::Open).unwrap();
     let out = &first.steps[0].output;
     assert!(
         out.contains(&plan.workspace_folder) && out.contains("here"),
@@ -637,7 +638,7 @@ fn devcontainer_live() {
         "{:?}",
         first.ports
     );
-    let second = up(&host, &plan, Isolation::Prefer).unwrap();
+    let second = up(&host, &plan, Isolation::Prefer, &Network::Open).unwrap();
     assert_ne!(first.container, second.container);
     assert!(down(&host, &plan).unwrap());
     let _ = std::fs::remove_dir_all(&project);
@@ -647,6 +648,7 @@ fn devcontainer_live() {
 /// from a context without its ignored files, and its command sees what the Dockerfile copied.
 #[test]
 fn devcontainer_build_live() {
+    use ferris_idea_containers::devcontainer::private::Network;
     use ferris_idea_containers::devcontainer::up::{Isolation, down, up};
     let Some(host) = engine() else {
         eprintln!("skipped: FERRIS_IDEA_TEST_DOCKER not set or not reachable");
@@ -678,7 +680,7 @@ fn devcontainer_build_live() {
     )
     .unwrap();
     let plan = ferris_idea_containers::devcontainer::plan(&project, &file).unwrap();
-    let started = up(&host, &plan, Isolation::Prefer).unwrap();
+    let started = up(&host, &plan, Isolation::Prefer, &Network::Open).unwrap();
     assert!(started.steps[0].output.contains("baked"), "{started:?}");
     // SPEC-0371 v8 AK-15: the build ran in the engine's default runtime, and the start says so.
     // Without gVisor the container's runtime is that default too.

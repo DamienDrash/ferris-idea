@@ -81,6 +81,9 @@ android() {
   cargo build -p ferris-idea-mobile ${flag[@]+"${flag[@]}"} --target aarch64-linux-android "$@"
   cp "$target_dir/aarch64-linux-android/$profile/libferris_idea_mobile.so" "$out/jniLibs/arm64-v8a/"
   bindgen kotlin "$out/kotlin"
+  fonts "$out/res/font" "$out/assets"
+  # The desktop's New UI icons as vector drawables (SPEC-0382 behaviour 4).
+  python3 -I scripts/mobile-icons.py --android "$out/res" "$out/kotlin/dev/ferrisidea/mobile"
   # CPython for the local mode (SPEC-0379): the pinned python.org release, checked by digest.
   scripts/fetch-android-python.sh
   echo "built: aarch64-linux-android -> $out"
@@ -109,7 +112,7 @@ android_apk() {
     -storepass:env FERRIS_IDEA_ANDROID_STORE_PASSWORD -keypass:env FERRIS_IDEA_ANDROID_STORE_PASSWORD \
     -alias ferris-idea-throwaway -keyalg EC -groupname secp256r1 -validity 30 \
     -dname "CN=Ferris IDEA throwaway build key" >/dev/null 2>&1
-  "$gradle" -q -p mobile/android assembleDebug assembleRelease
+  "$gradle" -q -p mobile/android testDebugUnitTest assembleDebug assembleRelease
   mkdir -p "$out"
   cp mobile/android/app/build/outputs/apk/debug/app-debug.apk "$out/ferris-idea-debug.apk"
   cp mobile/android/app/build/outputs/apk/release/app-release-unsigned.apk \

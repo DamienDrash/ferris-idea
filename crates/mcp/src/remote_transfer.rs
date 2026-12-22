@@ -50,7 +50,7 @@ pub struct RemoteUploadArgs {
     pub path: String,
     /// Absolute folder on the host to copy into.
     pub into: String,
-    /// Only report (default true); false copies, needs `ssh` and is logged.
+    /// Dry run (default true); false copies, needs `ssh` and is logged.
     pub dry_run: Option<bool>,
 }
 
@@ -64,7 +64,7 @@ pub struct RemoteDownloadArgs {
     pub path: String,
     /// Folder of the workspace to copy into (relative to it; `""` for its root).
     pub into: String,
-    /// Only report (default true); false copies, needs `ssh` and `write`, and is logged.
+    /// Dry run (default true); false copies, needs `ssh` and `write`, and is logged.
     pub dry_run: Option<bool>,
 }
 

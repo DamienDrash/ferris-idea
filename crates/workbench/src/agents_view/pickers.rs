@@ -1,7 +1,9 @@
 //! The Mode and Model controls of an agent session (`SPEC-0363` behaviours 36–39): lists, never
 //! cycling buttons; our normalised mode labels first; a mode without questions only after an
 //! inline confirmation naming the folder, pressed by a pointer (`Effect::Trust`), for this session
-//! only; "Model: set by <agent> ⓘ" with the explanation where the agent offers no model list.
+//! only; "Model: set by <agent> ⓘ" with the explanation where the agent offers no model list;
+//! the model the agent reports as actually used, in the warning style when it is not the one
+//! chosen (`SPEC-0368` v2.8 behaviour 30).
 
 use std::path::PathBuf;
 
@@ -36,6 +38,18 @@ pub fn agent_settings_file(agent: &str) -> Option<(&'static str, PathBuf)> {
     };
     let home = std::env::var_os("HOME").map(PathBuf::from)?;
     Some((shown, home.join(&shown[2..])))
+}
+
+/// Why the model is drawn in the warning style, for those who do not see it (`SPEC-0368`
+/// behaviour 30).
+pub const MODEL_NOT_CHOSEN: &str = "The agent answers with another model than the one chosen";
+
+fn with_warning(node: Semantics, warning: bool) -> Semantics {
+    if warning {
+        node.description(MODEL_NOT_CHOSEN)
+    } else {
+        node
+    }
 }
 
 /// The text of mode `o` with "no questions" where it has none (behaviour 36).
@@ -130,11 +144,17 @@ impl AgentsView {
                         .map_or_else(|| masked(i), |o| masked(&o.name))
                 },
             );
+            // What the agent reports as used wins over the offer's name (`SPEC-0368` behaviour 30).
+            let (name, warning) = match &s.model_header {
+                Some((header, warning)) => (masked(header), *warning),
+                None => (name, false),
+            };
             let label = format!("Model: {name}");
             row = row.child(
                 button("agents-model", label.clone())
+                    .when(warning, |b| b.text_color(c(pal.status_text(Tone::Warning))))
                     .relative()
-                    .semantics(
+                    .semantics(with_warning(
                         Semantics::new(Role::Button)
                             .name("Model of the agent")
                             .value(label)
@@ -142,7 +162,8 @@ impl AgentsView {
                             .expanded(self.picker == Some(Picker::Model))
                             .action(AxAction::Click)
                             .effects(&[Effect::None]),
-                    )
+                        warning,
+                    ))
                     .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
                         this.toggle_picker(Picker::Model, cx)
                     })),
@@ -151,14 +172,19 @@ impl AgentsView {
         // No list of models: the agent sets its model itself (behaviour 39).
         let no_choice = s.models.is_empty() && s.session_ready && !s.exited;
         if no_choice {
-            let label = format!("Model: set by {agent} ⓘ");
+            let (label, warning) = match &s.model_header {
+                Some((header, warning)) => (format!("Model: {} ⓘ", masked(header)), *warning),
+                None => (format!("Model: set by {agent} ⓘ"), false),
+            };
             row = row.child(
                 button("agents-model-chosen", label.clone())
+                    .when(warning, |b| b.text_color(c(pal.status_text(Tone::Warning))))
                     .relative()
-                    .semantics(
+                    .semantics(with_warning(
                         button_node(&label, "agents-model-chosen".into(), Effect::None)
                             .expanded(self.model_help),
-                    )
+                        warning,
+                    ))
                     .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
                         this.model_help = !this.model_help;
                         cx.notify();

@@ -48,16 +48,15 @@ pub const RUN_WAIT: (u64, u64, u64) = (1, 600, 120);
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AgentCompareArgs {
-    /// Two to four ids of agents in `agent-host.toml`, each once, run in this order.
+    /// Two to four agent ids of `agent-host.toml`, each once, run in this order.
     pub agents: Vec<String>,
     /// The one prompt every agent gets (1 to 20000 characters).
     pub prompt: String,
-    /// The comparison's budget in millionths of a US dollar; at most what the budget across
-    /// agents has left.
+    /// Budget in millionths of a US dollar; at most what the budget across agents has left.
     pub budget_micros: u64,
     /// Seconds each run's turn may take (default 120, 1 to 600).
     pub wait_seconds: Option<u64>,
-    /// Only show the plan (default true); false runs the agents and needs the `agents` right.
+    /// Dry run (default true); false needs `agents`.
     pub dry_run: Option<bool>,
 }
 

@@ -1,6 +1,7 @@
 //! SPEC-0097 AK-2: a Maven and a Gradle project are detected, built and tested with the real tools;
 //! the JUnit reports of the run become one result tree. Skipped when the tool is not installed.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use ferris_idea_core::{
@@ -59,6 +60,35 @@ fn project(tag: &str) -> PathBuf {
     p
 }
 
+/// Whether a Gradle daemon left its log (`<registry>/<version>/daemon-<pid>.out.log`).
+fn has_daemon_log(registry: &Path) -> bool {
+    std::fs::read_dir(registry)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|version| std::fs::read_dir(version.path()).ok())
+        .flatten()
+        .flatten()
+        .any(|f| f.file_name().to_string_lossy().ends_with(".out.log"))
+}
+
+/// The `org.gradle.jvmargs` with which Gradle builds in its own process when the daemon is off and
+/// `GRADLE_OPTS` gives that process `-Xmx512m`; with others it forks a single-use daemon. They also
+/// replace the user's own. Gradle 9 compares them with all memory options of the process, of which
+/// its script sets `-Xms64m`; Gradle 8 forks as soon as any are set (tried with 9.9.1 and 8.10.2).
+fn in_process_jvmargs() -> &'static str {
+    let version = std::process::Command::new("gradle")
+        .arg("--version")
+        .output()
+        .unwrap();
+    let version = String::from_utf8_lossy(&version.stdout);
+    let major: u32 = version
+        .lines()
+        .find_map(|l| l.strip_prefix("Gradle ")?.split('.').next()?.parse().ok())
+        .unwrap_or_else(|| panic!("no Gradle version in {version}"));
+    if major >= 9 { "-Xms64m -Xmx512m" } else { "" }
+}
+
 fn detected(root: &Path) -> RunConfigs {
     let files = Workspace::open(root).unwrap().files().unwrap();
     RunConfigs {
@@ -94,10 +124,10 @@ fn check_tests(root: &Path, configs: &RunConfigs, name: &str) {
 }
 
 /// SPEC-0122 AK-2: one test method runs alone, and the tree has only it.
-fn check_one_method(root: &Path) {
+fn check_one_method(root: &Path, env: &BTreeMap<String, String>) {
     let files = Workspace::open(root).unwrap().files().unwrap();
     let model = read_project(root, &files);
-    let config = test_method_config(
+    let mut config = test_method_config(
         &model,
         "src/test/java/calc/CalcTest.java",
         TEST,
@@ -105,6 +135,7 @@ fn check_one_method(root: &Path) {
     )
     .unwrap();
     assert_eq!(config.name, "CalcTest.twiceDoubles");
+    config.env.extend(env.clone());
     let outcome = run_one(root, &config);
     let report = outcome.report.as_ref().unwrap_or_else(|| {
         panic!(
@@ -139,7 +170,7 @@ fn maven_compile_and_junit_tests() {
         compiled.last().unwrap().stdout
     );
     check_tests(&root, &configs, "mvn test");
-    check_one_method(&root);
+    check_one_method(&root, &BTreeMap::new());
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -160,13 +191,27 @@ fn gradle_build_and_junit_tests() {
         "plugins { java }\nrepositories { mavenCentral() }\ndependencies {\n    testImplementation(\"org.junit.jupiter:junit-jupiter:5.10.2\")\n    testRuntimeOnly(\"org.junit.platform:junit-platform-launcher\")\n}\ntasks.test { useJUnitPlatform(); ignoreFailures = true }\n",
     )
     .unwrap();
-    // No Gradle daemon outlives the test (the runs below start Gradle in this folder).
+    // Gradle builds inside the process the run starts, so that no daemon is left behind and none can
+    // be lost. A daemon would leave its log in the registry of this test.
     std::fs::write(root.join("gradle.properties"), "org.gradle.daemon=false\n").unwrap();
-    let configs = detected(&root);
+    let daemons = root.join("daemons");
+    let env = BTreeMap::from([(
+        "GRADLE_OPTS".to_owned(),
+        format!(
+            "-Xmx512m \"-Dorg.gradle.jvmargs={}\" -Dorg.gradle.daemon.registry.base={}",
+            in_process_jvmargs(),
+            daemons.display()
+        ),
+    )]);
+    let mut configs = detected(&root);
+    for c in &mut configs.configs {
+        c.env.extend(env.clone());
+    }
     let names: Vec<_> = configs.configs.iter().map(|c| c.name.as_str()).collect();
     assert_eq!(names, ["gradle build", "gradle test"]);
     assert_eq!(configs.configs[0].command[0], "gradle", "no wrapper here");
     check_tests(&root, &configs, "gradle test");
-    check_one_method(&root);
+    check_one_method(&root, &env);
+    assert!(!has_daemon_log(&daemons), "a Gradle daemon was started");
     let _ = std::fs::remove_dir_all(&root);
 }

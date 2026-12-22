@@ -79,12 +79,11 @@ pub struct TrackerConnectArgs {
     /// GitHub `owner/name`; GitLab the project path `group/project` or `group/sub/project`;
     /// Linear the team key (`ENG`); Jira the project key.
     pub repository: Option<String>,
-    /// The API address, https:// only (default per kind: https://api.github.com,
-    /// https://gitlab.com/api/v4, https://api.linear.app/graphql); needed for Jira:
+    /// The API address, https:// only (default the kind's public one); needed for Jira:
     /// https://api.atlassian.com/ex/jira/<cloud id> or https://<site>.atlassian.net.
     pub api: Option<String>,
-    /// The name of the token's keychain entry, never the token itself: the token lives under
-    /// service `ferris-idea-trackers`, account `<keychain_entry> (<kind> <host of api>)`.
+    /// The token's keychain entry, never the token itself: service `ferris-idea-trackers`, account
+    /// `<keychain_entry> (<kind> <host of api>)`.
     pub keychain_entry: Option<String>,
     /// Whether local changes may be sent back (default false); turning it on needs a person.
     pub write_back: Option<bool>,
@@ -92,7 +91,7 @@ pub struct TrackerConnectArgs {
     pub import_closed: Option<bool>,
     /// Only issues with one of these labels are imported.
     pub labels: Option<Vec<String>>,
-    /// Only show what would change (default true); false needs the `settings` right.
+    /// Dry run (default true); false needs `settings`.
     pub dry_run: Option<bool>,
 }
 
@@ -198,7 +197,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Add, change or remove (`remove`) a tracker connection of this workspace (SPEC-0380): `kind` github, gitlab, linear or jira, `repository` (owner/name; GitLab project path; Linear team key; Jira project key), `api` (https only), `keychain_entry` naming the token's keychain account (service ferris-idea-trackers; never the token itself), `write_back`, `import_closed`, `labels`. Dry run unless `dry_run` false, which needs the `settings` right; turning `write_back` on also needs a person's confirmation in the window. Answers the least token permission to grant."
+        description = "Add, change or remove (`remove`) a tracker connection of this workspace (SPEC-0380): `kind` github, gitlab, linear or jira, `repository`, `api` (https only), `keychain_entry` naming the token's keychain account (service ferris-idea-trackers; never the token itself), `write_back`, `import_closed`, `labels`. Dry run unless `dry_run` false, which needs the `settings` right; turning `write_back` on also needs a person's confirmation in the window. Answers the least token permission to grant. `repository`: owner/name; GitLab project path; Linear team key; Jira project key."
     )]
     async fn tracker_connect(
         &self,

@@ -15,12 +15,20 @@ pub(super) struct ChangeSetsState {
     pub(super) tool: Option<Entity<ChangeSetsToolView>>,
     /// Whether the window is shown.
     pub(super) shown: bool,
+    /// The settings folder whose hybrid-mode switch applies, instead of the user's (checks).
+    settings: Option<std::path::PathBuf>,
 }
 
 impl WorkbenchView {
     /// The view of the Change Sets tool window, once it was shown.
     pub fn change_sets_tool(&self) -> Option<Entity<ChangeSetsToolView>> {
         self.change_sets.tool.clone()
+    }
+
+    /// Reads the hybrid-mode switch beside the grant file in `dir` instead of the user's settings
+    /// folder (`SPEC-0340` v8 behaviour 66).
+    pub fn use_change_sets_settings(&mut self, dir: std::path::PathBuf) {
+        self.change_sets.settings = Some(dir);
     }
 
     /// Shows or hides the Change Sets window (`FerrisIDEA.ChangeSets`); showing reads the sets.
@@ -41,7 +49,12 @@ impl WorkbenchView {
             }
         };
         let remote = self.files_elsewhere();
+        let grant = match &self.change_sets.settings {
+            Some(dir) => Some(dir.join(ferris_idea_core::GRANT_FILE)),
+            None => crate::inbox_view::grant_file(cx),
+        };
         tool.update(cx, |v, cx| {
+            v.set_grant(grant);
             v.set_remote(remote, cx);
             v.refresh(cx);
         });

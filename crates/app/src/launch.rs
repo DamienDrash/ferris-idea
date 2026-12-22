@@ -24,6 +24,34 @@ pub fn started_from_bundle() -> bool {
     std::env::current_exe().is_ok_and(|exe| in_app_bundle(&exe))
 }
 
+/// Starts `ferris-idea launch` as a process with an invisible console and ends this one, so the
+/// console window Windows opened for a double click closes. The console is kept invisible, not left
+/// out: the programs Ferris IDEA starts (Git, language servers) share it instead of opening a
+/// window each.
+#[cfg(windows)]
+pub fn without_console() -> std::process::ExitCode {
+    use std::os::windows::process::CommandExt;
+    use std::process::{Command, ExitCode, Stdio};
+    /// `CREATE_NO_WINDOW` of the Win32 process creation flags.
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let started = std::env::current_exe().and_then(|me| {
+        Command::new(me)
+            .arg("launch")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+    });
+    match started {
+        Ok(_) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("error: the window cannot be started: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
 /// Drops the process serial number argument macOS may add when it starts an application.
 pub fn without_launch_arguments(args: Vec<String>) -> Vec<String> {
     args.into_iter()

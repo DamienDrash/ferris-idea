@@ -31,6 +31,8 @@ pub(super) struct TeamFile {
     pub(super) entries: Vec<(usize, Entry)>,
     /// The trust each entry has in a trusted workspace.
     read_trust: Vec<Trust>,
+    /// The workspace is trusted; until it is known, it is not.
+    trusted: bool,
     pub(super) problems: Vec<String>,
     broken: bool,
 }
@@ -61,6 +63,7 @@ impl TeamFile {
             doc: TeamDoc::default(),
             entries: Vec::new(),
             read_trust: Vec::new(),
+            trusted: false,
             problems: Vec::new(),
             broken: true,
         }
@@ -75,6 +78,7 @@ impl TeamFile {
             doc: TeamDoc::default(),
             entries: Vec::new(),
             read_trust: Vec::new(),
+            trusted: false,
             problems: Vec::new(),
             broken: false,
         };
@@ -136,6 +140,7 @@ impl TeamFile {
     /// Reads the entries with their own trust when the workspace is trusted (SPEC-0278), all
     /// `untrusted` when it is not (behaviour 26).
     pub(super) fn trust_workspace(&mut self, trusted: bool) {
+        self.trusted = trusted;
         for ((_, e), t) in self.entries.iter_mut().zip(&self.read_trust) {
             e.trust = if trusted { *t } else { Trust::Untrusted };
         }
@@ -149,6 +154,14 @@ impl TeamFile {
             ));
         }
         Ok(())
+    }
+
+    /// The entry at `pos` with the trust the file gives it, whatever this workspace's trust: what a
+    /// person's edit starts from, so it never lowers the entry for the team (v9 behaviour 23a).
+    pub(super) fn as_filed(&self, pos: usize) -> Entry {
+        let mut e = self.entries[pos].1.clone();
+        e.trust = self.read_trust[pos];
+        e
     }
 
     /// The index of the entry `id`.
@@ -193,6 +206,9 @@ impl TeamFile {
             new.trust = Trust::Team;
         }
         self.read_trust[pos] = new.trust;
+        if !self.trusted {
+            new.trust = Trust::Untrusted;
+        }
         self.entries[pos].1 = new;
         self.save()
     }

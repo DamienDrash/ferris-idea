@@ -101,6 +101,35 @@ pub fn open(state: &Path, allow_key_file: bool) -> Result<Opened, IdentityError>
     Ok(Opened { keys, warning })
 }
 
+/// Refuses anyone but the owner of the state folder `state`, root included (behaviour 53), and a
+/// folder that is not there. On Windows the folder's owner-only access list decides instead.
+pub fn check_owner(state: &Path) -> Result<(), IdentityError> {
+    let meta = std::fs::metadata(state).map_err(|e| {
+        IdentityError::Refused(format!("the state folder {}: {e}", state.display()))
+    })?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        check_uid(state, meta.uid(), nix::unistd::geteuid().as_raw())?;
+    }
+    if !meta.is_dir() {
+        let what = format!("{} is not a folder", state.display());
+        return Err(IdentityError::Refused(what));
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn check_uid(state: &Path, owner: u32, user: u32) -> Result<(), IdentityError> {
+    if owner == user {
+        return Ok(());
+    }
+    Err(IdentityError::Refused(format!(
+        "only the owner of {} (user id {owner}) may do this, not user id {user}",
+        state.display()
+    )))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -147,5 +176,25 @@ mod tests {
         assert!(state.path().join("identity-keys/kek-1").exists());
         let again = open(state.path(), false).unwrap();
         assert_eq!(*again.keys.current().unwrap().1, *kek);
+    }
+
+    /// `SPEC-0385` AK-33: the owner of the state folder and nobody else, root included; a folder
+    /// that is not there is not made.
+    #[cfg(unix)]
+    #[test]
+    fn only_the_owner_of_the_state_folder_is_let_in() {
+        let state = tempfile::tempdir().unwrap();
+        check_owner(state.path()).unwrap();
+        let missing = state.path().join("typo");
+        assert!(check_owner(&missing).is_err());
+        assert!(!missing.exists());
+        let file = state.path().join("file");
+        std::fs::write(&file, "").unwrap();
+        assert!(check_owner(&file).is_err());
+        check_uid(state.path(), 501, 501).unwrap();
+        for other in [502, 0] {
+            let e = check_uid(state.path(), 501, other).unwrap_err().to_string();
+            assert!(e.contains("only the owner"), "{e}");
+        }
     }
 }

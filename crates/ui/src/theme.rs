@@ -336,8 +336,9 @@ pub fn parse_schemes(xml: &str) -> Result<Vec<SchemeFile>, ThemeError> {
 }
 
 /// Fallback keys of the default highlighter colours (behaviour 3; logic template
-/// `DefaultLanguageHighlighterColors`). `TEXT` is the plain text key.
-fn fallback(key: &str) -> Option<&'static str> {
+/// `DefaultLanguageHighlighterColors`). `TEXT` is the plain text key. Public for the mobile
+/// core, which maps a key to its few colour roles (`SPEC-0382` behaviour 11).
+pub fn fallback(key: &str) -> Option<&'static str> {
     Some(match key {
         "DEFAULT_IDENTIFIER"
         | "DEFAULT_METADATA"

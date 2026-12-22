@@ -18,8 +18,10 @@
         android:theme="@android:style/Theme.Material.NoActionBar"
         android:usesCleartextTraffic="false"
         tools:targetApi="31">
+        <!-- Compose follows these changes itself; a new activity would drop an editor's unsaved text. -->
         <activity
             android:name=".MainActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|fontScale|uiMode|locale|layoutDirection|keyboard|keyboardHidden|navigation|touchscreen|colorMode"
             android:exported="true"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>

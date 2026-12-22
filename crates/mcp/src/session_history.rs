@@ -48,7 +48,7 @@ pub struct SessionHistoryListArgs {
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SessionHistoryReadArgs {
-    /// The session's id from `session_history_list`, or `current` for this session.
+    /// An id from `session_history_list`, or `current`.
     pub session: String,
     /// The `seq` to start from (default 0); pass the answer's `next` to continue.
     pub from: Option<u64>,
@@ -69,7 +69,7 @@ pub struct SessionHistorySettingsArgs {
     /// Ids of sessions to delete (never `current`, the asking session).
     #[serde(default)]
     pub delete: Vec<String>,
-    /// Only answer what would change (default true); false needs the `settings` right.
+    /// Dry run (default true); false needs `settings`.
     pub dry_run: Option<bool>,
 }
 

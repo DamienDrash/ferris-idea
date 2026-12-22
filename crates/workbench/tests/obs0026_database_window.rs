@@ -630,3 +630,132 @@ fn tunnel_to_the_reference_postgres(bench: &Bench, cx: &mut VisualTestContext, r
     });
     drop(host);
 }
+
+/// Saves the connection `name` to the reference PostgreSQL with TLS through the dialog (SSL mode
+/// verify-full, the CA file given) and runs `sql` in its console; returns the Output log.
+fn tls_console(
+    bench: &Bench,
+    cx: &mut VisualTestContext,
+    root: &Path,
+    name: &str,
+    (port, password): (&str, &str),
+    ca: &Path,
+    sql: &str,
+) -> String {
+    bench.update_in(cx, |b, window, cx| {
+        b.open_connection_dialog(None, window, cx)
+    });
+    cx.run_until_parked();
+    let dialog = bench.read_with(cx, |b, _| b.connection_dialog()).unwrap();
+    dialog.update_in(cx, |d, window, cx| {
+        d.set_dialect(Dialect::PostgreSql, cx);
+        d.set_field("Name", name, cx);
+        d.set_field("Host", "localhost", cx);
+        d.set_field("Port", port, cx);
+        d.set_field("Database", "shop", cx);
+        d.set_field("User", "ferris_tls", cx);
+        d.set_field("Password", password, cx);
+        d.set_page(DialogPage::SshSsl, window, cx);
+        d.set_field("CA file", &ca.display().to_string(), cx);
+    });
+    cx.run_until_parked();
+    let form = dialog.read_with(cx, |d, cx| d.form(cx));
+    assert_eq!(form.ssl, SslMode::VerifyFull, "the dialog's default");
+    dialog.update(cx, |d, cx| d.save(cx));
+    until(cx, "the connection is saved", |cx| {
+        bench.read_with(cx, |b, _| b.connection_dialog().is_none())
+    });
+    bench.update_in(cx, |b, window, cx| {
+        b.open(&root.join("q.sql"), window, cx);
+        if b.database_view().is_none() {
+            b.toggle_database(window, cx);
+        }
+    });
+    cx.run_until_parked();
+    bench.update_in(cx, |b, window, cx| {
+        let view = b.database_view().expect("the Database window is open");
+        view.update(cx, |v, cx| assert!(v.select_label(name, cx)));
+        b.focus_editor(window, cx);
+    });
+    run(bench, cx, sql);
+    output(bench, cx)
+}
+
+/// M5.16, `SPEC-0108`/`SPEC-0016`: a connection made in the dialog with a CA file really verifies
+/// TLS against a throwaway PostgreSQL with TLS of the reference environment: with the right
+/// CA the session is encrypted; with another CA the connection is refused with a readable
+/// certificate error and does not fall back to plain text.
+#[gpui::test]
+fn a_ca_file_makes_the_connection_verify_tls(cx: &mut TestAppContext) {
+    base();
+    let (Ok(dir), Ok(port)) = (
+        ferris_idea_core::product_var("FERRIS_IDEA_TEST_PG_TLS_DIR"),
+        ferris_idea_core::product_var("FERRIS_IDEA_TEST_PG_TLS_PORT"),
+    ) else {
+        eprintln!(
+            "skipped: no PostgreSQL with TLS (start the reference environment's one and set \
+             FERRIS_IDEA_TEST_PG_TLS_DIR and FERRIS_IDEA_TEST_PG_TLS_PORT)"
+        );
+        return;
+    };
+    let dir = PathBuf::from(dir);
+    let Ok(password) = std::fs::read_to_string(dir.join("test.pw")) else {
+        eprintln!(
+            "skipped: {} has no test.pw (the script is not running)",
+            dir.display()
+        );
+        return;
+    };
+    let password = password.trim();
+    let root = base().join("tls-window");
+    std::fs::create_dir_all(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    std::fs::write(root.join("q.sql"), "").unwrap();
+    let (bench, cx) = window(&root, cx);
+    let who = (port.as_str(), password);
+
+    // 1. The right CA: the connection opens, a row comes back and the server says encrypted.
+    let log = tls_console(
+        &bench,
+        cx,
+        &root,
+        "tls",
+        who,
+        &dir.join("ca.pem"),
+        "select ssl from pg_stat_ssl where pid = pg_backend_pid();\n",
+    );
+    assert!(!log.contains("error"), "{log}");
+    let shown = rows(&bench, cx);
+    assert_eq!(shown.len(), 1, "{shown:?} {log}");
+    assert!(
+        matches!(shown[0][0].as_str(), "t" | "true" | "TRUE"),
+        "the server must see an encrypted session: {shown:?}"
+    );
+
+    // 2. Another CA's file, in a window of its own (a console keeps the connection it started
+    // with): refused with a readable certificate error, no plain-text fallback.
+    let other = base().join("tls-window-wrong");
+    std::fs::create_dir_all(&other).unwrap();
+    let other = other.canonicalize().unwrap();
+    std::fs::write(other.join("q.sql"), "").unwrap();
+    let (bench, cx) = window(&other, cx);
+    let log = tls_console(
+        &bench,
+        cx,
+        &other,
+        "tls-wrong-ca",
+        who,
+        &dir.join("wrong-ca.pem"),
+        "select 1;\n",
+    );
+    let lower = log.to_lowercase();
+    assert!(
+        lower.contains("certificate") && !lower.contains("— 1 row"),
+        "a readable certificate error, no result: {log}"
+    );
+    eprintln!("refused with: {}", log.lines().last().unwrap_or_default());
+    assert!(
+        !lower.contains(password),
+        "the output never shows the password"
+    );
+}

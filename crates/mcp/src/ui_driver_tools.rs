@@ -103,7 +103,7 @@ pub(crate) const TOOL_CONTENT: &[(&str, &[S])] = &[
 #[tool_router(router = ui_driver_router, vis = "pub(crate)")]
 impl IdeServer {
     #[tool(
-        description = "The semantic tree of the Ferris IDEA window: every annotated element with `role`, accessible `name`, `test_id`, `value` (never of secret fields, which say only `secret` and `empty`; terminal text only with the right `terminal-read`), `states`, `bounds`, `actions` and declared `effects`, nested as `children`; `format: \"text\"` gives an indented outline `role \"name\" #test-id [states]`. `locator` limits it to one element's subtree. Needs the setting \"Allow agents and scripts to operate the window\" (only the user switches it on) and the right `ui`. Served by the window over HTTP; stdio answers `unavailable`. Experimental."
+        description = "The semantic tree of the Ferris IDEA window with `role`, `name`, `test_id`, `value` (never of secret fields, which say only `secret` and `empty`; terminal text only with the right `terminal-read`), `states`, `bounds`, `actions` and declared `effects`, nested as `children`; `format: \"text\"` gives an indented outline `role \"name\" #test-id [states]`. `locator` limits it to one element's subtree. Needs the setting \"Allow agents and scripts to operate the window\" (only the user switches it on) and the right `ui`. Served by the window over HTTP; stdio answers `unavailable`. Experimental. Elements: every annotated element with `role`, accessible `name`, `test_id`."
     )]
     async fn ui_snapshot(
         &self,

@@ -30,7 +30,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
@@ -104,7 +103,7 @@ internal fun LocalDatabaseScreen(model: AppModel, project: LocalProject, path: S
             sql,
             { sql = it },
             label = { Text("SQL") },
-            textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+            textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = Mono),
             keyboardOptions = KeyboardOptions(autoCorrectEnabled = false),
             modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp).padding(horizontal = 16.dp).testTag("db-sql"),
         )
@@ -146,7 +145,7 @@ private fun ResultTable(result: SqlResult) {
     Column(Modifier.padding(horizontal = 16.dp)) {
         if (result.columns.isNotEmpty()) {
             Column(Modifier.horizontalScroll(rememberScrollState())) {
-                val mono = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
+                val mono = MaterialTheme.typography.bodySmall.copy(fontFamily = Mono)
                 Row {
                     for (c in result.columns) Text(c, Modifier.width(140.dp), style = mono, fontWeight = FontWeight.Bold)
                 }

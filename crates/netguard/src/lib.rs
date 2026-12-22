@@ -4,5 +4,28 @@
 //! request, checks `Host` and overwrites `X-Forwarded-*`, secrets handed over as files instead of
 //! environment variables, and short-lived OIDC credentials for workspaces.
 //!
-//! This first version holds only the crate and its dependencies (rule 14: a new crate lands
-//! before the code that uses it); the modules follow in their own pull requests.
+//! - [`egress`]: the egress gateway of a workspace and the plan of its private network.
+//! - [`gateway`]: the container the gateway runs in, and its program.
+//! - [`preview`]: preview hosts, the preview domain beside the IDE's, and who may see a port.
+//! - [`proxy`]: the forwarding proxy in front of previews, over the strict HTTP/1.1 of [`http1`].
+//! - [`auth`]: preview tickets and cookie tokens.
+//! - [`secrets`]: secrets as files in a `tmpfs`, and the environment check.
+//! - [`oidc`]: the OIDC issuer of short-lived workspace credentials.
+
+pub mod http1;
+pub mod proxy;
+
+pub mod auth;
+pub mod egress;
+pub mod gateway;
+pub mod preview;
+
+pub mod oidc;
+pub mod secrets;
+
+pub use auth::{AuthError, PreviewKeys};
+pub use egress::{BadWorkspace, Gateway, gateway_rules};
+pub use preview::{Audience, NameError, Preview, PreviewDomain, Visibility, WorkspaceId};
+
+pub use oidc::{Issuer, OidcError, Workload};
+pub use secrets::{SecretError, SecretFiles, check_env};

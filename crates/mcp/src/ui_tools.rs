@@ -59,7 +59,7 @@ pub struct UiSnapshotArgs {
     pub locator: Option<Value>,
     /// Levels to include (default 30).
     pub depth: Option<usize>,
-    /// Most nodes to include (default 2000); `truncated` says how many were left out.
+    /// Most nodes (default 2000); `truncated` counts the rest.
     pub max_nodes: Option<usize>,
     /// `json` (default) or `text`: an indented outline `role "name" #test-id [states]`.
     pub format: Option<String>,
@@ -125,7 +125,7 @@ pub struct UiActArgs {
     /// `window` (default for pointer, key and text actions) or `semantic`; `native` is only for
     /// the self-test.
     pub level: Option<String>,
-    /// How long to wait for the element to become actionable, in milliseconds (default 10000).
+    /// Milliseconds to wait for the element to become actionable (default 10000).
     pub timeout_ms: Option<u64>,
     /// Skip the checks except "attached" (tests of disabled states).
     pub force: Option<bool>,

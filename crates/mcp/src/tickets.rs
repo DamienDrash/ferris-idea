@@ -60,8 +60,8 @@ static CONFIRMATIONS: AtomicU64 = AtomicU64::new(0);
 #[derive(Debug, Clone, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct LinkArg {
-    /// branch, commit, pull-request, change-set, test-run, agent-session, ticket (a key or id of
-    /// the store) or attachment (a workspace-relative path or an https:// address).
+    /// branch, commit, pull-request, change-set, test-run, agent-session, ticket (key or id) or
+    /// attachment (workspace path or https:// address).
     pub kind: String,
     /// What it points to.
     pub target: String,
@@ -82,11 +82,10 @@ pub struct CriterionArg {
 #[derive(Debug, Default, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TicketListArgs {
-    /// Only these kinds: task, bug, finding, question, epic, milestone, incident, improvement.
+    /// task, bug, finding, question, epic, milestone, incident, improvement.
     #[serde(default)]
     pub kind: Vec<String>,
-    /// Only these states: proposed, ready, assigned, in_progress, in_review, done, blocked,
-    /// failed, cancelled.
+    /// proposed, ready, assigned, in_progress, in_review, done, blocked, failed, cancelled.
     #[serde(default)]
     pub state: Vec<String>,
     /// true: only open items (not done, cancelled or failed); false: only those.
@@ -107,8 +106,8 @@ pub struct TicketListArgs {
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TicketSearchArgs {
-    /// Words that must all occur (ignoring case) in the key, kind, title, description, labels or
-    /// comments.
+    /// Words that must all occur in an item, ignoring case. Searched are the key, kind, title,
+    /// description, labels and comments.
     pub query: String,
     /// Only these kinds.
     #[serde(default)]
@@ -134,7 +133,7 @@ pub struct TicketSearchArgs {
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TicketShowArgs {
-    /// The item's key (`T-7K3QDX`, with or without prefix, any case, or a longer start) or id.
+    /// The item's key (`T-7K3QDX`) or id.
     pub key: String,
 }
 
@@ -161,16 +160,15 @@ pub struct TicketCreateArgs {
     /// Keys or ids of items this one depends on.
     #[serde(default)]
     pub depends_on: Vec<String>,
-    /// Links to branches, commits, pull requests, change sets, test runs, agent sessions,
-    /// other items and attachments.
+    /// Links to branches, commits, items and other artefacts.
     #[serde(default)]
     pub links: Vec<LinkArg>,
     /// Acceptance criteria, each one line; all must be met before `done`.
     #[serde(default)]
     pub criteria: Vec<String>,
-    /// Also link this MCP session (`agent-session`) when the server records sessions.
+    /// Also link this MCP session when sessions are recorded.
     pub link_session: Option<bool>,
-    /// Only show what would be written (default true); false writes and needs `ticket-write`.
+    /// Dry run (default true); false needs `ticket-write`.
     pub dry_run: Option<bool>,
 }
 
@@ -182,9 +180,9 @@ pub struct TicketCommentArgs {
     pub key: String,
     /// Markdown, 1 byte to 64 KiB.
     pub text: String,
-    /// Also link this MCP session (`agent-session`) when the server records sessions.
+    /// Also link this MCP session when sessions are recorded.
     pub link_session: Option<bool>,
-    /// Only show what would be written (default true); false writes and needs `ticket-write`.
+    /// Dry run (default true); false needs `ticket-write`.
     pub dry_run: Option<bool>,
 }
 
@@ -246,9 +244,9 @@ pub struct TicketUpdateArgs {
     pub rank_before: Option<String>,
     /// Rank it just after this item (key or id); needs a person's confirmation.
     pub rank_after: Option<String>,
-    /// Also link this MCP session (`agent-session`) when the server records sessions.
+    /// Also link this MCP session when sessions are recorded.
     pub link_session: Option<bool>,
-    /// Only show what would be written (default true); false writes and needs `ticket-write`.
+    /// Dry run (default true); false needs `ticket-write`.
     pub dry_run: Option<bool>,
 }
 
@@ -256,8 +254,7 @@ pub struct TicketUpdateArgs {
 #[derive(Debug, Default, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TicketBoardArgs {
-    /// Words that must all occur in a card's item (the search of ticket_search); cards then stand
-    /// in the search's ranking.
+    /// Words that must all occur in an item, as in ticket_search, whose ranking applies.
     pub query: Option<String>,
     /// Only these kinds.
     #[serde(default)]
@@ -268,7 +265,7 @@ pub struct TicketBoardArgs {
     pub label: Option<String>,
     /// Only items of this priority.
     pub priority: Option<String>,
-    /// Cards of done, failed and cancelled items too (default false: those columns only count).
+    /// Also cards of done, failed and cancelled items (default false: only counted).
     pub show_closed: Option<bool>,
     /// Cards per column (default 50, at most 200).
     pub limit: Option<usize>,
@@ -276,8 +273,8 @@ pub struct TicketBoardArgs {
     pub set_wip: Option<std::collections::BTreeMap<String, u32>>,
     /// Set the swimlanes: none, assignee or kind.
     pub set_swimlanes: Option<String>,
-    /// Set the board of the workspace: list, board (Kanban), scrum, gantt, eisenhower, flow, todo,
-    /// scrumban, lean, roadmap.
+    /// Set the board: list, board (Kanban), scrum, gantt, eisenhower, flow, todo, scrumban, lean,
+    /// roadmap.
     pub set_view: Option<String>,
     /// Set the unit of estimates: points or hours (only a label).
     pub set_estimate_unit: Option<String>,
@@ -296,8 +293,7 @@ pub struct TicketBoardArgs {
     pub iteration: Option<String>,
     /// Scrumban: the day, YYYY-MM-DD (default today).
     pub today: Option<String>,
-    /// With a set_ argument: only show what would change (default true); false needs the
-    /// `settings` right.
+    /// With a set_ argument: dry run (default true); false needs `settings`.
     pub dry_run: Option<bool>,
 }
 
@@ -317,11 +313,11 @@ pub struct StageArg {
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TicketStoreArgs {
-    /// Choose the store: `private` (beside your settings, the default) or `repository`
-    /// (`.ferris-idea/work/` in the project, readable by everyone who can read the repository).
+    /// `private` (beside your settings, the default) or `repository` (`.ferris-idea/work/`,
+    /// readable by everyone who can read the repository).
     pub store: Option<String>,
-    /// Only show what would change (default true); false needs the `settings` right, and
-    /// choosing the repository store a person's confirmation in the window.
+    /// Dry run (default true); false needs `settings`, and choosing the repository store a person's
+    /// confirmation in the window.
     pub dry_run: Option<bool>,
 }
 
@@ -819,7 +815,7 @@ impl IdeServer {
 #[tool_router(router = tickets_router, vis = "pub(crate)")]
 impl IdeServer {
     #[tool(
-        description = "List this workspace's tickets (SPEC-0352), newest first: key, id, kind, title, state, state_verified (false after a hand edit), priority, assignee, labels, created, created_by, comment count; `total`, `store` (private beside the user's settings by default, or the project's .ferris-idea/work), `problems`. Filters: `kind`, `state` (lists), `open`, `assignee` (person:<name>, agent:<name>), `label`, `priority`; `limit` (50, at most 200), `offset`. Needs no right."
+        description = "List this workspace's tickets (SPEC-0352), newest first; `total`, `store` (private beside the user's settings by default, or the project's .ferris-idea/work), `problems`. Filters: `kind`, `state` (lists), `open`, `assignee` (person:<name>, agent:<name>), `label`, `priority`; `limit` (50, at most 200), `offset`. Needs no right. Fields: key, id, kind, title, state, state_verified (false after a hand edit), priority, assignee, labels, created, created_by, comment count."
     )]
     async fn ticket_list(
         &self,
@@ -837,7 +833,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Full-text search over the tickets of this workspace's store: every word of `query` must occur, ignoring case, in the key, kind, title, description, labels or comments; hits ranked by occurrences (title three times), then newest, each with `score` and a `snippet`. Same filters and paging as ticket_list. Needs no right."
+        description = "Full-text search over the tickets of this workspace's store. Same filters and paging as ticket_list. Needs no right. Matching: every word of `query` must occur, ignoring case, in the key, kind, title, description, labels or comments; hits ranked by occurrences (title three times), then newest, each with `score` and a `snippet`."
     )]
     async fn ticket_search(
         &self,
@@ -855,7 +851,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "One ticket by `key` (any case, a unique start) or id: fields, description, criteria, links (attachment links are references, never fetched), attachment files (name, bytes, sha256, text; never their content), parent, dependencies and children with key, title, state, comments, the last 100 history events (approved_by when a person confirmed), state_verified. Needs no right."
+        description = "One ticket by `key` (any case, a unique start) or id: fields, description, criteria, links (attachment links are references, never fetched), attachment files (name, bytes, sha256, text; never their content) (approved_by when a person confirmed), state_verified. Needs no right. Also: parent, dependencies and children with key, title, state, comments, the last 100 history events."
     )]
     async fn ticket_show(
         &self,
@@ -923,7 +919,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Comment on a ticket of this workspace's store: `key` (or id) and `text` (Markdown, up to 64 KiB); `link_session: true` also links this session; each comment is a file of its own. dry_run defaults to true; dry_run=false needs the user-granted `ticket-write` right. Text that looks like a secret is refused. Logged in `.ferris-idea/agent-log.jsonl`."
+        description = "Comment on a ticket of this workspace's store: `key` (or id) and `text` (Markdown, up to 64 KiB); `link_session: true` also links this session; each comment is a file of its own. Dry run by default; dry_run=false needs the user-granted `ticket-write` right. Text that looks like a secret is refused. Logged in `.ferris-idea/agent-log.jsonl`."
     )]
     async fn ticket_comment(
         &self,
@@ -957,7 +953,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Change a ticket in this workspace's store by `key` (or id); empty `assignee` or `parent` clears it. Planning fields (SPEC-0352 v4): `estimate`, `iteration`, `start`, `due` (YYYY-MM-DD), `duration` (days), `urgent`, `rank_before`/`rank_after` (a key); \"\" or 0 clears; an agent's planning change needs a person's confirmation. States: proposed → ready → assigned → in_progress → in_review → done, plus blocked, failed, cancelled; `assigned` needs an assignee, `done` every criterion met. Dry run by default: returns the changes and `approval_needed`; dry_run=false needs the `ticket-write` right, plus a person's confirmation in the window to finish or cancel, change priority, assign someone else, or edit another's title or description, or change the kind to one other than task, bug, finding or question. Each change is logged in the item's history."
+        description = "Change a ticket in this workspace's store by `key` (or id); empty `assignee` or `parent` clears it. Planning fields (SPEC-0352 v4): `estimate`, `iteration`, `start`, `due`, `duration`, `urgent`, `rank_before`/`rank_after` (a key); \"\" or 0 clears; an agent's planning change needs a person's confirmation. States: proposed → ready → assigned → in_progress → in_review → done, plus blocked, failed, cancelled; `assigned` needs an assignee, `done` every criterion met. Dry run by default: returns the changes and `approval_needed`; dry_run=false needs the `ticket-write` right, plus a person's confirmation in the window to finish or cancel, change priority, assign someone else, or edit another's title or description, or change the kind to one other than task, bug, finding or question. Each change is logged in the item's history. Units: YYYY-MM-DD), `duration` (days."
     )]
     async fn ticket_update(
         &self,
@@ -1047,7 +1043,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Kanban board of this workspace's tickets (SPEC-0352 v3): a column per state in table order with `total` (whatever the filter hides), `wip_limit`, `over_limit`, `hidden` (closed cards without show_closed) and cards (key, id, kind, title, priority, assignee, state_verified, lane), at most `limit` each; `lanes` by the user's swimlanes. Filters as ticket_list plus `query` and `show_closed`. Move a card with ticket_update `state`. A stage (v7) is one column over several states; a card dropped there takes the first state the table allows. `set_wip`, `set_stages`, `set_swimlanes`, `set_view` (list, board, scrum, gantt, eisenhower, flow, todo, scrumban, lean, roadmap), `set_estimate_unit`, `set_urgent_days`, `set_ready_trigger`, `set_lean_days`, `set_roadmap_scale` change the user's board settings: dry run unless dry_run=false (needs `settings`). Scrumban (v7): with view scrumban the columns hold the `iteration`'s items, plus `backlog`, `planning_due`, `days_left`. Reading needs no right."
+        description = "Kanban board of this workspace's tickets (SPEC-0352 v3): a column per state in table order with `total` (whatever the filter hides), `wip_limit`, `over_limit`, `hidden` (closed cards without show_closed) and cards, at most `limit` each; `lanes` by the user's swimlanes. Filters as ticket_list plus `query` and `show_closed`. Move a card with ticket_update `state`. A stage (v7) is one column over several states; a card dropped there takes the first state the table allows. `set_wip`, `set_stages`, `set_swimlanes`, `set_view`, `set_estimate_unit`, `set_urgent_days`, `set_ready_trigger`, `set_lean_days`, `set_roadmap_scale` change the user's board settings: dry run unless dry_run=false (needs `settings`). Scrumban (v7): with view scrumban the columns hold the `iteration`'s items, plus `backlog`, `planning_due`, `days_left`. Reading needs no right. Card fields: key, id, kind, title, priority, assignee, state_verified, lane. Views: list, board, scrum, gantt, eisenhower, flow, todo, scrumban, lean, roadmap."
     )]
     async fn ticket_board(
         &self,
@@ -1243,7 +1239,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Where this workspace's tickets live: `store` in use (private by default, beside the user's settings; repository: `.ferris-idea/work/`, readable by everyone with the repository), both folders, `repository_store_present`, the choice file (never in the project). `store` changes the choice; no item moves. dry_run defaults to true; dry_run=false needs the `settings` right, and `repository` also a person's confirmation in the window (refused without one)."
+        description = "Where this workspace's tickets live: `store` in use (private by default, beside the user's settings; repository: `.ferris-idea/work/`, readable by everyone with the repository), both folders, `repository_store_present`, the choice file (never in the project). `store` changes the choice; no item moves. Dry run by default; dry_run=false needs the `settings` right, and `repository` also a person's confirmation in the window (refused without one)."
     )]
     async fn ticket_store(
         &self,

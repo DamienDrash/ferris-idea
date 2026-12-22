@@ -54,6 +54,20 @@ pub fn is_metadata_name(host: &str) -> bool {
     host.eq_ignore_ascii_case("metadata") || host.eq_ignore_ascii_case("metadata.google.internal")
 }
 
+/// What the proxy decides about a destination (`host:port` or `[v6]:port`) before it resolves a
+/// name: the host and port it goes on with, or why it refuses.
+pub fn check_target(target: &str, rules: &[HostRule]) -> Result<(String, u16), &'static str> {
+    let (host, port) = split_target(target).ok_or("not host:port")?;
+    // Before the rules: no rule reaches a metadata address (SPEC-0387 behaviour 7).
+    if is_metadata_name(&host) || host.parse::<IpAddr>().is_ok_and(is_metadata) {
+        return Err(METADATA_REFUSED);
+    }
+    if !rules.iter().any(|r| r.matches(&host, port)) {
+        return Err("not in the allowlist");
+    }
+    Ok((host, port))
+}
+
 /// One decision of the proxy.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Decision {
@@ -205,16 +219,10 @@ fn serve(mut client: TcpStream, shared: &Shared) {
         shared.record(target, false, reason);
         let _ = client.write_all(b"HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
     };
-    let Some((host, port)) = split_target(target) else {
-        return refuse(&mut client, "not host:port");
+    let (host, port) = match check_target(target, &shared.rules) {
+        Ok(t) => t,
+        Err(reason) => return refuse(&mut client, reason),
     };
-    // Before the rules: no rule reaches a metadata address (SPEC-0387 behaviour 7).
-    if is_metadata_name(&host) || host.parse::<IpAddr>().is_ok_and(is_metadata) {
-        return refuse(&mut client, METADATA_REFUSED);
-    }
-    if !shared.rules.iter().any(|r| r.matches(&host, port)) {
-        return refuse(&mut client, "not in the allowlist");
-    }
     let addrs: Vec<SocketAddr> = match host.parse::<IpAddr>() {
         // An address is reached only because it is itself an entry (`HostRule::matches`).
         Ok(ip) => vec![SocketAddr::new(ip, port)],

@@ -74,10 +74,10 @@ pub struct SetBreakpointArgs {
     pub caller_filter: Option<String>,
     /// Remove the breakpoint instead (default false).
     pub remove: Option<bool>,
-    /// Remove every line breakpoint of `path`, or of the whole workspace when `path` is `.`, with
-    /// their properties; `line` is not read (SPEC-0127 v15 behaviour 32, default false).
+    /// Remove every line breakpoint of `path`, or of the workspace when it is `.` (default false).
+    /// `line` is then not read (SPEC-0127 v15 behaviour 32).
     pub remove_all: Option<bool>,
-    /// Only return what would be saved (default true).
+    /// Dry run (default true).
     pub dry_run: Option<bool>,
 }
 
@@ -96,11 +96,10 @@ pub struct SetSpecialBreakpointsArgs {
     pub exception_classes: Option<String>,
     /// Field watchpoints (SPEC-0146 v3); replaces the saved ones when given.
     pub fields: Option<Vec<FieldWatchpointArg>>,
-    /// The language whose exception settings `caught`, `uncaught`, `exception_types` and
-    /// `exception_classes` change (SPEC-0146 v6): `java`, `python`, `javascript`, `native` or
-    /// `go`; without it the shared setting every language without its own uses.
+    /// Language whose exception settings change: `java`, `python`, `javascript`, `native` or `go`;
+    /// without it the shared setting (SPEC-0146 v6).
     pub language: Option<String>,
-    /// Only return what would be saved (default true).
+    /// Dry run (default true).
     pub dry_run: Option<bool>,
 }
 
@@ -277,7 +276,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Add, change or remove a saved breakpoint of this workspace: 1-based line with an optional condition, pass count (hit_condition), log message (logs instead of stopping) and enabled=false to keep it switched off; remove=true removes it; remove_all=true removes every breakpoint of path (`.`: of the whole workspace) and reports how many. dry_run defaults to true and returns the breakpoint as it would be saved. A window opened afterwards shows it; a window that is already open keeps its own list."
+        description = "Add, change or remove a saved breakpoint of this workspace: 1-based line with an optional condition, pass count (hit_condition), log message (logs instead of stopping) and enabled=false to keep it switched off; remove=true removes it; remove_all=true removes every breakpoint of path (`.`: of the whole workspace) and reports how many. Dry run by default: returns the breakpoint as it would be saved. A window opened afterwards shows it; a window that is already open keeps its own list."
     )]
     async fn set_breakpoint(
         &self,

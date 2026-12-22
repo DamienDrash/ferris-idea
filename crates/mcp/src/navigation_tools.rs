@@ -44,11 +44,11 @@ pub(crate) const TOOL_CONTENT: &[(&str, &[S])] = &[
 /// Arguments of `quick_definition` (`SPEC-0081` v4 behaviour 7).
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct QuickDefinitionArgs {
-    /// Workspace-relative file path.
+    /// Workspace-relative path.
     pub path: String,
     /// 0-based line.
     pub line: u64,
-    /// 0-based character (Unicode scalar values).
+    /// 0-based character (Unicode scalars).
     pub character: u64,
 }
 
@@ -57,7 +57,7 @@ pub struct QuickDefinitionArgs {
 pub struct CreateTestArgs {
     /// Workspace-relative path of the Java or Kotlin class.
     pub path: String,
-    /// Only report where the test is and what a new one holds (default true).
+    /// Dry run (default true).
     pub dry_run: Option<bool>,
 }
 
@@ -165,7 +165,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Test… of Generate for a Java or Kotlin class: its test class, the project's own (found by name as goto_test does) or a new one in the test root (`src/test/<lang>` beside `src/main/<lang>`, `test/` beside `src/`, else beside the class) with the class's package. Returns `path`, `exists`, `class`, `text` (of a new class) and `created`. dry_run defaults to true; dry_run=false writes a new class, never over a file."
+        description = "Test… of Generate for a Java or Kotlin class: its test class, the project's own or a new one in the test root with the class's package. Returns `path`, `exists`, `class`, `text` (of a new class) and `created`. Dry run by default; dry_run=false writes a new class, never over a file. Found by name as goto_test does. Test root: `src/test/<lang>` beside `src/main/<lang>`, `test/` beside `src/`, else beside the class."
     )]
     async fn create_test(
         &self,

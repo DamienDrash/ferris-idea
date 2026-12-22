@@ -91,6 +91,7 @@ fn a_pinned_feature_from_ghcr() {
 #[test]
 #[ignore = "network: fetches from ghcr.io and needs FERRIS_IDEA_TEST_DOCKER"]
 fn a_workspace_with_a_feature_from_ghcr() {
+    use ferris_idea_containers::devcontainer::private::Network;
     use ferris_idea_containers::devcontainer::up::{Isolation, down, up};
     let Some(host) = ferris_idea_core::product_var("FERRIS_IDEA_TEST_DOCKER")
         .ok()
@@ -116,7 +117,7 @@ fn a_workspace_with_a_feature_from_ghcr() {
     let plan = ferris_idea_containers::devcontainer::plan(&project, &file)
         .unwrap()
         .with_registries(&["ghcr.io/devcontainers/features".to_owned()]);
-    let started = up(&host, &plan, Isolation::Prefer).unwrap();
+    let started = up(&host, &plan, Isolation::Prefer, &Network::Open).unwrap();
     eprintln!("{:#?}", started.features);
     assert_eq!(started.features.last().unwrap(), "1 feature(s) installed");
     // alpine has no bash; common-utils installs it.

@@ -1,6 +1,7 @@
 //! Starting and stopping a workspace on a Docker engine (`SPEC-0371` behaviours 18–22): always a
 //! new container, the image pulled again, gVisor when the engine offers it, then the lifecycle
-//! commands in order.
+//! commands in order. A web IDE workspace starts on its private network (`SPEC-0387` behaviours
+//! 31–40, [`super::private`]); a local dev container on the engine's `bridge`, isolated by nothing.
 
 use std::time::Duration;
 
@@ -9,6 +10,7 @@ use serde_json::Value;
 
 use super::context::{ContextError, build_context, query_value};
 use super::install::{Https, Transport, feature_context, fetch};
+use super::private::{self, Network, PrivateNetwork, Ready};
 use super::{LABEL_CONFIG, LABEL_FOLDER, Plan, Refusal, Run, Source, create_body};
 use crate::stream::read_lines;
 use crate::{DockerError, DockerHost, ExecOptions, StopFlag};
@@ -65,6 +67,11 @@ pub struct Started {
     pub steps: Vec<StepRun>,
     /// What installing the features did (behaviours 38–41); never a token.
     pub features: Vec<String>,
+    /// Whether the engine's answers showed the workspace on its private network behind its egress
+    /// gateway (`SPEC-0387` behaviour 40); always false for a local dev container.
+    pub network_isolated: bool,
+    /// That network and gateway.
+    pub private_network: Option<PrivateNetwork>,
 }
 
 /// Why a start did not finish.
@@ -96,8 +103,16 @@ pub enum UpError {
     /// A feature could not be fetched, checked or built (behaviours 37–43).
     #[error("a feature cannot be installed: {0}")]
     Feature(String),
-    /// A container of the workspace's name belongs to something else.
-    #[error("container {0} exists but is not this workspace's; remove or rename it")]
+    /// A web IDE workspace's network, gateway, images or secrets are not as planned, so nothing
+    /// of it runs (`SPEC-0387` behaviour 31).
+    #[error("the workspace cannot start: {0}")]
+    Network(String),
+    /// Under the network lock a build step cannot be contained yet, so a plan that needs a build is
+    /// refused and only a pinned image starts (`SPEC-0387` behaviour 36).
+    #[error("{0}")]
+    NoBuildUnderIsolation(String),
+    /// A container or network of the workspace's name belongs to something else.
+    #[error("{0} exists but is not this workspace's; remove or rename it")]
     Foreign(String),
     /// The engine refused or could not be reached.
     #[error(transparent)]
@@ -146,12 +161,21 @@ fn remove_old(host: &DockerHost, plan: &Plan, name: &str) -> Result<bool, UpErro
         return Err(UpError::Foreign(name.to_owned()));
     }
     host.call("DELETE", &format!("/containers/{name}?force=1&v=1"))?;
+    // The network and gateway it was started with go too, whatever its workspace is called now.
+    if let Some(workspace) = private::workspace_of(&inspect) {
+        private::close(host, &workspace, None)?;
+    }
     Ok(true)
 }
 
 /// Starts the workspace of `plan` fresh (behaviours 18–21), fetching features over HTTPS.
-pub fn up(host: &DockerHost, plan: &Plan, isolation: Isolation) -> Result<Started, UpError> {
-    up_with(host, plan, isolation, &Https)
+pub fn up(
+    host: &DockerHost,
+    plan: &Plan,
+    isolation: Isolation,
+    network: &Network,
+) -> Result<Started, UpError> {
+    up_with(host, plan, isolation, network, &Https)
 }
 
 /// [`up`] with the transport that fetches features (behaviour 38).
@@ -159,6 +183,7 @@ pub fn up_with(
     host: &DockerHost,
     plan: &Plan,
     isolation: Isolation,
+    network: &Network,
     transport: &dyn Transport,
 ) -> Result<Started, UpError> {
     if !plan.can_start() {
@@ -167,6 +192,9 @@ pub fn up_with(
     let Some(source) = &plan.source else {
         return Err(UpError::Refused(plan.refused.clone()));
     };
+    if let Network::Private(p) = network {
+        p.check_plan(plan)?;
+    }
     let info = host.json("/info")?;
     let gvisor = info.pointer(&format!("/Runtimes/{GVISOR}")).is_some();
     if isolation == Isolation::Gvisor && !gvisor {
@@ -185,39 +213,110 @@ pub fn up_with(
     let runtime = if gvisor { GVISOR.to_owned() } else { default };
     let name = container_name(plan);
     remove_old(host, plan, &name)?;
-    let image = match source {
-        Source::Image(image) => {
+    let runsc = gvisor.then_some(GVISOR);
+    let mut notes = Vec::new();
+    let mut started = |ready: Option<&Ready>| {
+        let image = image(host, plan, source, transport, ready, &mut notes)?;
+        start(host, plan, &image, runsc, ready)
+    };
+    let ((container, steps, ports), private_network) = match network {
+        Network::Open => (started(None)?, None),
+        Network::Private(p) => {
+            let ready = private::open(host, p)?;
+            let done = started(Some(&ready));
+            (done.map_err(|e| ready.abandon(e))?, Some(ready.report()))
+        }
+    };
+    Ok(Started {
+        container,
+        name,
+        runtime,
+        build_runtime,
+        ports,
+        loosened: plan.loosened.clone(),
+        steps,
+        features: notes,
+        network_isolated: private_network.is_some(),
+        private_network,
+    })
+}
+
+/// The image the container starts from: pulled again or built, with the features installed.
+fn image(
+    host: &DockerHost,
+    plan: &Plan,
+    source: &Source,
+    transport: &dyn Transport,
+    ready: Option<&Ready>,
+    notes: &mut Vec<String>,
+) -> Result<String, UpError> {
+    let image = match (source, ready) {
+        // A web IDE workspace runs only from a pinned image; its registry must be allowlisted.
+        (Source::Image(image), Some(r)) => {
+            return r.fetch(image);
+        }
+        (Source::Image(image), None) => {
             host.pull(image, &StopFlag::default(), |_| {})?;
             image.clone()
         }
-        Source::Build {
-            dockerfile,
-            context,
-            args,
-            target,
-        } => build(host, plan, dockerfile, context, args, target.as_deref())?,
+        // `check_plan` refused it already; here too, so no change of order opens a build.
+        (Source::Build { .. }, Some(_)) => return Err(private::no_build("a Dockerfile build")),
+        (
+            Source::Build {
+                dockerfile,
+                context,
+                args,
+                target,
+            },
+            None,
+        ) => build(host, plan, dockerfile, context, args, target.as_deref())?,
     };
-    let mut features = Vec::new();
-    let image = if plan.features.is_empty() {
-        image
+    if plan.features.is_empty() {
+        Ok(image)
     } else {
-        install(host, plan, &image, transport, &mut features)?
-    };
-    let body = create_body(plan, &image, gvisor.then_some(GVISOR));
+        install(host, plan, &image, transport, notes)
+    }
+}
+
+/// Container id, what the lifecycle commands did, and the published ports.
+type Running = (String, Vec<StepRun>, Vec<String>);
+
+/// Creates and starts the container and runs the lifecycle commands (behaviours 16–21). On a
+/// private network it runs only after the engine showed it there alone with its gateway.
+fn start(
+    host: &DockerHost,
+    plan: &Plan,
+    image: &str,
+    runtime: Option<&str>,
+    ready: Option<&Ready>,
+) -> Result<Running, UpError> {
+    let name = container_name(plan);
+    let mut body = create_body(plan, image, runtime);
+    if let Some(r) = ready {
+        r.join(&mut body);
+    }
     let created = host.call_json("POST", &format!("/containers/create?name={name}"), &body)?;
     let id = created
         .get("Id")
         .and_then(Value::as_str)
         .ok_or_else(|| DockerError::Parse("no container id".into()))?
         .to_owned();
+    if let Some(r) = ready {
+        r.check(&id, false)?;
+    }
     host.call("POST", &format!("/containers/{id}/start"))?;
+    if let Some(r) = ready {
+        r.check(&id, true)?;
+        r.write_secrets(&id, plan.remote_user.as_deref())?;
+    }
+    let env = plan.remote_env.iter().map(|(k, v)| format!("{k}={v}"));
+    let env: Vec<String> = env.collect();
     let options = ExecOptions {
         workdir: Some(plan.workspace_folder.clone()),
-        env: plan
-            .remote_env
-            .iter()
-            .map(|(k, v)| format!("{k}={v}"))
-            .collect(),
+        env: match ready {
+            Some(r) => r.proxied(env),
+            None => env,
+        },
         user: plan.remote_user.clone(),
     };
     let mut steps = Vec::new();
@@ -256,16 +355,7 @@ pub fn up_with(
             ports.push(format!("{ip}:{port} → {container}"));
         }
     }
-    Ok(Started {
-        container: id,
-        name,
-        runtime,
-        build_runtime,
-        ports,
-        loosened: plan.loosened.clone(),
-        steps,
-        features,
-    })
+    Ok((id, steps, ports))
 }
 
 /// The last [`OUTPUT_TAIL`] bytes of `s`, cut at a character boundary.

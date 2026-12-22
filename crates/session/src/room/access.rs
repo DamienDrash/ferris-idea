@@ -85,12 +85,15 @@ impl Role {
         }
     }
 
-    /// The highest role whose rights all lie within `held` (`SPEC-0323` behaviour 13).
+    /// The highest role whose rights all lie within `held` (`SPEC-0323` behaviour 13). Commenting
+    /// has no session right of its own, so a channel that may only view gives a viewer, not a
+    /// commenter.
     pub fn cap(held: &[Right]) -> Option<Role> {
         Self::ALL
             .iter()
             .rev()
             .copied()
+            .filter(|r| *r != Self::Commenter)
             .find(|r| r.rights().iter().all(|x| held.contains(x)))
     }
 }
@@ -535,7 +538,7 @@ mod tests {
         assert!(Role::Runner.rights().contains(&Right::Run));
         assert!(!Role::Runner.rights().contains(&Right::Push));
         assert_eq!(Role::Admin.rights(), Right::ALL);
-        assert_eq!(Role::cap(&[Right::View]), Some(Role::Commenter));
+        assert_eq!(Role::cap(&[Right::View]), Some(Role::Viewer));
         assert_eq!(Role::cap(&[]), None);
         assert_eq!(Role::cap(&Right::ALL), Some(Role::Admin));
         assert_eq!(
@@ -596,7 +599,7 @@ mod tests {
         let weak = a
             .join(&user("carl"), Some(&editor), &[Right::View], 3, guest())
             .unwrap();
-        assert_eq!(weak.role, Role::Commenter);
+        assert_eq!(weak.role, Role::Viewer);
     }
 
     #[test]

@@ -19,6 +19,11 @@ updates:
     groups:
       cargo-minor-and-patch:
         update-types: [minor, patch]
+    ignore:
+      # libc 0.2.190 removed the Linux `ENOATTR` (rust-lang/libc#5401); xattr 0.2.3, which the
+      # vendored gpui pulls in through zed-async-tar, still uses it and has no fixed 0.2 release.
+      - dependency-name: libc
+        versions: [">= 0.2.190"]
 
   - package-ecosystem: github-actions
     directory: /

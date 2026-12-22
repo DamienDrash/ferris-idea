@@ -288,7 +288,7 @@ impl WorkbenchView {
                         d.model.set_fresh(&a);
                         // A link that leads to its host (v7 behaviour 44).
                         if let Some(o) = d.origin.clone() {
-                            d.model.lead_to(&o.host, o.port, &folder, &o.fingerprint);
+                            o.lead(&mut d.model, &folder);
                         }
                         d.model.error = None;
                     }

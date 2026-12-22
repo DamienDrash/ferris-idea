@@ -67,6 +67,12 @@ pub const HOST_FILE: &str = "agent-host.toml";
 /// The key in the `_meta` of an agent's answer to `session/prompt` that reports the turn's use
 /// per model (`SPEC-0344` v5 behaviour 29); the Claude Agent's adapter sends it.
 pub const USAGE_META: &str = "ferris-idea/usage";
+/// The ACP extension notification with a session's models that the Claude Agent's adapter sends
+/// (`SPEC-0368` v2.2 behaviour 30): `sessionId`, `modelChosen`, `modelUsed`, `header` (the text
+/// the session's header shows) and `warning` (drawn in the warning style).
+pub const MODEL_NOTICE: &str = "_ferris-idea/model";
+/// The longest model header kept from an agent, in characters.
+const MODEL_HEADER_CHARS: usize = 80;
 /// Environment variables every agent gets from Ferris IDEA's own environment, when set
 /// (behaviour 13). Nothing else is passed unless the configuration names it.
 pub const DEFAULT_ENV: [&str; 12] = [
@@ -1318,6 +1324,10 @@ pub struct AgentSnapshot {
     pub models: Vec<Offer>,
     /// See `models`.
     pub current_model: Option<String>,
+    /// The model the agent reports as actually used, as its header text, and whether it is drawn
+    /// in the warning style because it is not the one chosen (`SPEC-0368` v2.8 behaviour 30,
+    /// [`MODEL_NOTICE`]); agent words without control codes.
+    pub model_header: Option<(String, bool)>,
     /// The ways to sign in the agent offers (behaviour 34).
     pub auth_methods: Vec<Offer>,
     /// The session could not open until the person signs in (behaviour 34).
@@ -1401,6 +1411,8 @@ struct Facts {
     current_mode: Option<String>,
     models: Vec<Offer>,
     current_model: Option<String>,
+    /// `SPEC-0368` behaviour 30.
+    model_header: Option<(String, bool)>,
     auth_methods: Vec<Offer>,
     /// Why the session waits for a sign-in.
     sign_in: Option<String>,
@@ -1864,10 +1876,7 @@ fn private_tmp(agent: &str, n: u64) -> std::io::Result<PathBuf> {
         "ferris-idea-agent-{agent}-{}-{made}-{n}-{nanos}",
         std::process::id()
     ));
-    let mut b = std::fs::DirBuilder::new();
-    #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
-    b.create(&dir)?;
+    crate::private_fs::create_dir(&dir)?;
     Ok(dir)
 }
 
@@ -1952,6 +1961,7 @@ impl Hosted {
             current_mode: f.current_mode.clone(),
             models: f.models.clone(),
             current_model: f.current_model.clone(),
+            model_header: f.model_header.clone(),
             auth_methods: f.auth_methods.clone(),
             needs_sign_in: f.needs_sign_in(),
             sign_in_retry: f.needs_sign_in() && f.sign_in_failed.is_some(),
@@ -2167,6 +2177,8 @@ impl Hosted {
                 if m == "session/update" {
                     self.session_update(f, &msg["params"]["update"]);
                     self.end_turn_for_kind(f, &msg["params"]["update"], &mut out);
+                } else if m == MODEL_NOTICE {
+                    model_notice(f, &msg["params"]);
                 }
             }
             (None, Some(rpc_id)) => self.response(f, &rpc_id, &msg, &mut out),
@@ -4373,9 +4385,80 @@ impl Drop for AgentHost {
     }
 }
 
+/// Takes the models of [`MODEL_NOTICE`] for the session's header (`SPEC-0368` v2.8 behaviour
+/// 30): only for the agent's own session, the header without control codes and at most
+/// [`MODEL_HEADER_CHARS`] characters; an empty header clears it.
+/// `text` without control characters; an escape sequence (`ESC [ … final`, `ESC ] … BEL`) goes
+/// whole, so no colour or cursor code leaves its parameters behind (`SPEC-0368` v2.8
+/// behaviour 30).
+fn without_escapes(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != '\u{1b}' {
+            if !c.is_control() {
+                out.push(c);
+            }
+            continue;
+        }
+        match chars.peek() {
+            // CSI: parameters and intermediates up to the final byte `@`…`~`.
+            Some('[') => {
+                chars.next();
+                for c in chars.by_ref() {
+                    if ('@'..='~').contains(&c) {
+                        break;
+                    }
+                }
+            }
+            // OSC: up to BEL or ST (`ESC \\`).
+            Some(']') => {
+                chars.next();
+                while let Some(c) = chars.next() {
+                    if c == '\u{7}' || (c == '\u{1b}' && chars.next_if_eq(&'\\').is_some()) {
+                        break;
+                    }
+                }
+            }
+            // Any other escape takes the one character after it.
+            Some(_) => {
+                chars.next();
+            }
+            None => {}
+        }
+    }
+    out
+}
+
+fn model_notice(f: &mut Facts, params: &Value) {
+    if f.session.is_none() || params["sessionId"].as_str() != f.session.as_deref() {
+        return;
+    }
+    let header = without_escapes(params["header"].as_str().unwrap_or(""));
+    let header: String = header.chars().take(MODEL_HEADER_CHARS).collect();
+    let header = header.trim().to_owned();
+    let warning = params["warning"].as_bool().unwrap_or(false);
+    let shown = (!header.is_empty()).then_some((header, warning));
+    if shown != f.model_header {
+        if let Some((h, _)) = &shown {
+            f.push("host", format!("the agent reports model {h}"));
+        }
+        f.model_header = shown;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `SPEC-0368` v2.8 behaviour 30: colour, cursor and title codes go whole.
+    #[test]
+    fn escape_sequences_go_whole() {
+        assert_eq!(without_escapes("\u{1b}[31mlarge-2\u{1b}[0m"), "large-2");
+        assert_eq!(without_escapes("a\u{1b}]0;title\u{7}b\tc"), "abc");
+        assert_eq!(without_escapes("a\u{1b}]0;t\u{1b}\\b"), "ab");
+        assert_eq!(without_escapes("a\u{1b}"), "a");
+    }
 
     /// `SPEC-0363` behaviour 41: a tool call keeps its kind, target and edit lines; an update
     /// without them takes them from the call's first entry.
@@ -4879,6 +4962,17 @@ mod tests {
         host.prompt(&id, "Rename the parser\nmore").unwrap();
         let s = settled(&host, &id);
         assert_eq!(s.title.as_deref(), Some("Rename the parser"));
+        // `SPEC-0368` v2.8 behaviour 30: the model the agent reports as used, without control
+        // codes; another session's notice is not taken.
+        assert_eq!(s.model_header, None);
+        host.prompt(&id, "which-model").unwrap();
+        let s = host
+            .wait(&id, Duration::from_secs(10), |s| s.model_header.is_some())
+            .unwrap();
+        assert_eq!(
+            s.model_header,
+            Some(("large-2 · chosen: large".to_owned(), true))
+        );
         assert!(messages(&host, &id).contains("mcp:ferris-idea"));
         host.stop(&id).unwrap();
         let _ = std::fs::remove_dir_all(&root);

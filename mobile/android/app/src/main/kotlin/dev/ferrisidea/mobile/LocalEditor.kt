@@ -29,7 +29,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import java.text.DateFormat
@@ -54,8 +53,10 @@ import uniffi.ferris_idea_mobile.SearchMatch
 internal fun LocalEditorScreen(model: AppModel, project: LocalProject, path: String, line: UInt?) {
     val scope = rememberCoroutineScope()
     var editor by remember(project, path) { mutableStateOf<LocalEditor?>(null) }
-    var text by remember(project, path) { mutableStateOf("") }
-    var sent by remember(project, path) { mutableStateOf("") }
+    val typed =
+        remember(project, path) {
+            TypedText { _, now -> editor?.let { e -> model.run { e.setText(now) } }?.let { now } }
+        }
     var other by remember(project, path) { mutableStateOf<String?>(null) }
     var modified by remember(project, path) { mutableStateOf(false) }
     var conflict by remember(project, path) { mutableStateOf(false) }
@@ -64,30 +65,18 @@ internal fun LocalEditorScreen(model: AppModel, project: LocalProject, path: Str
     var finding by remember { mutableStateOf(false) }
     var history by remember { mutableStateOf(false) }
 
-    fun show(now: String) {
-        sent = now
-        text = now
-    }
-
-    suspend fun flush() {
-        val e = editor ?: return
-        if (text == sent) return
-        val typed = text
-        sent = typed
-        model.run { e.setText(typed) }
-    }
-
     suspend fun refreshModified() {
         val e = editor ?: return
         modified = withContext(Dispatchers.IO) { e.isModified() }
     }
 
     suspend fun save(overwrite: Boolean): Boolean {
-        flush()
+        if (!typed.flush()) return false
         val e = editor ?: return false
         when (model.run { e.save(overwrite) }) {
             SaveOutcome.SAVED -> {
-                modified = false
+                // Something may have been typed while the file was written.
+                modified = typed.pending
                 return true
             }
             SaveOutcome.CONFLICT -> conflict = true
@@ -97,9 +86,9 @@ internal fun LocalEditorScreen(model: AppModel, project: LocalProject, path: Str
     }
 
     suspend fun step(undo: Boolean) {
-        flush()
+        if (!typed.flush()) return
         val e = editor ?: return
-        withContext(Dispatchers.IO) { if (undo) e.undo() else e.redo() }?.let(::show)
+        withContext(Dispatchers.IO) { if (undo) e.undo() else e.redo() }?.let(typed::show)
         refreshModified()
     }
 
@@ -108,23 +97,25 @@ internal fun LocalEditorScreen(model: AppModel, project: LocalProject, path: Str
             val opened = openLocalEditor(project, path)
             val shown = withContext(Dispatchers.IO) { opened.text() }
             editor = opened
-            show(shown)
+            typed.show(shown)
         } catch (e: MobileException.NotText) {
             other = model.run { project.readFile(path) }?.let { "This file is not text (${it.size} bytes)." }
         } catch (e: MobileException) {
             model.error = describe(e)
         }
     }
-    LaunchedEffect(text) {
-        if (text == sent || editor == null) return@LaunchedEffect
+    LaunchedEffect(typed.text) {
+        if (!typed.pending || editor == null) return@LaunchedEffect
         modified = true
         delay(300)
-        flush()
+        typed.flush()
     }
     DisposableEffect(project, path) {
-        model.leaveEditor = { if (modified) { leaving = true; false } else true }
+        model.handOver = { typed.flush() }
+        model.leaveEditor = { if (modified || typed.pending) { leaving = true; false } else true }
         onDispose {
             model.leaveEditor = null
+            model.handOver = null
             editor?.close()
         }
     }
@@ -149,15 +140,15 @@ internal fun LocalEditorScreen(model: AppModel, project: LocalProject, path: Str
         ErrorText(model)
         if (editor != null) {
             OutlinedTextField(
-                text,
-                { text = it },
-                textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                typed.text,
+                { typed.text = it },
+                textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = Mono),
                 keyboardOptions =
                     KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false),
                 modifier = Modifier.fillMaxSize().padding(8.dp).testTag("editor"),
             )
         } else {
-            Text(other ?: "", fontFamily = FontFamily.Monospace, modifier = Modifier.padding(16.dp))
+            Text(other ?: "", fontFamily = Mono, modifier = Modifier.padding(16.dp))
         }
     }
 
@@ -176,7 +167,7 @@ internal fun LocalEditorScreen(model: AppModel, project: LocalProject, path: Str
                             conflict = false
                             scope.launch {
                                 val e = editor ?: return@launch
-                                model.run { e.reload() }?.let(::show)
+                                model.run { e.reload() }?.let(typed::show)
                                 refreshModified()
                             }
                         }
@@ -214,15 +205,15 @@ internal fun LocalEditorScreen(model: AppModel, project: LocalProject, path: Str
     val e = editor
     if (finding && e != null) {
         FindReplaceDialog(model, e, onClose = { finding = false }) {
-            show(withContext(Dispatchers.IO) { e.text() })
+            typed.show(withContext(Dispatchers.IO) { e.text() })
             refreshModified()
         }
     }
     if (history && e != null) {
         LocalHistoryDialog(project, path, onClose = { history = false }) { id ->
-            flush()
+            typed.flush()
             model.run { e.restore(id) }?.let {
-                show(it)
+                typed.show(it)
                 modified = true
             }
         }
@@ -260,7 +251,7 @@ private fun FindReplaceDialog(
                 Text("${matches.size} matches", style = MaterialTheme.typography.titleSmall)
                 LazyColumn(Modifier.heightIn(max = 200.dp)) {
                     items(matches.take(100)) { m ->
-                        Text("${m.line}:${m.column}  ${m.text}", fontFamily = FontFamily.Monospace, maxLines = 1)
+                        Text("${m.line}:${m.column}  ${m.text}", fontFamily = Mono, maxLines = 1)
                     }
                 }
             }

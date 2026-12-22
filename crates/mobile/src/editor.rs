@@ -183,6 +183,41 @@ impl RemoteEditor {
         Ok(Some(after))
     }
 
+    /// Hands over `text`, typed on `base` (`None`: on the text the core returned last).
+    fn typed(&self, base: Option<&str>, text: &str) -> Result<String, MobileError> {
+        self.writable()?;
+        let mut s = self.project.session();
+        let (current, local) = self.current_in(&s)?;
+        if local.is_some() {
+            return Err(MobileError::Unresolved(self.path.clone()));
+        }
+        let mut h = lock(&self.history);
+        let base = base.unwrap_or(&h.last);
+        if text == base {
+            return Ok(current);
+        }
+        let mine = TextOp::diff(base, text);
+        let ops = if current == base {
+            mine.to_ops()
+        } else {
+            // Another client changed it after the phone showed it: theirs came first.
+            let theirs = TextOp::diff(base, &current);
+            let (_, moved) = TextOp::transform(&theirs, &mine)?;
+            moved.to_ops()
+        };
+        if current != h.last {
+            h.clear();
+        }
+        s.edit(&self.doc, &ops)?;
+        let after = s.doc(&self.doc).map(|d| d.text()).unwrap_or_default();
+        drop(s);
+        h.last = after.clone();
+        h.push_undo(current);
+        h.redo.clear();
+        h.cleared = false;
+        Ok(after)
+    }
+
     fn writable(&self) -> Result<(), MobileError> {
         if self.editable {
             Ok(())
@@ -235,34 +270,15 @@ impl RemoteEditor {
     /// The user's text: sent as one replacement and one undo step. Changes another client made
     /// meanwhile are kept (the phone's change is moved past them). Returns the text to show.
     pub fn set_text(&self, text: String) -> Result<String, MobileError> {
-        self.writable()?;
-        let mut s = self.project.session();
-        let (current, local) = self.current_in(&s)?;
-        if local.is_some() {
-            return Err(MobileError::Unresolved(self.path.clone()));
-        }
-        let mut h = lock(&self.history);
-        if text == h.last {
-            return Ok(current);
-        }
-        let mine = TextOp::diff(&h.last, &text);
-        let ops = if current == h.last {
-            mine.to_ops()
-        } else {
-            // Another client changed it after the phone showed it: theirs came first.
-            let theirs = TextOp::diff(&h.last, &current);
-            let (_, moved) = TextOp::transform(&theirs, &mine)?;
-            h.clear();
-            moved.to_ops()
-        };
-        s.edit(&self.doc, &ops)?;
-        let after = s.doc(&self.doc).map(|d| d.text()).unwrap_or_default();
-        drop(s);
-        h.last = after.clone();
-        h.push_undo(current);
-        h.redo.clear();
-        h.cleared = false;
-        Ok(after)
+        self.typed(None, &text)
+    }
+
+    /// The user's text like [`RemoteEditor::set_text`], typed on `base`: the text the editor showed
+    /// when it was last handed over. An editor in which typing went on while a call ran has not
+    /// shown the text that call returned; without `base`, another client's change in it would look
+    /// like something the user deleted.
+    pub fn type_text(&self, base: String, text: String) -> Result<String, MobileError> {
+        self.typed(Some(&base), &text)
     }
 
     /// Takes back the last step; returns the text, `None` when there is nothing to undo.

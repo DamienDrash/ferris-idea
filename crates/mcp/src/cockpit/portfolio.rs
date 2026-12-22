@@ -126,7 +126,7 @@ pub struct PortfolioArgs {
     pub add_this_project: Option<bool>,
     /// Removes this server's workspace from the person's portfolio.
     pub remove_this_project: Option<bool>,
-    /// Default true: only answer what would be saved; false needs the `settings` right.
+    /// Dry run (default true); false needs `settings`.
     pub dry_run: Option<bool>,
     /// `own` (default): this workspace's row; `all`: every row, needs the `portfolio` right.
     pub scope: Option<String>,
@@ -154,7 +154,7 @@ fn canonical(p: &Path) -> PathBuf {
 #[tool_router(router = portfolio_router, vis = "pub(crate)")]
 impl IdeServer {
     #[tool(
-        description = "The person's portfolio (SPEC-0351 v6): one row per listed project with its main cockpit values (tests.green_share, coverage, dependencies.affected, deployments per week, flow throughput, WIP and blocked, agent sessions, budget share, slow statements, open pull requests) and its hint count, each from that project's own saved cockpit. You see only this workspace's row; the other projects are counted as `not_shown`, never named. `scope: all` answers every row by folder name, numbers only, and needs the `portfolio` right (off by default). `add_this_project` / `remove_this_project` change the list for this workspace: a dry run unless dry_run=false, which needs the `settings` right. Computed locally; nothing is sent."
+        description = "The person's portfolio (SPEC-0351 v6): one row per listed project with its main cockpit values and its hint count, each from that project's own saved cockpit. You see only this workspace's row; the other projects are counted as `not_shown`, never named. `scope: all` answers every row by folder name, numbers only, and needs the `portfolio` right (off by default). `add_this_project` / `remove_this_project` change the list for this workspace: a dry run unless dry_run=false, which needs the `settings` right. Computed locally; nothing is sent. Values: tests.green_share, coverage, dependencies.affected, deployments per week, flow throughput, WIP and blocked, agent sessions, budget share, slow statements, open pull requests."
     )]
     pub(crate) async fn portfolio(
         &self,

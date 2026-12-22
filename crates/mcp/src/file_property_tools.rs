@@ -60,9 +60,9 @@ pub struct CompareFilesArgs {
     pub unified: Option<bool>,
     /// The 1-based `index` of the change (of `changes`) to take over; needs `take`.
     pub apply: Option<usize>,
-    /// `left` or `right`: the side whose lines are taken; the other file is the one that changes.
+    /// `left` or `right`: the side whose lines are taken; the other file changes.
     pub take: Option<String>,
-    /// Default true: only say what the other file would become.
+    /// Dry run (default true).
     pub dry_run: Option<bool>,
 }
 
@@ -79,15 +79,14 @@ pub struct FilePropertiesArgs {
     /// For the encoding actions: `UTF-8`, `UTF-16LE`, `UTF-16BE`, `ISO-8859-1`, `windows-1252`
     /// or `US-ASCII`.
     pub encoding: Option<String>,
-    /// For `convert_encoding` to UTF-8: whether the file starts with a byte order mark (default:
-    /// as it is now when the file is UTF-8, else none).
+    /// For `convert_encoding` to UTF-8: write a byte order mark (default: as now, else none).
     pub bom: Option<bool>,
-    /// For `convert_encoding`: true confirms a conversion that loses characters; each one the
-    /// encoding cannot hold is written as `?`. Default false: such a conversion is refused.
+    /// For `convert_encoding`: true confirms losing characters, written as `?`. Default false:
+    /// refused.
     pub lossy: Option<bool>,
     /// For `set_read_only`: the wanted state.
     pub read_only: Option<bool>,
-    /// Only report what would change (default true); false changes and needs the `write` right.
+    /// Dry run (default true); false needs `write`.
     pub dry_run: Option<bool>,
 }
 
@@ -285,7 +284,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Compare two workspace files as the diff viewer does: `differences`, `rows` (left/right line and text, changed word ranges) and `changes` (1-based inclusive line ranges; an empty range has end = start - 1); `unified=true` adds the unified view. With `apply` (a change index) and `take` (`left` or `right`) it accepts that side into the other file, returning `target` and its new `text`. Dry run by default; dry_run=false needs the `write` right and is refused for a read-only target. Open files are compared as the editor shows them; an open target changes as one undo step. Folders and non-text files are errors."
+        description = "Compare two workspace files as the diff viewer does: `differences`, `rows` (left/right line and text, changed word ranges) and `changes`; `unified=true` adds the unified view. With `apply` (a change index) and `take` (`left` or `right`) it accepts that side into the other file, returning `target` and its new `text`. Dry run by default; dry_run=false needs the `write` right and is refused for a read-only target. Open files are compared as the editor shows them; an open target changes as one undo step. Folders and non-text files are errors. Ranges: 1-based inclusive line ranges; an empty range has end = start - 1."
     )]
     async fn compare_files(
         &self,

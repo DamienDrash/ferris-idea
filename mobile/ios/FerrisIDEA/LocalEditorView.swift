@@ -5,12 +5,12 @@ import SwiftUI
 struct LocalEditorView: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var shell: Shell
+    @Environment(\.scenePhase) private var phase
     let project: LocalProject
     let file: OpenFile
     private var path: String { file.path }
     @State private var editor: LocalEditor?
-    @State private var text = ""
-    @State private var sent = ""
+    @StateObject private var typed = TypedText()
     @State private var other: String?
     @State private var pause: Task<Void, Never>?
     @State private var modified = false
@@ -22,7 +22,7 @@ struct LocalEditorView: View {
         VStack(spacing: 0) {
             EditorBar(file: file) { actions }
             if editor != nil {
-                TextEditor(text: $text)
+                TextEditor(text: $typed.text)
                     .font(Theme.mono(.body))
                     .autocorrectionDisabled()
                     .textInputAutocapitalization(.never)
@@ -31,8 +31,8 @@ struct LocalEditorView: View {
                     .scrollContentBackground(.hidden)
                     .background(Theme.editorBackground)
                     .editorFocus()
-                    .onChange(of: text) { _, now in
-                        guard now != sent else { return }
+                    .onChange(of: typed.text) {
+                        guard typed.pending else { return }
                         modified = true
                         pause?.cancel()
                         pause = Task {
@@ -50,6 +50,8 @@ struct LocalEditorView: View {
             }
         }
         .background(Theme.editorBackground)
+        // Off the screen the app may be suspended: hand over what was typed before that.
+        .onChange(of: phase) { _, now in if now == .background { Task { await flush() } } }
         .onChange(of: modified) { _, now in shell.mark(path, modified: now) }
         .safeAreaInset(edge: .top) {
             if let error = model.error {
@@ -80,7 +82,7 @@ struct LocalEditorView: View {
         .sheet(isPresented: $finding) {
             if let editor {
                 FindReplaceSheet(editor: editor) { now in
-                    show(now)
+                    typed.show(now)
                     await refreshModified()
                 }
             }
@@ -90,7 +92,7 @@ struct LocalEditorView: View {
                 guard let editor else { return }
                 await flush()
                 if let now = await model.run({ try editor.restore(id: id) }) {
-                    show(now)
+                    typed.show(now)
                     modified = true
                 }
             }
@@ -114,11 +116,6 @@ struct LocalEditorView: View {
         }
     }
 
-    private func show(_ now: String) {
-        sent = now
-        text = now
-    }
-
     private func refreshModified() async {
         guard let editor else { return }
         modified = await Task.detached { editor.isModified() }.value
@@ -130,7 +127,7 @@ struct LocalEditorView: View {
             let opened = try await Task.detached { try project.openEditor(path: path) }.value
             let shown = await Task.detached { opened.text() }.value
             editor = opened
-            show(shown)
+            typed.show(shown)
         } catch MobileError.NotText {
             let file = await model.run { try project.readFile(path: path) }
             other = file.map { "This file is not text (\($0.size) bytes)." }
@@ -140,20 +137,20 @@ struct LocalEditorView: View {
     }
 
     /// Hands what was typed since the last time to the core, as one undo step.
-    private func flush() async {
-        guard let editor, text != sent else { return }
-        let typed = text
-        sent = typed
-        _ = await model.run(quiet: true) { try editor.setText(text: typed) }
+    @discardableResult
+    private func flush() async -> Bool {
+        guard let editor else { return false }
+        return await typed.flush { _, now in
+            await model.run(quiet: true) { try editor.setText(text: now) }
+        }
     }
 
     private func step(undo: Bool) async {
         pause?.cancel()
-        await flush()
-        guard let editor else { return }
+        guard await flush(), let editor else { return }
         if let now = await Task.detached(operation: { undo ? editor.undo() : editor.redo() }).value
         {
-            show(now)
+            typed.show(now)
         }
         await refreshModified()
     }
@@ -161,11 +158,11 @@ struct LocalEditorView: View {
     @discardableResult
     private func save(overwrite: Bool) async -> Bool {
         pause?.cancel()
-        await flush()
-        guard let editor else { return false }
+        guard await flush(), let editor else { return false }
         switch await model.run({ try editor.save(overwrite: overwrite) }) {
         case .saved:
-            modified = false
+            // Something may have been typed while the file was written.
+            modified = typed.pending
             return true
         case .conflict:
             conflict = true
@@ -177,7 +174,7 @@ struct LocalEditorView: View {
 
     private func reload() async {
         guard let editor else { return }
-        if let now = await model.run({ try editor.reload() }) { show(now) }
+        if let now = await model.run({ try editor.reload() }) { typed.show(now) }
         await refreshModified()
     }
 }

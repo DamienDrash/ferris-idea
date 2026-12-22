@@ -477,13 +477,7 @@ fn lock_beside(file: &Path) -> Result<std::fs::File, String> {
     let path = file.with_file_name(name);
     let mut options = std::fs::OpenOptions::new();
     options.create(true).truncate(false).write(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let lock = options
-        .open(&path)
+    let lock = crate::private_fs::open(&path, &mut options)
         .map_err(|e| format!("{}: {e}", path.display()))?;
     lock.lock()
         .map_err(|e| format!("{}: {e}", path.display()))?;

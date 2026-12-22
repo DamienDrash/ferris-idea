@@ -202,6 +202,11 @@ pub struct Entry {
 }
 
 impl Entry {
+    /// Whether a member of the team wrote it, who need not be the person (v9 behaviour 25).
+    pub fn by_team(&self) -> bool {
+        self.layer == Layer::Team && self.by == Author::User
+    }
+
     /// Whether it no longer holds at `now`.
     pub fn expired(&self, now: u64) -> bool {
         self.valid_until.is_some_and(|t| t <= now)
@@ -678,7 +683,7 @@ impl MemoryStore {
             return Ok(e.clone());
         }
         if let Some(pos) = self.team.position(id) {
-            let new = apply(&self.team.entries[pos].1)?;
+            let new = apply(&self.team.as_filed(pos))?;
             self.team.replace(pos, new.clone())?;
             return Ok(new);
         }

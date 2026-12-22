@@ -330,7 +330,16 @@ impl DapClient {
                 .iter()
                 .position(|e| names.contains(&e["event"].as_str().unwrap_or_default()))
             {
-                return Ok(self.events.remove(i).unwrap_or_default());
+                let found = self.events.remove(i).unwrap_or_default();
+                if found["event"] == "stopped" {
+                    // What ran again before this stop says nothing of the time after it.
+                    let mut at = 0;
+                    self.events.retain(|e| {
+                        at += 1;
+                        at > i || e["event"] != "continued"
+                    });
+                }
+                return Ok(found);
             }
             self.pump(deadline)?;
         }
@@ -411,6 +420,19 @@ impl DapClient {
     /// Whether an event named `name` is queued.
     pub(crate) fn has_event(&self, name: &str) -> bool {
         self.events.iter().any(|e| e["event"] == name)
+    }
+
+    /// Who else made the stopped program run, if someone did: the host of a shared session says
+    /// so with a name in `continued` (`SPEC-0323` v20 behaviour 94). Does not wait.
+    pub(crate) fn resumed_by(&mut self) -> Option<String> {
+        self.drain(Duration::ZERO);
+        let i = self
+            .events
+            .iter()
+            .position(|e| e["event"] == "continued" && e["body"]["by"].is_string())?;
+        self.events.remove(i)?["body"]["by"]
+            .as_str()
+            .map(str::to_owned)
     }
 
     /// Removes and returns all queued events named `name`.
@@ -509,6 +531,32 @@ mod tests {
         );
         let _ = bystander.kill();
         let _ = bystander.wait();
+    }
+
+    /// SPEC-0323 v20 AK-64.
+    #[test]
+    fn another_persons_resume_counts_only_after_the_last_stop() {
+        let (ours, mut adapter) = std::os::unix::net::UnixStream::pair().unwrap();
+        let reader = ours.try_clone().unwrap();
+        let mut client = DapClient::over_link(Box::new(ours), reader, None, None);
+        let mut send = |event: &str, body: Value| {
+            let m = json!({"seq": 0, "type": "event", "event": event, "body": body});
+            adapter.write_all(&crate::frame(&m)).unwrap();
+        };
+        let limit = Duration::from_secs(5);
+        send("continued", json!({"by": "Rita"}));
+        send("stopped", json!({"threadId": 1}));
+        client.wait_event(&["stopped"], limit).unwrap();
+        assert_eq!(client.resumed_by(), None, "that was before the stop");
+        // The adapter's own event names nobody.
+        send("continued", json!({"threadId": 1}));
+        send("continued", json!({"threadId": 1, "by": "Rita"}));
+        send("stopped", json!({"threadId": 1}));
+        send("end", json!({}));
+        client.wait_event(&["end"], limit).unwrap();
+        assert_eq!(client.resumed_by().as_deref(), Some("Rita"));
+        assert_eq!(client.resumed_by(), None, "said once");
+        client.wait_event(&["stopped"], limit).unwrap();
     }
 
     #[test]

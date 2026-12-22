@@ -200,8 +200,17 @@ fn annotate_item(annotated: bool) -> MenuEntry {
 }
 
 /// The menu of a secondary click on the line-number gutter (`SPEC-0277` behaviour 1).
-pub fn gutter_menu(annotated: bool) -> Vec<MenuEntry> {
-    vec![annotate_item(annotated)]
+/// `authors`: the line authors are shown (`SPEC-0340` v9 behaviour 67).
+pub fn gutter_menu(annotated: bool, authors: bool) -> Vec<MenuEntry> {
+    let label = if authors {
+        "Hide Line Authors"
+    } else {
+        "Show Line Authors"
+    };
+    vec![
+        annotate_item(annotated),
+        item(label, crate::line_authors_model::LINE_AUTHORS, true),
+    ]
 }
 
 /// The menu of a secondary click on the annotation column (`SPEC-0277` behaviour 6); `committed`
@@ -1901,12 +1910,15 @@ mod tests {
         );
         assert!(!find(&outside, "Git › Commit…").unwrap().enabled);
 
-        let gutter = gutter_menu(false);
+        let gutter = gutter_menu(false, false);
         assert_eq!(
             find(&gutter, "Annotate with Git Blame").unwrap().action,
             ANNOTATE
         );
-        assert!(find(&gutter_menu(true), "Close Annotations").is_some());
+        assert!(find(&gutter_menu(true, false), "Close Annotations").is_some());
+        // SPEC-0340 behaviour 67: Line Authors beside it.
+        assert!(find(&gutter, "Show Line Authors").unwrap().enabled);
+        assert!(find(&gutter_menu(false, true), "Hide Line Authors").is_some());
 
         let file = project_tree_menu(TreeTarget {
             dir: false,

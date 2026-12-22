@@ -47,28 +47,27 @@ pub(crate) const TOOL_CONTENT: &[(&str, &[S])] = &[
 /// Arguments of `project_trust` and `revoke_project_trust` (`SPEC-0278`).
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct TrustPathArgs {
-    /// Folder to check or revoke: workspace-relative or absolute (default the workspace root).
+    /// Folder to check or revoke (default the workspace root).
     pub path: Option<String>,
 }
 
 /// Arguments of `trust_project` (`SPEC-0278` behaviour 13).
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct TrustProjectArgs {
-    /// Folder to trust: workspace-relative or absolute (default the workspace root).
+    /// Folder to trust (default the workspace root).
     pub path: Option<String>,
     /// `project` (default) trusts the folder; `folder` trusts its parent folder and every project
     /// in it.
     pub scope: Option<String>,
-    /// Only report what would be trusted and what would then run (default true); false trusts and
-    /// needs the user-granted `trust` right.
+    /// Dry run (default true); false needs the user-granted `trust` right.
     pub dry_run: Option<bool>,
 }
 
 /// Arguments of `quit_ide` (`SPEC-0261` v2 behaviour 7).
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct QuitIdeArgs {
-    /// What to do when files are unsaved or work is running: `ask` (default: report it, do nothing),
-    /// `save_all` (save every editor, then quit), `discard` (quit without saving) or `cancel`.
+    /// With unsaved files or running work: `ask` (default: report, do nothing), `save_all`,
+    /// `discard` (quit without saving) or `cancel`.
     pub pending: Option<String>,
     /// Only report the pending work, never quit (default false).
     pub check_only: Option<bool>,
@@ -79,10 +78,10 @@ pub struct QuitIdeArgs {
 pub struct CloseProjectArgs {
     /// `this` (default: this workspace's window), `others` (every other project window) or `all`.
     pub scope: Option<String>,
-    /// Only report what would close (default true); false closes and needs the `quit` right.
+    /// Dry run (default true); false needs `quit`.
     pub dry_run: Option<bool>,
-    /// With unsaved files or running work: `refuse` (default: close nothing and name them),
-    /// `save_all` (save them, then close; needs `write` too) or `discard`.
+    /// With unsaved files or running work: `refuse` (default), `save_all` (needs `write` too) or
+    /// `discard`.
     pub pending: Option<String>,
 }
 
@@ -264,7 +263,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Whether the workspace (or `path`) is trusted to run its code, and through what (a remembered project or folder, FERRIS_IDEA_TRUST_PROJECTS, --trust); whether safe mode is enforced in this process; what in the project would run code (build files, run configurations); what safe mode blocks; the remembered trusted locations and the trust file. Untrusted projects are in safe mode: files can be read and edited, but build scripts, build-tool sync, run configurations, tests and tasks do not run."
+        description = "Whether the workspace (or `path`) is trusted to run its code, and through what (a remembered project or folder, FERRIS_IDEA_TRUST_PROJECTS, --trust); whether safe mode is enforced in this process; what in the project would run code; what safe mode blocks; the remembered trusted locations and the trust file. Untrusted projects are in safe mode: files can be read and edited, but build scripts, build-tool sync, run configurations, tests and tasks do not run. Code: build files, run configurations."
     )]
     async fn project_trust(
         &self,
@@ -296,7 +295,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Trust a project so its code may run (build scripts, build-tool sync, run configurations, tests, tasks). Guarded: dry_run defaults to true and only reports what would be trusted and what would then run; dry_run=false needs the `trust` right the user grants for this workspace in their own settings folder, and is logged. scope `project` (default) trusts the folder, `folder` its parent folder with every project in it. Never trust a project you have not been told to trust."
+        description = "Trust a project so its code may run (build scripts, build-tool sync, run configurations, tests, tasks). Guarded: Dry run by default: only reports what would be trusted and what would then run; dry_run=false needs the `trust` right the user grants for this workspace in their own settings folder, and is logged. scope `project` (default) trusts the folder, `folder` its parent folder with every project in it. Never trust a project you have not been told to trust."
     )]
     async fn trust_project(
         &self,

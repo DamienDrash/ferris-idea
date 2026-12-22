@@ -5,12 +5,15 @@
 //! The blame itself comes from [`ferris_idea_vcs::Repo::blame_head`] on a background thread; mapping
 //! it onto the buffer after an edit ([`ferris_idea_vcs::HeadBlame::map`]) runs there too.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use ferris_idea_editor::TextBuffer;
 use ferris_idea_vcs::{BlameCommit, GitError, HeadBlame};
 
 use crate::git_log_model::{DateStyle, LocalZone};
+use crate::line_authors_model::LineAuthors;
 
 /// Annotate with Git Blame; closes the annotations while they are shown (behaviour 1).
 pub const ANNOTATE: &str = "Annotate";
@@ -103,6 +106,84 @@ pub enum Cell<'a> {
         /// The newest commit of the file.
         newest: bool,
     },
+    /// Who wrote the line (`SPEC-0340` v9 behaviour 69).
+    Author {
+        /// The agent's name, "You" or "unknown".
+        label: &'a str,
+        /// For an agent, the index of its background in [`AGE_KEYS`].
+        tint: Option<usize>,
+    },
+}
+
+/// What the annotation column shows: one column, either Git's blame or who wrote the lines.
+#[derive(Debug, Clone)]
+pub enum Column {
+    /// Annotate with Git Blame (`SPEC-0277`).
+    Blame(Annotations),
+    /// Line authors (`SPEC-0340` v9 behaviour 67).
+    Authors(LineAuthors),
+}
+
+/// The column's lines computed for a text, to be taken by [`Column::take`].
+pub enum Mapped {
+    /// The commit per line of this blame.
+    Blame(Arc<HeadBlame>, Vec<Option<u32>>),
+    /// The authors, with the records as they were read.
+    Authors(LineAuthors),
+}
+
+impl Column {
+    /// The work that maps the column onto `buffer`, for a background thread; `others` are the
+    /// undo steps that are not the person's.
+    pub fn map(
+        &self,
+        buffer: &TextBuffer,
+        others: &HashSet<u64>,
+    ) -> Box<dyn FnOnce() -> Mapped + Send> {
+        match self {
+            Column::Blame(a) => {
+                let (blame, text) = (a.blame.clone(), buffer.text());
+                Box::new(move || {
+                    let lines = blame.map(&text);
+                    Mapped::Blame(blame, lines)
+                })
+            }
+            Column::Authors(a) => {
+                let (mut a, buffer, others) = (a.clone(), buffer.clone(), others.clone());
+                Box::new(move || {
+                    a.map(&buffer, &others);
+                    Mapped::Authors(a)
+                })
+            }
+        }
+    }
+
+    /// Takes the lines of a finished [`Column::map`], unless the column was replaced meanwhile.
+    pub fn take(&mut self, mapped: Mapped) {
+        match (self, mapped) {
+            (Column::Blame(a), Mapped::Blame(blame, lines)) if Arc::ptr_eq(&a.blame, &blame) => {
+                a.set_lines(lines)
+            }
+            (Column::Authors(a), Mapped::Authors(new)) if a.same_source(&new) => *a = new,
+            _ => {}
+        }
+    }
+
+    /// Width of the column in characters.
+    pub fn width_chars(&self) -> usize {
+        match self {
+            Column::Blame(a) => a.width_chars(),
+            Column::Authors(a) => a.width_chars(),
+        }
+    }
+
+    /// The hover card of 0-based `line`.
+    pub fn hover(&self, line: usize) -> Option<Vec<String>> {
+        match self {
+            Column::Blame(a) => a.hover(line),
+            Column::Authors(a) => a.hover(line),
+        }
+    }
 }
 
 /// The annotations of one editor: the blame at HEAD and its commit per buffer line.
@@ -203,7 +284,7 @@ impl Annotations {
     /// The hover card of line `line` (behaviour 4), one entry per text line; `None` after the end.
     pub fn hover(&self, line: usize) -> Option<Vec<String>> {
         match self.cell(line) {
-            Cell::Empty => None,
+            Cell::Empty | Cell::Author { .. } => None,
             Cell::Uncommitted => Some(vec![
                 "Not committed yet".into(),
                 "This line changed since the last commit.".into(),

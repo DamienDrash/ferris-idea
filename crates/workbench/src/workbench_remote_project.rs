@@ -337,35 +337,103 @@ impl WorkbenchView {
         }
     }
 
-    /// The tabs of a file of a `local://` folder that this window moved or renamed on disk
-    /// (`SPEC-0317` v16 detail 12): the document at the old path is closed in every group and the
-    /// file at `to` opens as a document of the backend, in the main group. Returns whether a tab
-    /// followed. Only unmodified files move (Rename, Paste and Undo refuse the others first).
-    pub(super) fn store_tabs_follow(
+    /// The open document `old` of a `local://` folder was moved or renamed to `new` on disk by a
+    /// file operation of this window: its tabs stay where they are in every group, with their
+    /// views and undo steps (`SPEC-0317` v21 detail 24, `SPEC-0275` behaviour 21).
+    pub(super) fn store_tab_follows(
         &mut self,
-        from: &Path,
-        to: &Path,
+        old: &Path,
+        new: &Path,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> bool {
-        let gone = Self::canonical_or_gone(from);
-        let mut moved: Vec<(PathBuf, PathBuf)> = Vec::new();
-        for (_, old) in self.tabs_under(from) {
-            let Some(new) = crate::file_clipboard::moved_path(&old, &gone, to)
-                .or_else(|| crate::file_clipboard::moved_path(&old, from, to))
-            else {
-                continue;
-            };
-            if !moved.iter().any(|m| m.0 == old) {
-                moved.push((old, new));
-            }
-        }
-        for (old, new) in &moved {
+    ) {
+        if self.editors.contains_key(new) || !self.tabs_under(new).is_empty() {
+            // A tab of a file that was deleted behind the window's back goes by this name: it
+            // stays, with what was typed into it.
             self.close_tabs_under(old, window, cx);
             self.open(new, window, cx);
+            return;
         }
+        self.follow_renamed_file(old, new, cx);
+        for view in self
+            .editors
+            .get(new)
+            .cloned()
+            .into_iter()
+            .chain(self.twins(new))
+        {
+            view.update(cx, |e, cx| e.redetect_language(cx));
+        }
+        self.recent.touch(new);
+        self.recent.save(&self.root);
+        self.focus_active(window, cx);
         cx.notify();
-        !moved.is_empty()
+    }
+
+    /// `old`, moved to `new` on disk, is open from disk in a `local://` window: it opens from disk
+    /// at its new name too, as a file keeps the way it was opened while it is open (`SPEC-0317`
+    /// v16.2 detail 14).
+    pub(super) fn stays_on_disk(&mut self, old: &Path, new: &Path) {
+        let open = self.editors.contains_key(old);
+        if let Some(r) = self.remote_project.as_mut()
+            && (r.on_disk.remove(old) || open)
+        {
+            r.on_disk.insert(new.to_path_buf());
+        }
+    }
+
+    /// The document of `from`, whose editor already goes by `to`, becomes the store's document of
+    /// `to` (`SPEC-0317` v20 detail 20): the one at the old name is closed, and the editor's
+    /// unsaved changes go to the new one. Without unsaved changes the editor takes the file's
+    /// text, which may have changed with the move (a package line). Nothing for other files.
+    pub(super) fn store_doc_follows(&mut self, from: &Path, to: &Path, cx: &mut Context<Self>) {
+        let (Some(rel), Some(editor)) = (self.remote_rel(to), self.editors.get(to).cloned()) else {
+            return;
+        };
+        let Some(r) = self.remote_project.as_mut() else {
+            return;
+        };
+        if r.on_disk.remove(from) {
+            r.on_disk.insert(to.to_path_buf());
+        }
+        let Some(old) = r.docs.remove(from) else {
+            return;
+        };
+        let text = editor.read(cx).state.buffer.text();
+        let unsaved = old.sync.modified || text != old.sync.synced;
+        let live = r.live.clone();
+        live.with(|l| {
+            let s = l.session();
+            let _ = s.close_doc(&old.sync.doc);
+            if let Some(copies) = s.recovery() {
+                copies.remove(&old.sync.doc);
+            }
+        });
+        match live.open_doc(&rel) {
+            Ok((_, _, _, mut sync)) => {
+                if !unsaved {
+                    sync.synced = text;
+                }
+                r.docs.insert(
+                    to.to_path_buf(),
+                    Doc {
+                        // Met below; a busy session is met by the next look.
+                        follow: Follow::new(u64::MAX),
+                        sync,
+                        overwrite: false,
+                        confirm: false,
+                    },
+                );
+                self.remote_sync(to, cx);
+            }
+            Err(e) => {
+                // The store cannot hold it: the editor saves the file itself, so nothing typed
+                // is lost.
+                r.on_disk.insert(to.to_path_buf());
+                editor.update(cx, |e, _| e.set_remote_document(false));
+                self.status = Some(format!("{rel}: {}", rpc_text(&e)));
+            }
+        }
     }
 
     /// Whether `path` opens as a document of the window's backend (`SPEC-0317` v15 detail 3):
@@ -946,20 +1014,21 @@ impl WorkbenchView {
 
     /// Meets the editor of `path` with the session's replica (behaviour 9); never waits.
     pub(super) fn remote_sync(&mut self, path: &Path, cx: &mut Context<Self>) {
-        self.remote_meet(path, false, cx);
+        let _ = self.remote_meet(path, false, cx);
     }
 
     /// As [`Self::remote_sync`]; with `agent` the replica's change is an agent's, which the
     /// editor takes as one undo step (`SPEC-0317` v14 detail 5), not as another client's text.
-    pub(super) fn remote_meet(&mut self, path: &Path, agent: bool, cx: &mut Context<Self>) {
+    /// Answers false when the session was busy, so that nothing met.
+    pub(super) fn remote_meet(&mut self, path: &Path, agent: bool, cx: &mut Context<Self>) -> bool {
         let Some(editor) = self.editors.get(path).cloned() else {
-            return;
+            return true;
         };
         let Some(r) = self.remote_project.as_mut() else {
-            return;
+            return true;
         };
         let Some(d) = r.docs.get_mut(path) else {
-            return;
+            return true;
         };
         let text = editor.read(cx).state.buffer.text();
         let outcome = r.live.sync_doc(&mut d.sync, &text);
@@ -998,11 +1067,12 @@ impl WorkbenchView {
             }
         }
         let Some(r) = self.remote_project.as_mut() else {
-            return;
+            return true;
         };
         let Some(d) = r.docs.get_mut(path) else {
-            return;
+            return true;
         };
+        let met = !matches!(outcome, Ok(Synced::Busy));
         let state = r.states.get(&d.sync.doc).copied();
         d.follow.met(
             &outcome,
@@ -1017,7 +1087,10 @@ impl WorkbenchView {
             && editor.read(cx).state.buffer.text() == d.sync.synced
         {
             editor.update(cx, |e, cx| e.mark_saved(cx));
+            // The views in the other groups are saved with it.
+            self.mirror(path, None, &[], cx);
         }
+        met
     }
 
     /// One look of the window at its remote project: folder listings, file tree events, the
@@ -1235,6 +1308,14 @@ impl WorkbenchView {
         };
         let host = r.live.host();
         let Some(d) = r.docs.get_mut(path) else {
+            // Never a silent success: the text is only in the editor, whose tab stays modified.
+            self.status = Some(format!(
+                "Could not save {}: the backend on {host} does not have it open; its changes are only in this editor",
+                path.file_name()
+                    .unwrap_or(path.as_os_str())
+                    .to_string_lossy()
+            ));
+            cx.notify();
             return;
         };
         let id = d.sync.doc.clone();
@@ -1282,9 +1363,19 @@ impl WorkbenchView {
                     Err(e) if e.code == ErrorCode::Unavailable => e.message,
                     Err(e) => format!("Could not save {id} on {host}: {}", e.message),
                 });
+                let said = this.status.clone();
                 this.remote_sync(&local, cx);
+                if !on_host {
+                    // Why the save failed stays in the status bar.
+                    this.status = said;
+                }
                 if on_host {
                     this.remote_saved_for_hot_swap(&local, cx);
+                    // The file is written now: what a save starts where the files are here
+                    // (`SPEC-0317` v25 detail 26).
+                    if !this.files_elsewhere() {
+                        this.saved_here(&local, cx);
+                    }
                 }
                 cx.notify();
             });
@@ -1308,8 +1399,9 @@ impl WorkbenchView {
         });
     }
 
-    /// Saves every remote document now, waiting for the host (quitting with Save All). Files that
-    /// stay unsaved are named by [`Self::remote_unsaved_names`].
+    /// Saves every remote document now, waiting for the host (quitting with Save All), and the
+    /// files the window holds without one. Documents that stay unsaved are named by
+    /// [`Self::remote_unsaved_names`], the other files are returned.
     pub(super) fn remote_save_all_now(&mut self, cx: &mut Context<Self>) -> Vec<PathBuf> {
         let paths: Vec<PathBuf> = self
             .remote_project
@@ -1334,17 +1426,51 @@ impl WorkbenchView {
                 }
                 if let Some(e) = self.editors.get(&p).cloned() {
                     e.update(cx, |e, cx| e.mark_saved(cx));
+                    self.mirror(&p, None, &[], cx);
                 }
             }
         }
-        Vec::new()
+        for path in self.unsaved_without_doc(cx) {
+            if let Some(editor) = self.editors.get(&path).cloned() {
+                editor.update(cx, |e, cx| e.run_action("SaveDocument", cx));
+            }
+        }
+        self.unsaved_without_doc(cx)
+    }
+
+    /// The unsaved files closing this window would lose: the documents of its backend, and the
+    /// files it holds without one (a scratch file, a file in another encoding), which save
+    /// themselves.
+    fn unsaved_at_close(&self, cx: &App) -> Vec<String> {
+        let mut names = self.remote_unsaved_names(cx);
+        names.extend(
+            self.unsaved_without_doc(cx)
+                .iter()
+                .map(|p| p.display().to_string()),
+        );
+        names
+    }
+
+    /// The files with unsaved changes this window holds without a document of its backend.
+    fn unsaved_without_doc(&self, cx: &App) -> Vec<PathBuf> {
+        let Some(r) = &self.remote_project else {
+            return Vec::new();
+        };
+        let mut out: Vec<PathBuf> = self
+            .editors
+            .iter()
+            .filter(|(p, e)| !r.docs.contains_key(*p) && e.read(cx).is_modified())
+            .map(|(p, _)| p.clone())
+            .collect();
+        out.sort();
+        out
     }
 
     /// Closing a remote project's window (behaviour 11): asks about unsaved files in a question
     /// drawn in the window (`SPEC-0281` v2 behaviour 6), then ends the session. Returns whether the
     /// window may close now.
     fn remote_should_close(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let unsaved = self.remote_unsaved_names(cx);
+        let unsaved = self.unsaved_at_close(cx);
         if unsaved.is_empty() {
             self.remote_bye();
             self.local_window_closes(cx);
@@ -1369,7 +1495,7 @@ impl WorkbenchView {
         match answer {
             0 => {
                 self.remote_save_all_now(cx);
-                if self.remote_unsaved_names(cx).is_empty() {
+                if self.unsaved_at_close(cx).is_empty() {
                     self.remote_bye();
                     self.local_window_closes(cx);
                     window.remove_window();
@@ -2169,6 +2295,15 @@ impl WorkbenchView {
             doc: rel,
             stand_in: r.stand_in.clone(),
         })
+    }
+
+    /// [`Self::remote_ask`] where the project's files are on another machine: a refactoring of a
+    /// `local://` folder is planned and applied here, so that it is one undo group of the window
+    /// (`SPEC-0317` v21 detail 22).
+    pub(super) fn host_ask(&self, path: &Path) -> Option<RemoteAsk> {
+        self.files_elsewhere()
+            .then(|| self.remote_ask(path))
+            .flatten()
     }
 
     /// Applies what the host announced: diagnostics to the editors of their documents (SPEC-0318

@@ -58,8 +58,7 @@ static ASKED: AtomicU64 = AtomicU64::new(0);
 #[derive(Debug, Default, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AuditVerifyArgs {
-    /// A head printed or kept earlier: the answer says whether the log still holds that record
-    /// unchanged.
+    /// A head kept earlier: does the log still hold that record unchanged.
     pub expected_head: Option<ExpectedHead>,
 }
 
@@ -149,7 +148,7 @@ impl IdeServer {
 #[tool_router(router = identity_router, vis = "pub(crate)")]
 impl IdeServer {
     #[tool(
-        description = "The identity state of this server: the identity providers (id, issuer, state, last discovery), the number of people, of passkeys and of passkeys marked possibly cloned, live sessions by kind, the key provider, the KEK version, its age and the last rotation, the result of the last audit verification and the logs set aside after a finding. Never a subject, e-mail address, name, session or credential id."
+        description = "The identity state of this server: the identity providers, the number of people, of passkeys and of passkeys marked possibly cloned, live sessions by kind, the key provider, the result of the last audit verification and the logs set aside after a finding. Never a subject, e-mail address, name, session or credential id. Providers: id, issuer, state, last discovery. Key fields: the KEK version, its age and the last rotation."
     )]
     async fn identity_status(
         &self,

@@ -15,4 +15,7 @@ pub mod export;
 pub mod month;
 pub mod org;
 pub mod policy;
+pub mod running;
 pub mod selfhost;
+pub mod start_checks;
+pub mod workspace;

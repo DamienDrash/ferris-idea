@@ -153,8 +153,8 @@ impl WorkbenchView {
         self.show_goto(view, window, cx);
         // The language server's `prepareRename` decides the other places: when it says there is
         // nothing to rename, the popup closes with the same message (SPEC-0074 v2 behaviour 5).
-        // A remote document and the stylesheet names are not asked.
-        if checked_by_planner || self.remote_ask(&here.path).is_some() {
+        // A document on another machine and the stylesheet names are not asked.
+        if checked_by_planner || self.host_ask(&here.path).is_some() {
             return;
         }
         let root = self.root.clone();
@@ -201,8 +201,9 @@ impl WorkbenchView {
         let Some(at) = self.rename_at.take() else {
             return;
         };
-        // A remote document is renamed on the host (SPEC-0318 v2 detail 8).
-        if let Some(ask) = self.remote_ask(&at.path) {
+        // A document on another machine is renamed on its host (SPEC-0318 v2 detail 8); a file
+        // of a `local://` folder here, as one undo group (SPEC-0317 v21 detail 22).
+        if let Some(ask) = self.host_ask(&at.path) {
             self.remote_lsp_rename(ask, at.line, at.column, new_name, cx);
             return;
         }
@@ -924,14 +925,12 @@ impl WorkbenchView {
         }
     }
 
-    /// The file `from` was renamed to `to` on disk: its editor, tab, breakpoints and language
+    /// The file `from` was renamed to `to` on disk: its editors and tabs in every group, its
+    /// document in the store of a `local://` window (SPEC-0317 v20), breakpoints and language
     /// servers follow, keeping text, undo steps and unsaved changes (SPEC-0148 v2 behaviour 6).
     pub(super) fn follow_renamed_file(&mut self, from: &Path, to: &Path, cx: &mut Context<Self>) {
-        if let Some(editor) = self.editors.remove(from) {
-            editor.update(cx, |e, _| e.set_path(to.to_path_buf()));
-            self.editors.insert(to.to_path_buf(), editor);
-        }
-        self.tabs.rename(from, to);
+        self.views_follow(from, to, cx);
+        self.store_doc_follows(from, to, cx);
         if let Some(lines) = self.breakpoints.remove(from) {
             self.breakpoints.insert(to.to_path_buf(), lines);
         }
@@ -939,7 +938,10 @@ impl WorkbenchView {
         ferris_idea_core::bookmarks::follow_move(&self.root, from, to);
         self.sync_bookmarks(cx);
         ferris_idea_languages::pool::files_moved(&self.root, from, to);
-        if let Some(text) = self.editors.get(to).map(|e| e.read(cx).state.buffer.text()) {
+        // The backend brings its documents to the servers itself (SPEC-0317 v15.5 detail 8).
+        if self.remote_doc_name(to).is_none()
+            && let Some(text) = self.editors.get(to).map(|e| e.read(cx).state.buffer.text())
+        {
             let (root, to) = (self.root.clone(), to.to_path_buf());
             cx.background_spawn(async move {
                 if let Ok(rt) = tokio::runtime::Builder::new_current_thread()

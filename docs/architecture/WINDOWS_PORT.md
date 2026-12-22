@@ -154,6 +154,37 @@ implementations) is missing. That is area 12 and phase W3 (`gpui`'s Windows back
 `cfg(target_os = "windows")` section), not a W1 fix. New Windows-only warnings: `host::term`
 field `pid`, `languages::java_debug` `START_PRIVATE`, `pairing::keys` `KEY_KIND` and variant `File`.
 
+### The window compiles (2026-12-21)
+
+`gpui` is now a dependency of `ui`, `workbench` and `app` on Windows too, and every crate of the
+workspace compiles for `x86_64-pc-windows-gnu`, `workbench`, `mcp` and `app` included.
+The debug program also links with LLVM-MinGW (`x86_64-pc-windows-gnullvm`), so no symbol is missing.
+**Compiled and linked, not run:** both were done on the Mac, without MSVC. No Ferris IDEA window has
+been opened on Windows yet.
+
+- **The compiler.** An unpacked LLVM-MinGW release (20251104, the version `build-backends.sh` pins; no
+  Microsoft licence) builds every C dependency, DuckDB included; the statements above that DuckDB
+  does not build with MinGW describe the state of November. MSVC stays the target of what is
+  shipped (GPUI's release shaders need `fxc.exe`, debuggers expect PDB files).
+- **What was in the way.** 166 errors in `workbench`, nearly all views that existed on macOS and Linux
+  only; 7 in `mcp` (the link of a hosted agent to its conductor is a Unix socket); one in `serve`;
+  6 in `app` (signals, links and modes in the self-test). The errors in `mcp` and `serve` had come
+  back unseen since November, because `scripts/windows-check.sh` left out the crates with C code and
+  nothing runs it on its own. It now checks the whole workspace when LLVM-MinGW is there.
+- **Refused on Windows, with a message:** an agent hosted with Ferris IDEA's MCP server (its link needs
+  a named pipe, decision 3.3), adding a workspace to a running `ferris-idea serve`, a shell in a
+  container.
+- **Questions** (`Window::prompt`) are drawn by GPUI as on Linux (`set_prompt_builder` at the start), not
+  asked in GPUI's Windows task dialog, which focuses the first answer, not the safe one, and cannot be
+  withdrawn (SPEC-0281 behaviours 8 and 9).
+- **`HOME`**, which Windows does not set, becomes the user's profile folder at the start of
+  `ferris-idea`, as in Git for Windows. Without it nothing below the settings folder would be found or
+  saved. The settings are therefore in `%USERPROFILE%\.config\ferris-idea` for now, not in `%APPDATA%`
+  (area 8).
+- **A double click** on `ferris-idea.exe` gives no arguments; it starts `ferris-idea launch` with an
+  invisible console and ends, so no console window stays open behind the IDE. Ctrl+C, Ctrl+Break, a
+  closed console and a shutdown take the normal quit path (SPEC-0262 behaviour 3).
+
 ## Inventory by area
 
 ### 1. Build, toolchain and C dependencies — size M
@@ -338,9 +369,26 @@ is made inside them. `private_fs` offers `create_new`, `open`, `create_dir_all`,
 `is_owner_only` (modes 0600/0700 on Unix, the ACLs on Windows, refused elsewhere). Where a library
 creates the file itself (DuckDB) or a folder already exists, the ACL is set right afterwards, as
 `chmod` does on Unix. The rows of the table below are not changed by this: each still fails
-closed until its own change. Still open: a scan test for the rule; `mcp/http.rs` `process_alive`
+closed until its own change. `mcp/http.rs` `process_alive`
 and `claude-link` `process_alive` count every process as alive off Unix (stale files are kept, no
 protection is lost).
+
+**Second round (2026-12-21), with the scan test.** `crates/win-acl/tests/no_silent_modes.rs` fails for a
+function that sets 0600 or 0700 inside a `#[cfg(unix)]` part and says nothing about other systems.
+It found 27 such functions that had come in since November or been missed, in `core`, `ai`, `mcp`,
+`serve`, `containers`, `http-script`, `plugins` and `workbench`, among them the two that write a token
+(`ai/claude_acp`, `mcp/session_bridge`). They use `private_fs` now, or refuse:
+
+- Refused on Windows: a hosted agent (its stand-ins for opening addresses are shell scripts), script
+  approvals of the HTTP client, the import of an exported server, js-debug (its loopback port has no
+  secret, ADR-0036 rule 3.3), a shared SSH connection for Docker.
+- Now written owner-only instead of refused: the discovery file of the window's MCP server.
+- `database/session.rs` refuses a private key others can read on Windows too; `pairing/keys.rs` writes
+  its device list owner-only; a file changed in place stays owner-only if it was
+  (`core/file_properties.rs`).
+
+The scan reads the source text: a function that names another system counts as answered, whatever it
+does there. The ACLs of these places have not run on Windows yet.
 
 | Place | What it does off Unix | Must do |
 |---|---|---|

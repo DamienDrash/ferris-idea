@@ -266,6 +266,8 @@ pub const UNBOUND_ACTIONS: &[&str] = &[
     "MembersPullUp",
     // Annotate with Git Blame (SPEC-0277 behaviour 1).
     "Annotate",
+    // Line Authors (SPEC-0340 v9 behaviour 67).
+    "FerrisIDEA.LineAuthors",
     "ActivateDatabaseToolWindow",
     "InspectCode",
     "Terminal.NewTab",
@@ -513,6 +515,7 @@ pub const ACTION_TITLES: &[(&str, &str, &str)] = &[
     ),
     ("CopyReference", "Copy Reference", "Copy Path/Reference…"),
     ("Annotate", "Annotate with Git Blame", "Git"),
+    ("FerrisIDEA.LineAuthors", "Line Authors", "Git"),
     ("ChooseRunConfiguration", "Run…", "Run"),
     // Build Project with the build tools window's Before/After Build tasks (SPEC-0100 v3).
     ("CompileDirty", "Build Project", "Build"),

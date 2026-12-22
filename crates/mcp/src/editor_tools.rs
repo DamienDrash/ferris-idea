@@ -592,7 +592,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Press keystrokes in an editor on a workspace file, as the editor view does: each keystroke (keymap notation such as `meta shift UP`, `alt UP`, `BACK_SPACE`) is looked up in the bundled default or macOS keymap and the first editor command bound to it is carried out (`Editor…` actions first, as in a focused editor) (caret motion, smart Home, page moves, selection stages, copy/cut/paste with whole lines, indentation, line commands, undo/redo); a step with `text` types it. Returns per step the bound actions and the one carried out, and the final text and carets (1-based); the file is not written."
+        description = "Press keystrokes in an editor on a workspace file, as the editor view does: each keystroke is looked up in the bundled default or macOS keymap and the first editor command bound to it is carried out (caret, selection, clipboard, indentation, line commands, undo/redo); a step with `text` types it. Returns per step the bound actions and the one carried out, and the final text and carets (1-based); the file is not written. Notation: keymap notation such as `meta shift UP`, `alt UP`, `BACK_SPACE`. Order: `Editor…` actions first, as in a focused editor."
     )]
     pub(crate) async fn editor_keystrokes(
         &self,
@@ -768,7 +768,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Preview a column (block) edit as an ⌥-drag selection does it: the rectangle between two corners (0-based line and column) selects the same columns on every line, lines shorter than that get a caret at their end, and the replacement is typed into each. Returns the parts selected as character ranges and the resulting text; the file is not written."
+        description = "Preview a column (block) edit as an ⌥-drag selection does it: the rectangle between two corners (0-based line and column) selects the same columns on every line, and the replacement is typed into each. Returns the parts selected as character ranges and the resulting text; the file is not written. Short lines: lines shorter than that get a caret at their end."
     )]
     pub(crate) async fn preview_column_edit(
         &self,
@@ -868,7 +868,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Occurrences of the symbol at a position within its file, from the language server's document highlights: `occurrences` in text order with 0-based ranges and `kind` (`write`, `read`, `text`). Empty off a symbol. `offered` false when the server lacks the feature; nothing is guessed. `next` and `previous` are the indexes the editor's next/previous-usage actions go to. For other files use `find_usages`."
+        description = "Occurrences of the symbol at a position within its file, from the language server's document highlights. Empty off a symbol. `offered` false when the server lacks the feature; nothing is guessed. `next` and `previous` are the indexes the editor's next/previous-usage actions go to. For other files use `find_usages`. Fields: `occurrences` in text order with 0-based ranges and `kind` (`write`, `read`, `text`)."
     )]
     pub(crate) async fn document_highlights(
         &self,
@@ -919,7 +919,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Semantic tokens of a workspace file from its language server: 0-based line, start and end character (Unicode scalar values), type (method, property, parameter, …), modifiers (declaration, static, readonly, …) and the colour-scheme key the editor paints it with (null keeps the syntax colour). Optionally limited to a line range; empty when the server offers no semantic tokens."
+        description = "Semantic tokens of a workspace file from its language server: 0-based line, start and end character (Unicode scalar values), type, modifiers (declaration, static, readonly, …) and the colour-scheme key the editor paints it with. Optionally limited to a line range; empty when the server offers no semantic tokens. Types: method, property, parameter, …. Scheme key: null keeps the syntax colour."
     )]
     pub(crate) async fn semantic_tokens(
         &self,

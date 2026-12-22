@@ -4,7 +4,7 @@
 //! file metadata at a fixed interval and reports the differences.
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
@@ -97,6 +97,48 @@ impl Workspace {
         }
         Ok(Snapshot { files })
     }
+
+    /// [`Workspace::snapshot`] with the files `extra` too, although a folder of theirs is excluded
+    /// (paths relative to the root). Nothing else of such a folder is looked at, and a symbolic
+    /// link at the file or at a folder on the way to it is not followed.
+    fn snapshot_with(&self, extra: &[PathBuf]) -> Result<Snapshot, WorkspaceError> {
+        let mut snapshot = self.snapshot()?;
+        for relative in extra {
+            if let Some(meta) = file_without_links(self.root(), relative) {
+                snapshot.files.insert(
+                    relative.clone(),
+                    FileState {
+                        len: meta.len(),
+                        modified: meta.modified().ok(),
+                        inode: inode(&meta),
+                    },
+                );
+            }
+        }
+        Ok(snapshot)
+    }
+}
+
+/// The metadata of the regular file `relative` below `root`; `None` when it is missing, leaves
+/// `root`, or is reached through a symbolic link.
+fn file_without_links(root: &Path, relative: &Path) -> Option<std::fs::Metadata> {
+    let mut at = root.to_path_buf();
+    let mut last = None;
+    for part in relative.components() {
+        if last
+            .as_ref()
+            .is_some_and(|m: &std::fs::Metadata| !m.is_dir())
+        {
+            return None;
+        }
+        let Component::Normal(name) = part else {
+            return None;
+        };
+        at.push(name);
+        // Of the entry itself: a link is neither a folder nor a file here.
+        last = Some(std::fs::symlink_metadata(&at).ok()?);
+    }
+    last.filter(std::fs::Metadata::is_file)
 }
 
 /// Changes from `old` to `new`, sorted by path (`SPEC-0026` behaviour 2).
@@ -201,8 +243,18 @@ pub fn watch(
     workspace: Workspace,
     interval: Duration,
 ) -> Result<(WatchHandle, mpsc::Receiver<Vec<FileChange>>), WorkspaceError> {
+    watch_with(workspace, interval, Vec::new())
+}
+
+/// [`watch`] that also covers exactly the files `extra` (paths relative to the root) in folders
+/// the workspace leaves out ([`crate::EXCLUDED_DIRS`]); no symbolic link is followed to them.
+pub fn watch_with(
+    workspace: Workspace,
+    interval: Duration,
+    extra: Vec<PathBuf>,
+) -> Result<(WatchHandle, mpsc::Receiver<Vec<FileChange>>), WorkspaceError> {
     // What the receiver has been told, and the snapshot of the previous tick.
-    let mut reported = workspace.snapshot()?;
+    let mut reported = workspace.snapshot_with(&extra)?;
     let mut previous = reported.clone();
     let stop = Arc::new(AtomicBool::new(false));
     let (tx, rx) = mpsc::channel();
@@ -216,7 +268,7 @@ pub fn watch(
                     break;
                 }
                 // A directory that vanishes mid-scan is retried on the next tick.
-                let Ok(next) = workspace.snapshot() else {
+                let Ok(next) = workspace.snapshot_with(&extra) else {
                     continue;
                 };
                 let settled = settle(&reported, &previous, &next);

@@ -15,6 +15,7 @@ pub mod keys;
 #[cfg(test)]
 mod leak_tests;
 pub mod oidc;
+pub mod passkeys;
 pub mod people;
 pub mod platform;
 mod private;

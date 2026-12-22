@@ -45,7 +45,7 @@ pub struct TicketAttachArgs {
     pub key: String,
     /// The file, relative to the workspace, without `..` and not through a symbolic link.
     pub path: String,
-    /// Default true; false writes and needs `ticket-write`.
+    /// Default true; false needs `ticket-write`.
     pub dry_run: Option<bool>,
 }
 

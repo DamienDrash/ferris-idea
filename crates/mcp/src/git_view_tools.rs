@@ -17,10 +17,92 @@ pub(crate) const TOOL_SPLITS: &[crate::capabilities::Split] = &[
     ]),
 ];
 
+/// Arguments of `changelists`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct ChangelistsArgs {
+    /// `list` (default), `create`, `rename`, `set_active`, `delete` or `move`.
+    #[serde(default)]
+    pub action: Option<String>,
+    /// The changelist's name (`create`, `rename`, `set_active`, `delete`).
+    #[serde(default)]
+    pub name: Option<String>,
+    /// `rename`: the new name.
+    #[serde(default)]
+    pub new_name: Option<String>,
+    /// `create`: also make the new list the active one (default false).
+    #[serde(default)]
+    pub set_active: Option<bool>,
+    /// `delete` of the active list: the list that becomes active and takes its files. Not needed
+    /// when exactly one other list exists and the deleted one has no files.
+    #[serde(default)]
+    pub new_active: Option<String>,
+    /// `move`: the files to move, as paths relative to the repository root with `/`.
+    #[serde(default)]
+    pub paths: Option<Vec<String>>,
+    /// `move`: the changelist the files go to.
+    #[serde(default)]
+    pub to: Option<String>,
+    /// `move`: make the list `to` when it does not exist (default false).
+    #[serde(default)]
+    pub create: Option<bool>,
+    /// Dry run (default true); `list` ignores it.
+    #[serde(default)]
+    pub dry_run: Option<bool>,
+}
+
+/// Arguments of `git_log`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct GitLogArgs {
+    /// Most commits returned, newest first (default 50).
+    pub limit: Option<usize>,
+    /// Also commits of every other branch and of tags (default false: HEAD only).
+    pub all: Option<bool>,
+    /// Only commits reachable from this branch, tag or revision (overrides `all`).
+    pub branch: Option<String>,
+    /// Only commits by this author (name, exact), as the filter bar's user filter.
+    pub author: Option<String>,
+    /// Only commits at or after this time (seconds since the epoch).
+    pub since: Option<i64>,
+    /// Only commits at or before this time (seconds since the epoch).
+    pub until: Option<i64>,
+    /// Only commits that change one of these repository-relative files or folders.
+    pub paths: Option<Vec<String>>,
+    /// Text in the subject, author or e-mail, or the start of the hash.
+    pub text: Option<String>,
+    /// `text` is a regular expression (no hash match).
+    pub regex: Option<bool>,
+    /// Case matters in `text` (default false).
+    pub case_sensitive: Option<bool>,
+}
+
+/// Arguments of `git_show`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct GitShowArgs {
+    /// Commit id, branch, tag or expression such as `HEAD~1` (default HEAD).
+    pub commit: Option<String>,
+    /// Repository-relative path of a changed file: also return its `rows`, before and after side by
+    /// side.
+    pub path: Option<String>,
+}
+
+/// Arguments of `git_diff`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct GitDiffViewArgs {
+    /// Workspace-relative path.
+    pub path: String,
+    /// Also return `rows`: HEAD and working tree side by side. They carry
+    /// `left_words`/`right_words`, the char ranges of changed words (SPEC-0084 v2).
+    pub side_by_side: Option<bool>,
+    /// Also return `unified`: the rows of the unified view (kind, old, new, text; SPEC-0084 v2).
+    pub unified: Option<bool>,
+    /// Compare the working copy with this branch, tag or commit instead of HEAD (SPEC-0084 v2).
+    pub revision: Option<String>,
+}
+
 #[tool_router(router = git_view_router, vis = "pub(crate)")]
 impl IdeServer {
     #[tool(
-        description = "Git status of the workspace's repository: per path the staged change (HEAD → index) and the unstaged change (index → working tree; untracked files as added). Ignored files are not listed. Each path also has its `changelist`: the name of the IDE's changelist the change is in — the active list for a change no list holds yet — and null for an untracked file. Changelists are kept by the IDE in `.ferris-idea/changelists.toml`, not by Git; reading the status writes nothing. See `changelists`."
+        description = "Git status of the workspace's repository: per path the staged change (HEAD → index) and the unstaged change. Ignored files are not listed. Each path also has its `changelist`: the name of the IDE's changelist the change is in — the active list for a change no list holds yet — and null for an untracked file. Changelists are kept by the IDE in `.ferris-idea/changelists.toml`, not by Git; reading the status writes nothing. See `changelists`. Unstaged: index → working tree; untracked files as added."
     )]
     pub(crate) async fn git_status(&self) -> Result<CallToolResult, McpError> {
         let repo = self.repo()?;
@@ -349,7 +431,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "One commit: info (id, summary, author, e-mail, time), the whole message, parent ids and the changed files against the first parent (path and kind: added, modified, deleted), as the Git log tool window shows them. With path also `rows`: that file before (left [line, text]) and after (right) the commit side by side."
+        description = "One commit. With path also `rows`: that file before (left [line, text]) and after (right) the commit side by side. Fields: info (id, summary, author, e-mail, time), the whole message, parent ids and the changed files against the first parent (path and kind: added, modified, deleted), as the Git log tool window shows them."
     )]
     pub(crate) async fn git_show(
         &self,
@@ -373,7 +455,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Changes of a workspace file against the last commit (HEAD): line markers (added, modified, deleted with 1-based line ranges) and unified hunks. With side_by_side=true also `rows`: each with kind (null for unchanged), left [line, text] at HEAD and right [line, text] in the working tree, null where one side has no line, and for modified rows left_words/right_words: [start, end] char ranges of the changed words. With unified=true also `unified`: the rows of the unified view (kind null, deleted or added; old and new line numbers; text). revision compares the working copy with that branch, tag or commit instead of HEAD."
+        description = "Changes of a workspace file against the last commit (HEAD): line markers and unified hunks. With side_by_side=true also `rows`: each with kind (null for unchanged), left [line, text] at HEAD and right [line, text] in the working tree, null where one side has no line, and for modified rows left_words/right_words: [start, end] char ranges of the changed words. With unified=true also `unified`: the rows of the unified view (kind null, deleted or added; old and new line numbers; text). revision compares the working copy with that branch, tag or commit instead of HEAD. Marker kinds: added, modified, deleted with 1-based line ranges."
     )]
     pub(crate) async fn git_diff(
         &self,
@@ -422,3 +504,29 @@ impl IdeServer {
         json_result(value)
     }
 }
+
+/// The paths of a status that changelists hold: every change but an untracked file
+/// (`SPEC-0335` behaviour 2).
+fn changelist_paths(status: &[ferris_idea_vcs::FileStatus]) -> Vec<String> {
+    status
+        .iter()
+        .filter(|s| !(s.staged.is_none() && s.unstaged == Some(ferris_idea_vcs::ChangeKind::Added)))
+        .map(|s| s.path.clone())
+        .collect()
+}
+
+/// The renames of a status as the changelists take them: old path, new path.
+fn changelist_renames(renames: &[ferris_idea_vcs::Rename]) -> Vec<(String, String)> {
+    renames
+        .iter()
+        .map(|r| (r.from.clone(), r.to.clone()))
+        .collect()
+}
+
+/// How deep below the workspace `git_repositories` looks for working trees (`SPEC-0032` v3
+/// behaviour 6).
+const GIT_REPOSITORIES_DEPTH: usize = 4;
+
+/// The most working trees below the workspace `git_repositories` lists (`SPEC-0032` v3
+/// behaviour 6).
+const GIT_REPOSITORIES_LIMIT: usize = 50;

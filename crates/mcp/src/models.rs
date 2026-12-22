@@ -48,19 +48,18 @@ pub struct ModelProviderSetArgs {
     /// Base URL of the API: https, or http on 127.0.0.1, ::1 or localhost; no user, password,
     /// query or fragment. Needed unless `remove`.
     pub endpoint: Option<String>,
-    /// `none` (default) or `keychain`: the system keychain's entry of the endpoint, as the AI
-    /// Assistant's settings page stores it. A key itself is never given here.
+    /// `none` (default) or `keychain` (the endpoint's entry, as the settings page stores it). Never
+    /// the key itself.
     pub key: Option<String>,
     /// Known model names (at most 500); empty: not listed yet.
     #[serde(default)]
     pub models: Vec<String>,
     /// Whether tasks may use it (default true).
     pub enabled: Option<bool>,
-    /// Remove the provider and its prices (refused while a task is assigned to it).
+    /// Remove the provider and its prices (refused while a task uses it).
     #[serde(default)]
     pub remove: bool,
-    /// Only show what would be written (default true); false writes and needs the `settings`
-    /// right.
+    /// Dry run (default true); false needs `settings`.
     pub dry_run: Option<bool>,
 }
 
@@ -82,7 +81,7 @@ pub struct ModelPriceSetArgs {
     /// Remove the price row.
     #[serde(default)]
     pub remove: bool,
-    /// Only show what would be written (default true); false needs the `settings` right.
+    /// Dry run (default true); false needs `settings`.
     pub dry_run: Option<bool>,
 }
 
@@ -92,8 +91,7 @@ pub struct ModelPriceSetArgs {
 pub struct ModelSubscriptionSetArgs {
     /// The subscription id: 1 to 64 characters of a-z, 0-9, -, _; no provider has the same.
     pub id: String,
-    /// claude, codex or gemini: the provider's own program the subscription is used through.
-    /// Needed unless `remove`.
+    /// claude, codex or gemini: the provider's own program. Needed unless `remove`.
     pub program: Option<String>,
     /// Three capital letters (default USD).
     pub currency: Option<String>,
@@ -102,7 +100,7 @@ pub struct ModelSubscriptionSetArgs {
     /// Remove the subscription (refused while a task is assigned to it).
     #[serde(default)]
     pub remove: bool,
-    /// Only show what would be written (default true); false needs the `settings` right.
+    /// Dry run (default true); false needs `settings`.
     pub dry_run: Option<bool>,
 }
 
@@ -120,7 +118,7 @@ pub struct ModelAssignArgs {
     /// Remove the task's assignment.
     #[serde(default)]
     pub remove: bool,
-    /// Only show what would be written (default true); false needs the `settings` right.
+    /// Dry run (default true); false needs `settings`.
     pub dry_run: Option<bool>,
 }
 
@@ -165,8 +163,7 @@ pub struct ModelUsageRecordArgs {
     pub input_tokens: u64,
     /// Output tokens as the provider reported them (0 to 10^9).
     pub output_tokens: u64,
-    /// Only answer the computed cost (default true); false books it and needs the `settings`
-    /// right.
+    /// Dry run (default true); false needs `settings`.
     pub dry_run: Option<bool>,
 }
 
@@ -256,7 +253,7 @@ impl IdeServer {
 #[tool_router(router = models_router, vis = "pub(crate)")]
 impl IdeServer {
     #[tool(
-        description = "The model providers for agents (SPEC-0350), read only: `providers` (id, kind openai/anthropic/ollama/llamacpp, endpoint, key `none`, `keychain` or `started` (the in-memory key of a server Ferris IDEA started) — never a key, models, enabled, local), `subscriptions` (id, program claude/codex/gemini, currency, per_month fee; the program keeps its own sign-in), `prices` (per provider and model or `*`, currency, input_per_mtok and output_per_mtok; no price means the cost is unknown, nothing is built in), `assignments` (the model of each task with its earlier choices; `default` applies to tasks without their own), `register_file` and `ledger_file` (in the user's settings folder beside the grant file, never in the workspace), `problems` and `bounds`. Needs no right."
+        description = "The model providers for agents (SPEC-0350), read only: `providers` (id, kind openai/anthropic/ollama/llamacpp, endpoint, key `none`, `keychain` or `started` (the in-memory key of a server Ferris IDEA started) — never a key, models, enabled, local), `subscriptions`, `prices` (per provider and model or `*`, currency, input_per_mtok and output_per_mtok; no price means the cost is unknown, nothing is built in), `assignments` (the model of each task with its earlier choices; `default` applies to tasks without their own), `register_file` and `ledger_file` (in the user's settings folder beside the grant file, never in the workspace), `problems` and `bounds`. Needs no right. Subscriptions: currency, per_month fee. Subscription fields: id, program claude/codex/gemini; the program keeps its own sign-in."
     )]
     async fn model_providers(&self) -> Result<CallToolResult, McpError> {
         let (file, ledger) = self.model_files()?;
@@ -325,7 +322,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Set or remove a price row: `provider`, `model` (or `*` for every model of the provider; an exact model wins), `currency` (three capital letters, default USD), `input_per_mtok` and `output_per_mtok` (decimal numbers as text, at most 6 decimal places, 0 to 1000000, per million tokens), or `remove`. Prices are the user's configuration; Ferris IDEA never invents one, and a booking without a matching row keeps its cost unknown. dry_run defaults to true; dry_run=false needs the `settings` right."
+        description = "Set or remove a price row: `provider`, `model` (or `*` for every model of the provider; an exact model wins), `currency` (three capital letters, default USD), `input_per_mtok` and `output_per_mtok` (decimal numbers as text, at most 6 decimal places, 0 to 1000000, per million tokens), or `remove`. Prices are the user's configuration; Ferris IDEA never invents one, and a booking without a matching row keeps its cost unknown. Dry run by default; dry_run=false needs the `settings` right."
     )]
     async fn model_price_set(
         &self,
@@ -359,7 +356,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Add, replace or `remove` a subscription used through the provider's own program (`program` claude, codex or gemini) with its fee `per_month` (decimal number as text) and `currency` (default USD). It has no endpoint and no key: the program keeps its sign-in and Ferris IDEA never reads it. Tasks can be assigned to it and calls booked against it; their cost is covered by the fee. Removal refused while a task uses it. dry_run defaults to true; dry_run=false needs the `settings` right."
+        description = "Add, replace or `remove` a subscription used through the provider's own program (`program` claude, codex or gemini) with its fee `per_month` (decimal number as text) and `currency` (default USD). It has no endpoint and no key: the program keeps its sign-in and Ferris IDEA never reads it. Tasks can be assigned to it and calls booked against it; their cost is covered by the fee. Removal refused while a task uses it. Dry run by default; dry_run=false needs the `settings` right."
     )]
     async fn model_subscription_set(
         &self,
@@ -395,7 +392,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Choose the model of a task, or change it later: `task` (`default` applies to every task without its own), `provider` (a registered and enabled provider, or a subscription: then `model` is the program's model name), `model` (one of the provider's models when it lists any), or `remove`. The earlier choice is kept in the assignment's history (last 20, with the time of each change). Answers the `previous` choice and the model that now applies. dry_run defaults to true; dry_run=false needs the `settings` right."
+        description = "Choose the model of a task, or change it later: `task` (`default` applies to every task without its own), `provider` (a registered and enabled provider, or a subscription: then `model` is the program's model name), `model`, or `remove`. The earlier choice is kept in the assignment's history (last 20, with the time of each change). Answers the `previous` choice and the model that now applies. Dry run by default; dry_run=false needs the `settings` right. Model: one of the provider's models when it lists any."
     )]
     async fn model_assign(
         &self,
@@ -464,7 +461,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Find local model servers: asks 127.0.0.1 only, on ports 11434 (Ollama) and 8080 (llama.cpp server) or the `ports` given (at most 16), with `GET /api/tags` (Ollama) and `GET /v1/models` (llama.cpp or another OpenAI-compatible server), 2 seconds each. Answers per server the port, kind, endpoint to register, models, the registered provider using it and `started_id` when Ferris IDEA started it (model_server_start). Never starts a server, never pulls or downloads a model and never changes the register. Needs no right."
+        description = "Find local model servers: asks 127.0.0.1 only, on ports 11434 (Ollama) and 8080 (llama.cpp server) or the `ports` given (at most 16). Answers per server the port, kind, endpoint to register, models, the registered provider using it and `started_id` when Ferris IDEA started it (model_server_start). Never starts a server, never pulls or downloads a model and never changes the register. Needs no right. Requests: with `GET /api/tags` (Ollama) and `GET /v1/models` (llama.cpp or another OpenAI-compatible server), 2 seconds each."
     )]
     async fn model_detect_local(
         &self,
@@ -493,7 +490,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "The costs of model calls, read only: the booked records since `since` (Unix seconds, default all) grouped by `group_by` (provider — default, key, model or task), each with calls, input and output tokens, the cost per currency (six decimal places), `unpriced_calls` (no price was known at booking; never guessed) and `subscription_calls` (covered by a subscription's fee). Also `subscriptions` (each subscription's fee per month with the calls and tokens booked against it since `since`; the fee is never spread over calls), `records`, `dropped` (over the bound of 20000), `unreadable` and `ledger_file`. Needs no right."
+        description = "The costs of model calls, read only: the booked records since `since` (Unix seconds, default all) grouped by `group_by`, each with calls, input and output tokens, the cost per currency, `unpriced_calls` (no price was known at booking; never guessed) and `subscription_calls` (covered by a subscription's fee). Also `subscriptions` (each subscription's fee per month with the calls and tokens booked against it since `since`; the fee is never spread over calls), `records`, `dropped` (over the bound of 20000), `unreadable` and `ledger_file`. Needs no right. Groups: provider — default, key, model or task. Currency: six decimal places."
     )]
     async fn model_usage(
         &self,
@@ -519,7 +516,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Book the token counts a provider reported for one call: `provider` (registered; or a subscription, whose fee covers the call: no cost of its own, key `subscription:<id>`), `model`, `task` (default `default`), `input_tokens` and `output_tokens` (0 to 10^9 each). The cost is computed once from the price in force (exact model, else `*`) in millionths of its currency, or stays unknown without a price; the record names the key as `none` or `keychain:<host>:<port>`, never the key. dry_run defaults to true and answers the record; dry_run=false needs the `settings` right and appends it to `model-usage.jsonl` in the user's settings folder (mode 0600, at most 20000 records, the oldest dropped)."
+        description = "Book the token counts a provider reported for one call: `provider` (registered; or a subscription, whose fee covers the call: no cost of its own, key `subscription:<id>`), `model`, `task` (default `default`), `input_tokens` and `output_tokens` (0 to 10^9 each). The cost is computed once from the price in force, or stays unknown without a price; the record names the key as `none` or `keychain:<host>:<port>`, never the key. Dry run by default: answers the record; dry_run=false needs the `settings` right and appends it to `model-usage.jsonl` in the user's settings folder (mode 0600, at most 20000 records, the oldest dropped). Price: (exact model, else `*`) in millionths of its currency."
     )]
     async fn model_usage_record(
         &self,

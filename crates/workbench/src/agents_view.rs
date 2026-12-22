@@ -36,7 +36,7 @@ mod confined;
 
 pub mod agents_text;
 mod pickers;
-pub use pickers::agent_settings_file;
+pub use pickers::{MODEL_NOT_CHOSEN, agent_settings_file};
 mod sections;
 
 pub use agents_text::{
@@ -246,14 +246,8 @@ pub const CLAUDE_PLAN_AGENT: &str = "claude-plan";
 
 /// A Claude Agent's session folder, created private (0700) because it is a sandbox root.
 fn private_folder(folder: &Path) -> Result<(), String> {
-    std::fs::create_dir_all(folder).map_err(|e| format!("its session folder: {e}"))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o700))
-            .map_err(|e| format!("its session folder: {e}"))?;
-    }
-    Ok(())
+    ferris_idea_core::private_fs::create_dir_all(folder)
+        .map_err(|e| format!("its session folder: {e}"))
 }
 
 fn state_words(s: AgentState) -> &'static str {

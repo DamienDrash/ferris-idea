@@ -248,6 +248,13 @@ impl JsDebugServer {
     /// Starts `command` (`node` and the server script) with a free port and waits until it listens.
     pub fn start(command: &[String]) -> Result<Self, crate::DapError> {
         use std::io::BufRead;
+        // Its loopback port has no secret, so on Windows any local account could reach it
+        // (ADR-0036 decision 3.3).
+        if cfg!(windows) {
+            return Err(crate::DapError::Start(
+                "js-debug is not supported on Windows yet: it cannot listen privately".into(),
+            ));
+        }
         let port = std::net::TcpListener::bind("127.0.0.1:0")
             .and_then(|l| l.local_addr())
             .map_err(|e| crate::DapError::Start(e.to_string()))?

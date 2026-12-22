@@ -261,7 +261,19 @@ impl WorkbenchView {
                 )
             }
             MenuPlace::Gutter => {
-                model::gutter_menu(self.active_editor().is_some_and(|e| e.read(cx).annotated()))
+                let shown = self
+                    .active_editor()
+                    .map(|e| (e.read(cx).annotated(), e.read(cx).line_authors().is_some()));
+                let (annotated, authors) = shown.unwrap_or_default();
+                model::gutter_menu(annotated, authors)
+            }
+            // The column shows the line authors: the way back, and to Git's annotations.
+            MenuPlace::Annotations
+                if self
+                    .active_editor()
+                    .is_some_and(|e| e.read(cx).line_authors().is_some()) =>
+            {
+                model::gutter_menu(false, true)
             }
             MenuPlace::Annotations => {
                 let committed = self.active_editor().is_some_and(|e| {

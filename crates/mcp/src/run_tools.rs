@@ -207,7 +207,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Build Project in one call: the window's Build Project chain (Before Build tasks, cargo, Maven, Gradle and Go builds, After Build tasks), stopping at the first failure. Dry run by default: returns the steps. dry_run=false needs the `run` right and a trusted project; returns `success`, each step's outcome and up to 200 compiler `problems` (file, 1-based line and column, severity, message). Logged."
+        description = "Build Project in one call: the window's Build Project chain, stopping at the first failure. Dry run by default: returns the steps. dry_run=false needs the `run` right and a trusted project. Logged. Chain: Before Build tasks, cargo, Maven, Gradle and Go builds, After Build tasks. Result: returns `success`, each step's outcome and up to 200 compiler `problems` (file, 1-based line and column, severity, message)."
     )]
     pub(crate) async fn build_project(
         &self,
@@ -599,7 +599,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Run configuration types contributed by plugins: per type the plugin file, plugin name, type id and title, whether the user granted the plugin `suggest-commands` (without it the plugin is not asked), and — when granted — the checked suggestions with exact `program`, `args` (passed as a list, no shell, no variable expansion), `cwd` (relative to the workspace), `env`, the run configuration name and `always_allowed` (the user allowed exactly this command in this workspace), plus why suggestions were dropped. Run one with `run_plugin_configuration`."
+        description = "Run configuration types contributed by plugins: per type its plugin, whether the user granted the plugin `suggest-commands` (without it the plugin is not asked), and — when granted — the checked suggestions with exact `program`, `args` (passed as a list, no shell, no variable expansion), `cwd` (relative to the workspace), `env`, the run configuration name and `always_allowed` (the user allowed exactly this command in this workspace), plus why suggestions were dropped. Run one with `run_plugin_configuration`. Fields: per type the plugin file, plugin name, type id and title."
     )]
     pub(crate) async fn plugin_run_configurations(&self) -> Result<CallToolResult, McpError> {
         let allowances = self.plugin_run_allowances();
@@ -637,7 +637,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Run a command suggested by a plugin's run configuration type. dry_run defaults to true and returns the exact program, arguments (a list: no shell, no variable expansion), folder and environment. dry_run=false runs it only when the user granted the plugin `suggest-commands`, granted agents the `run` right and chose \"Always Allow in This Workspace\" for exactly this command in Ferris IDEA's Run dialog — an agent cannot confirm in the user's place. Answers like `run_command`; every run is logged."
+        description = "Run a command suggested by a plugin's run configuration type. Dry run by default: returns the exact program, arguments (a list: no shell, no variable expansion), folder and environment. dry_run=false runs it only when the user granted the plugin `suggest-commands`, granted agents the `run` right and chose \"Always Allow in This Workspace\" for exactly this command in Ferris IDEA's Run dialog — an agent cannot confirm in the user's place. Every run is logged. Result: Answers like `run_command`."
     )]
     pub(crate) async fn run_plugin_configuration(
         &self,
@@ -774,7 +774,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Send one request of a `.http` file. Dry run by default: returns the resolved request with `< path` body files read in (workspace only). dry_run=false sends it (needs the `http` right; refused while `{{names}}` are unresolved, a body file is refused, a header or URL contains a line break, or the environment is ambiguous) and returns status, headers, body text (capped at 256 KiB), size, final URL, redirects, time and `notes`. gzip/deflate bodies are decoded (`decoded`). Cookies of earlier responses of this server are sent (in memory only, RFC 6265; `http_cookies`, `clear_http_cookies`); cross-origin redirects drop hand-written credentials and cookies; https-to-http redirects are not followed. A header value may hold `{{vault:<handle>}}` (entry with use `http` and the URL's host): put in only when sent, after the person approves it in the window, over https or to localhost, without following redirects; you never see it, echoes are redacted. A response handler (`> {% … %}`, `> file.js`) runs only when a person approved its script for this project in the window: `script` reports `needs approval` (agents cannot approve), or the approved script's tests, log and changed globals, which later requests resolve `{{name}}` from. Logged without headers, body or private values."
+        description = "Send one request of a `.http` file. Dry run by default: returns the resolved request with `< path` body files read in (workspace only). dry_run=false sends it (needs the `http` right; refused while `{{names}}` are unresolved, a body file is refused, a header or URL contains a line break, or the environment is ambiguous). gzip/deflate bodies are decoded (`decoded`). Cookies of earlier responses of this server are sent (in memory only, RFC 6265; `http_cookies`, `clear_http_cookies`); cross-origin redirects drop hand-written credentials and cookies; https-to-http redirects are not followed. A header value may hold `{{vault:<handle>}}` (entry with use `http` and the URL's host): put in only when sent, after the person approves it in the window, over https or to localhost, without following redirects; you never see it, echoes are redacted. A response handler (`> {% … %}`, `> file.js`) runs only when a person approved its script for this project in the window: `script` reports `needs approval` (agents cannot approve), or the approved script's tests, log and changed globals, which later requests resolve `{{name}}` from. Logged without headers, body or private values. It returns status, headers, body text (capped at 256 KiB), size, final URL, redirects, time and `notes`."
     )]
     pub(crate) async fn send_http_request(
         &self,

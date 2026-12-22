@@ -14,6 +14,7 @@ use gpui::{Context, Entity, WeakEntity, Window};
 use super::WorkbenchView;
 use crate::EditorView;
 use crate::blame_model;
+use crate::line_authors_model::{self, LineAuthors};
 
 /// Reads the blame of `path` at HEAD (behaviours 7 and 9).
 pub(super) fn blame_of(path: &Path) -> Result<HeadBlame, GitError> {
@@ -53,6 +54,44 @@ impl WorkbenchView {
         } else {
             self.annotate_view(path, &editor, cx);
         }
+    }
+
+    /// `Line Authors`: shows who wrote each line in the editor view with the focus, or closes the
+    /// column while it does (`SPEC-0340` v9 behaviours 67 and 70). The records are read on a
+    /// background thread; the status bar says why they cannot be shown.
+    pub fn toggle_line_authors(&mut self, cx: &mut Context<Self>) {
+        cx.notify();
+        let (Some(path), Some(editor)) = (self.active_path(), self.active_editor()) else {
+            self.status = Some(line_authors_model::NO_EDITOR.into());
+            return;
+        };
+        if editor.read(cx).line_authors().is_some() {
+            return Self::close_annotations_in(&editor, cx);
+        }
+        if self.files_elsewhere() {
+            self.status = Some(line_authors_model::ELSEWHERE.into());
+            return;
+        }
+        let (root, view, name) = (self.root.clone(), editor.downgrade(), file_name(&path));
+        cx.spawn(async move |this, cx| {
+            let read = cx
+                .background_executor()
+                .spawn(async move { LineAuthors::read(&root, &path) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                match (read, view.upgrade()) {
+                    (Ok(authors), Some(view)) => {
+                        view.update(cx, |e, cx| e.set_line_authors(authors, cx))
+                    }
+                    (Err(why), _) => {
+                        this.status = Some(format!("Cannot show the line authors of {name}: {why}"))
+                    }
+                    (Ok(_), None) => {}
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Whether the main group's editor of `path` shows annotations (its tab menu).

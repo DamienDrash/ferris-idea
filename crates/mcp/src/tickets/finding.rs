@@ -45,8 +45,8 @@ pub struct TicketFindingArgs {
     pub description: Option<String>,
     /// inspection, test, build, review, security or other.
     pub source: String,
-    /// 1 to 500 characters on one line that stay the same when the same problem is found again
-    /// (for example the inspection, the file and the symbol).
+    /// 1 to 500 characters on one line, the same whenever the problem is found again (e.g.
+    /// inspection, file, symbol).
     pub fingerprint: String,
     /// low, normal (default), high, critical; other than normal needs a person.
     pub priority: Option<String>,
@@ -58,7 +58,7 @@ pub struct TicketFindingArgs {
     pub links: Vec<LinkArg>,
     /// Also link this MCP session (`agent-session`) to a new item.
     pub link_session: Option<bool>,
-    /// Default true; false writes and needs `ticket-write`.
+    /// Default true; false needs `ticket-write`.
     pub dry_run: Option<bool>,
 }
 

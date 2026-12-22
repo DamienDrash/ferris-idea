@@ -75,6 +75,7 @@ fn origin(e: &Entry, now: u64) -> String {
         Trust::Untrusted => "trust untrusted (content from outside the person's control)",
     };
     let by = match e.by {
+        Author::User if e.by_team() => "by a team member".to_owned(),
         Author::User => "by you".to_owned(),
         Author::Agent => format!("by agent {}", e.agent.as_deref().unwrap_or("unnamed")),
     };

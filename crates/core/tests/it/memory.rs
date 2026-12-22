@@ -1,4 +1,4 @@
-//! SPEC-0343 AK-1, AK-2, AK-2a, AK-4, AK-5, AK-10, AK-11: memory layers in the core.
+//! SPEC-0343 AK-1, AK-2, AK-2a, AK-4, AK-5, AK-10, AK-11, AK-14: memory layers in the core.
 
 use std::path::{Path, PathBuf};
 
@@ -1017,4 +1017,100 @@ fn team_entries_are_read_as_the_teams() {
         std::fs::read_to_string(team_file(&s)).unwrap(),
         "not = [toml"
     );
+}
+
+/// SPEC-0343 v9 AK-14: a team entry is never passed on as the person's own: the pack's origin line
+/// and the node's actor name the team, a confirmed node stays confirmed until the text changes,
+/// and an edit where the workspace is not trusted keeps the trust the file holds.
+#[test]
+fn a_team_entry_is_never_the_persons() {
+    use ferris_idea_core::knowledge::{
+        Actor, ActorKind, Fact, KnowledgeStore, Level, NodeKind, Writer as GraphWriter,
+        knowledge_file,
+    };
+    use ferris_idea_core::memory::graph::sync;
+    let s = Scratch::new("team-author");
+    std::fs::create_dir_all(team_file(&s).parent().unwrap()).unwrap();
+    std::fs::write(
+        team_file(&s),
+        "[[entry]]\nid = \"t00000001\"\nlayer = \"team\"\nkind = \"decision\"\n\
+         text = \"deploy on Tuesdays\"\nby = \"user\"\ntrust = \"user\"\n\
+         created = 1000\nupdated = 1000\n",
+    )
+    .unwrap();
+    let mut session = SessionMemory::default();
+    let store = open(&s).trust_workspace(true);
+    let pack = store.for_pack(&session, "deploy", 2000, 4000, &no_secret);
+    assert_eq!(pack.entries.len(), 1);
+    let content = &pack.entries[0].content;
+    assert!(content.contains("by a team member"), "{content}");
+    assert!(!content.contains("by you"), "{content}");
+
+    let file = knowledge_file(&s.0.join("settings/agent-permissions.toml"), &s.root());
+    let mut graph = KnowledgeStore::open(&file, &s.root(), &no_secret);
+    let writer = |actor: Actor, now: u64| GraphWriter {
+        actor,
+        workspace_trusted: true,
+        now,
+        has_secret: &no_secret,
+    };
+    let tool = || Actor {
+        kind: ActorKind::Tool,
+        name: Some("memory".into()),
+        version: None,
+    };
+    let key = "team/t00000001";
+    sync(&mut graph, &store.entries(), true, &writer(tool(), 3000));
+    let node = graph.find(NodeKind::Memory, key).unwrap();
+    let (id, cur) = (node.id.clone(), node.current.clone());
+    assert_eq!(cur.trust.level, Level::Inferred);
+    assert_eq!(cur.provenance.actor.kind, ActorKind::Tool);
+    assert_eq!(cur.provenance.actor.name.as_deref(), Some("team memory"));
+
+    // The person confirms the node; a sync of the same entry leaves it confirmed.
+    let confirmed = Fact {
+        label: cur.label,
+        text: cur.text,
+        properties: cur.properties,
+        source: cur.provenance.source,
+        revision: cur.provenance.revision,
+        valid_from: Some(cur.validity.from),
+        valid_until: cur.validity.until,
+        level: Some(Level::Confirmed),
+        basis: "confirmed by the person".into(),
+        evidence: Vec::new(),
+    };
+    graph
+        .change(&id, confirmed, &writer(Actor::person(), 3100))
+        .unwrap();
+    let level = |g: &KnowledgeStore| {
+        let n = g.find(NodeKind::Memory, key).unwrap();
+        n.current.trust.level
+    };
+    sync(&mut graph, &store.entries(), true, &writer(tool(), 3200));
+    assert_eq!(level(&graph), Level::Confirmed);
+
+    // Edited where the workspace is not trusted: untrusted here, unchanged trust in the file.
+    let mut store = open(&s).trust_workspace(false);
+    store
+        .edit_as_person(
+            &mut session,
+            "t00000001",
+            PersonEdit {
+                text: Some("deploy on Mondays".into()),
+                ..PersonEdit::default()
+            },
+            3300,
+            &no_secret,
+        )
+        .unwrap();
+    assert_eq!(store.entries()[0].trust, Trust::Untrusted);
+    let text = std::fs::read_to_string(team_file(&s)).unwrap();
+    assert!(text.contains("trust = \"user\""), "{text}");
+
+    // The changed entry is not what the person confirmed.
+    let store = open(&s).trust_workspace(true);
+    assert_eq!(store.entries()[0].trust, Trust::Team);
+    sync(&mut graph, &store.entries(), true, &writer(tool(), 3400));
+    assert_eq!(level(&graph), Level::Inferred);
 }

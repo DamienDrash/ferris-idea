@@ -2,7 +2,8 @@
 //! newest first with their metadata, the selected set's files and hunks; each button is the
 //! change-set tool call an agent would make; a refusal is shown as the tool's message; Accept
 //! declares `write`, and a secret-looking file's hunk text is a secret value with its Accept
-//! reserved for the person. The calls go to a fake source; nothing is drawn on a screen.
+//! reserved for the person. The calls go to a fake source; nothing is drawn on a screen. v8 AK-18:
+//! the hybrid-mode switch with Allow runs above the list, every part of it the person's.
 
 #![cfg(target_os = "macos")]
 
@@ -243,4 +244,98 @@ fn the_change_sets_window_reviews_through_the_tools(cx: &mut TestAppContext) {
     draw(cx);
     assert!(!bench.read_with(cx, |b, _| b.tool_window_shown(ToolWindow::ChangeSets)));
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A click on the middle of the node with test id `name`.
+fn click(cx: &mut VisualTestContext, name: &str) {
+    let r = node(cx, name)
+        .and_then(|n| n.visible_bounds)
+        .unwrap_or_else(|| panic!("{name} is in view"));
+    cx.simulate_click(
+        point(px(r.x + r.w / 2.), px(r.y + r.h / 2.)),
+        Modifiers::none(),
+    );
+    draw(cx);
+}
+
+/// SPEC-0340 v8 AK-18.
+#[gpui::test]
+fn the_hybrid_switch_is_the_persons(cx: &mut TestAppContext) {
+    use ferris_idea_core::hybrid_mode;
+    semantics::set_consumer(semantics::Consumer::SelfTest, true);
+    set_change_set_source(Arc::new(fake));
+    let base = std::env::temp_dir().join(format!("ferris-idea-cs-hybrid-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let (root, settings) = (base.join("ws"), base.join("settings"));
+    for d in [&root, &settings] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    let grant = settings.join(ferris_idea_core::GRANT_FILE);
+    let (file, log) = hybrid_mode::files(&grant);
+    let at = root.clone();
+    let window = cx.add_window(move |_, cx| WorkbenchView::new(&at, cx));
+    let bench = window.root(cx).unwrap();
+    let cx = VisualTestContext::from_window(window.into(), cx).into_mut();
+    cx.simulate_resize(gpui::size(px(1372.), px(900.)));
+    let dir = settings.clone();
+    bench.update(cx, |b, _| b.use_change_sets_settings(dir));
+    bench.update_in(cx, |b, window, cx| {
+        b.menu_action("FerrisIDEA.ChangeSets", window, cx)
+    });
+    let tool = bench
+        .read_with(cx, |b, _| b.change_sets_tool())
+        .expect("the Change Sets window");
+    settle(&tool, cx);
+
+    // Off: the switch unticked, reserved for the person as `settings`; no Allow runs.
+    let switch = node(cx, "hybrid-mode").expect("the switch");
+    assert_eq!(switch.checked(), Some(false));
+    assert_eq!(switch.reserved, Some(Reserved::Settings));
+    assert!(node(cx, "hybrid-allow-runs").is_none());
+
+    // Ticking turns it on as the window, with a line in the log.
+    click(cx, "hybrid-mode");
+    let on = hybrid_mode::state(&grant).expect("on");
+    assert_eq!((on.by.as_str(), on.allow_runs), ("window", false));
+    assert!(
+        std::fs::read_to_string(&log)
+            .unwrap()
+            .contains("\"action\":\"on\"")
+    );
+    let switch = node(cx, "hybrid-mode").unwrap();
+    assert_eq!(switch.checked(), Some(true));
+    assert_eq!(switch.reserved, Some(Reserved::Decision));
+    assert!(switch.raw_value().unwrap().contains("turned on by window"));
+    let runs = node(cx, "hybrid-allow-runs").expect("Allow runs");
+    assert_eq!(runs.checked(), Some(false));
+    assert_eq!(runs.reserved, Some(Reserved::Decision));
+
+    // Allow runs writes only `allow_runs`; the switch stays on since the same time.
+    click(cx, "hybrid-allow-runs");
+    let runs_on = hybrid_mode::state(&grant).unwrap();
+    assert!(runs_on.allow_runs);
+    assert_eq!(runs_on.since, on.since);
+    assert_eq!(node(cx, "hybrid-allow-runs").unwrap().checked(), Some(true));
+    assert_eq!(
+        tool.read_with(cx, |t, _| t.message().map(|(m, e)| (m.to_owned(), e))),
+        Some(("Agents may start programs again".to_owned(), false))
+    );
+
+    // Clearing turns it off: the file is gone.
+    click(cx, "hybrid-mode");
+    assert!(hybrid_mode::state(&grant).is_none());
+    assert!(!file.exists());
+    assert_eq!(node(cx, "hybrid-mode").unwrap().checked(), Some(false));
+
+    // A broken switch counts as on, says why, offers no Allow runs; clearing removes it.
+    std::fs::write(&file, "{not json").unwrap();
+    tool.update(cx, |t, cx| t.refresh(cx));
+    settle(&tool, cx);
+    assert_eq!(node(cx, "hybrid-mode").unwrap().checked(), Some(true));
+    let problem = node(cx, "hybrid-mode-problem").expect("the reason");
+    assert!(problem.name().unwrap().contains("broken"), "{problem:?}");
+    assert!(node(cx, "hybrid-allow-runs").is_none());
+    click(cx, "hybrid-mode");
+    assert!(!file.exists());
+    let _ = std::fs::remove_dir_all(&base);
 }

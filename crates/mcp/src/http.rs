@@ -206,12 +206,10 @@ impl HttpServer {
         let Some(file) = &self.discovery else {
             return Ok(());
         };
-        // The file holds the bearer token (`SPEC-0321` v6 behaviour 8a).
-        if cfg!(not(unix)) {
-            return Err(not_private());
-        }
+        // The file holds the bearer token: without owner-only files none is written (`SPEC-0321`
+        // v6 behaviour 8a).
         let folder = file.parent().expect("file in a folder");
-        create_private_dir(folder)?;
+        ferris_idea_core::private_fs::create_dir_all(folder)?;
         let projects: Vec<serde_json::Value> = {
             let routes = self.shared.routes.read().unwrap_or_else(|e| e.into_inner());
             let mut list: Vec<_> = routes
@@ -240,11 +238,7 @@ impl HttpServer {
         let _ = std::fs::remove_file(&tmp);
         {
             use std::io::Write;
-            let mut options = std::fs::OpenOptions::new();
-            options.write(true).create_new(true);
-            #[cfg(unix)]
-            std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-            let mut f = options.open(&tmp)?;
+            let mut f = ferris_idea_core::private_fs::create_new(&tmp)?;
             f.write_all(serde_json::to_string_pretty(&body)?.as_bytes())?;
         }
         std::fs::rename(&tmp, file)
@@ -603,29 +597,6 @@ pub fn workspace_id(root: &Path) -> String {
         h = h.wrapping_mul(0x0100_0000_01b3);
     }
     format!("{:012x}", h >> 16)
-}
-
-/// Off Unix the discovery folder and file cannot be made private yet, so none is written
-/// (`SPEC-0321` v6 behaviour 8a).
-fn not_private() -> std::io::Error {
-    std::io::Error::new(
-        std::io::ErrorKind::Unsupported,
-        "a private MCP discovery file is not supported on this platform yet",
-    )
-}
-
-fn create_private_dir(dir: &Path) -> std::io::Result<()> {
-    if cfg!(not(unix)) {
-        return Err(not_private());
-    }
-    let mut builder = std::fs::DirBuilder::new();
-    builder.recursive(true);
-    #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-    builder.create(dir)?;
-    #[cfg(unix)]
-    std::fs::set_permissions(dir, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
-    Ok(())
 }
 
 /// Removes discovery files of processes that no longer run.

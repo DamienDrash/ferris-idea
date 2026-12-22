@@ -1,6 +1,18 @@
 # SPEC-0387: Workspace network and previews — egress allowlist, metadata block, private ports, preview domains, forwarding proxy, secrets as files, short-lived OIDC credentials, plugin allowlist
 
-- **Version:** 1 · **Date:** 2026-12-21
+- **Version:** 5.1 · **Date:** 2026-12-21 (v5.1: refers to SPEC-0386 v3 for the session inside the
+  workspace; v5: a correction measured on a real engine: a started
+  workspace cannot reach the host, but a build step can, because the engine runs `RUN` with
+  `NET_RAW` on a bridge the host shares; behaviours 33, 36 and 36b say how a build is closed off or
+  refused, AK-20; the first version therefore starts a workspace only from a pinned image and
+  refuses a plan that needs a build (decided 2026-12-21); v4: specifies the container start: secrets belong to root,
+  since an owner can change a file's mode, the gateways' outside network, what a Dockerfile and a
+  base image may not fetch by themselves, how the gateway is asked; AK-14 and AK-19 defined; v2: the secrets `tmpfs` is owned by root with mode 0555
+  instead of mounted read-only, so the files can be written after the mount; one subfolder level;
+  v3: what the wiring into the container start and the server must guarantee, behaviours 31–40, and
+  three corrections measured on Docker Engine 29.5.2: the host is not reachable from a started
+  workspace, secrets are not sent through the archive upload, previews do not use published ports;
+  v5 corrects the claim for builds)
 - **Sources:** `GEN` (hosted development environments: deny-by-default egress through a gateway,
   DNS rebinding, the cloud metadata service as the classic SSRF target, per-workspace preview
   origins on a separate site, reverse-proxy header spoofing and request smuggling, workload identity
@@ -34,7 +46,7 @@ exactly that file.
    denies all outgoing traffic. There is no switch that turns the gateway off. [ADR-0045 B2, rule 12]
 2. **The gateway.** One HTTP `CONNECT` proxy per workspace, the allowlist proxy of SPEC-0347
    behaviour 9, listening only on the address the workspace's private network gives it (never
-   `0.0.0.0`, never a public interface). The workspace gets `HTTPS_PROXY`, `HTTP_PROXY` and
+   `0.0.0.0`, never a public interface; **v3:** in a container of its own, behaviour 34). The workspace gets `HTTPS_PROXY`, `HTTP_PROXY` and
    `ALL_PROXY` (both cases) pointing at it; `NO_PROXY` is not set. Plain-HTTP forwarding is not
    served (405), so nothing leaves a workspace in clear text through it. [SPEC-0347 b9, GEN]
 3. **Entries.** An entry `host:port` or `[v6]:port` of `egress_allow` becomes one gateway rule: a
@@ -50,7 +62,7 @@ exactly that file.
 6. **Private network plan.** The workspace's container joins a network of its own that the engine
    creates as internal (no masquerading, no route out); the gateway is the only other member and
    the only member with a second, outside network. The plan never uses the host's network, and
-   ports are published only on the host's loopback (SPEC-0371 behaviour 9, ADR-0025 §6). The plan
+   **v3:** publishes no port (behaviour 39); the host itself is no member either (behaviour 33). The plan
    is the engine's JSON; the container start of SPEC-0371 applies it. [ADR-0025 §6, GEN]
 
 ### Cloud metadata addresses
@@ -64,8 +76,8 @@ exactly that file.
 
 ### Ports and previews
 8. **Ports are private.** A port a workspace listens on is reachable only through the preview proxy,
-   only by an authenticated person who may see it (behaviours 12–14). The engine publishes it on
-   the host's `127.0.0.1` only. [ADR-0025 §5–§6]
+   only by an authenticated person who may see it (behaviours 12–14). **v3:** The
+   engine publishes it nowhere, not even on the host's `127.0.0.1` (behaviour 39). [ADR-0025 §5–§6]
 9. **A domain per workspace and port.** A preview's host is `p<port>-<workspace id>.<preview
    domain>`: one label, so one wildcard certificate `*.<preview domain>` covers every preview. The
    workspace id is 8 to 40 characters `[a-z0-9]`, random, never derived from a name or an e-mail
@@ -125,11 +137,18 @@ exactly that file.
     the address. At most 256 connections are open at once (503 beyond). [GEN]
 
 ### Secrets and credentials
-22. **Files, never environment.** Secrets reach a workspace only as files in a `tmpfs` mounted
-    read-only at `/run/ferris-idea/secrets/` (`noexec,nosuid,nodev`, at most 1 MiB), each file mode
-    0400 for the workspace's user. They are never in an image, a layer, the container's `Env`, a
-    plan, a log or a tool's output. A secret file name is `[A-Za-z0-9._-]`, 1–64 characters, not
-    `.` or `..`; a value has at most 64 KiB. [rule 12, GEN]
+22. **Files, never environment.** Secrets reach a workspace only as files in a `tmpfs` at
+    `/run/ferris-idea/secrets/` (`noexec,nosuid,nodev`, at most 1 MiB). **v2:** the `tmpfs` is owned
+    by root with mode 0555 instead of mounted read-only (a read-only mount takes no file
+    after the start); the files arrive as behaviour 38 says. **v4:** they belong to root and to the
+    group of the workspace's user, mode 0440, folders 0550, instead of to that user with 0400: an
+    owner may change a file's mode and then its content. So the workspace's user can read them and
+    create, change or delete none; a workspace whose user is root can change its own copies. No
+    mount of the project may lie at or below `/run/ferris-idea`. They are never
+    in an image, a layer, the container's `Env`, a plan, a log or a tool's output. A secret file name
+    is `[A-Za-z0-9._-]`, 1–64 characters, not `.` or `..`, with at most one subfolder (`oidc/aws`,
+    at most 100 characters in all); a name is either a file or a folder; a value has at most
+    64 KiB. [rule 12, GEN]
 23. **Environment checked.** A workspace's environment (`containerEnv`, `remoteEnv` and the features'
     environment) is refused when a value starts like a credential (the prefixes of SPEC-0386
     behaviour 7, and a three-part `eyJ…` JWT) or when a name that holds secrets by convention
@@ -179,6 +198,124 @@ exactly that file.
     the installed plugins with their pin state and the quarantine with reasons. Releasing from
     quarantine, publishing a port and minting credentials are not agent tools. [ADR-0008]
 
+### Wiring into the container start and the server (v3)
+31. **No workspace without its gateway.** Every workspace `ferris-idea-serve` starts has an egress
+    gateway; an empty `egress_allow` means a gateway that refuses everything, not a missing one. When
+    the network, the gateway or any check of behaviours 32–38 fails, the start ends with the reason,
+    and no container of the workspace is left running. There is no fallback to the engine's `bridge`
+    network, no switch and no "start anyway". The container start takes the network as a required
+    argument with two values, the private network of this specification or the open one of SPEC-0371;
+    only the desktop's own dev containers may pass the open one, and their result says so. [rule 12]
+32. **Order.** (a) the configuration, the plan and its environment (behaviour 23) are checked;
+    (b) the workspace's old container, gateway and network are removed; (c) the private network is
+    created and checked; (d) the gateway starts and is ready only when it refuses a tunnel to a
+    metadata address; (e) the image is pulled or built (behaviour 36); (f) the container is created
+    and checked, then started and checked again; (g) the secrets are written; (h) the lifecycle
+    commands run. No program of the project runs before (d). What a failed start created is removed
+    in reverse order; a container kept for inspection (SPEC-0371 behaviour 20) is stopped, which ends
+    its secrets. [GEN]
+33. **The host is out of reach from a started workspace.** On an internal network the engine still
+    gives the host an address, and a workspace reaches every service of the host that listens there:
+    measured, a container read the greeting of the host's SSH server. The private network is
+    therefore created with `com.docker.network.bridge.gateway_mode_ipv4=isolated`, which gives the
+    host no IPv4 address, and the start adds no host names (`ExtraHosts`). From a **started**
+    workspace, measured on a real engine, out of reach are the host's addresses on every network,
+    its loopback by whatever name or address an engine offers for it (`host.docker.internal`), the
+    other containers and gateways, and the metadata addresses, over IPv4 and IPv6: the container has
+    no `NET_RAW`, IPv6 is off and it cannot turn it on, add an address or add a route. **v5:** this
+    does **not** hold during a build; see behaviour 36. The isolated mode only withholds an address;
+    it does not stop a party with `NET_RAW` on the bridge, and Linux accepts a packet for any local
+    address on any interface, so a host firewall we do not control is never the guarantee. [GEN,
+    rule 12]
+34. **The gateway is a container of its own**, the only other member of the private network and the
+    only one with a second, outside network. It runs `ferris-idea-serve gateway` from the server's own
+    image. The operator's configuration names that image by digest (`workspaces.gateway_image`,
+    SPEC-0386 behaviour 8a), never a project; without it the server starts no workspace. **v4:** the
+    start keeps the image's own entrypoint and appends the command: `gateway --within <range of the
+    private network> --port 3128`, one `--allow <host:port>` per entry; the gateway listens on its
+    own address in that range only. With `--check` instead of the entries the same program, run in
+    the gateway's container, asks the running gateway for a tunnel to a metadata address and
+    succeeds only when it is refused (behaviour 32d). The outside network is `ferris-gateways`, a
+    bridge without IPv6 on which gateways cannot reach each other; a network of that name that
+    was made otherwise ends the start. It gets `egress_allow` and nothing else: read-only root file
+    system, no capabilities, `no-new-privileges`, a user other than root, no project folder, no
+    engine socket, none of the server's secrets, keys or data folders. [decided 2026-12-21, rule 12]
+35. **Checked by what the engine answers, not by what was asked.** An engine that does not know an
+    option may ignore it. Before the container starts the engine's inspection must show: the network
+    is internal, without IPv6, has no gateway address and no member but this workspace's gateway; the
+    container belongs to exactly this network. **v4:** the gateway runs, is on its two networks only,
+    and has no capability, mount or published port and a read-only root; and the workspace's own
+    container, before it starts, lacks `NET_RAW` and `NET_ADMIN`, is not privileged, has no added
+    capability and no device, and shares no namespace of the host — so a started workspace cannot
+    forge or inject link-layer or raw frames (a build step still could, which is why a build is
+    refused, behaviour 36). After the start the same holds with these two members.
+    Anything else is behaviour 31. An engine whose internal networks forward DNS queries to the outside
+    (CVE-2024-29018: before 23.0.11, 25.0.5 and 26.0.0) is refused by its version. [GEN]
+36. **Building is starting, and a build step is not contained by the network alone.** `RUN` lines
+    and the features' `install.sh` are project code that runs before the container exists, today on
+    the engine's open network. Putting the build on the workspace's private network is not enough:
+    measured on a real engine, the engine runs a `RUN` step with `NET_RAW`, and from it a frame
+    written straight to the shared bridge reached the host's own services over the bridge's IPv6
+    link-local address, while the engine still reported the network as having no address and no
+    gateway. `install.sh` runs in such a build and is the same. So a build is allowed only when the
+    step itself cannot do this: it runs with neither `NET_RAW` nor `NET_ADMIN` (behaviour 36b, a
+    later version). **Until then, under the network lock a plan that needs a build — a
+    `build.dockerfile`, or features, which are installed in a build — is refused before anything is
+    created, and a workspace starts only from a finished image pinned by digest.** The refusal says
+    what to do: build the image elsewhere, push it to a registry on `workspaces.egress_allow` and
+    name it by its `@sha256:` digest. It does not offer to lower the isolation; whether finished
+    images may be left behind for a looser mode is the operator's setting (SPEC-0386 behaviour 8),
+    described in the self-hosting guide with its cost, and never a project's `devcontainer.json`.
+    [GEN, rule 12]
+36b. **A contained build (a later version).** The server's build runs so that its `RUN` steps hold neither
+    `NET_RAW` nor `NET_ADMIN`, so no step can forge or inject link-layer or raw frames, and on the
+    workspace's private network with the gateway as its proxy. Which engine mechanism gives that
+    (a build backend whose steps drop those capabilities, or a build with no network at all plus the
+    gateway reached over a mounted socket) is settled by measurement before this behaviour is
+    implemented; whichever is chosen, the start verifies from the engine's answer that the build
+    step lacks both capabilities, exactly as behaviour 35 verifies the container, and the Dockerfile
+    checks of behaviour 36a then apply. A host firewall may only be added on top and is never the
+    guarantee. [GEN, rule 12]
+36a. **Registries.** The engine pulls an image outside the gateway, from a host a project chooses.
+    The registry host of the workspace's image must be an `egress_allow` entry with port 443; an
+    image without a registry host counts as `registry-1.docker.io`. The refusal names the host and
+    the line to add, for example `add "ghcr.io:443" to workspaces.egress_allow`. An image named by
+    digest that the engine already has starts without a pull and needs no entry. This holds for the
+    pinned image a workspace starts from today, and, with the contained build (behaviour 36b), for
+    each image a Dockerfile names (`FROM`, `COPY --from`, `RUN --mount=…,from=`, `# syntax=`; one
+    only known while building is refused; the Dockerfile is read from the context that is sent, not
+    the file in the project). Then also refused, because the engine itself fetches what they name:
+    `ADD` from an address, a Git repository or a variable, and a base image with `ONBUILD`
+    instructions, which nobody read; each such refusal names the Dockerfile line and the way out.
+    Features are fetched by the server itself, so there every redirect and the token realm are
+    checked too (SPEC-0371 behaviours 38–39). **Limit:** for images the check covers the registry
+    the name gives, not the hosts that registry sends the engine to for its layers or tokens; see
+    Out of scope. [decided 2026-12-21, rule 12]
+37. **Afterwards.** The server watches the gateway. When it ends, the workspace has no way out, never
+    an open one; the server starts the same gateway again or stops the workspace, and says which.
+    After a restart the server checks each running workspace as in behaviour 35 before it accepts it
+    and stops one that fails. A changed `egress_allow` replaces the gateway and closes its open
+    tunnels. Stopping removes the container, then the gateway, then the network. [GEN]
+38. **Writing the secrets.** Not through the engine's archive upload: into a `tmpfs` it answers 200
+    and the files never appear (measured). They are written by a program run in the container as root
+    that reads them from its standard input; a value is never in its arguments or environment, which
+    the engine shows to anyone who may inspect it. **v4:** the program is `/bin/sh` with `head`,
+    `chown`, `chmod`, `mv` and `stat` of the image; an image without them starts only when the
+    workspace has no secrets. The start then compares names, owner, mode and size
+    with the plan; a difference is behaviour 31. [GEN]
+39. **Reaching a preview.** On an internal network the engine publishes no port, although it accepts
+    the request (measured), and behaviour 33 takes the host's direct way too. The preview proxy
+    therefore reaches a port through the workspace's gateway, over a Unix socket in a folder only the
+    server's user can open (0700). The gateway connects only to its own workspace and only to ports
+    the server registered. The start asks for no `PortBindings`. [ADR-0025 §5–§6, GEN]
+40. **Said only when true.** The server's start names `workspaces.egress_allow` as not enforced
+    (SPEC-0386 behaviour 10a) until behaviours 31–38 are in the product with AK-14, AK-17, AK-19 and
+    AK-20 passing, AK-15, AK-17 and AK-20 on a real engine. The first version starts a workspace
+    only from an image pinned by digest and refuses a plan that needs a build (behaviour 36); the
+    contained build (36b), its Dockerfile checks (36a) and the wiring into `ferris-idea-serve`
+    follow. A start's result names the private network, the gateway and the number of entries.
+    [rule 12]
+
 ## Acceptance criteria
 - **AK-1** Unit and real network (127.0.0.1): a sandbox policy (SPEC-0347) and the self-host
   configuration refuse each metadata address and name; an allowlist proxy whose rule names a
@@ -208,7 +345,7 @@ exactly that file.
   forwarded (behaviour 18).
 - **AK-8** Real network: a WebSocket upgrade is forwarded and both directions carry bytes after
   `101`; `h2c` is refused; removing the port closes the open connection (behaviours 15, 20).
-- **AK-9** Unit: the secrets plan holds a read-only `tmpfs` with 0400 files and nothing in `Env`;
+- **AK-9** Unit: the secrets plan holds a root-owned 0555 `tmpfs` with root-owned 0440 files (v4) and nothing in `Env`;
   bad file names and oversized values are refused; an environment with a credential-like value or a
   secret-named variable with a literal value is refused naming the variable and not the value
   (behaviours 22–23).
@@ -225,18 +362,82 @@ exactly that file.
   (behaviour 29).
 - **AK-13** MCP: `workspace_network_check`, `preview_host` and `plugin_allowlist` answer as
   behaviours 3, 4, 7, 9, 10 and 27–29 say and change nothing (behaviour 30).
-- **AK-14** Integration: the container start of SPEC-0371 applies the network plan and the secrets
-  plan, and `ferris-idea-serve` runs the gateway, the preview proxy behind its TLS listener and the
-  issuer's routes (behaviours 1, 6, 8, 22, 24). Not part of the first slices; see Out of scope.
+- **AK-14** Fake engine: for each step (b)–(g) of behaviour 32 that fails, and for each answer
+  of behaviour 35 that differs (not internal, a gateway address, IPv6, a foreign member, a second
+  network, an old engine), the start ends with its reason, no container runs, no lifecycle command
+  ran and nothing on the `bridge` network was asked for (behaviours 31, 32, 35). **v4:** also a
+  gateway that ends, does not answer, has more rights than planned or cannot join the outside
+  network, a published port, a secret of another size and a start without a gateway image. **v5:**
+  also a workspace container that the engine shows with `NET_RAW`, `NET_ADMIN`, a privileged flag,
+  an added capability, a device or a shared host namespace is refused before it starts; and a plan
+  that needs a build — a `build.dockerfile` or features — is refused before anything is created,
+  with a message that says to build elsewhere, push to a registry on `egress_allow` and pin the
+  digest, and that does not mention the isolation setting.
+- **AK-15** Real engine, run on its own and never in the gate, on a Linux engine whose host is the
+  machine itself and, where it is offered, on Docker Desktop, since the two reach their host
+  differently: from inside a started workspace an allowed destination answers through the gateway,
+  and none of these does, over IPv4 and IPv6: the host's bridge, network and loopback addresses, also
+  as `host.docker.internal`; the metadata addresses; an unlisted destination, directly, through the
+  gateway or by a DNS query. For a build step and a feature's `install.sh` the same holds
+  only once behaviour 36b contains them; see AK-20 for the gap measured without it.
+  A control container on an ordinary network reaches each of these targets first (a stand-in for
+  the metadata service); a target the control does not reach counts as not tested (behaviours 1, 7,
+  33–36). **v4:** the control answers before and after the workspace's try and the workspace's
+  own gateway answers it in between; only "network unreachable" or "no route to host" from the
+  workspace's own kernel counts as blocked, a timeout or any other answer as not measured. **Measured:** Docker Engine 29.1.3 on Ubuntu 24.04
+  in a virtual machine on a Mac, default runtime `runc`. From a started workspace (from a pinned
+  image, the only kind the first version starts), every one of eleven targets ended in "network
+  unreachable" — the host's bridge, network and loopback addresses, `host.docker.internal`, the
+  three metadata addresses, the VM host's loopback and an outside address, over IPv4 and IPv6 — and
+  the gateway's own address answered; the control container reached each target before and after,
+  and the started workspace could not reach another workspace, its gateway, or resolve an outside
+  name (the engine's resolver answered `SERVFAIL`). Ending the gateway left the started workspace
+  with no target at all. The workspace's engine inspection showed no `NET_RAW` or `NET_ADMIN`, and
+  a raw socket in it was refused. Docker Desktop is untested; the project's CI has no access to an
+  engine. The pull request carries the table from the final code.
+- **AK-20** Real engine, v5: the measurement that behaviour 36b exists for. Without a contained
+  build, a `RUN` step with `NET_RAW` on the workspace's private network reached the host over the
+  bridge, although an ordinary connection (AK-15) reported the host unreachable; measured on Docker
+  Engine 29.1.3, the host's own service answered a raw frame over the bridge's IPv6 link-local
+  address, and a network also made isolated for IPv6 removed that address and the answer. With a
+  contained build (behaviour 36b) the start confirms from the engine's answer that the `RUN` step
+  holds neither `NET_RAW` nor `NET_ADMIN`; where the engine cannot build that way, a plan that
+  needs a build is refused under isolation and only a pinned image starts. The first version, which
+  does not build, instead verifies from the engine's answer that the started workspace holds neither
+  capability and confirms a raw socket in it is refused (AK-14, AK-15). Run on its own, never in the
+  gate.
+- **AK-19** Unit: the registry of every image of behaviour 36a is found and an unlisted one is
+  refused with its host and the line to add; an image by digest that is present needs no pull; an
+  image name that depends on a build argument is refused (behaviour 36a). **v4:** so are `ADD` from an
+  address in every spelling the builder accepts and a base image with `ONBUILD`; a feature is
+  fetched from a listed registry only.
+- **AK-16** Real engine: ending the gateway leaves the workspace without a way out; a server restart
+  accepts a sound workspace and stops one that was joined to a second network (behaviour 37).
+- **AK-17** Real engine: the secrets are in the container with owner, mode and size of the plan
+  before the first lifecycle command and in neither the engine's inspection of the container nor of
+  the program that wrote them; the workspace's user can read them and change none (behaviours 22, 38).
+- **AK-18** Integration: `ferris-idea-serve` runs the preview proxy behind its TLS listener and the
+  issuer's routes; a registered port answers through the gateway's socket, an unregistered one does
+  not, and the engine shows no published port (behaviours 8, 15, 24, 39).
 
 ## Out of scope
-- Wiring into the container start (`crates/containers`, SPEC-0371) and into `ferris-idea-serve`
-  (TLS listener, routes, the people of SPEC-0385): AK-14 follows once those crates are free for it.
-  Until then the modules are ready and tested, and nothing in the product enforces them yet.
+- The contained build (behaviour 36b) and its Dockerfile checks (behaviour 36a's `FROM`,
+  `COPY --from`, `ADD`-from-an-address and `ONBUILD` rules): the first version refuses a build
+  under isolation and starts only from a pinned image, so these are a later version (candidate (a),
+  recorded in the roadmap). The `ADD` and `ONBUILD` findings are kept here for it.
+- Wiring into `ferris-idea-serve` (the `gateway` command in its image, handing over the settings,
+  the TLS listener, routes, the people of SPEC-0385, behaviours 37 and 39): AK-16 and AK-18 follow.
+  How sessions, terminals, runs, debuggers, language servers and agents reach the inside of a started
+  workspace, who may start one and when it stops is SPEC-0386 v3, behaviours 46–77.
+  Until then the container start is ready and tested, but no part of the product uses it: the server
+  starts no workspace, and a local dev container is on the engine's open network and says so.
 - DNS inside a workspace beyond the gateway (the gateway resolves names; a workspace has no
   resolver of its own), UDP and QUIC out of a workspace, and plain-HTTP egress.
 - Exchanging the OIDC token at a cloud (that is the cloud's STS); a token for a person rather than a
   workspace.
+- Enforcing where a registry sends the engine for layers and tokens (behaviour 36a). Follow-up: the
+  engine pulls through an allowlist proxy of the server that the operator sets as the engine's own
+  proxy; that is a setting of the whole engine, so its list is the organisation's.
 - A plugin marketplace or download; plugins still come from a file the person picks.
 - Previews of protocols other than HTTP/1.1 and WebSocket (HTTP/2 to the application, raw TCP).
 

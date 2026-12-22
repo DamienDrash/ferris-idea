@@ -6,7 +6,7 @@ use crate::*;
 #[tool_router(router = search_router, vis = "pub(crate)")]
 impl IdeServer {
     #[tool(
-        description = "Find text or a regular expression in the project's own source files (match case, whole words, file mask such as `*.rs, *.toml`). Virtual environments (`.venv`), installed dependencies (`node_modules`), build output and files ignored by Git are not searched unless `include_non_project` is true or `directory` names such a folder; `not_searched` says what was left out. Binary files and files over 10 MiB are skipped. Returns matches with path, 0-based line and column, `end_line` and `end_column` (0-based, just after the match; a match over a line break ends on a later line) and the text of the first line. An invalid regular expression is an error."
+        description = "Find text or a regular expression in the project's own source files. Virtual environments (`.venv`), installed dependencies (`node_modules`), build output and files ignored by Git are not searched unless `include_non_project` is true or `directory` names such a folder; `not_searched` says what was left out. Binary files and files over 10 MiB are skipped. Returns matches with path, 0-based line and column, `end_line` and `end_column` (0-based, just after the match; a match over a line break ends on a later line) and the text of the first line. An invalid regular expression is an error. Options: match case, whole words, file mask such as `*.rs, *.toml`."
     )]
     pub(crate) async fn search_in_files(
         &self,
@@ -179,7 +179,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Folding regions of a workspace file from its syntax tree: 0-based start and end line and kind (block, comment, imports, or a custom region). Each has `collapsed_text` (the placeholder shown when folded) and, where the placeholder replaces the rest of the first line, `keep` (characters that stay). `doc` marks documentation comments and `outermost` the container Collapse All leaves open."
+        description = "Folding regions of a workspace file from its syntax tree: 0-based start and end line and kind. Each has `collapsed_text` (the placeholder shown when folded) and, where the placeholder replaces the rest of the first line, `keep` (characters that stay). `doc` marks documentation comments and `outermost` the container Collapse All leaves open. Kinds: block, comment, imports, or a custom region."
     )]
     pub(crate) async fn folding_ranges(
         &self,

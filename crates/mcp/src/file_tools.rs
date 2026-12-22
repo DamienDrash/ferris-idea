@@ -6,7 +6,7 @@ use crate::*;
 #[tool_router(router = file_router, vis = "pub(crate)")]
 impl IdeServer {
     #[tool(
-        description = "Create a file or folder in the workspace, as New in the project tree does. Refuses invalid names and never overwrites: an existing file or folder of that name is an error. Typed kinds add their extension; `java` writes a class of the file's name with the package of its folder. `text` gives the file's content in place of the kind's template. dry_run defaults to true and returns the path and the content it would have, creating nothing; dry_run=false creates it (needs the `write` right). Returns the workspace-relative path."
+        description = "Create a file or folder in the workspace, as New in the project tree does. Refuses invalid names and never overwrites: an existing file or folder of that name is an error. Typed kinds add their extension; `java` writes a class of the file's name with the package of its folder. `text` gives the file's content in place of the kind's template. Dry run by default: returns the path and the content it would have, creating nothing; dry_run=false creates it (needs the `write` right). Returns the workspace-relative path."
     )]
     pub(crate) async fn create_file(
         &self,
@@ -158,7 +158,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Delete a workspace file or folder. dry_run defaults to true and only reports what would go: the number of files and folders inside and the question the IDE asks. dry_run=false deletes; every deleted file is first recorded in the Local History, so local_history/restore_local_revision bring it back. The workspace folder itself is refused. `paths` instead of `path` deletes several items: all are checked first, items inside a listed folder count once, the result lists each and one question names the count."
+        description = "Delete a workspace file or folder. Dry run by default: only reports what would go: the number of files and folders inside and the question the IDE asks. dry_run=false deletes; every deleted file is first recorded in the Local History, so local_history/restore_local_revision bring it back. The workspace folder itself is refused. `paths` instead of `path` deletes several items: all are checked first, items inside a listed folder count once, the result lists each and one question names the count."
     )]
     pub(crate) async fn delete_file(
         &self,
@@ -241,7 +241,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Copy a workspace file or folder into a workspace folder, as Copy and Paste in the project tree do: folders with everything in them, links as links. Never overwrites: an existing name is an error, and the dry run proposes a free name (`a_copy.txt`). A folder into itself is refused. dry_run defaults to true and reports the target, the number of files and folders and `free_name`; dry_run=false copies and records the new files in the Local History under a label. `paths` instead of `path` copies several items: all are checked first and nothing is written if one fails; each keeps its name or gets a free one; results per item."
+        description = "Copy a workspace file or folder into a workspace folder, as Copy and Paste in the project tree do: folders with everything in them, links as links. Never overwrites: an existing name is an error, and the dry run proposes a free name (`a_copy.txt`). A folder into itself is refused. Dry run by default: reports the target, the number of files and folders and `free_name`; dry_run=false copies and records the new files in the Local History under a label. `paths` instead of `path` copies several items: all are checked first and nothing is written if one fails; each keeps its name or gets a free one; results per item."
     )]
     pub(crate) async fn copy_file(
         &self,
@@ -266,7 +266,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Move workspace files or folders into another folder and update references: language-server edits (Rust modules, Java packages, TypeScript imports) plus Ferris IDEA's rewriting of relative C/C++ includes and JS/TS imports, also in the moved file. Only project sources change; references elsewhere (`.venv`, dependencies, build output, ignored files) are listed as numbered `outside_project`, changed only via `include_outside`. Folders, or `update_references` false, move plainly like Cut and Paste (never overwriting). `paths` moves several items, all checked first. Dry run unless `dry_run` false. A single moved file is one `undo_refactoring` group."
+        description = "Move workspace files or folders into another folder and update references: language-server edits plus Ferris IDEA's rewriting of relative C/C++ includes and JS/TS imports, also in the moved file. Only project sources change; references elsewhere (`.venv`, dependencies, build output, ignored files) are listed as numbered `outside_project`, changed only via `include_outside`. Folders, or `update_references` false, move plainly like Cut and Paste (never overwriting). `paths` moves several items, all checked first. Dry run unless `dry_run` false. A single moved file is one `undo_refactoring` group. Language servers: Rust modules, Java packages, TypeScript imports."
     )]
     pub(crate) async fn move_file(
         &self,

@@ -5,9 +5,9 @@
 // The self-test chains its steps of every feature into one iterator, deeper than the default.
 #![recursion_limit = "256"]
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 mod app_icon;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 mod claude_link;
 /// `ferris-idea <domain> <verb>` (SPEC-0366).
 mod cli_completions;
@@ -18,38 +18,38 @@ mod f083_driver_tests;
 #[cfg(all(test, target_os = "macos"))]
 mod f084_handtests;
 mod launch;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 mod mcp_http;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 mod native_click;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 mod no_window;
 #[cfg(target_os = "macos")]
 mod notify_macos;
 #[cfg(target_os = "macos")]
 mod presence_macos;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 mod selftest_groups;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 mod spike;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 mod spike_editor;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 mod spike_input;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 mod spike_layout;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 mod splash_chrome;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 mod termination;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 mod title_bar;
 mod traffic_lights;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 mod ui_driver;
 #[cfg(all(test, target_os = "macos"))]
 mod ui_driver_window_tests;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 mod workbench;
 
 use std::collections::BTreeMap;
@@ -191,7 +191,7 @@ pub(crate) fn stay_awake(on: bool) {
     });
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(not(target_os = "macos"))]
 pub(crate) fn stay_awake(_on: bool) {}
 
 /// The tiles of the Cockpit tool window: the saved choice beside the grant file, the session and
@@ -238,6 +238,22 @@ fn main() -> ExitCode {
     // Started from the app bundle (Finder, Dock) there is no command line (SPEC-0282 behaviour 7).
     if args.is_empty() && launch::started_from_bundle() {
         args.push("launch".into());
+    }
+    // On Windows a double click gives no command line either, and a console of its own.
+    #[cfg(windows)]
+    if args.is_empty() {
+        return launch::without_console();
+    }
+    // Windows sets no HOME; settings, histories and tools are looked up below it. The user's profile
+    // folder takes its place, as in Git for Windows, whose programs get the same value from here.
+    #[cfg(windows)]
+    if std::env::var_os("HOME").is_none_or(|h| h.is_empty())
+        && let Some(profile) =
+            std::env::var_os("USERPROFILE").filter(|p| Path::new(p).is_absolute())
+    {
+        // SAFETY: nothing has started a thread yet, so nothing reads or writes the environment at
+        // the same time.
+        unsafe { std::env::set_var("HOME", profile) };
     }
     adopt_login_shell_environment(&args);
     // The settings folder of the product's former name moves once, before anything reads or
@@ -548,8 +564,8 @@ fn container_exec(engine: &str, container: &str, ssh_extra: &[String]) -> ExitCo
     }
 }
 
-/// Runs a desktop window (macOS and Linux only).
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+/// Runs a desktop window (macOS, Linux and Windows).
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 fn gui(run: impl FnOnce() -> Result<(), Box<dyn std::error::Error>>) -> ExitCode {
     match run() {
         Ok(()) => ExitCode::SUCCESS,
@@ -560,15 +576,15 @@ fn gui(run: impl FnOnce() -> Result<(), Box<dyn std::error::Error>>) -> ExitCode
     }
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+#[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
 fn gui(_run: impl FnOnce() -> Result<(), Box<dyn std::error::Error>>) -> ExitCode {
-    eprintln!("error: the desktop views run on macOS and Linux");
+    eprintln!("error: the desktop views run on macOS, Linux and Windows");
     ExitCode::FAILURE
 }
 
 /// M3.4 spike: scroll a large file in a GPUI window and print frame timings (macOS and Linux).
 fn spike_scroll(file: Option<&String>) -> ExitCode {
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
     {
         match spike::scroll(file.map(Path::new)) {
             Ok(()) => ExitCode::SUCCESS,
@@ -578,17 +594,17 @@ fn spike_scroll(file: Option<&String>) -> ExitCode {
             }
         }
     }
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
     {
         let _ = file;
-        eprintln!("error: the GPUI spike runs on macOS and Linux");
+        eprintln!("error: the GPUI spike runs on macOS, Linux and Windows");
         ExitCode::FAILURE
     }
 }
 
 /// M3.4 spike: text field for input methods (umlauts, dead keys, IME) with latency measurement.
 fn spike_input() -> ExitCode {
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
     {
         match spike_input::input() {
             Ok(()) => ExitCode::SUCCESS,
@@ -598,9 +614,9 @@ fn spike_input() -> ExitCode {
             }
         }
     }
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
     {
-        eprintln!("error: the GPUI spike runs on macOS and Linux");
+        eprintln!("error: the GPUI spike runs on macOS, Linux and Windows");
         ExitCode::FAILURE
     }
 }
@@ -612,7 +628,7 @@ fn spike_layout(args: &[String]) -> ExitCode {
         .iter()
         .find(|a| *a != "--interactive")
         .map_or(".", String::as_str);
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
     {
         match spike_layout::layout(Path::new(root), interactive) {
             Ok(()) => ExitCode::SUCCESS,
@@ -622,10 +638,10 @@ fn spike_layout(args: &[String]) -> ExitCode {
             }
         }
     }
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
     {
         let _ = (root, interactive);
-        eprintln!("error: the GPUI spike runs on macOS and Linux");
+        eprintln!("error: the GPUI spike runs on macOS, Linux and Windows");
         ExitCode::FAILURE
     }
 }

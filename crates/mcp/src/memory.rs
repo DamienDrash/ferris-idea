@@ -45,7 +45,7 @@ pub struct MemoryRecallArgs {
     pub query: Option<String>,
     /// Layers to recall: session, task, project, team, user (default: all).
     pub layers: Option<Vec<String>>,
-    /// The task whose entries the task layer gives; without it the task layer is left out.
+    /// The task of the task layer, which is left out without it.
     pub task: Option<String>,
     /// Characters of entry text to fill (200 to 20000, default 4000).
     pub budget: Option<usize>,
@@ -78,7 +78,7 @@ pub struct MemoryWriteArgs {
     pub valid_days: Option<u32>,
     /// Remove the validity.
     pub no_validity: Option<bool>,
-    /// Only answer what would be written (default true).
+    /// Dry run (default true).
     pub dry_run: Option<bool>,
 }
 
@@ -95,7 +95,7 @@ pub struct MemoryForgetArgs {
     pub layers: Option<Vec<String>>,
     /// Only this task's expired entries in the task layer.
     pub task: Option<String>,
-    /// Only answer what would be deleted (default true).
+    /// Dry run (default true).
     pub dry_run: Option<bool>,
 }
 
@@ -374,7 +374,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Delete memory entries: `ids`, or `expired: true` for every expired entry of `layers` (all when left out; `task` narrows the task layer). An unknown id is refused. dry_run defaults to true and answers the ids that would be deleted; dry_run=false deletes them: entries of the task and project layers need the `write` right, of the user layer the `settings` right, of the session layer none; real deletions are logged. The person can also change or delete entries in `memory.toml` in the user's settings folder."
+        description = "Delete memory entries: `ids`, or `expired: true` for every expired entry of `layers` (all when left out; `task` narrows the task layer). An unknown id is refused. Dry run by default: answers the ids that would be deleted; dry_run=false deletes them: entries of the task and project layers need the `write` right, of the user layer the `settings` right, of the session layer none; real deletions are logged. The person can also change or delete entries in `memory.toml` in the user's settings folder."
     )]
     async fn memory_forget(
         &self,

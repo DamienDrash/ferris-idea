@@ -126,3 +126,49 @@ fn sign_in_starts_are_limited_per_address() {
     s.allow_start("192.0.2.2", NOW + 20).unwrap();
     s.allow_start("192.0.2.1", NOW + 61).unwrap();
 }
+
+/// Behaviours 21, 22: a live connection learns that its session is over; asking does not extend
+/// the session, using the connection does, and never past the absolute limit.
+#[test]
+fn a_connection_keeps_its_session_only_by_using_it() {
+    let s = Sessions::default();
+    let c = s.create("prs_a", Method::Passkey(vec![1]), NOW).unwrap();
+    let r = SessionRef::of(&c);
+    assert!(s.keeps(&r, false, NOW + IDLE_SECONDS - 1));
+    assert!(!s.keeps(&r, false, NOW + IDLE_SECONDS), "asking is no use");
+    let c = s.create("prs_a", Method::Passkey(vec![1]), NOW).unwrap();
+    let r = SessionRef::of(&c);
+    let mut t = NOW;
+    while t + IDLE_SECONDS / 2 < NOW + ABSOLUTE_SECONDS {
+        t += IDLE_SECONDS / 2;
+        assert!(s.keeps(&r, true, t));
+    }
+    assert!(!s.keeps(&r, true, NOW + ABSOLUTE_SECONDS));
+    let c = s.create("prs_a", Method::Passkey(vec![1]), NOW).unwrap();
+    let r = SessionRef::of(&c);
+    assert!(s.end(&c));
+    assert!(!s.keeps(&r, true, NOW));
+}
+
+/// SPEC-0385 behaviours 21, 25: a shorter idle limit holds and a longer one is not possible; only
+/// the first start over the rate limit is told apart.
+#[test]
+fn the_idle_limit_can_only_be_shortened_and_one_start_over_the_limit_is_told() {
+    for (asked, holds) in [(5, 5), (IDLE_SECONDS * 2, IDLE_SECONDS)] {
+        let sessions = Sessions::with_idle(asked);
+        let cookie = sessions.create("prs_a", Method::Owner, 100).unwrap();
+        let session = SessionRef::of(&cookie);
+        assert!(sessions.keeps(&session, false, 99 + holds));
+        assert!(!sessions.keeps(&session, false, 100 + holds));
+    }
+    let sessions = Sessions::default();
+    let told: Vec<bool> = (0..STARTS_PER_MINUTE + 4)
+        .map(|_| {
+            let _ = sessions.allow_start("192.0.2.1", 100);
+            sessions.newly_limited("192.0.2.1")
+        })
+        .collect();
+    let first = told.iter().position(|t| *t);
+    assert_eq!(first, Some(STARTS_PER_MINUTE));
+    assert_eq!(told.iter().filter(|t| **t).count(), 1);
+}

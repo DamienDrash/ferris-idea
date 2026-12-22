@@ -38,7 +38,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -166,7 +165,7 @@ private fun PairScreen(model: AppModel) {
                         }
                         Text(
                             host.fingerprint,
-                            fontFamily = FontFamily.Monospace,
+                            fontFamily = Mono,
                             style = MaterialTheme.typography.bodySmall,
                         )
                     }
@@ -194,12 +193,12 @@ private fun DigitsScreen(model: AppModel, s: Screen.Digits) {
             Text(
                 s.pairing.digits(),
                 fontSize = 40.sp,
-                fontFamily = FontFamily.Monospace,
+                fontFamily = Mono,
                 modifier = Modifier.testTag("digits"),
             )
             Text(
                 "Host key ${s.pairing.hostFingerprint()}",
-                fontFamily = FontFamily.Monospace,
+                fontFamily = Mono,
                 style = MaterialTheme.typography.bodySmall,
             )
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -278,19 +277,16 @@ private fun FolderScreen(model: AppModel, s: Screen.Files) {
                 val (label, onClick) =
                     when (entry.kind) {
                         EntryKind.DIRECTORY ->
-                            entry.name + "/" to { model.screen = s.copy(folders = s.folders + entry.path) }
+                            entry.name to { model.screen = s.copy(folders = s.folders + entry.path) }
                         EntryKind.FILE -> entry.name to { model.screen = s.copy(file = entry.path) }
                         EntryKind.LINK -> "${entry.name} (link)" to null
                     }
-                Text(
+                EntryRow(
                     label,
-                    color =
-                        if (onClick == null) MaterialTheme.colorScheme.onSurfaceVariant
-                        else MaterialTheme.colorScheme.onSurface,
-                    modifier =
-                        Modifier.fillMaxWidth()
-                            .let { m -> if (onClick != null) m.clickable(enabled = !model.busy, onClick = onClick) else m }
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                    Modifier.fillMaxWidth()
+                        .let { m -> if (onClick != null) m.clickable(enabled = !model.busy, onClick = onClick) else m },
+                    folder = entry.kind == EntryKind.DIRECTORY,
+                    muted = onClick == null,
                 )
                 HorizontalDivider()
             }

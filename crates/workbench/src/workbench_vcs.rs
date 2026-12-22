@@ -231,6 +231,11 @@ impl WorkbenchView {
                 cx.notify();
                 return true;
             }
+            // Line Authors (SPEC-0340 v9 behaviour 67).
+            "FerrisIDEA.LineAuthors" => {
+                self.toggle_line_authors(cx);
+                return true;
+            }
             "FerrisIDEA.ShowUpdateInfo" => {
                 match self.git_ui.last_update_info.clone() {
                     Some(info) => self.show_update_info(info, window, cx),

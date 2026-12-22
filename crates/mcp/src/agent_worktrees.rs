@@ -54,8 +54,7 @@ pub struct AgentWorktreeCreateArgs {
     pub name: String,
     /// The commit to start from (default `HEAD`).
     pub base: Option<String>,
-    /// Only check and show what would be made (default true); false makes it, which needs the
-    /// `vcs-write` right.
+    /// Dry run (default true); false needs `vcs-write`.
     pub dry_run: Option<bool>,
 }
 
@@ -64,8 +63,7 @@ pub struct AgentWorktreeCreateArgs {
 pub struct AgentWorktreeRemoveArgs {
     /// The agent worktree's name.
     pub name: String,
-    /// Only check and show what would be removed (default true); false removes it, which needs
-    /// the `vcs-write` right.
+    /// Dry run (default true); false needs `vcs-write`.
     pub dry_run: Option<bool>,
 }
 
@@ -89,7 +87,7 @@ impl IdeServer {
 #[tool_router(router = agent_worktrees_router, vis = "pub(crate)")]
 impl IdeServer {
     #[tool(
-        description = "The Git worktrees of the workspace's repository, read only: per worktree `path`, `branch`, `head`, `main`, `locked`, `prunable` and `ours` (an agent worktree made by agent_worktree_create in .ferris-idea/worktrees/); an agent worktree also has `name`, the agent's `workspace` folder in it, `changed` files and commits `ahead` of the workspace's HEAD. Git runs without hooks. Needs no right."
+        description = "The Git worktrees of the workspace's repository, read only. Git runs without hooks. Needs no right. Fields: per worktree `path`, `branch`, `head`, `main`, `locked`, `prunable` and `ours` (an agent worktree made by agent_worktree_create in .ferris-idea/worktrees/); an agent worktree also has `name`, the agent's `workspace` folder in it, `changed` files and commits `ahead` of the workspace's HEAD."
     )]
     async fn agent_worktrees(
         &self,
@@ -101,7 +99,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Make an agent its own linked Git worktree: .ferris-idea/worktrees/<name> on a new branch agent/<name> from `base` (default HEAD), so an agent with the right to write works apart from the main working tree. Git runs without hooks, no project code runs. Dry run (checks and shows `path`, `branch`, `base` commit and the agent's `workspace` folder) unless `dry_run` false, which needs the `vcs-write` right and is logged in .ferris-idea/agent-log.jsonl."
+        description = "Make an agent its own linked Git worktree: .ferris-idea/worktrees/<name> on a new branch agent/<name> from `base` (default HEAD), so an agent with the right to write works apart from the main working tree. Git runs without hooks, no project code runs. Dry run unless `dry_run` false, which needs the `vcs-write` right and is logged. Answers `path`, `branch`, `base` commit and the agent's `workspace` folder."
     )]
     async fn agent_worktree_create(
         &self,
@@ -132,7 +130,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Remove an agent worktree made by agent_worktree_create. Only one in .ferris-idea/worktrees/ that is not locked and has no changed (modified, staged or untracked) files; never the main working tree. The branch agent/<name> and its commits stay; the answer says how many commits it is `ahead`. Dry run unless `dry_run` false, which needs the `vcs-write` right and is logged in .ferris-idea/agent-log.jsonl."
+        description = "Remove an agent worktree made by agent_worktree_create. Only one in .ferris-idea/worktrees/ that is not locked and has no changed (modified, staged or untracked) files; never the main working tree. The branch agent/<name> and its commits stay; the answer says how many commits it is `ahead`. Dry run unless `dry_run` false, which needs the `vcs-write` right and is logged."
     )]
     async fn agent_worktree_remove(
         &self,

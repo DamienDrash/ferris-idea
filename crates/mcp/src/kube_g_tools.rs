@@ -89,13 +89,13 @@ pub struct KubeDebugArgs {
     pub command: Vec<String>,
     /// Image of the debug container (default `busybox:1.36.1`).
     pub image: Option<String>,
-    /// Container whose processes the debug container sees (default: the pod's first).
+    /// Container whose processes it sees (default: the pod's first).
     pub target: Option<String>,
     /// Context (default: the current one).
     pub context: Option<String>,
     /// Namespace (default: the context's).
     pub namespace: Option<String>,
-    /// Only report the command (default true).
+    /// Dry run (default true).
     pub dry_run: Option<bool>,
     /// Seconds to wait (default 120, at most 600).
     pub timeout_s: Option<u64>,
@@ -108,7 +108,7 @@ fn invalid(e: impl ToString) -> McpError {
 #[tool_router(router = kube_g_router, vis = "pub(crate)")]
 impl IdeServer {
     #[tool(
-        description = "One section of the Kubernetes tree through kubectl: `workloads` (deployments, stateful/daemon/replica sets, replication controllers, jobs, cron jobs, pods), `network` (services, ingresses, network policies), `configuration` (config maps with key counts; secrets with type and key names only, values never read), `storage` (claims, persistent volumes, storage classes), `crds`, `events` (last 100, newest first). Read only."
+        description = "One section of the Kubernetes tree through kubectl: `workloads`, `network` (services, ingresses, network policies), `configuration` (config maps with key counts; secrets with type and key names only, values never read), `storage`, `crds`, `events` (last 100, newest first). Read only. workloads: deployments, stateful/daemon/replica sets, replication controllers, jobs, cron jobs, pods. storage: claims, persistent volumes, storage classes."
     )]
     async fn kubernetes_resources(
         &self,
@@ -157,7 +157,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Runs one command in a new ephemeral debug container of a pod (`kubectl debug --profile=general`, output read from its logs once it ended), sharing the process namespace of `target` (default: the pod's first container); `image` defaults to the pinned busybox:1.36.1. The ephemeral container stays in the pod until the pod is deleted. Defaults to dry_run=true and returns the command; dry_run=false needs the `run` right and is logged."
+        description = "Runs one command in a new ephemeral debug container of a pod, sharing the process namespace of `target` (default: the pod's first container); `image` defaults to the pinned busybox:1.36.1. The ephemeral container stays in the pod until the pod is deleted. Dry run by default: returns the command; dry_run=false needs the `run` right and is logged. Runs as: `kubectl debug --profile=general`, output read from its logs once it ended."
     )]
     async fn kubernetes_debug(
         &self,

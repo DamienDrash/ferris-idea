@@ -702,9 +702,13 @@ pub fn to_svg(layout: &DiagramLayout) -> String {
 pub fn to_png(layout: &DiagramLayout, scale: f32) -> Result<Vec<u8>, String> {
     use resvg::{tiny_skia, usvg};
     let scale = scale.clamp(1., 4.);
-    let mut options = usvg::Options::default();
-    options.fontdb_mut().load_system_fonts();
-    let tree = usvg::Tree::from_str(&to_svg(layout), &options).map_err(|e| e.to_string())?;
+    let fonts = usvg::FontdbResolver::system();
+    let resolvers = usvg::Resolvers {
+        font: &fonts,
+        ..usvg::Resolvers::default()
+    };
+    let tree = usvg::Tree::from_str(&to_svg(layout), &usvg::Options::default(), &resolvers)
+        .map_err(|e| e.to_string())?;
     let size = tree
         .size()
         .to_int_size()

@@ -9,7 +9,9 @@ use std::io::{Read, Write};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 
-use ferris_idea_session::{Backend, Call, ErrorCode, Right, RpcError, SessionHandle, StreamIn};
+use ferris_idea_session::{
+    Backend, Call, ErrorCode, Right, RpcError, SessionHandle, StreamIn, StreamOut,
+};
 use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
 use serde_json::{Value, json};
 
@@ -29,7 +31,8 @@ struct Term {
     size: Mutex<(u16, u16)>,
     exit: Mutex<Option<i32>>,
     pid: Option<u32>,
-    /// How the owner shares it with the room: `off`, `read` or `write`.
+    /// How the owner shares it with the room: `off`, `read` or `write`. Whatever another member
+    /// gets or types depends on it, so both happen under this lock (`SPEC-0323` v18 behaviour 71).
     mode: Mutex<&'static str>,
 }
 
@@ -74,6 +77,67 @@ impl Term {
     fn mode(&self) -> &'static str {
         *self.mode.lock().unwrap_or_else(|e| e.into_inner())
     }
+
+    /// Changes how the terminal is shared. When this returns with `off`, no other member watches:
+    /// who watched is closed, and who is just joining is refused by [`Term::watch`].
+    fn set_mode(&self, mode: &'static str) {
+        let mut now = self.mode.lock().unwrap_or_else(|e| e.into_inner());
+        *now = mode;
+        if mode == "off" {
+            self.output.unwatch("unshared");
+        }
+    }
+
+    /// Sends the output from `from` to another member; the offset it starts at, or `None` (and
+    /// the stream closed) when the terminal is not shared any more.
+    fn watch(&self, out: StreamOut, from: Option<u64>) -> Option<u64> {
+        let now = self.mode.lock().unwrap_or_else(|e| e.into_inner());
+        if *now == "off" {
+            drop(now);
+            out.close("unshared");
+            return None;
+        }
+        let start = self.output.start_for(from);
+        self.output.watch(out, start);
+        Some(start)
+    }
+
+    /// Hands what another member typed to the shell while the owner allows typing; dropped
+    /// otherwise. A full queue is waited for without the lock, so the owner can always unshare.
+    fn typed(&self, mut bytes: Vec<u8>) {
+        loop {
+            {
+                let now = self.mode.lock().unwrap_or_else(|e| e.into_inner());
+                if *now != "write" {
+                    return;
+                }
+                match self.input.try_send(bytes) {
+                    Err(mpsc::TrySendError::Full(back)) => bytes = back,
+                    Ok(()) | Err(mpsc::TrySendError::Disconnected(_)) => return,
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+}
+
+/// Where a member's request has passed its first checks and has not reached the terminal's lock
+/// yet; a test lets the owner act at exactly this point.
+#[cfg(test)]
+static BEFORE_LOCK: Mutex<Option<Box<dyn FnOnce() + Send>>> = Mutex::new(None);
+
+fn before_lock() {
+    #[cfg(test)]
+    {
+        let act = BEFORE_LOCK.lock().unwrap_or_else(|e| e.into_inner()).take();
+        if let Some(act) = act {
+            act();
+        }
+    }
+}
+
+fn missing(id: &str) -> RpcError {
+    RpcError::new(ErrorCode::NotFound, format!("no terminal {id}"))
 }
 
 impl Terms {
@@ -91,17 +155,16 @@ impl Terms {
     /// The terminal of the call: the caller's own, or another room member's that is shared.
     fn get_any(&self, call: &Call) -> Result<(String, Arc<Term>, Whose), RpcError> {
         let id = text(&call.params, "term")?.to_owned();
-        let missing = || RpcError::new(ErrorCode::NotFound, format!("no terminal {id}"));
         let t = self
             .map
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .get(&id)
             .cloned()
-            .ok_or_else(missing)?;
+            .ok_or_else(|| missing(&id))?;
         let whose = crate::whose(call, &t.owner, "terminal", &id)?;
         if matches!(whose, Whose::Member(_)) && t.mode() == "off" {
-            return Err(missing());
+            return Err(missing(&id));
         }
         Ok((id, t, whose))
     }
@@ -158,14 +221,21 @@ fn attach(
 /// Joins a read-only stream of another member's shared terminal; what that member types reaches
 /// the shell only while the owner allows typing and the member holds `run`, checked at every
 /// chunk (`SPEC-0323` v11 behaviour 71).
-fn watch(call: &Call, term: &Arc<Term>, from: Option<u64>) -> Result<(u32, u64), RpcError> {
+fn watch(
+    call: &Call,
+    id: &str,
+    term: &Arc<Term>,
+    from: Option<u64>,
+) -> Result<(u32, u64), RpcError> {
     let out = call.session.open_stream().ok_or_else(|| {
         RpcError::new(ErrorCode::Unavailable, "the session has no connection now")
     })?;
-    let id = out.id();
+    let stream = out.id();
+    before_lock();
+    let start = term.watch(out, from).ok_or_else(|| missing(id))?;
     let (t, session) = (Arc::clone(term), call.session.clone());
     call.session.on_input(
-        id,
+        stream,
         Arc::new(move |i| {
             if let StreamIn::Data(bytes) = i
                 && t.mode() == "write"
@@ -174,13 +244,12 @@ fn watch(call: &Call, term: &Arc<Term>, from: Option<u64>) -> Result<(u32, u64),
                         && b.room_seat(session.id()).is_some()
                 })
             {
-                let _ = t.input.send(bytes);
+                before_lock();
+                t.typed(bytes);
             }
         }),
     );
-    let start = term.output.start_for(from);
-    term.output.watch(out, start);
-    Ok((id, start))
+    Ok((stream, start))
 }
 
 /// Binds `term.*`.
@@ -324,7 +393,7 @@ pub fn bind(backend: &Backend, options: &HostOptions) {
                     ));
                 }
                 Whose::Own => attach(&call.session, &term, from)?,
-                Whose::Member(_) => watch(call, &term, from)?,
+                Whose::Member(_) => watch(call, &id, &term, from)?,
             };
             Ok(json!({ "term": id, "stream": stream, "from": start, "mode": term.mode() }))
         },
@@ -344,10 +413,7 @@ pub fn bind(backend: &Backend, options: &HostOptions) {
                 Some("write") => "write",
                 _ => return Err(invalid("`mode` must be off, read or write")),
             };
-            *term.mode.lock().unwrap_or_else(|e| e.into_inner()) = mode;
-            if mode == "off" {
-                term.output.unwatch("unshared");
-            }
+            term.set_mode(mode);
             if let Some(b) = call.session.backend_now()
                 && let Some(seat) = b.room_seat(call.session.id()).filter(|s| !s.guest)
             {
@@ -441,6 +507,9 @@ fn shell_command(
 ) -> (String, Vec<&'static str>) {
     ferris_idea_core::host_shell::interactive(shell, windows, env, is_file)
 }
+
+#[cfg(all(test, unix))]
+mod unshare_tests;
 
 #[cfg(test)]
 mod tests {

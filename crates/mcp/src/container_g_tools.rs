@@ -69,7 +69,7 @@ pub struct DockerObjectArgs {
     pub action: Option<String>,
     /// Network or volume name (or id) for `inspect` and `remove`.
     pub name: Option<String>,
-    /// For `remove`: only report what would happen (default true).
+    /// For `remove`: dry run (default true).
     pub dry_run: Option<bool>,
     /// Engine by name or address.
     pub engine: Option<String>,
@@ -83,7 +83,7 @@ pub struct DockerPruneArgs {
     /// `networks` (not built in, no containers) or `volumes` (anonymous, unused; named volumes are
     /// never pruned).
     pub kind: String,
-    /// Only name what would be removed (default true).
+    /// Dry run (default true).
     pub dry_run: Option<bool>,
     /// Engine by name or address.
     pub engine: Option<String>,
@@ -140,7 +140,7 @@ impl IdeServer {
 #[tool_router(router = container_g_router, vis = "pub(crate)")]
 impl IdeServer {
     #[tool(
-        description = "Docker networks: `list` (name, driver, scope, built_in, attached containers), `inspect` (subnets, gateways, containers with addresses, labels; secrets masked, plus the inspect JSON), `remove` (refused for bridge/host/none and while containers are attached, without asking the engine). remove defaults to dry_run=true; dry_run=false needs the `run` right and is logged."
+        description = "Docker networks: `list`, `inspect` (subnets, gateways, containers with addresses, labels; secrets masked, plus the inspect JSON), `remove` (refused for bridge/host/none and while containers are attached, without asking the engine). remove defaults to dry_run=true; dry_run=false needs the `run` right and is logged. list: name, driver, scope, built_in, attached containers."
     )]
     async fn docker_network(
         &self,
@@ -150,7 +150,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Docker volumes: `list` (name, driver, anonymous, containers that mount it), `inspect` (driver, mount point, scope, created, users, labels; plus the inspect JSON), `remove` (refused while a container mounts it, without asking the engine). remove defaults to dry_run=true; dry_run=false needs the `run` right and is logged."
+        description = "Docker volumes: `list`, `inspect`, `remove` (refused while a container mounts it, without asking the engine). remove defaults to dry_run=true; dry_run=false needs the `run` right and is logged. list: name, driver, anonymous, containers that mount it. inspect: driver, mount point, scope, created, users, labels; plus the inspect JSON."
     )]
     async fn docker_volume(
         &self,

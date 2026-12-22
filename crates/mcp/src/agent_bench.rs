@@ -898,15 +898,14 @@ pub struct AgentBenchmarkArgs {
     pub task: Option<String>,
     /// With `task`: only this recorded run (default: all of the task's).
     pub script: Option<String>,
-    /// Only answer what would run (default true); false runs and needs the `run` right and a
-    /// trusted project.
+    /// Dry run (default true); false needs `run` and a trusted project.
     pub dry_run: Option<bool>,
 }
 
 #[tool_router(router = agent_bench_router, vis = "pub(crate)")]
 impl IdeServer {
     #[tool(
-        description = "The agent benchmark of this workspace: tasks in `tests/agent-benchmark/<id>/`, each run through the MCP server in a temporary copy and checked deterministically. Without `task`: the task list. With `task` (optionally `script`): replays recorded runs without a model and returns their reports (never file contents) and a summary per agent and model. Dry run by default; dry_run=false needs the `run` right and a trusted project, since checks run the task's commands."
+        description = "The agent benchmark of this workspace: tasks in `tests/agent-benchmark/<id>/`, each run through the MCP server in a temporary copy and checked deterministically. Without `task`: the task list. With `task`: replays recorded runs without a model and returns their reports (never file contents) and a summary per agent and model. Dry run by default; dry_run=false needs the `run` right and a trusted project, since checks run the task's commands. With `task`: optionally `script`."
     )]
     async fn agent_benchmark(
         &self,

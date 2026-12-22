@@ -1603,6 +1603,7 @@ impl WorkbenchView {
                 let alive = this.update(cx, |this, cx| {
                     this.sync_bookmarks(cx);
                     this.expire_status(cx);
+                    this.tell_held_address(cx);
                     // A connection saved by an agent shows without a restart (SPEC-0089 v18
                     // behaviour 30).
                     if let Some(db) = this.database.clone() {
@@ -6130,6 +6131,57 @@ impl WorkbenchView {
             || self.remote_unsaved(path)
     }
 
+    /// What typing in an editor of a file of this machine starts beside the text's own way: in a
+    /// local window, and in a `local://` window after the change went to the backend
+    /// (`SPEC-0317` v25 detail 25).
+    fn typed_here(&mut self, path: &Path, editor: &Entity<EditorView>, cx: &mut Context<Self>) {
+        // Editing keeps the preview tab (SPEC-0059 v9 behaviour 17).
+        self.keep_preview(path);
+        // A change of text marks its place for Recent Locations (SPEC-0069 v2).
+        let s = editor.read(cx).status();
+        self.places.visit(
+            Place {
+                path: path.to_path_buf(),
+                line: s.line - 1,
+                column: s.column - 1,
+            },
+            std::time::SystemTime::now(),
+            true,
+        );
+        // Kotlin's gutter marks come from the syntax trees: they follow every edit (SPEC-0320 v4
+        // behaviour 20).
+        if ferris_idea_languages::kotlin_structure::is_kotlin(path) {
+            self.request_declaration_marks(path, cx);
+        }
+        self.lint_js(path, true, cx);
+        self.inspect_sql_file(path, true, cx);
+        self.schedule_inline_completion(path, cx);
+        self.schedule_plugin_inspections(path, cx);
+        self.todo_edited(path);
+    }
+
+    /// What a save of a file of this machine starts once the file is written: in a local window
+    /// after the editor's save, in a `local://` window after the backend's answer, because its
+    /// store writes in the background (`SPEC-0317` v25 detail 26).
+    fn saved_here(&mut self, path: &Path, cx: &mut Context<Self>) {
+        self.poll_build_files(cx);
+        if ferris_idea_core::source_roots::is_jvm_source(path) {
+            self.source_roots_stale = true;
+        }
+        self.upload_remote(path, cx);
+        self.lint_js(path, false, cx);
+        self.editorconfig_saved(path, cx);
+        self.todo_saved(path, cx);
+        // A saved file's uses count for the other editors (SPEC-0098 v12 behaviour 26).
+        if self.reference_index_asked
+            && path
+                .strip_prefix(&self.root)
+                .is_ok_and(ferris_idea_languages::reference_index::indexed)
+        {
+            self.refresh_reference_index(cx);
+        }
+    }
+
     /// After an `.editorconfig` file is saved, every open editor reads its properties again
     /// (`SPEC-0137` behaviour 2).
     fn editorconfig_saved(&mut self, path: &Path, cx: &mut Context<Self>) {
@@ -6299,6 +6351,7 @@ impl WorkbenchView {
                     e.set_breakpoints_muted(muted, cx);
                     e.set_method_breakpoints(methods, cx);
                     e.set_remote_document(remote);
+                    e.set_files_here(remote && files_here);
                     e.set_save_all_in_window(true);
                     // A library source is read-only and not checked (SPEC-0149 v5 behaviour 11),
                     // however it was opened.
@@ -6341,13 +6394,14 @@ impl WorkbenchView {
             } else {
                 self.load_bases(vec![path.to_path_buf()], cx);
                 self.request_diagnostics(path, cx);
-                // The first Java or Kotlin file builds the reference index (SPEC-0098 v12
-                // behaviour 26, v13 behaviour 27).
-                if !self.reference_index_asked
-                    && path.extension().is_some_and(|e| e == "java" || e == "kt")
-                {
-                    self.refresh_reference_index(cx);
-                }
+            }
+            // The first Java or Kotlin file of the project here builds the reference index
+            // (SPEC-0098 v12 behaviour 26, v13 behaviour 27; `SPEC-0317` v25 detail 27).
+            if files_here
+                && !self.reference_index_asked
+                && path.extension().is_some_and(|e| e == "java" || e == "kt")
+            {
+                self.refresh_reference_index(cx);
             }
             let sub = cx.subscribe_in(&editor, window, {
                 let opened = path.to_path_buf();
@@ -6368,8 +6422,13 @@ impl WorkbenchView {
                             // Markers from the text, inspections from the host (SPEC-0318 v2).
                             this.refresh_run_markers(&path, cx);
                             this.remote_inspect(&path, cx);
+                            // The files are here: what typing starts in a local window
+                            // (`SPEC-0317` v25 detail 25).
+                            if !this.files_elsewhere() {
+                                this.typed_here(&path, editor, cx);
+                            }
                         }
-                        EditorEvent::Saved if this.remote_project.is_some() => {
+                        EditorEvent::Saved if editor.read(cx).is_remote_document() => {
                             this.remote_save(&path, cx)
                         }
                         EditorEvent::SaveAll => this.save_all_action(Some(editor.clone()), cx),
@@ -6383,31 +6442,9 @@ impl WorkbenchView {
                             this.alt_click_breakpoint(&path, *line, cx)
                         }
                         EditorEvent::Edited(edits) => {
-                            // Editing keeps the preview tab (SPEC-0059 v9 behaviour 17).
-                            this.keep_preview(&path);
-                            // A change of text marks its place for Recent Locations (SPEC-0069 v2).
-                            let s = editor.read(cx).status();
-                            this.places.visit(
-                                Place {
-                                    path: path.clone(),
-                                    line: s.line - 1,
-                                    column: s.column - 1,
-                                },
-                                std::time::SystemTime::now(),
-                                true,
-                            );
                             this.mirror(&path, None, edits, cx);
                             this.refresh_run_markers(&path, cx);
-                            // Kotlin's gutter marks come from the syntax trees: they follow
-                            // every edit (SPEC-0320 v4 behaviour 20).
-                            if ferris_idea_languages::kotlin_structure::is_kotlin(&path) {
-                                this.request_declaration_marks(&path, cx);
-                            }
-                            this.lint_js(&path, true, cx);
-                            this.inspect_sql_file(&path, true, cx);
-                            this.schedule_inline_completion(&path, cx);
-                            this.schedule_plugin_inspections(&path, cx);
-                            this.todo_edited(&path);
+                            this.typed_here(&path, editor, cx);
                         }
                         EditorEvent::Saved => {
                             this.mirror(&path, None, &[], cx);
@@ -6421,23 +6458,7 @@ impl WorkbenchView {
                                     v.sources_saved(vec![path.clone()], cx)
                                 });
                             }
-                            this.poll_build_files(cx);
-                            if ferris_idea_core::source_roots::is_jvm_source(&path) {
-                                this.source_roots_stale = true;
-                            }
-                            this.upload_remote(&path, cx);
-                            this.lint_js(&path, false, cx);
-                            this.editorconfig_saved(&path, cx);
-                            this.todo_saved(&path, cx);
-                            // A saved file's uses count for the other editors (SPEC-0098 v12
-                            // behaviour 26).
-                            if this.reference_index_asked
-                                && path
-                                    .strip_prefix(&this.root)
-                                    .is_ok_and(ferris_idea_languages::reference_index::indexed)
-                            {
-                                this.refresh_reference_index(cx);
-                            }
+                            this.saved_here(&path, cx);
                         }
                         EditorEvent::RunMarker(line) => {
                             this.run_marker_menu(&path, *line, window, cx)
@@ -6501,9 +6522,13 @@ impl WorkbenchView {
                 this.problem_marks_changed(cx);
             });
             self.plugin_status_watch.insert(path.to_path_buf(), watch);
-            if !remote {
+            // A document of a `local://` folder is a file here (`SPEC-0317` v25 detail 27); its run
+            // markers were asked above.
+            if !remote || files_here {
                 self.apply_plugin_file_type(path, &editor, cx);
-                self.refresh_run_markers(path, cx);
+                if !remote {
+                    self.refresh_run_markers(path, cx);
+                }
                 self.schedule_plugin_inspections(path, cx);
                 self.lint_js(path, false, cx);
                 self.inspect_sql_file(path, false, cx);
@@ -6850,7 +6875,7 @@ impl WorkbenchView {
         else {
             return;
         };
-        if let Some(ask) = self.remote_ask(&at.path) {
+        if let Some(ask) = self.host_ask(&at.path) {
             // The host plans it; the preview names the files it changes.
             let range = at.range.clone();
             let name = title.clone();
@@ -6930,7 +6955,7 @@ impl WorkbenchView {
         cx: &mut Context<Self>,
     ) {
         self.focus_active(window, cx);
-        if let Some(ask) = self.remote_ask(&at.path) {
+        if let Some(ask) = self.host_ask(&at.path) {
             self.remote_apply_action(ask, at.range.clone(), title, cx);
             return;
         }

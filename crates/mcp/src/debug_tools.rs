@@ -62,7 +62,7 @@ pub struct DebugBreakpointArg {
     pub hit_condition: Option<String>,
     /// Log this message (`{expr}` interpolated) instead of stopping.
     pub log_message: Option<String>,
-    /// false keeps the breakpoint out of the session, like a switched-off one (default true).
+    /// false switches the breakpoint off (default true).
     pub enabled: Option<bool>,
 }
 
@@ -77,7 +77,7 @@ pub struct DebugLineBreakpointArg {
     pub hit_condition: Option<String>,
     /// Log this message (`{expr}` interpolated) instead of stopping.
     pub log_message: Option<String>,
-    /// false keeps the breakpoint out of the session, like a switched-off one (default true).
+    /// false switches the breakpoint off (default true).
     pub enabled: Option<bool>,
 }
 
@@ -175,20 +175,19 @@ pub struct DebugStartArgs {
     pub breakpoints: Option<Vec<DebugBreakpointArg>>,
     /// Stop at the program entry (default false).
     pub stop_on_entry: Option<bool>,
-    /// Path pairs [as built, as on disk] so breakpoints bind when the program was built through a
-    /// symbolic link (see `pending_breakpoints` in the state).
+    /// Path pairs [as built, as on disk], for a program built through a symbolic link. See
+    /// `pending_breakpoints` in the state.
     pub source_map: Option<Vec<Vec<String>>>,
     /// Seconds to wait for the first stop or the end (default 30, at most 300).
     pub wait_seconds: Option<u64>,
-    /// Kotlin (SPEC-0132): the main class (e.g. `demo.MainKt`) of the Gradle or Maven project in the
-    /// folder `program`, debugged with kotlin-debug-adapter; build the project first.
+    /// Kotlin: the main class (`demo.MainKt`) of the Gradle or Maven project in `program`; build it
+    /// first. It runs under kotlin-debug-adapter (SPEC-0132).
     pub main_class: Option<String>,
-    /// A script of the `package.json` in the folder `program` (SPEC-0168), run with the package's
-    /// manager (`npm run <script>`) under js-debug; its Node.js child processes are debugged.
+    /// A script of the `package.json` in the folder `program`. Runs with the package's manager
+    /// under js-debug; its Node.js child processes are debugged (SPEC-0168).
     pub npm_script: Option<String>,
-    /// Go (SPEC-0039 v7): debug the tests of the package `program` (its folder or one of its
-    /// files) with Delve instead of running it. A test function's name (`TestAdd`) runs only that
-    /// one, an empty text all tests of the package; `args` then go to the test binary.
+    /// Go: debug the tests of package `program` (its folder or a file): a test function's name, or
+    /// empty for all. `args` then go to the test binary (SPEC-0039 v7).
     pub go_test: Option<String>,
     /// Stop on exceptions (SPEC-0146): `caught` (every thrown one), `uncaught` or `both`.
     pub exception_breakpoints: Option<String>,
@@ -196,12 +195,11 @@ pub struct DebugStartArgs {
     pub exception_types: Option<String>,
     /// Stop on entry of these functions or methods (`main`, `Shapes::area`).
     pub function_breakpoints: Option<Vec<String>>,
-    /// Also set the workspace's saved breakpoints (`saved_breakpoints`), as the window's Debug
-    /// action does: the line breakpoints with their properties, switched-off ones left out, and
-    /// the saved exception, method and field breakpoints where the arguments above give none
-    /// (default false).
+    /// Also set the workspace's saved breakpoints (default false). As the window's Debug action
+    /// does: the line breakpoints with their properties, switched-off ones left out, and the saved
+    /// exception, method and field breakpoints where the arguments above give none.
     pub saved_breakpoints: Option<bool>,
-    /// Only show the launch request (default true); false starts it and needs the `debug` right.
+    /// Dry run (default true); false needs `debug`.
     pub dry_run: Option<bool>,
 }
 
@@ -259,7 +257,7 @@ fn go_words(program: &std::path::Path, test: Option<&str>, args: &[String]) -> V
 /// Arguments of `debug_processes`.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct DebugProcessesArgs {
-    /// Only processes whose name, command line or id contain this (case-insensitive).
+    /// Only processes whose name, command line or id contain this.
     pub filter: Option<String>,
     /// At most this many (default 50).
     pub limit: Option<usize>,
@@ -286,9 +284,9 @@ pub struct DebugAttachArgs {
     pub exception_types: Option<String>,
     /// Stop on entry of these functions or methods.
     pub function_breakpoints: Option<Vec<String>>,
-    /// Seconds to wait for the first stop (default 30, at most 300); the program may go on running.
+    /// Seconds to wait for the first stop (default 30, at most 300).
     pub wait_seconds: Option<u64>,
-    /// Only show the attach request (default true); false attaches and needs the `debug` right.
+    /// Dry run (default true); false needs `debug`.
     pub dry_run: Option<bool>,
 }
 
@@ -297,11 +295,10 @@ pub struct DebugAttachArgs {
 pub struct DebugResumeArgs {
     /// Session id from `debug_start`.
     pub session: u64,
-    /// `continue`, `next`, `step_in`, `step_out`, `force_next` (step over without stopping at
-    /// breakpoints), `step_in_target` (with `target`) or `wait` (resume nothing, wait for the
-    /// next stop of a program that is still running).
+    /// `continue`, `next`, `step_in`, `step_out`, `force_next` (over breakpoints), `step_in_target`
+    /// (with `target`) or `wait` (for the next stop, resuming nothing).
     pub action: String,
-    /// The call to step into for `step_in_target`, an id from `debug_step_targets`.
+    /// For `step_in_target`: an id from `debug_step_targets`.
     pub target: Option<i64>,
     /// Seconds to wait for the next stop or the end (default 30, at most 300).
     pub wait_seconds: Option<u64>,
@@ -312,8 +309,7 @@ pub struct DebugResumeArgs {
 pub struct DebugPauseArgs {
     /// Session id.
     pub session: u64,
-    /// Pause every thread (SPEC-0091 v12): java-debug suspends them all, also the others
-    /// while one is stopped.
+    /// Pause every thread (Java) (SPEC-0091 v12).
     pub all: Option<bool>,
     /// Seconds to wait for the stop (default 10, at most 300).
     pub wait_seconds: Option<u64>,
@@ -339,7 +335,7 @@ pub struct DebugRunToLineArgs {
 pub struct DebugFrameArgs {
     /// Session id.
     pub session: u64,
-    /// Frame id (default the top frame of the thread that stopped last).
+    /// Frame id (default the last stopped thread's top frame).
     pub frame: Option<i64>,
 }
 
@@ -352,7 +348,7 @@ pub struct DebugCompletionsArgs {
     pub text: String,
     /// 1-based caret column in `text` (default its end).
     pub column: Option<usize>,
-    /// Frame id (default the top frame of the thread that stopped last).
+    /// Frame id (default the last stopped thread's top frame).
     pub frame: Option<i64>,
 }
 
@@ -365,10 +361,9 @@ pub struct DebugSetVariableArgs {
     pub name: String,
     /// New value in the program's language, e.g. `42`.
     pub value: String,
-    /// Frame id whose local variable is changed (default the top frame of the thread that stopped
-    /// last).
+    /// Frame id of the local variable (default the last stopped thread's top frame).
     pub frame: Option<i64>,
-    /// Reference of a structured variable whose field `name` is changed instead of a local.
+    /// Structured variable whose field `name` is changed instead of a local.
     pub reference: Option<i64>,
 }
 
@@ -379,10 +374,9 @@ pub struct DebugEvaluateArgs {
     pub session: u64,
     /// Expression in the program's language; with `fragment` several statements.
     pub expression: String,
-    /// Frame id (default the top frame of the thread that stopped last).
+    /// Frame id (default the last stopped thread's top frame).
     pub frame: Option<i64>,
-    /// `watch` (default) or `repl`, the debug console's context: Python statements run too
-    /// (SPEC-0091 v12).
+    /// `watch` (default) or `repl` (Python statements run too) (SPEC-0091 v12).
     pub context: Option<String>,
     /// A code fragment of several statements; the last one's value is returned (SPEC-0091 v12).
     pub fragment: Option<bool>,
@@ -412,7 +406,7 @@ pub struct DebugMemoryArgs {
 pub struct DebugDisassembleArgs {
     /// Session id.
     pub session: u64,
-    /// Address, hexadecimal with 0x; default: where the stopped thread's top frame stands.
+    /// Address, hexadecimal with 0x; default: the top frame's.
     #[serde(default)]
     pub address: Option<String>,
     /// Instructions before the address to start with (default 0, at most 256).
@@ -439,12 +433,11 @@ pub struct DebugInspectArgs {
     pub session: u64,
     /// Expression whose value is inspected.
     pub expression: String,
-    /// Frame id (default the top frame of the thread that stopped last).
+    /// Frame id (default the last stopped thread's top frame).
     pub frame: Option<i64>,
     /// The objects that refer to the value instead (Python).
     pub referring: Option<bool>,
-    /// Show the value as `auto`, `decimal`, `hex`, `binary`, `char`, `text`, `elements` or
-    /// `entries`.
+    /// `auto`, `decimal`, `hex`, `binary`, `char`, `text`, `elements` or `entries`.
     pub view: Option<String>,
 }
 
@@ -464,7 +457,7 @@ pub struct DebugHotSwapArgs {
 pub struct DebugFieldWatchArgs {
     /// Session id.
     pub session: u64,
-    /// Reference of the object (from `debug_variables` or the locals) whose field is watched.
+    /// Reference of the object whose field is watched.
     pub reference: i64,
     /// The field's name.
     pub name: String,
@@ -477,10 +470,10 @@ pub struct DebugFieldWatchArgs {
 pub struct DebugRenderersArgs {
     /// Type to give a renderer (its name or simple name); omitted: only list them.
     pub r#type: Option<String>,
-    /// Expression shown in place of the value, `this` (Java) or `self` (Python) being the value;
-    /// empty removes the type's renderer.
+    /// Expression shown for the value (`this` in Java, `self` in Python); empty removes the
+    /// renderer.
     pub expression: Option<String>,
-    /// Only return what would be saved (default true).
+    /// Dry run (default true).
     pub dry_run: Option<bool>,
 }
 
@@ -503,7 +496,7 @@ pub struct DebugStopArgs {
 #[tool_router(router = debug_router, vis = "pub(crate)")]
 impl IdeServer {
     #[tool(
-        description = "Start a debug session: native programs with lldb-dap, Go with Delve (`go_test` for tests), Python with debugpy, Node.js/TypeScript scripts or an `npm_script` with js-debug, or a Kotlin `main_class`. Breakpoints are set first, then it waits for the first stop or the end. Dry run (returns the launch request) unless `dry_run` false, which needs the `debug` right and returns a session id, the placed breakpoints (`verified`, moved `line`, `reason` if unbound; change with debug_breakpoints) and the state (stop reason, thread, frames, locals, or exit code). Logged. At most 4 sessions."
+        description = "Start a debug session: native programs with lldb-dap, Go with Delve (`go_test` for tests), Python with debugpy, Node.js/TypeScript scripts or an `npm_script` with js-debug, or a Kotlin `main_class`. Breakpoints are set first, then it waits for the first stop or the end. Dry run (returns the launch request) unless `dry_run` false, which needs the `debug` right. Logged. At most 4 sessions. It returns a session id, the placed breakpoints (`verified`, moved `line`, `reason` if unbound; change with debug_breakpoints) and the state (stop reason, thread, frames, locals, or exit code)."
     )]
     pub(crate) async fn debug_start(
         &self,
@@ -814,7 +807,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Local processes of this user that a debugger can attach to: id, name, command line, runtime (native, python, node, java) and the debug port its command line opens (JDWP agent, `node --inspect`, `debugpy --listen`); processes with a debug port first. Read-only."
+        description = "Local processes of this user that a debugger can attach to; processes with a debug port first. Read-only. Fields: id, name, command line, runtime (native, python, node, java) and the debug port its command line opens (JDWP agent, `node --inspect`, `debugpy --listen`)."
     )]
     pub(crate) async fn debug_processes(
         &self,
@@ -1460,7 +1453,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Children of a structured variable in a stopped debug session (struct fields, array elements) by its non-zero reference. Java and Kotlin values have the form of the Variables list: `Type@id`, collections with ` size = N`, no `this` in a frame without a receiver; the sizes are read from fields, nothing is evaluated for them. Needs the `debug` right."
+        description = "Children of a structured variable in a stopped debug session (struct fields, array elements) by its non-zero reference.  the sizes are read from fields, nothing is evaluated for them. Needs the `debug` right. Java and Kotlin values have the form of the Variables list: `Type@id`, collections with ` size = N`, no `this` in a frame without a receiver."
     )]
     pub(crate) async fn debug_variables(
         &self,
@@ -1480,7 +1473,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "The debug sessions this server holds, oldest first: per session `session` (the number the other debug tools take), `stopped` (true with the `thread` that stopped last; false while the program runs or after it ended — debug_resume with `wait` tells which), `adapter` (the debug adapter's id, e.g. `lldb-dap`, `debugpy`) and `attached`; plus `limit`, how many sessions may be open at once. Talks to no adapter, changes nothing and needs no right. A server knows only the sessions started through it: over stdio each `ferris-idea call` is a server of its own; the window's HTTP server keeps them while it runs."
+        description = "The debug sessions this server holds, oldest first: per session `session` (the number the other debug tools take), `stopped` (true with the `thread` that stopped last; false while the program runs or after it ended — debug_resume with `wait` tells which), `adapter` and `attached`; plus `limit`, how many sessions may be open at once. Talks to no adapter, changes nothing and needs no right. A server knows only the sessions started through it: over stdio each `ferris-idea call` is a server of its own; the window's HTTP server keeps them while it runs. Adapter: the debug adapter's id, e.g. `lldb-dap`, `debugpy`."
     )]
     pub(crate) async fn debug_sessions(&self) -> Result<CallToolResult, McpError> {
         let guard = self
@@ -1801,7 +1794,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Renderers of the Debug window: how values of a type are shown, an expression in which `this` (Java) or `self` (Python) is the value, kept in `.ferris-idea/debug-renderers.json`. Without `type` lists them; with `type` and `expression` sets that type's renderer (an empty expression removes it). dry_run defaults to true; saving needs the `write` right."
+        description = "Renderers of the Debug window: how values of a type are shown, an expression in which `this` (Java) or `self` (Python) is the value, kept in `.ferris-idea/debug-renderers.json`. Without `type` lists them; with `type` and `expression` sets that type's renderer (an empty expression removes it). Dry run by default; saving needs the `write` right."
     )]
     pub(crate) async fn debug_renderers(
         &self,

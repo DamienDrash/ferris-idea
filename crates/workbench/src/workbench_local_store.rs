@@ -4,12 +4,15 @@
 
 use std::path::{Path, PathBuf};
 
-use ferris_idea_editor::documents::{DocumentEdit, DocumentEdited, DocumentRegistry};
+use ferris_idea_editor::documents::{
+    DocumentChange, DocumentEdit, DocumentEdited, DocumentRegistry,
+};
 use ferris_idea_remote::local::LOCAL;
 use ferris_idea_remote::{HostSpec, LiveProject, ServeOptions, Timing};
 use gpui::{App, Context, Entity};
 
 use super::WorkbenchView;
+use super::agent_edits::AgentStep;
 use super::remote_project::{open_link, open_live_window, recovery_dir, state_dir};
 
 /// What a change of files of several holders is refused with (detail 4).
@@ -75,11 +78,14 @@ impl WorkbenchView {
     }
 
     /// An agent's change of open files that a document store holds (details 3 and 4): `None`
-    /// when no file of `edits` is held by a store, so the editors take it as before.
+    /// when no file of the change is held by a store, so the editors take it as before. A change
+    /// with a name is kept as an undo group of the window (v21 detail 23, `SPEC-0193` v5
+    /// behaviour 10).
     pub(super) fn store_change(
-        edits: &[DocumentEdit],
+        change: &DocumentChange,
         cx: &mut App,
     ) -> Option<Result<Vec<DocumentEdited>, (PathBuf, String)>> {
+        let edits = &change.edits;
         let registry = DocumentRegistry::global();
         let held: Vec<bool> = edits
             .iter()
@@ -111,17 +117,24 @@ impl WorkbenchView {
             window = found;
         }
         let bench = window?;
-        Some(bench.update(cx, |b, cx| b.store_apply(edits, cx)))
+        let applied = bench.update(cx, |b, cx| b.store_apply(edits, cx));
+        Some(applied.map(|(done, steps)| {
+            if let Some(name) = &change.name {
+                Self::keep_agent_group(name, steps, &change.on_disk, cx);
+            }
+            done
+        }))
     }
 
     /// Applies `edits`, all held by this window's store: the editors meet their replicas first,
     /// the store takes the change, and each editor takes its part as one undo step (details 3
-    /// and 5).
+    /// and 5). Returns the files' states and those steps; no steps when an editor has not taken
+    /// its part in time (v21 detail 23).
     fn store_apply(
         &mut self,
         edits: &[DocumentEdit],
         cx: &mut Context<Self>,
-    ) -> Result<Vec<DocumentEdited>, (PathBuf, String)> {
+    ) -> Result<(Vec<DocumentEdited>, Vec<AgentStep>), (PathBuf, String)> {
         let first = edits.first().map(|e| e.path.clone()).unwrap_or_default();
         let paths: Vec<PathBuf> = edits
             .iter()
@@ -154,10 +167,33 @@ impl WorkbenchView {
         let done = live
             .agent_change(edits, &docs)
             .map_err(|why| (first, why))?;
+        // The supervisor holds the session for moments only; without waiting the change would come
+        // with the window's next look, as another client's text.
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(1);
+        let mut steps = Vec::new();
+        let mut all_met = true;
         for p in &paths {
-            self.remote_meet(p, true, cx);
+            let Some(editor) = self.editors.get(p).cloned() else {
+                continue;
+            };
+            let before = editor.read(cx).state.buffer.text();
+            let mut met = self.remote_meet(p, true, cx);
+            while !met && std::time::Instant::now() < until {
+                std::thread::sleep(std::time::Duration::from_millis(2));
+                met = self.remote_meet(p, true, cx);
+            }
+            all_met &= met;
+            let buffer = &editor.read(cx).state.buffer;
+            let after = buffer.text();
+            if after != before {
+                let key = DocumentRegistry::key(p);
+                steps.push((cx.entity(), key, before, after, buffer.top_step()));
+            }
+        }
+        if !all_met {
+            steps.clear();
         }
         cx.notify();
-        Ok(done)
+        Ok((done, steps))
     }
 }

@@ -541,6 +541,57 @@ impl TextBuffer {
         out
     }
 
+    /// Per line, whether an undo step that is not in `others` last changed it (`SPEC-0340` v9
+    /// behaviour 68): the lines this buffer's own user changed since the history begins. `others`
+    /// names the steps somebody else made here (a reload from disk, an agent's edit); the lines
+    /// they change are not the user's. An undone step counts for nothing.
+    pub fn own_lines(&self, others: &std::collections::HashSet<u64>) -> Vec<bool> {
+        let steps: Vec<(bool, &Edit)> = self
+            .undo
+            .iter()
+            .flat_map(|s| s.edits.iter().map(move |e| (!others.contains(&s.id), e)))
+            .chain(self.open_group.iter().flatten().map(|e| (true, e)))
+            .collect();
+        let put = |rope: &mut Rope, at: usize, out: &str, text: &str| {
+            rope.remove(at..at + out.chars().count());
+            rope.insert(at, text);
+        };
+        // Back to the text the history begins with, then forward edit by edit.
+        let mut rope = self.rope.clone();
+        for (_, e) in steps.iter().rev() {
+            put(&mut rope, e.offset, &e.inserted, &e.deleted);
+        }
+        let mut own = vec![false; rope.len_lines()];
+        let lines = |rope: &Rope, first: usize, end: usize| -> Vec<String> {
+            let last = rope.char_to_line(end);
+            (first..=last)
+                .map(|l| {
+                    let line = rope.line(l).to_string();
+                    line.trim_end_matches(['\n', '\r']).to_owned()
+                })
+                .collect()
+        };
+        for (mine, e) in steps {
+            let first = rope.char_to_line(e.offset);
+            let old = lines(&rope, first, e.offset + e.deleted.chars().count());
+            put(&mut rope, e.offset, &e.deleted, &e.inserted);
+            let new = lines(&rope, first, e.offset + e.inserted.chars().count());
+            // Lines the edit left as they were keep what they had.
+            let before = old.iter().zip(&new).take_while(|(a, b)| a == b).count();
+            let after = old[before..]
+                .iter()
+                .rev()
+                .zip(new[before..].iter().rev())
+                .take_while(|(a, b)| a == b)
+                .count();
+            own.splice(
+                first + before..first + old.len() - after,
+                std::iter::repeat_n(mine, new.len() - before - after),
+            );
+        }
+        own
+    }
+
     /// Identifies the newest undo step, if any.
     pub fn top_step(&self) -> Option<u64> {
         self.undo.last().map(|step| step.id)
@@ -878,6 +929,47 @@ mod tests {
         assert!(b.undo() && b.undo());
         assert_eq!(b.text(), "a");
         assert!(!b.undo());
+    }
+
+    /// SPEC-0340 AK-19: the user's own lines across typing, somebody else's step, undo and redo.
+    #[test]
+    fn own_lines_are_the_ones_the_user_changed() {
+        let own = |b: &TextBuffer, others: &[u64]| -> Vec<usize> {
+            let mine = b.own_lines(&others.iter().copied().collect());
+            assert_eq!(mine.len(), b.text().split('\n').count());
+            (0..mine.len()).filter(|&i| mine[i]).collect()
+        };
+        let mut b = TextBuffer::from_text("a\nb\nc\n");
+        assert!(own(&b, &[]).is_empty());
+        // A new line after `a` leaves `a` alone.
+        b.insert(1, "\nnew").unwrap();
+        assert_eq!(own(&b, &[]), [1]);
+        // Somebody else replaces `b` and adds a line above everything: the user's line moves.
+        b.begin_group();
+        b.replace(6..7, "B").unwrap();
+        b.insert(0, "top\n").unwrap();
+        b.end_group();
+        let other = b.top_step().unwrap();
+        assert_eq!(b.text(), "top\na\nnew\nB\nc\n");
+        assert_eq!(own(&b, &[other]), [2]);
+        assert_eq!(own(&b, &[]), [0, 2, 3]);
+        // Deleting a whole line marks no neighbour; changing one does mark it.
+        b.delete(12..14).unwrap();
+        assert_eq!(
+            (b.text().as_str(), own(&b, &[other])),
+            ("top\na\nnew\nB\n", vec![2])
+        );
+        b.insert(11, "!").unwrap();
+        assert_eq!(own(&b, &[other]), [2, 3]);
+        b.undo();
+        b.undo();
+        b.undo();
+        assert_eq!(own(&b, &[other]), [1]);
+        b.undo();
+        assert!(own(&b, &[other]).is_empty());
+        b.redo();
+        b.redo();
+        assert_eq!(own(&b, &[other]), [2]);
     }
 
     #[test]

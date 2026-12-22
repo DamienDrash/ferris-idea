@@ -29,6 +29,7 @@
 
 use std::path::{Path, PathBuf};
 
+mod allowlist;
 mod extensions;
 mod files;
 mod network;
@@ -36,6 +37,9 @@ mod review;
 mod run_configs;
 mod starttls;
 
+pub use allowlist::{
+    ALLOWLIST, Pin, Place, PluginPolicy, QUARANTINE, Quarantined, pin_state, quarantined, release,
+};
 pub use extensions::{
     CompleteContext, CompleteItem, CompleteResult, FileType, MAX_ITEMS, MAX_KEYWORDS, MAX_ROWS,
     MAX_STATUS, PanelContext, PanelResult, PanelRow, StatusResult, TokenKind, contributions,
@@ -984,8 +988,18 @@ pub fn plugins_dir() -> Option<PathBuf> {
         .or_else(|| ferris_idea_core::user_config_dir().map(|d| d.join("plugins")))
 }
 
-/// The plugins in `dir` (`*.wasm`, sorted by file name) and the files that failed to load.
+/// The plugins in `dir` (`*.wasm`, sorted by file name) and the files that failed to load. The
+/// allowlist beside `dir` applies when it exists (`SPEC-0387` behaviours 27–29): a file it does
+/// not pin is moved to quarantine; an allowlist that cannot be read loads no plugin.
 pub fn load_dir(dir: &Path) -> (Vec<Plugin>, Vec<String>) {
+    match PluginPolicy::for_plugins_dir(dir, Place::Desktop) {
+        Ok(policy) => load_dir_with(dir, &policy),
+        Err(e) => (Vec::new(), vec![e.to_string()]),
+    }
+}
+
+/// [`load_dir`] under a given policy, such as a server's (`Place::Server`).
+pub fn load_dir_with(dir: &Path, policy: &PluginPolicy) -> (Vec<Plugin>, Vec<String>) {
     let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
         .map(|entries| {
             entries
@@ -999,7 +1013,7 @@ pub fn load_dir(dir: &Path) -> (Vec<Plugin>, Vec<String>) {
     let mut plugins = Vec::new();
     let mut problems = Vec::new();
     for f in files {
-        match Plugin::load(&f) {
+        match allowlist::load_checked(dir, &f, policy) {
             Ok(p) => plugins.push(p),
             Err(e) => problems.push(e.to_string()),
         }

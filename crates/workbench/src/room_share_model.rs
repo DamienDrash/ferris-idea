@@ -414,6 +414,22 @@ impl ShareModel {
         }
     }
 
+    /// Makes the link shown name its paired host by the hash of `host_key`, the key this device
+    /// pinned (`SPEC-0323` v19 behaviour 93); `false` as in [`Self::lead_to`].
+    pub fn lead_to_paired(&mut self, host_key: &[u8; 32], folder: &str) -> bool {
+        let Some(f) = self.fresh.as_mut() else {
+            return false;
+        };
+        let end = f.expires.map(|ms| ms / 1000);
+        match ferris_idea_remote::PairedRoomLink::compose(&f.link, host_key, folder, &f.role, end) {
+            Some(full) => {
+                f.link = full.text();
+                true
+            }
+            None => false,
+        }
+    }
+
     /// The first click on Remove (behaviour 41): asks in the row; `false` for someone who
     /// cannot be removed.
     pub fn ask_remove(&mut self, id: &str) -> bool {

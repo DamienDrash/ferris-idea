@@ -367,10 +367,10 @@ enum Asked {
 /// Arguments of `run_markers` and `optimize_imports`.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct JvmFileArgs {
-    /// Workspace-relative `.java` or `.kt` file (`optimize_imports`: also a Python, JavaScript,
-    /// TypeScript, Vue or Svelte file).
+    /// `.java` or `.kt` file (`optimize_imports`: also Python, JavaScript, TypeScript, Vue,
+    /// Svelte).
     pub path: String,
-    /// Only report the change (default true; `optimize_imports` only).
+    /// Dry run (default true; `optimize_imports` only).
     pub dry_run: Option<bool>,
 }
 
@@ -392,108 +392,9 @@ pub struct DelegateMethodsArgs {
     pub character: u64,
     /// With `add`: the field to forward to.
     pub field: Option<String>,
-    /// Methods of the field to forward to (`name` or `name(Type, …)` as listed); empty only lists.
+    /// Methods to forward to (`name` or `name(Type, …)`); empty only lists.
     pub add: Option<Vec<String>>,
-    /// With `add`: only return the new text (default true); false writes the file.
-    pub dry_run: Option<bool>,
-}
-
-/// Arguments of `remote_list`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct RemoteListArgs {
-    /// Host alias from `~/.ssh/config` or `[user@]host[:port]`.
-    pub host: String,
-    /// Absolute folder on the host (default: the home folder).
-    pub path: Option<String>,
-}
-
-/// Arguments of `remote_read`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct RemoteReadArgs {
-    /// Host alias from `~/.ssh/config` or `[user@]host[:port]`.
-    pub host: String,
-    /// Absolute path of the file on the host.
-    pub path: String,
-}
-
-/// Arguments of `remote_write`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct RemoteWriteArgs {
-    /// Host alias from `~/.ssh/config` or `[user@]host[:port]`.
-    pub host: String,
-    /// Absolute path of the file on the host.
-    pub path: String,
-    /// New content (UTF-8).
-    pub content: String,
-    /// The `stamp` `remote_read` returned; the write is refused when the file changed since.
-    /// Omit for a new file, which must not exist yet.
-    pub expected_stamp: Option<String>,
-    /// Only check and describe the write (default true).
-    pub dry_run: Option<bool>,
-}
-
-/// Arguments of `remote_create`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct RemoteCreateArgs {
-    /// Host alias from `~/.ssh/config` or `[user@]host[:port]`.
-    pub host: String,
-    /// Absolute path of the new file or folder on the host.
-    pub path: String,
-    /// `file` (default, empty) or `dir`.
-    pub kind: Option<String>,
-    /// Only describe the change (default true).
-    pub dry_run: Option<bool>,
-}
-
-/// Arguments of `remote_rename`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct RemoteRenameArgs {
-    /// Host alias from `~/.ssh/config` or `[user@]host[:port]`.
-    pub host: String,
-    /// Absolute path of the entry.
-    pub from: String,
-    /// Absolute new path; must not exist yet, its folder must.
-    pub to: String,
-    /// Only describe the change (default true).
-    pub dry_run: Option<bool>,
-}
-
-/// Arguments of `remote_delete`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct RemoteDeleteArgs {
-    /// Host alias from `~/.ssh/config` or `[user@]host[:port]`.
-    pub host: String,
-    /// Absolute path of the file, link or folder.
-    pub path: String,
-    /// Delete a non-empty folder with everything in it (default false).
-    pub recursive: Option<bool>,
-    /// Only describe the change (default true; reads how many entries a folder holds).
-    pub dry_run: Option<bool>,
-}
-
-/// Arguments of `remote_exec`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct RemoteExecArgs {
-    /// Host alias from `~/.ssh/config` or `[user@]host[:port]`.
-    pub host: String,
-    /// Program and arguments (each passed as one argument, no shell).
-    pub command: Vec<String>,
-    /// Absolute working folder on the host (default: the home folder).
-    pub cwd: Option<String>,
-    /// Time limit in seconds (default 120, at most 600).
-    pub timeout: Option<u64>,
-    /// Only return what would run (default true).
-    pub dry_run: Option<bool>,
-}
-
-/// Arguments of `remote_backend_start` and `remote_backend_stop`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct RemoteBackendArgs {
-    /// Host alias from `~/.ssh/config` or `[user@]host[:port]`.
-    pub host: String,
-    /// Absolute project folder on the host.
-    pub folder: String,
-    /// Only say what would happen (default true; start only).
+    /// With `add`: dry run (default true); false writes the file.
     pub dry_run: Option<bool>,
 }
 
@@ -505,368 +406,7 @@ pub struct RemoteProjectOpenArgs {
     pub host: String,
     /// Absolute project folder on the host.
     pub folder: String,
-    /// Only return the plan (default true).
-    pub dry_run: Option<bool>,
-}
-
-/// Arguments of `remote_host_probe`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct RemoteHostArgs {
-    /// Any host string: SSH host, `docker://`, `podman://`, `k8s://`, `wsl://` or `paired://`.
-    pub host: String,
-}
-
-/// Arguments of `remote_pair_start`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct RemotePairArgs {
-    /// Address of the listener: `host:port`.
-    pub address: String,
-    /// The 10-character code `ferris-idea serve --pair` showed.
-    pub code: String,
-}
-
-/// Arguments of `remote_host_add` (`SPEC-0121` v5 behaviour 7).
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct RemoteHostAddArgs {
-    /// The alias to connect with: 1–64 letters, digits, `.`, `_`, `-`, starting with a letter or
-    /// digit; not a host of either list yet.
-    pub alias: String,
-    /// The host name or address (letters, digits, `.`, `-`, `:`).
-    pub hostname: String,
-    /// The port (default 22).
-    pub port: Option<u16>,
-    /// The login user (default: the local one).
-    pub user: Option<String>,
-    /// The private key file: an absolute path or `~/…`; referred to by path, never copied.
-    /// Without it the user's keys and agent are used.
-    pub identity_file: Option<String>,
-    /// Only check the entry and say where it would go (default true).
-    pub dry_run: Option<bool>,
-}
-
-/// Arguments of `remote_host_remove`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct RemoteHostRemoveArgs {
-    /// The alias of one of Ferris IDEA's own hosts.
-    pub alias: String,
-    /// Only check and say what would be removed (default true).
-    pub dry_run: Option<bool>,
-}
-
-/// Arguments of `remote_pair_forget`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct RemoteForgetArgs {
-    /// Address of the paired host: `host:port`.
-    pub address: String,
-}
-
-/// Arguments of the device tools naming one device (`SPEC-0324`).
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct DeviceArgs {
-    /// Fingerprint of the paired device.
-    pub fingerprint: String,
-}
-
-/// Arguments of `device_restrict`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct DeviceRestrictArgs {
-    /// Fingerprint of the paired device.
-    pub fingerprint: String,
-    /// The rights to keep: a subset of the device's rights. `view` always stays.
-    pub rights: Vec<String>,
-}
-
-/// Arguments of `device_log`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct DeviceLogArgs {
-    /// Fingerprint of one device; all when absent.
-    pub fingerprint: Option<String>,
-    /// Newest lines to return (default 100, at most 2000).
-    pub limit: Option<usize>,
-}
-
-/// Arguments of `remote_pair_add_path`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct RemoteAddPathArgs {
-    /// Address of the paired host: `host:port`.
-    pub address: String,
-    /// Another path to the same host: `host:port` or `<alias>[:port]@ssh`.
-    pub path: String,
-}
-
-/// Arguments of `web_endpoint_check` (`SPEC-0325`).
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct WebEndpointCheckArgs {
-    /// Address of the endpoint: `wss://host[:port]`.
-    pub url: String,
-    /// PEM file of the certificate authority to trust for this check.
-    pub ca_file: String,
-}
-
-/// Arguments of the room tools (`SPEC-0323`).
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct RoomArgs {
-    /// Host of the remote project with the room.
-    pub host: String,
-    /// Its folder.
-    pub folder: String,
-}
-
-/// Arguments of `room_follow` (`SPEC-0323` v5 behaviour 36).
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct RoomFollowArgs {
-    /// Host of the remote project with the room.
-    pub host: String,
-    /// Its folder.
-    pub folder: String,
-    /// The client number (`cN`) of the participant to follow, as `room_presence` lists it;
-    /// without it, following stops.
-    pub client: Option<String>,
-}
-
-/// Arguments of `room_create`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct RoomCreateArgs {
-    /// Host of the remote project.
-    pub host: String,
-    /// Its folder.
-    pub folder: String,
-    /// The room's name; the folder's by default.
-    #[serde(default)]
-    pub name: Option<String>,
-}
-
-/// Arguments of `room_join`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct RoomJoinArgs {
-    /// Host of the remote project.
-    pub host: String,
-    /// Its folder.
-    pub folder: String,
-    /// The link from an admin; not needed for a member.
-    #[serde(default)]
-    pub link: Option<String>,
-    /// Join as an agent under this name.
-    #[serde(default)]
-    pub agent: Option<String>,
-    /// An agent's role: at most the person's, never admin.
-    #[serde(default)]
-    pub role: Option<String>,
-}
-
-/// Arguments of `room_join_link`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct RoomJoinLinkArgs {
-    /// The full room link (`ferris-idea://room/<id>?host=…&port=…&path=…&fp=…#<secret>`); a bearer
-    /// secret, never logged.
-    pub link: String,
-    /// Only read the link and check the host key (default `true`); `false` joins.
-    #[serde(default)]
-    pub dry_run: Option<bool>,
-}
-
-/// Arguments of `room_share`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct RoomShareArgs {
-    /// Host of the remote project.
-    pub host: String,
-    /// Its folder.
-    pub folder: String,
-    /// `viewer` (default), `commenter`, `editor`, `runner` or `admin`.
-    #[serde(default)]
-    pub role: Option<String>,
-    /// `organisation` (default) or `anonymous` (read-only, expires).
-    #[serde(default)]
-    pub audience: Option<String>,
-    /// Lifetime in seconds; anonymous links default to a day and last at most a week.
-    #[serde(default)]
-    pub ttl_seconds: Option<u64>,
-}
-
-/// Arguments of `room_revoke_link`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct RoomRevokeArgs {
-    /// Host of the remote project.
-    pub host: String,
-    /// Its folder.
-    pub folder: String,
-    /// Link id, from `room_links`.
-    pub id: String,
-}
-
-/// Arguments of `room_set_role`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct RoomRoleArgs {
-    /// Host of the remote project.
-    pub host: String,
-    /// Its folder.
-    pub folder: String,
-    /// The person's id, from `room_status`.
-    pub person: String,
-    /// The new role, or `removed` to remove the person.
-    pub role: String,
-}
-
-/// Arguments of `room_apply`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct RoomApplyArgs {
-    /// Host of the remote project.
-    pub host: String,
-    /// Its folder.
-    pub folder: String,
-    /// Members of the change, in order: `{"kind": "edit", "path", "base"?, "ops": [{"at", "delete"?, "insert"?}]}`, `{"kind": "create", "path", "text"?, "dir"?}`, `{"kind": "rename", "from", "to"}`, `{"kind": "delete", "path"}`.
-    pub changes: serde_json::Value,
-}
-
-/// Arguments of `room_undo`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct RoomUndoArgs {
-    /// Host of the remote project.
-    pub host: String,
-    /// Its folder.
-    pub folder: String,
-    /// Redo instead.
-    #[serde(default)]
-    pub redo: Option<bool>,
-}
-
-/// Arguments of `room_history`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct RoomHistoryArgs {
-    /// Host of the remote project.
-    pub host: String,
-    /// Its folder.
-    pub folder: String,
-    /// Only this file.
-    #[serde(default)]
-    pub doc: Option<String>,
-    /// Entries after this sequence number.
-    #[serde(default)]
-    pub since: Option<u64>,
-    /// At most this many (up to 1000).
-    #[serde(default)]
-    pub limit: Option<u64>,
-}
-
-/// Arguments of `room_version`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct RoomVersionArgs {
-    /// Host of the remote project.
-    pub host: String,
-    /// Its folder.
-    pub folder: String,
-    /// The name of the version.
-    pub name: String,
-}
-
-/// Arguments of `room_restore`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct RoomRestoreArgs {
-    /// Host of the remote project.
-    pub host: String,
-    /// Its folder.
-    pub folder: String,
-    /// The file.
-    #[serde(default)]
-    pub doc: Option<String>,
-    /// Several files restored as one change (`SPEC-0323` v9), instead of `doc`: 1 to 200 paths.
-    #[serde(default)]
-    pub docs: Option<Vec<String>>,
-    /// The journal position to restore to, from `room_history`.
-    pub seq: u64,
-}
-
-/// Arguments of `remote_project_reconnect` and `remote_documents`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct RemoteProjectArgs {
-    /// Host the project was opened on.
-    pub host: String,
-    /// Its folder.
-    pub folder: String,
-}
-
-/// Arguments of `remote_project_close`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct RemoteProjectCloseArgs {
-    /// Host the project was opened on.
-    pub host: String,
-    /// Its folder.
-    pub folder: String,
-    /// Only list unsaved files and pending edits (default true).
-    pub dry_run: Option<bool>,
-    /// `refuse` (default), `save` (needs `write`) or `discard` (needs `quit`).
-    pub unsaved: Option<String>,
-}
-
-/// Arguments of `remote_port_forward` (SPEC-0318).
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct RemotePortForwardArgs {
-    /// Host the remote project was opened on.
-    pub host: String,
-    /// Its folder.
-    pub folder: String,
-    /// The port a program listens on, on the host.
-    pub port: u16,
-    /// Only say what would happen (default true).
-    pub dry_run: Option<bool>,
-}
-
-/// Arguments of `remote_debug_start` (SPEC-0322).
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct RemoteDebugStartArgs {
-    /// Host the remote project was opened on.
-    pub host: String,
-    /// Its folder.
-    pub folder: String,
-    /// A run configuration of the host project.
-    pub name: Option<String>,
-    /// A project-relative document, with `line`, for what a run marker stands for.
-    pub doc: Option<String>,
-    /// 0-based line in `doc`.
-    pub line: Option<u32>,
-    /// Breakpoints at host paths or project-relative paths.
-    pub breakpoints: Option<Vec<RemoteBreakpointArg>>,
-    /// Seconds to wait for the first stop (default 30, at most 300).
-    pub wait_seconds: Option<u64>,
-    /// Only say what would happen (default true).
-    pub dry_run: Option<bool>,
-}
-
-/// One breakpoint of `remote_debug_start` or `remote_debug_attach`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct RemoteBreakpointArg {
-    /// Host path or path relative to the project.
-    pub path: String,
-    /// 1-based line.
-    pub line: u64,
-}
-
-/// Arguments of `remote_debug_attach` (SPEC-0322).
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct RemoteDebugAttachArgs {
-    /// Host the remote project was opened on.
-    pub host: String,
-    /// Its folder.
-    pub folder: String,
-    /// `native`, `python`, `node` or `java`.
-    pub runtime: String,
-    /// Process id on the host.
-    pub pid: Option<u32>,
-    /// Debug port on the host's loopback.
-    pub port: Option<u16>,
-    /// A container on the host, with `port`.
-    pub container: Option<String>,
-    /// A pod the host reaches, with `port`.
-    pub pod: Option<String>,
-    /// The pod's namespace.
-    pub namespace: Option<String>,
-    /// Folder of the project in the target, for the source mapping.
-    pub target_root: Option<String>,
-    /// Breakpoints at host paths or project-relative paths.
-    pub breakpoints: Option<Vec<RemoteBreakpointArg>>,
-    /// Seconds to wait for the first stop (default 30, at most 300).
-    pub wait_seconds: Option<u64>,
-    /// Only say what would happen (default true).
+    /// Dry run (default true).
     pub dry_run: Option<bool>,
 }
 
@@ -875,115 +415,6 @@ type RemoteDebugStarted = (
     std::collections::BTreeMap<std::path::PathBuf, Vec<ferris_idea_debugger::Breakpoint>>,
     ferris_idea_debugger::StopState,
 );
-
-/// The breakpoints of a remote debug tool: relative paths are the project's.
-fn remote_breakpoints(
-    list: &Option<Vec<RemoteBreakpointArg>>,
-    root: &str,
-) -> std::collections::BTreeMap<std::path::PathBuf, Vec<ferris_idea_debugger::SourceBreakpoint>> {
-    let mut map: std::collections::BTreeMap<_, Vec<_>> = Default::default();
-    for b in list.iter().flatten() {
-        let path = if b.path.starts_with('/') {
-            std::path::PathBuf::from(&b.path)
-        } else {
-            std::path::Path::new(root).join(&b.path)
-        };
-        map.entry(path)
-            .or_default()
-            .push(ferris_idea_debugger::SourceBreakpoint {
-                line: b.line,
-                ..Default::default()
-            });
-    }
-    map
-}
-
-/// The launch request for a host plan (SPEC-0322; the same shapes as the window's).
-fn remote_launch_arguments(
-    kind: ferris_idea_debugger::Kind,
-    plan: &serde_json::Value,
-) -> serde_json::Value {
-    use ferris_idea_debugger::Kind;
-    let (program, args, cwd, env) = (&plan["program"], &plan["args"], &plan["cwd"], &plan["env"]);
-    match kind {
-        Kind::Python => {
-            let mut a = serde_json::json!({
-                "type": "python", "request": "launch", "program": program, "args": args,
-                "cwd": cwd, "env": env, "console": "internalConsole", "justMyCode": true,
-                "stopOnEntry": false,
-            });
-            if !plan["interpreter"].is_null() {
-                a["python"] = plan["interpreter"].clone();
-            }
-            a
-        }
-        Kind::Java => serde_json::json!({
-            "type": "java", "request": "launch", "mainClass": program, "args": "",
-            "cwd": cwd, "env": env, "console": "internalConsole", "stopOnEntry": false,
-        }),
-        Kind::Kotlin => serde_json::json!({ "projectRoot": cwd, "mainClass": program, "cwd": cwd }),
-        // The words after `go`, checked before the start (SPEC-0039 v7 behaviour 11).
-        Kind::Go => {
-            let words: Vec<String> = serde_json::from_value(args.clone()).unwrap_or_default();
-            let env: std::collections::BTreeMap<String, String> =
-                serde_json::from_value(env.clone()).unwrap_or_default();
-            let cwd = std::path::PathBuf::from(cwd.as_str().unwrap_or_default());
-            ferris_idea_debugger::go_launch(&words, &cwd, &env).unwrap_or_default()
-        }
-        Kind::Node | Kind::PackageScript => {
-            let args: Vec<String> = serde_json::from_value(args.clone()).unwrap_or_default();
-            let env: std::collections::BTreeMap<String, String> =
-                serde_json::from_value(env.clone()).unwrap_or_default();
-            let path = std::path::PathBuf::from(program.as_str().unwrap_or_default());
-            let cwd = std::path::PathBuf::from(cwd.as_str().unwrap_or_default());
-            ferris_idea_debugger::node_launch(
-                &path,
-                (kind == Kind::PackageScript).then_some(path.as_path()),
-                &args,
-                &cwd,
-                &env,
-            )
-        }
-        Kind::Native | Kind::Browser => {
-            let env: Vec<String> = env
-                .as_object()
-                .map(|o| {
-                    o.iter()
-                        .map(|(k, v)| format!("{k}={}", v.as_str().unwrap_or_default()))
-                        .collect()
-                })
-                .unwrap_or_default();
-            serde_json::json!({
-                "program": program, "args": args, "cwd": cwd, "env": env, "stopOnEntry": false,
-            })
-        }
-    }
-}
-
-/// Arguments of `remote_port_close` (SPEC-0318).
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct RemotePortCloseArgs {
-    /// Host the remote project was opened on.
-    pub host: String,
-    /// Its folder.
-    pub folder: String,
-    /// The forward's id (`remote_ports`).
-    pub forward: String,
-}
-
-/// Arguments of `remote_backend_call`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct RemoteBackendCallArgs {
-    /// Host the backend was started on.
-    pub host: String,
-    /// Its project folder.
-    pub folder: String,
-    /// Tool of the backend, e.g. `search_in_files`.
-    pub tool: String,
-    /// The tool's arguments.
-    #[serde(default)]
-    pub arguments: serde_json::Value,
-}
 
 /// Arguments of `docker_container`.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -1000,7 +431,7 @@ pub struct DockerContainerArgs {
     /// For `logs`: only output since then — Unix seconds, an RFC 3339 time, or `30s`, `10m`,
     /// `2h`, `1d` back from now.
     pub since: Option<String>,
-    /// For `logs`: only the lines that match this text (or expression with `regex`).
+    /// For `logs`: only lines matching this text (or `regex`).
     pub pattern: Option<String>,
     /// For `pattern`: upper and lower case differ (default false).
     pub case_sensitive: Option<bool>,
@@ -1008,7 +439,7 @@ pub struct DockerContainerArgs {
     pub whole_word: Option<bool>,
     /// For `pattern`: it is a regular expression (default false).
     pub regex: Option<bool>,
-    /// For the changing actions: only report what would happen (default true).
+    /// For the changing actions: dry run (default true).
     pub dry_run: Option<bool>,
     /// Engine by name or address.
     pub engine: Option<String>,
@@ -1021,7 +452,7 @@ pub struct DockerImageArgs {
     pub action: String,
     /// Image reference (`busybox:1.36.1`, `ghcr.io/org/app@sha256:…`) or id.
     pub image: String,
-    /// For `pull` and `remove`: only report what would happen (default true).
+    /// For `pull` and `remove`: dry run (default true).
     pub dry_run: Option<bool>,
     /// Engine by name or address.
     pub engine: Option<String>,
@@ -1049,7 +480,7 @@ pub struct DockerExecArgs {
     pub user: Option<String>,
     /// Time limit in seconds (default 60, at most 600).
     pub timeout_s: Option<u64>,
-    /// Only report what would run (default true).
+    /// Dry run (default true).
     pub dry_run: Option<bool>,
     /// Engine by name or address.
     pub engine: Option<String>,
@@ -1066,7 +497,7 @@ pub struct DockerComposeArgs {
     pub replicas: Option<u32>,
     /// Lines for `logs` (default 200, at most 5000).
     pub tail: Option<usize>,
-    /// For `up`/`down`: only report the command (default true).
+    /// For `up`/`down`: dry run (default true).
     pub dry_run: Option<bool>,
     /// Engine by name or address.
     pub engine: Option<String>,
@@ -1089,7 +520,7 @@ pub struct KubernetesExecArgs {
     pub command: Vec<String>,
     /// Time limit in seconds (default 60, at most 600).
     pub timeout_s: Option<u64>,
-    /// Only report the command (default true).
+    /// Dry run (default true).
     pub dry_run: Option<bool>,
 }
 
@@ -1112,7 +543,7 @@ pub struct KubernetesPortForwardArgs {
     pub local_port: Option<u16>,
     /// Forward to stop.
     pub id: Option<u32>,
-    /// For `start`: only report the command (default true).
+    /// For `start`: dry run (default true).
     pub dry_run: Option<bool>,
 }
 
@@ -1140,7 +571,7 @@ pub struct KubernetesWorkloadArgs {
     pub action: String,
     /// Lines for `logs` (default 200, at most 5000).
     pub tail: Option<usize>,
-    /// For `restart`: only report the command (default true).
+    /// For `restart`: dry run (default true).
     pub dry_run: Option<bool>,
 }
 
@@ -1156,8 +587,7 @@ pub struct ToolWindowsArgs {
     /// Side for `move`: `left`, `bottom` or `right`.
     #[serde(default)]
     pub side: Option<String>,
-    /// With `move`: the side's second half (Left Bottom, Bottom Right, Right Bottom); default
-    /// false (SPEC-0061 v7).
+    /// With `move`: the side's second half (default false) (SPEC-0061 v7).
     #[serde(default)]
     pub split: Option<bool>,
     /// Tool window whose view mode to set; needs `mode`.
@@ -1181,77 +611,25 @@ pub struct ToolWindowsArgs {
     /// Window height for the laid-out frame.
     #[serde(default)]
     pub height: Option<f32>,
-    /// Tool windows shown in the frame (ids, in the order they are shown); default `project`. One
-    /// window per placement: a later id replaces an earlier one of the same placement (SPEC-0061
-    /// v10).
+    /// Tool windows shown (ids, in order); default `project`. A later id replaces one of the same
+    /// placement (SPEC-0061 v10).
     #[serde(default)]
     pub shown: Option<Vec<String>>,
-    /// Ids of `shown` windows shown in the other half of their side, as ⌥-click on the stripe
-    /// button does, without changing their saved placement (SPEC-0061 v10 behaviour 50).
+    /// Ids of `shown` windows in the other half of their side (SPEC-0061 v10 behaviour 50). As
+    /// ⌥-click on the stripe button does, their placement stays.
     #[serde(default)]
     pub split_shown: Option<Vec<String>>,
-    /// Tool window whose size to set (width left or right, height at the bottom); needs `size`.
+    /// Tool window to resize; needs `size`.
     #[serde(default)]
     pub resize: Option<String>,
-    /// Size in pixels for `resize` (at least 80); 0 gives back the default third of the window.
+    /// Pixels for `resize` (at least 80); 0 for the default.
     #[serde(default)]
     pub size: Option<f32>,
-    /// true puts every tool window back to its default side, half and order, drops sizes, view
-    /// modes, removed buttons and saved frames and shows the stripes, as Restore Default Layout
-    /// does (SPEC-0167 v5); applied before the other changes of the call.
+    /// true restores the default layout, before the call's other changes. Every tool window goes
+    /// back to its side, half and order, and sizes, view modes, removed buttons and saved frames
+    /// go, as with Restore Default Layout (SPEC-0167 v5).
     #[serde(default)]
     pub restore_default: Option<bool>,
-}
-
-/// The paths of a status that changelists hold: every change but an untracked file
-/// (`SPEC-0335` behaviour 2).
-fn changelist_paths(status: &[ferris_idea_vcs::FileStatus]) -> Vec<String> {
-    status
-        .iter()
-        .filter(|s| !(s.staged.is_none() && s.unstaged == Some(ferris_idea_vcs::ChangeKind::Added)))
-        .map(|s| s.path.clone())
-        .collect()
-}
-
-/// The renames of a status as the changelists take them: old path, new path.
-fn changelist_renames(renames: &[ferris_idea_vcs::Rename]) -> Vec<(String, String)> {
-    renames
-        .iter()
-        .map(|r| (r.from.clone(), r.to.clone()))
-        .collect()
-}
-
-/// Arguments of `changelists`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct ChangelistsArgs {
-    /// `list` (default), `create`, `rename`, `set_active`, `delete` or `move`.
-    #[serde(default)]
-    pub action: Option<String>,
-    /// The changelist's name (`create`, `rename`, `set_active`, `delete`).
-    #[serde(default)]
-    pub name: Option<String>,
-    /// `rename`: the new name.
-    #[serde(default)]
-    pub new_name: Option<String>,
-    /// `create`: also make the new list the active one (default false).
-    #[serde(default)]
-    pub set_active: Option<bool>,
-    /// `delete` of the active list while others exist: the list that becomes active and takes
-    /// its files. Not needed when exactly one other list exists and the deleted one has no files.
-    #[serde(default)]
-    pub new_active: Option<String>,
-    /// `move`: the files to move, as paths relative to the repository root with `/`.
-    #[serde(default)]
-    pub paths: Option<Vec<String>>,
-    /// `move`: the changelist the files go to.
-    #[serde(default)]
-    pub to: Option<String>,
-    /// `move`: make the list `to` when it does not exist (default false).
-    #[serde(default)]
-    pub create: Option<bool>,
-    /// Only return what would change (default true); `list` ignores it.
-    #[serde(default)]
-    pub dry_run: Option<bool>,
 }
 
 /// Arguments of `window_layouts`.
@@ -1267,14 +645,13 @@ pub struct WindowLayoutsArgs {
     /// `rename`: the new name.
     #[serde(default)]
     pub new_name: Option<String>,
-    /// `save`: ids of the tool windows the layout shows (default none); the server has no
-    /// window to read them from.
+    /// `save`: ids of the tool windows the layout shows (default none).
     #[serde(default)]
     pub shown: Option<Vec<String>>,
     /// `save`: id of the tool window that gets the keyboard focus; one of `shown`.
     #[serde(default)]
     pub active_window: Option<String>,
-    /// Only return what would change (default true); `list` ignores it.
+    /// Dry run (default true); `list` ignores it.
     #[serde(default)]
     pub dry_run: Option<bool>,
 }
@@ -1282,10 +659,9 @@ pub struct WindowLayoutsArgs {
 /// Arguments of `apply_patch` (SPEC-0006 v59 behaviour 24).
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct ApplyPatchArgs {
-    /// A unified diff of one or more workspace files, as `git diff` or `diff -u` writes it
-    /// (`--- a/<path>`, `+++ b/<path>`, `@@ -l,n +l,n @@` hunks).
+    /// A unified diff of workspace files, as `git diff` or `diff -u` writes it.
     pub patch: String,
-    /// Only report what would change (default true); false writes, which needs the `write` right.
+    /// Dry run (default true); false needs `write`.
     pub dry_run: Option<bool>,
 }
 
@@ -1302,7 +678,7 @@ pub struct ReplaceTextArgs {
     pub replace_all: Option<bool>,
     /// Match case (default true).
     pub case_sensitive: Option<bool>,
-    /// Only report what would change (default true); false writes, which needs the `write` right.
+    /// Dry run (default true); false needs `write`.
     pub dry_run: Option<bool>,
 }
 
@@ -1319,169 +695,14 @@ fn occurrences(text: &str, needle: &str, case_sensitive: bool) -> Vec<std::ops::
     }
 }
 
-/// SQL dialect accepted by `split_sql_statements`.
-#[derive(Debug, Clone, Copy, Deserialize, schemars::JsonSchema)]
-#[serde(rename_all = "lowercase")]
-pub enum DialectArg {
-    /// PostgreSQL
-    Postgresql,
-    /// MySQL
-    Mysql,
-    /// MariaDB
-    Mariadb,
-    /// Microsoft SQL Server (T-SQL, `GO` batches)
-    Sqlserver,
-    /// Oracle (PL/SQL blocks end at a `/` line, `q'[…]'` literals)
-    Oracle,
-    /// SQLite
-    Sqlite,
-    /// DuckDB (PostgreSQL-like lexis, dollar quotes)
-    Duckdb,
-}
-
-/// Arguments of `database_problem_report`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct ProblemReportArgs {
-    /// Connection id or name from `list_connections`; its system is reported.
-    #[serde(default)]
-    pub connection: Option<String>,
-    /// Database system id from `list_connectors` (instead of, or in addition to, `connection`).
-    #[serde(default)]
-    pub system: Option<String>,
-    /// Failing step: connect, test-query, list-schemas, introspect, run-statement, explain, edit, other.
-    #[serde(default)]
-    pub step: Option<String>,
-    /// The error message as shown.
-    pub error: String,
-    /// The server's version text, if known.
-    #[serde(default)]
-    pub server_version: Option<String>,
-    /// The failing statement; included when given.
-    #[serde(default)]
-    pub statement: Option<String>,
-    /// Keep host, port and database names (default false).
-    #[serde(default)]
-    pub include_hosts: Option<bool>,
-}
-
-/// Where a connector definition comes from: exactly one of `text`, `path` or `url`.
-#[derive(Debug, Clone, Deserialize, schemars::JsonSchema)]
-pub struct ConnectorSourceArgs {
-    /// The definition text (TOML).
-    #[serde(default)]
-    pub text: Option<String>,
-    /// A `.idcconnector` or `.toml` file, absolute or workspace-relative.
-    #[serde(default)]
-    pub path: Option<String>,
-    /// An `https://` address (validate_connector: not fetched; use import_connector).
-    #[serde(default)]
-    pub url: Option<String>,
-}
-
-/// Arguments of `import_connector`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct ImportConnectorArgs {
-    /// The definition text (TOML).
-    #[serde(default)]
-    pub text: Option<String>,
-    /// A `.idcconnector` or `.toml` file, absolute or workspace-relative.
-    #[serde(default)]
-    pub path: Option<String>,
-    /// An `https://` address, fetched once (10 s, 64 KiB, 3 redirects).
-    #[serde(default)]
-    pub url: Option<String>,
-    /// Replace a user or imported system with the same id.
-    #[serde(default)]
-    pub replace: Option<bool>,
-    /// Only review (default true).
-    #[serde(default)]
-    pub dry_run: Option<bool>,
-}
-
-/// Arguments naming one database system.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct ConnectorIdArgs {
-    /// System id from `list_connectors`.
-    pub id: String,
-}
-
-/// Arguments of `export_connection`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct ExportConnectionArgs {
-    /// Connection id or name from `list_connections`.
-    pub connection: String,
-    /// Keep the user name (default false).
-    #[serde(default)]
-    pub include_user: Option<bool>,
-}
-
-/// Arguments of `split_sql_statements`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct SplitSqlArgs {
-    /// SQL script text.
-    pub sql: String,
-    /// Dialect whose lexical rules apply.
-    pub dialect: DialectArg,
-}
-
-/// Arguments of `run_sql`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct RunSqlArgs {
-    /// Connection name from `list_connections`.
-    pub connection: String,
-    /// SQL script; statements separated by `;`.
-    pub sql: String,
-    /// Really run a script that can change data or schema; without it such a script only returns
-    /// what each statement needs (`SPEC-0012` v3 behaviour 14). Reading scripts run at once.
-    #[serde(default)]
-    pub apply: Option<bool>,
-    /// Run the remaining statements after an error (default: stop).
-    pub continue_on_error: Option<bool>,
-    /// Rows returned per result set (default 100, at most 10 000); also the page size.
-    pub max_rows: Option<usize>,
-    /// Sort the loaded rows of each result set by these columns, as the grid does (`SPEC-0099`).
-    #[serde(default)]
-    pub sort: Option<Vec<GridSortArg>>,
-    /// Keep only rows with a cell containing this text (case-insensitive).
-    #[serde(default)]
-    pub filter: Option<String>,
-    /// 0-based page of `max_rows` rows after sorting and filtering (default 0).
-    #[serde(default)]
-    pub page: Option<usize>,
-    /// Run UPDATE/DELETE without WHERE (default false: refused with the table and row count).
-    #[serde(default)]
-    pub confirm_unsafe: Option<bool>,
-    /// Keep only rows whose value in each named column is one of the given values, as the
-    /// column's value filter in the grid (SPEC-0099 v3 behaviour 9).
-    #[serde(default)]
-    pub value_filter: Option<Vec<ValueFilterArg>>,
-    /// Also return the distinct values of this column over all loaded rows with their counts
-    /// (`values`), the list of the grid's value filter.
-    #[serde(default)]
-    pub values_of: Option<String>,
-    /// `text` adds `text`: the shown page as the grid's text view (SPEC-0099 v3 behaviour 10).
-    #[serde(default)]
-    pub view: Option<String>,
-}
-
-/// One sort column of `run_sql`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct GridSortArg {
-    /// Column name as in the result.
-    pub column: String,
-    /// Largest first (default false).
-    #[serde(default)]
-    pub descending: bool,
-}
-
 /// Arguments of `inspect_code`.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct InspectCodeArgs {
-    /// Workspace-relative file or folder to inspect; the whole project when omitted.
+    /// File or folder to inspect; the whole project when omitted.
     #[serde(default)]
     pub path: Option<String>,
-    /// Run only this inspection (e.g. `java.unused-declaration`), even when the profile turns it
-    /// off (SPEC-0098 v4).
+    /// Only this inspection (e.g. `java.unused-declaration`), even when off in the profile
+    /// (SPEC-0098 v4).
     #[serde(default)]
     pub id: Option<String>,
 }
@@ -1520,8 +741,7 @@ pub struct ReferenceIndexArgs {
     /// List the unused declarations (default false).
     #[serde(default)]
     pub unused: bool,
-    /// Workspace-relative file or folder the unused declarations are listed for; the whole
-    /// project when omitted.
+    /// File or folder to list unused declarations for; the whole project when omitted.
     #[serde(default)]
     pub path: Option<String>,
 }
@@ -1531,10 +751,10 @@ pub struct ReferenceIndexArgs {
 pub struct FixInspectionArgs {
     /// Workspace-relative file.
     pub path: String,
-    /// 0-based line of the finding, as `inspect_code` returns it (not needed with `all`).
+    /// 0-based line of the finding (not needed with `all`).
     #[serde(default)]
     pub line: Option<usize>,
-    /// 0-based column of the finding, as `inspect_code` returns it (not needed with `all`).
+    /// 0-based column of the finding (not needed with `all`).
     #[serde(default)]
     pub column: Option<usize>,
     /// Inspection id, e.g. `java.unused-import`.
@@ -1542,11 +762,10 @@ pub struct FixInspectionArgs {
     /// Fix every finding of this inspection in the file (default false).
     #[serde(default)]
     pub all: bool,
-    /// The fix to apply when the place has several (its title as `inspect_code` names it, e.g.
-    /// `Remove statement`); default the first.
+    /// The fix's title as `inspect_code` names it; default the first.
     #[serde(default)]
     pub title: Option<String>,
-    /// Only return the edits and the new text (default true).
+    /// Dry run (default true).
     pub dry_run: Option<bool>,
 }
 
@@ -1567,7 +786,7 @@ pub struct SuppressInspectionArgs {
     /// `@file:Suppress`).
     #[serde(default)]
     pub scope: Option<String>,
-    /// Only return the edits and the new text (default true).
+    /// Dry run (default true).
     pub dry_run: Option<bool>,
 }
 
@@ -1593,12 +812,12 @@ pub struct InspectionProfileArgs {
 pub struct UpdateCopyrightArgs {
     /// Workspace-relative file (scope `file`) or folder (scope `folder`); not needed for `project`.
     pub path: Option<String>,
-    /// `file` (default): the file `path`; `folder`: the files below the folder `path`; `project`:
-    /// the project's own files, as Inspect Code takes them (`SPEC-0155` v5 behaviour 11).
+    /// `file` (default), `folder` (the files below `path`) or `project` (its own files)
+    /// (`SPEC-0155` v5 behaviour 11).
     pub scope: Option<String>,
     /// Year for `$today.year` (default: the current year).
     pub year: Option<i32>,
-    /// Only return the new text (default true); false writes the file, refusing if it changed.
+    /// Dry run (default true); false writes the file, refusing if it changed.
     pub dry_run: Option<bool>,
 }
 
@@ -1618,7 +837,7 @@ pub struct ResourceBundleArgs {
     pub set: Option<BundleSet>,
     /// Removes a key from every file of the bundle.
     pub remove: Option<String>,
-    /// Only show the result (default true); false writes the files.
+    /// Dry run (default true); false writes the files.
     pub dry_run: Option<bool>,
 }
 
@@ -1647,7 +866,7 @@ pub struct ProjectDictionaryArgs {
     /// Words to add; none only lists.
     #[serde(default)]
     pub add: Vec<String>,
-    /// Only show the result (default true); false writes `.idea/dictionaries/project.xml`.
+    /// Dry run (default true); false writes `.idea/dictionaries/project.xml`.
     pub dry_run: Option<bool>,
 }
 
@@ -1656,10 +875,9 @@ pub struct ProjectDictionaryArgs {
 pub struct PluginInspectionsArgs {
     /// Workspace file to inspect.
     pub path: String,
-    /// Hand the file's text to the plugins although it is a file a plugin may not read (a name
-    /// that commonly holds secrets such as `.env`, or not one of the project's own sources). Only
-    /// when the user asked for exactly this file; the call is noted in `file-audit.jsonl`
-    /// (SPEC-0156 v4). Default false: such a file is refused.
+    /// Hand over a file a plugin may not read (commonly holds secrets such as `.env`, or not the
+    /// project's own source). Only when the user asked for exactly this file; noted in
+    /// `file-audit.jsonl`. Default false: refused (SPEC-0156 v4).
     pub allow_secret_file: Option<bool>,
 }
 
@@ -1670,12 +888,11 @@ pub struct CheckGrammarArgs {
     pub text: String,
     /// Treat the text as Markdown (code and links are left out; default false).
     pub markdown: Option<bool>,
-    /// Dictionaries to check typos with instead of the ones chosen in Settings: one code or
-    /// several separated by commas, e.g. `en_GB` or `en_GB,en_US` (SPEC-0159 v4); each built in
-    /// or downloaded.
+    /// Dictionaries instead of the ones in Settings, e.g. `en_GB,en_US`. Each is built in or
+    /// downloaded (SPEC-0159 v4).
     pub dictionary: Option<String>,
-    /// What the text is (SPEC-0155 v8 behaviour 14): `commit_message` follows the switch for
-    /// commit messages of the grammar scope; default a plain text, always checked.
+    /// `commit_message` follows the grammar scope's switch; default a plain text, always checked
+    /// (SPEC-0155 v8 behaviour 14).
     pub context: Option<String>,
 }
 
@@ -1713,37 +930,6 @@ fn spelling_codes(codes: &str) -> Result<String, McpError> {
     Ok(kept.join(","))
 }
 
-/// Arguments of `grant_plugin_network`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct GrantPluginNetworkArgs {
-    /// Connection name or id from `list_connections` whose system is a plugin connector.
-    pub connection: String,
-}
-
-/// Arguments of `revoke_plugin_network`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct RevokePluginNetworkArgs {
-    /// Plugin file stem (the connector's `plugin` from `list_connectors`).
-    pub plugin: String,
-    /// Only grants for this host.
-    #[serde(default)]
-    pub host: Option<String>,
-    /// Only grants for this port.
-    #[serde(default)]
-    pub port: Option<u16>,
-    /// Only grants of this holder: `user` or `agent`.
-    #[serde(default)]
-    pub holder: Option<String>,
-}
-
-/// Arguments of `plugin_network`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct PluginNetworkArgs {
-    /// Only this plugin (file stem).
-    #[serde(default)]
-    pub plugin: Option<String>,
-}
-
 /// Arguments of `run_plugin_action`.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct RunPluginActionArgs {
@@ -1761,61 +947,21 @@ pub struct RunPluginActionArgs {
     pub selection_end: Option<usize>,
     /// Caret in characters for a `complete` action (default: the end of the text, SPEC-0210).
     pub offset: Option<usize>,
-    /// Hand the file at `path` to the plugin although it is a file a plugin may not read (a name
-    /// that commonly holds secrets such as `.env`, or not one of the project's own sources). Only
-    /// when the user asked for exactly this file; the call is noted in `file-audit.jsonl`
-    /// (SPEC-0156 v4). Default false: such a file is refused.
+    /// Hand over a file a plugin may not read (commonly holds secrets such as `.env`, or not the
+    /// project's own source). Only when the user asked for exactly this file; noted in
+    /// `file-audit.jsonl`. Default false: refused (SPEC-0156 v4).
     pub allow_secret_file: Option<bool>,
-}
-
-/// Arguments of `git_resolve_conflict`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct GitResolveConflictArgs {
-    /// Workspace path of the conflicted file.
-    pub path: String,
-    /// The resolved text: `ours`, `theirs`, `base`, `simple` (word-by-word merge of simple
-    /// conflicts), or omitted to pass `text`. A binary file and a file one side deleted take
-    /// `ours` or `theirs` as a whole (`base` when the base has the file).
-    #[serde(default)]
-    pub take: Option<String>,
-    /// Hand-written result when `take` is omitted.
-    #[serde(default)]
-    pub text: Option<String>,
-    /// Write `text` although it still has conflict markers (default false: refused).
-    #[serde(default)]
-    pub allow_markers: Option<bool>,
-    /// Choices for single conflicts instead of `take` or `text` (SPEC-0101 v7 behaviour 26);
-    /// conflicts without an entry stay open.
-    #[serde(default)]
-    pub choices: Option<Vec<ConflictChoice>>,
-    /// Only return the result without writing (default true).
-    #[serde(default)]
-    pub dry_run: Option<bool>,
-}
-
-/// The resolution of one conflict in `git_resolve_conflict`'s `choices`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct ConflictChoice {
-    /// Number of the conflict in the file, from 0, as `conflicts` lists it.
-    pub conflict: usize,
-    /// `ours`, `theirs`, `both` (ours, then theirs), `base` or `simple` (the word-by-word merge
-    /// of a simple conflict); omitted to pass `text`.
-    #[serde(default)]
-    pub take: Option<String>,
-    /// Hand-written text of the conflict's region when `take` is omitted.
-    #[serde(default)]
-    pub text: Option<String>,
 }
 
 /// Arguments of `dependency_tree`.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct DependencyTreeArgs {
-    /// Module folder as in `project_model` (`.` for the root); the first module when omitted.
+    /// Module folder (`.` for the root); the first module when omitted.
     #[serde(default)]
     pub module: Option<String>,
-    /// Maven and Gradle (SPEC-0149): let the build tool resolve the transitive dependencies now
-    /// (`mvn dependency:tree`, `gradle dependencies`); needs the `run` right and is logged.
-    /// Without it a resolution kept from earlier is used while the build file is unchanged.
+    /// Maven and Gradle: let the build tool resolve transitive dependencies now; needs the `run`
+    /// right, logged. Without it an earlier resolution serves while the build file is unchanged
+    /// (SPEC-0149).
     #[serde(default)]
     pub resolve: Option<bool>,
 }
@@ -1823,7 +969,7 @@ pub struct DependencyTreeArgs {
 /// Arguments of `build_tool_options` (`SPEC-0100` v2 behaviour 11).
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct BuildToolOptionsArgs {
-    /// Maven `-o`, Gradle `--offline` for the build tools window's runs and resolutions.
+    /// Maven `-o`, Gradle `--offline` for the build tools window.
     #[serde(default)]
     pub offline: Option<bool>,
     /// Maven `-DskipTests`.
@@ -1837,7 +983,7 @@ pub struct BuildToolOptionsArgs {
 /// Arguments of `build_command_suggestions` (`SPEC-0100` v3 behaviour 20).
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct BuildCommandSuggestionsArgs {
-    /// Module folder as in `project_model` (`.` for the root); the first module when omitted.
+    /// Module folder (`.` for the root); the first module when omitted.
     #[serde(default)]
     pub module: Option<String>,
     /// The line typed so far, e.g. `mvn comp` or `gradle build --of`.
@@ -1882,8 +1028,7 @@ pub struct BuildToolLinksArgs {
     /// A build file to link, workspace-relative (`vendor/lib/pom.xml`); needs the `write` right.
     #[serde(default)]
     pub link: Option<String>,
-    /// A module folder to unlink with the modules inside it (`.` for the root); needs the `write`
-    /// right.
+    /// Module folder to unlink with its modules (`.` for the root); needs the `write` right.
     #[serde(default)]
     pub unlink: Option<String>,
 }
@@ -1897,12 +1042,11 @@ pub struct BuildTaskArgs {
     /// A workspace-relative file: return the step Recompile runs for it instead (SPEC-0100 v5).
     #[serde(default)]
     pub file: Option<String>,
-    /// The task's label as the build tools window lists it (`test`, `compiler:compile`); without
-    /// it the triggers and the Build Project chain are returned.
+    /// The task's label (`test`, `compiler:compile`); without it the triggers and the Build Project
+    /// chain are returned.
     #[serde(default)]
     pub task: Option<String>,
-    /// Run the task before a sync of the build files; the sync reads them when it succeeded
-    /// (needs the `write` right; SPEC-0100 v4).
+    /// Run the task before a sync of the build files (needs the `write` right) (SPEC-0100 v4).
     #[serde(default)]
     pub before_sync: Option<bool>,
     /// Run the task after a sync has read the build files (needs the `write` right).
@@ -1914,8 +1058,7 @@ pub struct BuildTaskArgs {
     /// Run the task after a successful Build Project (needs the `write` right).
     #[serde(default)]
     pub after_build: Option<bool>,
-    /// Run the task before every run configuration started from the run widget (needs the
-    /// `write` right).
+    /// Run the task before every configuration of the run widget (needs the `write` right).
     #[serde(default)]
     pub before_run: Option<bool>,
     /// The port the debug variant's JDWP agent listens on (default 5005).
@@ -1923,661 +1066,25 @@ pub struct BuildTaskArgs {
     pub debug_port: Option<u16>,
 }
 
-/// Arguments of `save_store` (`SPEC-0310` behaviour 8).
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct SaveStoreArgs {
-    /// Id of the store to change; a new store when omitted.
-    #[serde(default)]
-    pub id: Option<String>,
-    /// Display name.
-    pub name: String,
-    /// `mongodb://`, `mongodb+srv://`, `redis://` or `rediss://` URL without password.
-    pub url: String,
-    /// Refuse every command that is not a read.
-    #[serde(default)]
-    pub read_only: Option<bool>,
-    /// Only check and return the profile without saving (default true).
-    #[serde(default)]
-    pub dry_run: Option<bool>,
-}
-
-/// Arguments of `browse_store`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct BrowseStoreArgs {
-    /// Store id or name from `list_stores`.
-    pub store: String,
-    /// Tree path: `[]` databases; MongoDB `[db]` collections, `[db, coll]` groups,
-    /// `[db, coll, "indexes"|"fields"]`; Redis `[db]` keys and groups, `[db, "prefix:"]`.
-    #[serde(default)]
-    pub path: Vec<String>,
-    /// Redis: `SCAN` cursor of the next page (from a previous answer); 0 starts.
-    #[serde(default)]
-    pub cursor: Option<u64>,
-}
-
-/// Arguments of `run_store_command`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct RunStoreCommandArgs {
-    /// Store id or name from `list_stores`.
-    pub store: String,
-    /// MongoDB: one console command such as `db.items.find({price: {$gt: 5}}).limit(10)`
-    /// (SPEC-0311 subset, no JavaScript); Redis: commands, one per line, quoted as in redis-cli.
-    pub command: String,
-    /// MongoDB: database for the command (`use` is not kept between calls); the URL's otherwise.
-    #[serde(default)]
-    pub database: Option<String>,
-    /// MongoDB: page of a find/aggregate result (0-based).
-    #[serde(default)]
-    pub page: Option<usize>,
-    /// MongoDB: documents per page (default 50, at most 1000).
-    #[serde(default)]
-    pub page_size: Option<usize>,
-    /// Answer the confirmation for deleteMany/updateMany with an empty filter, drop(), FLUSHDB and
-    /// FLUSHALL (the first call without it reports what would be affected).
-    #[serde(default)]
-    pub confirm: Option<bool>,
-    /// Really send a command that changes the store; without it such a command only returns its
-    /// class and the permission it needs (`SPEC-0012` v3 behaviour 14). Reads run at once.
-    #[serde(default)]
-    pub apply: Option<bool>,
-}
-
-/// Arguments of `export_store_result`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct ExportStoreArgs {
-    /// Store id or name.
-    pub store: String,
-    /// MongoDB: a find or aggregate command (every page is exported). Redis: key names, one per
-    /// line.
-    pub command: String,
-    /// MongoDB: database for the command.
-    #[serde(default)]
-    pub database: Option<String>,
-    /// `json`, `jsonl` or `csv`.
-    pub format: String,
-    /// Workspace-relative file to write.
-    pub path: String,
-    /// Replace an existing file.
-    #[serde(default)]
-    pub overwrite: Option<bool>,
-}
-
-/// Arguments of `save_connection`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct SaveConnectionArgs {
-    /// Id of the connection to change; a new connection when omitted.
-    #[serde(default)]
-    pub id: Option<String>,
-    /// A handle of Ferris IDEA's vault (`vlt_…`, `SPEC-0353` behaviour 14) whose entry allows
-    /// `database` and this connection's host and port: its value becomes the password, put in
-    /// place by Ferris IDEA after the person's approval. Not for file databases.
-    #[serde(default)]
-    pub vault: Option<String>,
-    /// Display name, unique in the workspace.
-    pub name: String,
-    /// `postgresql`, `mysql`, `mariadb`, `sqlserver`, `oracle`, `sqlite`, `duckdb`, or the id of a
-    /// database system from `list_connectors` (e.g. `tidb`), which selects its family.
-    pub dialect: String,
-    /// Database system from `list_connectors` on top of the dialect (optional).
-    #[serde(default)]
-    pub system: Option<String>,
-    /// Server host (not for SQLite; default `localhost`).
-    #[serde(default)]
-    pub host: Option<String>,
-    /// Server port; the dialect's default when omitted.
-    #[serde(default)]
-    pub port: Option<u16>,
-    /// Database name.
-    #[serde(default)]
-    pub database: Option<String>,
-    /// User name.
-    #[serde(default)]
-    pub user: Option<String>,
-    /// Database file, workspace-relative or absolute (SQLite and DuckDB; it must exist, or pass
-    /// create_file).
-    #[serde(default)]
-    pub path: Option<String>,
-    /// `disable`, `prefer`, `require`, `verify-ca` or `verify-full` (default for a new connection:
-    /// `verify-full`, SPEC-0016 v2).
-    #[serde(default)]
-    pub ssl: Option<String>,
-    /// Refuse statements that change data or schema.
-    #[serde(default)]
-    pub read_only: Option<bool>,
-    /// SSH tunnel host (alias from ~/.ssh/config or host name); empty removes the tunnel
-    /// (SPEC-0108 v4). Keys and the SSH agent are used; no password is ever taken.
-    #[serde(default)]
-    pub ssh_host: Option<String>,
-    /// SSH port, when not the config's.
-    #[serde(default)]
-    pub ssh_port: Option<u16>,
-    /// SSH user, when not the config's.
-    #[serde(default)]
-    pub ssh_user: Option<String>,
-    /// PEM file of the certificate authorities to trust (needs verify-ca or verify-full); empty
-    /// removes it.
-    #[serde(default)]
-    pub ca_file: Option<String>,
-    /// Client certificate: PEM with key_file, or a .p12 bundle (MySQL/MariaDB: .p12 only).
-    #[serde(default)]
-    pub cert_file: Option<String>,
-    /// PEM file of the client key (mode 600, no passphrase).
-    #[serde(default)]
-    pub key_file: Option<String>,
-    /// Consoles and data editors start in automatic commit mode (default true).
-    #[serde(default)]
-    pub auto_commit: Option<bool>,
-    /// SQL run after every connect; empty removes it.
-    #[serde(default)]
-    pub startup_script: Option<String>,
-    /// Seconds allowed for connecting (1–86400; 0 removes the setting).
-    #[serde(default)]
-    pub connect_timeout_secs: Option<u32>,
-    /// Seconds a statement may run before the server ends it (1–86400; 0 removes the setting).
-    #[serde(default)]
-    pub query_timeout_secs: Option<u32>,
-    /// Seconds between TCP keep-alive probes (1–86400; 0 removes the setting).
-    #[serde(default)]
-    pub keep_alive_secs: Option<u32>,
-    /// Schema patterns shown besides the current one (`*` matches anything); empty shows all.
-    #[serde(default)]
-    pub schemas: Option<Vec<String>>,
-    /// Colour: red, orange, yellow, green, blue, violet, gray; empty removes it.
-    #[serde(default)]
-    pub color: Option<String>,
-    /// A note shown in the tree's tooltip; empty removes it.
-    #[serde(default)]
-    pub comment: Option<String>,
-    /// Only check and return the profile without saving (default true).
-    #[serde(default)]
-    pub dry_run: Option<bool>,
-    /// SQLite and DuckDB: create the empty database file before saving (SPEC-0108 v13 behaviour
-    /// 23). Only with dry_run false and the write permission, only inside the workspace (not
-    /// through `..` or a link to outside), never over an existing file, in an existing folder.
-    #[serde(default)]
-    pub create_file: Option<bool>,
-}
-
-impl SaveConnectionArgs {
-    /// The tunnel, TLS files, options, colour and comment of the arguments over `base`
-    /// (SPEC-0108 v4 behaviour 7).
-    fn extras(
-        &self,
-        base: Option<&ferris_idea_database::ConnectionProfile>,
-    ) -> Result<ferris_idea_database::ConnectionExtras, String> {
-        use ferris_idea_database::{ConnectionColor, ConnectionExtras, SshTunnel};
-        let mut e = base.map_or_else(ConnectionExtras::default, |b| {
-            ferris_idea_database::ConnectionForm::from_profile(b).extras
-        });
-        let path = |s: &str| (!s.trim().is_empty()).then(|| std::path::PathBuf::from(s.trim()));
-        if let Some(h) = &self.ssh_host {
-            e.ssh = (!h.trim().is_empty()).then(|| SshTunnel {
-                host: h.trim().to_owned(),
-                port: None,
-                user: None,
-            });
-        }
-        if let Some(ssh) = &mut e.ssh {
-            if self.ssh_port.is_some() {
-                ssh.port = self.ssh_port;
-            }
-            if let Some(u) = &self.ssh_user {
-                ssh.user = (!u.trim().is_empty()).then(|| u.trim().to_owned());
-            }
-        }
-        if let Some(f) = &self.ca_file {
-            e.tls.ca_file = path(f);
-        }
-        if let Some(f) = &self.cert_file {
-            e.tls.cert_file = path(f);
-        }
-        if let Some(f) = &self.key_file {
-            e.tls.key_file = path(f);
-        }
-        let o = &mut e.options;
-        if let Some(a) = self.auto_commit {
-            o.auto_commit = a;
-        }
-        if let Some(s) = &self.startup_script {
-            o.startup_script = (!s.trim().is_empty()).then(|| s.clone());
-        }
-        let secs = |v: u32| (v != 0).then_some(v);
-        if let Some(v) = self.connect_timeout_secs {
-            o.connect_timeout_secs = secs(v);
-        }
-        if let Some(v) = self.query_timeout_secs {
-            o.query_timeout_secs = secs(v);
-        }
-        if let Some(v) = self.keep_alive_secs {
-            o.keep_alive_secs = secs(v);
-        }
-        if let Some(s) = &self.schemas {
-            o.schemas = s.clone();
-        }
-        if let Some(c) = &self.color {
-            e.color = if c.trim().is_empty() {
-                None
-            } else {
-                Some(ConnectionColor::parse(c).ok_or_else(|| {
-                    format!("unknown colour `{c}` (red, orange, yellow, green, blue, violet, gray)")
-                })?)
-            };
-        }
-        if let Some(c) = &self.comment {
-            e.comment = c.trim().to_owned();
-        }
-        Ok(e)
-    }
-}
-
-/// Arguments of `remove_connection` and `test_connection`: the connection by the name every other
-/// database tool uses, or by the older `id` (`SPEC-0108` v11 behaviour 21).
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct ConnectionIdArgs {
-    /// Connection id from `list_connections`.
-    pub connection: Option<String>,
-    /// The same, by its older name.
-    pub id: Option<String>,
-}
-
-impl ConnectionIdArgs {
-    /// The connection named, by either field; neither, or two different ones, is an error.
-    fn connection(&self) -> Result<String, McpError> {
-        match (self.connection.as_deref(), self.id.as_deref()) {
-            (Some(a), Some(b)) if a != b => Err(McpError::invalid_params(
-                format!("`connection` ({a}) and `id` ({b}) name different connections"),
-                None,
-            )),
-            (Some(a), _) | (None, Some(a)) => Ok(a.to_owned()),
-            (None, None) => Err(McpError::invalid_params(
-                "name the connection as `connection` (or `id`): an id from list_connections",
-                None,
-            )),
-        }
-    }
-}
-
-/// Arguments of `list_tables`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct ListTablesArgs {
-    /// Connection name from `list_connections`.
-    pub connection: String,
-    /// Schema from `list_schemas` (default: the current schema).
-    #[serde(default)]
-    pub schema: Option<String>,
-}
-
-/// Arguments of `schema_objects`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct SchemaObjectsArgs {
-    /// Connection name from `list_connections`.
-    pub connection: String,
-    /// Schema from `list_schemas` (default: the current schema).
-    #[serde(default)]
-    pub schema: Option<String>,
-    /// Only objects of this kind, one of the `kinds` the answer names (e.g. `function`).
-    #[serde(default)]
-    pub kind: Option<String>,
-}
-
-/// Arguments of `object_definition`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct ObjectDefinitionArgs {
-    /// Connection name from `list_connections`.
-    pub connection: String,
-    /// Schema from `list_schemas` (default: the current schema).
-    #[serde(default)]
-    pub schema: Option<String>,
-    /// The object's kind as `schema_objects` gives it: `function`, `procedure`, `aggregate`,
-    /// `trigger` or `type`.
-    pub kind: String,
-    /// The object's name.
-    pub name: String,
-    /// A trigger's table, when triggers of several tables share the name.
-    #[serde(default)]
-    pub table: Option<String>,
-    /// A PostgreSQL routine's arguments as `schema_objects` gives them, e.g. `(amount numeric)`,
-    /// when the name is overloaded.
-    #[serde(default)]
-    pub detail: Option<String>,
-}
-
-/// Arguments of `list_schemas` and `sql_console`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct ConnectionArgs {
-    /// Connection name from `list_connections`.
-    pub connection: String,
-}
-
-/// Arguments of `sql_file_data_source`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct SqlFileDataSourceArgs {
-    /// `.sql` file, relative to the workspace.
-    pub path: String,
-    /// Connection name to bind the file to; omitted: only report the binding; empty: remove it.
-    #[serde(default)]
-    pub connection: Option<String>,
-}
-
-/// Arguments of `describe_table`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct DescribeTableArgs {
-    /// Connection name from `list_connections`.
-    pub connection: String,
-    /// Table or view name.
-    pub table: String,
-    /// Schema from `list_schemas`, such as an attached SQLite database (default: the current
-    /// schema).
-    #[serde(default)]
-    pub schema: Option<String>,
-}
-
-/// Arguments of `object_doc`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct ObjectDocArgs {
-    /// Connection name from `list_connections`.
-    pub connection: String,
-    /// Table or view name.
-    pub table: String,
-    /// One of its columns, for the column's documentation.
-    #[serde(default)]
-    pub column: Option<String>,
-}
-
-/// Arguments of `sql_history`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct SqlHistoryArgs {
-    /// Connection name from `list_connections`.
-    pub connection: String,
-    /// Only statements containing this text (case-insensitive).
-    #[serde(default)]
-    pub query: Option<String>,
-    /// At most this many entries, newest first (default 50).
-    #[serde(default)]
-    pub limit: Option<usize>,
-}
-
-/// One column's value filter of `run_sql` (SPEC-0099 v3 behaviour 9).
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct ValueFilterArg {
-    /// Column name as in the result.
-    pub column: String,
-    /// The values to keep; `null` keeps NULL.
-    pub values: Vec<Option<String>>,
-}
-
-/// Arguments of `complete_sql`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct CompleteSqlArgs {
-    /// Connection name from `list_connections`.
-    pub connection: String,
-    /// SQL text being edited.
-    pub sql: String,
-    /// Cursor position as byte offset into `sql`.
-    pub cursor: usize,
-}
-
-/// Arguments of `inspect_sql`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct InspectSqlArgs {
-    /// Connection name from `list_connections`.
-    pub connection: String,
-    /// SQL script to inspect.
-    pub sql: String,
-}
-
-/// Arguments of `edit_table_data`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct EditTableDataArgs {
-    /// Connection name from `list_connections`.
-    pub connection: String,
-    /// Table name.
-    pub table: String,
-    /// Changes in order.
-    pub changes: Vec<ChangeArg>,
-    /// Apply the changes in one transaction (default: only return the SQL).
-    pub apply: Option<bool>,
-}
-
-/// One change of `edit_table_data`. Values are strings, numbers, booleans or null.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-#[serde(tag = "kind", rename_all = "lowercase")]
-pub enum ChangeArg {
-    /// Change cells of one row.
-    Update {
-        /// The row as loaded: key columns and the old values of the changed columns.
-        row: BTreeMap<String, serde_json::Value>,
-        /// New values by column.
-        set: BTreeMap<String, serde_json::Value>,
-    },
-    /// Add a row; columns left out get their defaults.
-    Insert {
-        /// Values by column.
-        values: BTreeMap<String, serde_json::Value>,
-    },
-    /// Delete one row.
-    Delete {
-        /// The row as loaded: key columns and any values to check before deleting.
-        row: BTreeMap<String, serde_json::Value>,
-    },
-}
-
-/// Arguments of `generate_ddl`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct GenerateDdlArgs {
-    /// Connection name from `list_connections`.
-    pub connection: String,
-    /// Tables to include (default: all tables).
-    pub tables: Option<Vec<String>>,
-}
-
-/// Arguments of `compare_schemas`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct CompareSchemasArgs {
-    /// Connection whose schema is the desired state.
-    pub source: String,
-    /// Connection whose schema is to be changed; may be `source` with another `target_schema`.
-    pub target: String,
-    /// Schema of `source` to compare (default: its current schema). PostgreSQL, DuckDB, MySQL and
-    /// MariaDB only.
-    pub source_schema: Option<String>,
-    /// Schema of `target` to change (default: its current schema); `script` then starts by making it
-    /// current. PostgreSQL, DuckDB, MySQL and MariaDB only.
-    pub target_schema: Option<String>,
-    /// Put destructive statements (dropping tables, columns or views, converting types) into
-    /// `script` too (default false: they are listed but left out).
-    pub include_destructive: Option<bool>,
-    /// One table or view of the source to compare alone (SPEC-0110 v12 behaviour 18); give
-    /// `target_object` with it.
-    pub source_object: Option<String>,
-    /// The table or view of the target it is compared with; the statements change it in place.
-    pub target_object: Option<String>,
-}
-
-/// Arguments of `rename_sql_object`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct RenameSqlObjectArgs {
-    /// Connection name from `list_connections`.
-    pub connection: String,
-    /// Table or view to rename, or whose column to rename (not needed for `index` or `routine`).
-    #[serde(default)]
-    pub table: String,
-    /// Column to rename (default: rename the table).
-    pub column: Option<String>,
-    /// Index to rename instead (SPEC-0164).
-    pub index: Option<String>,
-    /// Function or procedure to rename instead (SPEC-0164).
-    pub routine: Option<String>,
-    /// Sequence to rename instead (SPEC-0164 v3).
-    pub sequence: Option<String>,
-    /// Named constraint of `table` to rename instead (SPEC-0164 v3).
-    pub constraint: Option<String>,
-    /// New name.
-    pub new_name: String,
-    /// SQL text to rewrite (default: all `.sql` files of the workspace).
-    pub sql: Option<String>,
-    /// Run the ALTER TABLE statement and then write the workspace's `.sql` files (default false;
-    /// needs the `modify-schema` permission; not with `sql`).
-    pub apply: Option<bool>,
-    /// With `apply`: also change files of another dialect (default false; SPEC-0019 v2).
-    pub include_other_dialects: Option<bool>,
-    /// With `apply`: also rename the offered constraints and indexes whose names embed the old
-    /// name (default true; SPEC-0019 v2).
-    pub rename_derived: Option<bool>,
-    /// With `apply`: indexes into `outside_project` of the preview to change too: `.sql` files
-    /// that are not the project's own sources (a virtual environment, build output, excluded or
-    /// ignored files). None by default; a file of another dialect also needs
-    /// `include_other_dialects` (SPEC-0019 v4 behaviour 12).
-    pub include_outside: Option<Vec<usize>>,
-}
-
-/// Arguments of `change_column_type`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct ChangeColumnTypeArgs {
-    /// Connection name from `list_connections`.
-    pub connection: String,
-    /// Table of the column.
-    pub table: String,
-    /// The column.
-    pub column: String,
-    /// New type, e.g. `bigint` or `varchar(200)`.
-    pub new_type: String,
-    /// Run the statement (default false; needs the `modify-schema` permission).
-    pub apply: Option<bool>,
-}
-
-/// Arguments of `sql_refactorings_at`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct SqlRefactoringsAtArgs {
-    /// Connection name from `list_connections`.
-    pub connection: String,
-    /// SQL text.
-    pub sql: String,
-    /// 0-based line of the caret.
-    pub line: usize,
-    /// 0-based column (in characters) of the caret.
-    pub column: usize,
-}
-
-/// Arguments of `explain_sql`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct ExplainSqlArgs {
-    /// Connection name from `list_connections`.
-    pub connection: String,
-    /// Exactly one statement.
-    pub sql: String,
-    /// Run the statement and measure it (default false). Data changes are rolled back.
-    pub analyze: Option<bool>,
-}
-
-/// Arguments of `export_data`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct ExportDataArgs {
-    /// Connection name from `list_connections`.
-    pub connection: String,
-    /// One reading statement, e.g. `select * from item`.
-    pub sql: String,
-    /// `csv`, `tsv`, `psv`, `json`, `markdown`, `html`, `xml`, `sql-insert`, `sql-update` or
-    /// `where-clause`.
-    pub format: String,
-    /// Table name for `sql-insert` and `sql-update`.
-    pub table: Option<String>,
-    /// Key columns for `sql-update` (default: the first column).
-    pub key: Option<Vec<String>>,
-    /// Write column names first (default true; csv, tsv, psv, markdown, html).
-    pub header: Option<bool>,
-}
-
-/// Arguments of `read_table_data`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct ReadTableDataArgs {
-    /// Connection name from `list_connections`.
-    pub connection: String,
-    /// Table or view of the connection's current schema.
-    pub table: String,
-    /// Body of the WHERE clause, e.g. `qty > 5`.
-    pub r#where: Option<String>,
-    /// Body of the ORDER BY clause, e.g. `name desc` (default: the table's key).
-    pub order_by: Option<String>,
-    /// 0-based page of 500 rows (default 0).
-    pub page: Option<usize>,
-}
-
-/// Arguments of `copy_table`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct CopyTableArgs {
-    /// Connection name from `list_connections`.
-    pub connection: String,
-    /// Table to copy, in the connection's current schema.
-    pub table: String,
-    /// Target schema (default: the same schema).
-    pub target_schema: Option<String>,
-    /// Target table (default `<table>_copy` in the same schema, else the same name).
-    pub target_table: Option<String>,
-    /// Keep the primary key (default true).
-    pub primary_key: Option<bool>,
-    /// Keep unique constraints (default true).
-    pub unique: Option<bool>,
-    /// Keep NOT NULL (default true).
-    pub not_null: Option<bool>,
-    /// Keep defaults (default true).
-    pub defaults: Option<bool>,
-    /// Keep CHECK constraints (default true).
-    pub checks: Option<bool>,
-    /// Add foreign keys to the same referenced tables (default false).
-    pub foreign_keys: Option<bool>,
-    /// Copy the rows (default true).
-    pub rows: Option<bool>,
-    /// Run the copy (default false: only return the statements).
-    pub apply: Option<bool>,
-}
-
-/// Arguments of `er_diagram`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct ErDiagramArgs {
-    /// Connection name from `list_connections`.
-    pub connection: String,
-    /// Tables to start from (default: all tables).
-    pub tables: Option<Vec<String>>,
-    /// Also include tables up to this many foreign keys away (default 0).
-    pub depth: Option<usize>,
-    /// `mermaid` (default), `plantuml`, `dot`, `svg`, `png`, `graphml` (yEd), `drawio` (draw.io),
-    /// `layout` or `json`.
-    pub format: Option<String>,
-    /// Leave views out (default false: views and what they use are included).
-    pub without_views: Option<bool>,
-    /// `png`: scale factor 1–4 (default 2).
-    pub scale: Option<f32>,
-    /// `png`: workspace-relative file to write (required for `png`).
-    pub path: Option<String>,
-    /// `layout`, `svg`, `png`, `graphml`, `drawio`: table → [x, y] to move boxes to, as dragging
-    /// does in the window.
-    pub positions: Option<std::collections::BTreeMap<String, [f32; 2]>>,
-    /// `layout`: width and height of the visible area, for the fit zoom.
-    pub viewport: Option<[f32; 2]>,
-}
-
 /// Arguments of `declaration_marks` (`file_diagnostics` had them up to `SPEC-0023` v4).
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct FileDiagnosticsArgs {
-    /// Workspace-relative file path.
+    /// Workspace-relative path.
     pub path: String,
     /// Seconds to wait for the language server (default 30, at most 120).
     pub timeout_seconds: Option<u64>,
-    /// Only findings of this severity or a more severe one: `error`, `warning`, `information` or
-    /// `hint` (default: all).
+    /// At least this severity: `error`, `warning`, `information` or `hint` (default: all).
     pub min_severity: Option<String>,
 }
 
 /// Arguments of `usage_counts` (`SPEC-0292` v8 behaviour 17).
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct UsageCountsArgs {
-    /// Workspace-relative file path.
+    /// Workspace-relative path.
     pub path: String,
-    /// Seconds the counting may take (default 60, at most 120); what is counted by then is
-    /// answered with `complete` false.
+    /// Default 60, at most 120; what is counted by then is answered with `complete` false.
     pub timeout_seconds: Option<u64>,
-    /// Count only the declarations from this 0-based line on (with or without `to_line`).
+    /// Only declarations from this 0-based line on.
     pub from_line: Option<u64>,
     /// Count only the declarations up to this 0-based line, inclusive.
     pub to_line: Option<u64>,
@@ -2586,40 +1093,38 @@ pub struct UsageCountsArgs {
 /// Arguments of `file_diagnostics` (`SPEC-0023` v5: one file or several).
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct DiagnosticsArgs {
-    /// Workspace-relative file path (one file; give this or `paths`).
+    /// Workspace-relative path (one file; give this or `paths`).
     #[serde(default)]
     pub path: Option<String>,
     /// Several workspace-relative file paths, at most 50 (`SPEC-0023` v5): one result per file,
     /// each with its `diagnostics` or its `error`. Give this or `path`.
     #[serde(default)]
     pub paths: Option<Vec<String>>,
-    /// Seconds to wait for the language server (default 30, at most 120); with `paths`, for each
-    /// language server.
+    /// Seconds to wait per language server (default 30, at most 120).
     pub timeout_seconds: Option<u64>,
-    /// Only findings of this severity or a more severe one: `error`, `warning`, `information` or
-    /// `hint` (default: all).
+    /// At least this severity: `error`, `warning`, `information` or `hint` (default: all).
     pub min_severity: Option<String>,
 }
 
 /// A position in a workspace file (0-based line and character, characters as Unicode scalar values).
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct PositionArgs {
-    /// Workspace-relative file path.
+    /// Workspace-relative path.
     pub path: String,
     /// 0-based line.
     pub line: u64,
-    /// 0-based character (Unicode scalar values).
+    /// 0-based character (Unicode scalars).
     pub character: u64,
 }
 
 /// Arguments of `call_hierarchy`.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct CallHierarchyArgs {
-    /// Workspace-relative file path.
+    /// Workspace-relative path.
     pub path: String,
     /// 0-based line.
     pub line: u64,
-    /// 0-based character (Unicode scalar values).
+    /// 0-based character (Unicode scalars).
     pub character: u64,
     /// `callers` (who calls the function) or `callees` (what it calls).
     pub direction: String,
@@ -2630,28 +1135,28 @@ pub struct CallHierarchyArgs {
 /// Arguments of `extract_interface` and `extract_superclass` (`SPEC-0320`).
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct ExtractClassArgs {
-    /// Workspace-relative file path.
+    /// Workspace-relative path.
     pub path: String,
     /// 0-based line.
     pub line: u64,
-    /// 0-based character (Unicode scalar values).
+    /// 0-based character (Unicode scalars).
     pub character: u64,
     /// The name of the new type.
     pub name: String,
     /// Names of the chosen members (see `class_members`).
     pub members: Vec<String>,
-    /// Only report the edits (default true).
+    /// Dry run (default true).
     pub dry_run: Option<bool>,
 }
 
 /// Arguments of `pull_members_up` (`SPEC-0320`).
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct PullMembersArgs {
-    /// Workspace-relative file path.
+    /// Workspace-relative path.
     pub path: String,
     /// 0-based line.
     pub line: u64,
-    /// 0-based character (Unicode scalar values).
+    /// 0-based character (Unicode scalars).
     pub character: u64,
     /// The direct supertype to pull into; may be left out when there is only one.
     pub target: Option<String>,
@@ -2659,7 +1164,7 @@ pub struct PullMembersArgs {
     pub members: Vec<String>,
     /// Declare them abstract in the target and keep the implementations (default false).
     pub r#abstract: Option<bool>,
-    /// Only report the edits (default true).
+    /// Dry run (default true).
     pub dry_run: Option<bool>,
 }
 
@@ -2670,10 +1175,10 @@ pub struct TypeHierarchyArgs {
     pub path: String,
     /// 0-based line.
     pub line: u64,
-    /// 0-based character (Unicode scalar values).
+    /// 0-based character (Unicode scalars).
     pub character: u64,
-    /// `class` (default: superclass chain down to the type, then its subtypes), `supertypes` or
-    /// `subtypes`.
+    /// `class` (default), `supertypes` or `subtypes`. `class` is the superclass chain down to the
+    /// type, then its subtypes.
     pub direction: Option<String>,
 }
 
@@ -2686,9 +1191,9 @@ pub struct OverrideMethodsArgs {
     pub line: u64,
     /// 0-based character in the line.
     pub character: u64,
-    /// Names of the methods to add (`name` or `name(Type, …)` as listed); empty only lists.
+    /// Methods to add (`name` or `name(Type, …)`); empty only lists.
     pub add: Option<Vec<String>>,
-    /// With `add`: only return the edits and the new text (default true); false writes the file.
+    /// With `add`: dry run (default true); false writes the file.
     pub dry_run: Option<bool>,
 }
 
@@ -2704,18 +1209,18 @@ pub struct SurroundWithArgs {
     /// `if`, `if_else`, `while`, `do_while`, `for`, `try_catch`, `try_finally`,
     /// `try_catch_finally`, `synchronized`, `runnable` or `braces`.
     pub kind: String,
-    /// Only return the new text (default true); false writes the file.
+    /// Dry run (default true); false writes the file.
     pub dry_run: Option<bool>,
 }
 
 /// Arguments of `find_symbol_locations`.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct SymbolLocationsArgs {
-    /// Workspace-relative file path.
+    /// Workspace-relative path.
     pub path: String,
     /// 0-based line.
     pub line: u64,
-    /// 0-based character (Unicode scalar values).
+    /// 0-based character (Unicode scalars).
     pub character: u64,
     /// `definition`, `references`, `type_definition` or `implementation`.
     pub kind: String,
@@ -2724,16 +1229,15 @@ pub struct SymbolLocationsArgs {
 /// Arguments of `find_usages` (`SPEC-0293` behaviour 12).
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct FindUsagesArgs {
-    /// Workspace-relative file path.
+    /// Workspace-relative path.
     pub path: String,
     /// 0-based line.
     pub line: u64,
-    /// 0-based character (Unicode scalar values).
+    /// 0-based character (Unicode scalars).
     pub character: u64,
-    /// Seconds the search may take, 1–60 (default 20); after that the text occurrences are given.
+    /// Seconds for the search, 1–60 (default 20); then the text occurrences are given.
     pub timeout_s: Option<u64>,
-    /// Only the usages in the file of the position, as Find Usages in File (`SPEC-0293` v7
-    /// behaviour 19); default false.
+    /// Only the usages in the file of the position (default false) (`SPEC-0293` v7 behaviour 19).
     pub in_file: Option<bool>,
 }
 
@@ -2750,32 +1254,31 @@ const COMPLETE_CODE_ASKED: usize = 5000;
 /// Arguments of `complete_code`.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct CompleteCodeArgs {
-    /// Workspace-relative file path.
+    /// Workspace-relative path.
     pub path: String,
     /// 0-based line.
     pub line: u64,
-    /// 0-based character (Unicode scalar values).
+    /// 0-based character (Unicode scalars).
     pub character: u64,
     /// Most items returned on this page (default 50, at most 500).
     pub limit: Option<usize>,
-    /// Matching items to skip, for the next page: the `next_offset` of the previous answer
-    /// (`SPEC-0072` v18 behaviour 55; default 0).
+    /// For the next page: the previous answer's `next_offset` (default 0) (`SPEC-0072` v18
+    /// behaviour 55).
     pub offset: Option<usize>,
-    /// Resolve the returned items that came without signature and type, filling them in from
-    /// the server's detail (`SPEC-0072` v8 behaviour 28; TypeScript, Python). Left out, Python
-    /// files are resolved for up to 500 ms and get the `origin` of members (`SPEC-0072` v10
-    /// behaviour 46); `true` resolves every returned item, `false` none.
+    /// Fill in missing signatures and types (TypeScript, Python). Left out, Python files are
+    /// resolved for up to 500 ms and get the `origin` of members; `true` resolves every returned
+    /// item, `false` none (`SPEC-0072` v8 behaviour 28).
     pub details: Option<bool>,
 }
 
 /// Arguments of `smart_complete_code`.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct SmartCompleteCodeArgs {
-    /// Workspace-relative file path.
+    /// Workspace-relative path.
     pub path: String,
     /// 0-based line.
     pub line: u64,
-    /// 0-based character (Unicode scalar values).
+    /// 0-based character (Unicode scalars).
     pub character: u64,
     /// Most items returned (default 50).
     pub limit: Option<usize>,
@@ -2788,24 +1291,23 @@ pub struct SuggestNamesArgs {
     pub expression: Option<String>,
     /// Its type, e.g. `List<String>`, if known.
     pub type_name: Option<String>,
-    /// Name one element of the expression (a loop variable) instead of the value itself.
+    /// Name one element (a loop variable) instead of the value.
     pub element: Option<bool>,
 }
 
 /// Arguments of `document_symbols`.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct DocumentSymbolsArgs {
-    /// Workspace-relative file path.
+    /// Workspace-relative path.
     pub path: String,
-    /// The File Structure popup's view (`SPEC-0079` v4): no package symbols, ordered by kind and
-    /// name below each parent, anonymous classes and lambdas left out unless asked for.
+    /// As the File Structure popup shows it. That is no package symbols, ordered by kind and name
+    /// below each parent, anonymous classes and lambdas left out unless asked for (`SPEC-0079` v4).
     pub structure: Option<bool>,
     /// With `structure`: keep anonymous classes.
     pub anonymous: Option<bool>,
     /// With `structure`: keep lambdas.
     pub lambdas: Option<bool>,
-    /// Add the members each type inherits from supertypes in project files, with
-    /// `inherited_from` and `path`.
+    /// Add inherited members of project supertypes.
     pub inherited: Option<bool>,
 }
 
@@ -2841,17 +1343,16 @@ pub struct EditorActionArgs {
     /// For `expand_all_to_level` and `expand_to_level`: the level, 1–5; for `unwrap`: which block,
     /// 1 = the innermost (default 1).
     pub level: Option<usize>,
-    /// For `type`: overwrite mode — the text replaces as many characters after each caret as it
-    /// has itself, up to the line end, and may be longer than one character (default false).
+    /// For `type`: overwrite mode (default false). The text takes the place of as many characters
+    /// after each caret as it has itself, up to the line end.
     pub overwrite: Option<bool>,
     /// For `context_info`: the first line in view, 1-based (default 1).
     pub first_visible_line: Option<usize>,
-    /// For `context_info`: the line a previous call returned, to go on outwards from it.
+    /// For `context_info`: the line a previous call returned, to go on outwards.
     pub shown_line: Option<usize>,
-    /// Columns a tab advances to, for `indents_to_spaces` and `indents_to_tabs`, 1–32
-    /// (default 4).
+    /// Columns per tab for `indents_to_spaces` and `indents_to_tabs`, 1–32 (default 4).
     pub tab_size: Option<usize>,
-    /// How often `expand_word` or `expand_word_backward` is used in a row, 1–100 (default 1).
+    /// Repeats of `expand_word` or `expand_word_backward`, 1–100 (default 1).
     pub count: Option<usize>,
     /// Carets and selections.
     pub carets: Vec<CaretArg>,
@@ -2883,7 +1384,7 @@ pub struct ColumnEditArgs {
 /// Arguments of `preview_multi_caret_edit`.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct MultiCaretEditArgs {
-    /// Workspace-relative file path.
+    /// Workspace-relative path.
     pub path: String,
     /// Text whose occurrences get a caret each (exact, case-sensitive).
     pub occurrence: String,
@@ -2894,7 +1395,7 @@ pub struct MultiCaretEditArgs {
 /// Arguments of `highlight_file`.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct HighlightFileArgs {
-    /// Workspace-relative file path.
+    /// Workspace-relative path.
     pub path: String,
     /// First 0-based line (default 0).
     pub start_line: Option<usize>,
@@ -2972,15 +1473,14 @@ pub struct SearchInFilesArgs {
     pub file_mask: Option<String>,
     /// Most matches returned (default 1000).
     pub max_matches: Option<usize>,
-    /// Only files below this workspace-relative folder or file (the Directory scope of Find in
-    /// Files, SPEC-0066 v3). A folder that is not the project's own, such as `.venv/lib`, is
-    /// searched completely because it is named (SPEC-0029 v2 behaviour 8).
+    /// Only below this workspace-relative folder or file. A folder that is not the project's own,
+    /// such as `.venv/lib`, is searched completely because it is named (SPEC-0066 v3).
     pub directory: Option<String>,
     /// Where to look: `anywhere` (default), `in_comments`, `in_strings`, `except_comments`,
     /// `except_strings` or `except_comments_and_strings` (SPEC-0066 v3 behaviour 11).
     pub context: Option<String>,
-    /// Also search what is not the project's own sources: virtual environments, installed
-    /// dependencies, build output, ignored files (default false; SPEC-0029 v2 behaviour 8).
+    /// Also virtual environments, dependencies, build output and ignored files (default false)
+    /// (SPEC-0029 v2 behaviour 8).
     pub include_non_project: Option<bool>,
 }
 
@@ -3001,16 +1501,15 @@ pub struct ReplacePreviewArgs {
     pub file_mask: Option<String>,
     /// Only files below this workspace-relative folder or file.
     pub directory: Option<String>,
-    /// Also replace in files that are not the project's own sources: virtual environments,
-    /// installed dependencies, build output, ignored files (default false; SPEC-0029 v2
-    /// behaviour 9). Without it such files are listed under `not_changed`.
+    /// Also virtual environments, dependencies, build output and ignored files (default false:
+    /// listed under `not_changed`) (SPEC-0029 v2 behaviour 9).
     pub include_non_project: Option<bool>,
 }
 
 /// Arguments of `folding_ranges`.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct FoldingRangesArgs {
-    /// Workspace-relative file path.
+    /// Workspace-relative path.
     pub path: String,
 }
 
@@ -3030,415 +1529,17 @@ pub struct SearchEverywhereArgs {
     pub whole_words: Option<bool>,
     /// Text category: the query is a regular expression (default false).
     pub regex: Option<bool>,
-    /// Files category: also virtual environments, installed dependencies, build output and files
-    /// ignored by Git (default false: only the project's own sources).
+    /// Files: also virtual environments, dependencies, build output and ignored files (default
+    /// false).
     pub include_non_project: Option<bool>,
-}
-
-/// Arguments of `git_log`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct GitLogArgs {
-    /// Most commits returned, newest first (default 50).
-    pub limit: Option<usize>,
-    /// Also the commits of every other local and remote branch and of tags, as the Git log tool
-    /// window lists them (default false: HEAD only).
-    pub all: Option<bool>,
-    /// Only the commits reachable from this branch, remote branch, tag or revision, as choosing it
-    /// in the branches pane shows them (overrides `all`).
-    pub branch: Option<String>,
-    /// Only commits by this author (name, exact), as the filter bar's user filter.
-    pub author: Option<String>,
-    /// Only commits at or after this time (seconds since the epoch).
-    pub since: Option<i64>,
-    /// Only commits at or before this time (seconds since the epoch).
-    pub until: Option<i64>,
-    /// Only commits that change one of these repository-relative files or folders.
-    pub paths: Option<Vec<String>>,
-    /// Text in the subject, author or e-mail, or the start of the hash.
-    pub text: Option<String>,
-    /// `text` is a regular expression (no hash match).
-    pub regex: Option<bool>,
-    /// Case matters in `text` (default false).
-    pub case_sensitive: Option<bool>,
-}
-
-/// Arguments of `git_show`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct GitShowArgs {
-    /// Commit: full or short id, branch, tag or an expression such as `HEAD~1` (default HEAD).
-    pub commit: Option<String>,
-    /// Repository-relative path of a changed file (as in `changes`): also return its `rows`, the
-    /// file before and after the commit side by side.
-    pub path: Option<String>,
-}
-
-/// Arguments of `git_blame` (`SPEC-0277` behaviour 12).
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct GitBlameArgs {
-    /// Workspace-relative file path.
-    pub path: String,
-    /// First line to return (1-based, inclusive; default 1).
-    pub start_line: Option<usize>,
-    /// Last line to return (1-based, inclusive; default the last line).
-    pub end_line: Option<usize>,
-}
-
-/// Arguments of `git_diff`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct GitDiffViewArgs {
-    /// Workspace-relative file path.
-    pub path: String,
-    /// Also return `rows`: HEAD and working-tree lines side by side, as the diff viewer shows them,
-    /// with `left_words`/`right_words` (char ranges of changed words, SPEC-0084 v2).
-    pub side_by_side: Option<bool>,
-    /// Also return `unified`: the rows of the unified view (kind, old, new, text; SPEC-0084 v2).
-    pub unified: Option<bool>,
-    /// Compare the working copy with this branch, tag or commit instead of HEAD (SPEC-0084 v2).
-    pub revision: Option<String>,
 }
 
 /// Arguments of `goto_test`, `related_files` (`SPEC-0071` v10 behaviour 18) and `document_colors`
 /// (`SPEC-0042` v27 behaviour 48).
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct RelatedFileArgs {
-    /// Workspace-relative file path.
+    /// Workspace-relative path.
     pub path: String,
-}
-
-/// Arguments of `git_line_change` (`SPEC-0064` v3 behaviour 10).
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct GitLineChangeArgs {
-    /// Workspace-relative file path.
-    pub path: String,
-    /// A 1-based line of the change to act on (a deletion: the line below it).
-    pub line: Option<usize>,
-    /// `rollback` (take the change back in the file) or `commit` (commit only this change);
-    /// without it the file's changes are listed.
-    pub action: Option<String>,
-    /// Commit message, for `commit`.
-    pub message: Option<String>,
-    /// Default true: only say what would happen.
-    pub dry_run: Option<bool>,
-}
-
-/// Arguments of `git_commit`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct GitCommitArgs {
-    /// Commit message. Needed for a commit; left out with `message_history`.
-    #[serde(default)]
-    pub message: String,
-    /// Workspace-relative files to commit (their working-tree state). Left out with
-    /// `message_history`.
-    #[serde(default)]
-    pub paths: Vec<String>,
-    /// Commit nothing and list the commit messages used in the Commit tool window of this
-    /// project, newest first (default false; `SPEC-0063` v10 behaviour 22). Read only.
-    #[serde(default)]
-    pub message_history: Option<bool>,
-    /// Only report what would be committed (default true).
-    pub dry_run: Option<bool>,
-    /// Skip the `pre-commit` and `commit-msg` hooks, as `git commit --no-verify` (default false).
-    #[serde(default)]
-    pub no_verify: Option<bool>,
-    /// Replace the last commit instead of adding one, as `git commit --amend` (default false);
-    /// `paths` may then be empty to change only the message.
-    #[serde(default)]
-    pub amend: Option<bool>,
-    /// Author as `Name <email>` (default: the configured identity, or the amended commit's author).
-    #[serde(default)]
-    pub author: Option<String>,
-}
-
-/// Arguments of `git_rollback`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct GitRollbackArgs {
-    /// Workspace-relative files to roll back to HEAD.
-    pub paths: Vec<String>,
-    /// Also delete the local copies of files added since HEAD (default false: they stay on disk,
-    /// unversioned).
-    #[serde(default)]
-    pub delete_added: Option<bool>,
-    /// Only report what would happen (default true).
-    pub dry_run: Option<bool>,
-}
-
-/// Arguments of `git_branch_action`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct GitBranchActionArgs {
-    /// `delete` (a local branch merged into HEAD), `rename` (to `new_name`), `checkout_revision`
-    /// (a tag or any revision as a detached HEAD), `checkout_and_rebase` (check out `name` and
-    /// rebase it onto `onto`), `is_merged`, `compare` (the commits `name` has and HEAD lacks,
-    /// `ahead`, and the other way round, `behind`) or `diff-worktree` (the files that differ
-    /// between `name` and the working tree; with `path` the diff rows).
-    pub action: String,
-    /// Branch, tag or revision.
-    pub name: String,
-    /// New name for `rename`.
-    #[serde(default)]
-    pub new_name: Option<String>,
-    /// Base for `checkout_and_rebase` (default: the current branch).
-    #[serde(default)]
-    pub onto: Option<String>,
-    /// For `diff-worktree`: the diff rows of this file (branch left, working copy right) instead
-    /// of the changed files.
-    #[serde(default)]
-    pub path: Option<String>,
-    /// Only check and report, change nothing (default true).
-    #[serde(default)]
-    pub dry_run: Option<bool>,
-}
-
-/// Arguments of `git_branch_favorite`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct GitBranchFavoriteArgs {
-    /// Branch name as `git_branches` lists it (`main`, `feature/x`, `origin/main`).
-    pub name: String,
-    /// `true` marks, `false` unmarks; left out, the mark is toggled.
-    #[serde(default)]
-    pub favorite: Option<bool>,
-    /// The remote-tracking branch `name` rather than a local branch of the same name (default:
-    /// the local branch when one exists).
-    #[serde(default)]
-    pub remote: Option<bool>,
-}
-
-/// Arguments of `git_create_branch`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct GitCreateBranchArgs {
-    /// New branch name, e.g. `feature/login`.
-    pub name: String,
-    /// Start revision (default HEAD).
-    pub start: Option<String>,
-}
-
-/// Arguments of `git_switch_branch`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct GitSwitchBranchArgs {
-    /// Local branch to switch to.
-    pub name: String,
-    /// Only report the files that would change and conflicts (default true).
-    pub dry_run: Option<bool>,
-    /// Put local changes in the way aside in a stash and bring them back afterwards (needs
-    /// dry_run=false).
-    #[serde(default)]
-    pub smart: Option<bool>,
-}
-
-/// Arguments of `git_merge`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct GitMergeArgs {
-    /// Branch or revision to merge into the current branch.
-    pub source: String,
-    /// Only report kind, changes and conflicts (default true).
-    pub dry_run: Option<bool>,
-    /// Let a conflicting merge stop in the merging state for `git_conflicts` and `git_rebase`
-    /// continue/abort, as the `git` program does (needs dry_run=false).
-    #[serde(default)]
-    pub allow_conflicts: Option<bool>,
-    /// Put local changes in the way aside and bring them back once the merge is done (implies
-    /// allow_conflicts; needs dry_run=false).
-    #[serde(default)]
-    pub smart: Option<bool>,
-}
-
-/// Arguments of `git_stash`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct GitStashArgs {
-    /// `list` (default), `push`, `apply`, `pop`, `drop` or `show` (the files a stash changes).
-    #[serde(default)]
-    pub action: Option<String>,
-    /// Stash position for `apply`, `pop`, `drop` and `show` (0 is the newest; default 0).
-    #[serde(default)]
-    pub index: Option<usize>,
-    /// Message of a new stash (`push`).
-    #[serde(default)]
-    pub message: Option<String>,
-    /// Stash untracked files too (`push`, default false).
-    #[serde(default)]
-    pub include_untracked: Option<bool>,
-    /// Leave the staged changes in the index (`push`, default false).
-    #[serde(default)]
-    pub keep_index: Option<bool>,
-}
-
-/// Arguments of `git_commit_action` (`SPEC-0086` v7 behaviour 13).
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct GitCommitActionArgs {
-    /// The commit (hash, branch, tag or other revision).
-    pub commit: String,
-    /// The entry to run: copy-patch, cherry-pick, checkout, show-repository, compare-local,
-    /// reset, revert, undo, edit-message, fixup, squash, drop, push-up-to, new-branch, new-tag.
-    /// Omit to list the commit menu's entries with their state.
-    #[serde(default)]
-    pub action: Option<String>,
-    /// For `show-repository`: return this file's text at the commit; for `compare-local`: the
-    /// diff rows of this file (commit left, working copy right).
-    #[serde(default)]
-    pub path: Option<String>,
-    /// For `fixup` and `squash`: the files to commit (repository-relative).
-    #[serde(default)]
-    pub paths: Option<Vec<String>>,
-    /// For `fixup` and `squash`: only list what would be committed (default true).
-    #[serde(default)]
-    pub dry_run: Option<bool>,
-    /// For `reset`: soft, mixed (default), hard or keep.
-    #[serde(default)]
-    pub mode: Option<String>,
-    /// For `new-branch` and `new-tag`: the name; for `push-up-to`: the remote branch (default:
-    /// the current branch's name).
-    #[serde(default)]
-    pub name: Option<String>,
-    /// For `edit-message`: the new message.
-    #[serde(default)]
-    pub message: Option<String>,
-}
-
-/// Arguments of `git_cherry_pick`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct GitCherryPickArgs {
-    /// Commit to apply onto the current branch (hash, branch or other revision).
-    pub rev: String,
-    /// Only show the commit that would be applied (default true).
-    #[serde(default)]
-    pub dry_run: Option<bool>,
-}
-
-/// Arguments of `git_rebase`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct GitRebaseArgs {
-    /// Branch or revision to replay the current branch onto; omit with `action`.
-    #[serde(default)]
-    pub onto: Option<String>,
-    /// `continue`, `abort` or `skip` the stopped rebase, cherry-pick or merge instead of starting
-    /// one (`skip` only for a rebase or cherry-pick).
-    #[serde(default)]
-    pub action: Option<String>,
-    /// Only list the commits that would be replayed (default true; ignored with `action`).
-    #[serde(default)]
-    pub dry_run: Option<bool>,
-    /// Interactive rebase (`SPEC-0145`): the dry run returns the todo list, oldest first; with
-    /// `todo` and dry_run=false it runs.
-    #[serde(default)]
-    pub interactive: Option<bool>,
-    /// The commits since `onto` in the new order, each exactly once, with an action.
-    #[serde(default)]
-    pub todo: Option<Vec<RebaseTodoArg>>,
-}
-
-/// One line of an interactive rebase.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct RebaseTodoArg {
-    /// `pick`, `reword`, `squash`, `fixup` or `drop`.
-    pub action: String,
-    /// Commit id (full, as the dry run returns it).
-    pub id: String,
-    /// New message for `reword`.
-    #[serde(default)]
-    pub message: Option<String>,
-}
-
-/// Arguments of `git_fetch`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct GitFetchArgs {
-    /// Remote to fetch (default: all remotes; required with `vault`).
-    pub remote: Option<String>,
-    /// Vault handle (`vlt_…`, use `git`), see the description (`SPEC-0353` behaviour 12c).
-    #[serde(default)]
-    pub vault: Option<String>,
-}
-
-/// Arguments of `clone_repository`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct CloneRepositoryArgs {
-    /// The repository's address: `https://host/path` or `ssh://host/path` / `user@host:path`,
-    /// never with a password or token.
-    pub url: String,
-    /// The folder the clone goes in (absolute): the workspace's parent folder (default) or a
-    /// folder inside the workspace.
-    pub location: Option<String>,
-    /// The new folder's name (default: the repository's name).
-    pub name: Option<String>,
-    /// Only check and show what would be cloned where (default true).
-    pub dry_run: Option<bool>,
-    /// Seconds before the clone is ended (default 600, at most 3600).
-    pub timeout_s: Option<u64>,
-    /// A vault handle (`vlt_…`, use `git`) whose value Git gets as the password for the HTTPS
-    /// address; asked of the person first, never shown to you and never kept in the clone
-    /// (`SPEC-0353` behaviour 12d).
-    #[serde(default)]
-    pub vault: Option<String>,
-}
-
-/// Arguments of `new_project`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct NewProjectArgs {
-    /// The new project folder's name.
-    pub name: String,
-    /// The folder it goes in (absolute): the workspace's parent folder (default) or a folder
-    /// inside the workspace.
-    pub location: Option<String>,
-    /// Run `git init` in it (default false).
-    pub git_init: Option<bool>,
-    /// Only check and show the folder (default true).
-    pub dry_run: Option<bool>,
-}
-
-/// Arguments of `git_pull`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct GitPullArgs {
-    /// Only preview the merge against the last fetched upstream, without network (default true).
-    pub dry_run: Option<bool>,
-    /// Rebase the current branch onto its upstream instead of merging, stashing local changes
-    /// around it (default false).
-    pub rebase: Option<bool>,
-    /// Reset the current branch to its upstream instead, giving up its own commits (listed in
-    /// `dropped`; the dry run lists them as of the last fetch) and keeping local changes
-    /// (default false).
-    #[serde(default)]
-    pub reset: Option<bool>,
-    /// Vault handle (`vlt_…`, use `git`), see the description (`SPEC-0353` behaviour 12c).
-    #[serde(default)]
-    pub vault: Option<String>,
-}
-
-/// Arguments of `git_push`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct GitPushArgs {
-    /// Local branch (default: the current one).
-    pub branch: Option<String>,
-    /// Remote (default: the branch's upstream remote, else `origin`).
-    pub remote: Option<String>,
-    /// Record the pushed branch as upstream.
-    pub set_upstream: Option<bool>,
-    /// Overwrite the remote branch only if it still points at this commit (no plain force push).
-    pub force_with_lease: Option<String>,
-    /// Only list the commits that would be sent, without network (default true).
-    pub dry_run: Option<bool>,
-    /// Branch name on the remote (default: the local name); current branch only.
-    pub target: Option<String>,
-    /// Also push the annotated and lightweight tags on the pushed history; current branch only.
-    pub tags: Option<bool>,
-    /// Vault handle (`vlt_…`, use `git`), see the description (`SPEC-0353` behaviour 12c).
-    #[serde(default)]
-    pub vault: Option<String>,
-}
-
-/// Arguments of `merge_three_way`.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct MergeThreeWayArgs {
-    /// Common ancestor text.
-    pub base: String,
-    /// Our version.
-    pub ours: String,
-    /// Their version.
-    pub theirs: String,
-    /// Marker style: `merge` (default) or `diff3`.
-    pub style: Option<String>,
-    /// Labels after the markers: ours, base, theirs (default `ours`, `base`, `theirs`).
-    pub labels: Option<[String; 3]>,
-    /// Resolve simple conflicts word by word before writing the text (default false).
-    #[serde(default)]
-    pub resolve_simple: Option<bool>,
 }
 
 /// Arguments of `terminal_render`.
@@ -3450,12 +1551,10 @@ pub struct TerminalRenderArgs {
     pub rows: Option<usize>,
     /// Columns (default 80).
     pub cols: Option<usize>,
-    /// Mouse events to encode after the output, as the terminal would report them to the program
-    /// (`SPEC-0118`).
+    /// Mouse events to encode after the output (`SPEC-0118`).
     #[serde(default)]
     pub mouse: Vec<TerminalMouseArg>,
-    /// Text to find in history and screen as the terminal's find field does (`SPEC-0206` v2
-    /// behaviour 7); the answer lists `matches`.
+    /// Text to find in history and screen; the answer lists `matches` (`SPEC-0206` v2 behaviour 7).
     pub find: Option<String>,
     /// Compare letters with their case (default false).
     #[serde(default)]
@@ -3487,34 +1586,32 @@ pub struct TerminalMouseArg {
 /// Arguments of `rename_symbol`.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct RenameSymbolArgs {
-    /// Workspace-relative file path.
+    /// Workspace-relative path.
     pub path: String,
     /// 0-based line.
     pub line: u64,
-    /// 0-based character (Unicode scalar values).
+    /// 0-based character (Unicode scalars).
     pub character: u64,
     /// New name.
     pub new_name: String,
-    /// Also rename the old name as a whole word in comments and string literals (SPEC-0148,
-    /// default false).
+    /// Also rename whole words in comments and string literals (default false) (SPEC-0148).
     pub search_comments_and_strings: Option<bool>,
-    /// Also rename it in text files: Markdown, XML, YAML, JSON, TOML and files without a code
-    /// language (default false).
+    /// Also rename it in text files such as Markdown, XML, YAML, JSON (default false).
     pub search_text_occurrences: Option<bool>,
     /// Indexes into `occurrences` of the dry run to leave unchanged.
     pub exclude: Option<Vec<usize>>,
-    /// Indexes into `outside_project` of the dry run to change too: code usages in files that
-    /// are not the project's own sources (a virtual environment, installed dependencies, build
-    /// output, excluded or ignored files). None by default (SPEC-0148 v3 behaviour 7).
+    /// Indexes into the dry run's `outside_project` to change too (none by default) (SPEC-0148 v3
+    /// behaviour 7). They are code usages in a virtual environment, installed dependencies, build
+    /// output, excluded or ignored files.
     pub include_outside: Option<Vec<usize>>,
-    /// Only report the edits (default true).
+    /// Dry run (default true).
     pub dry_run: Option<bool>,
 }
 
 /// Arguments of `create_file`.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct CreateFileArgs {
-    /// Workspace-relative folder to create it in ("" or "." for the workspace folder).
+    /// Workspace-relative folder to create it in ("." for the root).
     pub dir: String,
     /// Name; `a/b/c.txt` creates the folders on the way. The kind's extension is added when
     /// missing.
@@ -3525,8 +1622,7 @@ pub struct CreateFileArgs {
     /// The file's content in place of the kind's template (SPEC-0006 v56 behaviour 10); not for a
     /// directory.
     pub text: Option<String>,
-    /// Only report what would be created (default true); false creates it, which needs the
-    /// `write` right.
+    /// Dry run (default true); false needs `write`.
     pub dry_run: Option<bool>,
 }
 
@@ -3548,34 +1644,32 @@ pub struct DeleteFileArgs {
     /// Several workspace-relative paths instead of `path` (SPEC-0275 v3); all are checked first.
     #[serde(default)]
     pub paths: Vec<String>,
-    /// Only report what would be deleted (default true).
+    /// Dry run (default true).
     pub dry_run: Option<bool>,
 }
 
 /// Arguments of `move_file`.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct MoveFileArgs {
-    /// Workspace-relative path of the file, or of a folder (folders always move plainly).
+    /// Workspace-relative path of the file or folder (folders move plainly).
     #[serde(default)]
     pub path: String,
-    /// Several workspace-relative paths instead of `path` (SPEC-0275 v3); all are checked first,
-    /// then they move one after the other.
+    /// Several paths instead of `path`, all checked first (SPEC-0275 v3).
     #[serde(default)]
     pub paths: Vec<String>,
-    /// Workspace-relative folder to move it into ("" or "." for the workspace folder). Created when
-    /// missing for a file with reference updates; must exist for a plain move.
+    /// Workspace-relative target folder ("." for the root). Must exist for a plain move; created
+    /// for a file with reference updates.
     pub target_dir: String,
-    /// Only report the edits (default true).
+    /// Dry run (default true).
     pub dry_run: Option<bool>,
     /// Update what refers to a moved file (SPEC-0114, default true). false moves it plainly, as
     /// Cut and Paste in the project tree do (SPEC-0275 v2).
     pub update_references: Option<bool>,
     /// New name in the target folder (plain move only; default: the same name).
     pub new_name: Option<String>,
-    /// Indexes into `outside_project` of the dry run to change too: references in files that are
-    /// not the project's own sources (a virtual environment, installed dependencies, build
-    /// output, excluded or ignored files). None by default; only with a single `path`
-    /// (SPEC-0114 v3 behaviour 8).
+    /// Indexes into the dry run's `outside_project` to change too (none by default); only with a
+    /// single `path` (SPEC-0114 v3 behaviour 8). They are references in a virtual environment,
+    /// installed dependencies, build output, excluded or ignored files.
     pub include_outside: Option<Vec<usize>>,
 }
 
@@ -3585,40 +1679,38 @@ pub struct CopyFileArgs {
     /// Workspace-relative path of the file or folder.
     #[serde(default)]
     pub path: String,
-    /// Several workspace-relative paths instead of `path` (SPEC-0275 v3); all are checked first,
-    /// each keeps its name or gets a free one.
+    /// Several paths instead of `path`; each keeps its name or gets a free one (SPEC-0275 v3).
     #[serde(default)]
     pub paths: Vec<String>,
-    /// Workspace-relative folder to copy it into ("" or "." for the workspace folder); must exist.
+    /// Workspace-relative target folder ("." for the root); must exist.
     pub target_dir: String,
     /// Name of the copy (default: the same name).
     pub new_name: Option<String>,
-    /// Only report what would be copied (default true).
+    /// Dry run (default true).
     pub dry_run: Option<bool>,
 }
 
 /// Arguments of `change_signature`.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct ChangeSignatureArgs {
-    /// Workspace-relative file path.
+    /// Workspace-relative path.
     pub path: String,
     /// 0-based line of the function's name (declaration or a call).
     pub line: u64,
-    /// 0-based character (Unicode scalar values).
+    /// 0-based character (Unicode scalars).
     pub character: u64,
-    /// The new parameter list without brackets and without the receiver (Rust `self`, Python
-    /// `self`/`cls`), e.g. `b: &str, a: i32, flag: bool = false`. Parameters keep their arguments by
-    /// name; a new one needs `= value`, the value existing calls get. Omit it to read the current
-    /// list.
+    /// The new list without brackets and receiver (`self`, `cls`), e.g.
+    /// `b: &str, a: i32, flag: bool = false`. Parameters are matched by name; a new one needs
+    /// `= value`, what existing calls get. Omitted: reads the current list.
     pub parameters: Option<String>,
-    /// Only report the edits (default true).
+    /// Dry run (default true).
     pub dry_run: Option<bool>,
 }
 
 /// Arguments of `code_actions` and `apply_code_action`.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct CodeActionArgs {
-    /// Workspace-relative file path.
+    /// Workspace-relative path.
     pub path: String,
     /// 0-based start line.
     pub start_line: u64,
@@ -3634,11 +1726,10 @@ pub struct CodeActionArgs {
     /// `extract_constant`, `extract_field`, `extract_method`, `introduce_parameter`, `inline` or `any`. Returns the places (range, text,
     /// matching actions); a bare caret is widened to the expressions around it (SPEC-0095 v2).
     pub refactoring: Option<String>,
-    /// Only report the edits (default true; `apply_code_action` only).
+    /// Dry run (default true; `apply_code_action` only).
     pub dry_run: Option<bool>,
-    /// Leave out the actions the server offers as disabled, i.e. that cannot be applied at this
-    /// place (default true; `code_actions` only). With false they follow the applicable ones,
-    /// each with the reason in `disabled`.
+    /// Leave out actions that cannot be applied here (default true; `code_actions` only). With
+    /// false they follow the applicable ones, each with the reason in `disabled`.
     pub applicable_only: Option<bool>,
 }
 
@@ -3656,7 +1747,7 @@ impl CodeActionArgs {
 /// Arguments of `context_actions` and `apply_context_action` (`SPEC-0076` v11 behaviour 17).
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct ContextActionArgs {
-    /// Workspace-relative file path.
+    /// Workspace-relative path.
     pub path: String,
     /// 0-based line of the caret.
     pub line: u64,
@@ -3664,35 +1755,35 @@ pub struct ContextActionArgs {
     pub character: u64,
     /// Title of the row (`apply_context_action` only).
     pub title: Option<String>,
-    /// Label of an option of the row's submenu, e.g. `Disable '<title>'`, `Enable '<title>'` (for
-    /// a hidden intention) or `Fix all '<name>' problems in file` (`apply_context_action` only).
+    /// Label of an option of the row's submenu (`apply_context_action` only). Examples are
+    /// `Disable '<title>'`, `Enable '<title>'` (for a hidden intention) and
+    /// `Fix all '<name>' problems in file`.
     pub option: Option<String>,
-    /// Only report what would happen (default true; `apply_context_action` only).
+    /// Dry run (default true; `apply_context_action` only).
     pub dry_run: Option<bool>,
 }
 
 /// Arguments of `format_file`.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct FormatFileArgs {
-    /// Workspace-relative file path.
+    /// Workspace-relative path.
     pub path: String,
     /// Only format this range: [start line, start character, end line, end character], 0-based.
     pub range: Option<[u64; 4]>,
-    /// Indentation width (default: the file's `.editorconfig`, else Code Style for its language —
-    /// 2 for JSON, YAML, SCSS and Less, 4 for most others; the project's formatter configuration
-    /// may override it).
+    /// Indentation width (default: `.editorconfig`, else the language's Code Style). That is 2 for
+    /// JSON, YAML, SCSS and Less, 4 for most others; the project's formatter configuration may
+    /// override it.
     pub tab_size: Option<u32>,
     /// Spaces instead of tabs (default: as for `tab_size`; tabs for Go).
     pub insert_spaces: Option<bool>,
-    /// Only report the edits (default true).
+    /// Dry run (default true).
     pub dry_run: Option<bool>,
 }
 
 /// Arguments of `python_environments`.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct PythonEnvironmentsArgs {
-    /// Interpreter or environment folder to use instead of the automatic choice (absolute or
-    /// workspace-relative).
+    /// Interpreter or environment folder instead of the automatic choice.
     pub interpreter: Option<String>,
 }
 
@@ -3702,7 +1793,7 @@ pub struct PythonSelectArgs {
     /// Interpreter or environment folder (absolute or workspace-relative); omit to return to the
     /// automatic choice.
     pub interpreter: Option<String>,
-    /// Only check and return what would be saved (default true).
+    /// Dry run (default true).
     pub dry_run: Option<bool>,
 }
 
@@ -3711,7 +1802,7 @@ pub struct PythonSelectArgs {
 pub struct PythonCreateVenvArgs {
     /// Folder of the new environment, workspace-relative (default `.venv`).
     pub path: Option<String>,
-    /// Only return the command (default true).
+    /// Dry run (default true).
     pub dry_run: Option<bool>,
 }
 
@@ -3824,8 +1915,7 @@ fn write_unchanged(file: &Path, old: &str, new: &str) -> Result<(), McpError> {
 /// Arguments of `python_language_server`.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct PythonLanguageServerArgs {
-    /// Send the current settings to running pyright/basedpyright servers of the workspace
-    /// (default false).
+    /// Send the settings to running pyright/basedpyright servers (default false).
     pub apply: Option<bool>,
 }
 
@@ -3843,28 +1933,26 @@ pub struct PythonPackageInfoArgs {
     pub name: String,
     /// Version to install; omit for the latest.
     pub version: Option<String>,
-    /// Run the install command (needs the `run` right; default false: only the preview).
+    /// Run the install command (needs the `run` right; default false).
     pub install: Option<bool>,
 }
 
 /// Arguments of `python_install_packages`.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct PythonInstallArgs {
-    /// Requirements such as `requests>=2.31`; omit (together with `imports`) to install every
-    /// declared dependency the environment does not satisfy.
+    /// Such as `requests>=2.31`; omit (with `imports`) for every declared dependency not satisfied.
     pub packages: Option<Vec<String>>,
-    /// Module names as written in an `import` the language server cannot resolve, e.g. `yaml`;
-    /// each is mapped to the distribution to install (SPEC-0117 v4 behaviour 8).
+    /// Module names of unresolved imports, e.g. `yaml`, mapped to the distribution to install
+    /// (SPEC-0117 v4 behaviour 8).
     pub imports: Option<Vec<String>>,
-    /// Only return the command (default true).
+    /// Dry run (default true).
     pub dry_run: Option<bool>,
 }
 
 /// Arguments of `build_project`.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct BuildProjectArgs {
-    /// Only report the build steps (default true); false runs them, which needs the `run` right
-    /// and a trusted project.
+    /// Dry run (default true); false needs `run` and a trusted project.
     pub dry_run: Option<bool>,
 }
 
@@ -3877,14 +1965,14 @@ pub struct EditorSelectionArgs {}
 pub struct RunConfigurationArgs {
     /// Name of the configuration in `.ferris-idea/run.toml`.
     pub name: String,
-    /// Only show what would run (default true); false runs it and needs the `run` right.
+    /// Dry run (default true); false needs `run`.
     pub dry_run: Option<bool>,
-    /// Run only the tests that failed in the configuration's last remembered run (Rerun Failed
-    /// Tests, `SPEC-0088` v3 behaviour 7); its before-launch chain is not run (default false).
+    /// Run only the tests that failed in its last run, without the before-launch chain (default
+    /// false) (`SPEC-0088` v3 behaviour 7).
     #[serde(default)]
     pub failed_only: bool,
-    /// What to do when the configuration runs already and allows one instance: `refuse` (default)
-    /// or `stop_and_rerun`, which stops the running instance first (`SPEC-0047` v3 behaviour 10).
+    /// When it runs already and allows one instance: `refuse` (default) or `stop_and_rerun`
+    /// (`SPEC-0047` v3 behaviour 10).
     pub if_running: Option<String>,
 }
 
@@ -3897,8 +1985,8 @@ pub struct RunConfigurationEditArgs {
     /// The configuration acted on (`update`, `copy`, `remove`, `move`, `set_folder`; for
     /// `save_temporary` the name of a temporary configuration of the window).
     pub name: Option<String>,
-    /// `set_folder`: the folder to put configuration `name` into; left out, the configuration
-    /// is taken out of its folder. `rename_folder`, `remove_folder`: the folder acted on.
+    /// `set_folder`: the folder for `name`; left out, it leaves its folder. `rename_folder`,
+    /// `remove_folder`: the folder acted on.
     pub folder: Option<String>,
     /// A configuration type: `command`, `shell_script`, `node_file`, `npm_script`,
     /// `python_file`, `cargo`, `maven`, `gradle`, `go_test` or `pytest`. With `add`: the new
@@ -3907,17 +1995,15 @@ pub struct RunConfigurationEditArgs {
     /// whose template is set.
     #[serde(rename = "type")]
     pub kind: Option<String>,
-    /// `set_template`: the defaults a new configuration of the type starts from, all optional:
-    /// `interpreter` (the program in place of the type's own), `options` (arguments right after
-    /// the program), `cwd`, `env`, `before`, `before_launch`, `allow_multiple`, `timeout`. Left
-    /// out or empty: the type's template is removed.
+    /// `set_template`: the type's defaults, all optional: `interpreter`, `options` (arguments after
+    /// the program), `cwd`, `env`, `before`, `before_launch`, `allow_multiple`, `timeout`. Left out
+    /// or empty: the type's template is removed.
     pub template: Option<serde_json::Value>,
     /// The configuration as in `run.toml` (`add`, `update`): `name`, `command` and the optional
-    /// keys `cwd`, `env`, `kind`, `report`, `report_file`, `before`, `timeout`, `url`, `folder`
-    /// (the folder it is listed in), `allow_multiple` (true: several instances at once) and
-    /// `before_launch` (tasks after the `before` configurations, each one of `{"build":
-    /// "project"}`, `{"tool": [program, arguments…], "cwd": folder}` and `{"browser": URL}`; only
-    /// http, https and `file://${workspace}/….html` URLs).
+    /// keys `cwd`, `env`, `kind`, `report`, `report_file`, `before`, `timeout`, `url`, `folder`,
+    /// `allow_multiple` and `before_launch` (tasks after `before`, each one of
+    /// `{"build": "project"}`, `{"tool": [program, arguments…], "cwd": folder}` and
+    /// `{"browser": URL}`; only http, https and `file://${workspace}/….html` URLs).
     pub config: Option<serde_json::Value>,
     /// Instead of `config.command`: the command as one shell-quoted line.
     pub command_line: Option<String>,
@@ -3926,8 +2012,7 @@ pub struct RunConfigurationEditArgs {
     pub new_name: Option<String>,
     /// Places to move by (`move`; negative moves up).
     pub by: Option<i64>,
-    /// Only show the file as it would be written (default true); false writes it and needs the
-    /// `run` right.
+    /// Dry run (default true); false needs `run`.
     pub dry_run: Option<bool>,
 }
 
@@ -3936,15 +2021,15 @@ pub struct RunConfigurationEditArgs {
 pub struct FindToolsArgs {
     /// Words that must all occur, ignoring case, in a tool's name, group or description.
     pub query: Option<String>,
-    /// Only tools of this group (`files`, `navigation`, `editing`, `inspections`, `run`, `debug`,
-    /// `vcs`, `database`, `web`, `containers`, `remote`, `ide`); `all` for every tool.
+    /// One group (`files`, `navigation`, `editing`, `inspections`, `run`, `debug`, `vcs`,
+    /// `database`, `web`, `containers`, `remote`, `ide`); `all` for every tool.
     pub group: Option<String>,
     /// Add every match to this session's tools (default false).
     pub enable: Option<bool>,
     /// Most tools listed (default 20, at most 100); `more` counts the rest.
     pub limit: Option<u32>,
-    /// One tool's name: its full description, input schema and annotations (`SPEC-0006` v60
-    /// behaviour 26); with `enable` it is also added to this session's tools.
+    /// One tool's name: its full description and schema; with `enable` it is also added to the
+    /// session (`SPEC-0006` v60 behaviour 26).
     pub describe: Option<String>,
 }
 
@@ -3957,7 +2042,7 @@ pub struct RunCommandArgs {
     pub cwd: Option<String>,
     /// Timeout in seconds (default 120, at most 600).
     pub timeout: Option<u64>,
-    /// Only show what would run (default true); false runs it and needs the `run` right.
+    /// Dry run (default true); false needs `run`.
     pub dry_run: Option<bool>,
     /// Refused when not empty (`SPEC-0353` v8 behaviour 12): `run_command` runs outside the
     /// sandbox, and vault values go only to processes in it. Give them to a hosted agent instead
@@ -3978,8 +2063,8 @@ pub struct RunPluginConfigurationArgs {
     pub name: String,
     /// Timeout in seconds (default 120, at most 600).
     pub timeout: Option<u64>,
-    /// Only show what would run (default true); false runs it and needs the user's grant, the
-    /// `run` right and the user's "always allow" for exactly this command.
+    /// Dry run (default true); false needs the user's grant, the `run` right and the user's "always
+    /// allow" for exactly this command.
     pub dry_run: Option<bool>,
 }
 
@@ -4009,8 +2094,7 @@ pub struct TerminalReadArgs {
     pub tab: Option<String>,
     /// `last_command` (default; the last lines when the shell marks no prompts) or `lines`.
     pub mode: Option<String>,
-    /// Lines for `lines` mode and the fallback (default the AI Assistant setting, 200; 10 to
-    /// 5000).
+    /// Lines for `lines` mode (default the AI Assistant setting, 200; 10 to 5000).
     pub lines: Option<usize>,
     /// With `folder`: read the host terminals of this remote project's window (`SPEC-0318` v2).
     pub host: Option<String>,
@@ -4042,7 +2126,7 @@ pub struct TerminalCommandArgs {
     pub rows: Option<u16>,
     /// Terminal columns (default 120).
     pub cols: Option<u16>,
-    /// Only show what would run (default true); false runs it and needs the `run` right.
+    /// Dry run (default true); false needs `run`.
     pub dry_run: Option<bool>,
 }
 
@@ -4053,15 +2137,14 @@ pub struct SendHttpRequestArgs {
     pub path: String,
     /// Request name, or its 1-based number in the file.
     pub request: String,
-    /// Environment variables used where the file defines none; they override the named
-    /// environment's.
+    /// Variables where the file defines none; override the environment's.
     pub env: Option<std::collections::BTreeMap<String, String>>,
-    /// Environment of `http-client.env.json` (and the private file) next to the request file or
-    /// above it (`SPEC-0102`). Omitted: the only one; with several it is needed as soon as a
-    /// request uses a variable of one (`SPEC-0102` v5 behaviour 4).
+    /// Environment of `http-client.env.json`; needed when there are several and a request uses a
+    /// variable. The file and its private twin stand next to the request file or above it
+    /// (`SPEC-0102`).
     #[serde(default)]
     pub environment: Option<String>,
-    /// Only show the resolved request (default true); false sends it and needs the `http` right.
+    /// Dry run (default true); false needs `http`.
     pub dry_run: Option<bool>,
 }
 
@@ -4179,87 +2262,6 @@ pub const MAX_EXPORT_BYTES: usize = 5 * 1024 * 1024;
 
 /// Largest `max_rows` accepted by `run_sql`.
 pub const MAX_ROWS_LIMIT: usize = 10_000;
-
-/// One connection profile as returned by `list_connections`.
-#[derive(Serialize)]
-struct ConnectionOut {
-    id: String,
-    name: String,
-    dialect: Dialect,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    system: Option<String>,
-    url: String,
-    read_only: bool,
-    has_secret: bool,
-    /// What an agent has on the connection now: granted by the user and not taken away by the
-    /// project file (`SPEC-0012` v3 behaviour 7).
-    ai: Vec<Permission>,
-    /// The most the project file lets an agent have.
-    requested: Vec<Permission>,
-    /// What the connection reaches; a grant is bound to it.
-    target: String,
-    /// False in safe mode: no connection of an untrusted project is usable by an agent.
-    usable: bool,
-    /// What a mode weaker than `verify-full` does not check (`SPEC-0016` v7 behaviour 16).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    ssl_warning: Option<ferris_idea_database::SslWarning>,
-}
-
-/// The text of a connector definition from `text`, `path` (workspace-relative or absolute) or, when
-/// `fetch` is set, an `https://` `url` (SPEC-0302 behaviour 1).
-fn connector_text(
-    args: &ConnectorSourceArgs,
-    root: &std::path::Path,
-    fetch: bool,
-) -> Result<String, McpError> {
-    let invalid = |m: String| McpError::invalid_params(m, None);
-    match (&args.text, &args.path, &args.url) {
-        (Some(t), None, None) => Ok(t.clone()),
-        (None, Some(p), None) => {
-            let path = root.join(p);
-            let size = std::fs::metadata(&path)
-                .map_err(|e| invalid(format!("{}: {e}", path.display())))?
-                .len();
-            if size > ferris_idea_database::connector::MAX_DEFINITION_BYTES as u64 {
-                return Err(invalid("the file is larger than 64 KiB".into()));
-            }
-            std::fs::read_to_string(&path).map_err(|e| invalid(format!("{}: {e}", path.display())))
-        }
-        (None, None, Some(u)) if fetch => ferris_idea_http::fetch_small_text(
-            u,
-            ferris_idea_database::connector::MAX_DEFINITION_BYTES,
-            3,
-            std::time::Duration::from_secs(10),
-        )
-        .map(|(_, text)| text)
-        .map_err(invalid),
-        (None, None, Some(_)) => Err(invalid(
-            "validate_connector does not fetch; use import_connector with dry_run".into(),
-        )),
-        _ => Err(invalid("give exactly one of text, path or url".into())),
-    }
-}
-
-/// A review as returned by `validate_connector` and `import_connector`.
-fn review_json(review: &ferris_idea_database::connector_share::Review) -> serde_json::Value {
-    serde_json::json!({
-        "ok": review.ok(),
-        "problems": review.problems.iter().map(|p| serde_json::json!({"path": p.path, "message": p.message})).collect::<Vec<_>>(),
-        "system": review.connector.as_ref().map(|c| serde_json::json!({
-            "id": c.id, "name": c.name, "family": c.family, "category": c.category,
-            "schemes": c.connection.schemes, "default_port": c.connection.default_port,
-        })),
-        "queries": review.queries.iter().map(|(k, q)| serde_json::json!({"key": k, "sql": q})).collect::<Vec<_>>(),
-        "replaces": review.replaces,
-    })
-}
-
-#[derive(Serialize)]
-struct StatementOut {
-    start: usize,
-    end: usize,
-    text: String,
-}
 
 /// The crate root's tool router: only `find_tools`, the tool that finds the others; every other
 /// tool is in a module with its own router (ADR-0035, ROADMAP M8.8).
@@ -6356,39 +4358,6 @@ impl IdeServer {
             ))
         })
     }
-
-    async fn edit_set(&self, args: &EditTableDataArgs) -> Result<EditSet, McpError> {
-        let dialect = self.profile(&args.connection)?.dialect;
-        let tables = self.tables(&args.connection).await?;
-        let table = tables
-            .iter()
-            .find(|t| t.name == args.table)
-            .ok_or_else(|| {
-                McpError::invalid_params(
-                    format!(
-                        "connection `{}` has no table `{}`",
-                        args.connection, args.table
-                    ),
-                    None,
-                )
-            })?;
-        let invalid =
-            |e: ferris_idea_database::EditError| McpError::invalid_params(e.to_string(), None);
-        let mut edits = EditSet::new(EditTarget::new(table, dialect).map_err(invalid)?);
-        for change in &args.changes {
-            match change {
-                ChangeArg::Update { row, set } => {
-                    let row = values(row);
-                    for (column, value) in values(set) {
-                        edits.set_cell(&row, &column, value).map_err(invalid)?;
-                    }
-                }
-                ChangeArg::Insert { values: v } => edits.insert_row(values(v)).map_err(invalid)?,
-                ChangeArg::Delete { row } => edits.delete_row(&values(row)).map_err(invalid)?,
-            }
-        }
-        Ok(edits)
-    }
 }
 
 /// ` in schema `name`` for a message about an object asked for in another schema.
@@ -6400,10 +4369,6 @@ fn schema_error(connection: &str, e: &ferris_idea_database::DbError) -> McpError
     } else {
         McpError::internal_error(format!("connection `{connection}`: {e}"), None)
     }
-}
-
-fn in_schema_note(schema: Option<&str>) -> String {
-    schema.map_or_else(String::new, |s| format!(" in schema `{s}`"))
 }
 
 fn values(map: &BTreeMap<String, serde_json::Value>) -> ferris_idea_database::Values {
@@ -6734,152 +4699,6 @@ fn answered_as(refusal: String, why: &str) -> String {
         refusal
     } else {
         refusal.replacen("nobody was asked", why, 1)
-    }
-}
-
-/// What the statements of a script need that the connection does not grant (SPEC-0012 behaviour 3).
-fn permission_detail(refusals: &[ferris_idea_database::Refusal]) -> String {
-    let details: Vec<String> = refusals
-        .iter()
-        .map(|r| {
-            let class = match r.class {
-                StatementClass::ReadData => "read data",
-                StatementClass::ModifyData => "modify data",
-                StatementClass::ModifySchema => "modify schema",
-            };
-            format!(
-                "statement {} ({class}) needs permission `{}`",
-                r.index, r.missing
-            )
-        })
-        .collect();
-    format!(
-        "does not grant everything the SQL needs: {}",
-        details.join("; ")
-    )
-}
-
-/// Sorts, filters and pages a result set like the grid (`SPEC-0099` behaviour 4): the rows of the
-/// requested page, and what the view says about them. Other outcomes pass through.
-fn grid_view(
-    outcome: Outcome,
-    args: &RunSqlArgs,
-    page_size: usize,
-) -> (Outcome, Option<serde_json::Value>) {
-    use ferris_idea_database::grid::{Direction, GridState, visible};
-    let Outcome::ResultSet { columns, rows } = outcome else {
-        return (outcome, None);
-    };
-    let mut unknown = Vec::new();
-    let mut state = GridState {
-        filter: args.filter.clone().unwrap_or_default(),
-        ..GridState::default()
-    };
-    for key in args.sort.iter().flatten() {
-        match columns.iter().position(|c| *c == key.column) {
-            Some(i) => state.sort.push((
-                i,
-                if key.descending {
-                    Direction::Desc
-                } else {
-                    Direction::Asc
-                },
-            )),
-            None => unknown.push(key.column.clone()),
-        }
-    }
-    // SPEC-0099 v3 behaviour 9: value filters per column.
-    let mut unknown_filters = Vec::new();
-    for f in args.value_filter.iter().flatten() {
-        match columns.iter().position(|c| *c == f.column) {
-            Some(i) => {
-                state.values.insert(i, f.values.iter().cloned().collect());
-            }
-            None => unknown_filters.push(f.column.clone()),
-        }
-    }
-    let values = args
-        .values_of
-        .as_ref()
-        .map(|name| match columns.iter().position(|c| c == name) {
-            Some(i) => serde_json::json!(
-                ferris_idea_database::grid::column_values(&rows, i)
-                    .into_iter()
-                    .map(|(v, n)| serde_json::json!({ "value": v, "count": n }))
-                    .collect::<Vec<_>>()
-            ),
-            None => {
-                unknown_filters.push(name.clone());
-                serde_json::Value::Null
-            }
-        });
-    let total = rows.len();
-    let order = visible(&rows, &state);
-    let matching = order.len();
-    let pages = matching.div_ceil(page_size).max(1);
-    let page = args.page.unwrap_or(0).min(pages - 1);
-    let mut taken: Vec<Option<Vec<Option<String>>>> = rows.into_iter().map(Some).collect();
-    let page_rows: Vec<Vec<Option<String>>> = order
-        .iter()
-        .skip(page * page_size)
-        .take(page_size)
-        .filter_map(|&i| taken[i].take())
-        .collect();
-    let mut view = serde_json::json!({
-        "row_count": total, "matching_rows": matching, "page": page, "pages": pages,
-        "truncated": page + 1 < pages, "unknown_sort_columns": unknown,
-        "unknown_filter_columns": unknown_filters,
-    });
-    if let Some(values) = values {
-        view["values"] = values;
-    }
-    // SPEC-0099 v3 behaviour 10: the text view of the shown page.
-    if args
-        .view
-        .as_deref()
-        .and_then(ferris_idea_database::grid::ResultView::parse)
-        == Some(ferris_idea_database::grid::ResultView::Text)
-    {
-        let numeric = ferris_idea_database::grid::numeric_columns(columns.len(), &page_rows);
-        let refs: Vec<&[Option<String>]> = page_rows.iter().map(Vec::as_slice).collect();
-        view["text"] = serde_json::json!(ferris_idea_database::grid::text_view(
-            &columns, &refs, &numeric
-        ));
-    }
-    (
-        Outcome::ResultSet {
-            columns,
-            rows: page_rows,
-        },
-        Some(view),
-    )
-}
-
-fn statement_json(
-    index: usize,
-    range: std::ops::Range<usize>,
-    outcome: Outcome,
-    error_offset: Option<usize>,
-    max_rows: usize,
-) -> serde_json::Value {
-    use serde_json::json;
-    match outcome {
-        Outcome::ResultSet { columns, rows } => {
-            let total = rows.len();
-            let rows: Vec<_> = rows.into_iter().take(max_rows).collect();
-            json!({
-                "statement": index, "start": range.start, "end": range.end,
-                "columns": columns, "rows": rows, "row_count": total,
-                "truncated": total > max_rows,
-            })
-        }
-        Outcome::UpdateCount(n) => json!({
-            "statement": index, "start": range.start, "end": range.end, "update_count": n,
-        }),
-        Outcome::Error(e) => json!({
-            "statement": index, "start": range.start, "end": range.end,
-            "error": e.to_string(), "sqlstate": e.sqlstate, "error_offset": error_offset,
-        }),
     }
 }
 
@@ -7835,16 +5654,6 @@ fn relative_to(root: &Path, path: &Path) -> String {
         .replace('\\', "/")
 }
 
-/// Runs a blocking call into the paired-device store.
-async fn paired_task<T: Send + 'static>(
-    f: impl FnOnce() -> Result<T, ferris_idea_remote::RemoteError> + Send + 'static,
-) -> Result<T, McpError> {
-    tokio::task::spawn_blocking(f)
-        .await
-        .map_err(|e| McpError::internal_error(e.to_string(), None))?
-        .map_err(|e| McpError::invalid_params(e.to_string(), None))
-}
-
 fn json_result(value: impl Serialize) -> Result<CallToolResult, McpError> {
     Ok(CallToolResult::success(vec![ContentBlock::json(value)?]))
 }
@@ -7854,14 +5663,6 @@ const SEVERITIES: [&str; 4] = ["error", "warning", "information", "hint"];
 
 /// The most files `file_diagnostics` takes in one call with `paths` (`SPEC-0023` v5 behaviour 13).
 const MAX_DIAGNOSTICS_FILES: usize = 50;
-
-/// How deep below the workspace `git_repositories` looks for working trees (`SPEC-0032` v3
-/// behaviour 6).
-const GIT_REPOSITORIES_DEPTH: usize = 4;
-
-/// The most working trees below the workspace `git_repositories` lists (`SPEC-0032` v3
-/// behaviour 6).
-const GIT_REPOSITORIES_LIMIT: usize = 50;
 
 /// Keeps the findings of `diagnostics` whose severity is `SEVERITIES[least]` or more severe, in
 /// their order; a finding without a known severity counts as an error (`SPEC-0023` v4 behaviour 12).

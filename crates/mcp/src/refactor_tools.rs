@@ -55,7 +55,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Apply a quick fix or refactoring offered by code_actions, chosen by title. dry_run defaults to true and returns the edits per file; dry_run=false writes the files, refusing if any changed since. After an extract variable, constant or method, new_name gives the chosen or suggested name with its line and character in the changed file (pass it to rename_symbol); otherwise null. A Java constant is already named after its place (the parameter, variable or field it fills, the method that returns it)."
+        description = "Apply a quick fix or refactoring offered by code_actions, chosen by title. Dry run by default: returns the edits per file; dry_run=false writes the files, refusing if any changed since. After an extract variable, constant or method, new_name gives the chosen or suggested name with its line and character in the changed file (pass it to rename_symbol); otherwise null. A Java constant is already named after its place (the parameter, variable or field it fills, the method that returns it)."
     )]
     pub(crate) async fn apply_code_action(
         &self,
@@ -119,7 +119,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "The ⌥↩ context actions at a caret position as the editor lists them: `run` (Run, Debug, Profile at a run-marker line with their configurations), `own` (Ferris IDEA's quick fixes, with fix-all options), `actions` (the language server's actions on the saved file, with options), `hidden` (intentions the user turned off) and `server_error`. Lines and characters 0-based. Read-only."
+        description = "The ⌥↩ context actions at a caret position as the editor lists them: `run`, `own`, `actions` (the language server's actions on the saved file, with options), `hidden` (intentions the user turned off) and `server_error`. Lines and characters 0-based. Read-only. Run entries: Run, Debug, Profile at a run-marker line with their configurations. Own entries: Ferris IDEA's quick fixes, with fix-all options."
     )]
     pub(crate) async fn context_actions(
         &self,

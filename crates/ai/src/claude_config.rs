@@ -243,12 +243,8 @@ impl Answers {
         let text = toml::to_string(self).map_err(std::io::Error::other)?;
         let mut options = std::fs::OpenOptions::new();
         options.write(true).create(true).truncate(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-        std::io::Write::write_all(&mut options.open(file)?, text.as_bytes())
+        let mut out = ferris_idea_core::private_fs::open(file, &mut options)?;
+        std::io::Write::write_all(&mut out, text.as_bytes())
     }
 
     fn key(level: Level, root: &Path) -> (String, String) {

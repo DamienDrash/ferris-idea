@@ -1021,3 +1021,38 @@ fn a_stopped_listener_no_longer_accepts() {
         );
     }
 }
+
+/// `SPEC-0376` behaviour 12: a process that is just starting holds a copy of every socket until
+/// its `exec`, close-on-exec or not. A stop returns only once the address refuses connections all
+/// the same, and the address can be used again at once.
+#[test]
+fn nothing_listens_after_a_stop_while_other_processes_start() {
+    use std::process::{Child, Command};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let done = AtomicBool::new(false);
+    let left_open = std::thread::scope(|s| {
+        for _ in 0..3 {
+            s.spawn(|| {
+                let end = |mut child: Child| {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                };
+                while !done.load(Ordering::Relaxed) {
+                    end(Command::new("sleep").arg("30").spawn().unwrap());
+                }
+            });
+        }
+        let mut left_open = 0;
+        for _ in 0..60 {
+            let h = start(false, vec![], Timing::default(), false);
+            h.running.stop();
+            let refused = TcpStream::connect_timeout(&h.addr, Duration::from_millis(300))
+                .is_err_and(|e| e.kind() == std::io::ErrorKind::ConnectionRefused);
+            let free = std::net::TcpListener::bind(h.addr).is_ok();
+            left_open += u32::from(!refused || !free);
+        }
+        done.store(true, Ordering::Relaxed);
+        left_open
+    });
+    assert_eq!(left_open, 0, "of 60 stopped listeners");
+}

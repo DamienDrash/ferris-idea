@@ -4,6 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use ferris_idea_containers::DockerHost;
+use ferris_idea_containers::devcontainer::private::Network;
 use ferris_idea_containers::devcontainer::up::{Isolation, UpError, container_name, down, up};
 use ferris_idea_containers::devcontainer::{Plan, Switches, plan};
 use ferris_idea_containers::fake::FakeEngine;
@@ -40,7 +41,7 @@ fn a_start_is_fresh_hardened_and_runs_the_commands_in_order() {
     let plan = workspace(&dir, FILE);
     let name = container_name(&plan);
 
-    let first = up(&host, &plan, Isolation::Prefer).unwrap();
+    let first = up(&host, &plan, Isolation::Prefer, &Network::Open).unwrap();
     assert_eq!(first.name, name);
     assert_eq!(first.runtime, "runc");
     assert_eq!(first.ports, ["127.0.0.1:49153 → 3000"]);
@@ -75,7 +76,7 @@ fn a_start_is_fresh_hardened_and_runs_the_commands_in_order() {
 
     // The second start removes the first container and pulls again.
     engine.offer_runtime("runsc");
-    let second = up(&host, &plan, Isolation::Gvisor).unwrap();
+    let second = up(&host, &plan, Isolation::Gvisor, &Network::Open).unwrap();
     assert_ne!(second.container, first.container);
     assert_eq!(second.runtime, "runsc");
     assert_eq!(engine.created()[1]["HostConfig"]["Runtime"], "runsc");
@@ -113,12 +114,12 @@ fn refusals_missing_gvisor_failing_commands_and_foreign_names() {
 
     let refused = workspace(&dir, r#"{"image": "alpine:3", "privileged": true}"#);
     assert!(matches!(
-        up(&host, &refused, Isolation::Prefer),
+        up(&host, &refused, Isolation::Prefer, &Network::Open),
         Err(UpError::Refused(r)) if r[0].property == "privileged"
     ));
     let plain = workspace(&dir, r#"{"image": "alpine:3"}"#);
     assert!(matches!(
-        up(&host, &plain, Isolation::Gvisor),
+        up(&host, &plain, Isolation::Gvisor, &Network::Open),
         Err(UpError::NoGvisor)
     ));
     assert!(engine.created().is_empty());
@@ -127,7 +128,9 @@ fn refusals_missing_gvisor_failing_commands_and_foreign_names() {
         &dir,
         r#"{"image": "alpine:3", "postCreateCommand": "exit 3"}"#,
     );
-    let Err(UpError::Step { step, container }) = up(&host, &failing, Isolation::Prefer) else {
+    let Err(UpError::Step { step, container }) =
+        up(&host, &failing, Isolation::Prefer, &Network::Open)
+    else {
         panic!("the failing command is reported")
     };
     assert_eq!((step.stage, step.exit_code), ("postCreateCommand", Some(3)));
@@ -142,7 +145,7 @@ fn refusals_missing_gvisor_failing_commands_and_foreign_names() {
         debugger: true,
         sudo: true,
     });
-    let started = up(&host, &loose, Isolation::Prefer).unwrap();
+    let started = up(&host, &loose, Isolation::Prefer, &Network::Open).unwrap();
     assert_eq!(started.loosened.len(), 2);
     let body = engine.created().pop().unwrap();
     assert_eq!(body["HostConfig"]["SecurityOpt"], serde_json::json!([]));
@@ -153,7 +156,7 @@ fn refusals_missing_gvisor_failing_commands_and_foreign_names() {
     moved.project = dir.clone();
     engine.outside_create(&container_name(&moved), "alpine:3");
     assert!(matches!(
-        up(&host, &moved, Isolation::Prefer),
+        up(&host, &moved, Isolation::Prefer, &Network::Open),
         Err(UpError::Foreign(_))
     ));
 }
@@ -177,7 +180,7 @@ fn a_workspace_from_a_dockerfile_is_built_fresh() {
         r#"{"build": {"dockerfile": "Dockerfile", "context": "..", "args": {"NAME": "${localWorkspaceFolderBasename}"}},
             "postCreateCommand": "echo built"}"#,
     );
-    let started = up(&host, &plan, Isolation::Prefer).unwrap();
+    let started = up(&host, &plan, Isolation::Prefer, &Network::Open).unwrap();
     assert_eq!(
         started.steps[0].output.lines().next(),
         Some("ran: /bin/sh -c echo built")
@@ -211,7 +214,9 @@ fn a_workspace_from_a_dockerfile_is_built_fresh() {
         &dir,
         r#"{"build": {"dockerfile": "Dockerfile", "target": "broken"}}"#,
     );
-    let Err(UpError::Build { message, output }) = up(&host, &broken, Isolation::Prefer) else {
+    let Err(UpError::Build { message, output }) =
+        up(&host, &broken, Isolation::Prefer, &Network::Open)
+    else {
         panic!("a failing build is reported")
     };
     assert!(message.contains("non-zero code"), "{message}");
@@ -291,7 +296,7 @@ fn features_are_fetched_checked_and_built_on_the_image() {
         manifest: manifest.clone(),
         layer: layer.clone(),
     };
-    let started = up_with(&host, &plan, Isolation::Prefer, &registry).unwrap();
+    let started = up_with(&host, &plan, Isolation::Prefer, &Network::Open, &registry).unwrap();
     assert_eq!(started.features.last().unwrap(), "1 feature(s) installed");
     let (path, names) = engine.builds().pop().unwrap();
     assert!(
@@ -309,7 +314,7 @@ fn features_are_fetched_checked_and_built_on_the_image() {
         layer: tampered,
     };
     let builds = engine.builds().len();
-    let err = up_with(&host, &plan, Isolation::Prefer, &registry).unwrap_err();
+    let err = up_with(&host, &plan, Isolation::Prefer, &Network::Open, &registry).unwrap_err();
     assert!(
         matches!(err, UpError::Feature(ref e) if e.contains("does not match")),
         "{err}"
@@ -319,7 +324,7 @@ fn features_are_fetched_checked_and_built_on_the_image() {
     // SPEC-0371 v8 AK-15: gVisor asked for, but the features' build would run in runc.
     engine.offer_runtime("runsc");
     let seen = engine.seen().len();
-    let err = up_with(&host, &plan, Isolation::Gvisor, &registry).unwrap_err();
+    let err = up_with(&host, &plan, Isolation::Gvisor, &Network::Open, &registry).unwrap_err();
     assert!(
         matches!(err, UpError::BuildOutsideGvisor(ref r) if r == "runc"),
         "{err}"
@@ -362,7 +367,7 @@ fn the_build_request_is_fixed_and_its_runtime_named() {
 
     // gVisor asked for, runc the default: nothing is removed, pulled, built or created.
     let seen = engine.seen().len();
-    let err = up(&host, &plan, Isolation::Gvisor).unwrap_err();
+    let err = up(&host, &plan, Isolation::Gvisor, &Network::Open).unwrap_err();
     assert!(
         matches!(err, UpError::BuildOutsideGvisor(ref r) if r == "runc"),
         "{err}"
@@ -371,7 +376,7 @@ fn the_build_request_is_fixed_and_its_runtime_named() {
     assert_eq!(engine.seen()[seen..], ["GET /info"]);
     assert!(engine.builds().is_empty() && engine.created().is_empty());
 
-    let started = up(&host, &plan, Isolation::Prefer).unwrap();
+    let started = up(&host, &plan, Isolation::Prefer, &Network::Open).unwrap();
     assert_eq!(started.runtime, "runsc");
     assert_eq!(started.build_runtime.as_deref(), Some("runc"));
     let (path, _) = engine.builds().pop().unwrap();
@@ -411,14 +416,16 @@ fn the_build_request_is_fixed_and_its_runtime_named() {
 
     // runsc as the engine's default: the build runs in gVisor too.
     engine.default_runtime("runsc");
-    let started = up(&host, &plan, Isolation::Gvisor).unwrap();
+    let started = up(&host, &plan, Isolation::Gvisor, &Network::Open).unwrap();
     assert_eq!(started.runtime, "runsc");
     assert_eq!(started.build_runtime.as_deref(), Some("runsc"));
 
     // A start from an image builds nothing and names no build runtime.
     let image = workspace(&dir, r#"{"image": "alpine:3"}"#);
     assert_eq!(
-        up(&host, &image, Isolation::Gvisor).unwrap().build_runtime,
+        up(&host, &image, Isolation::Gvisor, &Network::Open)
+            .unwrap()
+            .build_runtime,
         None
     );
     let _ = std::fs::remove_dir_all(&dir);

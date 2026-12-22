@@ -457,7 +457,7 @@ pub struct ThresholdArg {
 pub struct GitHubArg {
     /// `owner/name`; "" disconnects.
     pub repository: String,
-    /// The name of the keychain entry that holds the token (never the token itself).
+    /// The token's keychain entry (never the token itself).
     pub keychain_entry: Option<String>,
 }
 
@@ -471,22 +471,21 @@ pub struct CockpitSettingsArgs {
     pub period_days: Option<u32>,
     /// The tag pattern of deployments; "" goes back to the default (`v*`).
     pub deploy_tags: Option<String>,
-    /// Thresholds by value name (tests.green_share, coverage.line_coverage_percent,
-    /// dependencies.affected, delivery.change_failure_rate, flow.wip, flow.blocked,
-    /// flow.cycle_time_median, flow.throughput_per_week, agents.errors, pull_requests.open,
-    /// pull_requests.age_median, databases.slow, databases.failed, databases.run_time_median); a
-    /// value without min and max removes its threshold.
+    /// By value name (tests.green_share, coverage.line_coverage_percent, dependencies.affected,
+    /// delivery.change_failure_rate, flow.wip, flow.blocked, flow.cycle_time_median,
+    /// flow.throughput_per_week, agents.errors, pull_requests.open, pull_requests.age_median,
+    /// databases.slow, databases.failed, databases.run_time_median); without min and max it is
+    /// removed.
     pub thresholds: Option<BTreeMap<String, ThresholdArg>>,
-    /// The run time from which a statement counts as slow on the databases tile, 1 to 600000
-    /// milliseconds; 0 goes back to the default (1000).
+    /// Milliseconds from which a statement counts as slow, 1 to 600000; 0 for the default (1000).
     pub slow_ms: Option<u32>,
-    /// The project's budget: {amount (above 0, at most 1000000, 2 decimal places), currency
-    /// (three capital letters such as EUR), period (week or month)}; null removes it. A budget
-    /// only informs; it never limits an agent.
+    /// The project's budget: {amount (above 0, at most 1000000, 2 decimal places), currency (three
+    /// capital letters such as EUR), period (week or month)}; null removes it. It never limits an
+    /// agent.
     pub budget: Option<Value>,
     /// The GitHub repository of the pull request tile.
     pub github: Option<GitHubArg>,
-    /// Default true: only answer what would be saved; false needs the `settings` right.
+    /// Dry run (default true); false needs `settings`.
     pub dry_run: Option<bool>,
 }
 
@@ -574,7 +573,7 @@ pub fn change_settings(
 #[tool_router(router = cockpit_settings_router, vis = "pub(crate)")]
 impl IdeServer {
     #[tool(
-        description = "Your choice for this project's cockpit (SPEC-0351 v2), kept beside your settings, never in the project: `tiles` in their order, `period_days`, `deploy_tags`, `thresholds` per value ({min, max}; a value beyond gives a hint in project_cockpit and on the tile in the window), `slow_ms` (from when a statement counts as slow on the databases tile, 1 to 600000 ms), `budget` ({amount, currency, period: week|month} or null; the agents tile answers what was spent of it, a hint at 100 % unless agents.budget_share has its own threshold; it never limits an agent) and `github` (repository `owner/name` and the name of the keychain entry with a token; the token itself is never stored or answered). Without arguments it answers the saved choice. Dry run unless dry_run=false, which needs the `settings` right."
+        description = "Your choice for this project's cockpit (SPEC-0351 v2), kept beside your settings, never in the project: `tiles` in their order, `period_days`, `deploy_tags`, `thresholds` per value, `slow_ms`, `budget` ({amount, currency, period: week|month} or null; the agents tile answers what was spent of it, a hint at 100 % unless agents.budget_share has its own threshold; it never limits an agent) and `github` (repository `owner/name` and the name of the keychain entry with a token; the token itself is never stored or answered). Without arguments it answers the saved choice. Dry run unless dry_run=false, which needs the `settings` right. `slow_ms`: from when a statement counts as slow on the databases tile, 1 to 600000 ms. Thresholds: {min, max}; a value beyond gives a hint in project_cockpit and on the tile in the window."
     )]
     async fn cockpit_settings(
         &self,

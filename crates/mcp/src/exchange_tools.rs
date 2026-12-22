@@ -50,8 +50,8 @@ pub(crate) const TOOL_CONTENT: &[(&str, &[S])] = &[
 pub struct SetShortcutArgs {
     /// Action id, e.g. `SaveAll` (see `keymap_lookup` and `search_everywhere`).
     pub action: String,
-    /// The action's shortcuts from now on, in keymap notation (`control alt S`, `control K, control C`);
-    /// an empty list removes them. Omit together with `reset` to restore the bundled ones.
+    /// The shortcuts (`control alt S`, `control K, control C`); empty removes them; omit with
+    /// `reset` for the bundled ones.
     #[serde(default)]
     pub shortcuts: Option<Vec<String>>,
     /// Restore the bundled shortcuts of the action (drops the user's change).
@@ -65,11 +65,10 @@ pub struct ImportFileArgs {
     /// The exchange file (`.idcrun`, `.idckeymap`, `.idctheme`, `.idcsources`, `.idcsettings`, or
     /// such a file renamed to `.toml`), workspace-relative or absolute.
     pub path: String,
-    /// Only return the preview (default true); false imports it (needs the `write` right).
+    /// Dry run (default true); false imports it (needs `write`).
     #[serde(default)]
     pub dry_run: Option<bool>,
-    /// Show the preview in the running Ferris IDEA window instead, where the user confirms (MCP over
-    /// HTTP only).
+    /// Show the preview in the window instead, where the user confirms (MCP over HTTP only).
     #[serde(default)]
     pub show: Option<bool>,
 }
@@ -141,7 +140,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Change the user's keymap as Settings › Keymap does (needs the `settings` right: the keymap holds for every project): give an action exactly the given shortcuts (keymap notation; an empty list removes them) or restore its bundled shortcuts with `reset`. Saved as the TOML user keymap `keymaps/FerrisIDEA.toml` (an older `FerrisIDEA.xml` is read until then and kept as `.bak`) over this platform's bundled keymap; windows use it when changed there or at their next start. Returns the action's shortcuts and other actions that share the first keystroke."
+        description = "Change the user's keymap as Settings › Keymap does (needs the `settings` right: the keymap holds for every project): give an action exactly the given shortcuts (keymap notation; an empty list removes them) or restore its bundled shortcuts with `reset`. Saved as the TOML user keymap `keymaps/FerrisIDEA.toml` over this platform's bundled keymap; windows use it when changed there or at their next start. Returns the action's shortcuts and other actions that share the first keystroke. Older file: an older `FerrisIDEA.xml` is read until then and kept as `.bak`."
     )]
     async fn set_shortcut(
         &self,
@@ -200,7 +199,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Preview or import a Ferris IDEA exchange file (run configuration, keymap, theme, data sources, settings bundle): kind, format, envelope, contents, the changes and every problem. Newer formats, files over 64 KiB, secrets, outside paths or private settings are refused. Dry run unless `dry_run` false, which needs the `write` right for project files and `settings` for IDE settings, keymap and theme. `show` lets the user confirm the preview in the window (HTTP only; `ui` right)."
+        description = "Preview or import a Ferris IDEA exchange file. Newer formats, files over 64 KiB, secrets, outside paths or private settings are refused. Dry run unless `dry_run` false, which needs the `write` right for project files and `settings` for IDE settings, keymap and theme. `show` lets the user confirm the preview in the window (HTTP only; `ui` right). Fields: kind, format, envelope, contents, the changes and every problem. Kinds: run configuration, keymap, theme, data sources, settings bundle."
     )]
     async fn import_file(
         &self,
@@ -315,7 +314,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Keyboard diagnostics log: while the mode `Keyboard Diagnostics` is on in a Ferris IDEA window (Help › Diagnostics, or Find Action), every keystroke the window receives is logged with key, character (typed text hidden), modifiers, the US key a layout key stands in for, the keymap stroke, the bound actions, the action that ran and the focus. Returns the log's path, whether it exists and its last `lines` lines (default 50, at most 500), each with its fields."
+        description = "Keyboard diagnostics log: while the mode `Keyboard Diagnostics` is on in a Ferris IDEA window (Help › Diagnostics, or Find Action), every keystroke the window receives is logged. Returns the log's path, whether it exists and its last `lines` lines (default 50, at most 500), each with its fields. Fields: with key, character (typed text hidden), modifiers, the US key a layout key stands in for, the keymap stroke, the bound actions, the action that ran and the focus."
     )]
     async fn keyboard_diagnostics(
         &self,
@@ -350,7 +349,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "List the bundled themes (`Ferris IDEA Dark` default, `Ferris IDEA Light`, `Islands Dark`/`Light`, `Dark`, `Light`), the chosen and shown one, the chosen theme's UI `metrics`, and Sync with OS with its preferred dark and light themes. `set` chooses a theme; while Sync with OS is on it becomes the preferred theme of its kind (`saved_as` says which). `sync_with_os` switches syncing, applied before `set`. Changes need the `settings` right and hold for every project; a running window switches when chosen in its theme popup, otherwise at next start."
+        description = "List the bundled themes, the chosen and shown one, the chosen theme's UI `metrics`, and Sync with OS with its preferred dark and light themes. `set` chooses a theme; while Sync with OS is on it becomes the preferred theme of its kind (`saved_as` says which). `sync_with_os` switches syncing, applied before `set`. Changes need the `settings` right and hold for every project; a running window switches when chosen in its theme popup, otherwise at next start. Themes: `Ferris IDEA Dark` default, `Ferris IDEA Light`, `Islands Dark`/`Light`, `Dark`, `Light`."
     )]
     async fn themes(
         &self,

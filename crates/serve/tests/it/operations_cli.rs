@@ -158,8 +158,12 @@ fn ak12_selfhost_serves_the_projects_of_the_data_folder() {
         let denied = session.call(method, params).unwrap_err();
         assert_eq!(denied.code, ErrorCode::NotGranted, "{method}: {denied}");
     }
-    // The session audit log lies in `audit/`, which the export carries.
-    assert!(data.join("audit/remote/audit.jsonl").is_file());
+    // The session's audit lines and the policy of the file are records of the sealed audit log in
+    // the data folder, which the export carries (SPEC-0385 behaviour 52, SPEC-0386 behaviour 17).
+    assert!(!data.join("audit/remote/audit.jsonl").exists());
+    let log = crate::sealed_audit(&data);
+    assert!(log.contains("\"action\":\"fs.write\""), "{log}");
+    assert!(log.contains("\"action\":\"policy.ai\""), "{log}");
 }
 
 /// Ends the server when the test ends, passed or failed.
@@ -206,4 +210,19 @@ fn ak13_export_writes_a_verified_archive_without_secrets() {
     // An existing archive is never overwritten.
     let again = serve(&["export", "--config", config, "--out", out_arg]);
     assert_eq!(again.status.code(), Some(1), "{again:?}");
+    // Each export is an audit event (behaviour 30), the refused one too; no key file goes along.
+    assert!(
+        !manifest
+            .entries
+            .iter()
+            .any(|e| e.path.starts_with("identity-keys"))
+    );
+    let log = crate::sealed_audit(&data);
+    let exports: Vec<&str> = log
+        .lines()
+        .filter(|l| l.contains("\"action\":\"export\""))
+        .collect();
+    assert_eq!(exports.len(), 4, "{log}");
+    assert!(exports[0].contains("\"outcome\":\"failed\""), "{log}");
+    assert!(exports[2].contains("\"outcome\":\"ok\""), "{log}");
 }

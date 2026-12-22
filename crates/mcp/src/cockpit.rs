@@ -1276,29 +1276,27 @@ pub fn for_window(grant_file: &Path, root: &Path, history: Option<&Path>, refres
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ProjectCockpitArgs {
-    /// The time to compute at, seconds since the Unix epoch (default now); later records are left
-    /// out, so the same data and as_of give the same answer.
+    /// Unix seconds to compute at (default now). Later records are left out, so the same data and
+    /// as_of give the same answer.
     pub as_of: Option<u64>,
     /// The period's length in days, 1 to 365 (default the saved choice, else 30).
     pub period_days: Option<u32>,
-    /// The tiles in their order: tests, build, coverage, inspections, dependencies, git,
-    /// delivery, flow, agents, pull_requests (default the saved choice, else all).
+    /// Tiles in order: tests, build, coverage, inspections, dependencies, git, delivery, flow,
+    /// agents, pull_requests (default the saved choice, else all).
     #[serde(default)]
     pub tiles: Vec<String>,
-    /// The tag pattern of deployments, `*` for any characters (default the saved choice, else
-    /// `v*`).
+    /// Tag pattern of deployments (default the saved choice, else `v*`).
     pub deploy_tags: Option<String>,
     /// Add weekly series to the tiles that have one (default false).
     pub series: Option<bool>,
-    /// Ask GitHub for the open pull requests of the connected repository first (needs the
-    /// `http` right); otherwise the last snapshot is used.
+    /// Ask GitHub for the open pull requests first (needs `http`); else the last snapshot is used.
     pub refresh: Option<bool>,
 }
 
 #[tool_router(router = cockpit_router, vis = "pub(crate)")]
 impl IdeServer {
     #[tool(
-        description = "Read-only project cockpit, computed locally (nothing sent). Tiles: `tests`, `build`, `coverage`, `inspections`, `dependencies` (lock files against a local OSV copy, never downloaded), `git`, `delivery` (DORA metrics from tags matching `deploy_tags`), `flow` (throughput, lead and cycle time, WIP, blocked, flow efficiency, incidents from the tickets' event logs), `agents` (sessions, tool calls, errors, refusals, failed gates from the session history; `inbox_open`; `success_rate` per agent from the outcomes of its change sets: kept of kept, rejected and undone, null without a decided set), `databases` (the workspace's connection profiles and their query history in the period: statements, failed, slow from `slow_ms`, median run time, the slowest by first keyword only; never statement text) and `pull_requests` (from the snapshot of a connected GitHub repository; off until connected with cockpit_settings). Each tile has its definition and sources, or `not_enough_data` with a reason instead of a guess; `series` adds weekly points; `hints` name values beyond the thresholds of cockpit_settings; `not_available` names KPIs awaiting other data. Tiles, period and tags default to the saved choice. `as_of` and `period_days` (1 to 365) make it deterministic. Ticket keys only, no ticket text. Needs no right."
+        description = "Read-only project cockpit, computed locally (nothing sent). Tiles: `tests`, `build`, `coverage`, `inspections`, `dependencies` (lock files against a local OSV copy, never downloaded), `git`, `delivery`, `flow`, `agents` (sessions, tool calls, errors, refusals, failed gates from the session history; `inbox_open`; `success_rate` per agent from the outcomes of its change sets: kept of kept, rejected and undone, null without a decided set), `databases` (the workspace's connection profiles and their query history in the period: statements, failed, slow from `slow_ms`, median run time, the slowest by first keyword only; never statement text) and `pull_requests`. Each tile has its definition and sources, or `not_enough_data` with a reason instead of a guess; `series` adds weekly points; `hints` name values beyond the thresholds of cockpit_settings; `not_available` names KPIs awaiting other data. Tiles, period and tags default to the saved choice. `as_of` and `period_days` (1 to 365) make it deterministic. Ticket keys only, no ticket text. Needs no right. Flow: throughput, lead and cycle time, WIP, blocked, flow efficiency, incidents from the tickets' event logs. Delivery tile: DORA metrics from tags matching `deploy_tags`. Pull requests tile: from the snapshot of a connected GitHub repository; off until connected with cockpit_settings."
     )]
     pub(crate) async fn project_cockpit(
         &self,

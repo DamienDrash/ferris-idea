@@ -36,7 +36,7 @@ pub const MODELS: [&str; 3] = ["opus", "sonnet", "haiku"];
 /// The ACP extension notification with the session's models (behaviour 30): `sessionId`,
 /// `modelChosen`, `modelUsed`, `header` (the header's text) and `warning` (drawn in the warning
 /// style). Sent whenever one of the two changes; hosts that do not know it ignore it.
-pub const MODEL_NOTICE: &str = "_ferris-idea/model";
+pub const MODEL_NOTICE: &str = ferris_idea_core::agent_host::MODEL_NOTICE;
 /// The ACP extension notification of a failure that does not end the turn (behaviour 33):
 /// `sessionId`, `code`, `sentence`, `fix`.
 pub const FAILURE_NOTICE: &str = "_ferris-idea/failure";
@@ -441,12 +441,8 @@ impl Adapter {
         if o.needs_sign_in_token && !crate::claude_plan::has_sign_in_token() {
             return Err(ferris_idea_core::agent_host::claude_adapter::NO_TOKEN.to_owned());
         }
-        std::fs::create_dir_all(&o.folder).map_err(|e| e.to_string())?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(&o.folder, std::fs::Permissions::from_mode(0o700));
-        }
+        // Holds the session's token (ADR-0036 decision 3.2): no session without protection.
+        ferris_idea_core::private_fs::create_dir_all(&o.folder).map_err(|e| e.to_string())?;
         let socket = o.folder.join(SOCKET);
         let _ = std::fs::remove_file(&socket);
         #[cfg(unix)]
@@ -1118,12 +1114,7 @@ pub fn write_config(
     let file = folder.join("mcp.json");
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let mut f = options.open(&file)?;
+    let mut f = ferris_idea_core::private_fs::open(&file, &mut options)?;
     f.write_all(config.to_string().as_bytes())?;
     Ok(file)
 }

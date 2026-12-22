@@ -73,7 +73,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "The plugin file type of a workspace file: the plugin and file type that highlight it (none when Ferris IDEA has a language of its own for the file), its line comment, and the highlighted runs with 0-based line, column, character range and kind (comment, string, number, keyword)."
+        description = "The plugin file type of a workspace file. Fields: the plugin and file type that highlight it (none when Ferris IDEA has a language of its own for the file), its line comment, and the highlighted runs with 0-based line, column, character range and kind (comment, string, number, keyword)."
     )]
     pub(crate) async fn plugin_file_type(
         &self,
@@ -132,7 +132,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Dependency tree and tasks of one module, as the build tools window shows them: transitive dependencies from Cargo.lock or package-lock.json (each package expanded once, later occurrences marked repeated); for Maven and Gradle from the build tool's resolution (Gradle per classpath configuration, `a → b` where Gradle chose another version), kept until the build file changes, made now with resolve=true (needs the `run` right) — `resolved` says whether the tree is current; direct dependencies with locked versions otherwise; tasks with their commands."
+        description = "Dependency tree and tasks of one module, as the build tools window shows them: transitive dependencies from Cargo.lock or package-lock.json; for Maven and Gradle from the build tool's resolution, kept until the build file changes, made now with resolve=true (needs the `run` right) — `resolved` says whether the tree is current; direct dependencies with locked versions otherwise; tasks with their commands. Gradle: per classpath configuration, `a → b` where Gradle chose another version. Lock files: each package expanded once, later occurrences marked repeated."
     )]
     pub(crate) async fn dependency_tree(
         &self,
@@ -189,7 +189,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Options of the build tools window that every Maven and Gradle run from it and every dependency resolution gets: offline (Maven -o, Gradle --offline), skip_tests (Maven -DskipTests) and the Maven profiles of the project with their default and current state (-P a,!b). Without arguments it only reads them; setting needs the `write` right and is kept in .ferris-idea/build-tools.toml."
+        description = "Options of the build tools window that every Maven and Gradle run from it and every dependency resolution gets. Without arguments it only reads them; setting needs the `write` right and is kept in .ferris-idea/build-tools.toml. Options: offline (Maven -o, Gradle --offline), skip_tests (Maven -DskipTests) and the Maven profiles of the project with their default and current state (-P a,!b)."
     )]
     pub(crate) async fn build_tool_options(
         &self,
@@ -256,7 +256,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Suggestions of the build tools window's Execute field: for the word at the end of `line` the Maven phases and plugin goals or the Gradle tasks of the module, the build tool's options when the word starts with `-` (with their meaning), the project's Maven profiles after `-P`; words already on the line are left out, prefix matches first, at most ten. Each has `text`, `kind` (phase, goal, task, option, profile) and `detail`; `completed` is the line with the first suggestion taken."
+        description = "Suggestions of the build tools window's Execute field. Each has `text`, `kind` (phase, goal, task, option, profile) and `detail`; `completed` is the line with the first suggestion taken. Offers: for the word at the end of `line` the Maven phases and plugin goals or the Gradle tasks of the module, the build tool's options when the word starts with `-` (with their meaning), the project's Maven profiles after `-P`; words already on the line are left out, prefix matches first, at most ten."
     )]
     pub(crate) async fn build_command_suggestions(
         &self,
@@ -284,7 +284,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Dependency analyzer of the build tools window (SPEC-0100 v3): for a Maven or Gradle module's resolved tree the artifacts reached in more than one version (`conflict`), the version on the classpath (`chosen`), and every place each is reached with the version asked for there, its status (`used`, `replaced by …`, `omitted for conflict with …`, `omitted for duplicate`), its path from the module and the direct dependency it starts with. `all` adds the artifacts without conflict, `artifact` narrows to one, `diagram` adds the tree as Mermaid text. `resolve: true` lets the build tool resolve first (`run` right); without a resolution the answer says so."
+        description = "Dependency analyzer of the build tools window (SPEC-0100 v3): for a Maven or Gradle module's resolved tree the artifacts reached in more than one version (`conflict`), the version on the classpath (`chosen`), and every place each is reached with the version asked for there. `all` adds the artifacts without conflict, `artifact` narrows to one, `diagram` adds the tree as Mermaid text. `resolve: true` lets the build tool resolve first (`run` right); without a resolution the answer says so. Per place: its status (`used`, `replaced by …`, `omitted for conflict with …`, `omitted for duplicate`), its path from the module and the direct dependency it starts with."
     )]
     pub(crate) async fn dependency_analysis(
         &self,
@@ -344,7 +344,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Sources and documentation of the Maven and Gradle libraries: per resolved library whether its `-sources.jar` and `-javadoc.jar` are in the local caches (Maven repository, Gradle cache) with their paths, and a `summary`. `download: true` first runs the build tools with the build tools window's options (Maven `dependency:sources` and `dependency:resolve -Dclassifier=javadoc` per module, a Gradle init script task per build; `run` right, logged); `dry_run` only lists those commands."
+        description = "Sources and documentation of the Maven and Gradle libraries. `download: true` first runs the build tools with the build tools window's options (Maven `dependency:sources` and `dependency:resolve -Dclassifier=javadoc` per module, a Gradle init script task per build; `run` right, logged); `dry_run` only lists those commands. Fields: per resolved library whether its `-sources.jar` and `-javadoc.jar` are. Fields: in the local caches (Maven repository, Gradle cache) with their paths, and a `summary`."
     )]
     pub(crate) async fn library_sources(
         &self,
@@ -487,7 +487,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Run the inspections installed plugins offer for a workspace file: each plugin `inspect` action whose `files` match, in the plugin's sandbox with the inspection budget; findings with action, 0-based line and column, character range, message, level and quick fix (edits in characters), and the errors of plugins that failed. A file a plugin may not read — a name that commonly holds secrets (`.env`, `*.pem`, `credentials.json`) or a file that is not one of the project's own sources — is refused unless `allow_secret_file` is true, which is noted in `file-audit.jsonl`. Nothing is written."
+        description = "Run the inspections installed plugins offer for a workspace file: each plugin `inspect` action whose `files` match, in the plugin's sandbox with the inspection budget; findings with action, 0-based line and column, character range, message, level and quick fix (edits in characters), and the errors of plugins that failed. Secret-looking files (`.env`, `*.pem`, ...) or files outside the project's sources are refused unless `allow_secret_file` true (audited). Nothing is written."
     )]
     pub(crate) async fn plugin_inspections(
         &self,
@@ -562,7 +562,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Run a plugin action in its sandbox (no network or clock, limited memory) and return its output: replacement text or message for `input`; for `edit` on `path` with a selection, its edits and the edited text; `complete` items at `offset`; `status` text; `panel` rows. The plugin reads project files only with the `project-read`. Secret-looking files (`.env`, `*.pem`, ...) or files outside the project's sources are refused unless `allow_secret_file` true (audited). Nothing is written."
+        description = "Run a plugin action in its sandbox (no network or clock, limited memory) and return its output. The plugin reads project files only with the `project-read`. Secret-looking files (`.env`, `*.pem`, ...) or files outside the project's sources are refused unless `allow_secret_file` true (audited). Nothing is written. Output: replacement text or message for `input`; for `edit` on `path` with a selection, its edits and the edited text; `complete` items at `offset`; `status` text; `panel` rows."
     )]
     pub(crate) async fn run_plugin_action(
         &self,

@@ -193,6 +193,16 @@ pub fn is_paired(address: &str) -> Result<bool, RemoteError> {
     Ok(store.host_key(address).map_err(key_error)?.is_some())
 }
 
+/// The key this device pinned for `address`, if it is paired with it.
+pub fn pinned_key(address: &str) -> Result<Option<[u8; 32]>, RemoteError> {
+    window_list()?.host_key(address).map_err(key_error)
+}
+
+/// The first paired path to the host whose key has the hash `key` (`SPEC-0323` behaviour 84).
+pub fn path_to(key: &str) -> Result<Option<String>, RemoteError> {
+    crate::room_paired::paired_address(&window_list()?, key)
+}
+
 /// The paired hosts for `remote_hosts_paired` (never a key).
 pub fn paired_hosts() -> Result<Vec<Value>, RemoteError> {
     let store = window_list()?;

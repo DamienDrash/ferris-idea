@@ -45,6 +45,23 @@ fn a_minimal_file_gets_the_secure_defaults() {
     );
 }
 
+/// SPEC-0385 behaviour 40 v2: `identity.allow_key_file` is off unless set, and set it is marked
+/// as a loosening; another key of the section is a problem.
+#[test]
+fn the_key_file_of_identity_is_a_named_loosening() {
+    assert!(!parse(MINIMAL).expect("minimal").allow_key_file);
+    let c = parse(&format!("{MINIMAL}\n[identity]\nallow_key_file = true\n")).expect("file");
+    assert!(c.allow_key_file);
+    assert!(
+        c.summary()
+            .contains(&"identity.allow_key_file = true (loosened)".to_string()),
+        "{:?}",
+        c.summary()
+    );
+    let e = parse(&format!("{MINIMAL}\n[identity]\nkey_file = true\n")).expect_err("unknown");
+    assert_eq!(keys(&e), ["identity.key_file"]);
+}
+
 /// SPEC-0386 AK-1: every problem is reported at once, with its key.
 #[test]
 fn every_problem_is_reported_at_once() {
@@ -142,6 +159,92 @@ fn credentials_are_refused_by_key_and_never_echoed() {
     );
 }
 
+/// SPEC-0386 AK-16: another spelling of a refused address is refused with the message of the
+/// address itself.
+#[test]
+fn egress_refuses_other_spellings_of_refused_addresses() {
+    let local = "loopback, link-local and unspecified addresses are not allowed";
+    let metadata = "the cloud metadata address is never allowed";
+    let number = "a host name cannot end in a number; write an address as a.b.c.d or [v6]";
+    let wrong: Vec<String> = [
+        // IPv4-mapped.
+        ("[::ffff:127.0.0.1]:80", local),
+        ("[::ffff:7f00:1]:80", local),
+        ("[::ffff:0.0.0.0]:80", local),
+        ("[::ffff:169.254.1.1]:80", local),
+        ("[::ffff:169.254.169.254]:80", metadata),
+        ("[::ffff:100.100.100.200]:80", metadata),
+        // IPv4-compatible.
+        ("[::127.0.0.1]:80", local),
+        ("[::169.254.169.254]:80", metadata),
+        // NAT64: the well-known prefix holds the IPv4 address, the local-use one hides it.
+        ("[64:ff9b::127.0.0.1]:80", local),
+        ("[64:ff9b::a9fe:a9fe]:80", metadata),
+        (
+            "[64:ff9b:1::a9fe:a9fe]:80",
+            "a local-use NAT64 address (64:ff9b:1::/48) hides which address it reaches",
+        ),
+        // 6to4 holds the IPv4 address after its prefix, Teredo hides it.
+        ("[2002:7f00:1::]:80", local),
+        ("[2002:a9fe:a9fe::1]:80", metadata),
+        (
+            "[2001:0:4136:e378:8000:63bf:3fff:fdd2]:80",
+            "a Teredo address (2001::/32) hides which address it reaches",
+        ),
+        // Numbers the resolver reads as an address: short, decimal, hexadecimal, octal.
+        ("127.1:80", number),
+        ("2130706433:80", number),
+        ("0x7f.1:80", number),
+        ("0x7f000001:80", number),
+        ("127.0.0x1:80", number),
+        ("0177.0.0.1:80", number),
+        ("0:80", number),
+    ]
+    .into_iter()
+    .filter_map(|(entry, message)| {
+        let got = parse_egress(entry);
+        (got != Err(message)).then(|| format!("{entry}: {got:?}"))
+    })
+    .collect();
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// SPEC-0386 AK-16: ordinary addresses and names stay allowed, an address in its canonical
+/// form, so that the gateway compares one spelling.
+#[test]
+fn egress_keeps_ordinary_hosts_and_stores_the_canonical_address() {
+    for (entry, host) in [
+        ("[2001:db8::1]:443", "2001:db8::1"),
+        ("[2001:DB8:0:0::1]:443", "2001:db8::1"),
+        ("[::ffff:192.0.2.7]:443", "192.0.2.7"),
+        ("[64:ff9b::192.0.2.7]:443", "64:ff9b::c000:207"),
+        // A 6to4 address with an ordinary address inside stays allowed, as it was written.
+        ("[2002:c000:207::1]:443", "2002:c000:207::1"),
+        ("[2001:4860:4860::8888]:443", "2001:4860:4860::8888"),
+        ("192.0.2.7:443", "192.0.2.7"),
+        ("1password.com:443", "1password.com"),
+        ("s3.eu-1.example.com:443", "s3.eu-1.example.com"),
+        ("0x7f.example.com:443", "0x7f.example.com"),
+        ("node1:443", "node1"),
+    ] {
+        assert_eq!(
+            parse_egress(entry).map(|e| e.host),
+            Ok(host.to_owned()),
+            "{entry}"
+        );
+    }
+    // The start summary tells the operator the stored form.
+    let summary = parse(&format!(
+        "{MINIMAL}\n[workspaces]\negress_allow = [\"[::ffff:192.0.2.7]:443\"]\n"
+    ))
+    .expect("valid")
+    .summary();
+    assert!(
+        summary.contains(&"workspaces.egress_allow = 192.0.2.7:443 (loosened)".to_string()),
+        "{summary:?}"
+    );
+}
+
 /// SPEC-0386 AK-3: outgoing destinations that workspaces must never reach are refused.
 #[test]
 fn egress_refuses_wildcards_loopback_and_metadata() {
@@ -231,4 +334,178 @@ fn files_and_the_data_folder_must_be_owner_only() {
     let problems = load(&config).expect_err("open folder");
     assert_eq!(keys(&problems), ["server.data_dir"]);
     assert!(problems[0].message.contains("0755"), "{problems:?}");
+}
+
+/// SPEC-0386 AK-17: the gateway's image is pinned by digest and named in the summary as unused.
+#[test]
+fn the_gateway_image_is_pinned_by_digest() {
+    let digest = "a".repeat(64);
+    for good in [
+        "ghcr.io/acme/ide",
+        "localhost:5000/ide",
+        "ghcr.io/acme/ide:1.2",
+    ] {
+        let r = format!("{good}@sha256:{digest}");
+        assert_eq!(parse_gateway_image(&r), Ok(r.clone()));
+    }
+    for bad in [
+        "ghcr.io/acme/ide:latest".to_string(),
+        format!("acme/ide@sha256:{digest}"),
+        format!("ghcr.io@sha256:{digest}"),
+        format!("ghcr.io/../ide@sha256:{digest}"),
+        format!("ghcr.io/acme/ide@sha256:{}", "A".repeat(64)),
+        format!("ghcr.io/acme/ide@sha256:{}", "a".repeat(63)),
+        format!("ghcr.io/ac me/ide@sha256:{digest}"),
+    ] {
+        assert!(parse_gateway_image(&bad).is_err(), "{bad}");
+    }
+    let none = parse(MINIMAL).unwrap();
+    assert_eq!(none.gateway_image, None);
+    let line = |c: &SelfHostConfig| {
+        let s = c.summary();
+        s.into_iter().find(|l| l.contains("gateway_image")).unwrap()
+    };
+    assert!(line(&none).contains("no workspace is started (default)"));
+    let set =
+        format!("{MINIMAL}\n[workspaces]\ngateway_image = \"ghcr.io/acme/ide@sha256:{digest}\"\n");
+    let set = parse(&set).unwrap();
+    assert!(line(&set).contains("not used yet"), "{}", line(&set));
+    let moved = format!("{MINIMAL}\n[workspaces]\ngateway_image = \"ghcr.io/acme/ide:1\"\n");
+    assert!(
+        parse(&moved)
+            .unwrap_err()
+            .iter()
+            .any(|p| p.to_string().contains("gateway_image"))
+    );
+}
+
+/// The minimal file with lines added to `[workspaces]` and `[organisation]`.
+fn with(workspaces: &str, organisation: &str) -> String {
+    format!("{MINIMAL}{organisation}\n[workspaces]\n{workspaces}\n")
+}
+
+fn summary_line(c: &SelfHostConfig, key: &str) -> String {
+    let start = format!("{key} = ");
+    let mut lines = c.summary().into_iter().filter(|l| l.starts_with(&start));
+    let line = lines.next().unwrap_or_else(|| panic!("no line for {key}"));
+    assert!(lines.next().is_none(), "two lines for {key}");
+    line
+}
+
+/// SPEC-0386 AK-18: the defaults of behaviours 49 and 50, each said to be unused.
+#[cfg(unix)]
+#[test]
+fn workspaces_have_secure_defaults_that_say_they_are_unused() {
+    let c = parse(MINIMAL).unwrap();
+    let own = format!("/run/user/{}/docker.sock", nix::unistd::geteuid());
+    assert_eq!(c.engine, Path::new(&own));
+    assert_eq!((c.vcpus, c.memory_mib, c.max_running), (2, 4096, 4));
+    assert_eq!(
+        (c.default_image.as_deref(), c.max_role),
+        (None, Role::Viewer)
+    );
+    let unused = ", not used yet: this version starts no workspace (default)";
+    for (key, value) in [
+        ("workspaces.engine", own.as_str()),
+        ("workspaces.vcpus", "2"),
+        ("workspaces.memory_mib", "4096"),
+        ("workspaces.max_running", "4"),
+    ] {
+        assert_eq!(summary_line(&c, key), format!("{key} = {value}{unused}"));
+    }
+    let role = summary_line(&c, "organisation.max_role");
+    assert_eq!(role, "organisation.max_role = viewer (default)");
+    assert!(summary_line(&c, "workspaces.default_image").contains("is not started (default)"));
+}
+
+/// SPEC-0386 AK-18: each limit holds at its ends, and one beyond is a problem.
+#[test]
+fn workspace_sizes_are_limited() {
+    for (key, min, max) in [
+        ("vcpus", 1, 64),
+        ("memory_mib", 512, 1_048_576),
+        ("max_running", 1, 16),
+    ] {
+        for good in [min, max] {
+            let c = parse(&with(&format!("{key} = {good}"), "")).unwrap();
+            let line = summary_line(&c, &format!("workspaces.{key}"));
+            assert!(line.contains(&format!("= {good}, not used yet")) && line.ends_with("(set)"));
+        }
+        for bad in [
+            (min - 1).to_string(),
+            (max + 1).to_string(),
+            "-1".into(),
+            "\"2\"".into(),
+        ] {
+            let e = parse(&with(&format!("{key} = {bad}"), "")).unwrap_err();
+            assert_eq!(keys(&e), [format!("workspaces.{key}")], "{bad}");
+        }
+    }
+}
+
+/// SPEC-0386 AK-18: only a Unix socket in its plain spelling; an engine of the system is loosened.
+#[test]
+fn the_engine_is_a_local_socket() {
+    let engine = |v: &str| parse(&with(&format!("engine = \"{v}\""), ""));
+    for bad in [
+        "tcp://127.0.0.1:2375",
+        "ssh://root@host",
+        "unix:///run/user/1/docker.sock",
+        "docker.sock",
+        "",
+        "/",
+        "/home/a/../../var/run/docker.sock",
+        "/var//run/docker.sock",
+        "/var/./run/docker.sock",
+        "/tmp/a\\nserver.listen = x",
+    ] {
+        let e = engine(bad).expect_err(bad);
+        assert_eq!(keys(&e), ["workspaces.engine"], "{bad}");
+        assert!(bad.len() < 9 || !e[0].message.contains(bad), "{e:?}");
+    }
+    for (path, mark) in [
+        ("/var/run/docker.sock", "(loosened)"),
+        ("/run/docker.sock", "(loosened)"),
+        ("/run/podman/podman.sock", "(loosened)"),
+        ("/run/user/1000/docker.sock", "(set)"),
+        ("/home/ferris/.docker/run/docker.sock", "(set)"),
+    ] {
+        let line = summary_line(&engine(path).expect(path), "workspaces.engine");
+        assert!(line.contains(path) && line.ends_with(mark), "{line}");
+    }
+}
+
+/// SPEC-0386 AK-18: the default image is pinned by digest like the gateway's.
+#[test]
+fn the_default_image_is_pinned_by_digest() {
+    let image = |v: &str| parse(&with(&format!("default_image = \"{v}\""), ""));
+    let e = image("ghcr.io/acme/dev:1").unwrap_err();
+    assert_eq!(keys(&e), ["workspaces.default_image"]);
+    let pinned = format!("ghcr.io/acme/dev@sha256:{}", "a".repeat(64));
+    let c = image(&pinned).unwrap();
+    assert_eq!(
+        (c.default_image.as_ref(), c.gateway_image.as_ref()),
+        (Some(&pinned), None)
+    );
+    assert!(summary_line(&c, "workspaces.default_image").contains("not used yet"));
+}
+
+/// SPEC-0386 AK-18, behaviour 75: a role above `viewer` is a problem of this build, and marked as
+/// loosened once workspaces are enforced.
+#[test]
+fn a_higher_role_needs_enforced_workspaces() {
+    let role = |v: &str| with("", &format!("max_role = \"{v}\""));
+    let viewer = parse(&role("viewer")).unwrap();
+    assert!(summary_line(&viewer, "organisation.max_role").ends_with("viewer (set)"));
+    for higher in [Role::Editor, Role::Runner, Role::Admin] {
+        let e = parse(&role(higher.name())).unwrap_err();
+        assert_eq!(keys(&e), ["organisation.max_role"]);
+        let c = parse_for(&role(higher.name()), true).unwrap();
+        assert_eq!(c.max_role, higher);
+        assert!(summary_line(&c, "organisation.max_role").ends_with("(loosened)"));
+    }
+    for unknown in ["owner", "commenter", "Viewer", ""] {
+        let e = parse_for(&role(unknown), true).unwrap_err();
+        assert_eq!(keys(&e), ["organisation.max_role"], "{unknown}");
+    }
 }

@@ -61,7 +61,7 @@ pub mod goto_model;
 pub mod grid_model;
 pub mod hierarchy_model;
 pub mod history_model;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub mod hit_targets;
 pub mod http_model;
 pub mod inlay_model;
@@ -71,8 +71,9 @@ pub mod keymap_actions;
 pub mod keymaps;
 pub mod language;
 pub mod layout;
+pub mod line_authors_model;
 pub mod list_nav;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 mod mouse;
 pub mod nav_model;
 pub mod occurrence_model;
@@ -83,7 +84,7 @@ pub mod plugin_run_model;
 pub mod popup_place;
 pub mod problem_marks;
 pub mod problems_model;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub mod project_popup_model;
 pub mod project_tree;
 pub mod project_tree_style;
@@ -128,25 +129,25 @@ pub mod usages_model;
 pub mod value_fold_model;
 mod vault_git;
 pub mod vcs_ops_model;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub mod x11_wake;
 
 pub mod agents_view;
 mod ai_chat_view;
 pub mod ai_context_model;
 pub mod ai_markdown;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 mod bookmarks_view;
 mod branches_view;
 mod build_tools_view;
 pub mod bundle_editor;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 mod change_sets_view;
 pub mod choice_view;
 pub mod claude_token;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 mod cockpit_view;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 mod commit_view;
 pub mod committed_text;
 mod connection_dialog;
@@ -155,40 +156,40 @@ mod console_session;
 mod containers_pane;
 mod containers_view;
 mod copy_table_dialog;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 mod database_view;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 mod diff_view;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 mod editor_view;
 mod endpoints_view;
 mod er_view;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 mod everywhere_view;
 pub mod file_type_icons;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 mod find_bar;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 mod find_in_files_view;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 mod find_usages_view;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 mod git_log_view;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 mod goto_view;
 mod hierarchy_view;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 mod history_view;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 mod icon_images;
 mod import_preview;
 pub mod inbox_view;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 mod intentions_view;
 pub mod knowledge_model;
 mod knowledge_view;
 pub mod memory_model;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 mod memory_view;
 pub mod menu_bar;
 pub mod merge_session;
@@ -198,7 +199,7 @@ mod plugin_network_dialog;
 mod plugin_run_dialog;
 pub mod profile_lines_model;
 mod profiler_view;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 mod projects_view;
 mod python_view;
 mod rebase_view;
@@ -207,9 +208,9 @@ mod remote_view;
 mod rename_preview;
 mod report_dialog;
 mod scroll_bar;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 mod services_view;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 mod session_history_view;
 mod settings_view;
 mod spring_view;
@@ -217,70 +218,72 @@ mod stash_view;
 mod tab_list_view;
 mod table_session;
 mod themes_view;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 mod tickets_view;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 mod todo_view;
 mod vcs_ops_view;
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 mod run_config_dialog;
 mod run_view;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub mod splash_view;
 pub mod startup_animation;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 mod structure_view;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 mod terminal_view;
 pub mod traffic_lights;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 mod usages_view;
 pub mod welcome_model;
 pub mod welcome_ssh_model;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub mod welcome_ssh_view;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub mod welcome_view;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 mod workbench_view;
 
 pub use agents_view::AgentsView;
 pub use ai_chat_view::{AiChatEvent, AiChatView};
 pub use attach_view::{AttachEvent, AttachRow, AttachView, attach_rows};
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub use bookmarks_view::{BookmarkEvent, BookmarksPopup, BookmarksToolView};
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub use branches_view::{BranchesEvent, BranchesView};
 pub use build_tools_view::{BuildToolsEvent, BuildToolsView};
 pub use change_sets_model::{ChangeSetCall, ChangeSetSource, set_change_set_source};
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub use change_sets_view::ChangeSetsToolView;
 pub use choice_view::{ChoiceEvent, ChoiceView};
 pub use cockpit_model::{CockpitRequest, CockpitSource, set_cockpit_source};
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub use cockpit_view::{
     AgentRegister, CockpitEvent, CockpitToolView, NO_DATA, Portfolio, REGISTER_HEADINGS, row_cells,
     row_detail, source_lines,
 };
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub use commit_view::{CommitEvent, CommitView};
 pub use connection_dialog::{
     CONNECTION_RESULT_HEIGHT, ConnectionDialog, ConnectionDialogEvent, Dialect, DialogPage,
 };
 pub use connector_import::{ConnectorImport, ConnectorImportEvent};
 pub use containers_view::{ContainerTarget, ContainersEvent, ContainersView};
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub use database_view::{DatabaseEvent, DatabaseView};
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub use debug_view::{DebugMenu, DebugState, DebugView, DebugViewEvent};
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub use diff_view::{DiffEvent, DiffView};
-#[cfg(any(target_os = "macos", target_os = "linux"))]
-pub use editor_view::{Decorations, EditorEvent, EditorView, profile_cost_id, usage_count_id};
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+pub use editor_view::{
+    Decorations, EditorEvent, EditorView, line_author_id, profile_cost_id, usage_count_id,
+};
 pub use endpoints_view::{EndpointsEvent, EndpointsView, GENERATED_REQUESTS};
 pub use er_view::{ErEvent, ErExport, ErView};
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub use everywhere_view::{EverywhereEvent, EverywhereView};
 /// The database crate, for the window self-test of the connector catalogue (`SPEC-0302`).
 pub use ferris_idea_database as database;
@@ -295,28 +298,28 @@ pub use ferris_idea_terminal::{
 };
 /// Tool window layout (SPEC-0167), shared with the MCP server.
 pub use ferris_idea_ui::tool_windows;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub use find_in_files_view::{FindInFilesEvent, FindInFilesView};
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub use find_usages_view::{FindState, FindUsagesEvent, FindUsagesView};
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub use git_log_view::{BranchAction, GitLogEvent, GitLogView, MenuPage};
 pub use goto_view::{GotoEvent, GotoView};
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub use hierarchy_view::{HierarchyEvent, HierarchyMode, HierarchyView};
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub use history_view::{HistoryEvent, HistoryView};
 pub use import_preview::{ImportPreview, ImportPreviewEvent};
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub use intentions_view::{IntentionsEvent, IntentionsView};
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub use knowledge_view::{KnowledgeToolView, Pending as KnowledgePending};
 pub use memory_view::MemoryToolView;
 pub use merge_view::{MergeAsk, MergeEvent, MergeView};
 pub use plugin_network_dialog::{PluginNetworkDialog, PluginNetworkDialogEvent};
 pub use plugin_run_dialog::{PluginRunDialog, PluginRunDialogEvent};
 pub use profiler_view::{ProfilerEvent, ProfilerTab, ProfilerView};
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub use projects_view::{Form as ProjectForm, ProjectsEvent, ProjectsView};
 pub use python_view::{FAILURE_LINES, InstallFailure, PythonEvent, PythonView};
 pub use rebase_view::{RebaseEvent, RebaseView};
@@ -327,30 +330,30 @@ pub use rename_preview::{RenamePreview, RenamePreviewEvent};
 pub use report_dialog::{ReportDialog, ReportDialogEvent};
 pub use run_config_dialog::{RunConfigDialog, RunConfigDialogEvent};
 pub use run_view::{RunChooser, RunChooserEvent, RunView, RunViewEvent};
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub use services_view::{
     ConsoleRun, ResultSet, SchemaDiffTab, ServicesEvent, ServicesView, ToolbarGroup,
 };
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub use session_history_view::SessionHistoryToolView;
 pub use settings_view::{AiRow, SettingsEvent, SettingsView};
 pub use spring_view::{BeanFilter, SpringEvent, SpringView};
 pub use stash_view::{StashDialog, StashDialogEvent, StashEvent, StashView};
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub use structure_view::{StructureEvent, StructureFilter, StructureView};
 pub use tab_list_view::{TabListEvent, TabListRow, TabListView};
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub use terminal_view::{TerminalView, set_local_shell};
 pub use themes_view::{ThemesEvent, ThemesView};
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub use tickets_view::{FormField, TicketsEvent, TicketsToolView};
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub use todo_view::{TodoEvent, TodoToolView};
 pub use usages_view::{UsagesEvent, UsagesView};
 pub use vcs_ops_view::{PushEvent, PushView, UpdateEvent, UpdateView, VcsOpsEvent, VcsOpsView};
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub use welcome_view::WelcomeView;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub use workbench_view::{
     EditorSelectionState, HiddenBottom, HostKeySource, JoinOpen, JoinOpener, MenuPlace,
     PluginPanel, RemoteStateDir, WorkbenchView, link_label, open_live_window,

@@ -57,8 +57,7 @@ pub(crate) const TOOL_CONTENT: &[(&str, &[crate::untrusted::Source])] = &[
 pub struct ModelServerStartArgs {
     /// `ollama` (runs `ollama serve`) or `llamacpp` (runs `llama-server -m <model>`).
     pub kind: String,
-    /// Absolute path of the program, named exactly `ollama` or `llama-server`; default: found on
-    /// PATH.
+    /// Absolute path, named exactly `ollama` or `llama-server`; default: found on PATH.
     pub program: Option<String>,
     /// llamacpp only: absolute path of a .gguf model file.
     pub model: Option<String>,
@@ -68,7 +67,7 @@ pub struct ModelServerStartArgs {
     pub wait_seconds: Option<u64>,
     /// Register the started server as this provider id (needs `settings` too).
     pub provider: Option<String>,
-    /// Only show what would run (default true); false starts it and needs `run`.
+    /// Dry run (default true); false needs `run`.
     pub dry_run: Option<bool>,
 }
 
@@ -129,7 +128,7 @@ impl IdeServer {
 #[tool_router(router = model_servers_router, vis = "pub(crate)")]
 impl IdeServer {
     #[tool(
-        description = "The local model servers Ferris IDEA started itself (SPEC-0350 v2): per server `id`, `kind` (ollama/llamacpp), `program`, `args`, `model`, `port`, `endpoint` (http://127.0.0.1:<port>/v1), `pid`, `started_at`, `state` (loading — listens but not ready yet, running or exited), `api_key` (only a note for llama.cpp: a random key per start, in memory only, never shown), `exit_status` and `error_tail` (masked). Servers it did not start are not listed (model_detect_local finds those). Needs no right."
+        description = "The local model servers Ferris IDEA started itself (SPEC-0350 v2): per server `id`, `kind` (ollama/llamacpp), `program`, `args`, `model`, `port`, `endpoint` (http://127.0.0.1:<port>/v1), `pid`, `started_at`, `state`, `api_key` (only a note for llama.cpp: a random key per start, in memory only, never shown), `exit_status` and `error_tail` (masked). Servers it did not start are not listed (model_detect_local finds those). Needs no right. States: loading — listens but not ready yet, running or exited."
     )]
     async fn model_servers(&self) -> Result<CallToolResult, McpError> {
         let servers: Vec<Value> = lms::list().iter().map(server_json).collect();

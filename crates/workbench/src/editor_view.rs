@@ -412,6 +412,9 @@ mod comment_marks;
 #[path = "editor_profile_costs.rs"]
 mod profile_costs;
 pub use profile_costs::profile_cost_id;
+#[path = "editor_line_authors.rs"]
+mod line_authors;
+pub use line_authors::line_author_id;
 #[path = "editor_gutter_focus.rs"]
 mod gutter_focus;
 
@@ -677,6 +680,9 @@ pub struct EditorView {
     /// A document of a remote project (`SPEC-0317` v3 behaviour 8): saving and reloading go
     /// through the session, nothing is written or read on this machine.
     remote_document: bool,
+    /// A document of a backend whose files are on this machine (`local://`, `SPEC-0317` v25
+    /// detail 27): what reads the project's files on disk reads them as for any local file.
+    files_here: bool,
     /// Save All belongs to the project window (`SPEC-0058` v4 behaviour 12): the editor asks it
     /// with [`EditorEvent::SaveAll`] instead of saving only itself. Off for an editor of its own
     /// (`ferris-idea edit`), which saves its file.
@@ -833,8 +839,12 @@ pub struct EditorView {
     tab_width: usize,
     /// Successful saves so far, so the workbench can ask for fresh diagnostics.
     saves: u64,
-    /// Annotations with Git blame, mapped onto the buffer (`SPEC-0277`).
-    annotations: Option<crate::blame_model::Annotations>,
+    /// The annotation column, mapped onto the buffer: Git blame (`SPEC-0277`) or the line
+    /// authors (`SPEC-0340` v9).
+    annotations: Option<crate::blame_model::Column>,
+    /// Undo steps that are not the person's: reloads from disk and agents' edits (`SPEC-0340`
+    /// v9 behaviour 68).
+    others_steps: HashSet<u64>,
     /// A remap of the annotations runs; the buffer changed while it ran.
     remapping: bool,
     remap_stale: bool,
@@ -919,6 +929,7 @@ impl EditorView {
             diffing: false,
             diff_stale: false,
             annotations: None,
+            others_steps: HashSet::new(),
             remapping: false,
             remap_stale: false,
             annotation_hover: None,
@@ -938,6 +949,7 @@ impl EditorView {
             field: false,
             read_only: false,
             remote_document: false,
+            files_here: false,
             save_all_in_window: false,
             host_problems: Vec::new(),
             locked: false,
@@ -1059,7 +1071,7 @@ impl EditorView {
         let Ok(rel) = rel else {
             return;
         };
-        if self.remote_document
+        if (self.remote_document && !self.files_here)
             || self.field
             || rel.extension().is_none_or(|e| e != "java" && e != "kt")
         {
@@ -1163,7 +1175,7 @@ impl EditorView {
         // The project's own scheme comes between `.editorconfig` and Code Style (SPEC-0150 v6
         // behaviour 8).
         let project = match &self.path {
-            Some(path) if !self.field && !self.remote_document => {
+            Some(path) if !self.field && (!self.remote_document || self.files_here) => {
                 ferris_idea_core::project_code_style::ProjectStyle::for_file(
                     path,
                     None,
@@ -1208,7 +1220,7 @@ impl EditorView {
         let Some(path) = self
             .path
             .as_ref()
-            .filter(|_| !self.field && !self.remote_document)
+            .filter(|_| !self.field && (!self.remote_document || self.files_here))
         else {
             return false;
         };
@@ -1327,6 +1339,7 @@ impl EditorView {
         self.revision += 1;
         self.refresh_sql_layer();
         self.publish_document();
+        self.others_steps.clear();
         self.remap_annotations(cx);
         cx.notify();
     }
@@ -2544,7 +2557,11 @@ impl EditorView {
         if let Some(why) = self.agent_edit_refusal() {
             return Err(why.into());
         }
+        let before = self.state.buffer.top_step();
         self.apply_reformat(new, cx);
+        self.note_others_step(before);
+        // The edit's own remap began before its step was known as an agent's.
+        self.remap_annotations(cx);
         if save {
             // No tidying on save: the file gets exactly the agent's text.
             self.save();
@@ -3814,25 +3831,28 @@ impl EditorView {
     ) {
         self.annotation_hover = None;
         self.annotations = blame.map(|b| {
-            crate::blame_model::Annotations::new(
+            crate::blame_model::Column::Blame(crate::blame_model::Annotations::new(
                 b,
                 Vec::new(),
                 crate::git_log_model::LocalZone::system(),
                 crate::git_log_model::local_date_style(),
-            )
+            ))
         });
         self.remap_annotations(cx);
         cx.notify();
     }
 
-    /// The annotations shown, if any.
+    /// The Git annotations shown, if any.
     pub fn annotations(&self) -> Option<&crate::blame_model::Annotations> {
-        self.annotations.as_ref()
+        match &self.annotations {
+            Some(crate::blame_model::Column::Blame(a)) => Some(a),
+            _ => None,
+        }
     }
 
-    /// Whether annotations are shown.
+    /// Whether Git annotations are shown.
     pub fn annotated(&self) -> bool {
-        self.annotations.is_some()
+        self.annotations().is_some()
     }
 
     /// Whether a remap of the annotations is still running (tests).
@@ -3843,32 +3863,22 @@ impl EditorView {
     /// Maps the annotations onto the buffer on a background thread; typing never waits for it
     /// (`SPEC-0277` behaviours 7 and 10).
     fn remap_annotations(&mut self, cx: &mut Context<Self>) {
-        let Some(blame) = self.annotations.as_ref().map(|a| a.blame().clone()) else {
+        let Some(column) = &self.annotations else {
             return;
         };
         if self.remapping {
             self.remap_stale = true;
             return;
         }
+        let map = column.map(&self.state.buffer, &self.others_steps);
         self.remapping = true;
         self.remap_stale = false;
-        let text = self.state.buffer.text();
         cx.spawn(async move |this, cx| {
-            let lines = cx
-                .background_executor()
-                .spawn({
-                    let blame = blame.clone();
-                    async move { blame.map(&text) }
-                })
-                .await;
+            let mapped = cx.background_executor().spawn(async move { map() }).await;
             let _ = this.update(cx, |this, cx| {
                 this.remapping = false;
-                if let Some(a) = this
-                    .annotations
-                    .as_mut()
-                    .filter(|a| Arc::ptr_eq(a.blame(), &blame))
-                {
-                    a.set_lines(lines);
+                if let Some(column) = &mut this.annotations {
+                    column.take(mapped);
                 }
                 if this.remap_stale {
                     this.remap_annotations(cx);
@@ -4876,6 +4886,16 @@ impl EditorView {
         }
     }
 
+    /// Marks a document of a backend whose files are on this machine (`SPEC-0317` v25 detail 27):
+    /// the project's own code style, its `.editorconfig` checks and its index of unused
+    /// declarations apply as to a local file. Reads the code style again when it changes.
+    pub fn set_files_here(&mut self, on: bool) {
+        if self.files_here != on {
+            self.files_here = on;
+            self.reload_editorconfig();
+        }
+    }
+
     /// Makes Save All in this editor the project window's (`SPEC-0058` v4 behaviour 12): it emits
     /// [`EditorEvent::SaveAll`], and the window saves every editor.
     pub fn set_save_all_in_window(&mut self, on: bool) {
@@ -5180,6 +5200,7 @@ impl EditorView {
     fn reload_buffer(&mut self, now: &str) {
         let before = (self.state.buffer.top_step(), self.state.carets.clone());
         self.state.buffer.reload(now);
+        self.note_others_step(before.0);
         let len = self.state.buffer.len_chars();
         let head = self.state.carets.primary().head.min(len);
         self.state.carets = Carets::new(head);
@@ -5406,8 +5427,7 @@ impl EditorView {
             .filter(|_| !event.modifiers.control)
         {
             if let Some(id) = self
-                .annotations
-                .as_ref()
+                .annotations()
                 .and_then(|a| a.commit_at(line))
                 .map(|c| c.info.id.clone())
             {
@@ -6428,7 +6448,19 @@ impl EditorView {
                     size(annotation_w, px(line_height())),
                 );
                 let dim = p.scheme_color("ANNOTATIONS_COLOR").unwrap_or(p.line_number);
-                let (label, colour) = match a.cell(line) {
+                let cell_of = match a {
+                    crate::blame_model::Column::Blame(a) => a.cell(line),
+                    crate::blame_model::Column::Authors(a) => a.cell(line),
+                };
+                let (label, colour) = match cell_of {
+                    Cell::Author { label, tint } => {
+                        if let Some(bg) =
+                            tint.and_then(|t| p.scheme_color(crate::blame_model::AGE_KEYS[t]))
+                        {
+                            frame.annotation_cells.push((cell, bg));
+                        }
+                        (label.to_owned(), dim)
+                    }
                     Cell::Empty => (String::new(), dim),
                     Cell::Uncommitted => {
                         (crate::blame_model::NOT_COMMITTED.to_owned(), p.line_number)
@@ -7701,6 +7733,7 @@ impl Render for EditorView {
             .children(tips)
             .children(self.comment_tip_overlays())
             .children(self.profile_cost_overlays())
+            .children(self.line_author_overlays())
             .children(context)
     }
 }

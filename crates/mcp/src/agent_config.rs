@@ -53,16 +53,14 @@ pub struct AgentConfigArgs {
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AgentConfigExportArgs {
-    /// The agent whose file is written: agents_md, claude, gemini, copilot, cursor, windsurf,
-    /// cline, junie.
+    /// Whose file is written: agents_md, claude, gemini, copilot, cursor, windsurf, cline, junie.
     pub target: String,
     /// Import from this agent's files only (default: the merged view of all agents).
     pub from: Option<String>,
     /// Replace a target file that was written by hand (default false).
     #[serde(default)]
     pub overwrite: bool,
-    /// Only show what would be written (default true); false writes and needs the `write` right
-    /// and a trusted workspace.
+    /// Dry run (default true); false needs `write` and a trusted workspace.
     pub dry_run: Option<bool>,
 }
 
@@ -82,7 +80,7 @@ fn agent_named(name: &str) -> Result<Agent, McpError> {
 #[tool_router(router = agent_config_router, vis = "pub(crate)")]
 impl IdeServer {
     #[tool(
-        description = "The shared agent configuration of this workspace, read only: rules, skills and hooks coding agents read (AGENTS.md, CLAUDE.md, .claude, .agents, GEMINI.md, Copilot, Cursor, Windsurf, Cline and Junie files), fixed paths only, no links outside the project. Returns `sources` (path, agent, kind, digest, problems; `@path` imports reported, not followed), merged `items` (rule/skill/hook with text and sources; secret-looking text `rejected`), `problems`, `limits`. Filter: `from`, `kind`; page: `offset`/`limit`. Untrusted project text; hooks never run. Needs no right."
+        description = "The shared agent configuration of this workspace, read only: rules, skills and hooks coding agents read, fixed paths only, no links outside the project. Returns `sources`, merged `items` (rule/skill/hook with text and sources; secret-looking text `rejected`), `problems`, `limits`. Filter: `from`, `kind`; page: `offset`/`limit`. Untrusted project text; hooks never run. Needs no right. Files: AGENTS.md, CLAUDE.md, .claude, .agents, GEMINI.md, Copilot, Cursor, Windsurf, Cline and Junie files. Source fields: path, agent, kind, digest, problems; `@path` imports reported, not followed."
     )]
     async fn agent_config(
         &self,
@@ -139,7 +137,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Render the shared agent configuration in one agent's format (`target`: AGENTS.md, CLAUDE.md, GEMINI.md, Copilot, Cursor, Windsurf, Cline or Junie file); `from` renders one agent's files only, else the merged view. Hooks and secret-looking items are never written (`hooks_not_exported`, `rejected`). Dry run by default: `file`, `content`, `needs_overwrite`, `changed`; dry_run=false needs the `write` right and a trusted workspace, replaces a hand-written file only with `overwrite: true`, refuses targets linked outside the workspace, and is logged. Untrusted project text."
+        description = "Render the shared agent configuration in one agent's format; `from` renders one agent's files only, else the merged view. Hooks and secret-looking items are never written (`hooks_not_exported`, `rejected`). Dry run by default: `file`, `content`, `needs_overwrite`, `changed`; dry_run=false needs the `write` right and a trusted workspace, replaces a hand-written file only with `overwrite: true`, refuses targets linked outside the workspace, and is logged. Untrusted project text. Files by `target`: `target`: AGENTS.md, CLAUDE.md, GEMINI.md, Copilot, Cursor, Windsurf, Cline or Junie file."
     )]
     async fn agent_config_export(
         &self,

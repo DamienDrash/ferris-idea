@@ -64,6 +64,14 @@ impl IdleClock {
         }
     }
 
+    /// When it is due if nothing more happens: by idling, and by its longest runtime.
+    pub fn ends(&self) -> [u64; 2] {
+        [
+            self.last_real.saturating_add(self.idle),
+            self.started.saturating_add(self.max),
+        ]
+    }
+
     /// Whether the workspace is due for suspension at `now`.
     pub fn due(&self, now: u64) -> Option<SuspendReason> {
         if now.saturating_sub(self.started) >= self.max {

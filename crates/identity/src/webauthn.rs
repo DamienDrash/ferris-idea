@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 
 use crate::cbor::{self, Cbor};
 use crate::jose::{p256_point_ok, rsa_modulus_ok};
+use crate::sessions::SessionRef;
 use crate::{IdentityError, eq_secret, random};
 
 /// How long a challenge lives, in seconds.
@@ -81,6 +82,8 @@ enum Ceremony {
 struct Challenge {
     value: Vec<u8>,
     ceremony: Ceremony,
+    /// The session that asked for it (behaviour 13); an enrolment and a sign-in have none.
+    session: Option<SessionRef>,
     expires: u64,
 }
 
@@ -89,7 +92,12 @@ struct Challenge {
 pub struct Challenges(Mutex<Vec<Challenge>>);
 
 impl Challenges {
-    fn issue(&self, ceremony: Ceremony, now: u64) -> Result<String, IdentityError> {
+    fn issue(
+        &self,
+        ceremony: Ceremony,
+        session: Option<SessionRef>,
+        now: u64,
+    ) -> Result<String, IdentityError> {
         let value = random::<32>()?.to_vec();
         let text = BASE64URL_NOPAD.encode(&value);
         let mut all = self.0.lock().unwrap_or_else(|e| e.into_inner());
@@ -100,13 +108,20 @@ impl Challenges {
         all.push(Challenge {
             value,
             ceremony,
+            session,
             expires: now + CHALLENGE_SECONDS,
         });
         Ok(text)
     }
 
-    /// Takes the challenge out, whatever happens next (single use), and checks its ceremony.
-    fn take(&self, value: &[u8], ceremony: &Ceremony, now: u64) -> Result<(), IdentityError> {
+    /// Takes the challenge out, whatever happens next (single use), and checks its ceremony;
+    /// answers the session that asked for it.
+    fn take(
+        &self,
+        value: &[u8],
+        ceremony: &Ceremony,
+        now: u64,
+    ) -> Result<Option<SessionRef>, IdentityError> {
         let mut all = self.0.lock().unwrap_or_else(|e| e.into_inner());
         let at = all.iter().position(|c| eq_secret(&c.value, value));
         let c = at
@@ -120,19 +135,21 @@ impl Challenges {
                 "the challenge belongs to another ceremony or person",
             ));
         }
-        Ok(())
+        Ok(c.session)
     }
 
-    /// Registration options for the person with `user_handle` (behaviour 11).
+    /// Registration options for the person with `user_handle` (behaviour 11), asked for by
+    /// `session` or with an enrolment code.
     pub fn registration_options(
         &self,
         rp: &RelyingParty,
         user_handle: &[u8],
         user_name: &str,
         exclude: &[Vec<u8>],
+        session: Option<SessionRef>,
         now: u64,
     ) -> Result<Value, IdentityError> {
-        let challenge = self.issue(Ceremony::Register(user_handle.to_vec()), now)?;
+        let challenge = self.issue(Ceremony::Register(user_handle.to_vec()), session, now)?;
         let handle = BASE64URL_NOPAD.encode(user_handle);
         Ok(json!({
             "challenge": challenge,
@@ -148,7 +165,7 @@ impl Challenges {
 
     /// Sign-in options (behaviour 14).
     pub fn sign_in_options(&self, rp: &RelyingParty, now: u64) -> Result<Value, IdentityError> {
-        let challenge = self.issue(Ceremony::SignIn, now)?;
+        let challenge = self.issue(Ceremony::SignIn, None, now)?;
         Ok(
             json!({"challenge": challenge, "rpId": rp.id, "userVerification": "required",
                   "timeout": CHALLENGE_SECONDS * 1000}),
@@ -156,7 +173,8 @@ impl Challenges {
     }
 }
 
-/// Checks the client data JSON and takes its challenge (behaviours 13, 15).
+/// Checks the client data JSON and takes its challenge (behaviours 13, 15); answers the session
+/// that asked for the challenge.
 fn client_data(
     rp: &RelyingParty,
     challenges: &Challenges,
@@ -164,7 +182,7 @@ fn client_data(
     kind: &str,
     ceremony: &Ceremony,
     now: u64,
-) -> Result<(), IdentityError> {
+) -> Result<Option<SessionRef>, IdentityError> {
     let cd: Value =
         serde_json::from_slice(json).map_err(|_| refused("the client data is not JSON"))?;
     let challenge = cd
@@ -172,7 +190,7 @@ fn client_data(
         .and_then(Value::as_str)
         .and_then(|c| BASE64URL_NOPAD.decode(c.as_bytes()).ok())
         .ok_or_else(|| refused("the client data has no challenge"))?;
-    challenges.take(&challenge, ceremony, now)?;
+    let session = challenges.take(&challenge, ceremony, now)?;
     if cd.get("type").and_then(Value::as_str) != Some(kind) {
         return Err(refused(format!("the client data's type is not {kind}")));
     }
@@ -183,7 +201,7 @@ fn client_data(
     {
         return Err(refused("the ceremony ran in a frame of another origin"));
     }
-    Ok(())
+    Ok(session)
 }
 
 struct AuthData<'a> {
@@ -278,7 +296,9 @@ fn cose_key(key: &Cbor) -> Result<(i64, Vec<u8>), IdentityError> {
 }
 
 /// Checks a registration (behaviour 13) of the person with `user_handle`; `taken` tells whether
-/// a credential id is registered to anyone already.
+/// a credential id is registered to anyone already, `live` whether the session that asked for the
+/// options still is.
+#[allow(clippy::too_many_arguments)]
 pub fn verify_registration(
     rp: &RelyingParty,
     challenges: &Challenges,
@@ -286,10 +306,11 @@ pub fn verify_registration(
     client_data_json: &[u8],
     attestation_object: &[u8],
     taken: impl Fn(&[u8]) -> bool,
+    live: impl Fn(&SessionRef) -> bool,
     now: u64,
 ) -> Result<Credential, IdentityError> {
     let ceremony = Ceremony::Register(user_handle.to_vec());
-    client_data(
+    let session = client_data(
         rp,
         challenges,
         client_data_json,
@@ -329,6 +350,12 @@ pub fn verify_registration(
     let (alg, key) = cose_key(&key)?;
     if taken(&id) {
         return Err(refused("the credential is registered already"));
+    }
+    // Last, so that nothing lies between this look and the caller's record.
+    if session.is_some_and(|s| !live(&s)) {
+        return Err(refused(
+            "the session that started this registration is over; sign in again",
+        ));
     }
     Ok(Credential {
         id,

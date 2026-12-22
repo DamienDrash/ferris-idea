@@ -16,7 +16,8 @@
 
 use std::path::{Path, PathBuf};
 
-use ferris_idea_workbench::{EditorView, WorkbenchView};
+use ferris_idea_workbench::appearance::{CurrentIdeSettings, IdeSettingsFile, ThemeFile};
+use ferris_idea_workbench::{EditorView, RemoteStateDir, WorkbenchView};
 use gpui::{ClipboardItem, Entity, TestAppContext, VisualTestContext, px};
 
 type Bench = Entity<WorkbenchView>;
@@ -47,15 +48,84 @@ fn window(root: &Path, cx: &mut TestAppContext) -> (Bench, &'static mut VisualTe
     (bench, cx)
 }
 
+/// A window of either kind: a local one, or the one a project opens in since `SPEC-0317` v17,
+/// whose files are documents of a backend in this process (`local://`).
+fn window_of(
+    root: &Path,
+    in_process: bool,
+    cx: &mut TestAppContext,
+) -> (Bench, &'static mut VisualTestContext) {
+    if !in_process {
+        return window(root, cx);
+    }
+    cx.executor().allow_parking();
+    let own = state_of(root);
+    let _ = std::fs::remove_dir_all(&own);
+    std::fs::create_dir_all(&own).unwrap();
+    ferris_idea_remote::local::set_host_functions(std::sync::Arc::new(|backend| {
+        ferris_idea_host::bind(backend, ferris_idea_host::HostOptions::default());
+    }));
+    let bench = cx.update(|cx| {
+        cx.set_global(IdeSettingsFile(own.join("settings.toml")));
+        cx.set_global(ThemeFile(own.join("theme")));
+        cx.set_global(CurrentIdeSettings(ferris_idea_core::IdeSettings::default()));
+        cx.set_global(RemoteStateDir(own.join("remote")));
+        assert!(ferris_idea_workbench::project_windows::open_project(root, cx).unwrap());
+        let shown = root.display().to_string();
+        ferris_idea_workbench::project_windows::workbenches(cx)
+            .into_iter()
+            .find(|b| b.read(cx).remote_project().is_some_and(|(_, f)| f == shown))
+            .expect("the in-process window")
+    });
+    let handle = cx.update(|cx| {
+        cx.windows()
+            .into_iter()
+            .find(|h| {
+                h.downcast::<WorkbenchView>()
+                    .and_then(|w| w.root(cx).ok())
+                    .is_some_and(|r| r == bench)
+            })
+            .expect("its window")
+    });
+    let cx = VisualTestContext::from_window(handle, cx).into_mut();
+    cx.simulate_resize(gpui::size(px(1372.), px(860.)));
+    cx.run_until_parked();
+    (bench, cx)
+}
+
+/// The settings and recovery folder of the in-process window of `root`, beside the project.
+fn state_of(root: &Path) -> PathBuf {
+    root.with_extension("state")
+}
+
+/// Lets the project of `root` and the backend of its window go.
+fn done(root: &Path) {
+    let shown = root.display().to_string();
+    if let Some(live) = ferris_idea_remote::live::find("local://", &shown) {
+        let _ = live.close(ferris_idea_remote::Unsaved::Discard);
+    }
+    let _ = std::fs::remove_dir_all(state_of(root));
+    let _ = std::fs::remove_dir_all(root);
+}
+
 fn open(bench: &Bench, cx: &mut VisualTestContext, file: &Path) -> Editor {
     bench.update_in(cx, |b, window, cx| {
         b.open(file, window, cx);
         b.focus_editor(window, cx);
     });
-    cx.run_until_parked();
+    until(cx, "the file is open", |cx| {
+        bench.read_with(cx, |b, _| b.active_path()).as_deref() == Some(file)
+    });
     bench
         .read_with(cx, |b, _| b.active_editor_entity())
         .expect("an editor is open")
+}
+
+/// The text agents read of the open file `path`: in a `local://` window the backend's.
+fn stored(cx: &mut VisualTestContext, path: &Path) -> String {
+    cx.run_until_parked();
+    let registry = ferris_idea_editor::documents::DocumentRegistry::global();
+    registry.get(path).expect("open").text.to_string()
 }
 
 fn text(editor: &Editor, cx: &mut VisualTestContext) -> String {
@@ -803,11 +873,27 @@ fn a_rename_across_files_is_one_undo_step(cx: &mut TestAppContext) {
     if !clangd() {
         return;
     }
+    rename_across_files(false, cx);
+}
+
+/// The same in a `local://` window (`SPEC-0317` v21 AK-35).
+#[gpui::test]
+fn a_rename_across_files_is_one_undo_step_in_a_store_window(cx: &mut TestAppContext) {
+    if !clangd() {
+        return;
+    }
+    rename_across_files(true, cx);
+}
+
+fn rename_across_files(in_process: bool, cx: &mut TestAppContext) {
     let code = "int width(int s) { return s; }\nint main() { return width(2); }\n";
     let renamed = "int w(int s) { return s; }\nint main() { return w(2); }\n";
     let notes = "Call width first.\n";
-    let root = workspace("rename", &[("width.cpp", code), ("WIDTH.md", notes)]);
-    let (bench, cx) = window(&root, cx);
+    let root = workspace(
+        if in_process { "rename-store" } else { "rename" },
+        &[("width.cpp", code), ("WIDTH.md", notes)],
+    );
+    let (bench, cx) = window_of(&root, in_process, cx);
     bench.update(cx, |b, _| {
         b.set_rename_options(ferris_idea_languages::rename_text::TextOptions {
             comments_and_strings: true,
@@ -871,6 +957,61 @@ fn a_rename_across_files_is_one_undo_step(cx: &mut TestAppContext) {
     assert_eq!(text(&e, cx), code);
     assert_eq!(on_disk(), notes);
     assert!(!modified(&e, cx));
+    assert_eq!(stored(cx, &root.join("width.cpp")), code);
+    done(&root);
+}
+
+/// `SPEC-0193` behaviours 1, 3 and 4 with a code action of the server that changes the open
+/// header and the source file on disk (`SPEC-0317` v21 AK-35, on both kinds of windows): one ⌘Z
+/// takes both back, one ⇧⌘Z makes both again. Skipped without `clangd`.
+#[gpui::test]
+fn a_code_action_across_files_is_one_undo_step(cx: &mut TestAppContext) {
+    if !clangd() {
+        return;
+    }
+    let header = "#pragma once\nint twice(int a) { return a * 2; }\n";
+    let source = "#include \"calc.h\"\nint main() { return twice(2); }\n";
+    let title = "Move function body to out-of-line";
+    for in_process in [false, true] {
+        let root = workspace(
+            if in_process { "action-store" } else { "action" },
+            &[("calc.h", header), ("calc.cpp", source)],
+        );
+        let (bench, cx) = window_of(&root, in_process, cx);
+        // clangd knows the header as C++ through the source that includes it.
+        let on_disk = || std::fs::read_to_string(root.join("calc.cpp")).unwrap();
+        let e = open(&bench, cx, &root.join("calc.h"));
+        let at = header.find("twice").unwrap() + 1;
+        e.update(cx, |e, cx| e.select_range(at..at, cx));
+        bench.update_in(cx, |b, window, cx| {
+            b.menu_action("ShowIntentionActions", window, cx)
+        });
+        until(cx, "the action is offered", |cx| {
+            bench.read_with(cx, |b, cx| {
+                b.intentions_popup()
+                    .is_some_and(|p| p.read(cx).titles().iter().any(|t| t == title))
+            })
+        });
+        let popup = bench.read_with(cx, |b, _| b.intentions_popup()).unwrap();
+        popup.update(cx, |p, cx| p.choose_title(title, cx));
+        until(cx, "both files changed", |cx| {
+            text(&e, cx) != header && on_disk() != source
+        });
+        let (h, c) = (text(&e, cx), on_disk());
+        assert!(
+            h.contains("int twice(int a) ;") || h.contains("int twice(int a);"),
+            "{h}"
+        );
+        assert!(c.contains("return a * 2;"), "{c}");
+        bench.update_in(cx, |b, window, cx| b.focus_editor(window, cx));
+        cx.run_until_parked();
+        keys(cx, "cmd-z");
+        assert_eq!((text(&e, cx), on_disk()), (header.into(), source.into()));
+        keys(cx, "cmd-shift-z");
+        assert_eq!((text(&e, cx), on_disk()), (h.clone(), c));
+        assert_eq!(stored(cx, &root.join("calc.h")), h);
+        done(&root);
+    }
 }
 
 /// An agent's change of `files` (path, new text) of open editors as the window's MCP server hands
@@ -924,16 +1065,30 @@ fn agent_change(
 /// nothing; an agent's change of one editor names its step.
 #[gpui::test]
 fn an_agents_refactoring_is_one_undo_step_in_the_window(cx: &mut TestAppContext) {
+    agents_refactoring(false, cx);
+}
+
+/// The same in a `local://` window, whose store takes the change (`SPEC-0317` v21 AK-36).
+#[gpui::test]
+fn an_agents_refactoring_is_one_undo_step_in_a_store_window(cx: &mut TestAppContext) {
+    agents_refactoring(true, cx);
+}
+
+fn agents_refactoring(in_process: bool, cx: &mut TestAppContext) {
     let (calc, main, notes) = (
         "int add(int a, int b);\n",
         "int main(void) { return add(1, 2); }\n",
         "Call add first.\n",
     );
     let root = workspace(
-        "agent-group",
+        if in_process {
+            "agent-group-store"
+        } else {
+            "agent-group"
+        },
         &[("calc.h", calc), ("main.c", main), ("NOTES.md", notes)],
     );
-    let (bench, cx) = window(&root, cx);
+    let (bench, cx) = window_of(&root, in_process, cx);
     let (h, c, md) = (
         root.join("calc.h"),
         root.join("main.c"),
@@ -1006,4 +1161,7 @@ fn an_agents_refactoring_is_one_undo_step_in_the_window(cx: &mut TestAppContext)
     keys(cx, "cmd-z");
     assert_eq!(text(&eh, cx), calc);
     assert_eq!(status(&bench, cx), "Undone: Rename add to plus");
+    assert_eq!(stored(cx, &h), calc);
+    assert_eq!(stored(cx, &c), main_typed);
+    done(&root);
 }

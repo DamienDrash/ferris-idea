@@ -154,6 +154,27 @@ impl Console for PairBridge {
     fn pairing_link(&self, link: &str) {
         self.told().link = Some(link.to_owned());
     }
+
+    /// The dialog is closed by then, and perhaps the window too: any window tells the person.
+    fn address_held(&self, addr: SocketAddr) {
+        held().push(addr);
+    }
+}
+
+/// Addresses a stop could not free, until a window has told the person (behaviour 12a).
+static HELD: Mutex<Vec<SocketAddr>> = Mutex::new(Vec::new());
+
+fn held() -> std::sync::MutexGuard<'static, Vec<SocketAddr>> {
+    HELD.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// What a window says about an address a stop could not free, once per address.
+pub fn take_held_note() -> Option<String> {
+    let addr = held().pop()?;
+    Some(format!(
+        "Remote access is off, but the port could not be closed: another program still holds \
+         {addr}. Nobody is answered there; it closes when that program ends."
+    ))
 }
 
 /// The code of the listener's line "… enter address <a> and code <code> in the window".

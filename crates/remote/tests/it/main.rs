@@ -16,6 +16,8 @@ mod own_hosts;
 mod paired_relay;
 mod paired_sshd;
 mod pq_kex;
+#[cfg(unix)]
+mod room_paired;
 mod ssh;
 #[cfg(unix)]
 mod window_access;

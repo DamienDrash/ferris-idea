@@ -17,8 +17,9 @@ pub const MANIFEST: &str = "ferris-idea-export.json";
 pub const FORMAT: u32 = 1;
 /// The largest manifest read back.
 const MAX_MANIFEST: u64 = 64 * 1024 * 1024;
-/// Top-level folders of the data folder that are never exported (behaviour 32).
-const SECRET_FOLDERS: [&str; 2] = ["secrets", "keys"];
+/// Top-level folders of the data folder that are never exported (behaviour 32); `identity-keys`
+/// holds the key file of SPEC-0385 behaviour 40 where `identity.allow_key_file` allows one.
+const SECRET_FOLDERS: [&str; 3] = ["secrets", "keys", "identity-keys"];
 
 /// What the archive holds (behaviour 31).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -448,8 +449,10 @@ fn make_dir(path: &PathBuf) -> io::Result<()> {
 }
 
 #[cfg(not(unix))]
-fn make_dir(path: &PathBuf) -> io::Result<()> {
-    fs::create_dir(path)
+fn make_dir(_: &PathBuf) -> io::Result<()> {
+    Err(io::Error::other(
+        "the import needs a Unix host until owner-only folders exist here",
+    ))
 }
 
 #[cfg(unix)]

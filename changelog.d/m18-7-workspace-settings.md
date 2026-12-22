@@ -1,0 +1,2 @@
+### Added
+- The self-host configuration takes the engine's socket (`workspaces.engine`), the size of a workspace (`vcpus`, `memory_mib`), how many run at once (`max_running`), the image for projects without a `devcontainer.json` (`default_image`) and the highest role (`organisation.max_role`); the start summary says that this version starts no workspace yet, and every role above `viewer` is refused until it does (SPEC-0386) (#PR)

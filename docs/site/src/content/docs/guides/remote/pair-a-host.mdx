@@ -157,8 +157,42 @@ modes itself. On such a machine with a desktop session, `--key-file` chooses the
 
 <Status is="in-progress" /> `ferris-idea serve <folder> --wss --wss-cert <file> --wss-key <file>`
 serves the same backend over WebSocket with TLS 1.3 and the hybrid post-quantum group
-`X25519MLKEM768` only, for a browser client. There is no web client yet; the endpoint ships a
-small connection check page and has not been run in a real browser.
+`X25519MLKEM768` only, for the web client it ships. Open the server's address in a browser and sign
+in with the web access secret of the start, a room link or a passkey. Signing in with a passkey is
+tested in Chrome 159 with a simulated authenticator (2026-12-21), not yet with a real one.
+
+### Let people sign in with a passkey
+
+Passkeys belong to a host name, so name the server's address with `--wss-origin https://<name>`;
+without it they work only at `localhost`. Then, on the server and as the owner of its state folder:
+
+<Command
+  macos={`ferris-idea serve --add-person "Ada"
+ferris-idea serve --enrol <person id>`}
+  linux={`ferris-idea-serve serve --add-person "Ada"
+ferris-idea-serve serve --enrol <person id>`}
+  note="Adds a person and shows their enrolment code once; it works one time and for one hour."
+/>
+
+Hand the code over in person or over a channel you trust. The person types it into **Register a
+passkey** on the sign-in page and signs in with the passkey from then on. **Sign out** ends the
+session and its connection within a second.
+
+- **Without a project room a signed-in person may only look.** In a folder that has a room they join
+  it with a room link, and their role in the room decides what they may do, within `--wss-rights`
+  (`view` by default). The owner's web access secret keeps the rights of `--wss-rights` in both
+  cases.
+- **A further passkey:** make the person a new code with `--enrol`; the sign-in page always asks for
+  one. Without a code the server accepts a further passkey only from a person who signed in with a
+  passkey in the last 10 minutes, and only while that session is still signed in.
+- **A lost device:** `--passkeys <person id>` lists a person's passkeys with their last use, and
+  `--remove-passkey <person id> <passkey>` removes one and signs the person out everywhere within a
+  second. The only passkey goes only with `--last-passkey`; hand out a new code then.
+  `--remove-person <person id>` takes a person's access away altogether.
+- An open page nobody uses is signed out after 30 minutes.
+- Adding a person, making a code, registering a passkey, signing in and signing out are records of
+  the server's audit log. A person, code, passkey or session whose record cannot be written is not
+  created.
 
 ## When it does not work
 

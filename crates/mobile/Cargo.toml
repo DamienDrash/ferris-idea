@@ -22,8 +22,12 @@ path = "src/bin/uniffi-bindgen.rs"
 required-features = ["bindgen"]
 
 [dependencies]
+# Highlighting with the desktop's tree-sitter highlighter and the scheme keys of its captures
+# (SPEC-0382 behaviour 11): the same grammars and queries as the desktop, offline.
+ferris-idea-languages.workspace = true
 ferris-idea-pairing.workspace = true
 ferris-idea-session.workspace = true
+ferris-idea-ui.workspace = true
 serde.workspace = true
 serde_json = "1"
 # SQLite and the SQL console of the local mode (SPEC-0326 v7 behaviour 48: "the SQLite library
@@ -32,6 +36,9 @@ serde_json = "1"
 # attached databases to 0, so neither ATTACH nor VACUUM INTO reaches a file outside the project
 # (behaviour 41); it adds no crate.
 rusqlite = { workspace = true, features = ["limits"] }
+# Find and replace with a regular expression in the open file (SPEC-0382 behaviour 12); already in
+# the tree through ferris-idea-core, same version.
+regex = "1"
 thiserror.workspace = true
 uniffi = "0.33"
 zeroize = "1"

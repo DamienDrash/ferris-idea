@@ -383,28 +383,9 @@ fn first_line(text: &str) -> String {
     out
 }
 
-#[cfg(unix)]
-fn private_dir(dir: &Path) -> std::io::Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::create_dir_all(dir)?;
-    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
-}
-
-#[cfg(not(unix))]
-fn private_dir(dir: &Path) -> std::io::Result<()> {
-    std::fs::create_dir_all(dir)
-}
-
 fn private_file(path: &Path, text: &str) -> std::io::Result<()> {
     use std::io::Write;
-    let mut o = std::fs::OpenOptions::new();
-    o.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        o.mode(0o600);
-    }
-    o.open(path)?.write_all(text.as_bytes())
+    crate::private_fs::create_new(path)?.write_all(text.as_bytes())
 }
 
 impl Registry {
@@ -464,7 +445,7 @@ impl Registry {
             ));
         }
         let dir = settings_dir.join(SESSIONS_DIR);
-        private_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        crate::private_fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         let n = {
             let mut s = lock(&self.started);
             *s += 1;

@@ -46,6 +46,9 @@ ferris-idea-ui = { workspace = true, features = ["view"] }
 [target.'cfg(target_os = "macos")'.dependencies]
 gpui = { version = "0.2.2", default-features = false, features = ["font-kit", "runtime_shaders"] }
 
+[target.'cfg(target_os = "windows")'.dependencies]
+gpui = { version = "0.2.2", default-features = false, features = ["font-kit"] }
+
 [target.'cfg(target_os = "linux")'.dependencies]
 gpui = { version = "0.2.2", default-features = false, features = ["font-kit", "x11", "wayland"] }
 # Own X connection that wakes gpui's event loop until a new window's first frame (x11_wake).

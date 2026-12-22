@@ -510,14 +510,8 @@ impl MessageStore {
             // Append-only: the one write of a new line.
             let mut options = std::fs::OpenOptions::new();
             options.create(true).append(true);
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::OpenOptionsExt;
-                options.mode(0o600);
-            }
             let text = line(&message)?;
-            options
-                .open(&self.file)
+            crate::private_fs::open(&self.file, &mut options)
                 .and_then(|mut f| f.write_all(text.as_bytes()))
                 .map_err(|e| format!("{}: {e}", self.file.display()))?;
         } else {
@@ -628,6 +622,7 @@ mod tests {
             current_mode: None,
             models: Vec::new(),
             current_model: None,
+            model_header: None,
             auth_methods: Vec::new(),
             needs_sign_in: false,
             sign_in_retry: false,

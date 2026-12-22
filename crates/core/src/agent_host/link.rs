@@ -209,6 +209,50 @@ fn peer(_: &UnixStream) -> Result<(u32, u32), String> {
     Err("this system does not name a socket's peer".into())
 }
 
+/// Off Unix there is no link yet: the socket and the check of its peer need a named pipe with an
+/// owner-only descriptor (ADR-0036 decision 3.3). [`Listener::open`] refuses, so an agent that
+/// would need the link is not started, and no value of this type exists.
+#[cfg(not(unix))]
+pub enum Listener {}
+
+/// What became of the one connection; see [`Listener`] off Unix.
+#[cfg(not(unix))]
+pub enum Taken {
+    /// Never: there is no link.
+    Linked(std::convert::Infallible),
+    /// As on Unix.
+    Refused(String),
+    /// As on Unix.
+    Ended,
+}
+
+#[cfg(not(unix))]
+impl Listener {
+    /// Refuses.
+    pub fn open() -> Result<Self, String> {
+        Err("the link to its conductor is not available on this system yet".into())
+    }
+
+    /// Never called: no value exists.
+    pub fn path(&self) -> &Path {
+        match *self {}
+    }
+
+    /// Never called: no value exists.
+    pub fn take(self, _agent_pid: u32, _alive: impl Fn() -> bool) -> Taken {
+        match self {}
+    }
+}
+
+/// Never called: no link exists off Unix.
+#[cfg(not(unix))]
+pub fn serve(
+    link: std::convert::Infallible,
+    _handle: impl FnMut(&str, Value) -> Result<Value, String>,
+) {
+    match link {}
+}
+
 /// Serves a link until it closes: each line a request `{"tool", "arguments"}`, answered by
 /// `handle` as `{"ok": …}` or `{"error": …}`. A tool outside [`LINKED_TOOLS`], a line that is
 /// not such a request or one too long is answered with an error; a line too long ends the link.

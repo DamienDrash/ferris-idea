@@ -82,7 +82,7 @@ impl IdeServer {
 #[tool_router(router = attribution_router, vis = "pub(crate)")]
 impl IdeServer {
     #[tool(
-        description = "Who wrote the lines of a workspace file as the window shows it: the `spans` of consecutive lines an agent wrote (1-based `start` and `end`, `agent`, `session`, `change_set` when they came from an accepted change set, `time` in ms), `lines` and the count of `attributed` lines. Lines the person wrote or changed since have no author. The authors survive undo, redo, saving and restarting. Read only; a file whose name commonly holds secrets needs `secret-read`."
+        description = "Who wrote the lines of a workspace file as the window shows it. Lines the person wrote or changed since have no author. The authors survive undo, redo, saving and restarting. Read only; a file whose name commonly holds secrets needs `secret-read`. Fields: the `spans` of consecutive lines an agent wrote (1-based `start` and `end`, `agent`, `session`, `change_set` when they came from an accepted change set, `time` in ms), `lines` and the count of `attributed` lines."
     )]
     async fn change_attribution(
         &self,

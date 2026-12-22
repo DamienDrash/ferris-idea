@@ -260,6 +260,10 @@ fn start(
 
 /// The start-up work inside the running application, up to the first window.
 fn run_started(root: Option<PathBuf>, file: Option<PathBuf>, selftest: bool, cx: &mut App) {
+    // The toolkit draws every question on Windows, as on Linux: its Windows task dialog focuses the
+    // first answer whichever one is named safe, and cannot be withdrawn (SPEC-0281 behaviours 8, 9).
+    #[cfg(windows)]
+    cx.set_prompt_builder(gpui::fallback_prompt_renderer);
     serve_opened_files(cx);
     cx.on_app_quit(|_| async { ferris_idea_languages::pool::shutdown() })
         .detach();
@@ -11221,6 +11225,7 @@ fn js_tool_steps() -> Vec<Step> {
         Step::Act(Box::new(|b, window, cx| {
             if let (Some(env), Some(dir)) = (env(), package()) {
                 let _ = std::fs::create_dir_all(dir.join("src"));
+                #[cfg(unix)]
                 let _ =
                     std::os::unix::fs::symlink(env.join("node_modules"), dir.join("node_modules"));
                 for f in ["package.json", "eslint.config.js", ".prettierrc"] {
@@ -11774,8 +11779,12 @@ fn git_m63_steps() -> Vec<Step> {
                 let hook = dir.join(".git/hooks/pre-commit");
                 let _ = std::fs::create_dir_all(dir.join(".git/hooks"));
                 let _ = std::fs::write(&hook, "#!/bin/sh\necho 'hook says no'\nexit 1\n");
-                use std::os::unix::fs::PermissionsExt;
-                let _ = std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755));
+                // Git for Windows runs a hook by its first line; there is no bit to set.
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    let _ = std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755));
+                }
             }
             if b.commit_view().is_none() {
                 b.menu_action("ActivateCommitToolWindow", window, cx);
@@ -13161,15 +13170,15 @@ fn prompt_file_after_delete(exists: bool) -> Check {
 }
 
 /// SPEC-0281 v4 behaviour 9, AK-10: the question the toolkit draws where the platform has no alert,
-/// on the platform's own path — on Linux `window.prompt` finds no system alert and gpui draws its
-/// fallback question over the window. The keys go in as every key of the self-test does
+/// on the platform's own path — on Linux and Windows `window.prompt` finds no system alert and gpui
+/// draws its fallback question over the window. The keys go in as every key of the self-test does
 /// (`dispatch_keystroke` inside the app), never through the X server. Each check reads the
 /// question from the window's semantic tree (its focused answer, its place, modal and reserved).
 /// macOS asks in a system alert, which keys sent inside the app do not reach (hand test 219), so
 /// the group has no steps there.
 fn prompt_keys_steps() -> Vec<Step> {
     use ferris_idea_workbench::semantics::{self, Consumer, DRAWN_PROMPT, Reserved, Role};
-    if !cfg!(target_os = "linux") {
+    if cfg!(target_os = "macos") {
         eprintln!("prompt-keys steps skipped: the platform asks in its own alerts");
         return Vec::new();
     }

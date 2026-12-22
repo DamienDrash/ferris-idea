@@ -46,7 +46,7 @@ pub(crate) const TOOL_CONTENT: &[(&str, &[crate::untrusted::Source])] =
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct IterationSaveArgs {
-    /// The iteration's name, 1 to 40 characters without white space; an existing one is changed.
+    /// Name, 1 to 40 characters without white space; an existing one is changed.
     pub name: String,
     /// First day `YYYY-MM-DD`.
     pub start: String,
@@ -54,8 +54,8 @@ pub struct IterationSaveArgs {
     pub end: String,
     /// One line of at most 200 characters.
     pub goal: Option<String>,
-    /// Default true: only answer what would be written; false needs `ticket-write` and a
-    /// person's confirmation in the window.
+    /// Dry run (default true); false needs `ticket-write` and a person's confirmation in the
+    /// window.
     pub dry_run: Option<bool>,
 }
 

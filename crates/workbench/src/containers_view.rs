@@ -1630,9 +1630,7 @@ fn write_private(path: &std::path::Path, text: &str) -> std::io::Result<()> {
     use std::io::Write;
     let mut o = std::fs::OpenOptions::new();
     o.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
-    o.open(path)?.write_all(text.as_bytes())
+    ferris_idea_core::private_fs::open(path, &mut o)?.write_all(text.as_bytes())
 }
 
 impl ContainersView {

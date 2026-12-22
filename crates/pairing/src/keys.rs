@@ -585,7 +585,15 @@ impl Store {
         // Synced before the rename and the folder after it: a device is reported as stored only
         // once a crash cannot lose it (`SPEC-0321` behaviour 17).
         let tmp = path.with_extension("tmp");
-        let written = std::fs::File::create(&tmp).and_then(|mut f| {
+        #[cfg(unix)]
+        let created = std::fs::File::create(&tmp);
+        // Who may pair is decided by this file: elsewhere only the user may change it.
+        #[cfg(not(unix))]
+        let created = {
+            let _ = std::fs::remove_file(&tmp);
+            ferris_idea_core::private_fs::create_new(&tmp)
+        };
+        let written = created.and_then(|mut f| {
             use std::io::Write;
             f.write_all(text.as_bytes())?;
             f.sync_all()
@@ -714,7 +722,14 @@ impl Store {
         #[cfg(unix)]
         return unix_files::replace_private(&path, text.as_bytes());
         #[cfg(not(unix))]
-        std::fs::write(&path, text).map_err(|e| KeyError(format!("{}: {e}", path.display())))
+        {
+            let tmp = path.with_extension("tmp");
+            let _ = std::fs::remove_file(&tmp);
+            ferris_idea_core::private_fs::create_new(&tmp)
+                .and_then(|mut f| std::io::Write::write_all(&mut f, text.as_bytes()))
+                .and_then(|()| std::fs::rename(&tmp, &path))
+                .map_err(|e| KeyError(format!("{}: {e}", path.display())))
+        }
     }
 
     /// When each device last connected, as Unix time by fingerprint; empty when nothing was

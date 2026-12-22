@@ -19,6 +19,8 @@ pub const IDLE_SECONDS: u64 = 30 * 60;
 pub const ABSOLUTE_SECONDS: u64 = 12 * 3600;
 /// A passkey sign-in is strong for this many seconds (behaviour 24).
 pub const STRONG_SECONDS: u64 = 12 * 3600;
+/// A session registers another passkey for this many seconds after its sign-in (behaviour 11).
+pub const REGISTER_SECONDS: u64 = 10 * 60;
 /// The most sessions of one person.
 pub const PER_PERSON: usize = 16;
 /// The most sign-in starts per address and minute (behaviour 25).
@@ -58,6 +60,12 @@ impl Session {
         }
     }
 
+    /// Whether it may register another passkey at `now` (behaviour 11): strong, and signed in just
+    /// now, so that a page left open does not.
+    pub fn may_register(&self, now: u64) -> bool {
+        self.strong(now) && now < self.signed_in.saturating_add(REGISTER_SECONDS)
+    }
+
     /// The room role this session acts with, given the person's role in the room: `runner` and
     /// `admin` become `editor` without a strong sign-in (behaviours 24, 29).
     pub fn cap_role<'a>(&self, role: &'a str, now: u64) -> &'a str {
@@ -79,18 +87,49 @@ impl Session {
     }
 }
 
+/// Names a session without its cookie: what a live connection keeps to learn that its session is
+/// over (behaviour 22). It opens nothing.
+#[derive(Clone, PartialEq, Eq)]
+pub struct SessionRef(String);
+
+impl SessionRef {
+    /// The session of the cookie value `cookie`, live or not.
+    pub fn of(cookie: &str) -> Self {
+        Self(digest(cookie))
+    }
+}
+
 fn digest(cookie: &str) -> String {
     HEXLOWER.encode(ring::digest::digest(&ring::digest::SHA256, cookie.as_bytes()).as_ref())
 }
 
 /// The live sessions, in memory only.
-#[derive(Default)]
 pub struct Sessions {
+    idle: u64,
     live: Mutex<BTreeMap<String, Session>>,
     starts: Mutex<HashMap<String, Vec<u64>>>,
 }
 
+impl Default for Sessions {
+    fn default() -> Self {
+        Self::with_idle(IDLE_SECONDS)
+    }
+}
+
 impl Sessions {
+    /// Sessions that end after `seconds` without use, at most [`IDLE_SECONDS`].
+    pub fn with_idle(seconds: u64) -> Self {
+        Self {
+            idle: seconds.min(IDLE_SECONDS),
+            live: Mutex::default(),
+            starts: Mutex::default(),
+        }
+    }
+
+    fn alive(&self, s: &Session, now: u64) -> bool {
+        now < s.last_seen + self.idle && now < s.signed_in + ABSOLUTE_SECONDS
+    }
+
     /// Creates a session (behaviour 19) and answers the cookie's value. A sign-in never reuses
     /// an id the browser sent; a 17th session of the person ends the oldest.
     pub fn create(
@@ -101,7 +140,7 @@ impl Sessions {
     ) -> Result<Zeroizing<String>, IdentityError> {
         let value = Zeroizing::new(BASE64URL_NOPAD.encode(random::<32>()?.as_ref()));
         let mut live = self.live.lock().unwrap_or_else(|e| e.into_inner());
-        live.retain(|_, s| alive(s, now));
+        live.retain(|_, s| self.alive(s, now));
         let mut own: Vec<(u64, String)> = live
             .iter()
             .filter(|(_, s)| s.person == person)
@@ -127,12 +166,29 @@ impl Sessions {
         let mut live = self.live.lock().unwrap_or_else(|e| e.into_inner());
         let key = digest(cookie);
         let s = live.get_mut(&key)?;
-        if !alive(s, now) {
+        if !self.alive(s, now) {
             live.remove(&key);
             return None;
         }
         s.last_seen = now;
         Some(s.clone())
+    }
+
+    /// Whether `session` is still live at `now`. `used` says that the person did something on its
+    /// live connection since the last call (behaviour 21); asking alone does not count.
+    pub fn keeps(&self, session: &SessionRef, used: bool, now: u64) -> bool {
+        let mut live = self.live.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(s) = live.get_mut(&session.0) else {
+            return false;
+        };
+        if !self.alive(s, now) {
+            live.remove(&session.0);
+            return false;
+        }
+        if used {
+            s.last_seen = now;
+        }
+        true
     }
 
     /// Sign-out (behaviour 22).
@@ -157,11 +213,17 @@ impl Sessions {
         before - live.len()
     }
 
+    /// Ends every session `keep` answers `false` for (behaviour 22).
+    pub fn retain(&self, keep: impl Fn(&Session) -> bool) {
+        let mut live = self.live.lock().unwrap_or_else(|e| e.into_inner());
+        live.retain(|_, s| keep(s));
+    }
+
     /// Live sessions by kind (`oidc`, `passkey`, `owner`), without ids (behaviour 49).
     pub fn counts(&self, now: u64) -> BTreeMap<&'static str, usize> {
         let live = self.live.lock().unwrap_or_else(|e| e.into_inner());
         let mut out = BTreeMap::new();
-        for s in live.values().filter(|s| alive(s, now)) {
+        for s in live.values().filter(|s| self.alive(s, now)) {
             let kind = match s.method {
                 Method::Oidc(_) => "oidc",
                 Method::Passkey(_) => "passkey",
@@ -172,7 +234,8 @@ impl Sessions {
         out
     }
 
-    /// Counts a sign-in start from `address`; refused beyond 10 per minute (behaviour 25).
+    /// Counts a sign-in start from `address`; refused beyond 10 per minute (behaviour 25). A
+    /// refused start counts too, so [`Sessions::newly_limited`] can tell the first of them.
     pub fn allow_start(&self, address: &str, now: u64) -> Result<(), IdentityError> {
         let mut starts = self.starts.lock().unwrap_or_else(|e| e.into_inner());
         starts.retain(|_, v| {
@@ -181,6 +244,9 @@ impl Sessions {
         });
         let v = starts.entry(address.into()).or_default();
         if v.len() >= STARTS_PER_MINUTE {
+            if v.len() < STARTS_PER_MINUTE + 2 {
+                v.push(now);
+            }
             return Err(IdentityError::Refused(
                 "too many sign-ins from this address; wait a minute".into(),
             ));
@@ -188,10 +254,15 @@ impl Sessions {
         v.push(now);
         Ok(())
     }
-}
 
-fn alive(s: &Session, now: u64) -> bool {
-    now < s.last_seen + IDLE_SECONDS && now < s.signed_in + ABSOLUTE_SECONDS
+    /// Whether the last start of `address` was the first one over the limit: only that one is
+    /// recorded, so that a flood of starts cannot fill the audit log.
+    pub fn newly_limited(&self, address: &str) -> bool {
+        let starts = self.starts.lock().unwrap_or_else(|e| e.into_inner());
+        starts
+            .get(address)
+            .is_some_and(|v| v.len() == STARTS_PER_MINUTE + 1)
+    }
 }
 
 /// The `Set-Cookie` value of a session (behaviour 19).

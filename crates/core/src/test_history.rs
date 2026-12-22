@@ -107,22 +107,13 @@ pub fn record_history(
         },
     );
     all.truncate(HISTORY_LENGTH);
-    std::fs::create_dir_all(dir)?;
     // The folder is the user's only, so the file is never readable by others, also not between
     // writing and renaming it.
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
-    }
+    crate::private_fs::create_dir_all(dir)?;
     let file = history_file(dir, root, config);
     let text = serde_json::to_string(&all).map_err(std::io::Error::other)?;
     crate::lifecycle::write_atomic(&file, text.as_bytes())?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600))?;
-    }
+    crate::private_fs::restrict(&file)?;
     Ok(all)
 }
 

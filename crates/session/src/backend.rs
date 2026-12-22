@@ -96,6 +96,10 @@ pub fn right_for(method: &str) -> Option<Right> {
 /// `denied`, as a host never operates a window (`ADR-0025` T5).
 pub const RESERVED_UI_FAMILY: &str = "ui";
 
+/// How the peer name of a person signed in on the server starts (`SPEC-0385` behaviour 23); no
+/// device, SSH user or link has such a name.
+const SIGNED_IN: &str = "person:";
+
 /// Whether `method` belongs to the reserved `ui` family.
 pub fn is_ui_method(method: &str) -> bool {
     method
@@ -367,6 +371,8 @@ pub trait RoomLink: Send + Sync {
     /// A workspace opened; the sink and blob folder when that project already has a room. Called
     /// with the backend's state locked.
     fn workspace(&self, root: &Path) -> Option<(crate::docs::StoreSink, PathBuf)>;
+    /// Whether the opened workspace has a room now.
+    fn exists(&self) -> bool;
     /// Decides whether `session` may call `method` while a room exists; joins a known member.
     fn gate(
         &self,
@@ -497,11 +503,28 @@ impl Backend {
 
     /// The session's rights now.
     pub fn session_rights(&self, sid: &str) -> Vec<Right> {
-        self.state()
+        let held = self
+            .state()
             .sessions
             .get(sid)
-            .map(|s| s.rights.clone())
-            .unwrap_or_default()
+            .map(|s| (s.peer.clone(), s.rights.clone()));
+        held.map_or_else(Vec::new, |(peer, rights)| {
+            self.rights_now(peer.as_deref(), rights, self.has_room())
+        })
+    }
+
+    /// Whether the opened workspace has a project room now. Never called with the state locked.
+    fn has_room(&self) -> bool {
+        self.0.room.get().is_some_and(|r| r.exists())
+    }
+
+    /// What `peer` may do with `rights`: a person signed in on the server has a role only in a
+    /// room, so without one they may look and nothing else (`SPEC-0385` behaviour 29).
+    fn rights_now(&self, peer: Option<&str>, mut rights: Vec<Right>, room: bool) -> Vec<Right> {
+        if !room && peer.is_some_and(|p| p.starts_with(SIGNED_IN)) {
+            rights.retain(|r| *r == Right::View);
+        }
+        rights
     }
 
     /// Reduces the session's rights to those in `rights` (`SPEC-0323` behaviour 14).
@@ -1577,6 +1600,7 @@ impl Backend {
                 format!("this backend serves {}, not {project}", fixed.display()),
             ));
         }
+        let mut has_room = self.has_room();
         let mut st = self.state();
         if let Some(ws) = &st.ws
             && ws.root != root
@@ -1591,6 +1615,7 @@ impl Backend {
         if st.ws.is_none() {
             let mut store = DocStore::new(root.clone(), self.0.config.registry.clone());
             if let Some((sink, blobs)) = self.0.room.get().and_then(|r| r.workspace(&root)) {
+                has_room = true;
                 store.enter_room(sink, blobs);
             }
             st.ws = Some(Workspace {
@@ -1616,6 +1641,7 @@ impl Backend {
             .as_ref()
             .map_or_else(|| self.0.config.rights.clone(), |p| p.rights.clone());
         let peer_name = parts.peer.as_ref().map(|p| p.name.clone());
+        let now = self.rights_now(peer_name.as_deref(), rights.clone(), has_room);
         let result = json!({
             "protocol": PROTOCOL,
             "major": major,
@@ -1624,7 +1650,7 @@ impl Backend {
             "session": sid,
             "token": token.expose(),
             "client": client,
-            "rights": rights.iter().map(|r| r.name()).collect::<Vec<_>>(),
+            "rights": now.iter().map(|r| r.name()).collect::<Vec<_>>(),
             "capabilities": self.capabilities(),
             "root": root.display().to_string(),
             "name": root.file_name().map(|n| n.to_string_lossy().into_owned()),
@@ -1843,7 +1869,11 @@ impl Backend {
 
     fn start_watch(&self, root: &Path) -> Option<ferris_idea_core::WatchHandle> {
         let ws = ferris_idea_core::Workspace::open(root).ok()?;
-        let (handle, rx) = ferris_idea_core::watch(ws, self.0.config.watch_interval).ok()?;
+        // The one file of `.ferris-idea/` a room shares (`SPEC-0323` behaviour 76); the rest of
+        // that folder holds settings and local state and is never looked at.
+        let shared = vec![PathBuf::from(crate::room::TEAM_MEMORY_FILE)];
+        let (handle, rx) =
+            ferris_idea_core::watch_with(ws, self.0.config.watch_interval, shared).ok()?;
         let weak = Arc::downgrade(&self.0);
         let root = root.to_path_buf();
         std::thread::spawn(move || {
@@ -2004,6 +2034,8 @@ impl Backend {
                 .map(|r| (r.right, Arc::clone(&r.handler), r.audit))
         });
         let need = right_for(method).or(registered.as_ref().map(|r| r.0));
+        // Asked before the gate: a room made in between then still finds the lesser rights here.
+        let has_room = self.has_room();
         if let Some(room) = self.0.room.get()
             && let Some(handle) = self.handle_of(sid)
         {
@@ -2014,9 +2046,17 @@ impl Backend {
                 return;
             }
         }
-        let (client, rights) = match self.state().sessions.get(sid) {
-            Some(s) => (s.client.clone(), s.rights.clone()),
+        let (client, peer, rights) = match self.state().sessions.get(sid) {
+            Some(s) => (s.client.clone(), s.peer.clone(), s.rights.clone()),
             None => return,
+        };
+        let held = rights.len();
+        let rights = self.rights_now(peer.as_deref(), rights, has_room);
+        let hint = if rights.len() < held {
+            "this project has no room, so a signed-in person may only look; ask the server's owner \
+             to make a room and share it"
+        } else {
+            "this session was opened without that right"
         };
         if let Some(right) = need
             && !rights.contains(&right)
@@ -2028,7 +2068,7 @@ impl Backend {
                     ErrorCode::NotGranted,
                     format!("not granted: {method} needs the right `{}`", right.name()),
                 )
-                .hint("this session was opened without that right")),
+                .hint(hint)),
             );
             return;
         }

@@ -328,9 +328,14 @@ impl WorkbenchView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (buffer, caret, encoding) = {
+        let (buffer, caret, encoding, in_store) = {
             let e = source.read(cx);
-            (e.state.buffer.clone(), e.caret(), e.encoding())
+            (
+                e.state.buffer.clone(),
+                e.caret(),
+                e.encoding(),
+                e.is_remote_document(),
+            )
         };
         let twin = cx.new(|cx| {
             let mut e = EditorView::new(&buffer.text(), Some(path.to_path_buf()), cx);
@@ -338,6 +343,8 @@ impl WorkbenchView {
             e.set_encoding(encoding);
             e.follow_file_attribute();
             e.set_save_all_in_window(true);
+            // A document of the backend is saved there from this view too, never by the view.
+            e.set_remote_document(in_store);
             e.adopt(&buffer, &[], cx);
             e.select_range(caret..caret, cx);
             e
@@ -353,76 +360,87 @@ impl WorkbenchView {
         self.show_bookmark_marks(&twin, cx);
         self.show_profile_lines(&twin, cx);
         let sub = cx.subscribe_in(&twin, window, {
-            let path = path.to_path_buf();
-            move |this, editor, event: &EditorEvent, window, cx| match event {
-                EditorEvent::GotoDeclaration => this.goto_declaration(window, cx),
-                EditorEvent::BreakpointsChanged => {}
-                EditorEvent::BookmarkEdits(edits) => this.bookmark_edits(&path, edits, cx),
-                EditorEvent::EditBreakpoint(line) => {
-                    this.open_breakpoints(Some((path.clone(), *line)), window, cx)
-                }
-                EditorEvent::AltClickBreakpoint(line) => {
-                    this.alt_click_breakpoint(&path, *line, cx)
-                }
-                EditorEvent::Edited(edits) => {
-                    this.keep_preview(&path);
-                    this.mirror(&path, Some(editor), edits, cx)
-                }
-                EditorEvent::Saved if this.remote_project.is_some() => {
-                    this.mirror(&path, Some(editor), &[], cx);
-                    this.remote_save(&path, cx);
-                }
-                EditorEvent::Saved => {
-                    this.mirror(&path, Some(editor), &[], cx);
-                    this.upload_remote(&path, cx);
-                    this.editorconfig_saved(&path, cx);
-                }
-                EditorEvent::SaveAll => this.save_all_action(Some(editor.clone()), cx),
-                EditorEvent::RunMarker(line) => this.run_marker_menu(&path, *line, window, cx),
-                EditorEvent::DeclarationMark(line) => {
-                    this.declaration_mark(&path, *line, window, cx)
-                }
-                EditorEvent::FrameworkMark(line) => this.framework_mark(&path, *line, window, cx),
-                // A click on an annotation of the second view (SPEC-0277 v2 behaviour 13).
-                EditorEvent::ShowCommit(id) => this.show_commit_in_log(id, window, cx),
-                EditorEvent::ProfileLine(line) => {
-                    this.reveal_profile_line(&path, *line, window, cx)
-                }
-                EditorEvent::ChangeMarker(index, at) => {
-                    this.open_change_bar(&path, editor, *index, *at, window, cx)
-                }
-                EditorEvent::ToggleAnnotations => {
-                    if let Some(g) = this
-                        .groups
-                        .iter()
-                        .find(|g| g.editors.get(&path) == Some(editor))
-                    {
-                        this.focused_group = g.id;
+            let opened = path.to_path_buf();
+            move |this, editor, event: &EditorEvent, window, cx| {
+                // As in the main group: a renamed file keeps its view, and events go to the
+                // file's current name.
+                let path = editor
+                    .read(cx)
+                    .file_path()
+                    .map(Path::to_path_buf)
+                    .unwrap_or_else(|| opened.clone());
+                match event {
+                    EditorEvent::GotoDeclaration => this.goto_declaration(window, cx),
+                    EditorEvent::BreakpointsChanged => {}
+                    EditorEvent::BookmarkEdits(edits) => this.bookmark_edits(&path, edits, cx),
+                    EditorEvent::EditBreakpoint(line) => {
+                        this.open_breakpoints(Some((path.clone(), *line)), window, cx)
                     }
-                    this.toggle_annotations_of(&path, editor, cx)
-                }
-                EditorEvent::UsagesOf(line) => {
-                    if let Some(g) = this
-                        .groups
-                        .iter()
-                        .find(|g| g.editors.get(&path) == Some(editor))
-                    {
-                        this.focused_group = g.id;
+                    EditorEvent::AltClickBreakpoint(line) => {
+                        this.alt_click_breakpoint(&path, *line, cx)
                     }
-                    this.find_usages_of_count(&path, editor, *line, window, cx)
-                }
-                EditorEvent::InlineAlternative(_)
-                | EditorEvent::CallInlineCompletion
-                | EditorEvent::GroupUndo(..)
-                | EditorEvent::Undid(..)
-                | EditorEvent::ProblemHover(_)
-                | EditorEvent::DocHover(_) => {}
-                EditorEvent::Note(note) => {
-                    this.status = Some(note.clone());
-                    cx.notify();
-                }
-                EditorEvent::RoomComments(line) => {
-                    this.room_comment_mark_clicked(&path, *line, window, cx)
+                    EditorEvent::Edited(edits) => {
+                        this.keep_preview(&path);
+                        this.mirror(&path, Some(editor), edits, cx)
+                    }
+                    EditorEvent::Saved if editor.read(cx).is_remote_document() => {
+                        this.mirror(&path, Some(editor), &[], cx);
+                        this.remote_save(&path, cx);
+                    }
+                    EditorEvent::Saved => {
+                        this.mirror(&path, Some(editor), &[], cx);
+                        this.upload_remote(&path, cx);
+                        this.editorconfig_saved(&path, cx);
+                    }
+                    EditorEvent::SaveAll => this.save_all_action(Some(editor.clone()), cx),
+                    EditorEvent::RunMarker(line) => this.run_marker_menu(&path, *line, window, cx),
+                    EditorEvent::DeclarationMark(line) => {
+                        this.declaration_mark(&path, *line, window, cx)
+                    }
+                    EditorEvent::FrameworkMark(line) => {
+                        this.framework_mark(&path, *line, window, cx)
+                    }
+                    // A click on an annotation of the second view (SPEC-0277 v2 behaviour 13).
+                    EditorEvent::ShowCommit(id) => this.show_commit_in_log(id, window, cx),
+                    EditorEvent::ProfileLine(line) => {
+                        this.reveal_profile_line(&path, *line, window, cx)
+                    }
+                    EditorEvent::ChangeMarker(index, at) => {
+                        this.open_change_bar(&path, editor, *index, *at, window, cx)
+                    }
+                    EditorEvent::ToggleAnnotations => {
+                        if let Some(g) = this
+                            .groups
+                            .iter()
+                            .find(|g| g.editors.get(&path) == Some(editor))
+                        {
+                            this.focused_group = g.id;
+                        }
+                        this.toggle_annotations_of(&path, editor, cx)
+                    }
+                    EditorEvent::UsagesOf(line) => {
+                        if let Some(g) = this
+                            .groups
+                            .iter()
+                            .find(|g| g.editors.get(&path) == Some(editor))
+                        {
+                            this.focused_group = g.id;
+                        }
+                        this.find_usages_of_count(&path, editor, *line, window, cx)
+                    }
+                    EditorEvent::InlineAlternative(_)
+                    | EditorEvent::CallInlineCompletion
+                    | EditorEvent::GroupUndo(..)
+                    | EditorEvent::Undid(..)
+                    | EditorEvent::ProblemHover(_)
+                    | EditorEvent::DocHover(_) => {}
+                    EditorEvent::Note(note) => {
+                        this.status = Some(note.clone());
+                        cx.notify();
+                    }
+                    EditorEvent::RoomComments(line) => {
+                        this.room_comment_mark_clicked(&path, *line, window, cx)
+                    }
                 }
             }
         });
@@ -513,9 +531,6 @@ impl WorkbenchView {
         cx: &mut Context<Self>,
     ) -> bool {
         let to = &to.canonicalize().unwrap_or(to.to_path_buf());
-        if self.store_document(to) {
-            return self.store_tabs_follow(from, to, window, cx);
-        }
         let gone = Self::canonical_or_gone(from);
         let mut moved: Vec<(PathBuf, PathBuf, Vec<GroupId>)> = Vec::new();
         for (gid, old) in self.tabs_under(from) {
@@ -529,8 +544,18 @@ impl WorkbenchView {
                 None => moved.push((old, new, vec![gid])),
             }
         }
+        // Documents of the backend keep their views (`SPEC-0317` v21 detail 24).
+        let (in_store, moved): (Vec<_>, Vec<_>) = moved
+            .into_iter()
+            .partition(|(old, _, _)| self.remote_doc_name(old).is_some());
+        for (old, new, _) in &in_store {
+            self.store_tab_follows(old, new, window, cx);
+        }
+        for (old, new, _) in &moved {
+            self.stays_on_disk(old, new);
+        }
         if moved.is_empty() {
-            return false;
+            return !in_store.is_empty();
         }
         let focused = self.focused_group;
         let active: Vec<(GroupId, PathBuf)> = self
@@ -575,6 +600,33 @@ impl WorkbenchView {
         }
         cx.notify();
         true
+    }
+
+    /// The views of `from` in every group show the file at `to` from now on, each in its tab,
+    /// with their text, undo steps and unsaved changes (`SPEC-0275` behaviour 21, `SPEC-0148` v2
+    /// behaviour 6).
+    pub(super) fn views_follow(&mut self, from: &Path, to: &Path, cx: &mut Context<Self>) {
+        if let Some(editor) = self.editors.remove(from) {
+            editor.update(cx, |e, _| e.set_path(to.to_path_buf()));
+            self.editors.insert(to.to_path_buf(), editor);
+        }
+        // Kept under the new name: a file made at `from` later brings its own.
+        for kept in [&mut self.editor_events, &mut self.plugin_status_watch] {
+            if let Some(sub) = kept.remove(from) {
+                kept.insert(to.to_path_buf(), sub);
+            }
+        }
+        self.tabs.rename(from, to);
+        for group in &mut self.groups {
+            group.tabs.rename(from, to);
+            if let Some(twin) = group.editors.remove(from) {
+                twin.update(cx, |e, _| e.set_path(to.to_path_buf()));
+                group.editors.insert(to.to_path_buf(), twin);
+            }
+            if let Some(sub) = group._events.remove(from) {
+                group._events.insert(to.to_path_buf(), sub);
+            }
+        }
     }
 
     /// After a view of `path` changed by `edits` (or was saved), every other view of the file

@@ -627,7 +627,14 @@ pub const MENUS: &[(&str, &[Entry])] = &[
             A("Abort", "Git.Abort"),
             A("Skip Commit", "Git.Skip"),
             S,
-            Sub("Current File", &[A("Annotate with Git Blame", "Annotate")]),
+            Sub(
+                "Current File",
+                &[
+                    A("Annotate with Git Blame", "Annotate"),
+                    // SPEC-0340 v9 behaviour 67.
+                    A("Line Authors", "FerrisIDEA.LineAuthors"),
+                ],
+            ),
             S,
             A("VCS Operations…", "Vcs.QuickListPopupAction"),
         ],

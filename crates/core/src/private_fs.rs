@@ -105,6 +105,25 @@ pub fn create_dir_all(dir: &Path) -> io::Result<()> {
     }
 }
 
+/// Creates the new folder `dir`, owner-only (0700) from the start. Fails if anything (a link
+/// included) is at `dir`, or if the folder above it is missing.
+pub fn create_dir(dir: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        std::fs::DirBuilder::new().mode(0o700).create(dir)
+    }
+    #[cfg(windows)]
+    {
+        ferris_idea_win_acl::create_private_dir(dir)
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = dir;
+        Err(not_private())
+    }
+}
+
 /// Makes the existing file (0600) or folder (0700) at `path` owner-only.
 pub fn restrict(path: &Path) -> io::Result<()> {
     #[cfg(unix)]
@@ -190,6 +209,13 @@ mod tests {
         let folder = dir.path().join("a").join("b");
         create_dir_all(&folder).unwrap();
         assert!(is_owner_only(&folder).unwrap());
+        let single = folder.join("single");
+        create_dir(&single).unwrap();
+        assert!(is_owner_only(&single).unwrap());
+        assert!(
+            create_dir(&single).is_err(),
+            "an existing folder is not taken"
+        );
         let file = folder.join("secret");
         create_new(&file).unwrap().write_all(b"x").unwrap();
         assert!(is_owner_only(&file).unwrap());

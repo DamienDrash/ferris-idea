@@ -7,7 +7,7 @@ use crate::*;
 #[tool_router(router = inspection_router, vis = "pub(crate)")]
 impl IdeServer {
     #[tool(
-        description = "Run Ferris IDEA's own code inspections (as Code | Inspect Code) over the project or a file or folder: Java checks (unused code, redundant casts, null dereferences, string ==, …), Kotlin empty catch, Python bare except, JS/TS coercing ==, merge markers, .properties problems, and repeated words, a/an and typos in text. The inspection profile and `//noinspection`/`@SuppressWarnings` apply. Project-wide runs skip non-project files (summarised in `not_inspected`). Returns `findings` with path, 0-based line and column, inspection id, level, message and quick-fix title (apply with `fix_inspection`)."
+        description = "Run Ferris IDEA's own code inspections (as Code | Inspect Code) over the project or a file or folder. The inspection profile and `//noinspection`/`@SuppressWarnings` apply. Project-wide runs skip non-project files (summarised in `not_inspected`). Returns `findings` with path, 0-based line and column, inspection id, level, message and quick-fix title (apply with `fix_inspection`). Checks: Java checks (unused code, redundant casts, null dereferences, string ==, …), Kotlin empty catch, Python bare except, JS/TS coercing ==, merge markers, .properties problems, and repeated words, a/an and typos in text."
     )]
     pub(crate) async fn inspect_code(
         &self,
@@ -128,7 +128,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "The project-wide reference index of Java and Kotlin declarations and the uses of every name in Java, Kotlin and class-naming text files (Gradle, XML, properties, YAML, META-INF/services and similar); refreshed incrementally and cached. Always returns statistics. With `name`: that simple name's declarations (path, 0-based line and column, kind, enclosing type) and the files using it with counts. With `unused`: the unused declarations (entry points, annotated members and overrides excluded; suppressions and profile apply), optionally limited by `path`, placed as `inspect_code` places findings."
+        description = "The project-wide reference index of Java and Kotlin declarations and the uses of every name in Java, Kotlin and class-naming text files; refreshed incrementally and cached. Always returns statistics. With `name`: that simple name's declarations (path, 0-based line and column, kind, enclosing type) and the files using it with counts. With `unused`: the unused declarations (entry points, annotated members and overrides excluded; suppressions and profile apply), optionally limited by `path`, placed as `inspect_code` places findings. Text files: Gradle, XML, properties, YAML, META-INF/services and similar."
     )]
     pub(crate) async fn reference_index(
         &self,
@@ -396,7 +396,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "The project's inspection profile, stored as the reference stores it in `.idea/inspectionProfiles/Project_Default.xml`: lists every Ferris IDEA inspection with id, short name, name, language, default level, whether it is enabled, its current level, whether it differs from the default, and its description. With `id` only that inspection; with `id` and `enabled` and/or `severity` (`error`, `warning`, `weak`) it changes the profile and writes the file; `reset=true` with `id` returns the inspection to its default. Changes apply to `inspect_code`, `fix_inspection` and the editor."
+        description = "The project's inspection profile, stored as the reference stores it in `.idea/inspectionProfiles/Project_Default.xml`: lists every Ferris IDEA inspection. With `id` only that inspection; with `id` and `enabled` and/or `severity` (`error`, `warning`, `weak`) it changes the profile and writes the file; `reset=true` with `id` returns the inspection to its default. Changes apply to `inspect_code`, `fix_inspection` and the editor. Fields: with id, short name, name, language, default level, whether it is enabled, its current level, whether it differs from the default, and its description."
     )]
     pub(crate) async fn inspection_profile(
         &self,
@@ -470,7 +470,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Write or update the copyright notice at the top of workspace files from the project's profile (`.ferris-idea/copyright.txt` or `.idea/copyright/`), replacing `$today.year`, `$file.fileName`, `$project.name`, `$username`. Written as the language's comment after any shebang or declaration line, or in place of a leading comment holding the keyword. `scope`: `file`, `folder` or `project`. Dry run by default; dry_run=false needs the `write` right and is refused if a file changed meanwhile."
+        description = "Write or update the copyright notice at the top of workspace files from the project's profile, replacing `$today.year`, `$file.fileName`, `$project.name`, `$username`. Written as the language's comment after any shebang or declaration line, or in place of a leading comment holding the keyword. `scope`: `file`, `folder` or `project`. Dry run by default; dry_run=false needs the `write` right and is refused if a file changed meanwhile. Profile: `.ferris-idea/copyright.txt` or `.idea/copyright/`."
     )]
     pub(crate) async fn update_copyright(
         &self,

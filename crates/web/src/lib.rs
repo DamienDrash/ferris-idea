@@ -7,11 +7,14 @@
 
 pub mod assets;
 pub mod client;
+pub mod fetch;
 pub mod http;
 pub mod keymap;
+pub mod passkey;
 pub mod pq;
 pub mod probe;
 pub mod server;
+pub mod signed_in;
 pub mod ticket;
 pub mod tls;
 

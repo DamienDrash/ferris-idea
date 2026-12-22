@@ -1,6 +1,15 @@
 # SPEC-0323: Project room on the server (first slice of M6.15)
 
-- **Version:** 17 · **Date:** 2026-12-21 (v17: joining over the paired channel and debugging
+- **Version:** 20 · **Date:** 2026-12-21 (v20: everybody follows a member's step: when the
+  program of a shared debug session runs again for a member, the owner and the watchers are told
+  so with the member's name, and the owner's window follows; behaviour 94, AK-64); 2026-12-21
+  (v19: links to a paired host in the window: the Join
+  dialog reads them, says whether this device is paired with the host before anything connects and
+  joins over the paired channel, and the Share dialog of a project opened over that channel makes
+  them; behaviours 91–93, AK-62 and AK-63); 2026-12-21 (v18: a removal is saved before it is final and refused
+  when it cannot be saved; once the owner stops sharing a terminal nobody watches or types,
+  whoever was joining or typing at that moment included; behaviours 16 and 71, AK-60 and AK-61);
+  2026-12-21 (v17: joining over the paired channel and debugging
   together: a room link may name a paired host by the hash of its pairing key, a link never pairs
   or pins, the device is the person and its rights cap the link's role; the owner of a debug
   session shares it read-only or for control, members watch what the adapter sends, and members
@@ -158,7 +167,12 @@ comes from a role, and a link hands out a role.
 16. Creating a room needs a session that could be admin; the creator becomes admin. Admins change
     roles and remove people; a change takes effect within one second by closing the session, which
     can rejoin with the new role. The last admin cannot be removed or demoted. Only an admin sees
-    the list of members. [GEN]
+    the list of members. (v18) A removal is final only once it is saved: it is written to disk
+    first and does not wait for the room's other writes, and the person's sessions end the moment
+    that write returns. A removal that cannot be saved is refused with an error and changes
+    nothing: the person stays a member with their sessions, and the admin knows it. Sessions are
+    never ended first and the removal saved later, because a crash in between would bring the
+    person back. [GEN]
 
 ### Links
 
@@ -627,7 +641,10 @@ comes from a role, and a link hands out a role.
     what that member types reaches the shell only while the mode is `write` and the member holds
     the `run` right, checked at every chunk. Setting `off` closes every other member's stream of
     it at once, and `read` stops their typing at once. Resizing and closing stay the owner's.
-    [GEN]
+    (v18) "At once" has no gap: when `term.share` has answered, no other member watches a terminal
+    that is `off` and nothing another member typed reaches the shell of one that is not `write`.
+    A member whose `term.attach` was under way at that moment gets `not_found`, and typing under
+    way is dropped. [GEN]
 72. **A slow watcher never slows the owner.** Each watching stream has a queue of its own; a
     watcher whose queue is full (it stopped reading) is closed with `too slow` and may attach again
     from the offset it reached, while the owner's terminal or run goes on at full speed. The
@@ -780,6 +797,45 @@ comes from a role, and a link hands out a role.
     has (SSH or the paired channel). No port is opened for them, and an adapter's port stays on the
     host's loopback and is never forwarded (`SPEC-0322`, `ADR-0025` §6). [GEN, ADR-0025]
 
+### Links to a paired host in the window (v19)
+
+91. **Reading and checking in the Join dialog.** File › Join Project by Link… also takes a link of
+    behaviour 83. Before anything connects it shows the hash of the host's pairing key, the project
+    folder, the room, the role and how long the link still works, and the link with its secret
+    masked (behaviour 47). In place of the host key check of behaviour 49 it looks among this
+    device's paired hosts for the pinned key (behaviour 84):
+    - **Paired:** "This device is paired with the room's host" with the path it uses, and Join is
+      offered.
+    - **Not paired:** Join is not offered and nothing connects. The dialog says that a link never
+      pairs a device and gives the steps: ask the host's owner for a pairing code
+      (`ferris-idea serve --pair`), pair in Remote Development… with
+      `paired://<host>:<port>#<code>` and compare the six digits, then Check Again.
+    Instead of the sentence about an SSH account the dialog says that one joins as this device and
+    that the rights the host gave the device limit the link's role (behaviour 85). [GEN, ADR-0025]
+92. **Joining from the dialog.** Join looks the pinned key up again, opens the link's folder over
+    that path and calls `room.join` before a window opens; what follows is behaviour 50 (the window
+    in the room, a project already open from that path joins in its window, another room is left
+    and refused) and behaviour 51, where "Cannot reach" names the paired host and what to check
+    there. An agent joins such a room by opening the project on the paired host and calling
+    `room_join` with the link; `room_join_link` refuses the link and says so. [GEN, ADR-0008]
+93. **Making one in the Share dialog.** In a project opened over the paired channel, Create Link
+    makes a link of behaviour 83 from the key this device pinned for the path it is connected over.
+    This replaces the short link that behaviour 44 shows there; without a pinned key the short link
+    stays. [GEN]
+
+### Everybody follows a member's step (v20)
+
+94. **Who made it run.** The Debug Adapter Protocol lets an adapter resume the program for a
+    request without an event of its own, so only the member who asked would learn of it. When the
+    adapter answers a member's `continue`, `next`, `stepIn` or `stepOut` (behaviour 89) with
+    success, the host sends the owner and every watcher a `continued` event in place of that
+    answer, with the request's `threadId` and the member's name in `by`; also when the member no
+    longer waits for the answer. A failed request and every other command send none.
+    The owner's window takes such an event as the program running again, says in the console who
+    resumed it, and then shows the next stop. A request the owner's window had on its way for the
+    earlier stop may fail then; that never ends the session. Only a `continued` event with `by`
+    counts for this, and only one that came after the stop shown. [GEN, STD (DAP)]
+
 ## Acceptance criteria
 
 - **AK-1** Given two clients and an agent editing concurrently, with disk changes and a change set in between, then all replicas and the server have the same text and hash, and the journal lists every change in one order.
@@ -873,6 +929,30 @@ comes from a role, and a link hands out a role.
   `not_granted`; `off` closes the watchers' streams.
 - **AK-59** (v17) `crates/host/tests/it/room_debug.rs`: `members_hear_when_a_debug_session_is_shared`:
   a change of the mode reaches the other members as `room.debug`, never the guest.
+- **AK-60** (v18) `crates/host/src/term/unshare_tests.rs`:
+  `unsharing_at_the_moment_a_member_joins_or_types_wins`: the owner sets `off` between the first
+  check of a member's `term.attach` and its joining, and the member gets `not_found`; the owner
+  sets `off` between the check of a typed chunk and the shell, and the shell never gets it
+  (behaviour 71). The order is forced, not timed.
+- **AK-62** (v19) `room_join_model`: a link to a paired host shows its parts with the secret masked;
+  Join is offered only once a path to the pinned key is known and not while joining; without one
+  the steps to pair are shown; a link that names both a paired and an SSH host is refused; the
+  failure texts name the paired host (behaviours 91 and 92).
+- **AK-63** (v19) `crates/workbench/tests/it/room_join_paired_window.rs`, over a real paired
+  listener on loopback: the Share dialog of a project opened over the paired channel makes a link
+  with the hash of the pinned key; a device that is not paired gets the steps and no connection; a
+  paired one joins from the dialog and its window opens in the room with the link's role capped by
+  the device's rights; the secret is in neither the status bar nor the window's parts (behaviours
+  91 to 93).
+- **AK-64** (v20) Given a session shared for control: after a member's successful step the owner
+  and the watchers read a `continued` event with the member's name in its place among the
+  adapter's messages, none after a failed step or `pause`; the owner's client reports that person
+  once, and not for an event that came before the stop it took last (behaviour 94).
+- **AK-61** (v18) `crates/session/tests/it/room.rs`:
+  `a_removal_is_saved_and_final_while_the_pump_is_busy`: with the room's other writes held up, a
+  removal is on disk and ends the person's sessions within one second;
+  `a_removal_that_cannot_be_saved_is_refused_and_changes_nothing`: the member, the session and the
+  saved room stay as they were (behaviour 16).
 
 - **AK-22** (v6) Given `room.status` and `room.links` answers, the Share model lists the people as in behaviour 41 (self first, sorted, away and "not here", Remove only for an admin at other members), lists only the links in force newest first with their remaining time, maps the role and lifetime choices to `room.share` parameters with an end always set, shows the non-admin text of behaviour 42 and ignores malformed answers.
 - **AK-23** (v6) Given a real remote project window without a room, Start Room creates one and the window shows it; Create Link with Editor and 7 days sends role `editor`, audience `organisation` and 604 800 seconds and shows the link; the clipboard holds nothing of it until Copy is clicked and then holds exactly the link; the link appears in force and Revoke takes it out; the link never appears in the status bar or in `room_presence`; closing and opening the dialog shows no link.
@@ -897,8 +977,8 @@ History in the window (after v9): comparing two chosen points, restoring part of
 a row in the full diff viewer, entries older than the newest 1000, filtering the list per file or
 person, linking rows to Git commits, and the side-by-side comparison with the reference.
 
-In the window (after v7): joining by link over a paired channel in the Join dialog (v17 reads the
-link and joins in `crates/remote`) and IPv6 literals in links, an optional login name in the Join dialog (until then
+In the window (after v7): links to a paired host in `room_join_link` (behaviour 92), IPv6 literals
+in links, an optional login name in the Join dialog (until then
 `~/.ssh/config` decides it), anonymous
 links from the dialog (they belong to the web part), changing a person's role in the dialog
 (`room_set_role` does it), following the scroll position rather than the caret, and the side-by-side

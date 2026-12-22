@@ -11,6 +11,61 @@ are pull requests; a short hash marks a commit made without one.
 
 ## Unreleased
 
+## Ferris IDEA v1.15.0 — 2026-12-22
+
+Stage: stable
+
+### Added
+- Line Authors (Git › Current File, or a right click on the line numbers) shows beside each line who wrote it: which agent, you in this editor, or unknown where nothing is recorded (SPEC-0340 v9) (#1970)
+- `workspaces.gateway_image` in the self-host configuration names the image of the egress gateways, by registry host and digest only; the start summary shows it and says that this version starts no workspace yet (SPEC-0386) (#1968)
+- In a debug session shared for control, everybody learns when another member resumes or steps the program: the owner's Debug tool window says who it was and shows the next stop (SPEC-0323) (#1966)
+- An agent session's Model control shows the model the Claude Agent actually answered with, in the warning colour when it is not the one you chose (SPEC-0368 v2.8) (#1955)
+- File › Join Project by Link… reads links to a paired host, says before anything connects whether this device is paired with it, and joins over the paired channel; the Share dialog of a project opened over that channel makes such links (SPEC-0323) (#1951)
+- MCP tools that only read: `workspace_network_check` checks an egress allowlist and a destination, `preview_host` a preview domain and its hosts, `plugin_allowlist` shows the plugin pins and the quarantine (SPEC-0387) (#1950)
+- The Change Sets window has the Hybrid mode switch: while it is on, agents' writes wait there for your review; Allow runs decides whether agents may still start programs (SPEC-0340 v8) (#1946)
+- The owner of a debug session in a project room can share it for watching or for control: members watch what the debugger sends, members with the run role step, pause and inspect with answers only they see, and breakpoints and ending the session stay the owner's (SPEC-0323) (#1928)
+- A paired device joins a project room with a link that names the host by its pairing key: the link never pairs a device or trusts a new key, the device's own rights cap the link's role, and no link makes anyone an admin (SPEC-0323) (#1918)
+- The secure WebSocket endpoint takes the session cookie of a person signed in on the server for its single-use ticket; without a passkey sign-in in the last 12 hours the connection has no run, debug, agent or port rights (SPEC-0385) (#1912)
+
+### Changed
+- Files open in several editor groups keep their tabs, and what can be undone, when they are renamed or moved in the project tree; before, the tabs outside the main group closed (#1982)
+- Android app: files and folders show the desktop's icons (SPEC-0382) (#1978)
+- The complete MCP tool list is about 40 KB smaller: tools and arguments say what a call needs in fewer words, and lists of answer fields and examples moved to the full description that `find_tools` shows with `describe`; every right, default and confirmation still stands in the list (SPEC-0006) (#1963)
+- Android app: it has the colours of the desktop themes Ferris IDEA Dark and Light, following the phone's appearance, and JetBrains Mono for code (SPEC-0382) (#1962)
+- Remote projects: the window and the server now need the same new version, so update both together; a window of this version refuses an older server and says so (SPEC-0323) (#1928)
+
+### Fixed
+- Changes could be lost in a folder of your own computer, since v1.14.0: after an open file was moved or renamed (**Move** (F6), Rename, Cut and Paste of the file or its folder, or an undo or redo of one of these), saving it wrote nothing and said nothing, and closing the window dropped the changes. It is now saved at its new place (#1956)
+- One Undo takes back a whole **Rename** (⇧F6) or context action again, in every file it changed; since v1.14.0 Undo took it back in the active file only and left the other files changed (#1982)
+- A save the project's backend cannot take now says "Could not save" in the status bar, and the tab stays marked as modified (#1956)
+- Closing a project window asks about unsaved scratch files and files in another encoding, and Save All writes them (#1956)
+- A file shown in a second editor group follows when it is moved, and saving it there goes through the same save as in the first group (#1956)
+- A project file gets the project's own code style, its SQL inspections and its plugin file type again when it opens (#1982)
+- **Quick Definition**, **Go to Test**, **Go to Related**, **Header/Source** and **Test…** work again in project files; they said "not available for a remote document" (#1982)
+- Saving a file starts its follow-ups again once it is written: a changed `.editorconfig` applies to the open files, and the TODO list, the build files and the source roots are read again (#1982)
+- Typing in a project file checks it again as you type: SQL inspections, ESLint, inline completion, plugin inspections, the TODO list and Recent Locations follow every edit (#1982)
+- **Rename** shows occurrences in comments, strings and text files for review again, and a renamed Java class takes its file along again (#1982)
+- One Undo takes back an agent's refactoring in every file it changed, open or not (#1982)
+- Containers on a Mac: with an engine in a virtual machine (a socket forwarded by Lima, for example), a request sometimes waited 30 seconds and then failed with "Resource temporarily unavailable" although the answer was complete, and a command could lose its exit code; an engine that sends nothing is now named as such (#1971)
+- iPhone app: typed text could be lost when the connection to the computer was slow. Saving while the last keys were still being sent could write the file without them and still call it saved; text whose sending failed was never sent again; and a change someone else made while you kept typing could be taken back out. Each is kept now (SPEC-0326) (#1953)
+- Two debug sessions with a Node.js or Go adapter that start on a host at the same moment both start; the second one could fail with "File exists" on macOS (SPEC-0322) (#1952)
+- The connection dialog's Driver line names the client library of MongoDB and Redis instead of the PostgreSQL driver (#1948)
+- Android app: typed text could be lost although the editor showed it. Now and then the last characters typed never got from the screen to the file, and a save, even much later, left them out; closing the editor within half a second of the last key skipped the question about unsaved changes; turning the phone, or switching between light and dark, dropped everything not saved; and a change someone else made while you kept typing could be taken back out. All of it is kept now (SPEC-0326) (#1937)
+- A change made outside the IDE to the shared team memory file `.ferris-idea/memory/team.toml` reaches everyone in the project room; the rest of `.ferris-idea/` stays local (SPEC-0323, SPEC-0343) (#1925)
+- Team memory is never passed on as yours: context packs say "by a team member", the knowledge graph records such an entry as the team's, a team fact you confirmed there stays confirmed until its text changes, and editing a team entry where the project is not trusted no longer lowers its trust for the whole team (SPEC-0343) (#1919)
+- Removing someone from a project room is saved to disk on its own before their sessions close, so it no longer waits behind other pending writes and a restart never brings them back; a removal that cannot be saved is refused and changes nothing (SPEC-0323) (#1917)
+- Pair a Device no longer points to the removed setting *Open local projects in process*; a window without a project of this computer says to open the folder with File › Open (#1911)
+
+### Security
+- When remote access is turned off but another program still holds the port on macOS, the window now says so and keeps the warning under Notifications; before, only the console of `serve --pair` did (SPEC-0376) (#1973)
+- Turning remote access off, closing the window or stopping `serve --pair` now closes the port before it reports so. Before, the port could go on accepting connections for a fraction of a second when another program was just being started, for example a terminal or a language server; nobody was answered there, and no paired session went on. One rare case stays open on macOS: a program started at the exact moment the port is created could keep it for as long as it runs. This never happened in 65,000 measured rounds, nobody would be answered there, and `serve --pair` says so on its console. Affected: `serve --pair` since v0.12.0 and remote access of the window in v1.14.0 (SPEC-0376) (#1957)
+- `ferris-idea-serve selfhost` writes each change of the organisation's AI mode, providers, public URLs and budgets, and `export` each export, to the sealed audit log; an export that cannot be recorded does not run, and the key file of `identity.allow_key_file` is never exported (SPEC-0385, SPEC-0386) (#1942)
+- `workspaces.egress_allow` refuses loopback, link-local, unspecified and cloud metadata addresses in every spelling: IPv4-mapped, IPv4-compatible, NAT64, 6to4 and Teredo addresses, and names that the resolver reads as a number such as `127.1` (SPEC-0386) (#1934)
+- A device paired with only the right to view stays a viewer in a project room: a link or a membership with a higher role no longer lets it comment there (SPEC-0323) (#1924)
+- When the owner stops sharing a terminal in a project room, nobody keeps watching or typing: someone joining or typing at that very moment is refused too (SPEC-0323) (#1922)
+- `ferris-idea serve --pair` and `--wss` write their audit lines, the device actions of the command line and the identity tools' calls to the sealed audit log, and do not start without a key store (status 78; `--key-file` allows an owner-only key file); `--audit-head` prints the log's newest record (SPEC-0385) (#1921)
+- Plugins can be pinned in `plugin-allowlist.json` by name, exact version and SHA-256; with the file in place only pinned plugins install and load, and an unpinned or changed plugin waits in quarantine with its reason (SPEC-0387) (#1914)
+
 ## Ferris IDEA v1.14.0 — 2026-12-21
 
 Stage: stable

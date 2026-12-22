@@ -1112,6 +1112,7 @@ mod tests {
             current_mode: None,
             models: Vec::new(),
             current_model: None,
+            model_header: None,
             auth_methods: Vec::new(),
             needs_sign_in: false,
             sign_in_retry: false,

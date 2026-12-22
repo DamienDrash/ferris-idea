@@ -15,6 +15,7 @@ use rmcp::{schemars, tool, tool_router};
 use serde::Deserialize;
 use serde_json::json;
 
+use ferris_idea_containers::devcontainer::private::Network;
 use ferris_idea_containers::devcontainer::up::{Isolation, UpError, container_name, down, up};
 use ferris_idea_containers::devcontainer::{
     FEATURES_FILE, HARDENING_FILE, Plan, Switches, find_configs, plan, read_registries,
@@ -54,7 +55,7 @@ pub(crate) const TOOL_CONTENT: &[(&str, &[crate::untrusted::Source])] = &[
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DevcontainerPlanArgs {
-    /// The `devcontainer.json` to read, relative to the project; default the first one found.
+    /// The `devcontainer.json`, relative to the project; default the first found.
     pub config: Option<String>,
 }
 
@@ -62,12 +63,12 @@ pub struct DevcontainerPlanArgs {
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DevcontainerRunArgs {
-    /// The `devcontainer.json` to use, relative to the project; default the first one found.
+    /// The `devcontainer.json`, relative to the project; default the first found.
     pub config: Option<String>,
     /// `devcontainer_up` only: `prefer` (default: gVisor when the engine offers it) or `gvisor`
     /// (no start without it).
     pub isolation: Option<String>,
-    /// Only say what would happen (default true).
+    /// Dry run (default true).
     pub dry_run: Option<bool>,
     /// Engine by name or address.
     pub engine: Option<String>,
@@ -181,7 +182,7 @@ impl IdeServer {
         self.require(ferris_idea_core::Grant::Run).await?;
         self.require_trusted()?;
         let p = plan.clone();
-        let result = tokio::task::spawn_blocking(move || up(&host, &p, isolation))
+        let result = tokio::task::spawn_blocking(move || up(&host, &p, isolation, &Network::Open))
             .await
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
         let root = self.workspace.root().to_path_buf();
@@ -201,7 +202,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Remove the project's dev container (named volumes stay). Defaults to dry_run=true; dry_run=false needs the `run` right and is logged. A container of the workspace's name that is not this workspace's is never removed."
+        description = "Remove the project's dev container (named volumes stay). Dry run by default; dry_run=false needs the `run` right and is logged. A container of the workspace's name that is not this workspace's is never removed."
     )]
     async fn devcontainer_down(
         &self,

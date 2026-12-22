@@ -49,10 +49,10 @@ pub(crate) const TOOL_CONTENT: &[(&str, &[crate::untrusted::Source])] = &[
 pub struct PlanBoardArgs {
     /// The day to compute for, `YYYY-MM-DD` (default today in UTC).
     pub today: Option<String>,
-    /// ticket_scrum: the iteration to show (default the current, else the next, else the last).
+    /// ticket_scrum: the iteration (default the current, else next, else last).
     pub iteration: Option<String>,
-    /// ticket_eisenhower: days ahead of a due date that make an item urgent (default the user's
-    /// board setting, 3).
+    /// ticket_eisenhower: days before a due date that make an item urgent (default the board
+    /// setting, 3).
     pub urgent_days: Option<u32>,
     /// gantt_schedule: compare with this saved baseline (gantt_baseline).
     pub baseline: Option<String>,
@@ -153,7 +153,7 @@ impl IdeServer {
 #[tool_router(router = ticket_boards_router, vis = "pub(crate)")]
 impl IdeServer {
     #[tool(
-        description = "Scrum board of this workspace's tickets (SPEC-0352 v4): `backlog` (open items without an iteration or `carried_from` an ended one, by priority then age) with points and unestimated count; `iterations`; the chosen `iteration` (current, else next, else last) with `days_left` and `groups` to do / in progress / done with points; `days` (remaining, done, scope, ideal from the event log); `velocity` of the last six ended iterations, `velocity_mean` of three; `unestimated`, `unverified`. `today` YYYY-MM-DD. Filters: kind, assignee, label, query. Needs no right."
+        description = "Scrum board of this workspace's tickets (SPEC-0352 v4). `today` YYYY-MM-DD. Filters: kind, assignee, label, query. Needs no right. Fields: `backlog` (open items without an iteration or `carried_from` an ended one, by priority then age) with points and unestimated count; `iterations`; the chosen `iteration` (current, else next, else last) with `days_left` and `groups` to do / in progress / done with points; `days` (remaining, done, scope, ideal from the event log); `velocity` of the last six ended iterations, `velocity_mean` of three; `unestimated`, `unverified`."
     )]
     async fn ticket_scrum(
         &self,
@@ -314,7 +314,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Cumulative flow diagram of this workspace's tickets (SPEC-0352 v6): for `days` days (7 to 365) up to `today` the items per state at each day's end from the event log: `states` (failed, cancelled with `show_closed`), `days` with `day` and `counts`, `last`, `done_in_period`, `unverified`. Filters: kind, assignee, label, query. Needs no right."
+        description = "Cumulative flow diagram of this workspace's tickets (SPEC-0352 v6): for `days` days (7 to 365) up to `today` the items per state at each day's end from the event log. Filters: kind, assignee, label, query. Needs no right. Fields: `states` (failed, cancelled with `show_closed`), `days` with `day` and `counts`, `last`, `done_in_period`, `unverified`."
     )]
     async fn ticket_flow(
         &self,

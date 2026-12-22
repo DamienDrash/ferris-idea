@@ -48,7 +48,7 @@ fn agent_view(def: &host::AgentDef, spent: &[host::Spent]) -> Value {
 #[tool_router(router = agent_adapters_router, vis = "pub(crate)")]
 impl IdeServer {
     #[tool(
-        description = "Read-only view of the agent adapter layer (SPEC-0348 v8): `config_file`, `problems`, and per agent of agent-host.toml its adapter `record` (`kind`: gemini, antigravity, claude-code, codex, claude-agent or generic; `connection`), the record's `features`, what the person `declares` (only `usage`, only for generic programs) and `deny`, the `effective` features, the allowed `tool_kinds` (null: every kind) and `budget_micros`, with each `hosted` agent of it: `id`, `spent_micros` reported against the budget and `blocked` (why it takes no prompt); `budget` across agents with its sums. Nothing an agent does not declare is offered or allowed. Needs no right."
+        description = "Read-only view of the agent adapter layer (SPEC-0348 v8): `config_file`, `problems`, and per agent of agent-host.toml its adapter `record`, the record's `features`, what the person `declares` (only `usage`, only for generic programs) and `deny`, the `effective` features, the allowed `tool_kinds` (null: every kind) and `budget_micros`, with each `hosted` agent of it: `id`, `spent_micros` reported against the budget and `blocked` (why it takes no prompt); `budget` across agents with its sums. Nothing an agent does not declare is offered or allowed. Needs no right. Record: `kind`: gemini, antigravity, claude-code, codex, claude-agent or generic; `connection`."
     )]
     async fn agent_host_adapters(
         &self,

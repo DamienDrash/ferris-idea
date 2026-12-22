@@ -305,3 +305,19 @@ fn segments_removed_without_a_retention_record_are_found() {
         "{v:?}"
     );
 }
+
+/// `SPEC-0385` behaviour 52: two writers of one log, as a listener and a device action of the
+/// command line are, never give a sequence number twice; the log stays one intact chain.
+#[test]
+fn two_writers_of_one_log_keep_one_chain() {
+    let f = Fixture::new();
+    let (a, b) = (f.log(), f.log());
+    a.append(rec(1), DAY).unwrap();
+    b.append(rec(2), DAY).unwrap();
+    let head = a.append(rec(3), DAY).unwrap();
+    assert_eq!(head.seq, 3);
+    b.append(rec(4), DAY).unwrap();
+    let v = f.verify();
+    assert!(v.intact, "{v:?}");
+    assert_eq!(v.head.unwrap().seq, 4);
+}

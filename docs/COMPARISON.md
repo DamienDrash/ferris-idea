@@ -9,7 +9,8 @@ are in US dollars without taxes, as their pages showed them. Regional prices, ta
 the sources did not say. If something here is out of date or wrong, please
 [open an issue](https://github.com/DamienDrash/ferris-idea/issues) with a source.
 
-Ferris IDEA's own column describes v1.5.1. This page compares cost and terms. It does not say that
+Ferris IDEA's own column describes v1.5.1, except in [Ferris IDEA and OpenIDEA](#ferris-idea-and-openidea)
+(v1.15.1, read on 22 December 2026). The other sections compare cost and terms. They do not say that
 Ferris IDEA does what the other products do: rebuilding the functional scope of IntelliJ IDEA
 Ultimate, database tools included, is the project's target, and how far it has come is measured in
 [Development Status](../README.md#development-status) and in [PARITY.md](research/PARITY.md)
@@ -122,19 +123,48 @@ licenses.
   [repository README, license](https://github.com/zed-industries/zed)
 - **Eclipse IDE:** [eclipseide.org](https://eclipseide.org/)
 
+## Ferris IDEA and OpenIDEA
+
+[OpenIDEA](https://github.com/l0ng-ai/openidea) is an open-source IDE with a Rust core that follows the
+IntelliJ way of working. Read on **22 December 2026** at commit `b6a3122` (v0.1.62), from its README,
+its documentation and its source; Ferris IDEA at v1.15.1. OpenIDEA was not installed or run for this
+comparison. *None found* means that its documentation does not mention the feature; it may exist.
+The table is in the [README](../README.md#ferris-idea-and-openidea); here is where each row comes from.
+
+| Row | OpenIDEA | Ferris IDEA |
+|---|---|---|
+| Window | [`src-tauri/Cargo.toml`](https://github.com/l0ng-ai/openidea/blob/b6a312223af44b14614c632310bc2d0ef60f8f22/src-tauri/Cargo.toml) (Tauri), [`package.json`](https://github.com/l0ng-ai/openidea/blob/b6a312223af44b14614c632310bc2d0ef60f8f22/package.json) (CodeMirror) | GPUI, [ARCHITECTURE.md](../ARCHITECTURE.md) |
+| Measured against IntelliJ IDEA | [benchmark in its README](https://github.com/l0ng-ai/openidea/blob/b6a312223af44b14614c632310bc2d0ef60f8f22/README.md#benchmark) | [PARITY.md](research/PARITY.md), `scripts/parity.sh` |
+| MCP tools | [64 in the tool table and 5 for dev containers](https://github.com/l0ng-ai/openidea/blob/b6a312223af44b14614c632310bc2d0ef60f8f22/docs/en/guide/mcp.mdx) | 505, `ferris-idea capabilities` |
+| MCP without a running IDE, agent rights, SQL by an agent | [MCP server: Background projects, Safety, Limits](https://github.com/l0ng-ai/openidea/blob/b6a312223af44b14614c632310bc2d0ef60f8f22/docs/en/guide/mcp.mdx) | [SPEC-0053](specifications/SPEC-0053-agent-permissions.md), [SPEC-0012](specifications/SPEC-0012-sql-over-mcp.md) |
+| Databases | [Database, with its section Not supported](https://github.com/l0ng-ai/openidea/blob/b6a312223af44b14614c632310bc2d0ef60f8f22/docs/en/guide/database.mdx); a comparison of two schemas is not mentioned | [README, Database tools](../README.md#features) |
+| Kubernetes | [Services, Not supported](https://github.com/l0ng-ai/openidea/blob/b6a312223af44b14614c632310bc2d0ef60f8f22/docs/en/guide/services.mdx); its plugin catalogue lists one | README, HTTP client, terminal, containers |
+| Tickets, working together live | none found; [GitHub issues are listed as not supported](https://github.com/l0ng-ai/openidea/blob/b6a312223af44b14614c632310bc2d0ef60f8f22/docs/en/guide/github.mdx) | README, Tickets; Collaboration |
+| Agents in the window | [Agents](https://github.com/l0ng-ai/openidea/blob/b6a312223af44b14614c632310bc2d0ef60f8f22/docs/en/guide/agents.mdx) | README, Plugins, the AI Assistant and agents |
+| Platforms, updates | [Install](https://github.com/l0ng-ai/openidea/blob/b6a312223af44b14614c632310bc2d0ef60f8f22/docs/en/guide/install.mdx); macOS builds signed and notarized, Windows builds not signed | README, Platforms and Requirements |
+| Coverage, notebooks, Vim, Perforce | [Coverage](https://github.com/l0ng-ai/openidea/blob/b6a312223af44b14614c632310bc2d0ef60f8f22/docs/en/guide/coverage.mdx) · [Notebooks](https://github.com/l0ng-ai/openidea/blob/b6a312223af44b14614c632310bc2d0ef60f8f22/docs/en/guide/notebook.mdx) · [Vim](https://github.com/l0ng-ai/openidea/blob/b6a312223af44b14614c632310bc2d0ef60f8f22/docs/en/guide/vim.mdx) · [Perforce](https://github.com/l0ng-ai/openidea/blob/b6a312223af44b14614c632310bc2d0ef60f8f22/docs/en/guide/perforce.mdx) | not in Ferris IDEA |
+
+**Speed and memory.** OpenIDEA publishes its own benchmark: a Python project of about 770 files on
+Windows 11, ready after 1.1 s with 169 MB, against 13.2 s and 2,011 MB for IntelliJ IDEA 2026.2.3.
+It notes that IntelliJ IDEA analyses Python more deeply. Ferris IDEA has no Windows build and was not
+measured that way, so no speeds are compared here.
+
+**Phones.** Both projects have iOS and Android apps that work on a paired computer. Ferris IDEA's run
+in a simulator and an emulator only so far.
+
 ## What others have and Ferris IDEA does not (yet)
 
-To be fair about the gaps, as of v1.5.1:
+To be fair about the gaps, as of v1.15.1:
 
 | Gap | Who has it |
 |---|---|
-| A Windows build, and a window verified on Linux desktops | IntelliJ IDEA, DataGrip, Visual Studio Code, Zed |
-| Years of daily use by many developers, and a person who has read all of the code | every product above; Ferris IDEA's code was written almost entirely by AI agents since 2026-10-30 |
+| A Windows build, and a window verified on Linux desktops | IntelliJ IDEA, DataGrip, Visual Studio Code, Zed, OpenIDEA |
+| Years of daily use by many developers, and a person who has read all of the code | the established products; Ferris IDEA's code was written almost entirely by AI agents since 2026-10-30 |
 | Every feature checked side by side with the reference | Ferris IDEA compares 53 of 57 feature rows side by side; many newer features have only automated tests |
 | A screen-reader tree | the established IDEs; Ferris IDEA's UI toolkit provides none yet |
 | An independent security review | *not compared here*; Ferris IDEA has had none |
 | Bundled language servers and debug adapters | IntelliJ IDEA and DataGrip bring their own analysis; in Ferris IDEA you install the language tools |
-| A plugin and extension ecosystem | IntelliJ IDEA, Visual Studio Code, Eclipse, Zed |
+| A plugin and extension ecosystem | IntelliJ IDEA, Visual Studio Code, Eclipse, Zed, OpenIDEA |
 | Hosted AI included in a plan | JetBrains AI, GitHub Copilot, Grok Build, Zed Pro; Ferris IDEA uses the model or agent you bring |
 | Private support | JetBrains commercial licenses (private tickets); JetBrains AI Business (first response within 4 hours for critical requests); Ferris IDEA has public issues only |
 

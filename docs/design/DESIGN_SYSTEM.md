@@ -135,5 +135,6 @@ leads to where a reader can check it.
 
 Style `flat-square`; colours of static badges from the tokens (`border-default` unless stated);
 live badges take a token colour where shields.io accepts one. Order in the README head: stage,
-CI, release, downloads, license, platform, MCP server; second row: the earned badges once they
-exist (MCP Registry, OpenSSF, REUSE, directories), stars, sponsor.
+CI, release, downloads, stars, license, platform, MCP server. The earned badges (MCP Registry,
+OpenSSF, REUSE, directories) and sponsor stand under "Listings and Checks" near the end of the page
+(since 2026-12-22, so the first screen shows the product).

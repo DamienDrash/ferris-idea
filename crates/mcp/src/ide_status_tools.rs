@@ -37,7 +37,7 @@ pub(crate) const TOOL_CONTENT: &[(&str, &[S])] = &[
 #[tool_router(router = ide_status_router, vis = "pub(crate)")]
 impl IdeServer {
     #[tool(
-        description = "The AI Assistant's state, read only: on or off, `chat_uses` (what the chat runs on) and `setup` (per-feature lines and the next step of Settings › AI's Claude block), endpoint and model or chat subscription (`claude`, `codex`, `gemini`) with installed and signed-in programs, `claude_plan_mode` (`chat`, default, or `terminal`), whether an API key is stored (never the key), inline completion (`completion_model`, `completion_endpoint`, `completion_api`: chat or fim, `completion_key_stored`), `inline_actions` with keys, attachment budgets, waiting chips (metadata only), shared terminal tabs, `answers` and `answer_variants` (counts, never text). Agents cannot change any of it, attach, share tabs, ask or regenerate; that stays with the user in Settings › Tools › AI Assistant."
+        description = "The AI Assistant's state, read only: its settings and `setup`, endpoint and model or chat subscription (`claude`, `codex`, `gemini`), whether an API key is stored (never the key), inline completion, `inline_actions` with keys, attachment budgets, waiting chips (metadata only), shared terminal tabs, `answers` and `answer_variants` (counts, never text). Agents cannot change any of it, attach, share tabs, ask or regenerate; that stays with the user in Settings › Tools › AI Assistant. State: on or off, `chat_uses` (what the chat runs on) and `setup` (per-feature lines and the next step of Settings › AI's Claude block). Subscriptions: with installed and signed-in programs, `claude_plan_mode` (`chat`, default, or `terminal`). Completion fields: `completion_model`, `completion_endpoint`, `completion_api`: chat or fim, `completion_key_stored`."
     )]
     async fn ai_assistant(&self) -> Result<CallToolResult, McpError> {
         let ai = self
@@ -191,7 +191,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Language servers per language: the candidates Ferris IDEA can use, which one is selected on this machine, why the others are unusable (missing, not executable, rustup proxy without the component in the toolchain the workspace folder uses) and how to install them."
+        description = "Language servers per language: the candidates Ferris IDEA can use, which one is selected on this machine. Also: why the others are unusable (missing, not executable, rustup proxy without the component in the toolchain the workspace folder uses) and how to install them."
     )]
     async fn language_servers(&self) -> Result<CallToolResult, McpError> {
         json_result(ferris_idea_languages::servers::overview_for(

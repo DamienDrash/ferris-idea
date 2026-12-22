@@ -4,6 +4,750 @@
 
 use crate::*;
 
+/// SQL dialect accepted by `split_sql_statements`.
+#[derive(Debug, Clone, Copy, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum DialectArg {
+    /// PostgreSQL
+    Postgresql,
+    /// MySQL
+    Mysql,
+    /// MariaDB
+    Mariadb,
+    /// Microsoft SQL Server (T-SQL, `GO` batches)
+    Sqlserver,
+    /// Oracle (PL/SQL blocks end at a `/` line, `q'[…]'` literals)
+    Oracle,
+    /// SQLite
+    Sqlite,
+    /// DuckDB (PostgreSQL-like lexis, dollar quotes)
+    Duckdb,
+}
+
+/// Arguments of `database_problem_report`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct ProblemReportArgs {
+    /// Connection id or name from `list_connections`; its system is reported.
+    #[serde(default)]
+    pub connection: Option<String>,
+    /// Database system id from `list_connectors`, beside or instead of `connection`.
+    #[serde(default)]
+    pub system: Option<String>,
+    /// Failing step: connect, test-query, list-schemas, introspect, run-statement, explain, edit, other.
+    #[serde(default)]
+    pub step: Option<String>,
+    /// The error message as shown.
+    pub error: String,
+    /// The server's version text, if known.
+    #[serde(default)]
+    pub server_version: Option<String>,
+    /// The failing statement; included when given.
+    #[serde(default)]
+    pub statement: Option<String>,
+    /// Keep host, port and database names (default false).
+    #[serde(default)]
+    pub include_hosts: Option<bool>,
+}
+
+/// Arguments of `import_connector`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct ImportConnectorArgs {
+    /// The definition text (TOML).
+    #[serde(default)]
+    pub text: Option<String>,
+    /// A `.idcconnector` or `.toml` file, absolute or workspace-relative.
+    #[serde(default)]
+    pub path: Option<String>,
+    /// An `https://` address, fetched once (10 s, 64 KiB, 3 redirects).
+    #[serde(default)]
+    pub url: Option<String>,
+    /// Replace a user or imported system with the same id.
+    #[serde(default)]
+    pub replace: Option<bool>,
+    /// Dry run (default true).
+    #[serde(default)]
+    pub dry_run: Option<bool>,
+}
+
+/// Arguments naming one database system.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct ConnectorIdArgs {
+    /// System id from `list_connectors`.
+    pub id: String,
+}
+
+/// Arguments of `export_connection`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct ExportConnectionArgs {
+    /// Connection id or name from `list_connections`.
+    pub connection: String,
+    /// Keep the user name (default false).
+    #[serde(default)]
+    pub include_user: Option<bool>,
+}
+
+/// Arguments of `split_sql_statements`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct SplitSqlArgs {
+    /// SQL script text.
+    pub sql: String,
+    /// Dialect whose lexical rules apply.
+    pub dialect: DialectArg,
+}
+
+/// Arguments of `grant_plugin_network`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct GrantPluginNetworkArgs {
+    /// Connection name or id from `list_connections` whose system is a plugin connector.
+    pub connection: String,
+}
+
+/// Arguments of `revoke_plugin_network`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct RevokePluginNetworkArgs {
+    /// Plugin file stem (the connector's `plugin` from `list_connectors`).
+    pub plugin: String,
+    /// Only grants for this host.
+    #[serde(default)]
+    pub host: Option<String>,
+    /// Only grants for this port.
+    #[serde(default)]
+    pub port: Option<u16>,
+    /// Only grants of this holder: `user` or `agent`.
+    #[serde(default)]
+    pub holder: Option<String>,
+}
+
+/// Arguments of `plugin_network`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct PluginNetworkArgs {
+    /// Only this plugin (file stem).
+    #[serde(default)]
+    pub plugin: Option<String>,
+}
+
+/// Arguments of `save_store` (`SPEC-0310` behaviour 8).
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct SaveStoreArgs {
+    /// Id of the store to change; a new store when omitted.
+    #[serde(default)]
+    pub id: Option<String>,
+    /// Display name.
+    pub name: String,
+    /// `mongodb://`, `mongodb+srv://`, `redis://` or `rediss://` URL without password.
+    pub url: String,
+    /// Refuse every command that is not a read.
+    #[serde(default)]
+    pub read_only: Option<bool>,
+    /// Dry run (default true).
+    #[serde(default)]
+    pub dry_run: Option<bool>,
+}
+
+/// Arguments of `browse_store`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct BrowseStoreArgs {
+    /// Store id or name from `list_stores`.
+    pub store: String,
+    /// Tree path: `[]` databases; MongoDB `[db]` collections, `[db, coll]` groups,
+    /// `[db, coll, "indexes"|"fields"]`; Redis `[db]` keys and groups, `[db, "prefix:"]`.
+    #[serde(default)]
+    pub path: Vec<String>,
+    /// Redis: `SCAN` cursor of the next page (from a previous answer); 0 starts.
+    #[serde(default)]
+    pub cursor: Option<u64>,
+}
+
+/// Arguments of `run_store_command`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct RunStoreCommandArgs {
+    /// Store id or name from `list_stores`.
+    pub store: String,
+    /// MongoDB: one console command such as `db.items.find({price: {$gt: 5}}).limit(10)`
+    /// (SPEC-0311 subset, no JavaScript); Redis: commands, one per line, quoted as in redis-cli.
+    pub command: String,
+    /// MongoDB: database for the command (default the URL's).
+    #[serde(default)]
+    pub database: Option<String>,
+    /// MongoDB: page of a find/aggregate result (0-based).
+    #[serde(default)]
+    pub page: Option<usize>,
+    /// MongoDB: documents per page (default 50, at most 1000).
+    #[serde(default)]
+    pub page_size: Option<usize>,
+    /// Confirms deleteMany/updateMany with an empty filter, drop(), FLUSHDB and FLUSHALL (a first
+    /// call without it reports what is affected).
+    #[serde(default)]
+    pub confirm: Option<bool>,
+    /// Really send a command that changes the store; without it, it returns its class and the
+    /// permission it needs. Reads run at once (`SPEC-0012` v3 behaviour 14).
+    #[serde(default)]
+    pub apply: Option<bool>,
+}
+
+/// Arguments of `export_store_result`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct ExportStoreArgs {
+    /// Store id or name.
+    pub store: String,
+    /// MongoDB: a find or aggregate command (every page is exported). Redis: key names, one per
+    /// line.
+    pub command: String,
+    /// MongoDB: database for the command.
+    #[serde(default)]
+    pub database: Option<String>,
+    /// `json`, `jsonl` or `csv`.
+    pub format: String,
+    /// Workspace-relative file to write.
+    pub path: String,
+    /// Replace an existing file.
+    #[serde(default)]
+    pub overwrite: Option<bool>,
+}
+
+/// Arguments of `save_connection`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct SaveConnectionArgs {
+    /// Id of the connection to change; a new connection when omitted.
+    #[serde(default)]
+    pub id: Option<String>,
+    /// A handle of Ferris IDEA's vault (`vlt_…`, `SPEC-0353` behaviour 14) whose entry allows
+    /// `database` and this host and port: becomes the password after the person's approval. Not for
+    /// file databases.
+    #[serde(default)]
+    pub vault: Option<String>,
+    /// Display name, unique in the workspace.
+    pub name: String,
+    /// `postgresql`, `mysql`, `mariadb`, `sqlserver`, `oracle`, `sqlite`, `duckdb`, or the id of a
+    /// database system from `list_connectors` (e.g. `tidb`), for its family.
+    pub dialect: String,
+    /// Database system from `list_connectors` on top of the dialect (optional).
+    #[serde(default)]
+    pub system: Option<String>,
+    /// Server host (not for SQLite; default `localhost`).
+    #[serde(default)]
+    pub host: Option<String>,
+    /// Server port; the dialect's default when omitted.
+    #[serde(default)]
+    pub port: Option<u16>,
+    /// Database name.
+    #[serde(default)]
+    pub database: Option<String>,
+    /// User name.
+    #[serde(default)]
+    pub user: Option<String>,
+    /// Database file, workspace-relative or absolute (SQLite and DuckDB; it must exist, or pass
+    /// create_file).
+    #[serde(default)]
+    pub path: Option<String>,
+    /// `disable`, `prefer`, `require`, `verify-ca` or `verify-full` (default for a new connection:
+    /// `verify-full`, SPEC-0016 v2).
+    #[serde(default)]
+    pub ssl: Option<String>,
+    /// Refuse statements that change data or schema.
+    #[serde(default)]
+    pub read_only: Option<bool>,
+    /// SSH tunnel host (alias from ~/.ssh/config or name); empty removes it. Uses keys and the SSH
+    /// agent, never a password (SPEC-0108 v4).
+    #[serde(default)]
+    pub ssh_host: Option<String>,
+    /// SSH port, when not the config's.
+    #[serde(default)]
+    pub ssh_port: Option<u16>,
+    /// SSH user, when not the config's.
+    #[serde(default)]
+    pub ssh_user: Option<String>,
+    /// PEM file of the authorities to trust (needs verify-ca or verify-full); empty removes it.
+    #[serde(default)]
+    pub ca_file: Option<String>,
+    /// Client certificate: PEM with key_file, or a .p12 bundle (MySQL/MariaDB: .p12 only).
+    #[serde(default)]
+    pub cert_file: Option<String>,
+    /// PEM file of the client key (mode 600, no passphrase).
+    #[serde(default)]
+    pub key_file: Option<String>,
+    /// Consoles and data editors start in automatic commit mode (default true).
+    #[serde(default)]
+    pub auto_commit: Option<bool>,
+    /// SQL run after every connect; empty removes it.
+    #[serde(default)]
+    pub startup_script: Option<String>,
+    /// Seconds allowed for connecting (1–86400; 0 removes the setting).
+    #[serde(default)]
+    pub connect_timeout_secs: Option<u32>,
+    /// Seconds before the server ends a statement (1–86400; 0 removes it).
+    #[serde(default)]
+    pub query_timeout_secs: Option<u32>,
+    /// Seconds between TCP keep-alive probes (1–86400; 0 removes the setting).
+    #[serde(default)]
+    pub keep_alive_secs: Option<u32>,
+    /// Schema patterns shown besides the current one (`*` matches anything); empty shows all.
+    #[serde(default)]
+    pub schemas: Option<Vec<String>>,
+    /// Colour: red, orange, yellow, green, blue, violet, gray; empty removes it.
+    #[serde(default)]
+    pub color: Option<String>,
+    /// A note shown in the tree's tooltip; empty removes it.
+    #[serde(default)]
+    pub comment: Option<String>,
+    /// Dry run (default true).
+    #[serde(default)]
+    pub dry_run: Option<bool>,
+    /// SQLite and DuckDB: create the empty file first. Only with dry_run false and the write
+    /// permission, inside the workspace (no `..`, no link out), never over a file, in an existing
+    /// folder (SPEC-0108 v13 behaviour 23).
+    #[serde(default)]
+    pub create_file: Option<bool>,
+}
+
+impl SaveConnectionArgs {
+    /// The tunnel, TLS files, options, colour and comment of the arguments over `base`
+    /// (SPEC-0108 v4 behaviour 7).
+    fn extras(
+        &self,
+        base: Option<&ferris_idea_database::ConnectionProfile>,
+    ) -> Result<ferris_idea_database::ConnectionExtras, String> {
+        use ferris_idea_database::{ConnectionColor, ConnectionExtras, SshTunnel};
+        let mut e = base.map_or_else(ConnectionExtras::default, |b| {
+            ferris_idea_database::ConnectionForm::from_profile(b).extras
+        });
+        let path = |s: &str| (!s.trim().is_empty()).then(|| std::path::PathBuf::from(s.trim()));
+        if let Some(h) = &self.ssh_host {
+            e.ssh = (!h.trim().is_empty()).then(|| SshTunnel {
+                host: h.trim().to_owned(),
+                port: None,
+                user: None,
+            });
+        }
+        if let Some(ssh) = &mut e.ssh {
+            if self.ssh_port.is_some() {
+                ssh.port = self.ssh_port;
+            }
+            if let Some(u) = &self.ssh_user {
+                ssh.user = (!u.trim().is_empty()).then(|| u.trim().to_owned());
+            }
+        }
+        if let Some(f) = &self.ca_file {
+            e.tls.ca_file = path(f);
+        }
+        if let Some(f) = &self.cert_file {
+            e.tls.cert_file = path(f);
+        }
+        if let Some(f) = &self.key_file {
+            e.tls.key_file = path(f);
+        }
+        let o = &mut e.options;
+        if let Some(a) = self.auto_commit {
+            o.auto_commit = a;
+        }
+        if let Some(s) = &self.startup_script {
+            o.startup_script = (!s.trim().is_empty()).then(|| s.clone());
+        }
+        let secs = |v: u32| (v != 0).then_some(v);
+        if let Some(v) = self.connect_timeout_secs {
+            o.connect_timeout_secs = secs(v);
+        }
+        if let Some(v) = self.query_timeout_secs {
+            o.query_timeout_secs = secs(v);
+        }
+        if let Some(v) = self.keep_alive_secs {
+            o.keep_alive_secs = secs(v);
+        }
+        if let Some(s) = &self.schemas {
+            o.schemas = s.clone();
+        }
+        if let Some(c) = &self.color {
+            e.color = if c.trim().is_empty() {
+                None
+            } else {
+                Some(ConnectionColor::parse(c).ok_or_else(|| {
+                    format!("unknown colour `{c}` (red, orange, yellow, green, blue, violet, gray)")
+                })?)
+            };
+        }
+        if let Some(c) = &self.comment {
+            e.comment = c.trim().to_owned();
+        }
+        Ok(e)
+    }
+}
+
+/// Arguments of `remove_connection` and `test_connection`: the connection by the name every other
+/// database tool uses, or by the older `id` (`SPEC-0108` v11 behaviour 21).
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct ConnectionIdArgs {
+    /// Connection id from `list_connections`.
+    pub connection: Option<String>,
+    /// The same, by its older name.
+    pub id: Option<String>,
+}
+
+impl ConnectionIdArgs {
+    /// The connection named, by either field; neither, or two different ones, is an error.
+    fn connection(&self) -> Result<String, McpError> {
+        match (self.connection.as_deref(), self.id.as_deref()) {
+            (Some(a), Some(b)) if a != b => Err(McpError::invalid_params(
+                format!("`connection` ({a}) and `id` ({b}) name different connections"),
+                None,
+            )),
+            (Some(a), _) | (None, Some(a)) => Ok(a.to_owned()),
+            (None, None) => Err(McpError::invalid_params(
+                "name the connection as `connection` (or `id`): an id from list_connections",
+                None,
+            )),
+        }
+    }
+}
+
+/// Arguments of `list_tables`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct ListTablesArgs {
+    /// Connection name from `list_connections`.
+    pub connection: String,
+    /// Schema from `list_schemas` (default: the current schema).
+    #[serde(default)]
+    pub schema: Option<String>,
+}
+
+/// Arguments of `schema_objects`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct SchemaObjectsArgs {
+    /// Connection name from `list_connections`.
+    pub connection: String,
+    /// Schema from `list_schemas` (default: the current schema).
+    #[serde(default)]
+    pub schema: Option<String>,
+    /// Only objects of this kind, one of the `kinds` the answer names (e.g. `function`).
+    #[serde(default)]
+    pub kind: Option<String>,
+}
+
+/// Arguments of `object_definition`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct ObjectDefinitionArgs {
+    /// Connection name from `list_connections`.
+    pub connection: String,
+    /// Schema from `list_schemas` (default: the current schema).
+    #[serde(default)]
+    pub schema: Option<String>,
+    /// The object's kind as `schema_objects` gives it: `function`, `procedure`, `aggregate`,
+    /// `trigger` or `type`.
+    pub kind: String,
+    /// The object's name.
+    pub name: String,
+    /// A trigger's table, when triggers of several tables share the name.
+    #[serde(default)]
+    pub table: Option<String>,
+    /// A PostgreSQL routine's arguments as `schema_objects` gives them, e.g. `(amount numeric)`,
+    /// when the name is overloaded.
+    #[serde(default)]
+    pub detail: Option<String>,
+}
+
+/// Arguments of `list_schemas` and `sql_console`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct ConnectionArgs {
+    /// Connection name from `list_connections`.
+    pub connection: String,
+}
+
+/// Arguments of `sql_file_data_source`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct SqlFileDataSourceArgs {
+    /// `.sql` file, relative to the workspace.
+    pub path: String,
+    /// Connection name to bind the file to; omitted: only report the binding; empty: remove it.
+    #[serde(default)]
+    pub connection: Option<String>,
+}
+
+/// Arguments of `describe_table`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct DescribeTableArgs {
+    /// Connection name from `list_connections`.
+    pub connection: String,
+    /// Table or view name.
+    pub table: String,
+    /// Schema from `list_schemas` (default: the current one).
+    #[serde(default)]
+    pub schema: Option<String>,
+}
+
+/// Arguments of `object_doc`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct ObjectDocArgs {
+    /// Connection name from `list_connections`.
+    pub connection: String,
+    /// Table or view name.
+    pub table: String,
+    /// One of its columns, for the column's documentation.
+    #[serde(default)]
+    pub column: Option<String>,
+}
+
+/// Arguments of `sql_history`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct SqlHistoryArgs {
+    /// Connection name from `list_connections`.
+    pub connection: String,
+    /// Only statements containing this text (case-insensitive).
+    #[serde(default)]
+    pub query: Option<String>,
+    /// At most this many entries, newest first (default 50).
+    #[serde(default)]
+    pub limit: Option<usize>,
+}
+
+/// Arguments of `complete_sql`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct CompleteSqlArgs {
+    /// Connection name from `list_connections`.
+    pub connection: String,
+    /// SQL text being edited.
+    pub sql: String,
+    /// Cursor position as byte offset into `sql`.
+    pub cursor: usize,
+}
+
+/// Arguments of `inspect_sql`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct InspectSqlArgs {
+    /// Connection name from `list_connections`.
+    pub connection: String,
+    /// SQL script to inspect.
+    pub sql: String,
+}
+
+/// Arguments of `edit_table_data`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct EditTableDataArgs {
+    /// Connection name from `list_connections`.
+    pub connection: String,
+    /// Table name.
+    pub table: String,
+    /// Changes in order.
+    pub changes: Vec<ChangeArg>,
+    /// Apply the changes in one transaction (default: only return the SQL).
+    pub apply: Option<bool>,
+}
+
+/// One change of `edit_table_data`. Values are strings, numbers, booleans or null.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum ChangeArg {
+    /// Change cells of one row.
+    Update {
+        /// The row as loaded: key columns and the old values of the changed columns.
+        row: BTreeMap<String, serde_json::Value>,
+        /// New values by column.
+        set: BTreeMap<String, serde_json::Value>,
+    },
+    /// Add a row; columns left out get their defaults.
+    Insert {
+        /// Values by column.
+        values: BTreeMap<String, serde_json::Value>,
+    },
+    /// Delete one row.
+    Delete {
+        /// The row as loaded: key columns and any values to check before deleting.
+        row: BTreeMap<String, serde_json::Value>,
+    },
+}
+
+/// Arguments of `generate_ddl`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct GenerateDdlArgs {
+    /// Connection name from `list_connections`.
+    pub connection: String,
+    /// Tables to include (default: all tables).
+    pub tables: Option<Vec<String>>,
+}
+
+/// Arguments of `compare_schemas`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct CompareSchemasArgs {
+    /// Connection whose schema is the desired state.
+    pub source: String,
+    /// Connection to change; may be `source` with another `target_schema`.
+    pub target: String,
+    /// Schema of `source` to compare (default: its current schema). PostgreSQL, DuckDB, MySQL and
+    /// MariaDB only.
+    pub source_schema: Option<String>,
+    /// Schema of `target` to change (default: its current schema); `script` then starts by making it
+    /// current. PostgreSQL, DuckDB, MySQL and MariaDB only.
+    pub target_schema: Option<String>,
+    /// Put destructive statements (dropping, converting types) into `script` too (default false:
+    /// listed only).
+    pub include_destructive: Option<bool>,
+    /// One table or view of the source to compare alone (SPEC-0110 v12 behaviour 18); give
+    /// `target_object` with it.
+    pub source_object: Option<String>,
+    /// The table or view of the target it is compared with; the statements change it in place.
+    pub target_object: Option<String>,
+}
+
+/// Arguments of `rename_sql_object`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct RenameSqlObjectArgs {
+    /// Connection name from `list_connections`.
+    pub connection: String,
+    /// Table or view to rename, or whose column to rename (not needed for `index` or `routine`).
+    #[serde(default)]
+    pub table: String,
+    /// Column to rename (default: rename the table).
+    pub column: Option<String>,
+    /// Index to rename instead (SPEC-0164).
+    pub index: Option<String>,
+    /// Function or procedure to rename instead (SPEC-0164).
+    pub routine: Option<String>,
+    /// Sequence to rename instead (SPEC-0164 v3).
+    pub sequence: Option<String>,
+    /// Named constraint of `table` to rename instead (SPEC-0164 v3).
+    pub constraint: Option<String>,
+    /// New name.
+    pub new_name: String,
+    /// SQL text to rewrite (default: all `.sql` files of the workspace).
+    pub sql: Option<String>,
+    /// Run the ALTER TABLE, then write the `.sql` files (default false; needs the `modify-schema`
+    /// permission; not with `sql`).
+    pub apply: Option<bool>,
+    /// With `apply`: also change files of another dialect (default false; SPEC-0019 v2).
+    pub include_other_dialects: Option<bool>,
+    /// With `apply`: also rename the offered constraints and indexes whose names embed the old
+    /// name (default true; SPEC-0019 v2).
+    pub rename_derived: Option<bool>,
+    /// With `apply`: indexes into the preview's `outside_project` to change too (none by default);
+    /// a file of another dialect also needs `include_other_dialects` (SPEC-0019 v4 behaviour 12).
+    /// They are `.sql` files of a virtual environment, build output, excluded or ignored files.
+    pub include_outside: Option<Vec<usize>>,
+}
+
+/// Arguments of `change_column_type`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct ChangeColumnTypeArgs {
+    /// Connection name from `list_connections`.
+    pub connection: String,
+    /// Table of the column.
+    pub table: String,
+    /// The column.
+    pub column: String,
+    /// New type, e.g. `bigint` or `varchar(200)`.
+    pub new_type: String,
+    /// Run the statement (default false; needs the `modify-schema` permission).
+    pub apply: Option<bool>,
+}
+
+/// Arguments of `sql_refactorings_at`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct SqlRefactoringsAtArgs {
+    /// Connection name from `list_connections`.
+    pub connection: String,
+    /// SQL text.
+    pub sql: String,
+    /// 0-based line of the caret.
+    pub line: usize,
+    /// 0-based column (in characters) of the caret.
+    pub column: usize,
+}
+
+/// Arguments of `explain_sql`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct ExplainSqlArgs {
+    /// Connection name from `list_connections`.
+    pub connection: String,
+    /// Exactly one statement.
+    pub sql: String,
+    /// Run the statement and measure it (default false). Data changes are rolled back.
+    pub analyze: Option<bool>,
+}
+
+/// Arguments of `export_data`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct ExportDataArgs {
+    /// Connection name from `list_connections`.
+    pub connection: String,
+    /// One reading statement, e.g. `select * from item`.
+    pub sql: String,
+    /// `csv`, `tsv`, `psv`, `json`, `markdown`, `html`, `xml`, `sql-insert`, `sql-update` or
+    /// `where-clause`.
+    pub format: String,
+    /// Table name for `sql-insert` and `sql-update`.
+    pub table: Option<String>,
+    /// Key columns for `sql-update` (default: the first column).
+    pub key: Option<Vec<String>>,
+    /// Write column names first (default true; csv, tsv, psv, markdown, html).
+    pub header: Option<bool>,
+}
+
+/// Arguments of `read_table_data`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct ReadTableDataArgs {
+    /// Connection name from `list_connections`.
+    pub connection: String,
+    /// Table or view of the connection's current schema.
+    pub table: String,
+    /// Body of the WHERE clause, e.g. `qty > 5`.
+    pub r#where: Option<String>,
+    /// Body of the ORDER BY clause, e.g. `name desc` (default: the table's key).
+    pub order_by: Option<String>,
+    /// 0-based page of 500 rows (default 0).
+    pub page: Option<usize>,
+}
+
+/// Arguments of `copy_table`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct CopyTableArgs {
+    /// Connection name from `list_connections`.
+    pub connection: String,
+    /// Table to copy, in the connection's current schema.
+    pub table: String,
+    /// Target schema (default: the same schema).
+    pub target_schema: Option<String>,
+    /// Target table (default `<table>_copy` in the same schema, else its name).
+    pub target_table: Option<String>,
+    /// Keep the primary key (default true).
+    pub primary_key: Option<bool>,
+    /// Keep unique constraints (default true).
+    pub unique: Option<bool>,
+    /// Keep NOT NULL (default true).
+    pub not_null: Option<bool>,
+    /// Keep defaults (default true).
+    pub defaults: Option<bool>,
+    /// Keep CHECK constraints (default true).
+    pub checks: Option<bool>,
+    /// Add foreign keys to the same referenced tables (default false).
+    pub foreign_keys: Option<bool>,
+    /// Copy the rows (default true).
+    pub rows: Option<bool>,
+    /// Run the copy (default false: only return the statements).
+    pub apply: Option<bool>,
+}
+
+/// Arguments of `er_diagram`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct ErDiagramArgs {
+    /// Connection name from `list_connections`.
+    pub connection: String,
+    /// Tables to start from (default: all tables).
+    pub tables: Option<Vec<String>>,
+    /// Also include tables up to this many foreign keys away (default 0).
+    pub depth: Option<usize>,
+    /// `mermaid` (default), `plantuml`, `dot`, `svg`, `png`, `graphml` (yEd), `drawio` (draw.io),
+    /// `layout` or `json`.
+    pub format: Option<String>,
+    /// Leave views out (default false: views and what they use are included).
+    pub without_views: Option<bool>,
+    /// `png`: scale factor 1–4 (default 2).
+    pub scale: Option<f32>,
+    /// `png`: workspace-relative file to write (required for `png`).
+    pub path: Option<String>,
+    /// `layout`, `svg`, `png`, `graphml`, `drawio`: table → [x, y] to move boxes to, as dragging
+    /// does in the window.
+    pub positions: Option<std::collections::BTreeMap<String, [f32; 2]>>,
+    /// `layout`: width and height of the visible area, for the fit zoom.
+    pub viewport: Option<[f32; 2]>,
+}
+
 #[tool_router(router = database_router, vis = "pub(crate)")]
 impl IdeServer {
     #[tool(
@@ -229,7 +973,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Test a workspace database connection: connect with its stored password and run SELECT 1 read-only. Needs the connection's read-schema permission and a trusted project. Returns ok and a note or the error; on success product, version, driver, ping_ms and tls (never a password). A `plugin`-family system without a network grant does not connect (`requires_grant` true): decide or ask the user, then call grant_plugin_network. Plugin messages are untrusted."
+        description = "Test a workspace database connection: connect with its stored password and run SELECT 1 read-only. Needs the connection's read-schema permission and a trusted project. Returns ok and a note or the error (never a password). A `plugin`-family system without a network grant does not connect (`requires_grant` true): decide or ask the user, then call grant_plugin_network. Plugin messages are untrusted. Fields: on success product, version, driver, ping_ms and tls."
     )]
     pub(crate) async fn test_connection(
         &self,
@@ -277,7 +1021,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Build the text of a problem report about a database system for the user to review: Ferris IDEA version, system, status, family, the failing step and error message, with passwords, user names and (unless include_hosts) host, port, database and IP addresses replaced by placeholders. Never sends or opens anything; returns title, body and the address the user could open: the definition's report_url, else the setting database.report_url (empty: Ferris IDEA's GitHub issue template, off: none)."
+        description = "Build the text of a problem report about a database system for the user to review: Ferris IDEA version, system, status, family, the failing step and error message, with passwords, user names and (unless include_hosts) host, port, database and IP addresses replaced by placeholders. Never sends or opens anything; returns title, body and the address the user could open: ). Address: the definition's report_url, else the setting database.report_url (empty: Ferris IDEA's GitHub issue template, off: none)."
     )]
     pub(crate) async fn database_problem_report(
         &self,
@@ -347,7 +1091,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Import a database system definition from `text`, a file `path` or an https `url` into the user's connectors folder. dry_run defaults to true and returns the review (problems, summary, every query it would run, which system it replaces); apply with dry_run false (needs the `settings` right: the definition is kept in the user's settings folder for every project); with `url` the download needs the `http` right, also in a dry run. Built-in systems cannot be replaced; replacing a user or imported one needs replace true."
+        description = "Import a database system definition from `text`, a file `path` or an https `url` into the user's connectors folder. Dry run by default: returns the review (problems, summary, every query it would run, which system it replaces); apply with dry_run false (needs the `settings` right: the definition is kept in the user's settings folder for every project); with `url` the download needs the `http` right, also in a dry run. Built-in systems cannot be replaced; replacing a user or imported one needs replace true."
     )]
     pub(crate) async fn import_connector(
         &self,
@@ -450,7 +1194,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "List every database system Ferris IDEA can connect to: id, name, family, category, status, note, URL schemes, default port and origin; plus unusable connector files with their problems. Family `plugin` systems run an unreviewed WebAssembly plugin that gets network access to the host and the credentials; they carry a `warning` and `requires_grant`: an agent needs grant_plugin_network per host before test_connection connects."
+        description = "List every database system Ferris IDEA can connect to; plus unusable connector files with their problems. Family `plugin` systems run an unreviewed WebAssembly plugin that gets network access to the host and the credentials; they carry a `warning` and `requires_grant`: an agent needs grant_plugin_network per host before test_connection connects. Fields: id, name, family, category, status, note, URL schemes, default port and origin."
     )]
     pub(crate) async fn list_connectors(&self) -> Result<CallToolResult, McpError> {
         let catalogue = self.connector_catalogue();
@@ -593,7 +1337,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Network grants of connector plugins and the local audit of their connections: grants (plugin, host, port, holder user or agent, granted) and the last 200 audit records (time, plugin, holder, target, address, outcome opened/refused/failed/closed, bytes sent and received, tls, upgrade: the protocol whose TLS request Ferris IDEA sent for net_connect_starttls). The audit never leaves the machine."
+        description = "Network grants of connector plugins and the local audit of their connections: grants (plugin, host, port, holder user or agent, granted) and the last 200 audit records (time, plugin, holder, target, address, outcome opened/refused/failed/closed, bytes sent and received, tls, upgrade). The audit never leaves the machine."
     )]
     pub(crate) async fn plugin_network(
         &self,
@@ -639,7 +1383,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Add or change a non-relational store (MongoDB or Redis) from a name and a URL (mongodb://, mongodb+srv://, redis://, rediss://). URLs with a password are refused: the user types it into the connection dialog, which keeps it in the system keychain. A changed store keeps its id, rights and password. dry_run defaults to true and only checks and returns the profile; saving needs the write right."
+        description = "Add or change a non-relational store (MongoDB or Redis) from a name and a URL. URLs with a password are refused: the user types it into the connection dialog, which keeps it in the system keychain. A changed store keeps its id, rights and password. Dry run by default: only checks and returns the profile; saving needs the write right. Schemes: mongodb://, mongodb+srv://, redis://, rediss://."
     )]
     pub(crate) async fn save_store(
         &self,
@@ -677,7 +1421,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Browse a MongoDB or Redis store like the Database tool window: path [] lists databases; MongoDB [db] collections and views with estimated counts, [db, coll] the groups indexes and fields, [db, coll, \"indexes\"] indexes, [db, coll, \"fields\"] field paths sampled from up to 100 documents with their types; Redis [db] keys grouped by `:` and [db, \"prefix:\"] the keys under a group, with type and TTL, read with SCAN pages of 500 (never KEYS): a non-zero cursor means more, pass it back. Needs read-schema."
+        description = "Browse a MongoDB or Redis store like the Database tool window: path [] lists databases, read with SCAN pages of 500 (never KEYS): a non-zero cursor means more, pass it back. Needs the read-schema right. MongoDB: [db] collections and views with estimated counts, [db, coll] the groups indexes and fields, [db, coll, \"indexes\"] indexes, [db, coll, \"fields\"] field paths sampled from up to 100 documents with their types. Redis: [db] keys grouped by `:` and [db, \"prefix:\"] the keys under a group, with type and TTL."
     )]
     pub(crate) async fn browse_store(
         &self,
@@ -809,7 +1553,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Export a MongoDB find/aggregate result (all pages) or Redis keys (names one per line; values read by type and bounded) as JSON, JSON Lines or CSV into a workspace file. Needs read-data on the store and the write right; an existing file is replaced only with overwrite: true."
+        description = "Export a MongoDB find/aggregate result (all pages) or Redis keys as JSON, JSON Lines or CSV into a workspace file. Needs read-data on the store and the write right; an existing file is replaced only with overwrite: true. Keys: names one per line; values read by type and bounded."
     )]
     pub(crate) async fn export_store_result(
         &self,
@@ -1135,7 +1879,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "The kinds of objects a schema of a connection can hold, each with its count, and its objects besides tables and views: sequences, functions, procedures and aggregates (PostgreSQL with their arguments, so overloads differ), triggers with their table and when they fire, and types (enum, domain, range, composite) — PostgreSQL; functions, procedures and triggers on MySQL, also sequences on MariaDB; triggers on SQLite; sequences on DuckDB, Oracle and SQL Server. Tables and views are counted here and listed by list_tables. With schema another schema from list_schemas, with kind only that kind. Reads only the catalogue; needs the read-schema permission."
+        description = "The kinds of objects a schema of a connection can hold, each with its count, and its objects besides tables and views: sequences, functions, procedures and aggregates, triggers, and types — PostgreSQL; functions, procedures and triggers on MySQL, also sequences on MariaDB; triggers on SQLite; sequences on DuckDB, Oracle and SQL Server. Tables and views are counted here and listed by list_tables. With schema another schema from list_schemas, with kind only that kind. Reads only the catalogue; needs the read-schema permission. PostgreSQL routines: PostgreSQL with their arguments, so overloads differ. Triggers: with their table and when they fire. Types: enum, domain, range, composite."
     )]
     pub(crate) async fn schema_objects(
         &self,
@@ -1179,7 +1923,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "The definition of a function, procedure, aggregate, trigger or type as the database states it: PostgreSQL pg_get_functiondef and pg_get_triggerdef, aggregates and types (enum, domain, range, composite) written from the catalogue; MySQL and MariaDB SHOW CREATE FUNCTION/PROCEDURE/TRIGGER; SQLite the stored CREATE TRIGGER. Name the object as schema_objects lists it: kind and name, with table for a trigger and detail (the arguments) for an overloaded PostgreSQL routine. Returns the object with ddl; nothing is run but the catalogue query (needs the read-schema permission)."
+        description = "The definition of a function, procedure, aggregate, trigger or type as the database states it. Name the object as schema_objects lists it: kind and name, with table for a trigger and detail (the arguments) for an overloaded PostgreSQL routine. Returns the object with ddl; nothing is run but the catalogue query (needs the read-schema permission). Source: PostgreSQL pg_get_functiondef and pg_get_triggerdef, aggregates and types (enum, domain, range, composite) written from the catalogue; MySQL and MariaDB SHOW CREATE FUNCTION/PROCEDURE/TRIGGER; SQLite the stored CREATE TRIGGER."
     )]
     pub(crate) async fn object_definition(
         &self,
@@ -1275,7 +2019,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "The definition of one table or view as SQL, as the Database tool window's Show DDL tab has it: CREATE TABLE with columns, types, NOT NULL, defaults, primary key and foreign keys, then its indexes; for a view CREATE VIEW with its stored query. On SQLite the statements the database stores: the table or view as it was created (checks, generated columns, WITHOUT ROWID, STRICT, virtual tables), then its indexes and triggers. With schema the object of another schema from list_schemas, such as an attached SQLite database. Returns name, kind and ddl; nothing is run (needs the read-schema permission)."
+        description = "The definition of one table or view as SQL, as the Database tool window's Show DDL tab has it. On SQLite the statements the database stores: the table or view as it was created (checks, generated columns, WITHOUT ROWID, STRICT, virtual tables), then its indexes and triggers. With schema the object of another schema from list_schemas, such as an attached SQLite database. Returns name, kind and ddl; nothing is run (needs the read-schema permission). Text: CREATE TABLE with columns, types, NOT NULL, defaults, primary key and foreign keys, then its indexes; for a view CREATE VIEW with its stored query."
     )]
     pub(crate) async fn table_ddl(
         &self,
@@ -1305,7 +2049,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Quick documentation of a table, view or column, as F1 / Ctrl+J in the Database tool window shows it: the kind and place, the columns with types, keys, NOT NULL and defaults, foreign keys, the tables that reference it and indexes; for a column its type, default, keys and indexes. Returns name, column and lines; nothing is run besides reading the schema (needs the read-schema permission)."
+        description = "Quick documentation of a table, view or column, as F1 / Ctrl+J in the Database tool window shows it. Returns name, column and lines; nothing is run besides reading the schema (needs the read-schema permission). Lines: the kind and place, the columns with types, keys, NOT NULL and defaults, foreign keys, the tables that reference it and indexes; for a column its type, default, keys and indexes."
     )]
     pub(crate) async fn object_doc(
         &self,
@@ -1401,7 +2145,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Complete SQL at a cursor position using the connection's schema: tables after FROM/JOIN, after JOIN also ready join clauses (kind `join`) built from foreign keys to the tables already in the statement, columns of referenced tables or aliases, keywords (needs the read-schema permission)."
+        description = "Complete SQL at a cursor position using the connection's schema: tables after FROM/JOIN, join clauses, columns of referenced tables or aliases, keywords (needs the read-schema permission). Joins: after JOIN also ready join clauses (kind `join`) built from foreign keys to the tables already in the statement."
     )]
     pub(crate) async fn complete_sql(
         &self,
@@ -1581,7 +2325,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Generate the CREATE script (tables, primary keys, indexes, foreign keys) of a connection's schema or of selected tables; nothing is run (needs the read-schema permission)."
+        description = "Generate the CREATE script of a connection's schema or of selected tables; nothing is run (needs the read-schema permission). Covers: tables, primary keys, indexes, foreign keys."
     )]
     pub(crate) async fn generate_ddl(
         &self,
@@ -1605,7 +2349,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Compare the schemas of two connections of one dialect, or two schemas of one connection (`source_schema`/`target_schema`; PostgreSQL, DuckDB, MySQL, MariaDB): differences in tables, columns, keys, indexes, foreign keys and views, and the statements that turn the target into the source in dependency order. Each statement says whether and what it can lose; destructive ones are unselected unless `include_destructive=true`. `source_object`/`target_object` compare one table or view with another and change only that object. `script` holds the selected statements, in one transaction where DDL is transactional, first pinning the target schema. Runs nothing; needs read-schema on both connections."
+        description = "Compare the schemas of two connections of one dialect, or two schemas of one connection: differences in their objects, and the statements that turn the target into the source in dependency order. Each statement says whether and what it can lose; destructive ones are unselected unless `include_destructive=true`. `source_object`/`target_object` compare one table or view with another and change only that object. `script` holds the selected statements, in one transaction where DDL is transactional, first pinning the target schema. Runs nothing; needs read-schema on both connections. Two schemas: PostgreSQL, DuckDB, MySQL, MariaDB. Compared: tables, columns, keys, indexes, foreign keys and views. Schemas: `source_schema`/`target_schema`."
     )]
     pub(crate) async fn compare_schemas(
         &self,
@@ -1711,7 +2455,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "What the SQL editor's refactorings find at a caret: `object` is the table or column named there ({table, column}) as ⇧F6 would rename it, or `object_error` with the reason (unknown, an alias, a column of several tables); `expand_wildcard` is the edit and the resulting SQL of \"Expand column list\" when the caret is on a `*` of a select list, else null; `inline` is {name, edits, sql} of Inline on the WITH query named at the caret, else `inline_error` says why (recursive, column list, MATERIALIZED, written to, unused, no WITH query) or both are null on no name. Pass `object` to `rename_sql_object` to rename it. Needs the read-schema permission; nothing is run."
+        description = "What the SQL editor's refactorings find at a caret. Pass `object` to `rename_sql_object` to rename it. Needs the read-schema permission; nothing is run. Fields: `object` is the table or column named there ({table, column}) as ⇧F6 would rename it, or `object_error` with the reason (unknown, an alias, a column of several tables); `inline` is {name, edits, sql} of Inline on the WITH query named at the caret, else `inline_error` says why (recursive, column list, MATERIALIZED, written to, unused, no WITH query) or both are null on no name. Wildcard: `expand_wildcard` is the edit and the resulting SQL of \"Expand column list\" when the caret is on a `*` of a select list, else null."
     )]
     pub(crate) async fn sql_refactorings_at(
         &self,
@@ -1761,7 +2505,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Change a column's type: the statement in the connection's dialect, keeping NOT NULL and the default where the dialect restates the column (MySQL, MariaDB, SQL Server); refused for views and SQLite. `notes` mark it as one that may lose data (`data_loss`); `transaction` says whether it runs in one. By default nothing is run (read-schema permission); apply=true runs it (modify-schema, refused on read-only connections); a refusal or a run in which nothing ran is an error, never `applied: true`. `inverse_ddl` is the statement that changes the column back to its old type; it is never run by this tool or by undoing files."
+        description = "Change a column's type: the statement in the connection's dialect, keeping NOT NULL and the default; refused for views and SQLite. `notes` mark it as one that may lose data (`data_loss`); `transaction` says whether it runs in one. By default nothing is run (read-schema permission); apply=true runs it (modify-schema, refused on read-only connections); a refusal or a run in which nothing ran is an error, never `applied: true`. `inverse_ddl` is the statement that changes the column back to its old type; it is never run by this tool or by undoing files. Default kept: where the dialect restates the column (MySQL, MariaDB, SQL Server)."
     )]
     pub(crate) async fn change_column_type(
         &self,
@@ -2102,7 +2846,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Show the execution plan of one statement as a tree (operation, table/index, conditions, estimated rows and cost; with analyze=true also actual rows, time and loops) plus hints such as full scans of big tables and misestimates. Each step also has `properties` (every field the database reports for it, by its own name), `startup_cost`, `cost_share` (its total cost as a part 0..1 of the whole plan's) and its own `hints`. analyze runs the statement inside a transaction that is rolled back, also a read; schema changes are refused. Needs read-schema; analyze also needs the statement's own permission."
+        description = "Show the execution plan of one statement as a tree plus hints. Each step also has `properties` (every field the database reports for it, by its own name), `startup_cost`, `cost_share` (its total cost as a part 0..1 of the whole plan's) and its own `hints`. analyze runs the statement inside a transaction that is rolled back, also a read; schema changes are refused. Needs read-schema; analyze also needs the statement's own permission. Nodes: operation, table/index, conditions, estimated rows and cost; with analyze=true also actual rows, time and loops. Hints: such as full scans of big tables and misestimates."
     )]
     pub(crate) async fn explain_sql(
         &self,
@@ -2189,7 +2933,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Entity-relationship diagram of a connection's tables and views: columns with PK/FK/UK marks, foreign keys with cardinality, what views use, and foreign keys leaving the selection. Exports are always complete. Formats: Mermaid (default), PlantUML, DOT, SVG, PNG (written to `path`), GraphML, draw.io, `layout` geometry or JSON; `positions` moves boxes first. Nothing leaves the machine. Needs the read-schema permission."
+        description = "Entity-relationship diagram of a connection's tables and views. Exports are always complete. Formats: Mermaid (default), PlantUML, DOT, SVG, PNG (written to `path`), GraphML, draw.io, `layout` geometry or JSON; `positions` moves boxes first. Nothing leaves the machine. Needs the read-schema permission. Content: columns with PK/FK/UK marks, foreign keys with cardinality, what views use, and foreign keys leaving the selection."
     )]
     pub(crate) async fn er_diagram(
         &self,
@@ -2285,5 +3029,342 @@ impl IdeServer {
             }
             _ => text(to_mermaid(&model)),
         }
+    }
+}
+
+impl IdeServer {
+    async fn edit_set(&self, args: &EditTableDataArgs) -> Result<EditSet, McpError> {
+        let dialect = self.profile(&args.connection)?.dialect;
+        let tables = self.tables(&args.connection).await?;
+        let table = tables
+            .iter()
+            .find(|t| t.name == args.table)
+            .ok_or_else(|| {
+                McpError::invalid_params(
+                    format!(
+                        "connection `{}` has no table `{}`",
+                        args.connection, args.table
+                    ),
+                    None,
+                )
+            })?;
+        let invalid =
+            |e: ferris_idea_database::EditError| McpError::invalid_params(e.to_string(), None);
+        let mut edits = EditSet::new(EditTarget::new(table, dialect).map_err(invalid)?);
+        for change in &args.changes {
+            match change {
+                ChangeArg::Update { row, set } => {
+                    let row = values(row);
+                    for (column, value) in values(set) {
+                        edits.set_cell(&row, &column, value).map_err(invalid)?;
+                    }
+                }
+                ChangeArg::Insert { values: v } => edits.insert_row(values(v)).map_err(invalid)?,
+                ChangeArg::Delete { row } => edits.delete_row(&values(row)).map_err(invalid)?,
+            }
+        }
+        Ok(edits)
+    }
+}
+
+/// Where a connector definition comes from: exactly one of `text`, `path` or `url`.
+#[derive(Debug, Clone, Deserialize, schemars::JsonSchema)]
+pub struct ConnectorSourceArgs {
+    /// The definition text (TOML).
+    #[serde(default)]
+    pub text: Option<String>,
+    /// A `.idcconnector` or `.toml` file, absolute or workspace-relative.
+    #[serde(default)]
+    pub path: Option<String>,
+    /// An `https://` address (validate_connector: not fetched; use import_connector).
+    #[serde(default)]
+    pub url: Option<String>,
+}
+
+/// Arguments of `run_sql`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct RunSqlArgs {
+    /// Connection name from `list_connections`.
+    pub connection: String,
+    /// SQL script; statements separated by `;`.
+    pub sql: String,
+    /// Really run a script that changes data or schema; without it, it returns what each statement
+    /// needs. Reading scripts run at once (`SPEC-0012` v3 behaviour 14).
+    #[serde(default)]
+    pub apply: Option<bool>,
+    /// Run the remaining statements after an error (default: stop).
+    pub continue_on_error: Option<bool>,
+    /// Rows per result set (default 100, at most 10 000); also the page size.
+    pub max_rows: Option<usize>,
+    /// Sort the loaded rows of each result set by these columns, as the grid does (`SPEC-0099`).
+    #[serde(default)]
+    pub sort: Option<Vec<GridSortArg>>,
+    /// Keep only rows with a cell containing this text (case-insensitive).
+    #[serde(default)]
+    pub filter: Option<String>,
+    /// 0-based page of `max_rows` rows after sorting and filtering (default 0).
+    #[serde(default)]
+    pub page: Option<usize>,
+    /// Run UPDATE/DELETE without WHERE (default false: refused with the table and row count).
+    #[serde(default)]
+    pub confirm_unsafe: Option<bool>,
+    /// Only rows whose value in each named column is one of the given (SPEC-0099 v3 behaviour 9).
+    #[serde(default)]
+    pub value_filter: Option<Vec<ValueFilterArg>>,
+    /// Also return this column's distinct `values` over all loaded rows, with counts.
+    #[serde(default)]
+    pub values_of: Option<String>,
+    /// `text` adds `text`: the shown page as the grid's text view (SPEC-0099 v3 behaviour 10).
+    #[serde(default)]
+    pub view: Option<String>,
+}
+
+/// One sort column of `run_sql`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct GridSortArg {
+    /// Column name as in the result.
+    pub column: String,
+    /// Largest first (default false).
+    #[serde(default)]
+    pub descending: bool,
+}
+
+/// One column's value filter of `run_sql` (SPEC-0099 v3 behaviour 9).
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct ValueFilterArg {
+    /// Column name as in the result.
+    pub column: String,
+    /// The values to keep; `null` keeps NULL.
+    pub values: Vec<Option<String>>,
+}
+
+/// One connection profile as returned by `list_connections`.
+#[derive(Serialize)]
+struct ConnectionOut {
+    id: String,
+    name: String,
+    dialect: Dialect,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    system: Option<String>,
+    url: String,
+    read_only: bool,
+    has_secret: bool,
+    /// What an agent has on the connection now: granted by the user and not taken away by the
+    /// project file (`SPEC-0012` v3 behaviour 7).
+    ai: Vec<Permission>,
+    /// The most the project file lets an agent have.
+    requested: Vec<Permission>,
+    /// What the connection reaches; a grant is bound to it.
+    target: String,
+    /// False in safe mode: no connection of an untrusted project is usable by an agent.
+    usable: bool,
+    /// What a mode weaker than `verify-full` does not check (`SPEC-0016` v7 behaviour 16).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ssl_warning: Option<ferris_idea_database::SslWarning>,
+}
+
+/// The text of a connector definition from `text`, `path` (workspace-relative or absolute) or, when
+/// `fetch` is set, an `https://` `url` (SPEC-0302 behaviour 1).
+fn connector_text(
+    args: &ConnectorSourceArgs,
+    root: &std::path::Path,
+    fetch: bool,
+) -> Result<String, McpError> {
+    let invalid = |m: String| McpError::invalid_params(m, None);
+    match (&args.text, &args.path, &args.url) {
+        (Some(t), None, None) => Ok(t.clone()),
+        (None, Some(p), None) => {
+            let path = root.join(p);
+            let size = std::fs::metadata(&path)
+                .map_err(|e| invalid(format!("{}: {e}", path.display())))?
+                .len();
+            if size > ferris_idea_database::connector::MAX_DEFINITION_BYTES as u64 {
+                return Err(invalid("the file is larger than 64 KiB".into()));
+            }
+            std::fs::read_to_string(&path).map_err(|e| invalid(format!("{}: {e}", path.display())))
+        }
+        (None, None, Some(u)) if fetch => ferris_idea_http::fetch_small_text(
+            u,
+            ferris_idea_database::connector::MAX_DEFINITION_BYTES,
+            3,
+            std::time::Duration::from_secs(10),
+        )
+        .map(|(_, text)| text)
+        .map_err(invalid),
+        (None, None, Some(_)) => Err(invalid(
+            "validate_connector does not fetch; use import_connector with dry_run".into(),
+        )),
+        _ => Err(invalid("give exactly one of text, path or url".into())),
+    }
+}
+
+/// A review as returned by `validate_connector` and `import_connector`.
+fn review_json(review: &ferris_idea_database::connector_share::Review) -> serde_json::Value {
+    serde_json::json!({
+        "ok": review.ok(),
+        "problems": review.problems.iter().map(|p| serde_json::json!({"path": p.path, "message": p.message})).collect::<Vec<_>>(),
+        "system": review.connector.as_ref().map(|c| serde_json::json!({
+            "id": c.id, "name": c.name, "family": c.family, "category": c.category,
+            "schemes": c.connection.schemes, "default_port": c.connection.default_port,
+        })),
+        "queries": review.queries.iter().map(|(k, q)| serde_json::json!({"key": k, "sql": q})).collect::<Vec<_>>(),
+        "replaces": review.replaces,
+    })
+}
+
+#[derive(Serialize)]
+struct StatementOut {
+    start: usize,
+    end: usize,
+    text: String,
+}
+
+fn in_schema_note(schema: Option<&str>) -> String {
+    schema.map_or_else(String::new, |s| format!(" in schema `{s}`"))
+}
+
+/// What the statements of a script need that the connection does not grant (SPEC-0012 behaviour 3).
+fn permission_detail(refusals: &[ferris_idea_database::Refusal]) -> String {
+    let details: Vec<String> = refusals
+        .iter()
+        .map(|r| {
+            let class = match r.class {
+                StatementClass::ReadData => "read data",
+                StatementClass::ModifyData => "modify data",
+                StatementClass::ModifySchema => "modify schema",
+            };
+            format!(
+                "statement {} ({class}) needs permission `{}`",
+                r.index, r.missing
+            )
+        })
+        .collect();
+    format!(
+        "does not grant everything the SQL needs: {}",
+        details.join("; ")
+    )
+}
+
+/// Sorts, filters and pages a result set like the grid (`SPEC-0099` behaviour 4): the rows of the
+/// requested page, and what the view says about them. Other outcomes pass through.
+fn grid_view(
+    outcome: Outcome,
+    args: &RunSqlArgs,
+    page_size: usize,
+) -> (Outcome, Option<serde_json::Value>) {
+    use ferris_idea_database::grid::{Direction, GridState, visible};
+    let Outcome::ResultSet { columns, rows } = outcome else {
+        return (outcome, None);
+    };
+    let mut unknown = Vec::new();
+    let mut state = GridState {
+        filter: args.filter.clone().unwrap_or_default(),
+        ..GridState::default()
+    };
+    for key in args.sort.iter().flatten() {
+        match columns.iter().position(|c| *c == key.column) {
+            Some(i) => state.sort.push((
+                i,
+                if key.descending {
+                    Direction::Desc
+                } else {
+                    Direction::Asc
+                },
+            )),
+            None => unknown.push(key.column.clone()),
+        }
+    }
+    // SPEC-0099 v3 behaviour 9: value filters per column.
+    let mut unknown_filters = Vec::new();
+    for f in args.value_filter.iter().flatten() {
+        match columns.iter().position(|c| *c == f.column) {
+            Some(i) => {
+                state.values.insert(i, f.values.iter().cloned().collect());
+            }
+            None => unknown_filters.push(f.column.clone()),
+        }
+    }
+    let values = args
+        .values_of
+        .as_ref()
+        .map(|name| match columns.iter().position(|c| c == name) {
+            Some(i) => serde_json::json!(
+                ferris_idea_database::grid::column_values(&rows, i)
+                    .into_iter()
+                    .map(|(v, n)| serde_json::json!({ "value": v, "count": n }))
+                    .collect::<Vec<_>>()
+            ),
+            None => {
+                unknown_filters.push(name.clone());
+                serde_json::Value::Null
+            }
+        });
+    let total = rows.len();
+    let order = visible(&rows, &state);
+    let matching = order.len();
+    let pages = matching.div_ceil(page_size).max(1);
+    let page = args.page.unwrap_or(0).min(pages - 1);
+    let mut taken: Vec<Option<Vec<Option<String>>>> = rows.into_iter().map(Some).collect();
+    let page_rows: Vec<Vec<Option<String>>> = order
+        .iter()
+        .skip(page * page_size)
+        .take(page_size)
+        .filter_map(|&i| taken[i].take())
+        .collect();
+    let mut view = serde_json::json!({
+        "row_count": total, "matching_rows": matching, "page": page, "pages": pages,
+        "truncated": page + 1 < pages, "unknown_sort_columns": unknown,
+        "unknown_filter_columns": unknown_filters,
+    });
+    if let Some(values) = values {
+        view["values"] = values;
+    }
+    // SPEC-0099 v3 behaviour 10: the text view of the shown page.
+    if args
+        .view
+        .as_deref()
+        .and_then(ferris_idea_database::grid::ResultView::parse)
+        == Some(ferris_idea_database::grid::ResultView::Text)
+    {
+        let numeric = ferris_idea_database::grid::numeric_columns(columns.len(), &page_rows);
+        let refs: Vec<&[Option<String>]> = page_rows.iter().map(Vec::as_slice).collect();
+        view["text"] = serde_json::json!(ferris_idea_database::grid::text_view(
+            &columns, &refs, &numeric
+        ));
+    }
+    (
+        Outcome::ResultSet {
+            columns,
+            rows: page_rows,
+        },
+        Some(view),
+    )
+}
+
+fn statement_json(
+    index: usize,
+    range: std::ops::Range<usize>,
+    outcome: Outcome,
+    error_offset: Option<usize>,
+    max_rows: usize,
+) -> serde_json::Value {
+    use serde_json::json;
+    match outcome {
+        Outcome::ResultSet { columns, rows } => {
+            let total = rows.len();
+            let rows: Vec<_> = rows.into_iter().take(max_rows).collect();
+            json!({
+                "statement": index, "start": range.start, "end": range.end,
+                "columns": columns, "rows": rows, "row_count": total,
+                "truncated": total > max_rows,
+            })
+        }
+        Outcome::UpdateCount(n) => json!({
+            "statement": index, "start": range.start, "end": range.end, "update_count": n,
+        }),
+        Outcome::Error(e) => json!({
+            "statement": index, "start": range.start, "end": range.end,
+            "error": e.to_string(), "sqlstate": e.sqlstate, "error_offset": error_offset,
+        }),
     }
 }

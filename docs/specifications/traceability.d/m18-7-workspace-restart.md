@@ -1,0 +1,1 @@
+| SPEC-0386/AK-28 (rules: restart, crash) | `crates/operations/src/workspace.rs` (`Workspaces::open`, `cleared`, `crashed`, `unreachable`) | `workspace::tests::a_restarted_server_knows_what_ran`, `workspace::tests::the_third_crash_within_ten_minutes_stops` |

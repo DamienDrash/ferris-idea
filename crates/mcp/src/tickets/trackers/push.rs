@@ -70,7 +70,7 @@ pub(crate) const TOOL_CONTENT: &[(&str, &[crate::untrusted::Source])] = &[
 pub struct TrackerPushArgs {
     /// The connection (default: the only one).
     pub connection: Option<String>,
-    /// Only show the requests (default true); false needs `remote`, `ticket-write` and a person.
+    /// Dry run (default true); false needs `remote`, `ticket-write` and a person.
     pub dry_run: Option<bool>,
 }
 
@@ -87,7 +87,7 @@ pub struct TrackerResolveArgs {
     /// `local` (keep the item's value; it goes out with the next push) or `remote` (the item
     /// takes the issue's value).
     pub keep: String,
-    /// Only show what would change (default true); false needs `ticket-write`.
+    /// Dry run (default true); false needs `ticket-write`.
     pub dry_run: Option<bool>,
 }
 

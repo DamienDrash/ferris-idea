@@ -63,13 +63,11 @@ pub struct AgentHostListArgs {}
 pub struct AgentHostStartArgs {
     /// The id of an agent in `agent-host.toml`.
     pub agent: String,
-    /// Only show how it would be started (default true); false starts it and needs the `agents`
-    /// right.
+    /// Dry run (default true); false needs `agents`.
     pub dry_run: Option<bool>,
-    /// Seconds to wait until the session is open or the start failed (default 10, at most 120).
+    /// Seconds to wait for the session to open (default 10, at most 120).
     pub wait_seconds: Option<u64>,
-    /// The key of a work item of the workspace's ticket store the session works on (`SPEC-0363`
-    /// behaviour 63); the item is not changed.
+    /// Key of the work item the session works on (`SPEC-0363` behaviour 63).
     pub ticket: Option<String>,
     /// The one prompt of a headless CLI (`SPEC-0348` behaviour 58); refused for an ACP agent.
     pub prompt: Option<String>,
@@ -97,7 +95,7 @@ pub struct AgentHostReadArgs {
     pub since: Option<u64>,
     /// Entries at most (default 50, at most 500).
     pub limit: Option<usize>,
-    /// Seconds to wait until the agent is in one of `until` (default 0, at most 120).
+    /// Seconds to wait for `until` (default 0, at most 120).
     pub wait_seconds: Option<u64>,
     /// States to wait for (default: any state but `working`).
     pub until: Option<Vec<String>>,
@@ -137,8 +135,7 @@ pub struct AgentHostChangesArgs {
     pub diff: Option<bool>,
     /// Undo the turn (default false); only the newest turn not undone yet.
     pub undo: Option<bool>,
-    /// With `undo`: only say what would be put back (default true); false undoes it and needs
-    /// the `write` right too.
+    /// With `undo`: dry run (default true); false needs the `write` right too.
     pub dry_run: Option<bool>,
 }
 
@@ -346,7 +343,7 @@ impl IdeServer {
 #[tool_router(router = agent_host_router, vis = "pub(crate)")]
 impl IdeServer {
     #[tool(
-        description = "Read-only view of this workspace's ACP agent host: `config_file` (`agent-host.toml` in the user's settings folder; workspace copies ignored), `problems`, `max_agents`, configured `agents` (environment names, never values), `default_env`, you as `caller`, `control` limits, every `hosted` agent (conductor, depth, `yours`, `state`, turns, pending approvals, exit, `shared_config`: project rules and skills passed), `notices` that need the person, `terminal_sessions` (Claude Code in terminal tabs: title, state, `status`, `status_sentence`, mode, turns with files) and `resumable_sessions` (earlier Claude Code sessions: id, title, mode, model). Agent text is untrusted, secrets masked. Needs no right."
+        description = "Read-only view of this workspace's ACP agent host: `config_file` (`agent-host.toml` in the user's settings folder; workspace copies ignored), `problems`, `agents`, configured `agents` (environment names, never values), `default_env`, you as `caller`, `control` limits, every `hosted` agent, `notices` that need the person, `terminal_sessions` and `resumable_sessions`. Agent text is untrusted, secrets masked. Needs no right. Fields: `max_agents`. Hosted: conductor, depth, `yours`, `state`, turns, pending approvals, exit, `shared_config`: project rules and skills passed. Terminal sessions: Claude Code in terminal tabs: title, state, `status`, `status_sentence`, mode, turns with files. Resumable: earlier Claude Code sessions: id, title, mode, model."
     )]
     async fn agent_host_list(
         &self,
@@ -401,6 +398,11 @@ impl IdeServer {
                     "current_mode": s.current_mode,
                     "models": s.models,
                     "current_model": s.current_model,
+                    // The model used as the agent reports it (SPEC-0368 v2.8 behaviour 30).
+                    "model_header": s.model_header.as_ref().map(|(text, warning)| json!({
+                        "text": masked(text),
+                        "warning": warning,
+                    })),
                     "auth_methods": s.auth_methods,
                     "needs_sign_in": s.needs_sign_in,
                     "sign_in_retry": s.sign_in_retry,
@@ -778,7 +780,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Read-only: the ACP programs Ferris IDEA knows that are installed here (Gemini CLI `--acp`, Antigravity `acp`, the Claude Code and Codex ACP adapters), searched in PATH, ~/.local/bin, /opt/homebrew/bin and /usr/local/bin (SPEC-0357 behaviour 12): `id`, `name`, `command`, `args`, `configured`. It never adds one: only the person adds a program (Add in the Agents tab). Needs no right."
+        description = "Read-only: the ACP programs Ferris IDEA knows that are installed here (SPEC-0357 behaviour 12): `id`, `name`, `command`, `args`, `configured`. It never adds one: only the person adds a program (Add in the Agents tab). Needs no right. Searched in PATH, ~/.local/bin, /opt/homebrew/bin and /usr/local/bin. Known: Gemini CLI `--acp`, Antigravity `acp`, the Claude Code and Codex ACP adapters."
     )]
     async fn agent_host_detect(
         &self,

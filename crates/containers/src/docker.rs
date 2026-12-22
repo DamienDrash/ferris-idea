@@ -8,6 +8,9 @@ use std::time::Duration;
 use serde::Serialize;
 use serde_json::Value;
 
+#[cfg(unix)]
+use crate::stream::POLL;
+
 /// Time allowed to connect and for each read (stopping waits up to 10 s inside the daemon).
 pub(crate) const TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -179,16 +182,67 @@ pub(crate) trait Conn: Read + Write + Send {
     fn read_timeout(&self, _t: Option<Duration>) {}
 }
 
+/// A connection over a Unix socket. When the other end closes only its writing half, as the
+/// forwarder of a virtual machine does, macOS sometimes does not wake a reader that already waits;
+/// the next read sees the end at once. A read therefore looks again every [`POLL`], and ends with an
+/// error only after its own limit.
 #[cfg(unix)]
-impl Conn for std::os::unix::net::UnixStream {
+struct UnixConn {
+    stream: std::os::unix::net::UnixStream,
+    /// How long a read may stay without a byte; `None` for as long as the engine is there.
+    limit: std::cell::Cell<Option<Duration>>,
+}
+
+#[cfg(unix)]
+impl UnixConn {
+    fn new(stream: std::os::unix::net::UnixStream, limit: Duration) -> std::io::Result<Self> {
+        stream.set_read_timeout(Some(POLL))?;
+        Ok(UnixConn {
+            stream,
+            limit: std::cell::Cell::new(Some(limit)),
+        })
+    }
+}
+
+#[cfg(unix)]
+impl Read for UnixConn {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let mut waited = Duration::ZERO;
+        loop {
+            match self.stream.read(buf) {
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => waited += POLL,
+                other => return other,
+            }
+            if let Some(limit) = self.limit.get().filter(|l| waited >= *l) {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    format!("the engine sent nothing for {limit:?}"),
+                ));
+            }
+        }
+    }
+}
+
+#[cfg(unix)]
+impl Write for UnixConn {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.stream.write(buf)
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.stream.flush()
+    }
+}
+
+#[cfg(unix)]
+impl Conn for UnixConn {
     fn wait_forever(&self) {
-        let _ = self.set_read_timeout(None);
+        self.limit.set(None);
     }
     fn read_timeout(&self, t: Option<Duration>) {
-        let _ = self.set_read_timeout(t);
+        self.limit.set(t);
     }
     fn split(self: Box<Self>) -> (Box<dyn Read + Send>, Box<dyn Write + Send>) {
-        match self.try_clone() {
+        match self.stream.try_clone() {
             Ok(w) => (self, Box::new(w)),
             Err(_) => (self, Box::new(std::io::sink())),
         }
@@ -313,6 +367,10 @@ impl Conn for SshConn {
 /// Folder for shared SSH connections, private to the user; short because Unix socket paths are
 /// limited to about 100 bytes.
 fn control_dir() -> Option<PathBuf> {
+    // Without a private folder, and with the SSH client of Windows, no connection is shared.
+    if cfg!(not(unix)) {
+        return None;
+    }
     let user = std::env::var("USER").unwrap_or_else(|_| "user".into());
     let dir = PathBuf::from(format!("/tmp/ferris-idea-docker-ssh-{user}"));
     std::fs::create_dir_all(&dir).ok()?;
@@ -493,8 +551,7 @@ impl DockerHost {
                 #[cfg(unix)]
                 {
                     let s = std::os::unix::net::UnixStream::connect(socket).map_err(connect)?;
-                    s.set_read_timeout(Some(TIMEOUT)).map_err(connect)?;
-                    Ok(Box::new(s))
+                    Ok(Box::new(UnixConn::new(s, TIMEOUT).map_err(connect)?))
                 }
                 #[cfg(not(unix))]
                 {
@@ -637,12 +694,22 @@ impl DockerHost {
         serde_json::from_slice(&body).map_err(|e| DockerError::Parse(e.to_string()))
     }
 
+    /// Posts a JSON body whose answer has none.
+    pub(crate) fn call_body(&self, path: &str, body: &Value) -> Result<(), DockerError> {
+        let (status, body) = self.request_with("POST", path, Some(body))?;
+        if status >= 300 {
+            return Err(DockerError::Http(status, message(&body)));
+        }
+        Ok(())
+    }
+
     /// Creates an exec in container `id` (`SPEC-0240`).
     fn exec_create(
         &self,
         id: &str,
         command: &[String],
         tty: bool,
+        stdin: bool,
         options: &ExecOptions,
     ) -> Result<String, DockerError> {
         let id = checked_id(id)?;
@@ -652,7 +719,7 @@ impl DockerHost {
         let v = self.call_json(
             "POST",
             &format!("/containers/{id}/exec"),
-            &exec_body(command, tty, options),
+            &exec_body(command, tty, stdin, options),
         )?;
         v.get("Id")
             .and_then(Value::as_str)
@@ -681,17 +748,37 @@ impl DockerHost {
         options: &ExecOptions,
         timeout: Duration,
     ) -> Result<ExecOutput, DockerError> {
-        let exec = self.exec_create(id, command, false, options)?;
+        self.exec_with(id, command, options, None, timeout)
+    }
+
+    /// [`Self::exec`] with `input` as the command's standard input. The input is in no request
+    /// the engine keeps, so inspecting the container or the exec does not show it.
+    pub(crate) fn exec_with(
+        &self,
+        id: &str,
+        command: &[String],
+        options: &ExecOptions,
+        input: Option<&[u8]>,
+        timeout: Duration,
+    ) -> Result<ExecOutput, DockerError> {
+        let exec = self.exec_create(id, command, false, input.is_some(), options)?;
         let mut conn = self.send(
             "POST",
             &format!("/exec/{exec}/start"),
             Some(&serde_json::json!({"Detach": false, "Tty": false})),
-            false,
+            input.is_some(),
         )?;
+        let mut head = Vec::new();
+        if let Some(input) = input {
+            // The engine takes input only after its answer's head; bytes sent before are lost.
+            head = read_upgrade_head(conn.as_mut())?;
+            // A command that ends early closes the stream; its exit code says so.
+            let _ = conn.write_all(input).and_then(|()| conn.flush());
+        }
         conn.wait_forever();
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            let mut raw = Vec::new();
+            let mut raw = head;
             let mut buf = [0u8; 16384];
             let mut truncated = false;
             loop {
@@ -753,32 +840,14 @@ impl DockerHost {
             env: vec!["TERM=xterm-256color".into()],
             ..ExecOptions::default()
         };
-        let exec = self.exec_create(id, command, true, &options)?;
+        let exec = self.exec_create(id, command, true, true, &options)?;
         let mut conn = self.send(
             "POST",
             &format!("/exec/{exec}/start"),
             Some(&serde_json::json!({"Detach": false, "Tty": true, "ConsoleSize": [rows, cols]})),
             true,
         )?;
-        // Read the answer's head byte by byte so no byte of the stream is taken with it.
-        let mut head = Vec::new();
-        let mut byte = [0u8; 1];
-        while !head.ends_with(b"\r\n\r\n") {
-            match conn.read(&mut byte) {
-                Ok(1) => head.push(byte[0]),
-                _ => return Err(DockerError::Parse("no answer to the exec start".into())),
-            }
-            if head.len() > 16384 {
-                return Err(DockerError::Parse("answer head too long".into()));
-            }
-        }
-        let (status, _) = parse_head(&head)?;
-        if status != 101 && status != 200 {
-            let mut rest = head.clone();
-            let _ = conn.read_to_end(&mut rest);
-            let (_, body) = parse_response(&rest)?;
-            return Err(DockerError::Http(status, message(&body)));
-        }
+        read_upgrade_head(conn.as_mut())?;
         conn.wait_forever();
         let _ = self.exec_resize(&exec, rows, cols);
         Ok(ExecSession { id: exec, conn })
@@ -907,10 +976,33 @@ pub(crate) fn message(body: &[u8]) -> String {
         .unwrap_or_else(|| String::from_utf8_lossy(body).trim().to_owned())
 }
 
+/// Reads the answer's head of an exec start byte by byte, so no byte of the stream is taken with
+/// it; an error status with the engine's message.
+fn read_upgrade_head(conn: &mut dyn Conn) -> Result<Vec<u8>, DockerError> {
+    let mut head = Vec::new();
+    let mut byte = [0u8; 1];
+    while !head.ends_with(b"\r\n\r\n") {
+        match conn.read(&mut byte) {
+            Ok(1) => head.push(byte[0]),
+            _ => return Err(DockerError::Parse("no answer to the exec start".into())),
+        }
+        if head.len() > 16384 {
+            return Err(DockerError::Parse("answer head too long".into()));
+        }
+    }
+    let (status, _) = parse_head(&head)?;
+    if status != 101 && status != 200 {
+        let _ = conn.read_to_end(&mut head);
+        let (_, body) = parse_response(&head)?;
+        return Err(DockerError::Http(status, message(&body)));
+    }
+    Ok(head)
+}
+
 /// Body of the exec create request.
-fn exec_body(command: &[String], tty: bool, options: &ExecOptions) -> Value {
+fn exec_body(command: &[String], tty: bool, stdin: bool, options: &ExecOptions) -> Value {
     let mut body = serde_json::json!({
-        "AttachStdin": tty,
+        "AttachStdin": stdin,
         "AttachStdout": true,
         "AttachStderr": true,
         "Tty": tty,
@@ -1078,6 +1170,31 @@ pub fn demux_logs(bytes: &[u8]) -> String {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
+    #[test]
+    fn a_silent_engine_is_waited_for_and_a_dead_one_is_named() {
+        use std::os::unix::net::UnixStream;
+        let (near, mut far) = UnixStream::pair().unwrap();
+        let mut conn = UnixConn::new(near, 2 * POLL).unwrap();
+        // Nothing comes: the read ends after its limit and says so.
+        let start = std::time::Instant::now();
+        let e = conn.read(&mut [0u8; 8]).unwrap_err();
+        assert_eq!(e.to_string(), "the engine sent nothing for 1s");
+        assert!(crate::stream::idle(&e) && start.elapsed() < TIMEOUT);
+        // Silent for longer than that limit, but waited for: the bytes and then the end arrive.
+        conn.wait_forever();
+        let later = std::thread::spawn(move || {
+            std::thread::sleep(3 * POLL);
+            far.write_all(b"late").unwrap();
+            far.shutdown(std::net::Shutdown::Write).unwrap();
+            far
+        });
+        let mut got = String::new();
+        conn.read_to_string(&mut got).unwrap();
+        assert_eq!(got, "late");
+        drop(later.join().unwrap());
+    }
+
     #[test]
     fn hosts_from_docker_host_and_known_sockets() {
         assert_eq!(
@@ -1170,6 +1287,7 @@ mod tests {
         let b = exec_body(
             &["ls".into(), "-l".into()],
             false,
+            false,
             &ExecOptions {
                 workdir: Some("/srv".into()),
                 env: vec!["A=1".into()],
@@ -1182,7 +1300,7 @@ mod tests {
                 "Tty": false, "Cmd": ["ls", "-l"], "Env": ["A=1"], "WorkingDir": "/srv", "User": "1000"})
         );
         assert_eq!(
-            exec_body(&["sh".into()], true, &ExecOptions::default())["AttachStdin"],
+            exec_body(&["sh".into()], true, true, &ExecOptions::default())["AttachStdin"],
             true
         );
         let (status, rest) =

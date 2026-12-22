@@ -420,35 +420,32 @@ pub fn commits_now(workspace: &Path, branch: &str) -> (Option<String>, Option<St
     (at("HEAD"), at(&format!("refs/heads/{branch}")))
 }
 
-/// A new folder of its own below the system's temporary folder, readable by the user only.
-fn scratch() -> Result<PathBuf, String> {
+/// A new folder of its own below `temp`, readable by the user only.
+fn scratch(temp: &Path) -> Result<PathBuf, String> {
     static MADE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let n = MADE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.subsec_nanos())
         .unwrap_or(0);
-    let dir = std::env::temp_dir().join(format!(
+    let dir = temp.join(format!(
         "ferris-idea-merge-test-{}-{n}-{nanos}",
         std::process::id()
     ));
-    let mut b = std::fs::DirBuilder::new();
-    #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
-    b.create(&dir)
-        .map_err(|e| format!("{}: {e}", dir.display()))?;
+    crate::private_fs::create_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     Ok(dir)
 }
 
-/// The merged state of `integration` written to a new folder (behaviour 4): the tree through a
+/// The merged state of `integration` written to a new folder below `temp` (behaviour 4): the tree through a
 /// temporary index, nothing of the repository changed. Answers the folder and the workspace's
 /// place in it.
 pub fn materialize(
+    temp: &Path,
     workspace: &Path,
     integration: &integrate::Integration,
 ) -> Result<(PathBuf, PathBuf), String> {
     let (ws, top) = super::locate(workspace)?;
-    let dir = scratch()?;
+    let dir = scratch(temp)?;
     let tree = dir.join("tree");
     let index = dir.join("index");
     let done = (|| {
@@ -484,8 +481,22 @@ pub fn test(
     sandboxed: bool,
     now: u64,
 ) -> Result<TestRecord, String> {
+    let temp = std::env::temp_dir();
+    test_in(&temp, workspace, name, gates, all_tests, sandboxed, now)
+}
+
+/// [`test`] with its throwaway folder below `temp`.
+fn test_in(
+    temp: &Path,
+    workspace: &Path,
+    name: &str,
+    gates: &Gates,
+    all_tests: bool,
+    sandboxed: bool,
+    now: u64,
+) -> Result<TestRecord, String> {
     let integration = integrate::plan(workspace, name)?;
-    let (dir, place) = materialize(workspace, &integration)?;
+    let (dir, place) = materialize(temp, workspace, &integration)?;
     let confine = if sandboxed {
         match confine::sandbox(&dir, gates) {
             Ok(c) => Some(c),

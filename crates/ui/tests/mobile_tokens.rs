@@ -2,9 +2,9 @@
 //! `Ferris IDEA Light` (SPEC-0382 behaviour 1), so the apps cannot drift from the desktop.
 //!
 //! The test resolves every token through the desktop's own theme loader, checks the contrast of
-//! each text pair (WCAG 2.2 AA), and compares the generated Swift file in `mobile/ios` with what
-//! it would write (the Kotlin twin follows with the Android phase). After a theme change:
-//! `FERRIS_IDEA_BLESS=1 cargo test -p ferris-idea-ui --test mobile_tokens` writes it again.
+//! each text pair (WCAG 2.2 AA), and compares the generated Swift file in `mobile/ios` and its
+//! Kotlin twin in `mobile/android` with what it would write. After a theme change:
+//! `FERRIS_IDEA_BLESS=1 cargo test -p ferris-idea-ui --test mobile_tokens` writes them again.
 
 use std::fmt::Write as _;
 use std::path::PathBuf;
@@ -13,6 +13,7 @@ use ferris_idea_ui::metrics;
 use ferris_idea_ui::theme::{ColorScheme, ThemeId, UiTheme, contrast};
 
 const SWIFT: &str = "mobile/ios/FerrisIDEA/Tokens.generated.swift";
+const KOTLIN: &str = "mobile/android/app/src/main/kotlin/dev/ferrisidea/mobile/Tokens.generated.kt";
 
 /// Token name (the same in Swift and Kotlin) and where the desktop keeps it.
 enum Source {
@@ -197,6 +198,29 @@ fn swift(dark: &[(&str, u32)], light: &[(&str, u32)]) -> String {
     out
 }
 
+fn kotlin(dark: &[(&str, u32)], light: &[(&str, u32)]) -> String {
+    let mut out = header("//");
+    out.push_str("\npackage dev.ferrisidea.mobile\n\nimport androidx.compose.ui.graphics.Color\nimport androidx.compose.ui.unit.dp\n");
+    out.push_str("\n/** The desktop's colours and its sizes. */\ninternal object Tokens {\n    class Palette(\n");
+    for (name, _) in dark {
+        let _ = writeln!(out, "        val {name}: Color,");
+    }
+    out.push_str("    )\n");
+    for (theme, colours) in [("dark", dark), ("light", light)] {
+        let _ = writeln!(out, "\n    val {theme} =\n        Palette(");
+        for (name, rgb) in colours {
+            let _ = writeln!(out, "            {name} = Color(0xFF{rgb:06X}),");
+        }
+        out.push_str("        )\n");
+    }
+    out.push('\n');
+    for (name, value) in METRICS {
+        let _ = writeln!(out, "    val {name} = {value:.1}.dp");
+    }
+    out.push_str("}\n");
+    out
+}
+
 #[test]
 fn mobile_tokens_match_the_desktop_themes() {
     let dark = palette(ThemeId::FerrisIdeaDark);
@@ -215,14 +239,18 @@ fn mobile_tokens_match_the_desktop_themes() {
         }
     }
 
-    let text = swift(&dark, &light);
-    let file = root().join(SWIFT);
-    if std::env::var_os("FERRIS_IDEA_BLESS").is_some() {
-        std::fs::write(&file, &text).expect(SWIFT);
+    for (name, text) in [
+        (SWIFT, swift(&dark, &light)),
+        (KOTLIN, kotlin(&dark, &light)),
+    ] {
+        let file = root().join(name);
+        if std::env::var_os("FERRIS_IDEA_BLESS").is_some() {
+            std::fs::write(&file, &text).expect(name);
+        }
+        let on_disk = std::fs::read_to_string(&file).unwrap_or_default();
+        assert!(
+            on_disk == text,
+            "{name} differs from the desktop themes; run FERRIS_IDEA_BLESS=1 cargo test -p ferris-idea-ui --test mobile_tokens"
+        );
     }
-    let on_disk = std::fs::read_to_string(&file).unwrap_or_default();
-    assert!(
-        on_disk == text,
-        "{SWIFT} differs from the desktop themes; run FERRIS_IDEA_BLESS=1 cargo test -p ferris-idea-ui --test mobile_tokens"
-    );
 }

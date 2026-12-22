@@ -38,14 +38,14 @@ pub struct AgentSessionEnvArgs {
     pub id: Option<String>,
     /// Put the agent's test database back to its seed (needs `id`).
     pub reset_database: Option<bool>,
-    /// Only show what a reset would do (default true); false resets and needs the `agents` right.
+    /// Dry run (default true); false needs `agents`.
     pub dry_run: Option<bool>,
 }
 
 #[tool_router(router = agent_session_env_router, vis = "pub(crate)")]
 impl IdeServer {
     #[tool(
-        description = "The runtime environment of each running hosted agent (or of `id`): `cwd`, its agent `worktree` and `branch`, and `env` with its runtime folder (`runtime`, also TMPDIR and FERRIS_IDEA_SESSION_DIR), `target` (CARGO_TARGET_DIR) and its throwaway SQLite test `database` (FERRIS_IDEA_TEST_DATABASE and DATABASE_URL), `seed` (`empty` or .ferris-idea/test-database.sqlite) and `database_bytes`. The database goes with the session; the person's DATABASE_URL, PG* and MYSQL_* never reach an agent. Reading needs no right. `reset_database` with `id` puts the database back to its seed and removes SQLite's -wal, -shm and -journal files: a dry run unless `dry_run` false, which needs the `agents` right and is logged in .ferris-idea/agent-log.jsonl. An ended or unknown agent is refused."
+        description = "The runtime environment of each running hosted agent (or of `id`). The database goes with the session; the person's DATABASE_URL, PG* and MYSQL_* never reach an agent. Reading needs no right. `reset_database` with `id` puts the database back to its seed and removes SQLite's -wal, -shm and -journal files: a dry run unless `dry_run` false, which needs the `agents` right and is logged. An ended or unknown agent is refused. Fields: `cwd`, its agent `worktree` and `branch`, and `env` with its runtime folder (`runtime`, also TMPDIR and FERRIS_IDEA_SESSION_DIR), `target` (CARGO_TARGET_DIR) and its throwaway SQLite test `database` (FERRIS_IDEA_TEST_DATABASE and DATABASE_URL), `seed` (`empty` or .ferris-idea/test-database.sqlite) and `database_bytes`."
     )]
     async fn agent_session_env(
         &self,

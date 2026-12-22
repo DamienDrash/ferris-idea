@@ -16,7 +16,7 @@ use crate::editor_view::EditorView;
 
 /// An editor's part of an agent's change: its project window, the file's registry key, the text
 /// before and after, and the editor's undo step.
-type AgentStep = (Entity<WorkbenchView>, PathBuf, String, String, Option<u64>);
+pub(super) type AgentStep = (Entity<WorkbenchView>, PathBuf, String, String, Option<u64>);
 
 impl WorkbenchView {
     /// Applies `edit` to an editor of its file in any project window, after checking that the
@@ -27,7 +27,12 @@ impl WorkbenchView {
         cx: &mut gpui::App,
     ) -> Result<DocumentEdited, String> {
         // A file a document store holds takes the edit there (`SPEC-0317` v14 detail 3).
-        if let Some(done) = Self::store_change(std::slice::from_ref(edit), cx) {
+        let alone = DocumentChange {
+            edits: vec![edit.clone()],
+            name: None,
+            on_disk: Vec::new(),
+        };
+        if let Some(done) = Self::store_change(&alone, cx) {
             return done
                 .map_err(|(_, why)| why)?
                 .pop()
@@ -61,8 +66,8 @@ impl WorkbenchView {
         cx: &mut gpui::App,
     ) -> Result<Vec<DocumentEdited>, (PathBuf, String)> {
         // Files a document store holds take the change there, one holder per change
-        // (`SPEC-0317` v14 details 3 and 4).
-        if let Some(done) = Self::store_change(&change.edits, cx) {
+        // (`SPEC-0317` v14 details 3 and 4), as an undo group too (v21 detail 23).
+        if let Some(done) = Self::store_change(change, cx) {
             return done;
         }
         let registry = DocumentRegistry::global();
@@ -111,7 +116,7 @@ impl WorkbenchView {
     /// every changed file (`SPEC-0193` v5 behaviour 10): `steps` are the editors' parts, `on_disk`
     /// the files written to disk. Files in several project windows, or only in a split, keep no
     /// group: each editor's Undo takes back its own step.
-    fn keep_agent_group(
+    pub(super) fn keep_agent_group(
         name: &str,
         steps: Vec<AgentStep>,
         on_disk: &[DiskChange],

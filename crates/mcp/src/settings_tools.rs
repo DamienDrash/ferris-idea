@@ -31,7 +31,7 @@ pub(crate) const TOOL_CONTENT: &[(&str, &[S])] =
 pub struct GrammarPatch {
     /// Check commit messages (`check_grammar` with `context` `commit_message`).
     pub commit_messages: Option<bool>,
-    /// The file type the switches below change, e.g. `Java`, `Markdown`, `Plain text`.
+    /// The file type the switches change, e.g. `Java`, `Plain text`.
     pub file_type: Option<String>,
     /// Check files of the type at all.
     pub enabled: Option<bool>,
@@ -66,15 +66,13 @@ pub struct SetIdeSettingsArgs {
     pub fold_imports: Option<bool>,
     /// Resolved configuration values in place of `${…}` placeholders (SPEC-0115 v5).
     pub config_values: Option<bool>,
-    /// When the folding arrows in the gutter are shown: `always` or `hover` (only at folded
-    /// regions and while the pointer is over the editor; the default) (SPEC-0083 v8).
+    /// Folding arrows in the gutter: `always` or `hover` (default) (SPEC-0083 v8).
     pub folding_arrows: Option<String>,
-    /// Dictionaries of the typo check (SPEC-0159 v4): one code or several separated by commas,
-    /// e.g. `en_GB` or `en_GB,en_US`, each built in or downloaded; empty for the default.
+    /// Typo check dictionaries, e.g. `en_GB,en_US`, built in or downloaded; empty for the default
+    /// (SPEC-0159 v4).
     pub spelling_dictionary: Option<String>,
-    /// Scope of the grammar and spelling checks (SPEC-0155 v8 behaviour 14): `commit_messages`
-    /// (bool), and for one `file_type` (as the status bar names it, e.g. `Java`, `Markdown`,
-    /// `Plain text`) the switches `enabled`, `comments`, `documentation`, `string_literals`.
+    /// Grammar and spelling scope: `commit_messages`; for one `file_type` (`Java`, `Plain text`):
+    /// `enabled`, `comments`, `documentation`, `string_literals` (SPEC-0155 v8 behaviour 14).
     pub grammar: Option<GrammarPatch>,
     /// Usage counts of type declarations (SPEC-0292).
     pub usage_counts: Option<bool>,
@@ -100,51 +98,47 @@ pub struct SetIdeSettingsArgs {
     pub allow_force_push: Option<bool>,
     /// Version Control: protected branches, comma-separated, `*` matches any text.
     pub protected_branches: Option<String>,
-    /// `git.ssh.allowClassicKexForAzureDevOps` (ADR-0025 section 1a): `false` makes Git over SSH
-    /// to Azure DevOps require a post-quantum key exchange again. An agent can only switch it off;
-    /// switching it on is the user's choice in the settings.
+    /// `git.ssh.allowClassicKexForAzureDevOps` (ADR-0025 section 1a): `false`: Git over SSH to
+    /// Azure DevOps requires a post-quantum key exchange again. An agent can only switch it off.
     pub git_ssh_allow_classic_kex_for_azure_devops: Option<bool>,
-    /// `ssh.allowOwnProxyCommand` (ADR-0025 v5 section 1a): `false` refuses a ProxyCommand of the
-    /// user's own again. An agent can only switch it off.
+    /// `ssh.allowOwnProxyCommand` (ADR-0025 v5 section 1a): `false` refuses the user's own
+    /// ProxyCommand again. An agent can only switch it off.
     pub ssh_allow_own_proxy_command: Option<bool>,
     /// Appearance: compact mode (SPEC-0165).
     pub compact_mode: Option<bool>,
     /// Appearance: the startup animation while start-up work runs (SPEC-0355 v2 behaviour 23).
     pub startup_animation: Option<bool>,
-    /// Whether the window serves MCP over HTTP on loopback with a token (SPEC-0221 v3): only
-    /// `false`; switching it on is the user's choice in Settings.
+    /// MCP over HTTP on loopback: only `false`; switching it on is the user's choice in Settings
+    /// (SPEC-0221 v3).
     pub mcp_http: Option<bool>,
-    /// Where problem reports about database systems open (SPEC-0301): an `https://` template with
-    /// `{title}` and `{body}`; empty for Ferris IDEA's issue template, `off` for copying only.
+    /// Database problem reports: an `https://` template with `{title}` and `{body}`; empty for
+    /// Ferris IDEA's, `off` for copying only (SPEC-0301).
     pub database_report_url: Option<String>,
-    /// Editor Tabs (SPEC-0059 v9 behaviour 17): the keys of `editor.tabs.*` to change, e.g.
-    /// `{"limit": 40, "limit_rule": "close_unused", "close_button": "left"}`; keys may carry the
-    /// `editor.tabs.` prefix. An unknown key or value is refused; the limit is clamped to 1–100.
+    /// Editor Tabs: keys of `editor.tabs.*` to change, e.g.
+    /// `{"limit": 40, "close_button": "left"}`; unknown ones are refused; `limit` 1–100. Another
+    /// key is `"limit_rule": "close_unused"`, and keys may carry the `editor.tabs.` prefix
+    /// (SPEC-0059 v9 behaviour 17).
     pub editor_tabs: Option<serde_json::Map<String, serde_json::Value>>,
-    /// Project tree: "Compact Middle Packages" (SPEC-0275 v10; on by default): a package in a
-    /// source folder that holds nothing but one sub-package shares its row with it.
+    /// Project tree: "Compact Middle Packages" (on by default) (SPEC-0275 v10).
     pub compact_middle_packages: Option<bool>,
-    /// System Settings (SPEC-0337): ⌘Q and the menu ask "Quit Ferris IDEA?" also with nothing
-    /// pending (off by default; `quit_ide` and `ferris-idea quit` are never asked).
+    /// ⌘Q and the menu ask "Quit Ferris IDEA?" also with nothing pending (off by default)
+    /// (SPEC-0337).
     pub confirm_quit: Option<bool>,
-    /// System Settings (SPEC-0337): a start without a folder opens the last project (on by
-    /// default); off shows the Welcome window (SPEC-0355).
+    /// A start without a folder opens the last project (on by default) (SPEC-0337).
     pub reopen_last_project: Option<bool>,
-    /// System Settings (SPEC-0337): a project window that loses the focus saves its modified
-    /// files as Save All does (off by default).
+    /// A window that loses the focus saves all its files (off by default) (SPEC-0337).
     pub save_on_frame_deactivation: Option<bool>,
-    /// Notifications (SPEC-0337): keep informational notes in the Notifications tool window (on
-    /// by default); failures are always kept.
+    /// Keep informational notes in the Notifications tool window (on by default) (SPEC-0337).
     pub notifications_log_info: Option<bool>,
-    /// Appearance (SPEC-0337): the editor colour scheme, one of `Ferris IDEA Dark`, `Ferris IDEA
-    /// Light`, `Islands Dark`, `Dark`, `Light`, or empty for the theme's own.
+    /// Editor colour scheme: `Ferris IDEA Dark`, `Ferris IDEA Light`, `Islands Dark`, `Dark`,
+    /// `Light`, or empty for the theme's own (SPEC-0337).
     pub editor_scheme: Option<String>,
-    /// Advanced Settings (SPEC-0337 behaviour 5): keys of `ide_settings`' `advanced` list and
-    /// their new values, `null` resetting a key to its default, e.g.
-    /// `{"project_view.compact_middle_packages": false, "database.report_url": null}`. `ai.*`
-    /// keys are the user's and refused.
+    /// Advanced Settings: keys of `ide_settings`' `advanced` and new values, `null` for the
+    /// default; `ai.*` keys are the user's and refused. Example:
+    /// `{"project_view.compact_middle_packages": false, "database.report_url": null}` (SPEC-0337
+    /// behaviour 5).
     pub advanced: Option<serde_json::Map<String, serde_json::Value>>,
-    /// Only return the settings as they would be saved (default true).
+    /// Dry run (default true).
     pub dry_run: Option<bool>,
     /// Not settable by agents: whether agents and scripts may operate the window is switched only
     /// by the user in Settings (SPEC-0319 behaviour 32). Present only to refuse it by name.
@@ -183,7 +177,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Change the user's IDE settings, which hold for every project. Dry run by default: returns the settings as they would be saved; dry_run=false needs the `settings` right, `shell` also the `run` right. Covers editor (font, spacing, folding, hints, usage counts, spelling, grammar, colour scheme, `editor_tabs`), terminal shell, Git (update method, force push, protected branches), SSH security switches (only back to false), project view, start-up and quit, and `advanced` keys as `ide_settings` lists them (null resets; `ai.*` refused). `mcp_http` can only be switched off. Out-of-range values are clamped; AI Assistant settings cannot be changed here. Open windows read the file at their next start."
+        description = "Change the user's IDE settings, which hold for every project. Dry run by default: returns the settings as they would be saved; dry_run=false needs the `settings` right, `shell` also the `run` right. Covers editor, terminal shell, Git (update method, force push, protected branches), SSH security switches (only back to false), project view, start-up and quit, and `advanced` keys as `ide_settings` lists them (null resets; `ai.*` refused). `mcp_http` can only be switched off. Out-of-range values are clamped; AI Assistant settings cannot be changed here. Open windows read the file at their next start. Editor settings: font, spacing, folding, hints, usage counts, spelling, grammar, colour scheme, `editor_tabs`."
     )]
     async fn set_ide_settings(
         &self,

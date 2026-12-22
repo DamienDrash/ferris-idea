@@ -9,10 +9,121 @@ static REMOTE_JAVA: std::sync::LazyLock<
     std::sync::Mutex<std::collections::HashMap<(usize, u64), String>>,
 > = std::sync::LazyLock::new(Default::default);
 
+/// Arguments of `remote_exec`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct RemoteExecArgs {
+    /// Host alias from `~/.ssh/config` or `[user@]host[:port]`.
+    pub host: String,
+    /// Program and arguments (each passed as one argument, no shell).
+    pub command: Vec<String>,
+    /// Absolute working folder on the host (default: the home folder).
+    pub cwd: Option<String>,
+    /// Time limit in seconds (default 120, at most 600).
+    pub timeout: Option<u64>,
+    /// Dry run (default true).
+    pub dry_run: Option<bool>,
+}
+
+/// Arguments of `remote_project_reconnect` and `remote_documents`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct RemoteProjectArgs {
+    /// Host the project was opened on.
+    pub host: String,
+    /// Its folder.
+    pub folder: String,
+}
+
+/// Arguments of `remote_project_close`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct RemoteProjectCloseArgs {
+    /// Host the project was opened on.
+    pub host: String,
+    /// Its folder.
+    pub folder: String,
+    /// Dry run (default true).
+    pub dry_run: Option<bool>,
+    /// `refuse` (default), `save` (needs `write`) or `discard` (needs `quit`).
+    pub unsaved: Option<String>,
+}
+
+/// Arguments of `remote_port_forward` (SPEC-0318).
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct RemotePortForwardArgs {
+    /// Host the remote project was opened on.
+    pub host: String,
+    /// Its folder.
+    pub folder: String,
+    /// The port a program listens on, on the host.
+    pub port: u16,
+    /// Dry run (default true).
+    pub dry_run: Option<bool>,
+}
+
+/// Arguments of `remote_debug_start` (SPEC-0322).
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct RemoteDebugStartArgs {
+    /// Host the remote project was opened on.
+    pub host: String,
+    /// Its folder.
+    pub folder: String,
+    /// A run configuration of the host project.
+    pub name: Option<String>,
+    /// A project-relative document, with `line`, for what a run marker stands for.
+    pub doc: Option<String>,
+    /// 0-based line in `doc`.
+    pub line: Option<u32>,
+    /// Breakpoints at host paths or project-relative paths.
+    pub breakpoints: Option<Vec<RemoteBreakpointArg>>,
+    /// Seconds to wait for the first stop (default 30, at most 300).
+    pub wait_seconds: Option<u64>,
+    /// Dry run (default true).
+    pub dry_run: Option<bool>,
+}
+
+/// Arguments of `remote_debug_attach` (SPEC-0322).
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct RemoteDebugAttachArgs {
+    /// Host the remote project was opened on.
+    pub host: String,
+    /// Its folder.
+    pub folder: String,
+    /// `native`, `python`, `node` or `java`.
+    pub runtime: String,
+    /// Process id on the host.
+    pub pid: Option<u32>,
+    /// Debug port on the host's loopback.
+    pub port: Option<u16>,
+    /// A container on the host, with `port`.
+    pub container: Option<String>,
+    /// A pod the host reaches, with `port`.
+    pub pod: Option<String>,
+    /// The pod's namespace.
+    pub namespace: Option<String>,
+    /// Folder of the project in the target, for the source mapping.
+    pub target_root: Option<String>,
+    /// Breakpoints at host paths or project-relative paths.
+    pub breakpoints: Option<Vec<RemoteBreakpointArg>>,
+    /// Seconds to wait for the first stop (default 30, at most 300).
+    pub wait_seconds: Option<u64>,
+    /// Dry run (default true).
+    pub dry_run: Option<bool>,
+}
+
+/// Arguments of `remote_port_close` (SPEC-0318).
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct RemotePortCloseArgs {
+    /// Host the remote project was opened on.
+    pub host: String,
+    /// Its folder.
+    pub folder: String,
+    /// The forward's id (`remote_ports`).
+    pub forward: String,
+}
+
 #[tool_router(router = remote_project_router, vis = "pub(crate)")]
 impl IdeServer {
     #[tool(
-        description = "The remote projects open in this server and in Ferris IDEA's project windows (SPEC-0317, Experimental): host, folder, state (connected, reconnecting with the attempt and the time left of the host's reattach period, disconnected), round trip of a heartbeat, backend version and platform, pending edits and unsaved documents; `window: true` for a project shown in a window. Never the resume token."
+        description = "The remote projects open in this server and in Ferris IDEA's project windows (SPEC-0317, Experimental): host, folder, state; `window: true` for a project shown in a window. Never the resume token. Also: round trip of a heartbeat, backend version and platform, pending edits and unsaved documents. States: connected, reconnecting with the attempt and the time left of the host's reattach period, disconnected."
     )]
     pub(crate) async fn remote_projects(&self) -> Result<CallToolResult, McpError> {
         let projects = self.remote_projects.clone();
@@ -36,7 +147,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Reconnect a remote project at once (SPEC-0317, Experimental): resumes the session through `ferris-idea serve --attach` (missed changes replayed, pending edits applied once), or when the backend is gone starts a new one and reconciles each document (followed: the host file was unchanged and the edits went to the new backend; kept: the host file changed, the window's text stays as a local version). Needs the `ssh` right; logged."
+        description = "Reconnect a remote project at once (SPEC-0317, Experimental): resumes the session through `ferris-idea serve --attach`, or when the backend is gone starts a new one and reconciles each document. Needs the `ssh` right; logged. Resume: missed changes replayed, pending edits applied once. Outcomes: followed: the host file was unchanged and the edits went to the new backend; kept: the host file changed, the window's text stays as a local version."
     )]
     pub(crate) async fn remote_project_reconnect(
         &self,
@@ -81,7 +192,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Close a remote project (SPEC-0317, Experimental). dry_run defaults to true and lists the unsaved remote files and pending edits. A real close takes `unsaved`: `refuse` (default: nothing happens while files are unsaved), `save` (saves them on the host first; needs the `write` right) or `discard` (needs `quit`, as losing unsaved work does); the backend ends when no client is left. Logged."
+        description = "Close a remote project (SPEC-0317, Experimental). Dry run by default: lists the unsaved remote files and pending edits. A real close takes `unsaved`: `refuse` (default: nothing happens while files are unsaved), `save` (saves them on the host first; needs the `write` right) or `discard` (needs `quit`, as losing unsaved work does); the backend ends when no client is left. Logged."
     )]
     pub(crate) async fn remote_project_close(
         &self,
@@ -193,7 +304,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "The open documents of a remote project (SPEC-0317, Experimental) with their revision on the backend, pending (unacknowledged) edits, modified flag, whether a recovery copy exists, whether a local version was kept and whether the host file changed under unsaved edits."
+        description = "The open documents of a remote project (SPEC-0317, Experimental) with their revision on the backend. Document fields: pending (unacknowledged) edits, modified flag, whether a recovery copy exists, whether a local version was kept and whether the host file changed under unsaved edits."
     )]
     pub(crate) async fn remote_documents(
         &self,
@@ -220,7 +331,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Ports of an open remote project (SPEC-0318, Experimental): the TCP ports that programs started on the host by its terminals and runs listen on (port, address, program, kind: `service`, `debug` or `database`) and the forwards open now with their local loopback address."
+        description = "Ports of an open remote project (SPEC-0318, Experimental): the TCP ports that programs started on the host by its terminals and runs listen on and the forwards open now with their local loopback address. Port fields: port, address, program, kind: `service`, `debug` or `database`."
     )]
     pub(crate) async fn remote_ports(
         &self,
@@ -235,7 +346,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Forward a port of an open remote project's host to this computer (SPEC-0318, Experimental): the local end listens on 127.0.0.1 only (same port number when free), each connection goes through the encrypted session to 127.0.0.1 on the host. Debug ports (JDWP, debugpy, lldb-server, gdbserver, Node inspector) are refused — the debugger reaches them through the session; database ports are refused for agents, because a forwarded port can be reached by every user of this computer and only the user may confirm that. dry_run defaults to true and says what would happen; dry_run=false needs the `ports` right and is logged."
+        description = "Forward a port of an open remote project's host to this computer (SPEC-0318, Experimental): the local end listens on 127.0.0.1 only (same port number when free), each connection goes through the encrypted session to 127.0.0.1 on the host. Debug ports are refused — the debugger reaches them through the session; database ports are refused for agents, because a forwarded port can be reached by every user of this computer and only the user may confirm that. Dry run by default: says what would happen; dry_run=false needs the `ports` right and is logged. Debug servers: JDWP, debugpy, lldb-server, gdbserver, Node inspector."
     )]
     pub(crate) async fn remote_port_forward(
         &self,
@@ -294,7 +405,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Debug a run configuration (or the run marker at doc+line) of an open remote project on its host (SPEC-0322, Experimental): the adapter runs on the host, nothing opens a port here. dry_run defaults to true and returns the host's plan; dry_run=false needs the `debug` right and returns a session id for debug_resume, debug_evaluate and the other debug_* tools."
+        description = "Debug a run configuration (or the run marker at doc+line) of an open remote project on its host (SPEC-0322, Experimental): the adapter runs on the host, nothing opens a port here. Dry run by default: returns the host's plan; dry_run=false needs the `debug` right and returns a session id for debug_resume, debug_evaluate and the other debug_* tools."
     )]
     pub(crate) async fn remote_debug_start(
         &self,
@@ -474,7 +585,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Attach a debugger to a process, a debug port, a container or a pod of an open remote project's host (SPEC-0322, Experimental). The adapter runs on the host; an agent may only name a port on the host's own loopback, a container or a pod. dry_run defaults to true; dry_run=false needs the `debug` right and returns a session id for the debug_* tools."
+        description = "Attach a debugger to a process, a debug port, a container or a pod of an open remote project's host (SPEC-0322, Experimental). The adapter runs on the host; an agent may only name a port on the host's own loopback, a container or a pod. Dry run by default; dry_run=false needs the `debug` right and returns a session id for the debug_* tools."
     )]
     pub(crate) async fn remote_debug_attach(
         &self,
@@ -628,7 +739,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Run a program on an SSH host without a shell: every element of `command` is passed as one argument, in `cwd` (default: the home folder), within `timeout` seconds (default 120, at most 600). dry_run defaults to true and returns the ssh command line; dry_run=false needs both the `ssh` and `run` rights, is logged and returns exit code, stdout and stderr (each capped at 256 KiB)."
+        description = "Run a program on an SSH host without a shell: every element of `command` is passed as one argument, in `cwd` (default: the home folder), within `timeout` seconds (default 120, at most 600). Dry run by default: returns the ssh command line; dry_run=false needs both the `ssh` and `run` rights, is logged and returns exit code, stdout and stderr (each capped at 256 KiB)."
     )]
     pub(crate) async fn remote_exec(
         &self,
@@ -695,5 +806,98 @@ impl IdeServer {
             "stderr": cap(out.stderr.as_bytes()),
             "millis": started.elapsed().as_millis() as u64,
         }))
+    }
+}
+
+/// One breakpoint of `remote_debug_start` or `remote_debug_attach`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct RemoteBreakpointArg {
+    /// Host path or path relative to the project.
+    pub path: String,
+    /// 1-based line.
+    pub line: u64,
+}
+
+/// The breakpoints of a remote debug tool: relative paths are the project's.
+fn remote_breakpoints(
+    list: &Option<Vec<RemoteBreakpointArg>>,
+    root: &str,
+) -> std::collections::BTreeMap<std::path::PathBuf, Vec<ferris_idea_debugger::SourceBreakpoint>> {
+    let mut map: std::collections::BTreeMap<_, Vec<_>> = Default::default();
+    for b in list.iter().flatten() {
+        let path = if b.path.starts_with('/') {
+            std::path::PathBuf::from(&b.path)
+        } else {
+            std::path::Path::new(root).join(&b.path)
+        };
+        map.entry(path)
+            .or_default()
+            .push(ferris_idea_debugger::SourceBreakpoint {
+                line: b.line,
+                ..Default::default()
+            });
+    }
+    map
+}
+
+/// The launch request for a host plan (SPEC-0322; the same shapes as the window's).
+fn remote_launch_arguments(
+    kind: ferris_idea_debugger::Kind,
+    plan: &serde_json::Value,
+) -> serde_json::Value {
+    use ferris_idea_debugger::Kind;
+    let (program, args, cwd, env) = (&plan["program"], &plan["args"], &plan["cwd"], &plan["env"]);
+    match kind {
+        Kind::Python => {
+            let mut a = serde_json::json!({
+                "type": "python", "request": "launch", "program": program, "args": args,
+                "cwd": cwd, "env": env, "console": "internalConsole", "justMyCode": true,
+                "stopOnEntry": false,
+            });
+            if !plan["interpreter"].is_null() {
+                a["python"] = plan["interpreter"].clone();
+            }
+            a
+        }
+        Kind::Java => serde_json::json!({
+            "type": "java", "request": "launch", "mainClass": program, "args": "",
+            "cwd": cwd, "env": env, "console": "internalConsole", "stopOnEntry": false,
+        }),
+        Kind::Kotlin => serde_json::json!({ "projectRoot": cwd, "mainClass": program, "cwd": cwd }),
+        // The words after `go`, checked before the start (SPEC-0039 v7 behaviour 11).
+        Kind::Go => {
+            let words: Vec<String> = serde_json::from_value(args.clone()).unwrap_or_default();
+            let env: std::collections::BTreeMap<String, String> =
+                serde_json::from_value(env.clone()).unwrap_or_default();
+            let cwd = std::path::PathBuf::from(cwd.as_str().unwrap_or_default());
+            ferris_idea_debugger::go_launch(&words, &cwd, &env).unwrap_or_default()
+        }
+        Kind::Node | Kind::PackageScript => {
+            let args: Vec<String> = serde_json::from_value(args.clone()).unwrap_or_default();
+            let env: std::collections::BTreeMap<String, String> =
+                serde_json::from_value(env.clone()).unwrap_or_default();
+            let path = std::path::PathBuf::from(program.as_str().unwrap_or_default());
+            let cwd = std::path::PathBuf::from(cwd.as_str().unwrap_or_default());
+            ferris_idea_debugger::node_launch(
+                &path,
+                (kind == Kind::PackageScript).then_some(path.as_path()),
+                &args,
+                &cwd,
+                &env,
+            )
+        }
+        Kind::Native | Kind::Browser => {
+            let env: Vec<String> = env
+                .as_object()
+                .map(|o| {
+                    o.iter()
+                        .map(|(k, v)| format!("{k}={}", v.as_str().unwrap_or_default()))
+                        .collect()
+                })
+                .unwrap_or_default();
+            serde_json::json!({
+                "program": program, "args": args, "cwd": cwd, "env": env, "stopOnEntry": false,
+            })
+        }
     }
 }

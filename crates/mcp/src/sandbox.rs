@@ -3,6 +3,8 @@
 //! the server's in [`IdeServer::all_tools`], and its rows of the effects table
 //! ([`TOOL_EFFECTS`]): `build.rs` finds both (ADR-0035).
 
+pub(crate) mod workspace_net;
+
 use std::path::{Path, PathBuf};
 
 use rmcp::ErrorData as McpError;
@@ -29,13 +31,12 @@ pub(crate) const TOOL_EFFECTS: &[ToolEffect] = &[
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SandboxPolicyArgs {
-    /// Folders or files the process may read; relative paths are taken below the workspace root.
+    /// Folders or files the process may read, relative to the workspace root.
     pub read: Option<Vec<String>>,
-    /// Folders or files the process may read and change; relative paths are taken below the
-    /// workspace root. Default (when no argument is given): the workspace root.
+    /// Folders or files the process may read and change (default, without any argument: the
+    /// workspace root).
     pub write: Option<Vec<String>>,
-    /// Destinations the process may reach: `name`, `name:port`, `*.domain[:port]`, an IPv4
-    /// address or `[IPv6]`, port 443 by default.
+    /// Reachable hosts: `name[:port]`, `*.domain[:port]`, IPv4 or `[IPv6]`, port 443 by default.
     pub hosts: Option<Vec<String>>,
 }
 
@@ -51,7 +52,7 @@ fn below(root: &Path, p: &str) -> PathBuf {
 #[tool_router(router = sandbox_router, vis = "pub(crate)")]
 impl IdeServer {
     #[tool(
-        description = "Check a sandbox policy for agent processes without starting anything: `read` and `write` roots (relative to the workspace) and `hosts` (port 443 by default). Without arguments, the default policy (workspace as the only write root, no network). Returns `valid`, `problems`, the resolved `policy`, this machine's `mechanism` and whether it is `available`, the `fixed_locations` every sandboxed process may read, and the macOS Seatbelt `profile`. Agents can never run unsandboxed. Needs no right; changes nothing."
+        description = "Check a sandbox policy for agent processes without starting anything: `read` and `write` roots and `hosts` (port 443 by default). Without arguments, the default policy (workspace as the only write root, no network). Returns `valid`, `problems`, the resolved `policy`, this machine's `mechanism` and whether it is `available`, the `fixed_locations` every sandboxed process may read, and the macOS Seatbelt `profile`. Agents can never run unsandboxed. Needs no right; changes nothing. Paths: relative to the workspace."
     )]
     async fn sandbox_policy(
         &self,

@@ -35,7 +35,7 @@ pub(crate) const TOOL_EFFECTS: &[ToolEffect] = &[
 pub struct AgentWatchConfigureArgs {
     /// Switch the watchdog on or off for this workspace.
     pub enabled: Option<bool>,
-    /// Seconds without progress before a working agent counts as hung (60 to 86400).
+    /// Seconds without progress until a working agent counts as hung (60 to 86400).
     pub stall_after: Option<u64>,
     /// Seconds without progress before an idle agent counts as asleep (60 to 86400).
     pub idle_after: Option<u64>,
@@ -58,8 +58,7 @@ pub struct AgentWatchConfigureArgs {
     /// Agent ids whose escalation the person acknowledges.
     #[serde(default)]
     pub acknowledge: Vec<String>,
-    /// Only show what would be written (default true); false writes and needs the `settings`
-    /// right.
+    /// Dry run (default true); false needs `settings`.
     pub dry_run: Option<bool>,
 }
 
@@ -91,7 +90,7 @@ fn shown(config: &WatchConfig) -> Value {
 #[tool_router(router = agent_watch_router, vis = "pub(crate)")]
 impl IdeServer {
     #[tool(
-        description = "The agent watchdog of this workspace, read only: `config` (thresholds in seconds, limits, budget, resume, stop_when_escalated, whether a wake prompt is set, never its text), `config_file`, `state_file`, `problems`, per-agent records (phase, last state and progress, attempts, actions, escalation reason), `sessions` (saved sessions it resumes through ACP session/load: id, agent, saved_at, rights, ide_tools; never the session id), `bounds`, `host`. It wakes hung or sleeping agents with the user's prompt, resumes dead ones that advertised loadSession through session/load without wider rights and without prompting them, never nudges agents waiting for approval, and escalates at its limits (and stops the agent when `stop_when_escalated`). `host`: the agent host it watches and who runs its rounds. Needs no right."
+        description = "The agent watchdog of this workspace, read only: `config` (thresholds in seconds, limits, budget, resume, stop_when_escalated, whether a wake prompt is set, never its text), `config_file`, `state_file`, `problems`, per-agent records, `sessions` (saved sessions it resumes through ACP session/load: id, agent, saved_at, rights, ide_tools; never the session id), `bounds`, `host`. It wakes hung or sleeping agents with the user's prompt, resumes dead ones that advertised loadSession through session/load without wider rights and without prompting them, never nudges agents waiting for approval, and escalates at its limits (and stops the agent when `stop_when_escalated`). `host`: the agent host it watches and who runs its rounds. Needs no right. Record fields: phase, last state and progress, attempts, actions, escalation reason."
     )]
     async fn agent_watch_status(&self) -> Result<CallToolResult, McpError> {
         let (file, state_file) = self.watch_files()?;

@@ -136,8 +136,14 @@ fn entries_are_added_once_and_bounded() {
 fn the_merged_state_is_tested_without_touching_the_repository() {
     let dir = repo("test");
     let root = dir.0.as_path();
+    // A temporary folder of this test's own: tests running beside it make theirs elsewhere.
+    let temp = TempDir(root.with_extension("temp"));
+    std::fs::create_dir_all(&temp.0).unwrap();
+    let test = |name: &str, gates: &Gates, now: u64| {
+        test_in(&temp.0, root, name, gates, false, false, now)
+    };
     let before = status(root);
-    let t = test(root, "w", &gates(true), false, false, 20).unwrap();
+    let t = test("w", &gates(true), 20).unwrap();
     assert!(t.passed, "{t:?}");
     assert_eq!(t.head, git_in(root, &["rev-parse", "HEAD"]));
     assert_eq!(t.tip, git_in(root, &["rev-parse", "agent/w"]));
@@ -148,21 +154,16 @@ fn the_merged_state_is_tested_without_touching_the_repository() {
         std::fs::read_to_string(root.join("a.txt")).unwrap(),
         "one\n"
     );
-    let failed = test(root, "w", &gates(false), false, false, 21).unwrap();
+    let failed = test("w", &gates(false), 21).unwrap();
     assert!(!failed.passed);
     assert_eq!(failed.gates[0].status, "failed");
-    assert!(test(root, "nope", &gates(true), false, false, 22).is_err());
-    // No folder of a test is left behind.
-    let left = std::fs::read_dir(std::env::temp_dir())
+    assert!(test("nope", &gates(true), 22).is_err());
+    // Nothing of a test is left behind.
+    let left: Vec<_> = std::fs::read_dir(&temp.0)
         .unwrap()
-        .flatten()
-        .filter(|e| {
-            e.file_name()
-                .to_string_lossy()
-                .starts_with(&format!("ferris-idea-merge-test-{}-", std::process::id()))
-        })
-        .count();
-    assert_eq!(left, 0);
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert!(left.is_empty(), "{left:?}");
 }
 
 // SPEC-0381/AK-3: approvals by another identity only; a request for changes blocks; a new commit

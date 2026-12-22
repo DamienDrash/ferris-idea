@@ -51,7 +51,7 @@ pub(crate) const TOOL_GROUPS: &[(&str, crate::groups::Group)] = &[
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RoomCommentArgs {
-    /// Host of the remote project.
+    /// The project's host.
     pub host: String,
     /// Its folder.
     pub folder: String,

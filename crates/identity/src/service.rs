@@ -6,12 +6,16 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+use data_encoding::HEXLOWER;
 use serde::Serialize;
+use zeroize::Zeroizing;
 
 use crate::at_rest;
 use crate::audit::{self, AuditLog, Head, Record, Verification};
-use crate::people::People;
-use crate::sessions::Sessions;
+use crate::passkeys::{Desk, Who};
+use crate::people::{Passkey, People, Person, Stamp};
+use crate::sessions::{Method, Sessions};
+use crate::webauthn::RelyingParty;
 use crate::{IdentityError, KeyRing};
 
 /// At most this many records per query (behaviour 49).
@@ -74,6 +78,27 @@ pub struct Query {
     pub limit: Option<usize>,
 }
 
+/// Why the only passkey of a person stays unless its removal is confirmed.
+pub const LAST_PASSKEY: &str = "this is the person's only usable passkey; without it they need a new \
+                            enrolment code to sign in with a passkey again";
+
+/// Does `change` once its audit entry is written; a change that then fails gets a second entry,
+/// `failed`.
+fn recorded<T>(
+    target: &str,
+    record: &dyn Fn(&str, &str) -> bool,
+    change: impl FnOnce() -> Result<T, IdentityError>,
+) -> Result<T, IdentityError> {
+    if !record(target, "ok") {
+        return Err(IdentityError::Io(
+            "the audit log could not take the entry; nothing was changed".into(),
+        ));
+    }
+    change().inspect_err(|_| {
+        record(target, "failed");
+    })
+}
+
 /// The identity data of one state folder.
 pub struct Identity {
     root: PathBuf,
@@ -82,6 +107,8 @@ pub struct Identity {
     sessions: Arc<Sessions>,
     providers: Mutex<Vec<ProviderInfo>>,
     verified: Mutex<Option<(u64, Verification)>>,
+    /// The people store the live sessions were last held against.
+    reviewed: Mutex<Option<Option<Stamp>>>,
 }
 
 impl Identity {
@@ -94,7 +121,177 @@ impl Identity {
             sessions,
             providers: Mutex::default(),
             verified: Mutex::default(),
+            reviewed: Mutex::default(),
         }
+    }
+
+    /// Ends the live sessions the people store no longer carries (behaviours 17, 22): of a removed
+    /// person, signed in with a passkey that is gone or marked as copied, and all that began
+    /// before the person lost a passkey or a role ([`Person::ended`]). The store is read only when its file changed, whichever process
+    /// changed it, so this can be asked several times a second. When a changed store cannot be
+    /// read every session ends, since nobody can be told to be still welcome.
+    pub fn review_sessions(&self) {
+        let mut reviewed = self.reviewed.lock().unwrap_or_else(|e| e.into_inner());
+        let stamp = People::stamp(&self.root);
+        if *reviewed == Some(stamp) {
+            return;
+        }
+        // Under the lock the file is not between two states; the stamp is taken again there.
+        let read = People::locked(&self.root, self.keys.clone())
+            .map(|(_lock, people)| (People::stamp(&self.root), people));
+        let Ok((stamp, people)) = read else {
+            self.sessions.retain(|_| false);
+            *reviewed = None;
+            return;
+        };
+        self.sessions.retain(|s| {
+            let Some(person) = people.get(&s.person).filter(|p| p.active) else {
+                return s.method == Method::Owner;
+            };
+            let has_key = match &s.method {
+                Method::Passkey(id) => {
+                    let id = HEXLOWER.encode(id);
+                    person.passkeys.iter().any(|k| k.id == id && !k.cloned)
+                }
+                Method::Oidc(_) | Method::Owner => true,
+            };
+            has_key && person.ended.is_none_or(|at| s.signed_in > at)
+        });
+        *reviewed = Some(stamp);
+    }
+
+    /// The server's live sessions.
+    pub fn sessions(&self) -> Arc<Sessions> {
+        Arc::clone(&self.sessions)
+    }
+
+    /// The passkey desk of the relying party `rp` over this server's people and sessions
+    /// (behaviours 11 to 17).
+    pub fn desk(&self, rp: RelyingParty) -> Desk {
+        Desk::new(rp, &self.root, self.keys.clone(), self.sessions())
+    }
+
+    /// The people store as it is on disk now.
+    pub fn people(&self) -> Result<People, IdentityError> {
+        People::load(&self.root, self.keys.clone())
+    }
+
+    /// Adds a person who may enrol a passkey (behaviour 53) and answers their id. `record` gets the
+    /// target and the outcome of the audit entry and answers whether it is written: it runs before
+    /// the person is stored, and without the entry nobody is added.
+    pub fn add_person(
+        &self,
+        name: &str,
+        now: u64,
+        record: &dyn Fn(&str, &str) -> bool,
+    ) -> Result<String, IdentityError> {
+        let name = name.trim();
+        if name.is_empty() || name.chars().count() > 128 || name.chars().any(char::is_control) {
+            return Err(IdentityError::Refused(
+                "a name has 1 to 128 characters and no control characters".into(),
+            ));
+        }
+        let (_lock, mut people) = People::locked(&self.root, self.keys.clone())?;
+        let person = Person::new(name, false, now)?;
+        let target = Who::of(&person).actor();
+        recorded(&target, record, || people.insert(person))
+    }
+
+    /// An enrolment secret of the active person `id` that works once and for `seconds`
+    /// (behaviours 12, 53); `record` as for [`Identity::add_person`]. The secret is in no record.
+    pub fn enrolment(
+        &self,
+        id: &str,
+        seconds: u64,
+        now: u64,
+        record: &dyn Fn(&str, &str) -> bool,
+    ) -> Result<Zeroizing<String>, IdentityError> {
+        let (_lock, mut people) = People::locked(&self.root, self.keys.clone())?;
+        let person = people
+            .get(id)
+            .filter(|p| p.active)
+            .ok_or_else(|| IdentityError::Refused("no such person".into()))?;
+        let target = Who::of(person).actor();
+        recorded(&target, record, || {
+            people.create_enrolment_for(id, seconds, now)
+        })
+    }
+
+    /// Takes an enrolment secret back that could not be handed over; done even when `record`
+    /// cannot write its entry, since it takes access away.
+    pub fn withdraw_enrolment(
+        &self,
+        secret: &str,
+        now: u64,
+        record: &dyn Fn(&str, &str) -> bool,
+    ) -> Result<(), IdentityError> {
+        let (_lock, mut people) = People::locked(&self.root, self.keys.clone())?;
+        let id = people.use_enrolment(secret, now)?;
+        let target = people.get(&id).map(|p| Who::of(p).actor());
+        record(&target.unwrap_or(id), "ok");
+        Ok(())
+    }
+
+    /// Removes the passkey `label` ([`Passkey::label`]) of the active person `id` and with it
+    /// every session of the person (behaviours 17, 53); answers the person and whether another
+    /// passkey is left. Their only usable one goes only when `last` allows it, so nobody is locked
+    /// out by accident. `record` as for [`Identity::add_person`], but since this takes access away
+    /// it is done even when the entry cannot be written.
+    pub fn remove_passkey(
+        &self,
+        id: &str,
+        label: &str,
+        last: bool,
+        now: u64,
+        record: &dyn Fn(&str, &str) -> bool,
+    ) -> Result<(Person, bool), IdentityError> {
+        let refused = |what: &str| IdentityError::Refused(what.into());
+        let (_lock, mut people) = People::locked(&self.root, self.keys.clone())?;
+        let person = people.get(id).filter(|p| p.active).cloned();
+        let person = person.ok_or_else(|| refused("no such person"))?;
+        let labelled = |k: &&Passkey| k.label() == label;
+        let key = person.passkeys.iter().find(labelled);
+        let key = key.ok_or_else(|| refused("the person has no such passkey"))?;
+        let left = person.passkeys.iter().any(|k| k.id != key.id && !k.cloned);
+        if !left && !last {
+            return Err(refused(LAST_PASSKEY));
+        }
+        let credential = HEXLOWER
+            .decode(key.id.as_bytes())
+            .map_err(|_| refused("the passkey's id is damaged"))?;
+        let target = format!("{} {label}", Who::of(&person).actor());
+        record(&target, "ok");
+        people
+            .remove_passkey(id, &credential, now)
+            .inspect_err(|_| {
+                record(&target, "failed");
+            })?;
+        Ok((person, left))
+    }
+
+    /// Removes the active person `id`: their passkeys, codes and sessions work no more (behaviours
+    /// 22, 53); `record` as for [`Identity::remove_passkey`].
+    pub fn remove_person(
+        &self,
+        id: &str,
+        now: u64,
+        record: &dyn Fn(&str, &str) -> bool,
+    ) -> Result<Person, IdentityError> {
+        let (_lock, mut people) = People::locked(&self.root, self.keys.clone())?;
+        let person = people.get(id).filter(|p| p.active).cloned();
+        let person = person.ok_or_else(|| IdentityError::Refused("no such person".into()))?;
+        let target = Who::of(&person).actor();
+        record(&target, "ok");
+        people.remove(id, now).inspect_err(|_| {
+            record(&target, "failed");
+        })?;
+        Ok(person)
+    }
+
+    /// The display name of the active person `id`.
+    pub fn person_name(&self, id: &str) -> Option<String> {
+        let people = self.people().ok()?;
+        people.get(id).filter(|p| p.active).map(|p| p.name.clone())
     }
 
     /// The audit log.
@@ -128,7 +325,7 @@ impl Identity {
 
     /// Behaviour 49 `identity_status`.
     pub fn status(&self, now: u64) -> Result<Status, IdentityError> {
-        let people = People::load(&self.root, self.keys.clone())?;
+        let people = self.people()?;
         let active = people.people.iter().filter(|p| p.active);
         let passkeys: Vec<_> = active.clone().flat_map(|p| &p.passkeys).collect();
         let (version, _) = self.keys.current()?;
@@ -191,8 +388,16 @@ impl Identity {
             .collect())
     }
 
+    /// The upkeep of behaviour 44, at a start and once a day: a rotation cut short is finished,
+    /// files under an older KEK are moved to the current one, a due KEK is rotated.
+    pub fn maintain(&self, now: u64) -> Result<at_rest::Upkeep, IdentityError> {
+        let _lock = People::lock(&self.root)?;
+        at_rest::maintain(&self.keys, &self.root, now)
+    }
+
     /// Behaviour 44 on request: rotates the KEK and answers the new version.
     pub fn rotate(&self, now: u64) -> Result<u32, IdentityError> {
+        let _lock = People::lock(&self.root)?;
         let version = at_rest::rotate(&self.keys, &self.root)?;
         self.keys.created(version, now)?;
         Ok(version)

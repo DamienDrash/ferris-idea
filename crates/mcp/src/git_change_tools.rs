@@ -14,6 +14,120 @@ pub(crate) const TOOL_SPLITS: &[crate::capabilities::Split] = &[
     ]),
 ];
 
+/// Arguments of `git_resolve_conflict`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct GitResolveConflictArgs {
+    /// Workspace path of the conflicted file.
+    pub path: String,
+    /// The resolved text: `ours`, `theirs`, `base`, `simple` (word-by-word merge of simple
+    /// conflicts), or omitted to pass `text`. A binary file and a file one side deleted take
+    /// `ours` or `theirs` as a whole (`base` when the base has the file).
+    #[serde(default)]
+    pub take: Option<String>,
+    /// Hand-written result when `take` is omitted.
+    #[serde(default)]
+    pub text: Option<String>,
+    /// Write `text` although it still has conflict markers (default false: refused).
+    #[serde(default)]
+    pub allow_markers: Option<bool>,
+    /// Choices per conflict instead of `take` or `text`; others stay open (SPEC-0101 v7 behaviour
+    /// 26).
+    #[serde(default)]
+    pub choices: Option<Vec<ConflictChoice>>,
+    /// Dry run (default true).
+    #[serde(default)]
+    pub dry_run: Option<bool>,
+}
+
+/// Arguments of `git_blame` (`SPEC-0277` behaviour 12).
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct GitBlameArgs {
+    /// Workspace-relative path.
+    pub path: String,
+    /// First line to return (1-based, inclusive; default 1).
+    pub start_line: Option<usize>,
+    /// Last line to return (1-based, inclusive; default the last line).
+    pub end_line: Option<usize>,
+}
+
+/// Arguments of `git_line_change` (`SPEC-0064` v3 behaviour 10).
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct GitLineChangeArgs {
+    /// Workspace-relative path.
+    pub path: String,
+    /// A 1-based line of the change to act on (a deletion: the line below it).
+    pub line: Option<usize>,
+    /// `rollback` (take the change back in the file) or `commit` (commit only this change);
+    /// without it the file's changes are listed.
+    pub action: Option<String>,
+    /// Commit message, for `commit`.
+    pub message: Option<String>,
+    /// Dry run (default true).
+    pub dry_run: Option<bool>,
+}
+
+/// Arguments of `git_commit`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct GitCommitArgs {
+    /// Commit message. Needed for a commit; left out with `message_history`.
+    #[serde(default)]
+    pub message: String,
+    /// Workspace-relative files to commit, as in the working tree. Left out with `message_history`.
+    #[serde(default)]
+    pub paths: Vec<String>,
+    /// Commit nothing, list the messages used in the Commit tool window, newest first (default
+    /// false) (`SPEC-0063` v10 behaviour 22).
+    #[serde(default)]
+    pub message_history: Option<bool>,
+    /// Dry run (default true).
+    pub dry_run: Option<bool>,
+    /// Skip the `pre-commit` and `commit-msg` hooks, as `git commit --no-verify` (default false).
+    #[serde(default)]
+    pub no_verify: Option<bool>,
+    /// Replace the last commit (`--amend`, default false); empty `paths` then change only the
+    /// message.
+    #[serde(default)]
+    pub amend: Option<bool>,
+    /// Author as `Name <email>` (default: the configured identity, or the amended commit's author).
+    #[serde(default)]
+    pub author: Option<String>,
+}
+
+/// Arguments of `git_rollback`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct GitRollbackArgs {
+    /// Workspace-relative files to roll back to HEAD.
+    pub paths: Vec<String>,
+    /// Also delete files added since HEAD (default false: they stay, unversioned).
+    #[serde(default)]
+    pub delete_added: Option<bool>,
+    /// Dry run (default true).
+    pub dry_run: Option<bool>,
+}
+
+/// Arguments of `git_create_branch`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct GitCreateBranchArgs {
+    /// New branch name, e.g. `feature/login`.
+    pub name: String,
+    /// Start revision (default HEAD).
+    pub start: Option<String>,
+}
+
+/// The resolution of one conflict in `git_resolve_conflict`'s `choices`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct ConflictChoice {
+    /// Number of the conflict in the file, from 0, as `conflicts` lists it.
+    pub conflict: usize,
+    /// `ours`, `theirs`, `both` (ours, then theirs), `base` or `simple` (the word-by-word merge
+    /// of a simple conflict); omitted to pass `text`.
+    #[serde(default)]
+    pub take: Option<String>,
+    /// Hand-written text of the conflict's region when `take` is omitted.
+    #[serde(default)]
+    pub text: Option<String>,
+}
+
 #[tool_router(router = git_change_router, vis = "pub(crate)")]
 impl IdeServer {
     #[tool(
@@ -120,7 +234,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Blame of a workspace file, as Annotate with Git Blame shows it: 1-based line ranges with the commit (id, short_id, summary, author, email, time) that last changed them; lines changed since HEAD have commit null (uncommitted). An open file is blamed as the editor shows it, saved or not. start_line/end_line (1-based, inclusive) limit the lines. An untracked file is an error saying so; a file added but never committed is one uncommitted range."
+        description = "Blame of a workspace file, as Annotate with Git Blame shows it: 1-based line ranges with the commit that last changed them; lines changed since HEAD have commit null (uncommitted). An open file is blamed as the editor shows it, saved or not. start_line/end_line (1-based, inclusive) limit the lines. An untracked file is an error saying so; a file added but never committed is one uncommitted range. Commit: id, short_id, summary, author, email, time."
     )]
     pub(crate) async fn git_blame(
         &self,
@@ -221,7 +335,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Roll files back to HEAD, as Rollback in the Commit tool window: a file in HEAD gets its HEAD content in the working tree and the index (a file open in the window gets HEAD's text in its editor, which is saved, as one undo step: Undo gives back the earlier text, unsaved changes included, SPEC-0220 v5); a file added since HEAD leaves the index and stays on disk as unversioned, or is deleted with delete_added=true (refused while it has unsaved changes in an editor). Untracked files are refused. dry_run defaults to true and returns restored/unstaged/deleted; dry_run=false rolls back (needs the `vcs-write` right)."
+        description = "Roll files back to HEAD, as Rollback in the Commit tool window: a file in HEAD gets its HEAD content in the working tree and the index (a file open in the window gets HEAD's text in its editor, which is saved, as one undo step: Undo gives back the earlier text, unsaved changes included, SPEC-0220 v5); a file added since HEAD leaves the index and stays on disk as unversioned, or is deleted with delete_added=true (refused while it has unsaved changes in an editor). Untracked files are refused. Dry run by default: returns restored/unstaged/deleted; dry_run=false rolls back (needs the `vcs-write` right)."
     )]
     pub(crate) async fn git_rollback(
         &self,
@@ -284,7 +398,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Files with an unresolved merge conflict (after a merge, rebase, cherry-pick or stash that stopped) with their base, ours and theirs text from the index (ours is HEAD, in a rebase the target), and the automatic three-way merge with its open conflicts, as the merge view shows them. `has_base`, `has_ours` and `has_theirs` say which sides have the file; `binary` says a side is not text (NUL byte, not UTF-8, symbolic link, submodule). A binary file and a file one side deleted are one open conflict that takes a whole side; `merged` is null for a binary file."
+        description = "Files with an unresolved merge conflict (after a merge, rebase, cherry-pick or stash that stopped). `has_base`, `has_ours` and `has_theirs` say which sides have the file; `binary` says a side is not text (NUL byte, not UTF-8, symbolic link, submodule). A binary file and a file one side deleted are one open conflict that takes a whole side; `merged` is null for a binary file. Fields: with their base, ours and theirs text from the index (ours is HEAD, in a rebase the target), and the automatic three-way merge with its open conflicts, as the merge view shows them."
     )]
     pub(crate) async fn git_conflicts(&self) -> Result<CallToolResult, McpError> {
         let repo = self.repo()?;
@@ -336,7 +450,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Resolve the merge conflict of one file, then mark it resolved (git add): `take` ours, theirs, base or simple (word-by-word merge) for every conflict, a given `text`, or per-conflict `choices`. With only `path` it reads the state: the merged `result`, `open_conflicts` and every conflict with its base, ours and theirs text. Binary files and files one side deleted take a whole side. Refused, changing nothing: text with conflict markers (unless `allow_markers`), base without a base, or writing while a conflict stays open. Dry run unless `dry_run` false. A file open in the window is updated in its editor as one undo step and saved before git add."
+        description = "Resolve the merge conflict of one file, then mark it resolved (git add): `take` ours, theirs, base or simple for every conflict, a given `text`, or per-conflict `choices`. With only `path` it reads the state: the merged `result`, `open_conflicts` and every conflict with its base, ours and theirs text. Binary files and files one side deleted take a whole side. Refused, changing nothing: text with conflict markers (unless `allow_markers`), base without a base, or writing while a conflict stays open. Dry run unless `dry_run` false. A file open in the window is updated in its editor as one undo step and saved before git add. `simple`: word-by-word merge."
     )]
     pub(crate) async fn git_resolve_conflict(
         &self,

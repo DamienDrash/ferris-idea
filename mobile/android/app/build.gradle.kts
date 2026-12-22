@@ -61,6 +61,9 @@ android {
         getByName("main") {
             kotlin.srcDir("../generated/kotlin")
             jniLibs.srcDir("../generated/jniLibs")
+            // JetBrains Mono and its licence (SPEC-0382 behaviour 3), from scripts/build-mobile.sh.
+            res.srcDir("../generated/res")
+            assets.srcDir("../generated/assets")
             // CPython for the local mode (SPEC-0379), laid out by scripts/fetch-android-python.sh.
             jniLibs.srcDir("../generated/python/jniLibs")
             assets.srcDir("../generated/python/assets")
@@ -105,4 +108,5 @@ dependencies {
     implementation("androidx.camera:camera-lifecycle:1.4.0")
     implementation("androidx.camera:camera-view:1.4.0")
     implementation("com.google.zxing:core:3.5.3")
+    testImplementation("junit:junit:4.13.2")
 }

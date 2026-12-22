@@ -479,6 +479,83 @@ pub fn outcome(action: &Action, answer: &Value) -> String {
     }
 }
 
+/// The hybrid-mode switch as the Change Sets window shows it (`SPEC-0340` v8 behaviour 66).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HybridShown {
+    /// No settings folder: nothing to read or write.
+    NoSettings,
+    /// Off.
+    Off,
+    /// On since `since` (seconds), turned on by `by`, with `allow_runs`.
+    On {
+        /// Seconds since 1970.
+        since: u64,
+        /// Who turned it on.
+        by: String,
+        /// Whether agents may still start programs.
+        allow_runs: bool,
+    },
+    /// The switch file cannot be read: it counts as on, and this is why.
+    Broken(String),
+}
+
+/// What the person changes in the switch (behaviour 66).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HybridToggle {
+    /// Hybrid mode on or off.
+    Switch,
+    /// Allow runs on or off, the switch staying on.
+    AllowRuns,
+}
+
+/// Reads the switch beside the grant file `grant`.
+pub fn hybrid_shown(grant: Option<&std::path::Path>) -> HybridShown {
+    let Some(grant) = grant else {
+        return HybridShown::NoSettings;
+    };
+    match ferris_idea_core::hybrid_mode::state(grant) {
+        None => HybridShown::Off,
+        Some(h) if h.since == 0 => HybridShown::Broken(h.by),
+        Some(h) => HybridShown::On {
+            since: h.since,
+            by: h.by,
+            allow_runs: h.allow_runs,
+        },
+    }
+}
+
+/// Changes the switch beside `grant` as the person in the window, from what `shown` says, at
+/// `now`; answers what the window says, or why the file could not be written.
+pub fn hybrid_toggle(
+    grant: &std::path::Path,
+    shown: &HybridShown,
+    what: HybridToggle,
+    now: u64,
+) -> Result<String, String> {
+    use ferris_idea_core::hybrid_mode::{turn_off, turn_on};
+    match (what, shown) {
+        (_, HybridShown::NoSettings) => {
+            Err("No settings folder: hybrid mode cannot be read".into())
+        }
+        (HybridToggle::Switch, HybridShown::Off) => {
+            turn_on(grant, "window", now, None).map(|_| "Hybrid mode is on".to_owned())
+        }
+        (HybridToggle::Switch, _) => {
+            turn_off(grant, "window", now).map(|()| "Hybrid mode is off".to_owned())
+        }
+        (HybridToggle::AllowRuns, HybridShown::On { allow_runs, .. }) => {
+            turn_on(grant, "window", now, Some(!allow_runs)).map(|h| {
+                if h.allow_runs {
+                    "Agents may start programs again".to_owned()
+                } else {
+                    "Agents may no longer start programs".to_owned()
+                }
+            })
+        }
+        (HybridToggle::AllowRuns, _) => Err("Hybrid mode is off".into()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -624,5 +701,50 @@ mod tests {
             .unwrap_err();
             assert!(e.contains("no change-set source"));
         }
+    }
+
+    /// SPEC-0340 v8 behaviour 66: on, Allow runs, off, and a broken file that counts as on.
+    #[test]
+    fn the_switch_turns_on_allows_runs_and_turns_off() {
+        let dir = std::env::temp_dir().join(format!("ferris-idea-hybrid-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let grant = dir.join(ferris_idea_core::GRANT_FILE);
+        assert_eq!(hybrid_shown(None), HybridShown::NoSettings);
+        assert_eq!(hybrid_shown(Some(&grant)), HybridShown::Off);
+        let on = |s: &HybridShown| hybrid_toggle(&grant, s, HybridToggle::Switch, 100);
+        assert_eq!(on(&HybridShown::Off).unwrap(), "Hybrid mode is on");
+        let shown = hybrid_shown(Some(&grant));
+        assert_eq!(
+            shown,
+            HybridShown::On {
+                since: 100,
+                by: "window".into(),
+                allow_runs: false
+            }
+        );
+        assert!(hybrid_toggle(&grant, &HybridShown::Off, HybridToggle::AllowRuns, 1).is_err());
+        let said = hybrid_toggle(&grant, &shown, HybridToggle::AllowRuns, 200).unwrap();
+        assert_eq!(said, "Agents may start programs again");
+        assert!(matches!(
+            hybrid_shown(Some(&grant)),
+            HybridShown::On {
+                since: 100,
+                allow_runs: true,
+                ..
+            }
+        ));
+        assert_eq!(
+            on(&hybrid_shown(Some(&grant))).unwrap(),
+            "Hybrid mode is off"
+        );
+        assert_eq!(hybrid_shown(Some(&grant)), HybridShown::Off);
+        let (file, _) = ferris_idea_core::hybrid_mode::files(&grant);
+        std::fs::write(&file, "not json").unwrap();
+        let broken = hybrid_shown(Some(&grant));
+        assert!(matches!(&broken, HybridShown::Broken(why) if why.contains("broken")));
+        assert_eq!(on(&broken).unwrap(), "Hybrid mode is off");
+        assert!(!file.exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

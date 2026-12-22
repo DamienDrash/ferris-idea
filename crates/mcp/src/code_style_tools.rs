@@ -104,7 +104,7 @@ pub struct EslintFileArgs {
     pub path: String,
     /// Also compute what `--fix` changes (default false).
     pub fix: Option<bool>,
-    /// With `fix`: only return the fixed text (default true); false writes it.
+    /// With `fix`: dry run (default true); false writes it.
     pub dry_run: Option<bool>,
 }
 
@@ -117,13 +117,13 @@ pub struct GenerateCodeArgs {
     pub line: usize,
     /// What to generate.
     pub kind: GenerateKindArg,
-    /// Java only: the field names to use (default: every field; empty is allowed for a constructor).
+    /// Java only: field names (default: every field; may be empty for a constructor).
     pub fields: Option<Vec<String>>,
-    /// Java only: the template, as `generate_choices` lists it (default `default`).
+    /// Java only: a template of `generate_choices` (default `default`).
     pub template: Option<String>,
     /// Java `to_string` only: add `@Override` (default true).
     pub override_annotation: Option<bool>,
-    /// Only return the edits and the new text (default true).
+    /// Dry run (default true).
     pub dry_run: Option<bool>,
 }
 
@@ -139,7 +139,7 @@ pub struct GenerateChoicesArgs {
 #[tool_router(router = code_style_router, vis = "pub(crate)")]
 impl IdeServer {
     #[tool(
-        description = "Check a JavaScript/TypeScript file with the project's own ESLint (`node_modules/.bin/eslint` with an `eslint.config.*`/`.eslintrc*`/`eslintConfig` in or above its package, inside the workspace; nothing is downloaded): findings with 1-based line, severity, rule, message and whether `--fix` can fix them. With `fix`, also the fixed text; `dry_run=false` writes it, refusing if the file changed meanwhile."
+        description = "Check a JavaScript/TypeScript file with the project's own ESLint (`node_modules/.bin/eslint` with an `eslint.config.*`/`.eslintrc*`/`eslintConfig` in or above its package, inside the workspace; nothing is downloaded). With `fix`, also the fixed text; `dry_run=false` writes it, refusing if the file changed meanwhile. Findings with 1-based line, severity, rule, message and whether `--fix` can fix them."
     )]
     async fn eslint_file(
         &self,
@@ -179,7 +179,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Format a file with the project's own Prettier (`node_modules/.bin/prettier` in or above its package, inside the workspace, with the project's configuration; nothing is downloaded). dry_run defaults to true and returns whether it changes and the formatted text; dry_run=false writes it, refusing if the file changed meanwhile."
+        description = "Format a file with the project's own Prettier (`node_modules/.bin/prettier` in or above its package, inside the workspace, with the project's configuration; nothing is downloaded). Dry run by default: returns whether it changes and the formatted text; dry_run=false writes it, refusing if the file changed meanwhile."
     )]
     async fn prettier_file(
         &self,
@@ -210,7 +210,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "The run markers (gutter ▶) of a file with 1-based line and the run configuration each starts: Java/Kotlin `main` and JUnit tests (single method via Maven or Gradle), Vitest/Jest `describe`/`it`/`test`, pytest, Go and Rust tests, and the `main` of Go programs, Rust binaries and examples, and Python scripts (`kind` `main`). Run one with `run_command`; debug Go with `debug_start` on the file, Rust on the binary `cargo build` writes."
+        description = "The run markers (gutter ▶) of a file with 1-based line and the run configuration each starts. Run one with `run_command`; debug Go with `debug_start` on the file, Rust on the binary `cargo build` writes. Markers: Java/Kotlin `main` and JUnit tests (single method via Maven or Gradle), Vitest/Jest `describe`/`it`/`test`, pytest, Go and Rust tests, and the `main` of Go programs, Rust binaries and examples, and Python scripts (`kind` `main`)."
     )]
     async fn run_markers(
         &self,
@@ -285,7 +285,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Optimize Imports. Python: installed `ruff` (never downloaded) removes unused imports and sorts; without it only standalone imports the language server marks unused are removed, nothing sorted, `__init__.py` refused. JavaScript/TypeScript/Vue/Svelte: the language server's organize-imports actions (error without it). Both return `changed`, `removed`, `left`, `by`, `sorted`, `summary` and `text`. Java or Kotlin: removes unused, duplicate, `java.lang` and same-package imports, keeps wildcards, sorts in the reference's default layout; refuses comments between imports. Dry run by default; dry_run=false writes, refusing if the file changed."
+        description = "Optimize Imports. Python: installed `ruff` (never downloaded) removes unused imports and sorts; without it only standalone imports the language server marks unused are removed, nothing sorted, `__init__.py` refused. JavaScript/TypeScript/Vue/Svelte: the language server's organize-imports actions (error without it). Both return `changed`, `removed`, `left`, `by`, `sorted`, `summary` and `text`. Java or Kotlin: refuses comments between imports. Dry run by default; dry_run=false writes, refusing if the file changed. Java and Kotlin: Java or Kotlin: removes unused, duplicate, `java.lang` and same-package imports, keeps wildcards, sorts in the reference's default layout."
     )]
     pub(crate) async fn optimize_imports(
         &self,
@@ -378,7 +378,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Generate code in the Java class around a line from its non-static fields, like the Generate menu: `constructor`, `getters`, `setters`, `getters_and_setters`, `equals_hash_code` or `to_string`; Java `template` picks one of generate_choices. Existing methods are not duplicated; imports are added. In Kotlin classes: secondary `constructor`, `equals_hash_code` and `to_string` over properties; data classes are refused. Dry run unless `dry_run` false, which writes the file and refuses if it changed meanwhile."
+        description = "Generate code in the Java class around a line from its non-static fields, like the Generate menu:. Existing methods are not duplicated; imports are added. In Kotlin classes: secondary `constructor`, `equals_hash_code` and `to_string` over properties; data classes are refused. Dry run unless `dry_run` false, which writes the file and refuses if it changed meanwhile. Kinds: `constructor`, `getters`, `setters`, `getters_and_setters`, `equals_hash_code` or `to_string`; Java `template` picks one of generate_choices."
     )]
     async fn generate_code(
         &self,

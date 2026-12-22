@@ -18,6 +18,9 @@ fn data_folder() -> tempfile::TempDir {
     fs::write(p.join("settings/policy.toml"), "ai = \"off\"\n").expect("write");
     fs::create_dir_all(p.join("secrets")).expect("mkdir");
     fs::write(p.join("secrets/owner-secret"), "do-not-export").expect("write");
+    // The key file of identity and audit (SPEC-0385 behaviour 40 v2).
+    fs::create_dir_all(p.join("identity-keys")).expect("mkdir");
+    fs::write(p.join("identity-keys/kek-1"), "do-not-export").expect("write");
     d
 }
 
@@ -67,6 +70,7 @@ fn an_export_holds_everything_but_secrets_with_the_manifest_first() {
     assert_eq!(
         excluded,
         [
+            ("identity-keys", "secret"),
             ("projects/shop/passwd", "outside link"),
             ("secrets", "secret")
         ]

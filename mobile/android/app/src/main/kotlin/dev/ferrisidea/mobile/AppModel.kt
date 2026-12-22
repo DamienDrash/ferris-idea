@@ -100,6 +100,9 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     /** The open editor asks before it is left with unsaved changes (v4 behaviour 26). */
     var leaveEditor: (() -> Boolean)? = null
 
+    /** The open editor hands what was typed to the core, without waiting for a pause in typing. */
+    var handOver: (suspend () -> Boolean)? = null
+
     val vault = KeystoreVault(application)
     val core: MobileCore = MobileCore(vault, deviceName(application))
 

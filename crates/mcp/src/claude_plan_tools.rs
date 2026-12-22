@@ -184,7 +184,7 @@ impl IdeServer {
 #[tool_router(router = claude_plan_router, vis = "pub(crate)")]
 impl IdeServer {
     #[tool(
-        description = "Claude on the person's own plan (SPEC-0368), read only: backend, program, sign-in (no account details), sessions, last error, the Claude Agent's sign-in token state (`agent_sign_in`, never the entry), per-feature `features` lines and `next_step`."
+        description = "Claude on the person's own plan (SPEC-0368), read only: backend, program, sign-in (no account details), sessions, last error, the Claude Agent's sign-in token state (`agent_sign_in`, never the entry). Also: per-feature `features` lines and `next_step`."
     )]
     async fn claude_plan(&self) -> Result<CallToolResult, McpError> {
         let program = self

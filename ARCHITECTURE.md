@@ -96,6 +96,7 @@ graph TD
   app --> workbench
   bench --> editor
   bench --> languages
+  containers --> netguard
   containers --> remote
   core --> http
   core --> sandbox
@@ -117,7 +118,6 @@ graph TD
   mcp --> formats
   mcp --> http-script
   mcp --> languages
-  mcp --> netguard
   mcp --> nosql
   mcp --> plugins
   mcp --> profiler
@@ -125,6 +125,7 @@ graph TD
   mcp --> uidriver
   mcp --> vcs
   mcp --> web
+  mobile --> languages
   mobile --> pairing
   netguard --> operations
   netguard --> sandbox

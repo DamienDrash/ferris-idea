@@ -12,7 +12,7 @@ pub const MAX_LINK: usize = 4096;
 /// The roles a link may hand out (behaviour 12).
 pub const ROLES: [&str; 5] = ["viewer", "commenter", "editor", "runner", "admin"];
 
-const PREFIX: &str = "ferris-idea://room/";
+pub(crate) const PREFIX: &str = "ferris-idea://room/";
 /// The prefix of links made under the product's former name, still read (`SPEC-0356`).
 const FORMER_PREFIX: &str = "idecraft://room/"; // rebrand:keep
 
@@ -70,7 +70,7 @@ impl fmt::Display for LinkError {
     }
 }
 
-fn bad(why: impl Into<String>) -> LinkError {
+pub(crate) fn bad(why: impl Into<String>) -> LinkError {
     LinkError::Malformed(why.into())
 }
 
@@ -87,7 +87,7 @@ pub fn mask(secret: &str) -> String {
     format!("••••{tail}")
 }
 
-fn hex_of(text: &str, min: usize, max: usize) -> bool {
+pub(crate) fn hex_of(text: &str, min: usize, max: usize) -> bool {
     (min..=max).contains(&text.len()) && text.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
@@ -103,7 +103,7 @@ pub fn valid_host(host: &str) -> bool {
 }
 
 /// Percent-encodes a query value; `/` and `:` stay (RFC 3986 allows them in a query).
-fn encode(value: &str) -> String {
+pub(crate) fn encode(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     for b in value.bytes() {
         if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~' | b'/' | b':') {
@@ -115,7 +115,7 @@ fn encode(value: &str) -> String {
     out
 }
 
-fn decode(value: &str, part: &str) -> Result<String, LinkError> {
+pub(crate) fn decode(value: &str, part: &str) -> Result<String, LinkError> {
     let bytes = value.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
@@ -171,6 +171,12 @@ impl RoomLink {
                 "fp" => &mut fp,
                 "role" => &mut role,
                 "expires" => &mut expires,
+                "pair" => {
+                    return Err(bad(
+                        "it names a paired host: join it with File › Join Project by Link…, or open \
+                         the project on the paired host and join with room_join",
+                    ));
+                }
                 _ => {
                     return Err(bad(format!(
                         "it has a part `{}` this Ferris IDEA does not know (made by a newer Ferris IDEA?)",

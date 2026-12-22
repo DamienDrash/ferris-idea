@@ -10,23 +10,42 @@ fn interpreters_requirements_and_test_configuration_are_read_statically() {
         "pyproject.toml",
         "[project]\nname = \"inv\"\nrequires-python = \">=3.9\"\ndependencies = [\"flask\"]\n\n[project.optional-dependencies]\ntest = [\"pytest\"]\n",
     );
-    let mut ide = Ide::stdio(&p);
+    // The interpreters are the test's own, so the answer does not depend on this machine: the first
+    // on PATH says its version nowhere, the second in its `lib` folder. Started, they leave a trace.
+    let started = p.path("started");
+    let interpreter = |prefix: &str| {
+        let file = format!("pythons/{prefix}/bin/python3");
+        p.write(
+            &file,
+            &format!("#!/bin/sh\necho {prefix} >> '{}'\n", started.display()),
+        );
+        #[cfg(unix)]
+        std::fs::set_permissions(
+            p.path(&file),
+            std::os::unix::fs::PermissionsExt::from_mode(0o755),
+        )
+        .unwrap();
+        p.path(&format!("pythons/{prefix}/bin"))
+    };
+    let path = [interpreter("unknown"), interpreter("known")];
+    p.write("pythons/known/lib/python3.11/os.py", "");
+    let mut ide = Ide::stdio_with_pythons(&p, &path);
     let env = ide.ok("python_environments", json!({}));
-    let interpreters = env["interpreters"].as_array().unwrap();
-    if interpreters.is_empty() {
-        skip("no Python interpreter on this machine");
-        return;
-    }
     assert_eq!(env["requires_python"], ">=3.9", "{env}");
     // pytest is declared, so it is the test framework, with a JUnit report for the result tree.
     assert_eq!(env["test_framework"], "pytest", "{env}");
     assert!(text(&env["test_config"]).contains("pytest"), "{env}");
     // No interpreter is started: an unknown version is reported as such.
-    for i in env["interpreters"].as_array().unwrap() {
-        if i["version"].is_null() {
-            assert!(text(&env["notes"]).contains("version"), "{env}");
-        }
-    }
+    let versions: Vec<_> = env["interpreters"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["version"].clone())
+        .collect();
+    assert_eq!(versions, [json!(null), json!("3.11")], "{env}");
+    assert_eq!(env["selected"], 0, "{env}");
+    assert!(text(&env["notes"]).contains("version"), "{env}");
+    assert!(!started.exists(), "an interpreter was started");
 }
 
 #[test]

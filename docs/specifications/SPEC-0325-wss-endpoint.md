@@ -1,6 +1,7 @@
 # SPEC-0325: Secure WebSocket endpoint of `ferris-idea serve` (first slice of M18)
 
-- **Version:** 4.1 · **Date:** 2026-12-16 (v4.1: the check page moves to `/check`, `/` serves the web
+- **Version:** 4.2 · **Date:** 2026-12-21 (v4.2: behaviour 15 allows the one text message of
+  SPEC-0385 behaviour 21); 2026-12-16 (v4.1: the check page moves to `/check`, `/` serves the web
   client of SPEC-0383 — behaviour 16); 2026-12-14 (v4: authentication before the upgrade — the credential buys a
   single-use ticket by `POST /ticket`, and an upgrade without a valid ticket is answered 401 and never
   switches protocols; client assets are compiled into the binary and served under their SHA-256 with
@@ -134,7 +135,8 @@ This slice has no web client; it ships a small connection check page (see behavi
     (ADR-0026 §2: frames as on SSH); a message boundary has no meaning. A text message after
     authentication, or a message over 2 MiB, closes the connection. The server pings every 30 seconds
     and closes a connection silent for 90 seconds; reattaching works as on any other channel.
-    [ADR-0026]
+    [ADR-0026] **v4.2:** the text message `active`, exactly, is the one exception: it says that the
+    person did something (SPEC-0385 behaviour 21) and has no other effect.
 
 ### Connection check page
 
@@ -184,7 +186,7 @@ This slice has no web client; it ships a small connection check page (see behavi
 - **AK-8** Given the owner credential on the real `ferris-idea-serve --wss` process, a session opens over real frames, reads a file and is capped to `--wss-rights`: without `edit` a `doc.edit` is `not_granted`.
 - **AK-9** Given a room and an `anonymous` link, a guest connects, must `room.join`, is a viewer, cannot edit; once the link is revoked, new connections are refused and the session ends within a second.
 - **AK-10** Given more failures than the limit from one address, that address is refused even with a good credential until the block passes.
-- **AK-11** A text message after authentication closes the connection; a session frame split over two WebSocket messages arrives whole.
+- **AK-11** A text message other than `active` after authentication closes the connection; a session frame split over two WebSocket messages arrives whole.
 - **AK-12** `web_endpoint_check` reports the real endpoint's facts without a credential; without the `ssh` right it is refused.
 - **AK-13** The method surface of the session protocol is unchanged.
 - **AK-14** (v2, behaviour 12) `wss_serve::without_a_terminal_or_secret_file_it_refuses_to_start`: exit 2,

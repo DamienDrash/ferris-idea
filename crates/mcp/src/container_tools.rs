@@ -57,7 +57,7 @@ pub(crate) const TOOL_SPLITS: &[Split] = &[
 #[tool_router(router = container_router, vis = "pub(crate)")]
 impl IdeServer {
     #[tool(
-        description = "Docker as the Containers window shows it, through the Engine API (no Docker CLI needed): the engines Ferris IDEA knows (DOCKER_HOST, Docker CLI contexts, Docker Desktop/Colima/OrbStack/Rancher Desktop/Podman/Lima sockets; ssh:// engines through the system ssh) with the one used, its version and host, containers (name, image, state, status, published ports, compose project and service; running first) and images (tags, short id, size). `engine` picks an engine by name or address."
+        description = "Docker as the Containers window shows it, through the Engine API (no Docker CLI needed). `engine` picks an engine by name or address. Fields: the engines Ferris IDEA knows (DOCKER_HOST, Docker CLI contexts, Docker Desktop/Colima/OrbStack/Rancher Desktop/Podman/Lima sockets; ssh:// engines through the system ssh) with the one used, its version and host, containers (name, image, state, status, published ports, compose project and service; running first) and images (tags, short id, size)."
     )]
     pub(crate) async fn docker_status(
         &self,
@@ -93,7 +93,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Runs one command (an argument list, no host shell) inside a running Docker container without a TTY and returns stdout and stderr in order, the exit code and whether output was cut at 1 MiB. Optional workdir, env (`NAME=value`), user, timeout_s (default 60, at most 600), engine. Defaults to dry_run=true, which only reports what would run; dry_run=false needs the `run` right and is logged."
+        description = "Runs one command (an argument list, no host shell) inside a running Docker container without a TTY and returns stdout and stderr in order, the exit code and whether output was cut at 1 MiB. Optional workdir, env (`NAME=value`), user, timeout_s (default 60, at most 600), engine. Dry run by default, which only reports what would run; dry_run=false needs the `run` right and is logged."
     )]
     pub(crate) async fn docker_exec(
         &self,
@@ -139,7 +139,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Docker Compose of the project folder (compose or docker-compose `.yaml`/`.yml`, plus override): `services` returns the files, project name and each service with its containers' state; `logs` the last output lines of a service's containers; `up` (up --detach), `down` (whole project: containers and networks removed, volumes and images kept; with `service`: rm --stop --force of that service) and `scale` (`service`, `replicas` 0–20: up --detach --no-recreate --scale; a preview names the containers a scale-down removes) run the Compose CLI. up/down default to dry_run=true and return the command; dry_run=false needs the `run` right and is logged."
+        description = "Docker Compose of the project folder: `services`, `logs`; `up` (up --detach), `down` (whole project: containers and networks removed, volumes and images kept; with `service`: rm --stop --force of that service) and `scale` (`service`, `replicas` 0–20: up --detach --no-recreate --scale; a preview names the containers a scale-down removes) run the Compose CLI. up/down default to dry_run=true and return the command; dry_run=false needs the `run` right and is logged. Actions: `services` returns the files, project name and each service with its containers' state; `logs` the last output lines of a service's containers. Compose files: compose or docker-compose `.yaml`/`.yml`, plus override."
     )]
     pub(crate) async fn docker_compose(
         &self,
@@ -256,7 +256,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "One Docker container: `logs` (`tail`, `since`, `pattern` with case_sensitive/whole_word/regex: matching lines and count), `inspect` (env, ports, mounts, labels, inspect JSON; secrets masked), `top` (processes); `files` (`path`, default /) and `read_file` (`path`, first 256 KiB) read inside the running container and need the `run` right; `start`, `stop` (10 s grace), `restart`, `remove` (also when running), `pause`, `unpause` default to dry_run=true; dry_run=false needs the `run` right and is logged."
+        description = "One Docker container: `logs`, `inspect` (env, ports, mounts, labels, inspect JSON; secrets masked), `top` (processes); `files` (`path`, default /) and `read_file` (`path`, first 256 KiB) read inside the running container and need the `run` right; `start`, `stop` (10 s grace), `restart`, `remove` (also when running), `pause`, `unpause` default to dry_run=true; dry_run=false needs the `run` right and is logged. `logs`: `tail`, `since`, `pattern` with case_sensitive/whole_word/regex: matching lines and count."
     )]
     pub(crate) async fn docker_container(
         &self,
@@ -438,7 +438,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Kubernetes through kubectl (the user's kubeconfig and credentials): the contexts, the namespaces of the chosen context, and its workloads and services in the namespace (kind, name, status, ready count, restarts, age, images or ports). Context defaults to the current one, namespace to the context's."
+        description = "Kubernetes through kubectl (the user's kubeconfig and credentials): the contexts, the namespaces of the chosen context, and its workloads and services in the namespace. Context defaults to the current one, namespace to the context's. Object fields: kind, name, status, ready count, restarts, age, images or ports."
     )]
     pub(crate) async fn kubernetes_status(
         &self,
@@ -467,7 +467,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "One Kubernetes workload through kubectl: `logs` returns the last output lines of all its containers; `restart` runs `kubectl rollout restart` (Deployment, StatefulSet, DaemonSet) or deletes the pod so its controller replaces it. restart defaults to dry_run=true and returns the command; dry_run=false needs the `run` right and is logged."
+        description = "One Kubernetes workload through kubectl: `logs` returns the last output lines of all its containers; `restart` runs `kubectl rollout restart` or deletes the pod so its controller replaces it. restart defaults to dry_run=true and returns the command; dry_run=false needs the `run` right and is logged. Kinds: Deployment, StatefulSet, DaemonSet."
     )]
     pub(crate) async fn kubernetes_workload(
         &self,
@@ -526,7 +526,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Runs one command (an argument list) in a Kubernetes pod or in a pod of a Deployment, StatefulSet, DaemonSet or Job through `kubectl exec` without a TTY: output (stdout, then stderr), exit code, whether output was cut at 1 MiB. Optional context, namespace, container, timeout_s (default 60, at most 600). Defaults to dry_run=true and returns the command; dry_run=false needs the `run` right and is logged."
+        description = "Runs one command (an argument list) in a Kubernetes pod or in a pod of a Deployment, StatefulSet, DaemonSet or Job through `kubectl exec` without a TTY. Optional context, namespace, container, timeout_s (default 60, at most 600). Dry run by default: returns the command; dry_run=false needs the `run` right and is logged. Result: output (stdout, then stderr), exit code, whether output was cut at 1 MiB."
     )]
     pub(crate) async fn kubernetes_exec(
         &self,
@@ -567,7 +567,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Kubernetes port forwards owned by this Ferris IDEA process, shared with the Containers window: `list`; `start` runs `kubectl port-forward <kind>/<name> <local>:<remote> --address 127.0.0.1` for a Pod, Service, Deployment, StatefulSet or DaemonSet (remote_port defaults to the object's first TCP port, local_port to the same number when free and >= 1024, else a free one) and waits for kubectl's forwarding line; `stop` ends forward `id`. start defaults to dry_run=true and returns the command; starting and stopping for real need the `run` right and are logged. Forwards listen on 127.0.0.1 only and end with the process."
+        description = "Kubernetes port forwards owned by this Ferris IDEA process, shared with the Containers window: `list`; `start` runs `kubectl port-forward <kind>/<name> <local>:<remote> --address 127.0.0.1` for a Pod, Service, Deployment, StatefulSet or DaemonSet and waits for kubectl's forwarding line; `stop` ends forward `id`. start defaults to dry_run=true and returns the command; starting and stopping for real need the `run` right and are logged. Forwards listen on 127.0.0.1 only and end with the process. Port defaults: remote_port defaults to the object's first TCP port, local_port to the same number when free and >= 1024, else a free one."
     )]
     pub(crate) async fn kubernetes_port_forward(
         &self,

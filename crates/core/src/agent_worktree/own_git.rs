@@ -361,11 +361,7 @@ impl Scratch {
             "ferris-idea-agent-objects-{}-{n}-{nanos}",
             std::process::id()
         ));
-        let mut b = std::fs::DirBuilder::new();
-        #[cfg(unix)]
-        std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
-        b.create(&dir)
-            .map_err(|e| format!("{}: {e}", dir.display()))?;
+        crate::private_fs::create_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         Ok(Self(dir))
     }
 }

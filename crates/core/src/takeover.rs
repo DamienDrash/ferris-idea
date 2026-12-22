@@ -204,8 +204,10 @@ fn leave_note(former: &Path, current: &Path, meta: &std::fs::Metadata) {
     #[cfg(not(unix))]
     {
         let _ = meta;
-        if std::fs::create_dir(former).is_ok() {
-            let _ = std::fs::write(former.join(NOTE_FILE), note(current));
+        if crate::private_fs::create_dir(former).is_ok()
+            && let Ok(mut f) = crate::private_fs::create_new(&former.join(NOTE_FILE))
+        {
+            let _ = std::io::Write::write_all(&mut f, note(current).as_bytes());
         }
     }
 }

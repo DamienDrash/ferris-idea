@@ -50,12 +50,11 @@ pub struct SetBookmarkArgs {
     pub path: String,
     /// 1-based line; it must exist in the file.
     pub line: usize,
-    /// One of 1-9, 0, A-Z (letters in either case); unique in the project. Omitted: kept as it
-    /// is; empty: removed.
+    /// 1-9, 0, A-Z, unique in the project. Omitted: kept; empty: removed.
     pub mnemonic: Option<String>,
     /// One line, at most 200 characters. Omitted: kept as it is; empty: removed.
     pub description: Option<String>,
-    /// Only return what would be saved (default true).
+    /// Dry run (default true).
     pub dry_run: Option<bool>,
 }
 
@@ -68,7 +67,7 @@ pub struct RemoveBookmarkArgs {
     pub line: Option<usize>,
     /// The bookmark's mnemonic, instead of `path` and `line`.
     pub mnemonic: Option<String>,
-    /// Only return what would be removed (default true).
+    /// Dry run (default true).
     pub dry_run: Option<bool>,
 }
 
@@ -123,7 +122,7 @@ fn bookmark_mnemonic(text: &str) -> Result<char, McpError> {
 #[tool_router(router = bookmark_router, vis = "pub(crate)")]
 impl IdeServer {
     #[tool(
-        description = "The line bookmarks of this workspace, newest first, as the editor's gutter, the Bookmarks popup and the Bookmarks tool window show them: `path` (workspace-relative), 1-based `line`, `mnemonic` (one of 1-9, 0, A-Z; unique in the project), `description`, `text` (the line's text on disk without the white space at its ends; null when the line is past the end of the file) and `missing: true` when the file is not there. They are kept in `.ferris-idea/bookmarks.toml`; an editor with unsaved changes may show a bookmark on another line until the file is saved."
+        description = "The line bookmarks of this workspace, newest first, as the editor's gutter, the Bookmarks popup and the Bookmarks tool window show them. They are kept in `.ferris-idea/bookmarks.toml`; an editor with unsaved changes may show a bookmark on another line until the file is saved. Fields: `path` (workspace-relative), 1-based `line`, `mnemonic` (one of 1-9, 0, A-Z; unique in the project), `description`, `text` (the line's text on disk without the white space at its ends; null when the line is past the end of the file) and `missing: true` when the file is not there."
     )]
     async fn bookmarks(&self) -> Result<CallToolResult, McpError> {
         use ferris_idea_core::bookmarks::{listed, load};
@@ -136,7 +135,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "The notifications of the running Ferris IDEA window of this workspace, as its Notifications tool window lists them: the notes its status bar showed (outcomes, hints and failures of actions), newest first, at most 100 kept while the window is open. Each has `text`, `kind` (`error` or `info`), `count` (how often it was shown in a row) and `time` (seconds since the Unix epoch of its last showing). `limit` (1-100, default 100) bounds the answer. Empty when no window serves this workspace. Reads and changes nothing."
+        description = "The notifications of the running Ferris IDEA window of this workspace, as its Notifications tool window lists them: status bar notes, newest first, at most 100 kept while the window is open. Each has `text`, `kind` (`error` or `info`), `count` (how often it was shown in a row) and `time` (seconds since the Unix epoch of its last showing). `limit` (1-100, default 100) bounds the answer. Empty when no window serves this workspace. Reads and changes nothing. The notes are those its status bar showed. Notes: outcomes, hints and failures of actions."
     )]
     async fn notifications(
         &self,
@@ -167,7 +166,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "TODO items of this workspace as the TODO tool window lists them: `todo` or `fixme` as a word, any case, inside a comment. `scope` `project` (own files only: no installed packages, build output or ignored files) or `file` with `path`. Returns `items` ordered by path and position (1-based line, column in characters) with `pattern` and `text` (to the line end, continued comment lines joined, cut after 300 characters), `truncated`, `files_not_read` and `files_not_checked` (file types whose comments cannot be told from code). Reads saved files; changes nothing."
+        description = "TODO items of this workspace as the TODO tool window lists them: `todo` or `fixme` as a word, any case, inside a comment. `scope` `project` (own files only: no installed packages, build output or ignored files) or `file` with `path`. Returns `items` ordered by path and position (1-based line, column in characters) with `pattern` and `text`, `truncated`, `files_not_read` and `files_not_checked` (file types whose comments cannot be told from code). Reads saved files; changes nothing. `text`: to the line end, continued comment lines joined, cut after 300 characters."
     )]
     async fn todo_items(
         &self,
@@ -356,7 +355,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Remove a bookmark of this workspace: the one on `line` (1-based) of `path`, or the one with `mnemonic`. Fails when there is none. dry_run defaults to true and returns the bookmark that would be removed; dry_run=false needs the `write` right and is logged. An open window shows the change within a second."
+        description = "Remove a bookmark of this workspace: the one on `line` (1-based) of `path`, or the one with `mnemonic`. Fails when there is none. Dry run by default: returns the bookmark that would be removed; dry_run=false needs the `write` right and is logged. An open window shows the change within a second."
     )]
     async fn remove_bookmark(
         &self,

@@ -1,6 +1,9 @@
 # SPEC-0383: Web client — the desktop window as far as the rendering spike carries, browser shortcuts caught, joining project rooms (M18.3)
 
-- **Version:** 1 · **Date:** 2026-12-16
+- **Version:** 3 · **Date:** 2026-12-21 (v3: behaviour 9b, signing in through an identity provider, with
+  AK-9; v2: behaviour 9a, signing in with a passkey, registering one
+  with an enrolment code, and signing out, with AK-8; behaviour 7 names the one cookie this uses; v1:
+  ROADMAP M18.3)
 - **Sources:** [ADR-0028](../adr/0028-web-client-rendering.md) (hybrid rendering, proposed),
   [M18_2_RENDERING_SPIKE.md](../research/M18_2_RENDERING_SPIKE.md) (stages 1 and 2, criteria
   K1–K11), [ADR-0027](../adr/0027-ui-driver-and-semantic-tree.md) (semantic tree),
@@ -70,12 +73,27 @@ IDE uses are not lost to the browser, and keys the browser keeps for itself neve
    is cleared at submit. Nothing is written to `localStorage`, `sessionStorage`, IndexedDB, cookies,
    the Cache API, the URL or the history, and nothing is logged to the console. There is no
    "remember me": a reload signs out. A link is never read from the address (fragment or query),
-   since an address can stay in the browser's history and sync. (rule 12, ADR-0025)
+   since an address can stay in the browser's history and sync. (rule 12, ADR-0025) **v2:** a
+   sign-in with a passkey (behaviour 9a) gives the browser the session cookie of SPEC-0385 behaviour
+   19, which no script can read; an owner credential or a room link never does. An enrolment code is
+   treated like the credential.
 8. Ticket and upgrade as SPEC-0325 v4 behaviour 11. Every refusal of the credential shows one
    sentence, the same for every reason; the page tells nothing more than the endpoint does.
 9. **Workspace.** `session.hello` names no project unless the person typed one; the server then
    picks the only workspace the credential may open (SPEC-0364). A guest never needs to know the
    server's folders. When the server serves several, its refusal is shown and the person names one.
+9a. **v2: Passkeys** (SPEC-0385 behaviours 11 to 15, 19, 22, 23). The sign-in page also has the
+   button "Sign in with a passkey" and the form "Register a passkey" with the enrolment code (a
+   password field without autocomplete, cleared at submit) and a name for the passkey. The button
+   runs the sign-in ceremony and buys the ticket with the session cookie alone. A dialog the person
+   cancels, a server without passkeys, too many attempts and a server that cannot record the attempt
+   are each said in one sentence; every other refusal is the one sentence of behaviour 8. A person
+   signed in so has the button "Sign out" beside the project's name: it ends the session on the
+   server, whose closing of the connection returns the page to the sign-in form (behaviour 13).
+9b. **v3: Identity providers** (SPEC-0385 behaviours 5, 6 and 52). When it opens, the page asks
+   `POST /auth/status`. Each provider gets a button "Sign in with <id>", which starts the sign-in and
+   leaves for the address the server answers. The callback opens the page again; as after a reload,
+   a live session then buys its ticket without another step. The page reads nothing from its address.
 
 ### Room
 
@@ -180,13 +198,19 @@ IDE uses are not lost to the browser, and keys the browser keeps for itself neve
   with a link, join, see the tree, open, type with another member's changes arriving, `Mod+S` saves
   without the browser's dialog, `Mod+Z` undoes only one's own change, a revoked link returns to
   sign-in with nothing of the project left.
+- **AK-8** (v2: 7, 9a) The client's own script, run against a stand-in for the browser: registering
+  sends the code once and clears its field, passes the options' bytes to the authenticator and its
+  answer back in base64url; signing in with a passkey asks for the ticket with an empty body and the
+  browser's own cookie; a server without passkeys is named as such.
+- **AK-9** (v3: 9b) The script shows one button per provider, leaves for the address the server
+  answers, says when the provider cannot be used, and enters at once with a live session.
 
 ## Out of scope
 
 Stage 2 (behaviour 2); sharing, roles and links from the browser (the desktop's Share dialog does
 it); comments, history, runs and terminals in the browser; search across files; syntax highlighting
-and diagnostics (from the backend, a later version); OIDC and passkeys (M18.6), so `organisation`
-links still need the owner credential in a browser; mobile browsers' on-screen keyboards beyond the
+and diagnostics (from the backend, a later version); `organisation` links of
+signed-in people (SPEC-0385 behaviour 26), which still need the owner credential in a browser; mobile browsers' on-screen keyboards beyond the
 text area's own behaviour.
 
 ## Known deviations from the reference

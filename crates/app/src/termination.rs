@@ -13,7 +13,40 @@ pub fn catch() -> std::io::Result<()> {
     catch_with(true)
 }
 
+/// [`catch`] on Windows: Ctrl+C, Ctrl+Break, the console being closed and the system shutting down
+/// ask the process to end.
+#[cfg(windows)]
+fn catch_with(deadline: bool) -> std::io::Result<()> {
+    use tokio::signal::windows::{ctrl_break, ctrl_c, ctrl_close, ctrl_shutdown};
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_io()
+        .build()?;
+    let (mut int, mut brk, mut close, mut down) = runtime.block_on(async {
+        Ok::<_, std::io::Error>((ctrl_c()?, ctrl_break()?, ctrl_close()?, ctrl_shutdown()?))
+    })?;
+    std::thread::Builder::new()
+        .name("termination".into())
+        .spawn(move || {
+            runtime.block_on(async {
+                loop {
+                    tokio::select! {
+                        _ = int.recv() => {}
+                        _ = brk.recv() => {}
+                        _ = close.recv() => {}
+                        _ = down.recv() => {}
+                    }
+                    REQUESTED.store(true, Ordering::SeqCst);
+                    if deadline {
+                        ferris_idea_core::arm_signal_deadline();
+                    }
+                }
+            });
+        })?;
+    Ok(())
+}
+
 /// [`catch`]; `deadline` false only reports, for the test that sends the signal to itself.
+#[cfg(unix)]
 fn catch_with(deadline: bool) -> std::io::Result<()> {
     use tokio::signal::unix::{SignalKind, signal};
     let runtime = tokio::runtime::Builder::new_current_thread()
@@ -52,7 +85,7 @@ pub fn requested() -> bool {
     REQUESTED.load(Ordering::SeqCst)
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 

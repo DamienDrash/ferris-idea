@@ -81,7 +81,7 @@ pub(crate) fn register(pid: u32) {
     let Some(dir) = REGISTRY.get() else {
         return;
     };
-    if private(dir).is_ok() {
+    if crate::private_fs::create_dir_all(dir).is_ok() {
         let _ = crate::write_atomic(&dir.join(pid.to_string()), "");
     }
 }
@@ -91,16 +91,6 @@ pub(crate) fn unregister(pid: u32) {
     if let Some(dir) = REGISTRY.get() {
         let _ = std::fs::remove_file(dir.join(pid.to_string()));
     }
-}
-
-fn private(dir: &Path) -> std::io::Result<()> {
-    std::fs::create_dir_all(dir)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
-    }
-    Ok(())
 }
 
 /// Why an MCP server started with `hosted` (the `--hosted` argument) and the list in `registry`

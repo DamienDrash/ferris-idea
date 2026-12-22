@@ -61,12 +61,35 @@ targets:
         CODE_SIGN_IDENTITY: "-"
         DEVELOPMENT_TEAM: ""
         EXCLUDED_ARCHS[sdk=iphonesimulator*]: x86_64
+  # Unit tests inside the app, for what no tap can show.
+  FerrisIDEATests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: FerrisIDEATests
+    dependencies:
+      - target: FerrisIDEAMobile
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.ferrisidea.mobile.tests
+        # The app's product is not named like its target.
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/FerrisIDEA.app/FerrisIDEA"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+        GENERATE_INFOPLIST_FILE: YES
+        ASSETCATALOG_COMPILER_APPICON_NAME: ""
+        SWIFT_VERSION: "5.0"
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGN_IDENTITY: "-"
+        DEVELOPMENT_TEAM: ""
+        EXCLUDED_ARCHS[sdk=iphonesimulator*]: x86_64
 schemes:
   FerrisIDEAMobile:
     build:
       targets:
         FerrisIDEAMobile: all
+        FerrisIDEATests: [test]
         FerrisIDEAUITests: [test]
     test:
       targets:
+        - FerrisIDEATests
         - FerrisIDEAUITests

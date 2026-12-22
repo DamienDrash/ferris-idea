@@ -33,7 +33,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
@@ -56,35 +55,25 @@ internal fun EditorScreen(model: AppModel, project: RemoteProject, path: String,
     val scope = rememberCoroutineScope()
     var editor by remember(project, path) { mutableStateOf<RemoteEditor?>(null) }
     var readOnly by remember(project, path) { mutableStateOf(true) }
-    var text by remember(project, path) { mutableStateOf("") }
-    var sent by remember(project, path) { mutableStateOf("") }
+    val typed =
+        remember(project, path) {
+            // The core returns the text merged with what others wrote meanwhile.
+            TypedText { base, now -> editor?.let { e -> model.run { e.typeText(base, now) } } }
+        }
     var other by remember(project, path) { mutableStateOf<String?>(null) }
     var modified by remember(project, path) { mutableStateOf(false) }
     var conflict by remember(project, path) { mutableStateOf(false) }
     var leaving by remember(project, path) { mutableStateOf(false) }
     var showingProblems by remember(project, path) { mutableStateOf(false) }
 
-    fun show(now: String) {
-        sent = now
-        text = now
-    }
-
-    suspend fun flush() {
-        val e = editor ?: return
-        if (text == sent) return
-        val typed = text
-        sent = typed
-        val merged = model.run { e.setText(typed) } ?: return
-        if (merged != typed && text == typed) show(merged)
-    }
-
     suspend fun save(overwrite: Boolean): Boolean {
-        flush()
+        if (!typed.flush()) return false
         val e = editor ?: return false
         when (model.run { e.save(overwrite) }) {
             SaveOutcome.SAVED -> {
-                if (overwrite) model.run { e.text() }?.let(::show)
-                modified = false
+                if (overwrite) model.run { e.text() }?.let { if (!typed.pending) typed.show(it) }
+                // Something may have been typed while the file was written.
+                modified = typed.pending
                 return true
             }
             SaveOutcome.CONFLICT -> conflict = true
@@ -94,9 +83,9 @@ internal fun EditorScreen(model: AppModel, project: RemoteProject, path: String,
     }
 
     suspend fun step(undo: Boolean) {
-        flush()
+        if (!typed.flush()) return
         val e = editor ?: return
-        model.run { if (undo) e.undo() else e.redo() }?.let(::show)
+        model.run { if (undo) e.undo() else e.redo() }?.let(typed::show)
         modified = model.run { e.isModified() } ?: modified
     }
 
@@ -106,7 +95,7 @@ internal fun EditorScreen(model: AppModel, project: RemoteProject, path: String,
             val shown = withContext(Dispatchers.IO) { opened.text() }
             readOnly = opened.isReadOnly()
             editor = opened
-            show(shown)
+            typed.show(shown)
             if (withContext(Dispatchers.IO) { opened.hasLocalVersion() }) {
                 modified = true
                 conflict = true
@@ -117,16 +106,18 @@ internal fun EditorScreen(model: AppModel, project: RemoteProject, path: String,
             model.error = describe(e)
         }
     }
-    LaunchedEffect(text) {
-        if (text == sent || editor == null) return@LaunchedEffect
+    LaunchedEffect(typed.text) {
+        if (!typed.pending || editor == null) return@LaunchedEffect
         modified = true
         delay(500)
-        flush()
+        typed.flush()
     }
     DisposableEffect(project, path) {
-        model.leaveEditor = { if (modified) { leaving = true; false } else true }
+        model.handOver = { typed.flush() }
+        model.leaveEditor = { if (modified || typed.pending) { leaving = true; false } else true }
         onDispose {
             model.leaveEditor = null
+            model.handOver = null
             editor?.let { e -> Thread { runCatching { e.closeDocument(); e.close() } }.start() }
         }
     }
@@ -149,9 +140,9 @@ internal fun EditorScreen(model: AppModel, project: RemoteProject, path: String,
         ErrorText(model)
         if (editor != null && !readOnly) {
             OutlinedTextField(
-                text,
-                { text = it },
-                textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                typed.text,
+                { typed.text = it },
+                textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = Mono),
                 keyboardOptions =
                     KeyboardOptions(
                         capitalization = KeyboardCapitalization.None,
@@ -162,8 +153,8 @@ internal fun EditorScreen(model: AppModel, project: RemoteProject, path: String,
         } else {
             SelectionContainer {
                 Text(
-                    other ?: text,
-                    fontFamily = FontFamily.Monospace,
+                    other ?: typed.text,
+                    fontFamily = Mono,
                     style = MaterialTheme.typography.bodySmall,
                     modifier =
                         Modifier.fillMaxSize()
@@ -191,7 +182,7 @@ internal fun EditorScreen(model: AppModel, project: RemoteProject, path: String,
                             scope.launch {
                                 val e = editor ?: return@launch
                                 model.run { e.reload() }?.let {
-                                    show(it.text)
+                                    typed.show(it.text)
                                     if (it.othersUnsaved) {
                                         model.notice = "Another window has unsaved changes in $path; they stay."
                                     }
@@ -276,7 +267,7 @@ internal fun SearchScreen(model: AppModel, s: Screen.Files) {
                                 .padding(horizontal = 16.dp, vertical = 8.dp)
                         ) {
                             Text("${file.path}:${m.line}", style = MaterialTheme.typography.bodySmall)
-                            Text(m.text.trim(), fontFamily = FontFamily.Monospace, maxLines = 2)
+                            Text(m.text.trim(), fontFamily = Mono, maxLines = 2)
                         }
                         HorizontalDivider()
                     }
@@ -351,7 +342,7 @@ internal fun RunScreen(model: AppModel, project: RemoteProject) {
             SelectionContainer {
                 Text(
                     output,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = Mono,
                     style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.fillMaxWidth().padding(16.dp),
                 )
@@ -380,7 +371,7 @@ internal fun GitScreen(model: AppModel, project: RemoteProject) {
             if (st.files.isEmpty()) Text("No changes", modifier = Modifier.padding(horizontal = 16.dp))
             for (f in st.files) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
-                    Text(f.path, fontFamily = FontFamily.Monospace, modifier = Modifier.weight(1f))
+                    Text(f.path, fontFamily = Mono, modifier = Modifier.weight(1f))
                     Text(listOfNotNull(f.staged, f.unstaged).joinToString(" / "))
                 }
             }

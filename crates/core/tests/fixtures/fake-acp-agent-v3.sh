@@ -2,7 +2,8 @@
 # A fake ACP agent for SPEC-0348 v3 (modes, models, signing in, MCP servers): no model, no
 # network, no credentials. The session opens only after `authenticate` with method `browser`;
 # then it offers the modes `ask` and `code` and the models `small` and `large`, reports whether
-# the host passed an MCP server named `ferris-idea`, and echoes prompts.
+# the host passed an MCP server named `ferris-idea`, and echoes prompts. The prompt `which-model`
+# sends the models notice of the Claude Agent's adapter (SPEC-0368 behaviour 30).
 
 say() {
   printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"%s"}}}}\n' "$1"
@@ -40,6 +41,12 @@ while IFS= read -r line; do
       ;;
     *'"method":"session/prompt"'*)
       text=$(printf '%s' "$line" | sed -n 's/.*"text":"\([^"]*\)".*/\1/p')
+      if [ "$text" = "which-model" ]; then
+        # The models notice of the Claude Agent's adapter (SPEC-0368 behaviour 30): another
+        # session's first, then this session's with a control code in its header.
+        printf '{"jsonrpc":"2.0","method":"_ferris-idea/model","params":{"sessionId":"s9","modelChosen":"x","modelUsed":"y","header":"other","warning":false}}\n'
+        printf '{"jsonrpc":"2.0","method":"_ferris-idea/model","params":{"sessionId":"s1","modelChosen":"large","modelUsed":"large-2","header":"\\u001b[31mlarge-2 · chosen: large","warning":true}}\n'
+      fi
       say "echo: $text"
       printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}\n' "$id"
       ;;

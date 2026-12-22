@@ -774,7 +774,16 @@ pub fn write_atomic_keeping_mode(path: &Path, bytes: &[u8]) -> std::io::Result<(
         // Private until it has the old file's bits.
         options.mode(0o600);
     }
-    let written = options.open(&tmp).and_then(|mut file| {
+    #[cfg(unix)]
+    let created = options.open(&tmp);
+    // Elsewhere a new file takes its folder's access list, which may be wider than the file's own.
+    #[cfg(not(unix))]
+    let created = match crate::private_fs::is_owner_only(path) {
+        Ok(true) => crate::private_fs::create_new(&tmp),
+        Ok(false) => options.open(&tmp),
+        Err(e) => Err(e),
+    };
+    let written = created.and_then(|mut file| {
         file.write_all(bytes)?;
         file.set_permissions(permissions)?;
         file.sync_all()?;

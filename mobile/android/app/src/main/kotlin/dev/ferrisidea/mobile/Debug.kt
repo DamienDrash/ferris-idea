@@ -22,7 +22,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import kotlin.coroutines.cancellation.CancellationException
@@ -158,7 +157,7 @@ internal fun DebugScreen(model: AppModel, project: RemoteProject) {
             Text("Stack", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(16.dp))
             for (f in s.frames) {
                 Column(Modifier.fillMaxWidth().clickable { scope.launch { show(f.id) } }.padding(horizontal = 16.dp, vertical = 4.dp)) {
-                    Text(f.name, fontFamily = FontFamily.Monospace)
+                    Text(f.name, fontFamily = Mono)
                     Text("${f.path ?: f.hostPath ?: "?"}:${f.line}", style = MaterialTheme.typography.bodySmall)
                 }
             }
@@ -169,7 +168,7 @@ internal fun DebugScreen(model: AppModel, project: RemoteProject) {
         }
         if (output.isNotEmpty()) {
             Text("Output", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(16.dp))
-            Text(output, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall,
+            Text(output, fontFamily = Mono, style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.padding(horizontal = 16.dp))
         }
     }
@@ -190,9 +189,9 @@ private fun VariableItem(model: AppModel, debug: RemoteDebug, v: Variable, depth
         Text(
             (if (v.reference > 0) (if (members == null) "▸ " else "▾ ") else "") + v.name +
                 (v.typeName?.let { "  $it" } ?: ""),
-            fontFamily = FontFamily.Monospace,
+            fontFamily = Mono,
         )
-        Text(v.value, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall, maxLines = 4)
+        Text(v.value, fontFamily = Mono, style = MaterialTheme.typography.bodySmall, maxLines = 4)
     }
     members?.forEach { VariableItem(model, debug, it, depth + 1) }
 }

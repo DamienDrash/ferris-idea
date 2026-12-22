@@ -31,6 +31,7 @@ use zeroize::Zeroizing;
 mod debug;
 mod editor;
 mod git;
+mod highlight;
 mod history;
 mod local;
 mod local_db;
@@ -47,6 +48,7 @@ pub use debug::{
 };
 pub use editor::{ReloadOutcome, RemoteEditor, SaveOutcome};
 pub use git::{GitBranch, GitBranches, GitOutcome};
+pub use highlight::{HIGHLIGHT_MAX_BYTES, HighlightKind, HighlightRun, Highlighter};
 pub use history::{HISTORY_BYTES, HISTORY_VERSIONS, HistoryEntry, HistoryReason};
 pub use local::{LOCAL_SEARCH_FILES, LOCAL_SEARCH_MATCHES, LocalProject, open_local_project};
 pub use local_db::{

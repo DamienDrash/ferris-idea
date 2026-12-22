@@ -39,7 +39,7 @@ pub(crate) const TOOL_CONTENT: &[(&str, &[S])] = &[
 pub struct ProfileRunArgs {
     /// Name of the run configuration in `.ferris-idea/run.toml`.
     pub name: String,
-    /// Only return what would run (default true).
+    /// Dry run (default true).
     pub dry_run: Option<bool>,
     /// `cpu` (default) or `memory` (SPEC-0250).
     pub kind: Option<String>,
@@ -62,7 +62,7 @@ pub struct ProfileAttachArgs {
     pub seconds: Option<u64>,
     /// `cpu` (default, sampling) or `memory` (heap snapshot, macOS).
     pub kind: Option<String>,
-    /// Only return what would run (default true).
+    /// Dry run (default true).
     pub dry_run: Option<bool>,
     /// Project code only (default false).
     pub only_project: Option<bool>,
@@ -89,7 +89,7 @@ fn profile_kind(kind: Option<&str>) -> Result<ferris_idea_profiler::Kind, McpErr
 /// Arguments of `profile_last`.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct ProfileLastArgs {
-    /// Smallest share of the run a call tree node must have, in percent (default 1).
+    /// Smallest share of a call tree node in percent (default 1).
     pub min_percent: Option<f64>,
     /// Deepest call tree level returned (default 16, at most 64).
     pub max_depth: Option<usize>,
@@ -294,7 +294,7 @@ fn profile_json(run: &ferris_idea_profiler::ProfileRun, shape: &ProfileShape) ->
 #[tool_router(router = profile_router, vis = "pub(crate)")]
 impl IdeServer {
     #[tool(
-        description = "Profile a run configuration from `.ferris-idea/run.toml` for CPU (default) or memory: after its before-launch configurations it runs once under a profiler (cProfile/tracemalloc for Python, JDK Flight Recorder for Java, `sample`/`leaks` on macOS, `perf`/Massif on Linux; Java memory refused). Dry run by default: returns profiler and command. dry_run=false needs the `run` right, runs within the configuration's timeout and returns exit code, duration, the 25 hottest functions by self cost and the call tree (nodes of at least 1 %); nodes carry `in_project`. Java profiles also have `time: total` (wall time, waits included), a `timeline` per thread and, with `events: true`, the recording's events (GC, sleeps, waits, I/O, threads). Kept in `.ferris-idea/profiles/`, shown in the Profiler tool window, logged in the agent log."
+        description = "Profile a run configuration from `.ferris-idea/run.toml` for CPU (default) or memory: after its before-launch configurations it runs once under a profiler (cProfile/tracemalloc for Python, JDK Flight Recorder for Java, `sample`/`leaks` on macOS, `perf`/Massif on Linux; Java memory refused). Dry run by default: returns profiler and command. dry_run=false needs the `run` right, runs within the configuration's timeout. Java profiles also have `time: total` (wall time, waits included), a `timeline` per thread and, with `events: true`, the recording's events (GC, sleeps, waits, I/O, threads). Kept in `.ferris-idea/profiles/`, shown in the Profiler tool window, logged in the agent log. It returns exit code, duration, the 25 hottest functions by self cost and the call tree (nodes of at least 1 %); nodes carry `in_project`."
     )]
     async fn profile_run(
         &self,
@@ -383,7 +383,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "The workspace's last profile (CPU, memory or attached, from the Profiler tool window, `profile_run` or `profile_attach`), read from `.ferris-idea/profiles/last.json` without running anything: engine, unit (samples = milliseconds, or seconds), command, exit code, duration, notes, the 25 hottest functions by self cost with file and line, and the pruned call tree. Nodes carry `in_project`; `only_project` and `file` narrow to the project's code and add per-line costs; for Java profiles `time: total` counts wall time and `events: true` adds the recording's events next to the per-thread `timeline`."
+        description = "The workspace's last profile, read from `.ferris-idea/profiles/last.json` without running anything. Nodes carry `in_project`; `only_project` and `file` narrow to the project's code and add per-line costs; for Java profiles `time: total` counts wall time and `events: true` adds the recording's events next to the per-thread `timeline`. Fields: engine, unit (samples = milliseconds, or seconds), command, exit code, duration, notes, the 25 hottest functions by self cost with file and line, and the pruned call tree. From: CPU, memory or attached, from the Profiler tool window, `profile_run` or `profile_attach`."
     )]
     async fn profile_last(
         &self,
@@ -445,7 +445,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Attach the profiler to one of the user's running processes without restarting it: `cpu` samples from outside (macOS `sample`, Linux `perf`), `memory` takes a heap snapshot by class (macOS `heap`). Nothing is loaded into the process; JetBrains IDEs are refused. Dry run by default: returns tool and command. dry_run=false needs the `run` right, is logged, keeps the profile in `.ferris-idea/profiles/` and returns it as `profile_run` does."
+        description = "Attach the profiler to one of the user's running processes without restarting it: `cpu` samples from outside, `memory` takes a heap snapshot by class (macOS `heap`). Nothing is loaded into the process; JetBrains IDEs are refused. Dry run by default: returns tool and command. dry_run=false needs the `run` right, is logged, keeps the profile in `.ferris-idea/profiles/` and returns it as `profile_run` does. cpu: macOS `sample`, Linux `perf`."
     )]
     async fn profile_attach(
         &self,

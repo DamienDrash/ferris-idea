@@ -152,7 +152,7 @@ pub struct KnowledgeImportArgs {
     pub connection: Option<String>,
     /// schemas: the schema (default the connection's current one).
     pub schema: Option<String>,
-    /// Only preview (default true).
+    /// Dry run (default true).
     pub dry_run: Option<bool>,
 }
 
@@ -160,7 +160,7 @@ pub struct KnowledgeImportArgs {
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct KnowledgeWriteArgs {
-    /// The record to change; label, text, properties and validity are kept when left out.
+    /// The record to change; what is left out is kept.
     pub id: Option<String>,
     /// Kind of a new node.
     pub kind: Option<String>,
@@ -195,7 +195,7 @@ pub struct KnowledgeWriteArgs {
     /// At most 20 paths with lines, commits, tests, record ids or URLs.
     #[serde(default)]
     pub evidence: Vec<String>,
-    /// Only preview (default true).
+    /// Dry run (default true).
     pub dry_run: Option<bool>,
 }
 
@@ -207,7 +207,7 @@ pub struct KnowledgeRetractArgs {
     pub id: String,
     /// Why (at most 300 characters).
     pub reason: String,
-    /// Only preview (default true).
+    /// Dry run (default true).
     pub dry_run: Option<bool>,
 }
 
@@ -396,7 +396,7 @@ fn some(list: &[String]) -> Value {
 #[tool_router(router = knowledge_router, vis = "pub(crate)")]
 impl IdeServer {
     #[tool(
-        description = "Read one knowledge graph record: `id` (n<k> node, e<k> edge), or a node's `kind` and `key`. Each has provenance, version, validity, retraction and trust (level, basis, evidence, `stale_evidence`). Needs no right."
+        description = "Read one knowledge graph record: `id` (n<k> node, e<k> edge), or a node's `kind` and `key`. Each has provenance, version, validity, retraction and trust. Needs no right. Trust fields: level, basis, evidence, `stale_evidence`."
     )]
     async fn knowledge_get(
         &self,
@@ -789,7 +789,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Import an analysis into the knowledge graph as that tool, `checked` with its evidence: `project_model` (modules, dependencies, members), `git_history` (the newest `limit` commits and the files they change; ends nothing) `symbols` (files, their classes, functions and methods, and nesting), `tests` (the tests of the run markers and the files they test) or `schemas` (a `connection`'s `schema`: tables, views, foreign keys; needs read-schema). A batch over the node bound is refused whole; secret-named files never enter. Changes or ends only what this analysis wrote earlier; the person's and agents' records are kept. Dry run by default; dry_run=false needs the `write` right."
+        description = "Import an analysis into the knowledge graph as that tool, `checked` with its evidence: `project_model` (modules, dependencies, members), `git_history` (the newest `limit` commits and the files they change; ends nothing) `symbols`, `tests` or `schemas` (a `connection`'s `schema`: tables, views, foreign keys; needs read-schema). A batch over the node bound is refused whole; secret-named files never enter. Changes or ends only what this analysis wrote earlier; the person's and agents' records are kept. Dry run by default; dry_run=false needs the `write` right. Symbols: files, their classes, functions and methods, and nesting. Tests: the tests of the run markers and the files they test."
     )]
     async fn knowledge_import(
         &self,

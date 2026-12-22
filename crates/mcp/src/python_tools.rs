@@ -6,7 +6,7 @@ use crate::*;
 #[tool_router(router = python_router, vis = "pub(crate)")]
 impl IdeServer {
     #[tool(
-        description = "Python interpreters for the workspace without starting any of them: virtual environments in the project, the active VIRTUAL_ENV/CONDA_PREFIX environment, pyenv versions and interpreters on PATH, with version and kind; which one is selected and why; whether it satisfies `requires-python`; installed packages of the selected environment; declared dependencies that are missing or have a non-matching version; test framework and a suggested test run configuration."
+        description = "Python interpreters for the workspace without starting any of them. Fields: virtual environments in the project, the active VIRTUAL_ENV/CONDA_PREFIX environment, pyenv versions and interpreters on PATH, with version and kind; which one is selected and why; whether it satisfies `requires-python`; installed packages of the selected environment; declared dependencies that are missing or have a non-matching version; test framework and a suggested test run configuration."
     )]
     pub(crate) async fn python_environments(
         &self,
@@ -45,7 +45,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Choose the workspace's Python interpreter as the status bar chooser does: saved in `.ferris-idea/python.toml` (workspace-relative inside the workspace) and used by python_environments, the Python Packages window and new installs. Omit `interpreter` to return to the automatic choice. dry_run defaults to true and only reports what would be saved and which interpreter would then be selected."
+        description = "Choose the workspace's Python interpreter as the status bar chooser does: saved in `.ferris-idea/python.toml` and used by python_environments, the Python Packages window and new installs. Omit `interpreter` to return to the automatic choice. Dry run by default: only reports what would be saved and which interpreter would then be selected. Saved path: workspace-relative inside the workspace."
     )]
     pub(crate) async fn python_select_interpreter(
         &self,
@@ -101,7 +101,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "The Python language server (pyright or basedpyright) of the workspace and the interpreter it resolves imports with: server program and path (or why there is none), the selected interpreter and why, the settings answered to the server's `workspace/configuration` (`python.pythonPath`), and whether `pyrightconfig.json` or `[tool.pyright]` names an environment (then that file decides). `apply: true` sends the settings to running servers with `workspace/didChangeConfiguration` and reports how many got them."
+        description = "The Python language server (pyright or basedpyright) of the workspace and the interpreter it resolves imports with. `apply: true` sends the settings to running servers with `workspace/didChangeConfiguration` and reports how many got them. Fields: server program and path (or why there is none), the selected interpreter and why, the settings answered to the server's `workspace/configuration` (`python.pythonPath`), and whether `pyrightconfig.json` or `[tool.pyright]` names an environment (then that file decides)."
     )]
     pub(crate) async fn python_language_server(
         &self,
@@ -162,7 +162,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Details of one PyPI package: summary, latest version, requires-python, home page, versions newest first (pre-releases marked), the version installed in the selected environment, and the exact install command for `version` or the latest (uv, Poetry or pip as the project and environment dictate; `notes` explains substitutions). `install: true` runs it (needs the `run` right; logged). Shared system/pyenv interpreters are refused. Needs the `http` right."
+        description = "Details of one PyPI package, and the exact install command for `version` or the latest. `install: true` runs it (needs the `run` right; logged). Shared system/pyenv interpreters are refused. Needs the `http` right. Fields: summary, latest version, requires-python, home page, versions newest first (pre-releases marked), the version installed in the selected environment. Installer: uv, Poetry or pip as the project and environment dictate; `notes` explains substitutions."
     )]
     pub(crate) async fn python_package_info(
         &self,
@@ -226,7 +226,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Create a Python virtual environment in the workspace (`<base> -m venv <path>`, path default `.venv`) from the selected interpreter or its base, and choose it. dry_run defaults to true and returns the command; dry_run=false runs it (needs the `run` right), saves the new interpreter as the workspace's choice and returns the outcome. An existing folder is refused. Logged."
+        description = "Create a Python virtual environment in the workspace (`<base> -m venv <path>`, path default `.venv`) from the selected interpreter or its base, and choose it. Dry run by default: returns the command; dry_run=false runs it (needs the `run` right), saves the new interpreter as the workspace's choice and returns the outcome. An existing folder is refused. Logged."
     )]
     pub(crate) async fn python_create_venv(
         &self,
@@ -282,7 +282,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Install Python packages into the selected virtual environment (no shell), using uv when the project or environment uses it and uv is on PATH, else pip; `installer` and `notes` say which and why. Without `packages` and `imports`, installs every unsatisfied declared dependency. `imports` maps unresolved import names to distributions (e.g. `yaml` to PyYAML). System or pyenv interpreters are refused. Dry run unless `dry_run` false: returns `would_run`; a real run needs the `run` right and returns exit code and last output lines. Logged."
+        description = "Install Python packages into the selected virtual environment (no shell). Without `packages` and `imports`, installs every unsatisfied declared dependency. `imports` maps unresolved import names to distributions (e.g. `yaml` to PyYAML). System or pyenv interpreters are refused. Dry run unless `dry_run` false: returns `would_run`; a real run needs the `run` right. Logged. Installer: using uv when the project or environment uses it and uv is on PATH, else pip; `installer` and `notes` say which and why. It returns exit code and last output lines."
     )]
     pub(crate) async fn python_install_packages(
         &self,

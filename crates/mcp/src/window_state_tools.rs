@@ -61,7 +61,7 @@ pub struct EditorTabsArgs {
     /// The group to act in, by its `id` from `list` (default: the group with the focus).
     #[serde(default)]
     pub group: Option<usize>,
-    /// The tab's file, workspace-relative or absolute (default: the group's active tab).
+    /// The tab's file (default: the group's active tab).
     #[serde(default)]
     pub path: Option<String>,
     /// For `move_to_group`: the target group (default: the next group in reading order).
@@ -97,7 +97,7 @@ pub struct FileOperationUndoArgs {
 /// Arguments of `ui_tooltips` (`SPEC-0294` behaviour 10).
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct UiTooltipsArgs {
-    /// Only controls whose name contains this text (e.g. `debug-`, `stripe-`, `gutter-`).
+    /// Only controls whose name contains this (e.g. `debug-`).
     pub control: Option<String>,
 }
 
@@ -203,7 +203,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Undo and redo of Project-tree file operations in the running window (New, Rename, Paste, Delete). `list` (default, no right) returns the next `undo` and `redo` steps with label, kind and paths. `undo` and `redo` skip the window's question, need the `write` right and are logged. A step is refused without touching anything when its items changed on disk, its target is taken or gone, an editor has unsaved changes, or the kept copy differs. Deleted items return only from `.ferris-idea/history/undo` (up to 64 MiB) to their old path. File tools (`create_file`, `delete_file`, ...) are not in this history. Window over HTTP only."
+        description = "Undo and redo of Project-tree file operations in the running window (New, Rename, Paste, Delete). `list` (default, no right) returns the next `undo` and `redo` steps. `undo` and `redo` skip the window's question, need the `write` right and are logged. A step is refused without touching anything when its items changed on disk, its target is taken or gone, an editor has unsaved changes, or the kept copy differs. Deleted items return only from `.ferris-idea/history/undo` (up to 64 MiB) to their old path. File tools (`create_file`, `delete_file`, ...) are not in this history. Window over HTTP only. Steps: with label, kind and paths."
     )]
     async fn file_operation_undo(
         &self,
@@ -253,7 +253,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "The tooltips of the running Ferris IDEA window: `shown` is the tooltip on screen now (its `text` with title, shortcut of the keymap in use and detail lines, its box `x`, `y`, `width`, `height` in window coordinates, the `pointer` position and the `window` size) or null; `controls` lists every control drawn with a tooltip by `name` (element id: `debug-rerun`, `stripe-project`, `tab-0`, `gutter-breakpoint-12`, `status-caret`…) with its `text`. `control` keeps only names containing it. Read-only, needs no right. Served by the window over HTTP; a server without a window (stdio) cannot see it."
+        description = "The tooltips of the running Ferris IDEA window: `shown` is the tooltip on screen now or null; `controls` lists every control drawn with a tooltip by `name` with its `text`. `control` keeps only names containing it. Read-only, needs no right. Served by the window over HTTP; a server without a window (stdio) cannot see it. Shown fields: its `text` with title, shortcut of the keymap in use and detail lines, its box `x`, `y`, `width`, `height` in window coordinates, the `pointer` position and the `window` size. Names: element id: `debug-rerun`, `stripe-project`, `tab-0`, `gutter-breakpoint-12`, `status-caret`…."
     )]
     async fn ui_tooltips(
         &self,

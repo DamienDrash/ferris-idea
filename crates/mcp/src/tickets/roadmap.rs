@@ -31,7 +31,7 @@ pub(crate) const TOOL_CONTENT: &[(&str, &[crate::untrusted::Source])] =
 #[tool_router(router = ticket_roadmap_router, vis = "pub(crate)")]
 impl IdeServer {
     #[tool(
-        description = "Roadmap of this workspace's tickets (SPEC-0352 v7): `epics` with start and finish (exclusive) and their source (own dates or children in the Gantt schedule), children, done, points, progress, late_by; `milestones` with day and late_by; `unscheduled` epics. `show_closed` adds done and cancelled ones. Filters as ticket_scrum. Needs no right."
+        description = "Roadmap of this workspace's tickets (SPEC-0352 v7). `show_closed` adds done and cancelled ones. Filters as ticket_scrum. Needs no right. Fields: `epics` with start and finish (exclusive) and their source (own dates or children in the Gantt schedule), children, done, points, progress, late_by; `milestones` with day and late_by; `unscheduled` epics."
     )]
     async fn ticket_roadmap(
         &self,

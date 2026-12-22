@@ -136,7 +136,7 @@ pub fn font_choices(installed: &[String], current: &str) -> Vec<String> {
 /// back to a system monospace font). The bundled font is also the toolkit's last resort for all
 /// text, so a system without any font draws the window instead of stopping (`SPEC-0060` v14
 /// behaviour 7).
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub fn register(cx: &mut gpui::App) -> bool {
     let added = cx
         .text_system()

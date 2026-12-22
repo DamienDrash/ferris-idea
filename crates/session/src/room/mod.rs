@@ -274,7 +274,8 @@ pub(crate) enum Out {
     Notify(SessionHandle, &'static str, Value),
     End(String, &'static str),
     Journal(String),
-    Meta(String),
+    /// The room's metadata with its generation: an older one never overwrites a newer one.
+    Meta(u64, String),
     Rewrite(String),
 }
 
@@ -366,9 +367,20 @@ impl Room {
     }
 
     fn save_meta(&mut self) {
-        if let Ok(text) = serde_json::to_string(&self.meta) {
-            self.out.push(Out::Meta(text));
+        if let Some((generation, text)) = self.meta_snapshot() {
+            self.out.push(Out::Meta(generation, text));
         }
+    }
+
+    /// The metadata as written to `room.json`, with a generation that grows with every snapshot,
+    /// so the order of the writes never matters.
+    fn meta_snapshot(&self) -> Option<(u64, String)> {
+        static GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let text = serde_json::to_string(&self.meta).ok()?;
+        Some((
+            GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1,
+            text,
+        ))
     }
 
     fn next_group(&mut self) -> u64 {

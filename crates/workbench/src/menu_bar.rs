@@ -335,9 +335,9 @@ pub fn install(cx: &mut App) {
     }
     cx.bind_keys(bindings);
     // Asks first when files are unsaved (SPEC-0261).
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
     cx.on_action(|_: &QuitIde, cx| crate::WorkbenchView::quit(cx));
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
     cx.on_action(|_: &QuitIde, cx| cx.quit());
     set_menus(cx);
 }
@@ -556,6 +556,7 @@ mod tests {
             include_str!("workbench_keymap_eleventh.rs"),
             include_str!("workbench_keymap_thirteenth.rs"),
             include_str!("workbench_tabs.rs"),
+            include_str!("workbench_vcs.rs"),
             include_str!("tabs.rs"),
             include_str!("editor_view.rs"),
             include_str!("../../editor/src/commands.rs"),

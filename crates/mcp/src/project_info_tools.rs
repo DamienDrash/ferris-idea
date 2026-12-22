@@ -82,9 +82,9 @@ pub(crate) const TOOL_CONTENT: &[(&str, &[S])] = &[
 /// Arguments of `endpoints`.
 #[derive(Debug, Default, Deserialize, schemars::JsonSchema)]
 pub struct EndpointsArgs {
-    /// Only the endpoints matching this text, best first: a part of the path (`orders`,
-    /// `api/ord`), a handler name, or an HTTP method, a space and the text (`GET users`; `POST `
-    /// alone lists every endpoint of that method). All endpoints when absent or empty.
+    /// Part of the path, a handler name, or an HTTP method, a space and the text (`GET users`); all
+    /// when absent or empty. `POST ` alone lists every endpoint of that method, best matches come
+    /// first.
     #[serde(default)]
     pub query: Option<String>,
 }
@@ -94,7 +94,7 @@ pub struct EndpointsArgs {
 pub struct AddIdeaDataSourceArgs {
     /// The data source's `name` as `idea_project` lists it under `data_sources`.
     pub name: String,
-    /// Only answer the connection that would be added (default true).
+    /// Dry run (default true).
     #[serde(default)]
     pub dry_run: Option<bool>,
 }
@@ -102,21 +102,18 @@ pub struct AddIdeaDataSourceArgs {
 /// Arguments of `spring_beans` (`SPEC-0115` v5).
 #[derive(Debug, Default, Deserialize, schemars::JsonSchema)]
 pub struct SpringBeansArgs {
-    /// Workspace-relative Java file: also return its gutter marks (`marks`) and the resolved
-    /// configuration values shown in place of its `${…}` placeholders (`values`).
+    /// Java file: also return its gutter `marks` and the `values` of its `${…}` placeholders.
     pub path: Option<String>,
-    /// Name of a bean: also return what it needs (`dependencies`) and what needs it
-    /// (`dependents`).
+    /// Bean name: also return its `dependencies` and `dependents`.
     pub bean: Option<String>,
 }
 
 /// Arguments of `config_key` (`SPEC-0115` v5 behaviour 12).
 #[derive(Debug, Default, Deserialize, schemars::JsonSchema)]
 pub struct ConfigKeyArgs {
-    /// The configuration key, as a `@Value` placeholder would name it (`shop.max-items`).
+    /// The configuration key (`shop.max-items`).
     pub key: Option<String>,
-    /// Instead of `key`: a workspace-relative Java or configuration file, with `line` and
-    /// `column` of a place inside the key.
+    /// Instead of `key`: a Java or configuration file, with `line` and `column` in the key.
     pub path: Option<String>,
     /// 0-based line of the place in `path`.
     pub line: Option<u64>,
@@ -127,11 +124,11 @@ pub struct ConfigKeyArgs {
 /// Arguments of `local_history` and `restore_local_revision`.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct LocalHistoryArgs {
-    /// Workspace-relative file path (the file may no longer exist).
+    /// Workspace-relative path (the file may no longer exist).
     pub path: String,
     /// Revision id: whose content to return (`local_history`) or to restore.
     pub revision: Option<usize>,
-    /// Only report what a restore would write (default true; `restore_local_revision` only).
+    /// Dry run (default true; `restore_local_revision` only).
     pub dry_run: Option<bool>,
 }
 
@@ -150,12 +147,12 @@ pub struct ParseTestReportArgs {
 pub struct HttpRequestsArgs {
     /// Workspace-relative `.http` file.
     pub path: String,
-    /// Environment variables used where the file defines none, e.g. {"host": "localhost:8080"};
-    /// they override the named environment's.
+    /// Variables where the file defines none, e.g. {"host": "localhost:8080"}; override the
+    /// environment's.
     pub env: Option<std::collections::BTreeMap<String, String>>,
-    /// Environment of `http-client.env.json` (and the private file) next to the request file or
-    /// above it (`SPEC-0102`). Omitted: the only one; with several it is needed as soon as a
-    /// request uses a variable of one (`SPEC-0102` v5 behaviour 4).
+    /// Environment of `http-client.env.json`; needed when there are several and a request uses a
+    /// variable. The file and its private twin stand next to the request file or above it
+    /// (`SPEC-0102`).
     #[serde(default)]
     pub environment: Option<String>,
 }
@@ -163,7 +160,7 @@ pub struct HttpRequestsArgs {
 #[tool_router(router = project_info_router, vis = "pub(crate)")]
 impl IdeServer {
     #[tool(
-        description = "Agent sessions recorded for this workspace, newest first, read only: per session id, start and end, client, lines, tool calls, errors, refusals, duration and `current`. Page with `limit` and `offset`; `total` counts all. Also the owner-only `folder` (in the user's settings, never the workspace), `recording` and `limits`. Sessions record MCP tool calls with redacted arguments; nothing leaves the computer. Read one with `session_history_read`. Needs no right."
+        description = "Agent sessions recorded for this workspace, newest first, read only. Page with `limit` and `offset`; `total` counts all. Also the owner-only `folder` (in the user's settings, never the workspace), `recording` and `limits`. Sessions record MCP tool calls with redacted arguments; nothing leaves the computer. Read one with `session_history_read`. Needs no right. Fields: per session id, start and end, client, lines, tool calls, errors, refusals, duration and `current`."
     )]
     async fn session_history_list(
         &self,
@@ -221,7 +218,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Restore a workspace file to a local-history revision. The current state is recorded first, so the restore can be undone. dry_run defaults to true and returns the content that would be written (null = the file would be deleted)."
+        description = "Restore a workspace file to a local-history revision. The current state is recorded first, so the restore can be undone. Dry run by default: returns the content that would be written (null = the file would be deleted)."
     )]
     async fn restore_local_revision(
         &self,
@@ -291,7 +288,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Requests of a `.http` file: name, line, method, URL, headers and body with variables resolved from the file, the environment of `http-client.env.json`/`http-client.private.env.json` and `env`, plus unresolved names, `settings` (`# @no-redirect`, `# @timeout N`), `body_files` (not read), `notes` on parts never sent, and `script`: the response handler with `status` `needs approval` (only a person approves it, in the window), `approved` or `refused`. Globals set by approved scripts fill names the file and environment leave open. Dynamic variables such as `{{$uuid}}`, `{{$timestamp}}` and `{{$random.*}}` are generated per use; unknown ones stay unresolved. Without `environment` the only one is used; with several, a request using one's variable is refused. Sends nothing."
+        description = "Requests of a `.http` file with variables resolved, `settings` (`# @no-redirect`, `# @timeout N`), `body_files` (not read), `notes` on parts never sent, and `script`: the response handler with `status` `needs approval` (only a person approves it, in the window), `approved` or `refused`. Globals set by approved scripts fill names the file and environment leave open. Dynamic variables such as `{{$uuid}}`, `{{$timestamp}}` and `{{$random.*}}` are generated per use; unknown ones stay unresolved. Without `environment` the only one is used; with several, a request using one's variable is refused. Sends nothing. Fields: name, line, method, URL, headers and body with variables resolved from the file, the environment of `http-client.env.json`/`http-client.private.env.json` and `env`, plus unresolved names."
     )]
     async fn http_requests(
         &self,
@@ -309,7 +306,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Project model read from the build files in the workspace (Cargo, npm, Python, Maven, Go; Gradle detected): modules with name, version, folder, toolchain, dependencies with scope, tasks and members; problems per build file; suggested run configurations (Python ones with the workspace's selected interpreter, `${workspace}/…` inside the workspace)."
+        description = "Project model read from the build files in the workspace. Fields: modules with name, version, folder, toolchain, dependencies with scope, tasks and members; problems per build file; suggested run configurations (Python ones with the workspace's selected interpreter, `${workspace}/…` inside the workspace). Build tools: Cargo, npm, Python, Maven, Go; Gradle detected."
     )]
     async fn project_model(&self) -> Result<CallToolResult, McpError> {
         let files = self
@@ -381,7 +378,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "The project's beans read from Java sources for Spring, Jakarta EE/CDI, Quarkus and Micronaut: beans (name, type, kind, file, 0-based line, primary/alternative, qualifiers, conditions; test-source beans marked `test`), injection points with the beans that fit, configuration keys from application*.properties/yml (never their values), keys used in code, `frameworks`, and problems (missing or ambiguous beans, undefined keys as `warning`; field injection as `weak`). With `path`: that file's gutter `marks` and resolved `${…}` `values` (secret-looking keys masked). With `bean`: its `dependencies` and `dependents`. For one configuration key use `config_key`."
+        description = "The project's beans read from Java sources for Spring, Jakarta EE/CDI, Quarkus and Micronaut: beans, injection points with the beans that fit, configuration keys from application*.properties/yml (never their values), keys used in code, `frameworks`, and problems. With `path`: that file's gutter `marks` and resolved `${…}` `values` (secret-looking keys masked). With `bean`: its `dependencies` and `dependents`. For one configuration key use `config_key`. Bean fields: name, type, kind, file, 0-based line, primary/alternative, qualifiers, conditions; test-source beans marked `test`. Problem kinds: missing or ambiguous beans, undefined keys as `warning`; field injection as `weak`."
     )]
     async fn spring_beans(
         &self,
@@ -417,7 +414,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "One configuration key from the project's own sources: `definitions` in application*.properties/.yml (with profile and value as written), `usages` in Java sources (@Value, @ConfigProperty, @Property; with `prefix` also @ConfigurationProperties/@ConfigMapping prefixes), and the effective `value` for the active profile with `value_profile`. Relaxed binding as for @Value. Values of keys named like password, secret, token, key or credential are returned as `•••`. Ask by `key` or by a position in a Java or configuration file. Read-only."
+        description = "One configuration key from the project's own sources. Relaxed binding as for @Value. Values of keys named like password, secret, token, key or credential are returned as `•••`. Ask by `key` or by a position in a Java or configuration file. Read-only. Fields: `definitions` in application*.properties/.yml (with profile and value as written), `usages` in Java sources (@Value, @ConfigProperty, @Property; with `prefix` also @ConfigurationProperties/@ConfigMapping prefixes), and the effective `value` for the active profile with `value_profile`."
     )]
     async fn config_key(
         &self,
@@ -535,7 +532,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Where this Ferris IDEA process got its environment from: `source` is `inherited` (as started), `login_shell` (a window not started from a shell asked the user's login shell once) or `fallback` (the shell failed or took over 5 s; the usual tool folders were added to PATH); `duration_ms` of asking, `note` with the reason, `path` with the folders of PATH in order. No variable's value is returned. Served by a window over HTTP it describes the window; `ferris-idea mcp` and `ferris-idea call` keep the environment they were started with unless FERRIS_IDEA_SHELL_ENV=force is set (`off` never asks the shell)."
+        description = "Where this Ferris IDEA process got its environment from: `source` is `inherited` (as started), `login_shell` or `fallback`; `duration_ms` of asking, `note` with the reason, `path` with the folders of PATH in order. No variable's value is returned. Served by a window over HTTP it describes the window; `ferris-idea mcp` and `ferris-idea call` keep the environment they were started with unless FERRIS_IDEA_SHELL_ENV=force is set (`off` never asks the shell). Login shell: a window not started from a shell asked the user's login shell once. Fallback: the shell failed or took over 5 s; the usual tool folders were added to PATH."
     )]
     async fn environment_source(&self) -> Result<CallToolResult, McpError> {
         let report = ferris_idea_core::shell_env::report();

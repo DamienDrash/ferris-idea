@@ -47,14 +47,14 @@ pub struct AgentWorktreeIntegrateArgs {
     pub name: String,
     /// The task the change belongs to, kept with the set.
     pub task: Option<String>,
-    /// Only check and list the files (default true); false makes the change set.
+    /// Dry run (default true); false makes the change set.
     pub dry_run: Option<bool>,
 }
 
 #[tool_router(router = agent_integrate_router, vis = "pub(crate)")]
 impl IdeServer {
     #[tool(
-        description = "Integrate an agent's branch agent/<name> (from agent_worktree_create or a hosted agent's worktree) into the workspace as a change set: Git merges it with HEAD in memory, no working tree, index or ref changes, no hooks. Refused on a merge conflict (naming the files; the agent merges HEAD first), when a changed file differs from HEAD in the workspace, or for files outside the workspace, binary files or links. Dry run lists `files` unless `dry_run` false, which makes the set (`id`) to review with change_set_diff and take per file or hunk with change_set_apply (needs `write`) or the Change Sets window. Making the set needs `vcs-write`; secret-like files need `secret-read`."
+        description = "Integrate an agent's branch agent/<name> into the workspace as a change set: Git merges it with HEAD in memory, no working tree, index or ref changes, no hooks. Refused on a merge conflict (naming the files; the agent merges HEAD first), when a changed file differs from HEAD in the workspace, or for files outside the workspace, binary files or links. Dry run lists `files` unless `dry_run` false, which makes the set (`id`) to review with change_set_diff and take per file or hunk with change_set_apply (needs `write`) or the Change Sets window. Making the set needs `vcs-write`; secret-like files need `secret-read`. Origin: from agent_worktree_create or a hosted agent's worktree."
     )]
     async fn agent_worktree_integrate(
         &self,

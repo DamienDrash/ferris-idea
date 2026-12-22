@@ -11,12 +11,15 @@ use std::{
 
 use toml::{Table, Value};
 
-use crate::org::{AiMode, Budgets, OrgId, Organisation, PublicUrls, SecretRef};
+use crate::org::{AiMode, Budgets, OrgId, Organisation, PublicUrls, Role, SecretRef};
 
 /// The largest configuration file read (behaviour 1).
 pub const MAX_BYTES: u64 = 64 * 1024;
 /// The default listening address (behaviour 4).
 pub const DEFAULT_LISTEN: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 7443);
+/// Whether this build runs workspaces with every rule of behaviour 75. Until then a `max_role`
+/// above `viewer` is a problem of the file, and the summary names the size settings as unused.
+const WORKSPACES_ENFORCED: bool = false;
 /// Beginnings of credentials that must never stand in the file (behaviour 7).
 const CREDENTIAL_PREFIXES: [&str; 10] = [
     "sk-",
@@ -93,12 +96,29 @@ pub struct SelfHostConfig {
     pub isolation: Isolation,
     /// `workspaces.egress_allow`; empty denies all outgoing traffic.
     pub egress_allow: Vec<Egress>,
+    /// `workspaces.gateway_image`; without it the server starts no workspace (behaviour 8a).
+    pub gateway_image: Option<String>,
+    /// `workspaces.default_image`, for a project without a `devcontainer.json` (behaviour 49).
+    pub default_image: Option<String>,
+    /// `workspaces.engine`: the engine's Unix socket (behaviour 49).
+    pub engine: PathBuf,
+    /// `workspaces.vcpus` of each workspace.
+    pub vcpus: u64,
+    /// `workspaces.memory_mib` of each workspace.
+    pub memory_mib: u64,
+    /// `workspaces.max_running`: workspaces at the same time.
+    pub max_running: u64,
     /// `workspaces.idle_minutes`.
     pub idle_minutes: u64,
     /// `workspaces.max_hours`.
     pub max_hours: u64,
     /// `[organisation]`.
     pub organisation: Organisation,
+    /// `organisation.max_role`: caps every session of the server (behaviour 50).
+    pub max_role: Role,
+    /// `identity.allow_key_file` (SPEC-0385 behaviour 40 v2): the keys of identity and audit
+    /// may lie in an owner-only file where the machine has no key store. Off by default.
+    pub allow_key_file: bool,
     set: BTreeSet<String>,
 }
 
@@ -165,6 +185,39 @@ impl SelfHostConfig {
             );
         }
         line(
+            "workspaces.gateway_image",
+            match &self.gateway_image {
+                Some(i) => format!("{i}, not used yet: this version starts no workspace"),
+                None => "none: no workspace is started".into(),
+            },
+            false,
+        );
+        let unused = if WORKSPACES_ENFORCED {
+            ""
+        } else {
+            ", not used yet: this version starts no workspace"
+        };
+        line(
+            "workspaces.default_image",
+            match &self.default_image {
+                Some(i) => format!("{i}{unused}"),
+                None => "none: a project without a devcontainer.json is not started".into(),
+            },
+            false,
+        );
+        line(
+            "workspaces.engine",
+            format!("{}{unused}", self.engine.display()),
+            is_system_engine(&self.engine),
+        );
+        for (key, v) in [
+            ("workspaces.vcpus", self.vcpus),
+            ("workspaces.memory_mib", self.memory_mib),
+            ("workspaces.max_running", self.max_running),
+        ] {
+            line(key, format!("{v}{unused}"), false);
+        }
+        line(
             "workspaces.idle_minutes",
             self.idle_minutes.to_string(),
             false,
@@ -172,6 +225,11 @@ impl SelfHostConfig {
         line("workspaces.max_hours", self.max_hours.to_string(), false);
         let org = &self.organisation;
         line("organisation.id", org.id.to_string(), false);
+        line(
+            "organisation.max_role",
+            self.max_role.name().into(),
+            self.max_role > Role::Viewer,
+        );
         let ai = match &org.ai {
             AiMode::Capped {
                 key,
@@ -218,6 +276,11 @@ impl SelfHostConfig {
                 line(key, v.to_string(), false);
             }
         }
+        line(
+            "identity.allow_key_file",
+            self.allow_key_file.to_string(),
+            self.allow_key_file,
+        );
         out
     }
 }
@@ -253,6 +316,11 @@ pub fn load(path: &Path) -> Result<SelfHostConfig, Vec<Problem>> {
 
 /// Checks the text of a configuration without touching the disk (behaviours 1, 3–18).
 pub fn parse(text: &str) -> Result<SelfHostConfig, Vec<Problem>> {
+    parse_for(text, WORKSPACES_ENFORCED)
+}
+
+/// [`parse`] for a build that does (`enforced`) or does not run workspaces as behaviour 75 says.
+fn parse_for(text: &str, enforced: bool) -> Result<SelfHostConfig, Vec<Problem>> {
     let table: Table = text.parse().map_err(|e: toml::de::Error| {
         let at = e.span().map(|s| line_col(text, s.start)).unwrap_or((1, 1));
         vec![Problem::new(
@@ -275,6 +343,7 @@ pub fn parse(text: &str) -> Result<SelfHostConfig, Vec<Problem>> {
     let server = take("server", &mut problems);
     let workspaces = take("workspaces", &mut problems);
     let organisation = take("organisation", &mut problems);
+    let identity = take("identity", &mut problems);
     for key in sections.keys() {
         problems.push(Problem::new(key.as_str(), "unknown section"));
     }
@@ -341,14 +410,42 @@ pub fn parse(text: &str) -> Result<SelfHostConfig, Vec<Problem>> {
             Err(m) => w.problem(&format!("egress_allow[{i}]"), m),
         }
     }
+    let [gateway_image, default_image] = ["gateway_image", "default_image"].map(|key| {
+        let v = w.string(key)?;
+        parse_gateway_image(&v).map_err(|m| w.problem(key, m)).ok()
+    });
+    let engine = match w.string("engine") {
+        None => default_engine(),
+        Some(v) => {
+            if !is_plain_path(&v) {
+                w.problem(
+                    "engine",
+                    "must be the absolute path of the engine's Unix socket without '.', '..' or \
+                     empty parts; an engine over tcp:// or ssh:// is not allowed",
+                );
+            }
+            PathBuf::from(v)
+        }
+    };
+    let vcpus = w.int("vcpus", 1, 64).unwrap_or(2);
+    let memory_mib = w.int("memory_mib", 512, 1_048_576).unwrap_or(4096);
+    let max_running = w.int("max_running", 1, 16).unwrap_or(4);
     let idle_minutes = w.int("idle_minutes", 5, 240).unwrap_or(30);
     let max_hours = w.int("max_hours", 1, 72).unwrap_or(12);
     w.finish();
 
-    let organisation = parse_organisation(organisation, &mut problems, &mut set);
+    let organisation = parse_organisation(organisation, enforced, &mut problems, &mut set);
+    let mut i = Section {
+        name: "identity",
+        table: identity,
+        problems: &mut problems,
+        set: &mut set,
+    };
+    let allow_key_file = i.bool("allow_key_file").unwrap_or(false);
+    i.finish();
 
     match (tls_cert, tls_key, data_dir, organisation) {
-        (Some(tls_cert), Some(tls_key), Some(data_dir), Some(organisation))
+        (Some(tls_cert), Some(tls_key), Some(data_dir), Some((organisation, max_role)))
             if problems.is_empty() =>
         {
             Ok(SelfHostConfig {
@@ -360,9 +457,17 @@ pub fn parse(text: &str) -> Result<SelfHostConfig, Vec<Problem>> {
                 data_dir,
                 isolation,
                 egress_allow,
+                gateway_image,
+                default_image,
+                engine,
+                vcpus,
+                memory_mib,
+                max_running,
                 idle_minutes,
                 max_hours,
                 organisation,
+                max_role,
+                allow_key_file,
                 set,
             })
         }
@@ -372,9 +477,10 @@ pub fn parse(text: &str) -> Result<SelfHostConfig, Vec<Problem>> {
 
 fn parse_organisation(
     table: Table,
+    enforced: bool,
     problems: &mut Vec<Problem>,
     set: &mut BTreeSet<String>,
-) -> Option<Organisation> {
+) -> Option<(Organisation, Role)> {
     let mut o = Section {
         name: "organisation",
         table,
@@ -388,6 +494,22 @@ fn parse_organisation(
         }
         Some(v) => OrgId::parse(&v).map_err(|m| o.problem("id", &m)).ok(),
     };
+    let max_role = o.string("max_role").map_or(Role::Viewer, |v| {
+        let role = Role::ALL.into_iter().find(|r| r.name() == v);
+        if role.is_none() {
+            o.problem(
+                "max_role",
+                "must be \"viewer\", \"editor\", \"runner\" or \"admin\"",
+            );
+        } else if role > Some(Role::Viewer) && !enforced {
+            o.problem(
+                "max_role",
+                "must be \"viewer\": this version does not run workspaces yet, so nobody may \
+                 change or run anything",
+            );
+        }
+        role.unwrap_or_default()
+    });
     let mode = o.string("ai");
     let key = o.string("ai_key").and_then(|v| {
         SecretRef::parse(&v)
@@ -476,13 +598,14 @@ fn parse_organisation(
         gib_hours_per_person: o.int("budget_gib_hours_per_person", 1, u64::MAX),
     };
     o.finish();
-    Some(Organisation {
+    let organisation = Organisation {
         id: id?,
         ai,
         ai_providers,
         public_urls,
         budgets,
-    })
+    };
+    Some((organisation, max_role))
 }
 
 /// One section being read: known keys are taken out, what is left is unknown (behaviour 3).
@@ -619,8 +742,85 @@ fn is_https_origin(s: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"-.:[]".contains(&b))
 }
 
-/// Reads `host:port` or `[v6]:port` and refuses what workspaces must never reach (behaviour 8).
+/// The socket of the user's own rootless engine (behaviour 49).
+#[cfg(unix)]
+fn default_engine() -> PathBuf {
+    format!("/run/user/{}/docker.sock", nix::unistd::geteuid()).into()
+}
+
+/// No socket: [`load`] refuses every configuration here.
+#[cfg(not(unix))]
+fn default_engine() -> PathBuf {
+    PathBuf::new()
+}
+
+/// An absolute path written in its one plain form, so that [`is_system_engine`] cannot be evaded
+/// by spelling and the summary stays one line.
+fn is_plain_path(s: &str) -> bool {
+    s.strip_prefix('/').is_some_and(|rest| {
+        !s.contains(char::is_control) && rest.split('/').all(|p| !matches!(p, "" | "." | ".."))
+    })
+}
+
+/// Whether the socket lies where engines of the whole system put theirs (`/var/run` is `/run`):
+/// such an engine is root on the host, which loosens the isolation (behaviour 49).
+fn is_system_engine(engine: &Path) -> bool {
+    (engine.starts_with("/run") || engine.starts_with("/var/run"))
+        && !engine.starts_with("/run/user")
+        && !engine.starts_with("/var/run/user")
+}
+
+/// An image of behaviours 8a and 49: `<registry host>/<path>[:tag]@sha256:<64 hex>`.
+/// The digest decides, so a moved tag never changes what runs.
+pub fn parse_gateway_image(s: &str) -> Result<String, &'static str> {
+    const WRONG: &str = "must name its registry host and be pinned by digest: \
+                         <host>/<path>@sha256:<64 hex digits>";
+    let (name, digest) = s.split_once("@sha256:").ok_or(WRONG)?;
+    let (host, path) = name.split_once('/').ok_or(WRONG)?;
+    let hex = |b: u8| b.is_ascii_digit() || (b'a'..=b'f').contains(&b);
+    let named = (host.contains(['.', ':']) || host == "localhost")
+        && host.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && host
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b".-:".contains(&b));
+    let part = |p: &str| {
+        p.starts_with(|c: char| c.is_ascii_alphanumeric())
+            && p.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"._-:".contains(&b))
+    };
+    if named && path.split('/').all(part) && digest.len() == 64 && digest.bytes().all(hex) {
+        Ok(s.to_owned())
+    } else {
+        Err(WRONG)
+    }
+}
+
+/// Reads `host:port` or `[v6]:port` and refuses what workspaces must never reach, however it is
+/// written (behaviour 8). An address is answered in its canonical form.
 pub fn parse_egress(s: &str) -> Result<Egress, &'static str> {
+    /// The IPv4 address an IPv6 address leads to: IPv4-compatible (`::/96`), NAT64 with the
+    /// well-known prefix (`64:ff9b::/96`) or 6to4 (`2002::/16`). `to_canonical` has unwrapped a
+    /// mapped one before.
+    fn embedded(ip: IpAddr) -> Option<IpAddr> {
+        let IpAddr::V6(v6) = ip else { return None };
+        match v6.segments() {
+            [0, 0, 0, 0, 0, 0, a, b]
+            | [0x64, 0xff9b, 0, 0, 0, 0, a, b]
+            | [0x2002, a, b, _, _, _, _, _] => {
+                let ([a, b], [c, d]) = (a.to_be_bytes(), b.to_be_bytes());
+                Some(IpAddr::V4(Ipv4Addr::new(a, b, c, d)))
+            }
+            _ => None,
+        }
+    }
+    /// Whether the resolver may read this last part of a name as a number (`inet_aton`).
+    fn number(label: &str) -> bool {
+        let hex = label.strip_prefix("0x");
+        hex.map_or(
+            !label.is_empty() && label.bytes().all(|b| b.is_ascii_digit()),
+            |h| h.bytes().all(|b| b.is_ascii_hexdigit()),
+        )
+    }
     if s.contains('*') {
         return Err("a wildcard is not allowed");
     }
@@ -634,21 +834,34 @@ pub fn parse_egress(s: &str) -> Result<Egress, &'static str> {
     if port == 0 {
         return Err("the port must be 1–65535");
     }
+    let mut stored = host.to_owned();
     if let Ok(ip) = host.parse::<IpAddr>() {
+        let ip = ip.to_canonical();
+        stored = ip.to_string();
         let metadata: [IpAddr; 3] = [
             IpAddr::V4(Ipv4Addr::new(169, 254, 169, 254)),
             IpAddr::V4(Ipv4Addr::new(100, 100, 100, 200)),
             IpAddr::V6("fd00:ec2::254".parse().expect("literal")),
         ];
-        let link_local = match ip {
+        let link_local = |ip: IpAddr| match ip {
             IpAddr::V4(v4) => v4.is_link_local(),
             IpAddr::V6(v6) => v6.segments()[0] & 0xffc0 == 0xfe80,
         };
-        if metadata.contains(&ip) {
-            return Err("the cloud metadata address is never allowed");
+        for ip in [Some(ip), embedded(ip)].into_iter().flatten() {
+            if metadata.contains(&ip) {
+                return Err("the cloud metadata address is never allowed");
+            }
+            if ip.is_loopback() || ip.is_unspecified() || link_local(ip) {
+                return Err("loopback, link-local and unspecified addresses are not allowed");
+            }
         }
-        if ip.is_loopback() || ip.is_unspecified() || link_local {
-            return Err("loopback, link-local and unspecified addresses are not allowed");
+        if matches!(ip, IpAddr::V6(v6) if v6.segments()[..3] == [0x64, 0xff9b, 1]) {
+            return Err(
+                "a local-use NAT64 address (64:ff9b:1::/48) hides which address it reaches",
+            );
+        }
+        if matches!(ip, IpAddr::V6(v6) if v6.segments()[..2] == [0x2001, 0]) {
+            return Err("a Teredo address (2001::/32) hides which address it reaches");
         }
     } else {
         let valid = !host.is_empty()
@@ -660,6 +873,9 @@ pub fn parse_egress(s: &str) -> Result<Egress, &'static str> {
         if !valid {
             return Err("must be a lower-case host name or an address");
         }
+        if host.rsplit('.').next().is_some_and(number) {
+            return Err("a host name cannot end in a number; write an address as a.b.c.d or [v6]");
+        }
         if host == "metadata.google.internal" || host == "metadata" {
             return Err("the cloud metadata address is never allowed");
         }
@@ -667,10 +883,7 @@ pub fn parse_egress(s: &str) -> Result<Egress, &'static str> {
             return Err("loopback, link-local and unspecified addresses are not allowed");
         }
     }
-    Ok(Egress {
-        host: host.to_owned(),
-        port,
-    })
+    Ok(Egress { host: stored, port })
 }
 
 #[cfg(unix)]
@@ -709,7 +922,7 @@ fn owner_only(meta: &std::fs::Metadata) -> Result<(), String> {
 }
 
 #[cfg(unix)]
-fn owner_only_file(path: &Path) -> Result<(), String> {
+pub(crate) fn owner_only_file(path: &Path) -> Result<(), String> {
     let meta =
         std::fs::metadata(path).map_err(|e| format!("cannot read the file: {}", e.kind()))?;
     if !meta.is_file() {
@@ -719,7 +932,7 @@ fn owner_only_file(path: &Path) -> Result<(), String> {
 }
 
 #[cfg(not(unix))]
-fn owner_only_file(_: &Path) -> Result<(), String> {
+pub(crate) fn owner_only_file(_: &Path) -> Result<(), String> {
     Err("self-hosting needs a Unix host until owner-only checks exist here".into())
 }
 

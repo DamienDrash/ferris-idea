@@ -247,7 +247,7 @@ fn a_running_listener_gets_and_loses_workspaces_through_its_control_socket() {
     );
     let _ = child.kill();
     let _ = child.wait();
-    let audit = std::fs::read_to_string(state.join("remote/audit.jsonl")).unwrap();
+    let audit = crate::sealed_audit(&state);
     assert!(
         audit.contains("workspace.add") && audit.contains("workspace.remove"),
         "{audit}"

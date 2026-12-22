@@ -73,6 +73,13 @@ pub trait Console: Send + Sync {
     fn pairing_link(&self, link: &str) {
         self.show(&format!("Pairing link: {link}"));
     }
+    /// After a stop another program still holds `addr` (`SPEC-0376` behaviour 12a).
+    fn address_held(&self, addr: SocketAddr) {
+        self.show(&format!(
+            "warning: another program still holds {addr}; Ferris IDEA answers nobody there, and \
+             the address is free once that program ends"
+        ));
+    }
 }
 
 /// How the listener runs.
@@ -167,7 +174,7 @@ struct Inner {
     accept_ended: (Mutex<bool>, Condvar),
 }
 
-/// How long a stop waits for the accept loop to close its socket.
+/// How long a stop waits for the accept loop to close its socket, and for its last copy to go.
 const CLOSE_WAIT: Duration = Duration::from_secs(2);
 
 /// The relay a listener is attached to, for its status (`SPEC-0324` v7 behaviour 7i). Holds no key,
@@ -354,14 +361,58 @@ pub fn listen(
 }
 
 fn accept_loop(listener: TcpListener, inner: Arc<Inner>) {
-    accept_until_stopped(listener, &inner);
-    // The socket is closed now (dropped above); a stop waiting for it may return.
+    accept_until_stopped(&listener, &inner);
+    turn_off(&listener);
+    drop(listener);
+    // The socket is closed now; a stop waiting for it goes on.
     let (ended, cv) = &inner.accept_ended;
     *ended.lock().unwrap_or_else(|e| e.into_inner()) = true;
     cv.notify_all();
 }
 
-fn accept_until_stopped(listener: TcpListener, inner: &Arc<Inner>) {
+/// Ends listening on the socket itself and not only on this descriptor. A process that is just
+/// starting has a copy of every descriptor until its `exec`, whatever `FD_CLOEXEC` says, and a
+/// closed listener goes on listening through that copy.
+fn turn_off(listener: &TcpListener) {
+    #[cfg(all(unix, not(target_vendor = "apple")))]
+    {
+        use std::os::fd::AsRawFd;
+        let both = nix::sys::socket::Shutdown::Both;
+        let _ = nix::sys::socket::shutdown(listener.as_raw_fd(), both);
+    }
+    // macOS refuses `shutdown` on a listening socket: there the stop waits for the last copy
+    // (`refuses_connections`). Windows hands no socket to a child.
+    #[cfg(not(all(unix, not(target_vendor = "apple"))))]
+    let _ = listener;
+}
+
+/// Whether nothing listens on `addr` any more, asked until it is so or `CLOSE_WAIT` has passed.
+/// A copy in a starting process goes with its `exec`, within milliseconds.
+#[cfg(target_vendor = "apple")]
+fn refuses_connections(addr: &SocketAddr) -> bool {
+    use std::io::ErrorKind::{ConnectionReset, TimedOut};
+    let end = Instant::now() + CLOSE_WAIT;
+    loop {
+        match TcpStream::connect_timeout(addr, Duration::from_millis(200)) {
+            // Accepted into the copy's queue, or that queue is full.
+            Ok(_) => {}
+            Err(e) if matches!(e.kind(), TimedOut | ConnectionReset) => {}
+            Err(_) => return true,
+        }
+        if Instant::now() >= end {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+/// `turn_off` has ended every copy of the socket.
+#[cfg(not(target_vendor = "apple"))]
+fn refuses_connections(_: &SocketAddr) -> bool {
+    true
+}
+
+fn accept_until_stopped(listener: &TcpListener, inner: &Arc<Inner>) {
     for conn in listener.incoming() {
         if inner.stop.load(Ordering::SeqCst) {
             return;
@@ -479,6 +530,9 @@ impl Inner {
         let guard = ended.lock().unwrap_or_else(|e| e.into_inner());
         let _ = cv.wait_timeout_while(guard, CLOSE_WAIT, |ended| !*ended);
         self.console.show(&format!("remote access closed: {why}"));
+        if !refuses_connections(&self.wake_address()) {
+            self.console.address_held(self.addr);
+        }
     }
 
     /// One waiting hop at a relay, renewed until the listener stops (`SPEC-0324` behaviour 7g).
@@ -888,5 +942,41 @@ impl Inner {
                 map.remove(&fp);
             }
         }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    /// `SPEC-0376` behaviour 12, AK-4: a copy of the socket that another process kept (here a
+    /// duplicate, which shares the socket in the same way) accepts nobody after the listener was
+    /// turned off, and does not keep the address.
+    #[cfg(not(target_vendor = "apple"))]
+    #[test]
+    fn a_leftover_copy_neither_accepts_nor_keeps_the_address() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let copy = listener.try_clone().unwrap();
+        turn_off(&listener);
+        drop(listener);
+        assert!(TcpStream::connect_timeout(&addr, Duration::from_millis(300)).is_err());
+        assert!(copy.accept().is_err());
+        assert!(TcpListener::bind(addr).is_ok());
+    }
+
+    /// `SPEC-0376` behaviour 12: macOS cannot turn a copy off, so a stop says that one is left
+    /// instead of claiming that nothing listens.
+    #[cfg(target_vendor = "apple")]
+    #[test]
+    fn a_leftover_copy_is_noticed() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let copy = listener.try_clone().unwrap();
+        turn_off(&listener);
+        drop(listener);
+        assert!(!refuses_connections(&addr));
+        drop(copy);
+        assert!(refuses_connections(&addr));
     }
 }

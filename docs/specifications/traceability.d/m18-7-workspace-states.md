@@ -1,0 +1,1 @@
+| SPEC-0386/AK-20 (rules: one start, refusals) | `crates/operations/src/workspace.rs` (`Workspaces::start`, `stop`, `gone`) | `workspace::tests::ten_starts_make_one_container`, `workspace::tests::a_refused_start_leaves_nothing`, `workspace::tests::a_failed_start_can_be_tried_again` |

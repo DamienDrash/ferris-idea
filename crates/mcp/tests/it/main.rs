@@ -59,3 +59,4 @@ mod ui_driver;
 mod vault;
 mod welcome;
 mod window_vault;
+mod workspace_net;

@@ -29,7 +29,7 @@ pub struct AgentLimitsArgs {}
 #[tool_router(router = agent_limits_router, vis = "pub(crate)")]
 impl IdeServer {
     #[tool(
-        description = "Read-only view of every limit on agents (SPEC-0367): `emergency_stop` (`holds`, `since`, `reason`), `rate_limit` (`changes_per_minute` per MCP client, `clients_near_limit` with their `changes_last_minute`), and `budget`: the caps of agent-host.toml (`total_micros`, `per_conductor_micros`, `share_percent`, `session_calls`, `session_files`, `session_seconds`), what was spent (`spent_micros`, per conductor), the `shares` delegates hold and each session's use (`sessions`: calls, files, seconds). Only the person sets limits, in agent-host.toml and with Tools › Stop All Agents. Needs no right."
+        description = "Read-only view of every limit on agents (SPEC-0367): `emergency_stop` (`holds`, `since`, `reason`), `rate_limit`, and `budget`: the caps of agent-host.toml, what was spent, the `shares` delegates hold and each session's use. Only the person sets limits, in agent-host.toml and with Tools › Stop All Agents. Needs no right. Rate fields: `changes_per_minute` per MCP client, `clients_near_limit` with their `changes_last_minute`. Budget caps: `total_micros`, `per_conductor_micros`, `share_percent`, `session_calls`, `session_files`, `session_seconds`. Spent: `spent_micros`, per conductor. Sessions: `sessions`: calls, files, seconds."
     )]
     async fn agent_limits(
         &self,

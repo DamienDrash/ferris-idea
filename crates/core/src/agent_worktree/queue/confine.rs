@@ -74,11 +74,7 @@ fn program_folders(gates: &Gates) -> Vec<PathBuf> {
 /// the sandbox probed. Fails closed: an error when the sandbox cannot be applied here.
 pub fn sandbox(dir: &Path, gates: &Gates) -> Result<Confine, String> {
     let tmp = dir.join("tmp");
-    let mut b = std::fs::DirBuilder::new();
-    #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
-    b.create(&tmp)
-        .map_err(|e| format!("{}: {e}", tmp.display()))?;
+    crate::private_fs::create_dir(&tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
     let policy = Policy {
         read: program_folders(gates),
         write: vec![dir.to_path_buf()],

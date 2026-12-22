@@ -57,13 +57,15 @@ the new file with `SHA256SUMS` and its attestation as above.
 
 - **macOS on Intel (x86_64 or universal DMG): Planned.** `scripts/release-macos.sh` builds for the
   architecture of the Mac it runs on.
-- **Windows: Planned.** The desktop window has no Windows backend yet
-  ([WINDOWS_PORT.md](architecture/WINDOWS_PORT.md): every crate below the window builds with MSVC,
-  the window itself does not). Once it builds, the Release workflow gets a Windows job, and the
-  files follow [ADR-0036](adr/0036-windows-support.md) section 6 (a per-user MSI and a standalone
-  ZIP from one build). The maintainer decided on 2026-12-01 to publish them unsigned until a
-  code-signing certificate exists; ADR-0036 rule 3.9 (unsigned builds are not published) is to be
-  revised with the first Windows release. `generate.py` already expects these names:
+- **Windows: Planned.** Every crate, the window included, compiles for Windows, but no Ferris IDEA
+  window has been opened there yet ([WINDOWS_PORT.md](architecture/WINDOWS_PORT.md)). The Release
+  workflow has no Windows job so far; its files will follow
+  [ADR-0036](adr/0036-windows-support.md) section 6 (a per-user MSI and a standalone ZIP from one
+  build). The maintainer decided on 2026-12-01 to publish them unsigned until a
+  code-signing certificate exists; ADR-0036 rule 3.9 follows that. `scripts/release-windows.ps1`
+  builds the ZIP and `scripts/windows-start-test.ps1` opens its window; **neither has ever run**. No
+  Windows build is published until the ZIP has started once on a real Windows and the owner-only
+  access lists have been tested there. `generate.py` already expects these names:
   - `ferris-idea-<v>-windows-x86_64[-unsigned].zip` (and `aarch64`), holding one folder
     `ferris-idea-<v>-windows-<arch>\` with `ferris-idea.exe` in it;
   - `ferris-idea-<v>-windows-x86_64[-unsigned].msi`, installing per user.

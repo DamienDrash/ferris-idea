@@ -76,7 +76,7 @@ fn answer_of(r: &CallToolResult) -> Value {
 #[tool_router(router = board_export_router, vis = "pub(crate)")]
 impl IdeServer {
     #[tool(
-        description = "A board of this workspace's tickets or the project cockpit as text (SPEC-0352 v6): `board` list, kanban, scrum, gantt, eisenhower, flow, todo, scrumban, lean, roadmap, cockpit or portfolio (this workspace's row only); `format` csv (RFC 4180, formulas guarded with '), markdown (text escaped) or pdf (SPEC-0352 v9: A4 text pages without scripts, links or forms, answered as `pdf_base64` with `pages` and `bytes`, at most 500 pages). Filters, `today`, `iteration`, `days` as the board tools. Answers `text`, `rows`; writes nothing. Needs no right."
+        description = "A board of this workspace's tickets or the project cockpit as text (SPEC-0352 v6): `board` list, kanban, scrum, gantt, eisenhower, flow, todo, scrumban, lean, roadmap, cockpit or portfolio (this workspace's row only); `format` csv, markdown (text escaped) or pdf. Filters, `today`, `iteration`, `days` as the board tools. Answers `text`, `rows`; writes nothing. Needs no right. csv: RFC 4180, formulas guarded with '. pdf: SPEC-0352 v9: A4 text pages without scripts, links or forms, answered as `pdf_base64` with `pages` and `bytes`, at most 500 pages."
     )]
     async fn board_export(
         &self,

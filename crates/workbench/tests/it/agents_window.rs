@@ -405,6 +405,23 @@ fn agents_take_modes_models_sign_in_and_context(cx: &mut TestAppContext) {
                 .is_some_and(|t| t.contains("Summarise"))
         })
     });
+
+    // SPEC-0368 v2.8 behaviour 30 (AK-22): the model the agent reports as used replaces the
+    // offer's name in the header, in the warning style with its reason, without control codes;
+    // another session's report is not taken.
+    assert_eq!(
+        node(cx, "agents-model").unwrap().raw_value(),
+        Some("Model: Small")
+    );
+    prompt(cx, "which-model");
+    until(cx, 10, "the header shows the model used", |cx| {
+        node(cx, "agents-model").and_then(|n| n.raw_value().map(str::to_owned))
+            == Some("Model: large-2 · chosen: large".into())
+    });
+    assert_eq!(
+        node(cx, "agents-model").unwrap().node.description(),
+        Some(ferris_idea_workbench::agents_view::MODEL_NOT_CHOSEN)
+    );
 }
 
 /// The names of every node drawn with a test id starting with `prefix`.

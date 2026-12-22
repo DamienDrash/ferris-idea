@@ -22,6 +22,9 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio_rustls::TlsConnector;
 
+#[path = "wss/browser.rs"]
+mod browser;
+
 struct Fixture {
     _dir: tempfile::TempDir,
     project: PathBuf,
@@ -103,6 +106,7 @@ fn start_with(f: &Fixture, rights: Vec<Right>, limits: Limits) -> (Running, Back
             origins: Vec::new(),
             tls: load_server_config(&f.cert, &f.key).unwrap(),
             owner_rights: rights,
+            signed_in: None,
             limits,
         },
         backend.clone(),
@@ -236,6 +240,7 @@ fn ak4_a_network_listener_needs_the_switch_and_an_origin() {
         origins,
         tls: Arc::clone(&tls),
         owner_rights: vec![Right::View],
+        signed_in: None,
         limits: Limits::default(),
     };
     assert!(matches!(
@@ -647,6 +652,7 @@ fn ak10_v2_one_endpoint_serves_two_workspaces_and_a_guest_only_its_own() {
             origins: Vec::new(),
             tls: load_server_config(&f.cert, &f.key).unwrap(),
             owner_rights: Right::ALL.to_vec(),
+            signed_in: None,
             limits: limits(),
         },
         set,
@@ -902,4 +908,839 @@ fn spec0383_ak4_the_clients_steps_work_for_a_guest_and_the_owner() {
         "ops": [{"at": 0, "insert": "// ü\n"}]});
     let done = owner.call("doc.edit", edit).unwrap();
     assert_eq!(done["revision"], doc["revision"].as_u64().unwrap() + 1);
+}
+
+fn post_ticket(port: u16, origin: &str, cookie: &str) -> String {
+    let body = "{}";
+    format!(
+        "POST /ticket HTTP/1.1\r\nHost: localhost:{port}\r\nOrigin: {origin}\r\nCookie: {cookie}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    )
+}
+
+/// `SPEC-0385` behaviour 23: the session cookie buys a ticket as its person, whose peer is
+/// `person:<id>:<name>`; an unknown cookie is refused like a wrong credential.
+#[test]
+fn a_session_cookie_buys_a_ticket_as_its_person() {
+    use ferris_idea_identity::sessions::{Method, Sessions};
+    use ferris_idea_web::signed_in::SignedIn;
+    let f = fixture();
+    let sessions = Arc::new(Sessions::default());
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let cookie = sessions
+        .create("prs_ada", Method::Oidc("corp".into()), now)
+        .unwrap();
+    let backend = backend_for(&f);
+    let running = listen(
+        WebConfig {
+            addr: SocketAddr::from(([127, 0, 0, 1], 0)),
+            allow_network: false,
+            origins: Vec::new(),
+            tls: load_server_config(&f.cert, &f.key).unwrap(),
+            owner_rights: vec![Right::View],
+            signed_in: Some(SignedIn {
+                sessions: Arc::clone(&sessions),
+                review: Arc::new(|| {}),
+                names: Arc::new(|id: &str| (id == "prs_ada").then(|| "Ada".to_owned())),
+                rights: vec![Right::View, Right::Run],
+                passkeys: None,
+            }),
+            limits: limits(),
+        },
+        backend.clone(),
+    )
+    .unwrap();
+    let origin = origin_of(&running);
+    let port = running.addr().port();
+    let config = client_config(&f.ca).unwrap();
+    let answer = rt()
+        .block_on(raw(
+            running.addr(),
+            Arc::clone(&config),
+            &post_ticket(
+                port,
+                &origin,
+                &format!("theme=dark; __Host-ferris-sid={}", *cookie),
+            ),
+        ))
+        .unwrap();
+    assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+    let body: serde_json::Value =
+        serde_json::from_str(answer.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+    assert_eq!(body["as"], "person");
+    let ticket = body["ticket"].as_str().unwrap();
+    let (transport, hello) =
+        upgrade_with(running.addr(), "localhost", &f.ca, &origin, Some(ticket)).unwrap();
+    assert_eq!(hello["as"], "person");
+    let mut session = open(transport, &f).unwrap();
+    assert_eq!(session.open_doc("a.txt").unwrap().text(), "hello\n");
+    let denied = session
+        .call("fs.write", json!({"path": "a.txt", "text": "x"}))
+        .unwrap_err();
+    assert_eq!(denied.code, ErrorCode::NotGranted, "{denied}");
+    let audit = std::fs::read_to_string(f.state.join("remote/audit.jsonl")).unwrap();
+    assert!(audit.contains("person:prs_ada:Ada"), "{audit}");
+    assert!(
+        !audit.contains(cookie.as_str()),
+        "the cookie is never logged"
+    );
+    // An unknown cookie, and no cookie, are refused alike.
+    for cookie in ["__Host-ferris-sid=unknown", "theme=dark"] {
+        let refused = rt()
+            .block_on(raw(
+                running.addr(),
+                Arc::clone(&config),
+                &post_ticket(port, &origin, cookie),
+            ))
+            .unwrap();
+        assert!(refused.starts_with("HTTP/1.1 401"), "{refused}");
+    }
+}
+
+/// `SPEC-0385` AK-43 over the wire: with an editor's rights and no room, a signed-in person
+/// reads and does not edit, the owner credential edits; once the project has a room the
+/// person joins with an organisation link and edits in the same session.
+#[test]
+fn a_signed_in_person_edits_only_in_a_room() {
+    use ferris_idea_identity::sessions::{Method, Sessions};
+    let f = fixture();
+    let sessions = Arc::new(Sessions::default());
+    let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    let now = since.unwrap().as_secs();
+    let cookie = sessions
+        .create("prs_ada", Method::Passkey(vec![1]), now)
+        .unwrap();
+    let running = listen(
+        WebConfig {
+            addr: SocketAddr::from(([127, 0, 0, 1], 0)),
+            allow_network: false,
+            origins: Vec::new(),
+            tls: load_server_config(&f.cert, &f.key).unwrap(),
+            owner_rights: Right::ALL.to_vec(),
+            signed_in: Some(ferris_idea_web::signed_in::SignedIn {
+                review: Arc::new(|| {}),
+                sessions: Arc::clone(&sessions),
+                names: Arc::new(|_: &str| Some("Ada".to_owned())),
+                rights: vec![Right::View, Right::Edit, Right::VcsWrite],
+                passkeys: None,
+            }),
+            limits: limits(),
+        },
+        backend_for(&f),
+    )
+    .unwrap();
+    let origin = origin_of(&running);
+    let request = post_ticket(
+        running.addr().port(),
+        &origin,
+        &format!("__Host-ferris-sid={}", *cookie),
+    );
+    let answer = rt()
+        .block_on(raw(running.addr(), client_config(&f.ca).unwrap(), &request))
+        .unwrap();
+    let ticket = json_of(&answer)["ticket"].as_str().unwrap().to_owned();
+    let (transport, _) =
+        upgrade_with(running.addr(), "localhost", &f.ca, &origin, Some(&ticket)).unwrap();
+    let ada = open(transport, &f).unwrap();
+    let edit = |s: &ClientSession, text: &str| {
+        let doc = s.call("doc.open", json!({"path": "a.txt"})).unwrap();
+        let change = json!({"doc": "a.txt", "base": doc["revision"], "cseq": 1,
+            "ops": [{"at": 0, "insert": text}]});
+        s.call("doc.edit", change)
+    };
+    let denied = edit(&ada, "x").unwrap_err();
+    assert_eq!(denied.code, ErrorCode::NotGranted, "{denied}");
+
+    let secret = running.take_owner_secret().unwrap();
+    let (transport, _) = connect(running.addr(), "localhost", &f.ca, &origin, &secret).unwrap();
+    let owner = open(transport, &f).unwrap();
+    edit(&owner, "owner: ").unwrap();
+    owner.call("room.create", json!({"name": "web"})).unwrap();
+    let share = owner.call("room.share", json!({"role": "editor"})).unwrap();
+    let joined = ada.call("room.join", json!({"link": share["link"]}));
+    assert_eq!(joined.unwrap()["role"], "editor");
+    edit(&ada, "Ada: ").unwrap();
+}
+
+/// base64url without padding, as WebAuthn fields travel.
+fn b64(bytes: &[u8]) -> String {
+    const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let mut out = String::new();
+    for c in bytes.chunks(3) {
+        let n = c
+            .iter()
+            .enumerate()
+            .fold(0u32, |n, (i, b)| n | u32::from(*b) << (16 - 8 * i));
+        for i in 0..=c.len() {
+            out.push(char::from(A[(n >> (18 - 6 * i) & 63) as usize]));
+        }
+    }
+    out
+}
+
+/// A CBOR head: major type `major`, argument `n` (at most 16 bits here).
+fn cbor(major: u8, n: usize) -> Vec<u8> {
+    match n {
+        0..24 => vec![major << 5 | n as u8],
+        24..256 => vec![major << 5 | 24, n as u8],
+        _ => [&[major << 5 | 25][..], &(n as u16).to_be_bytes()].concat(),
+    }
+}
+
+fn cbor_int(i: i64) -> Vec<u8> {
+    if i >= 0 {
+        cbor(0, i as usize)
+    } else {
+        cbor(1, (-1 - i) as usize)
+    }
+}
+
+fn cbor_bytes(major: u8, b: &[u8]) -> Vec<u8> {
+    [cbor(major, b.len()), b.to_vec()].concat()
+}
+
+/// A software ES256 authenticator: what the browser hands to `/auth/passkey/register` and
+/// `/auth/passkey/signin`.
+struct SoftKey(ring::signature::EcdsaKeyPair, u32);
+
+impl SoftKey {
+    const ID: [u8; 32] = [0x5a; 32];
+
+    fn new() -> Self {
+        use ring::signature::{ECDSA_P256_SHA256_ASN1_SIGNING as ALG, EcdsaKeyPair};
+        let rng = ring::rand::SystemRandom::new();
+        let doc = EcdsaKeyPair::generate_pkcs8(&ALG, &rng).unwrap();
+        Self(
+            EcdsaKeyPair::from_pkcs8(&ALG, doc.as_ref(), &rng).unwrap(),
+            0,
+        )
+    }
+
+    fn auth_data(&self, flags: u8, attested: &[u8]) -> Vec<u8> {
+        let h = ring::digest::digest(&ring::digest::SHA256, b"localhost");
+        [h.as_ref(), &[flags], &self.1.to_be_bytes(), attested].concat()
+    }
+
+    fn client(kind: &str, options: &serde_json::Value) -> Vec<u8> {
+        let o = json!({"type": kind, "challenge": options["challenge"], "origin": "https://localhost:8443"});
+        o.to_string().into_bytes()
+    }
+
+    fn create(&self, options: &serde_json::Value) -> serde_json::Value {
+        use ring::signature::KeyPair;
+        let p = self.0.public_key().as_ref();
+        let cose = [
+            cbor(5, 5),
+            cbor_int(1),
+            cbor_int(2),
+            cbor_int(3),
+            cbor_int(-7),
+            cbor_int(-1),
+            cbor_int(1),
+            cbor_int(-2),
+            cbor_bytes(2, &p[1..33]),
+            cbor_int(-3),
+            cbor_bytes(2, &p[33..]),
+        ]
+        .concat();
+        let attested = [&[0u8; 16][..], &[0, 32], &Self::ID, &cose].concat();
+        let att = [
+            cbor(5, 3),
+            cbor_bytes(3, b"fmt"),
+            cbor_bytes(3, b"none"),
+            cbor_bytes(3, b"attStmt"),
+            cbor(5, 0),
+            cbor_bytes(3, b"authData"),
+            cbor_bytes(2, &self.auth_data(0x45, &attested)),
+        ]
+        .concat();
+        json!({"user": options["user"]["id"], "clientDataJSON": b64(&Self::client("webauthn.create", options)),
+               "attestationObject": b64(&att), "transports": ["internal"], "name": "Laptop"})
+    }
+
+    fn get(&mut self, options: &serde_json::Value) -> serde_json::Value {
+        self.1 += 1;
+        let cd = Self::client("webauthn.get", options);
+        let ad = self.auth_data(0x05, &[]);
+        let hash = ring::digest::digest(&ring::digest::SHA256, &cd);
+        let msg = [&ad[..], hash.as_ref()].concat();
+        let sig = self.0.sign(&ring::rand::SystemRandom::new(), &msg).unwrap();
+        json!({"id": b64(&Self::ID), "clientDataJSON": b64(&cd), "authenticatorData": b64(&ad),
+               "signature": b64(sig.as_ref())})
+    }
+}
+
+fn post(port: u16, origin: Option<&str>, path: &str, cookie: &str, body: &str) -> String {
+    let origin = origin.map_or(String::new(), |o| format!("Origin: {o}\r\n"));
+    format!(
+        "POST {path} HTTP/1.1\r\nHost: localhost:{port}\r\n{origin}Cookie: {cookie}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    )
+}
+
+fn json_of(answer: &str) -> serde_json::Value {
+    serde_json::from_str(answer.split("\r\n\r\n").nth(1).unwrap()).unwrap()
+}
+
+/// `SPEC-0385` behaviours 11–15, 19, 22, 23 and 52 over the wire: an enrolment link registers a
+/// passkey, the passkey signs in and sets the session cookie, the cookie buys a ticket with `run`
+/// (a strong session), a replayed sign-in is refused, sign-out clears the cookie and ends the
+/// session. Each success is an audit record that holds no cookie.
+#[test]
+fn a_passkey_registers_signs_in_and_signs_out_over_the_wire() {
+    use ferris_idea_identity::passkeys::Desk;
+    use ferris_idea_identity::people::People;
+    use ferris_idea_identity::sessions::{Method, Sessions};
+    use ferris_idea_identity::webauthn::RelyingParty;
+    use ferris_idea_identity::{KeyRing, MemoryProvider};
+    use ferris_idea_web::passkey::Passkeys;
+    use ferris_idea_web::signed_in::SignedIn;
+    let f = fixture();
+    let dir = f.state.join("identity");
+    let keys = KeyRing::new(Arc::new(MemoryProvider::default()));
+    let mut people = People::load(&dir, keys.clone()).unwrap();
+    let ada = people.add("Ada", false, 0).unwrap();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let link = people.create_enrolment(&ada, now).unwrap().to_string();
+    let sessions = Arc::new(Sessions::default());
+    let rp = RelyingParty::new("localhost", 8443);
+    let desk = Arc::new(Desk::new(rp, &dir, keys.clone(), Arc::clone(&sessions)));
+    let records = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let kept = Arc::clone(&records);
+    let writable = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let open_log = Arc::clone(&writable);
+    let audit = Arc::new(
+        move |actor: &str, action: &str, target: &str, outcome: &str, _: &str| {
+            if !open_log.load(std::sync::atomic::Ordering::SeqCst) {
+                return false;
+            }
+            kept.lock()
+                .unwrap()
+                .push(format!("{actor} {action} {target} {outcome}"));
+            true
+        },
+    );
+    let names_of = {
+        let ada = ada.clone();
+        move |id: &str| (id == ada).then(|| "Ada".to_owned())
+    };
+    let running = listen(
+        WebConfig {
+            addr: SocketAddr::from(([127, 0, 0, 1], 0)),
+            allow_network: false,
+            origins: Vec::new(),
+            tls: load_server_config(&f.cert, &f.key).unwrap(),
+            owner_rights: vec![Right::View],
+            signed_in: Some(SignedIn {
+                sessions: Arc::clone(&sessions),
+                review: Arc::new(|| {}),
+                names: Arc::new(names_of),
+                rights: vec![Right::View, Right::Run],
+                passkeys: Some(Passkeys { desk, audit }),
+            }),
+            limits: limits(),
+        },
+        backend_for(&f),
+    )
+    .unwrap();
+    let origin = origin_of(&running);
+    let port = running.addr().port();
+    let config = client_config(&f.ca).unwrap();
+    let send = |path: &str, cookie: &str, body: &serde_json::Value, origin: Option<&str>| {
+        let request = post(port, origin, path, cookie, &body.to_string());
+        rt().block_on(raw(running.addr(), Arc::clone(&config), &request))
+            .unwrap()
+    };
+    let o = Some(origin.as_str());
+
+    let refused = send("/auth/passkey/register/options", "", &json!({}), o);
+    assert!(refused.starts_with("HTTP/1.1 401"), "{refused}");
+    // AK-41: a provider's session and a passkey session of ten minutes get no options, and the
+    // refusal is a record.
+    let options_for = |method, signed_in| {
+        let value = sessions.create(&ada, method, signed_in).unwrap();
+        let cookie = format!("__Host-ferris-sid={}", *value);
+        send("/auth/passkey/register/options", &cookie, &json!({}), o)
+    };
+    for (method, signed_in) in [
+        (Method::Oidc("corp".into()), now),
+        (Method::Passkey(vec![1]), now - 600),
+    ] {
+        let before = records.lock().unwrap().len();
+        let refused = options_for(method, signed_in);
+        assert!(refused.starts_with("HTTP/1.1 401"), "{refused}");
+        let written = records.lock().unwrap()[before..].join("\n");
+        assert!(
+            written.starts_with("system passkey.register another passkey needs a sign-in")
+                && written.ends_with(" refused")
+                && written.lines().count() == 1,
+            "{written}"
+        );
+    }
+    let fresh = options_for(Method::Passkey(vec![1]), now);
+    assert!(fresh.starts_with("HTTP/1.1 200"), "{fresh}");
+    assert_eq!(sessions.end_person(&ada, None), 3);
+    // AK-44: options of a session that ended meanwhile store nothing, also with a live session of
+    // the same person in the request; the refusal is one record.
+    let before = records.lock().unwrap().len();
+    let live = sessions.create(&ada, Method::Owner, now).unwrap();
+    let live = format!("__Host-ferris-sid={}", *live);
+    let late = SoftKey::new().create(&json_of(&fresh));
+    let refused = send("/auth/passkey/register", &live, &late, o);
+    assert!(refused.starts_with("HTTP/1.1 401"), "{refused}");
+    assert_eq!(
+        records.lock().unwrap()[before..],
+        [
+            "system passkey.register the session that started this registration is over; sign in again refused"
+        ]
+    );
+    let on_disk = People::load(&dir, keys.clone()).unwrap();
+    assert!(on_disk.get(&ada).unwrap().passkeys.is_empty());
+    assert_eq!(sessions.end_person(&ada, None), 1);
+    // AK-42: the first passkey comes with an administrator's code, refused sessions or not.
+    let foreign = send("/auth/passkey/signin/options", "", &json!({}), None);
+    assert!(foreign.starts_with("HTTP/1.1 403"), "{foreign}");
+    let options = send(
+        "/auth/passkey/register/options",
+        "",
+        &json!({"enrolment": link}),
+        o,
+    );
+    assert!(options.starts_with("HTTP/1.1 200"), "{options}");
+    let mut key = SoftKey::new();
+
+    // Without a writable audit log no passkey is stored (behaviours 13, 32).
+    writable.store(false, std::sync::atomic::Ordering::SeqCst);
+    let unrecorded = send(
+        "/auth/passkey/register",
+        "",
+        &key.create(&json_of(&options)),
+        o,
+    );
+    assert!(unrecorded.starts_with("HTTP/1.1 503"), "{unrecorded}");
+    writable.store(true, std::sync::atomic::Ordering::SeqCst);
+    let kept = || People::load(&dir, keys.clone()).unwrap();
+    assert!(kept().get(&ada).unwrap().passkeys.is_empty());
+    let stored = |r: &String| r.starts_with("person:");
+    assert!(!records.lock().unwrap().iter().any(stored));
+    let link = kept().create_enrolment(&ada, now).unwrap().to_string();
+    let options = send(
+        "/auth/passkey/register/options",
+        "",
+        &json!({"enrolment": link}),
+        o,
+    );
+    let done = send(
+        "/auth/passkey/register",
+        "",
+        &key.create(&json_of(&options)),
+        o,
+    );
+    assert!(done.starts_with("HTTP/1.1 200"), "{done}");
+
+    // Without a writable audit log nobody signs in.
+    writable.store(false, std::sync::atomic::Ordering::SeqCst);
+    let options = json_of(&send("/auth/passkey/signin/options", "", &json!({}), o));
+    let unrecorded = send("/auth/passkey/signin", "", &key.get(&options), o);
+    assert!(unrecorded.starts_with("HTTP/1.1 503"), "{unrecorded}");
+    assert!(!unrecorded.contains("Set-Cookie"), "{unrecorded}");
+    writable.store(true, std::sync::atomic::Ordering::SeqCst);
+
+    let options = json_of(&send("/auth/passkey/signin/options", "", &json!({}), o));
+    let assertion = key.get(&options);
+    let signed = send("/auth/passkey/signin", "", &assertion, o);
+    assert!(signed.starts_with("HTTP/1.1 200"), "{signed}");
+    assert_eq!(json_of(&signed)["name"], "Ada");
+    let set = signed
+        .lines()
+        .find_map(|l| l.strip_prefix("Set-Cookie: "))
+        .unwrap();
+    assert!(
+        set.ends_with("; Secure; HttpOnly; SameSite=Strict; Path=/"),
+        "{set}"
+    );
+    let cookie = set.split(';').next().unwrap().to_owned();
+    let replayed = send("/auth/passkey/signin", "", &assertion, o);
+    assert!(replayed.starts_with("HTTP/1.1 401"), "{replayed}");
+
+    let ticket = json_of(&send("/ticket", &cookie, &json!({}), o));
+    let (transport, hello) = upgrade_with(
+        running.addr(),
+        "localhost",
+        &f.ca,
+        &origin,
+        ticket["ticket"].as_str(),
+    )
+    .unwrap();
+    assert_eq!(hello["as"], "person");
+    let session = open(transport, &f).unwrap();
+    drop(session);
+
+    let out = send("/auth/signout", &cookie, &json!({}), o);
+    assert!(out.contains("Set-Cookie: __Host-ferris-sid=; "), "{out}");
+    assert!(out.contains("Max-Age=0"), "{out}");
+    let after = send("/ticket", &cookie, &json!({}), o);
+    assert!(after.starts_with("HTTP/1.1 401"), "{after}");
+
+    let records = records.lock().unwrap().join("\n");
+    let actor = format!("person:{ada} (Ada)");
+    for action in [
+        "passkey.register passkey:",
+        "signin.passkey passkey:",
+        "signout session",
+    ] {
+        assert!(records.contains(&format!("{actor} {action}")), "{records}");
+    }
+    let secret = cookie.split_once('=').unwrap().1;
+    assert!(!records.contains(secret), "no cookie in the audit");
+    // Each refused attempt has its reason (behaviour 32), and none of them a secret.
+    for refused in [
+        "passkey.register neither an enrolment code nor a session refused",
+        "signin.passkey the request comes from another origin refused",
+        "signin.passkey the challenge is unknown or was used refused",
+        "session the session is unknown or over refused",
+    ] {
+        let line = format!("system {refused}");
+        assert!(records.lines().any(|r| r == line), "{line}: {records}");
+    }
+    assert!(!records.contains(&link), "no enrolment code in the audit");
+}
+
+/// `SPEC-0385` AK-15, AK-16 (behaviours 17, 22): signing out ends the live connection of that
+/// session within one second, and so does ending the sessions of a passkey; another session of the
+/// same person stays, and a ticket bought before the sign-out opens nothing after it.
+#[test]
+fn a_live_connection_ends_with_its_session_within_one_second() {
+    use ferris_idea_identity::passkeys::Desk;
+    use ferris_idea_identity::sessions::{Method, Sessions};
+    use ferris_idea_identity::webauthn::RelyingParty;
+    use ferris_idea_identity::{KeyRing, MemoryProvider};
+    use ferris_idea_web::passkey::Passkeys;
+    use ferris_idea_web::signed_in::SignedIn;
+    const LIMIT: Duration = Duration::from_secs(1);
+    let f = fixture();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let sessions = Arc::new(Sessions::default());
+    let cookie = |credential: u8| {
+        let method = Method::Passkey(vec![credential]);
+        let value = sessions.create("prs_ada", method, now).unwrap();
+        format!("__Host-ferris-sid={}", *value)
+    };
+    let (laptop, phone) = (cookie(1), cookie(2));
+    let keys = KeyRing::new(Arc::new(MemoryProvider::default()));
+    let rp = RelyingParty::new("localhost", 8443);
+    let desk = Desk::new(rp, &f.state.join("identity"), keys, Arc::clone(&sessions));
+    let running = listen(
+        WebConfig {
+            addr: SocketAddr::from(([127, 0, 0, 1], 0)),
+            allow_network: false,
+            origins: Vec::new(),
+            tls: load_server_config(&f.cert, &f.key).unwrap(),
+            owner_rights: vec![Right::View],
+            signed_in: Some(SignedIn {
+                sessions: Arc::clone(&sessions),
+                review: Arc::new(|| {}),
+                names: Arc::new(|_: &str| Some("Ada".to_owned())),
+                rights: vec![Right::View],
+                passkeys: Some(Passkeys {
+                    desk: Arc::new(desk),
+                    audit: Arc::new(|_: &str, _: &str, _: &str, _: &str, _: &str| true),
+                }),
+            }),
+            limits: limits(),
+        },
+        backend_for(&f),
+    )
+    .unwrap();
+    let origin = origin_of(&running);
+    let port = running.addr().port();
+    let config = client_config(&f.ca).unwrap();
+    let send = |path: &str, cookie: &str| {
+        let request = post(port, Some(&origin), path, cookie, "{}");
+        rt().block_on(raw(running.addr(), Arc::clone(&config), &request))
+            .unwrap()
+    };
+    let ticket = |cookie: &str| {
+        let answer = json_of(&send("/ticket", cookie));
+        answer["ticket"].as_str().unwrap().to_owned()
+    };
+    let enter = |ticket: &str| {
+        upgrade_with(running.addr(), "localhost", &f.ca, &origin, Some(ticket)).map(|(t, _)| t)
+    };
+    let works = |s: &ClientSession| s.call("fs.read", json!({"path": "a.txt"})).is_ok();
+    let ends = |s: &ClientSession, since: Instant| {
+        while works(s) {
+            assert!(since.elapsed() < LIMIT, "still connected");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(since.elapsed() < LIMIT, "{:?}", since.elapsed());
+    };
+    let on_laptop = open(enter(&ticket(&laptop)).unwrap(), &f).unwrap();
+    let on_phone = open(enter(&ticket(&phone)).unwrap(), &f).unwrap();
+    // Longer than a few looks at the session: a live one is left alone.
+    std::thread::sleep(Duration::from_millis(700));
+    assert!(works(&on_laptop) && works(&on_phone));
+
+    let unspent = ticket(&laptop);
+    let out = send("/auth/signout", &laptop);
+    let signed_out = Instant::now();
+    assert!(out.starts_with("HTTP/1.1 200"), "{out}");
+    ends(&on_laptop, signed_out);
+    let refused = enter(&unspent).map(|_| ()).unwrap_err();
+    assert!(refused.contains("401"), "{refused}");
+    assert!(works(&on_phone), "the other session of the person stays");
+
+    assert_eq!(sessions.end_person("prs_ada", Some(&[2])), 1);
+    ends(&on_phone, Instant::now());
+}
+
+/// A server for signed-in people and its certificate: `sessions`, held by `review` against what the
+/// test calls the people store.
+fn people_server(
+    f: &Fixture,
+    sessions: &Arc<ferris_idea_identity::sessions::Sessions>,
+    review: ferris_idea_web::signed_in::Review,
+    passkeys: Option<ferris_idea_web::passkey::Passkeys>,
+) -> Running {
+    let signed_in = ferris_idea_web::signed_in::SignedIn {
+        sessions: Arc::clone(sessions),
+        review,
+        names: Arc::new(|_: &str| Some("Ada".to_owned())),
+        rights: vec![Right::View],
+        passkeys,
+    };
+    let config = WebConfig {
+        addr: SocketAddr::from(([127, 0, 0, 1], 0)),
+        allow_network: false,
+        origins: Vec::new(),
+        tls: load_server_config(&f.cert, &f.key).unwrap(),
+        owner_rights: vec![Right::View],
+        signed_in: Some(signed_in),
+        limits: limits(),
+    };
+    listen(config, backend_for(f)).unwrap()
+}
+
+/// The ticket the session `cookie` buys.
+fn ticket_of(f: &Fixture, running: &Running, cookie: &str) -> String {
+    let config = client_config(&f.ca).unwrap();
+    let cookie = format!("__Host-ferris-sid={cookie}");
+    let request = post_ticket(running.addr().port(), &origin_of(running), &cookie);
+    let answer = rt()
+        .block_on(raw(running.addr(), config, &request))
+        .unwrap();
+    json_of(&answer)["ticket"].as_str().unwrap().to_owned()
+}
+
+fn now() -> u64 {
+    let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    since.unwrap().as_secs()
+}
+
+/// `SPEC-0385` AK-38 (behaviour 21): a page nobody touches is signed out at the idle limit although
+/// it keeps acknowledging and calling; one whose person does something stays.
+#[test]
+fn an_open_page_without_input_is_signed_out_at_the_idle_limit() {
+    use ferris_idea_identity::sessions::{Method, Sessions};
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest};
+    const IDLE: u64 = 3;
+    let f = fixture();
+    let sessions = Arc::new(Sessions::with_idle(IDLE));
+    let running = people_server(&f, &sessions, Arc::new(|| {}), None);
+    let cookie = || {
+        let method = Method::Oidc("corp".into());
+        sessions.create("prs_ada", method, now()).unwrap()
+    };
+    let framed = |message: serde_json::Value| {
+        let text = message.to_string().into_bytes();
+        let mut frame = (u32::try_from(text.len()).unwrap() + 5)
+            .to_be_bytes()
+            .to_vec();
+        frame.extend_from_slice(&[1, 0, 0, 0, 0]);
+        frame.extend_from_slice(&text);
+        frame
+    };
+    let hello = framed(json!({
+        "jsonrpc": "2.0", "id": 1, "method": "session.hello",
+        "params": {
+            "protocol": "idecraft-session", "majors": [1], "build": "t", "client": "t",
+            "project": f.project.display().to_string(), "capabilities": [],
+        }
+    }));
+    // What the page sends by itself: an acknowledgement and a call.
+    let ack = framed(json!({"jsonrpc": "2.0", "method": "session.ack", "params": {"seq": 1}}));
+    let call = framed(json!({
+        "jsonrpc": "2.0", "id": 2, "method": "fs.read", "params": {"path": "a.txt"}
+    }));
+    // How long the server keeps the connection of a page that sends `extra` beside its own calls.
+    let lasts = |extra: Option<&'static str>, most: Duration| {
+        let ticket = ticket_of(&f, &running, &cookie());
+        let (addr, origin) = (running.addr(), origin_of(&running));
+        let config = client_config(&f.ca).unwrap();
+        let (hello, ack, call) = (hello.clone(), ack.clone(), call.clone());
+        rt().block_on(async move {
+            let tcp = TcpStream::connect(addr).await.unwrap();
+            let name = rustls::pki_types::ServerName::try_from("localhost").unwrap();
+            let tls = TlsConnector::from(config).connect(name, tcp).await.unwrap();
+            let url = format!("wss://localhost:{}/", addr.port());
+            let mut request = url.into_client_request().unwrap();
+            let protocols = format!("ferris-idea-session, ferris-idea-ticket.{ticket}");
+            let fields = request.headers_mut();
+            fields.insert("Origin", origin.parse().unwrap());
+            fields.insert("Sec-WebSocket-Protocol", protocols.parse().unwrap());
+            let (mut ws, _) = tokio_tungstenite::client_async(request, tls).await.unwrap();
+            ws.send(Message::binary(hello)).await.unwrap();
+            let opened = Instant::now();
+            let mut beat = tokio::time::interval(Duration::from_millis(200));
+            while opened.elapsed() < most {
+                tokio::select! {
+                    _ = beat.tick() => {
+                        if ws.send(Message::binary(ack.clone())).await.is_err()
+                            || ws.send(Message::binary(call.clone())).await.is_err()
+                        {
+                            break;
+                        }
+                        if let Some(text) = extra
+                            && ws.send(Message::text(text)).await.is_err()
+                        {
+                            break;
+                        }
+                    }
+                    got = ws.next() => match got {
+                        Some(Ok(Message::Close(_)) | Err(_)) | None => break,
+                        Some(Ok(_)) => {}
+                    },
+                }
+            }
+            opened.elapsed()
+        })
+    };
+    let limit = Duration::from_secs(IDLE);
+    let untouched = lasts(None, 3 * limit);
+    assert!(untouched < limit + Duration::from_secs(1), "{untouched:?}");
+    assert!(untouched > limit / 3, "{untouched:?}");
+    let touched = lasts(Some("active"), 2 * limit);
+    assert!(touched >= 2 * limit, "{touched:?}");
+}
+
+/// `SPEC-0385` AK-37 (behaviours 17, 22) over real connections: a passkey removed and a person
+/// removed by another process end the connections of their sessions within one second, and a ticket
+/// bought before opens nothing.
+#[test]
+fn a_removed_passkey_or_person_ends_its_live_connections_within_one_second() {
+    use ferris_idea_identity::people::{Passkey, People};
+    use ferris_idea_identity::service::Identity;
+    use ferris_idea_identity::sessions::{Method, Sessions};
+    use ferris_idea_identity::{KeyRing, MemoryProvider};
+    const LIMIT: Duration = Duration::from_secs(1);
+    let f = fixture();
+    let dir = f.state.join("identity");
+    let keys = KeyRing::new(Arc::new(MemoryProvider::default()));
+    let mut people = People::load(&dir, keys.clone()).unwrap();
+    let ada = people.add("Ada", false, 0).unwrap();
+    for id in ["01", "02"] {
+        let key = json!({"id": id, "alg": -7, "key": "", "counter": 0, "backup": [false, false],
+            "name": "key", "created": 0, "last_used": 0, "cloned": false});
+        let key: Passkey = serde_json::from_value(key).unwrap();
+        people.add_passkey(&ada, key, 0).unwrap();
+    }
+    let sessions = Arc::new(Sessions::default());
+    let identity = Arc::new(Identity::new(&dir, keys.clone(), Arc::clone(&sessions)));
+    let review = Arc::new(move || identity.review_sessions());
+    let running = people_server(&f, &sessions, review, None);
+    let cookie = |credential: u8| {
+        let method = Method::Passkey(vec![credential]);
+        sessions.create(&ada, method, now()).unwrap()
+    };
+    let enter = |ticket: &str| {
+        let origin = origin_of(&running);
+        upgrade_with(running.addr(), "localhost", &f.ca, &origin, Some(ticket)).map(|(t, _)| t)
+    };
+    let works = |s: &ClientSession| s.call("fs.read", json!({"path": "a.txt"})).is_ok();
+    let ends = |s: &ClientSession, since: Instant| {
+        while works(s) {
+            assert!(since.elapsed() < LIMIT, "still connected");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(since.elapsed() < LIMIT, "{:?}", since.elapsed());
+    };
+    let eve = people.add("Eve", false, 0).unwrap();
+    let (lost, other_key) = (cookie(1), cookie(2));
+    let kept = sessions.create(&eve, Method::Oidc("corp".into()), now());
+    let kept = kept.unwrap();
+    let on_lost = open(enter(&ticket_of(&f, &running, &lost)).unwrap(), &f).unwrap();
+    let on_kept = open(enter(&ticket_of(&f, &running, &kept)).unwrap(), &f).unwrap();
+    let on_other = open(enter(&ticket_of(&f, &running, &other_key)).unwrap(), &f).unwrap();
+    let unspent = ticket_of(&f, &running, &lost);
+    // Another process: its own view of the store, the running server is not told.
+    let other = || People::load(&dir, keys.clone()).unwrap();
+    other().remove_passkey(&ada, &[1], now()).unwrap();
+    let removed = Instant::now();
+    ends(&on_lost, removed);
+    ends(&on_other, removed);
+    assert!(enter(&unspent).is_err());
+    std::thread::sleep(Duration::from_millis(600));
+    assert!(works(&on_kept), "another person's session stays");
+
+    other().remove(&eve, 2).unwrap();
+    ends(&on_kept, Instant::now());
+}
+
+/// `SPEC-0385` AK-44 (behaviours 13, 17, 22): the passkey that signed a person in is removed by
+/// another process after the options were issued; nobody else looks at the store meanwhile, and the
+/// registration is refused all the same and stores nothing.
+#[test]
+fn a_registration_does_not_outlive_a_passkey_another_process_removed() {
+    use ferris_idea_identity::passkeys::Desk;
+    use ferris_idea_identity::people::{Passkey, People};
+    use ferris_idea_identity::service::Identity;
+    use ferris_idea_identity::sessions::{Method, Sessions};
+    use ferris_idea_identity::webauthn::RelyingParty;
+    use ferris_idea_identity::{KeyRing, MemoryProvider};
+    let f = fixture();
+    let dir = f.state.join("identity");
+    let keys = KeyRing::new(Arc::new(MemoryProvider::default()));
+    let mut people = People::load(&dir, keys.clone()).unwrap();
+    let ada = people.add("Ada", false, 0).unwrap();
+    let key = json!({"id": "01", "alg": -7, "key": "", "counter": 0, "backup": [false, false],
+        "name": "key", "created": 0, "last_used": 0, "cloned": false});
+    let key: Passkey = serde_json::from_value(key).unwrap();
+    people.add_passkey(&ada, key, 0).unwrap();
+    let sessions = Arc::new(Sessions::default());
+    let identity = Arc::new(Identity::new(&dir, keys.clone(), Arc::clone(&sessions)));
+    let rp = RelyingParty::new("localhost", 8443);
+    let desk = Desk::new(rp, &dir, keys.clone(), Arc::clone(&sessions));
+    let passkeys = ferris_idea_web::passkey::Passkeys {
+        desk: Arc::new(desk),
+        audit: Arc::new(|_: &str, _: &str, _: &str, _: &str, _: &str| true),
+    };
+    let review = Arc::new(move || identity.review_sessions());
+    let running = people_server(&f, &sessions, review, Some(passkeys));
+    let cookie = sessions.create(&ada, Method::Passkey(vec![1]), now());
+    let cookie = format!("__Host-ferris-sid={}", *cookie.unwrap());
+    let (origin, port) = (origin_of(&running), running.addr().port());
+    let send = |path: &str, body: &serde_json::Value| {
+        let request = post(port, Some(&origin), path, &cookie, &body.to_string());
+        let config = client_config(&f.ca).unwrap();
+        rt().block_on(raw(running.addr(), config, &request))
+            .unwrap()
+    };
+    let options = send("/auth/passkey/register/options", &json!({}));
+    assert!(options.starts_with("HTTP/1.1 200"), "{options}");
+    let other = || People::load(&dir, keys.clone()).unwrap();
+    other().remove_passkey(&ada, &[1], now()).unwrap();
+    let late = SoftKey::new().create(&json_of(&options));
+    let refused = send("/auth/passkey/register", &late);
+    assert!(refused.starts_with("HTTP/1.1 401"), "{refused}");
+    assert!(other().get(&ada).unwrap().passkeys.is_empty());
 }

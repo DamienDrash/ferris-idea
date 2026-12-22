@@ -56,9 +56,9 @@ pub(crate) fn free_port() -> u16 {
         .port()
 }
 
-struct Serve {
+pub(crate) struct Serve {
     child: Child,
-    addr: SocketAddr,
+    pub(crate) addr: SocketAddr,
     secret: String,
 }
 
@@ -69,7 +69,7 @@ impl Drop for Serve {
     }
 }
 
-fn start(project: &Path, state: &Path, c: &Certs, extra: &[&str]) -> Serve {
+pub(crate) fn start(project: &Path, state: &Path, c: &Certs, extra: &[&str]) -> Serve {
     let port = free_port();
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
     // Standard error is a pipe here, not a terminal: the secret comes in an owner-only file.
@@ -185,7 +185,8 @@ fn ak8_a_session_runs_on_the_real_process_with_view_only() {
         .call("fs.write", json!({"path": "a.txt", "text": "x"}))
         .unwrap_err();
     assert_eq!(denied.code, ErrorCode::NotGranted, "{denied}");
-    let log = std::fs::read_to_string(state.join("remote/audit.jsonl")).unwrap();
+    let log = crate::sealed_audit(&state);
+    assert!(log.contains("\"action\":\"fs.write\""), "{log}");
     assert!(!log.contains(&serve.secret), "the secret is not logged");
 }
 
@@ -270,4 +271,48 @@ fn ak4_the_start_is_refused_without_what_it_needs() {
     ]);
     assert_eq!(code, Some(2), "{err}");
     assert!(err.contains("https"), "{err}");
+}
+
+/// `SPEC-0385` behaviours 10, 11, 12, 14 and 52: a listener serves the passkey routes over the
+/// identity of its state folder. An enrolment link made there gives its person's registration
+/// options for `localhost`, once; an unknown link is refused; sign-in options name the relying
+/// party. The link's secret is in no audit record.
+#[test]
+fn a_listener_serves_the_passkey_routes_over_its_identity() {
+    let dir = tempfile::tempdir().unwrap();
+    let project = dir.path().join("project");
+    let state = dir.path().join("state");
+    std::fs::create_dir_all(&project).unwrap();
+    std::fs::create_dir_all(&state).unwrap();
+    let c = certs(dir.path());
+    let link = {
+        let identity = ferris_idea_serve::identity::open(&state, false).unwrap();
+        let mut people = identity.people().unwrap();
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let ada = people.add("Ada", false, now).unwrap();
+        people.create_enrolment(&ada, now).unwrap().to_string()
+    };
+    let serve = start(&project, &state, &c, &[]);
+    let origin = format!("https://localhost:{}", serve.addr.port());
+    let post = |path: &str, body: serde_json::Value| {
+        ferris_idea_web::client::post(serve.addr, "localhost", &c.ca, &origin, path, &body).unwrap()
+    };
+    let options = "/auth/passkey/register/options";
+    let (status, body) = post(options, json!({"enrolment": "not-a-link"}));
+    assert!(status.starts_with("HTTP/1.1 401"), "{status} {body}");
+    let (status, body) = post(options, json!({"enrolment": link}));
+    assert!(status.starts_with("HTTP/1.1 200"), "{status} {body}");
+    assert_eq!(body["rp"]["id"], "localhost");
+    assert_eq!(body["user"]["name"], "Ada");
+    let (status, body) = post(options, json!({"enrolment": link}));
+    assert!(status.starts_with("HTTP/1.1 401"), "{status} {body}");
+    let (status, body) = post("/auth/passkey/signin/options", json!({}));
+    assert!(status.starts_with("HTTP/1.1 200"), "{status} {body}");
+    assert_eq!(body["rpId"], "localhost");
+    assert!(body["challenge"].is_string(), "{body}");
+    drop(serve);
+    assert!(!crate::sealed_audit(&state).contains(&link));
 }

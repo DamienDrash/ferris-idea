@@ -59,6 +59,13 @@ exit 0
 /// Creates the channel below `tmp` (the agent's private temporary folder): both folders
 /// owner-only, the stand-ins `open` and `xdg-open` owner-only executable.
 pub fn prepare(tmp: &Path) -> std::io::Result<Channel> {
+    // The stand-ins are shell scripts; without them an agent would open addresses unasked.
+    if cfg!(not(unix)) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "hosted agents need macOS or Linux for now",
+        ));
+    }
     let base = tmp.join(CHANNEL_DIR);
     let bin = base.join("bin");
     let requests = base.join("requests");
@@ -68,10 +75,7 @@ pub fn prepare(tmp: &Path) -> std::io::Result<Channel> {
         ));
     }
     for d in [&base, &bin, &requests] {
-        let mut b = std::fs::DirBuilder::new();
-        #[cfg(unix)]
-        std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
-        b.create(d)?;
+        crate::private_fs::create_dir(d)?;
     }
     let script = shim_script(&requests);
     for name in ["open", "xdg-open"] {

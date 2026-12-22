@@ -35,7 +35,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
@@ -193,12 +194,7 @@ private fun LocalFolderScreen(model: AppModel, s: Screen.Local) {
         LazyColumn(Modifier.fillMaxSize().testTag("local-entries")) {
             if (shown != null && query.isNotEmpty()) {
                 items(shown.files, key = { it.path }) { file ->
-                    Text(
-                        file.path,
-                        Modifier.fillMaxWidth()
-                            .clickable { model.screen = s.copy(file = file.path) }
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                    )
+                    EntryRow(file.path, Modifier.fillMaxWidth().clickable { model.screen = s.copy(file = file.path) })
                     HorizontalDivider()
                 }
                 if (shown.truncated) item { Text("Stopped after 20,000 files", Modifier.padding(16.dp)) }
@@ -211,19 +207,20 @@ private fun LocalFolderScreen(model: AppModel, s: Screen.Local) {
                                 EntryKind.FILE -> { -> model.screen = s.copy(file = entry.path) }
                                 EntryKind.LINK -> null
                             }
-                        Text(
-                            when (entry.kind) {
-                                EntryKind.DIRECTORY -> entry.name + "/"
-                                EntryKind.FILE -> entry.name
-                                EntryKind.LINK -> "${entry.name} (link, not followed)"
-                            },
-                            modifier =
-                                Modifier.weight(1f)
-                                    .let { m -> if (open != null) m.clickable(enabled = !model.busy, onClick = open) else m }
-                                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                        EntryRow(
+                            if (entry.kind == EntryKind.LINK) "${entry.name} (link, not followed)" else entry.name,
+                            Modifier.weight(1f)
+                                .let { m -> if (open != null) m.clickable(enabled = !model.busy, onClick = open) else m },
+                            folder = entry.kind == EntryKind.DIRECTORY,
+                            muted = open == null,
                         )
                         Box {
-                            TextButton(onClick = { menu = entry.path }) { Text("⋮") }
+                            TextButton(
+                                onClick = { menu = entry.path },
+                                Modifier.semantics { contentDescription = "Actions for ${entry.name}" },
+                            ) {
+                                Icon(R.drawable.more)
+                            }
                             DropdownMenu(expanded = menu == entry.path, onDismissRequest = { menu = null }) {
                                 DropdownMenuItem(text = { Text("Rename") }, onClick = { menu = null; start(Ask.Rename(entry)) })
                                 if (entry.kind == EntryKind.FILE) {
@@ -373,7 +370,7 @@ private fun LocalSearchScreen(model: AppModel, s: Screen.Local) {
                                 .padding(horizontal = 16.dp, vertical = 8.dp)
                         ) {
                             Text("${file.path}:${m.line}", style = MaterialTheme.typography.bodySmall)
-                            Text(m.text.trim(), fontFamily = FontFamily.Monospace, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Text(m.text.trim(), fontFamily = Mono, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }

@@ -116,7 +116,7 @@ impl IdeServer {
 #[tool_router(router = agent_control_router, vis = "pub(crate)")]
 impl IdeServer {
     #[tool(
-        description = "Wait for a hosted agent you conduct (SPEC-0349 behaviour 10): `id`, `states` (default all but `working`; working, waiting_for_approval, waiting_for_input, idle, done, failed, unknown), `timeout_seconds` (default 30, 1 to 120). Returns when the agent reaches one of them or time is up: `reached`, `waited_seconds`, state and detail (untrusted, secrets masked); an ended agent at once. Needs the `agents` right; conductor only. Logged."
+        description = "Wait for a hosted agent you conduct (SPEC-0349 behaviour 10): `id`, `states`, `timeout_seconds` (default 30, 1 to 120). Returns when the agent reaches one of them or time is up, with state (untrusted, secrets masked); an ended agent at once. Needs the `agents` right; conductor only. Logged. States: default all but `working`; working, waiting_for_approval, waiting_for_input, idle, done, failed, unknown. Result: `reached`, `waited_seconds`, state and detail."
     )]
     async fn agent_wait(
         &self,

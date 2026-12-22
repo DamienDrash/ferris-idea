@@ -1,6 +1,13 @@
 # SPEC-0317: Remote project — session and window
 
-- **Version:** 15.6 · **Date:** 2026-12-16 (v15.6: the rest of step 3a — tabs, file types,
+- **Version:** 25 · **Date:** 2026-12-22 (v25: in a `local://` window typing, saving and
+  opening a file of the folder start what they start in a local window, and Quick Definition, Go
+  to Test, Go to Related, Header/Source and Test… work on its documents; see "Details fixed in
+  v25", AK-44 to AK-47; v22 to v24: behaviour 18b); 2026-12-21 (v21: in a `local://` window a refactoring and an agent's
+  named change are one undo group, and a moved file's tabs stay in their editor groups; see "Details
+  fixed in v21", AK-35 to AK-37); 2026-12-21 (v20: a document keeps being saved after its file moved
+  with a refactoring, and a save nothing takes is an error; see "Details fixed in v20", AK-33 and
+  AK-34; v16 to v19: see their sections); 2026-12-16 (v15.6: the rest of step 3a — tabs, file types,
   Replace in Files and the checks that stay in a `local://` window, and the Safe Mode refusal on
   both paths; see "Details fixed in v15.6", AK-25 and AK-26); 2026-12-16 (v15.5: the language features of step 3a — usage
   highlighting through the backend's language servers, Safe Delete, Refactor This, run rows of the
@@ -694,8 +701,8 @@ a `local://` window must do what a local window does with files of this machine.
    backend's language servers are the language server pool of this process, started for the
    folder; so the window asks them in two ways, and both reach the same servers. What a remote
    project already asks of its host stays asked of the backend: diagnostics, semantic colours,
-   inspections, completion, hover, parameter info, navigation, Rename and the server's code
-   actions (SPEC-0318 details 8 and 9); usage highlighting joins them through `lsp.highlights`
+   inspections, completion, hover, parameter info and navigation (SPEC-0318 details 8 and 9;
+   Rename and the server's code actions were too until v21, see detail 22); usage highlighting joins them through `lsp.highlights`
    (SPEC-0318 v11), for every remote project. The features that read files of the project
    ask the pool directly, as in a local window, because the files are here: usage counts,
    parameter hints, the declaration marks of scripts and Java, code authors, the import hint, the
@@ -765,7 +772,7 @@ Paste, Move (F6) and the undo of file operations. [ADR-0026 §1, SPEC-0275]
     empty stand-in folder before). *Reason:* the files are on this machine; the operations and
     their history are the local window's, so nothing behaves differently when the default
     changes.
-12. **Open documents follow.** A file that is open in a `local://` window and is moved or renamed
+12. **Open documents follow.** (Revised by v21 detail 24: the tabs stay in place.) A file that is open in a `local://` window and is moved or renamed
     on disk by the window — Rename, Paste of a cut file, Move, or an undo or redo of one of them —
     is closed at its old path and opened as a document of the backend at its new path, in the main
     group; tabs of it in other groups close. A file with unsaved changes is not moved (the
@@ -917,6 +924,132 @@ The rest of v17 detail 16: nothing has read `system.local_projects_in_process` s
   text loads with the other saved values unchanged, and saving it removes the key; a settings
   bundle with the key is read without it, and one with another unknown key is refused naming that
   key. (detail 19)
+
+## Details fixed in v20 — no save goes nowhere (with reasons)
+
+Until v19 the editor of a file that moved with a refactoring in a `local://` window kept its new
+name without a document in the backend's store. Saving it wrote nothing and said nothing, and
+closing the window did not ask about it.
+
+20. **The document follows the file.** When a refactoring of the window moves or renames an open
+    file of a `local://` folder — Move (F6), a type renamed with its file, and an undo or redo of
+    either — the backend's document at the old name is closed and the file at its new name becomes
+    the document of the same editor, which keeps its text and undo steps. Unsaved changes in the
+    editor go to the new document and stay unsaved; without unsaved changes the editor takes the
+    file's text. The views of the file in other editor groups follow too, on both kinds of windows.
+    *Reason:* the store keeps a document by its path, so an editor under a new path without a new
+    document saves nowhere.
+21. **A save nothing takes is an error.** Saving an editor whose text belongs to the backend while
+    the backend has no document for it says in the status bar "Could not save <file>: …" and the
+    tab stays modified. Saving in any editor group goes to the backend; a second view never writes
+    such a file itself. Files the window holds without a document of the backend (scratch files,
+    another encoding, v16.2 detail 14) save themselves; closing the window asks about their
+    unsaved changes as well, and Save All writes them. *Reason:* unsaved text is lost at the next
+    close when a save only looks as if it had worked.
+
+- **AK-33 (v20)** Window (`crates/workbench/tests/it/local_window_file_operations.rs`, on both kinds
+  of windows): an open file is moved with F6, typed into and saved: the bytes on disk at its new
+  place are the editor's and nothing is written at the old one; the same after the move is undone,
+  after Rename and its undo, after Cut and Paste of the file and of its folder, for a Java file
+  whose package line changes with the move, and from a second editor group. (detail 20)
+- **AK-34 (v20)** Window (same file): a save the backend cannot take says "Could not save", and the
+  tab stays modified; a file moved by another program is saved where its tab says; closing the
+  window asks about an unsaved Latin-1 file, and Save All writes it. (detail 21)
+
+## Details fixed in v21 — one undo step and tabs in place (with reasons)
+
+Three differences between a `local://` window and the local window it replaced, found while
+closing ROADMAP M10.3. The first revises v15.5 detail 8, the third v16 detail 12.
+
+22. **Refactorings are planned and applied by the window.** In a `local://` window Rename and the
+    server's code actions, with their preview, are planned through the language server pool of this
+    process on the editor's text and applied as in a local window: open files through their
+    editors, so through the store, the others on disk, all as one undo group (SPEC-0193
+    behaviours 1 to 6). So the review of occurrences in comments, strings and text files
+    (SPEC-0148 behaviours 2 to 4) works there, and a Java type takes its file along (SPEC-0148 v2
+    behaviour 6). A project on another machine keeps `lsp.rename` and `lsp.apply_action` on its
+    host. After a file moved with a refactoring the window sends its text to no language server
+    when the text belongs to the backend, which does it itself (v15.5 detail 8). *Reason:* applied
+    by the backend, each open file got a step of its own and the files on disk none, so ⌘Z took a
+    rename back in one file and left the others with the new name.
+23. **An agent's named change is one undo group.** A change of files a store holds that has a name
+    (SPEC-0220 v4 behaviour 15) is kept as an undo group of the window, as SPEC-0193 v5 behaviour
+    10 says for the local window, with the files the change writes to disk. The window waits, at
+    most one second in all, until each editor has taken its part. An editor that has not by then
+    takes it with the window's next look; then no group is kept, and each file's Undo takes back
+    its own part. *Reason:* as detail 22; a group that misses a file would undo the others alone.
+24. **Tabs stay in place.** An open file of the store that the window moves or renames on disk —
+    Rename, Paste of a cut file or folder, Move, or an undo or redo of one of them — keeps its
+    tabs, in every editor group, with their views, places and undo steps (SPEC-0275 behaviour 21);
+    the document follows as in detail 20, and a new file extension brings its language. Where a tab
+    already goes by the new name (its file was deleted by another program before), that tab stays,
+    with what was typed into it, and the moved file's tabs close. A file the window opened from
+    disk (v16.2 detail 14) opens from disk at its new name. *Reason:* until v20 tabs in other
+    groups closed, and Undo no longer reached what was typed before the move.
+
+- **AK-35 (v21)** Window (`crates/workbench/tests/it/undo_redo.rs`, `clangd`, on both kinds of
+  windows): a rename that changes an open file and a file on disk is one ⌘Z and one ⇧⌘Z, with the
+  same texts, refusals and status lines; a code action is one step too. Same with `jdtls`
+  (`crates/workbench/tests/it/local_window_file_operations.rs`): a renamed Java class takes its
+  file along, the file is saved under its new name, and undo and redo take the name and the text
+  back and forth. (detail 22)
+- **AK-36 (v21)** Window (`undo_redo.rs`, on both kinds of windows): an agent's named change of two
+  open files and one on disk is one ⌘Z and one ⇧⌘Z and is refused after typing in one of them.
+  (detail 23)
+- **AK-37 (v21)** Window (`local_window_file_operations.rs`, on both kinds of windows): a file
+  shown in two editor groups is renamed, and the rename is undone and made again: each group keeps
+  its tabs and its active tab, typing in one view shows in the other and is saved at the file's
+  place, and in a `local://` window Undo still takes back what was typed before the rename.
+  (detail 24)
+
+## Details fixed in v25 — the services of a file of this machine (with reasons)
+
+The rest of ROADMAP M10.3 after v21: four places that told a `local://` window apart by its
+remote project, not by the place of its files (v15 detail 2). They follow detail 2 now: what reads
+the project's files or runs its code is switched off only where the files are on another machine
+(`files_elsewhere`); a project on another machine keeps what it had. Two checks stay on every
+remote-project window: the window never sends the texts of its editors to the language server pool
+for diagnostics (v15.5 detail 8), and a document of the folder is saved through the store.
+
+25. **Typing.** Typing in an editor of a `local://` window goes to the backend as before (v3
+    behaviour 9) and then starts what it starts in a local window: the preview tab becomes a normal
+    tab (SPEC-0059 v9 behaviour 17), the place counts for Recent Locations (SPEC-0069 v2), Kotlin's
+    declaration marks follow (SPEC-0320 v4 behaviour 20), the project's ESLint (not in Safe Mode)
+    and the SQL inspections check the text after their delays (SPEC-0123 behaviour 2, SPEC-0192
+    behaviour 7), the inline completion and the plugins' inspections are asked, and the TODO
+    window's current file follows (SPEC-0334 behaviour 12). *Reason:* since v17 every project opens
+    in such a window, so these were gone for every local project without a word.
+26. **Saving.** A save of a document of the folder starts what a save in a local window starts —
+    the build files are looked at, the source roots are read again after a JVM source, a host's
+    file opened as a copy is sent back (SPEC-0121 v7 behaviour 4), ESLint, `.editorconfig` read again by every open editor
+    (SPEC-0137 behaviour 2), the TODO scan and the reference index — once the backend has answered
+    that the file is written, not when the editor asks for the save: the store writes in the
+    background, and each of these reads the file on disk. A save the backend refuses starts none of
+    them. The hot swap of a saved Java source follows the answer as before. *Reason:* as detail 25.
+27. **Opening.** A file of the folder opened as a document of the backend gets what it gets in a
+    local window: the plugins' file type and inspections, ESLint, the SQL inspections and the
+    catalog of the file's connection, the reference index on the first Java or Kotlin file and the
+    unused declarations against it (SPEC-0098 v12 behaviour 26), the project's own code style
+    (SPEC-0150 v6 behaviour 8) and the look for a changed `.editorconfig` or scheme (SPEC-0137 v2
+    behaviour 2b). Its diagnostics, change markers and run markers stay the backend's (v15.5
+    detail 8). *Reason:* as detail 25.
+28. **Navigation by file.** Quick Definition (SPEC-0081 v4 behaviour 6) and the actions that find a
+    file by the active file's name — Go to Test, Go to Related, Header/Source and Test… (SPEC-0071
+    v10 behaviour 15) — work on a document of a `local://` folder as in a local window. Quick
+    Definition asks the language server pool of this process on the editor's text, as a refactoring
+    does (detail 22). Where the files are on another machine they are refused with the reason, as
+    before. *Reason:* they read the project's files, which are here.
+
+- **AK-44 (v25)** Window (`crates/workbench/tests/it/local_window_services.rs`, on both kinds of
+  windows): typing an unsafe `DELETE` into an open `.sql` file shows its warning without a save.
+  (detail 25)
+- **AK-45 (v25)** Window (same file, on both kinds): saving a changed `.editorconfig` changes the
+  indentation of another open file once the save is written. (detail 26)
+- **AK-46 (v25)** Window (same file, on both kinds): a `.sql` file with an unsafe `DELETE` shows its
+  warning as it opens, and a Java file takes the indentation of the project's own code style.
+  (detail 27)
+- **AK-47 (v25)** Window (same file, on both kinds): Go to Test from a class opens its test; with
+  `clangd`, Quick Definition shows the source of a function defined in another file. (detail 28)
 
 ## Out of scope
 Language servers, search, index, Git, terminal, run configurations, build tools and database

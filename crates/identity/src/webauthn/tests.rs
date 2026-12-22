@@ -111,7 +111,10 @@ fn challenge_of(options: &Value) -> String {
 }
 
 fn register(c: &Challenges, a: &Authenticator) -> Result<Credential, IdentityError> {
-    let ch = challenge_of(&c.registration_options(&rp(), ADA, "ada", &[], NOW).unwrap());
+    let ch = challenge_of(
+        &c.registration_options(&rp(), ADA, "ada", &[], None, NOW)
+            .unwrap(),
+    );
     let data = auth_data(
         "ide.test",
         UP | UV | AT | BE,
@@ -126,6 +129,7 @@ fn register(c: &Challenges, a: &Authenticator) -> Result<Credential, IdentityErr
         &cd,
         &att_object("none", data),
         |_| false,
+        |_| true,
         NOW,
     )
 }
@@ -135,7 +139,7 @@ fn a_software_authenticator_registers_and_signs_in() {
     for mut a in [Authenticator::es256(), Authenticator::eddsa()] {
         let c = Challenges::default();
         let opts = c
-            .registration_options(&rp(), ADA, "ada", &[vec![1; 16]], NOW)
+            .registration_options(&rp(), ADA, "ada", &[vec![1; 16]], None, NOW)
             .unwrap();
         assert_eq!(
             opts["authenticatorSelection"]["userVerification"],
@@ -288,10 +292,22 @@ fn each_registration_check_refuses_its_counter_example() {
     ];
     for (why, data, fmt, kind, origin) in cases {
         let c = Challenges::default();
-        let ch = challenge_of(&c.registration_options(&rp(), ADA, "ada", &[], NOW).unwrap());
+        let ch = challenge_of(
+            &c.registration_options(&rp(), ADA, "ada", &[], None, NOW)
+                .unwrap(),
+        );
         let cd = client(kind, &ch, origin);
-        let err = verify_registration(&rp(), &c, ADA, &cd, &att_object(fmt, data), |_| false, NOW)
-            .unwrap_err();
+        let err = verify_registration(
+            &rp(),
+            &c,
+            ADA,
+            &cd,
+            &att_object(fmt, data),
+            |_| false,
+            |_| true,
+            NOW,
+        )
+        .unwrap_err();
         assert!(err.to_string().contains(why), "{why}: {err}");
     }
     // Framed ceremonies, a taken id and a short id.
@@ -300,7 +316,10 @@ fn each_registration_check_refuses_its_counter_example() {
         json!({"crossOrigin": true}),
         json!({"topOrigin": "https://ide.test:8443"}),
     ] {
-        let ch = challenge_of(&c.registration_options(&rp(), ADA, "ada", &[], NOW).unwrap());
+        let ch = challenge_of(
+            &c.registration_options(&rp(), ADA, "ada", &[], None, NOW)
+                .unwrap(),
+        );
         let mut cd: Value =
             serde_json::from_slice(&client("webauthn.create", &ch, "https://ide.test:8443"))
                 .unwrap();
@@ -315,11 +334,15 @@ fn each_registration_check_refuses_its_counter_example() {
             &cd,
             &att_object("none", ok_data()),
             |_| false,
+            |_| true,
             NOW,
         );
         assert!(err.unwrap_err().to_string().contains("frame"));
     }
-    let ch = challenge_of(&c.registration_options(&rp(), ADA, "ada", &[], NOW).unwrap());
+    let ch = challenge_of(
+        &c.registration_options(&rp(), ADA, "ada", &[], None, NOW)
+            .unwrap(),
+    );
     let cd = client("webauthn.create", &ch, "https://ide.test:8443");
     let err = verify_registration(
         &rp(),
@@ -328,6 +351,7 @@ fn each_registration_check_refuses_its_counter_example() {
         &cd,
         &att_object("none", ok_data()),
         |id| id == a.id,
+        |_| true,
         NOW,
     );
     assert!(err.unwrap_err().to_string().contains("registered already"));
@@ -355,9 +379,12 @@ fn challenges_are_single_use_short_lived_and_bound() {
     };
     let reg = |ch: &str, handle: &[u8], at: u64| {
         let cd = client("webauthn.create", ch, "https://ide.test:8443");
-        verify_registration(&rp(), &c, handle, &cd, &data(), |_| false, at)
+        verify_registration(&rp(), &c, handle, &cd, &data(), |_| false, |_| true, at)
     };
-    let ch = challenge_of(&c.registration_options(&rp(), ADA, "ada", &[], NOW).unwrap());
+    let ch = challenge_of(
+        &c.registration_options(&rp(), ADA, "ada", &[], None, NOW)
+            .unwrap(),
+    );
     reg(&ch, ADA, NOW).unwrap();
     assert!(
         reg(&ch, ADA, NOW)
@@ -365,14 +392,20 @@ fn challenges_are_single_use_short_lived_and_bound() {
             .to_string()
             .contains("was used")
     );
-    let ch = challenge_of(&c.registration_options(&rp(), ADA, "ada", &[], NOW).unwrap());
+    let ch = challenge_of(
+        &c.registration_options(&rp(), ADA, "ada", &[], None, NOW)
+            .unwrap(),
+    );
     assert!(
         reg(&ch, ADA, NOW + CHALLENGE_SECONDS)
             .unwrap_err()
             .to_string()
             .contains("expired")
     );
-    let ch = challenge_of(&c.registration_options(&rp(), ADA, "ada", &[], NOW).unwrap());
+    let ch = challenge_of(
+        &c.registration_options(&rp(), ADA, "ada", &[], None, NOW)
+            .unwrap(),
+    );
     assert!(
         reg(&ch, EVE, NOW)
             .unwrap_err()

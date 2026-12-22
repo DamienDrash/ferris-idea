@@ -78,12 +78,10 @@ pub struct ListFilesArgs {
     pub language: Option<String>,
     /// Maximum number of paths to return (default 1000).
     pub limit: Option<usize>,
-    /// Matching paths to skip before the first one returned (default 0), for the next page
-    /// (SPEC-0006 v59 behaviour 22).
+    /// Paths to skip, for the next page (default 0) (SPEC-0006 v59 behaviour 22).
     pub offset: Option<usize>,
-    /// Comma-separated patterns with `*` and `?` (`*` also crosses `/`): one with a `/` is matched
-    /// against the workspace-relative path, one without against the file name (SPEC-0006 v56
-    /// behaviour 9), e.g. `*.rs` or `src/*Test.java`.
+    /// Comma-separated patterns, e.g. `*.rs` (file name) or `src/*Test.java` (path; `*` also
+    /// crosses `/`) (SPEC-0006 v56 behaviour 9).
     pub glob: Option<String>,
 }
 
@@ -134,7 +132,7 @@ pub struct FileTypeArgs {
     pub pattern: Option<String>,
     /// LSP id of the language, or `text` for plain text (`override`, `associate`).
     pub language: Option<String>,
-    /// Only report what would change (default true); false changes and needs the `write` right.
+    /// Dry run (default true); false needs `write`.
     pub dry_run: Option<bool>,
 }
 
@@ -503,7 +501,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "EditorConfig properties of a workspace file as the editor applies them: the `.editorconfig` files read (from the file's folder up to one with `root = true`), every property with the file and line that set it, the indentation unit, tab width, line break, whether saving trims trailing whitespace and adds or removes the final line break, max_line_length, charset, and values that are not understood."
+        description = "EditorConfig properties of a workspace file as the editor applies them. Fields: the `.editorconfig` files read (from the file's folder up to one with `root = true`), every property with the file and line that set it, the indentation unit, tab width, line break, whether saving trims trailing whitespace and adds or removes the final line break, max_line_length, charset, and values that are not understood."
     )]
     async fn editorconfig(
         &self,

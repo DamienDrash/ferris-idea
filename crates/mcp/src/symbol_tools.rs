@@ -6,7 +6,7 @@ use crate::*;
 #[tool_router(router = symbol_router, vis = "pub(crate)")]
 impl IdeServer {
     #[tool(
-        description = "Change Signature of the function at a position of a workspace file: reorder, rename, remove or add parameters, and rewrite its declarations and every call to match. The language server only finds the declaration and the references; Ferris IDEA rewrites the lists. Without parameters it returns the current list. dry_run defaults to true and returns the edits per file and the calls left unchanged (skipped, with the reason); dry_run=false writes the files, refusing if any changed since."
+        description = "Change Signature of the function at a position of a workspace file: reorder, rename, remove or add parameters, and rewrite its declarations and every call to match. The language server only finds the declaration and the references; Ferris IDEA rewrites the lists. Without parameters it returns the current list. Dry run by default: returns the edits per file and the calls left unchanged (skipped, with the reason); dry_run=false writes the files, refusing if any changed since."
     )]
     pub(crate) async fn change_signature(
         &self,
@@ -51,7 +51,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Definition, all references (including the declaration), the declaration of its type (type_definition) or its implementations and overrides (implementation) for the symbol at a position of a workspace file, from its language server. In an HTML file the definition of a class or id is every rule for it in the linked stylesheets, the `<style>` blocks and the project's other CSS, SCSS and Less files, and the definition of a jump link's fragment is the element with that id, from Ferris IDEA's own syntax trees without a server. Paths in the result are workspace-relative when inside the workspace."
+        description = "Definition, all references, the declaration of its type (type_definition) or its implementations and overrides (implementation) for the symbol at a position of a workspace file, from its language server. In an HTML file the definition of a class or id is every rule for it in the linked stylesheets, the `<style>` blocks and the project's other CSS, SCSS and Less files, and the definition of a jump link's fragment is the element with that id, from Ferris IDEA's own syntax trees without a server. Paths in the result are workspace-relative when inside the workspace. References: including the declaration."
     )]
     pub(crate) async fn find_symbol_locations(
         &self,
@@ -124,7 +124,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Find Usages for the symbol at a position of a workspace file (saved content): declaration and usages grouped by file (path, line, character, line text; `in_file` true: only this file) from the language server within `timeout_s`; when slower or no server is installed, whole-word text occurrences in files of the same extension, marked `source: text` with a note why. CSS class and id selectors add HTML uses from Ferris IDEA's own index (`source: own_index`). Each usage has a `kind` (import, call, write, read, type, declaration, other, Go extras, `comment`); `count` counts code usages, `comment_count` comment mentions. The symbol's own declaration is never listed."
+        description = "Find Usages for the symbol at a position of a workspace file (saved content): declaration and usages grouped by file (`in_file` true: only this file) from the language server within `timeout_s`; when slower or no server is installed, whole-word text occurrences in files of the same extension. CSS class and id selectors add HTML uses from Ferris IDEA's own index (`source: own_index`). Each usage has a `kind` (import, call, write, read, type, declaration, other, Go extras, `comment`); `count` counts code usages, `comment_count` comment mentions. The symbol's own declaration is never listed. Usages: path, line, character, line text. Fallback: marked `source: text` with a note why."
     )]
     pub(crate) async fn find_usages(
         &self,
@@ -339,7 +339,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Smart type completion at a position of a workspace file: the type expected there (from a declaration, assignment, argument or return) and the completion items of a fitting type, best first."
+        description = "Smart type completion at a position of a workspace file: the type expected there and the completion items of a fitting type, best first. Expected type: from a declaration, assignment, argument or return."
     )]
     pub(crate) async fn smart_complete_code(
         &self,

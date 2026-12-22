@@ -14,10 +14,17 @@
 <label>Credential or room link <input id="credential" type="password" autocomplete="off" required></label>
 <label>Workspace (only when the server serves several) <input id="workspace" type="text" autocomplete="off"></label>
 <button type="submit">Sign in</button>
+<button type="button" id="passkey-signin">Sign in with a passkey</button>
 <p id="signin-error" role="alert"></p>
 </form>
+<form id="enrol" aria-labelledby="enrol-title">
+<h2 id="enrol-title">Register a passkey</h2>
+<label>Enrolment code from the server's administrator <input id="enrolment" type="password" autocomplete="off" required></label>
+<label>Name of this passkey <input id="passkey-name" type="text" autocomplete="off" maxlength="64" placeholder="Laptop"></label>
+<button type="submit">Register a passkey</button>
+</form>
 <div id="ide" hidden>
-<header id="bar"><span id="project"></span> <span id="room"></span></header>
+<header id="bar"><span id="project"></span> <span id="room"></span> <button type="button" id="signout" hidden>Sign out</button></header>
 <nav id="files" aria-label="Project"><ul id="tree" role="tree" aria-label="Project files"></ul></nav>
 <main id="editor-area" aria-label="Editor">
 <div id="tabs" role="tablist" aria-label="Open files"></div>

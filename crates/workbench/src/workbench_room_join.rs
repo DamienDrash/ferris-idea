@@ -11,7 +11,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use ferris_idea_remote::known_hosts::{self, KnownHostsLookup};
 use ferris_idea_remote::{
-    HostKeyCheck, HostSpec, LiveProject, ProjectLink, RemoteError, RoomLink, SshTarget, Timing,
+    HostKeyCheck, HostSpec, LiveProject, PairedRoomLink, ProjectLink, RemoteError, RoomLink,
+    SshTarget, Timing, paired,
 };
 use gpui::{
     AnyElement, App, Context, FocusHandle, Global, KeyDownEvent, Window, div, prelude::*, px,
@@ -21,7 +22,8 @@ use serde_json::{Value, json};
 use super::remote_project::{open_link, open_live_window, recent_file, recovery_dir, state_dir};
 use super::{WorkbenchView, c};
 use crate::palette::Palette;
-use crate::room_join_model::{ACCOUNT_NOTE, JoinFailure, JoinModel, TRUST_NOTE};
+use crate::room_join_model::{JoinFailure, JoinLink, JoinModel};
+use crate::room_share_model::ShareModel;
 use crate::semantics::{Annotated, AxAction, Role, Semantics};
 
 /// How long `room.join` may take.
@@ -58,12 +60,31 @@ pub(crate) struct JoinDialog {
     focus: FocusHandle,
 }
 
-/// What the Share dialog knows of its host to make a full link (behaviour 44).
+/// What the Share dialog knows of its host to make a full link.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct LinkOrigin {
-    pub host: String,
-    pub port: u16,
-    pub fingerprint: String,
+pub(crate) enum LinkOrigin {
+    /// An SSH host and the fingerprint of its trusted key (behaviour 44).
+    Ssh {
+        host: String,
+        port: u16,
+        fingerprint: String,
+    },
+    /// The key this device pinned for the paired host (behaviour 93).
+    Paired([u8; 32]),
+}
+
+impl LinkOrigin {
+    /// Makes the link the dialog shows lead to this host.
+    pub(super) fn lead(&self, model: &mut ShareModel, folder: &str) -> bool {
+        match self {
+            Self::Ssh {
+                host,
+                port,
+                fingerprint,
+            } => model.lead_to(host, *port, folder, fingerprint),
+            Self::Paired(key) => model.lead_to_paired(key, folder),
+        }
+    }
 }
 
 /// Unix seconds now.
@@ -111,10 +132,14 @@ pub fn check_link(
 }
 
 /// What a project of `label` (as the window opened it) gives a link: the host `ssh` reaches,
-/// its port and the preferred trusted key (behaviour 44); `None` for a host that is not SSH, or
-/// without a trusted key.
+/// its port and the preferred trusted key (behaviour 44), or the pinned key of a paired host
+/// (behaviour 93); `None` for any other host, or without such a key.
 fn origin_of(source: Option<&HostKeySource>, label: &str, extra: &[String]) -> Option<LinkOrigin> {
-    if !HostSpec::parse(label).ok()?.is_ssh() {
+    let spec = HostSpec::parse(label).ok()?;
+    if let HostSpec::Paired { address } = &spec {
+        return Some(LinkOrigin::Paired(paired::pinned_key(address).ok()??));
+    }
+    if !spec.is_ssh() {
         return None;
     }
     let target = SshTarget::parse(label, extra);
@@ -126,11 +151,86 @@ fn origin_of(source: Option<&HostKeySource>, label: &str, extra: &[String]) -> O
     let l = lookup(source, &host, target.port, extra)?;
     let keys = known_hosts::known_keys(&l);
     let key = known_hosts::preferred(&keys)?;
-    ferris_idea_remote::room_link::valid_host(&l.hostname).then(|| LinkOrigin {
+    ferris_idea_remote::room_link::valid_host(&l.hostname).then(|| LinkOrigin::Ssh {
         host: l.hostname.clone(),
         port: l.port,
         fingerprint: key.fingerprint.clone(),
     })
+}
+
+/// What connecting to a link's host needs from the window; used in the background.
+struct Connector {
+    source: Option<HostKeySource>,
+    opener: Option<JoinOpen>,
+    base: Option<PathBuf>,
+    backend_dir: String,
+    extra: Vec<String>,
+}
+
+/// A link's project, its host's label, and whether it was opened for the link.
+type Reached = Result<(LiveProject, String, bool), JoinFailure>;
+
+impl Connector {
+    /// The project of a link to an SSH host whose key matches (behaviours 49 and 50).
+    fn ssh(&self, link: &RoomLink) -> Reached {
+        let key_type = match check_link(self.source.as_ref(), link, &self.extra) {
+            Some(HostKeyCheck::Matches { key_type }) => key_type,
+            Some(HostKeyCheck::Different { .. }) => return Err(JoinFailure::WrongHostKey),
+            Some(HostKeyCheck::Unknown) => return Err(JoinFailure::UnknownHostKey),
+            None => {
+                return Err(JoinFailure::Other(
+                    "Ferris IDEA cannot read your known_hosts here, so it cannot check the host"
+                        .into(),
+                ));
+            }
+        };
+        let label = link_label(link);
+        if let Some(live) = ferris_idea_remote::live::find(&label, &link.folder) {
+            return Ok((live, label, false));
+        }
+        let mut extra = self.extra.clone();
+        extra.push("-o".into());
+        extra.push(format!(
+            "HostKeyAlgorithms={}",
+            known_hosts::host_key_algorithms(&key_type)
+        ));
+        let project = match &self.opener {
+            Some(open) => open(link, &extra).map_err(|e| JoinFailure::from_remote(&e))?,
+            None => self.open(HostSpec::Ssh(label.clone()), &link.folder, &extra)?,
+        };
+        Ok((LiveProject::start(project, Timing::default()), label, true))
+    }
+
+    /// The project of a link to a paired host, over the path that pins its key (behaviour 92).
+    fn paired(&self, link: &PairedRoomLink) -> Reached {
+        let address = paired::path_to(&link.key)
+            .map_err(|e| JoinFailure::Other(e.to_string()))?
+            .ok_or(JoinFailure::NotPaired)?;
+        let spec = HostSpec::Paired { address };
+        let label = spec.label();
+        if let Some(live) = ferris_idea_remote::live::find(&label, &link.folder) {
+            return Ok((live, label, false));
+        }
+        let project = self.open(spec, &link.folder, &[])?;
+        Ok((LiveProject::start(project, Timing::default()), label, true))
+    }
+
+    fn open(
+        &self,
+        spec: HostSpec,
+        folder: &str,
+        extra: &[String],
+    ) -> Result<Box<dyn ProjectLink>, JoinFailure> {
+        let recovery =
+            self.base.as_deref().map(recovery_dir).ok_or_else(|| {
+                JoinFailure::Other("no settings folder for remote projects".into())
+            })?;
+        let opts = ferris_idea_remote::ServeOptions {
+            backend_dir: self.backend_dir.clone(),
+            ..ferris_idea_remote::ServeOptions::default()
+        };
+        open_link(spec, folder, opts, recovery, extra).map_err(|e| JoinFailure::from_remote(&e))
+    }
 }
 
 impl WorkbenchView {
@@ -182,7 +282,8 @@ impl WorkbenchView {
         cx.notify();
     }
 
-    /// Check Again: looks up the host key in `known_hosts` once more (behaviour 49).
+    /// Check Again: looks up the host key in `known_hosts`, or the paired host, once more
+    /// (behaviours 49 and 91).
     pub fn join_check(&mut self, cx: &mut Context<Self>) {
         let Some(link) = self
             .room_join
@@ -194,6 +295,11 @@ impl WorkbenchView {
         if let Some(d) = self.room_join.as_mut() {
             d.model.busy = true;
         }
+        let asked = link.clone();
+        let link = match link {
+            JoinLink::Ssh(link) => link,
+            JoinLink::Paired(link) => return self.join_find_path(link, cx),
+        };
         let source = cx.try_global::<HostKeySource>().cloned();
         let extra = self.remote_extra.clone();
         let task = cx
@@ -202,7 +308,12 @@ impl WorkbenchView {
         cx.spawn(async move |this, cx| {
             let check = task.await;
             let _ = this.update(cx, |this, cx| {
-                let Some(d) = this.room_join.as_mut() else {
+                // An answer about a link that was replaced meanwhile says nothing of the new one.
+                let Some(d) = this
+                    .room_join
+                    .as_mut()
+                    .filter(|d| d.model.link() == Some(&asked))
+                else {
                     return;
                 };
                 d.model.busy = false;
@@ -215,6 +326,34 @@ impl WorkbenchView {
                         ),
                         unix_s(),
                     ),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Whether this device is paired with the host of `link` (behaviour 91); nothing connects.
+    fn join_find_path(&mut self, link: PairedRoomLink, cx: &mut Context<Self>) {
+        let key = link.key.clone();
+        let asked = JoinLink::Paired(link);
+        let task = cx
+            .background_executor()
+            .spawn(async move { paired::path_to(&key) });
+        cx.spawn(async move |this, cx| {
+            let path = task.await;
+            let _ = this.update(cx, |this, cx| {
+                let Some(d) = this
+                    .room_join
+                    .as_mut()
+                    .filter(|d| d.model.link() == Some(&asked))
+                else {
+                    return;
+                };
+                d.model.busy = false;
+                match path {
+                    Ok(path) => d.model.set_path(path),
+                    Err(e) => d.model.fail(JoinFailure::Other(e.to_string()), unix_s()),
                 }
                 cx.notify();
             });
@@ -256,71 +395,34 @@ impl WorkbenchView {
         );
     }
 
-    /// Joins the room of `link` (behaviours 49–51): checks the host key again, connects with the
-    /// host key algorithms narrowed to the matching key, calls `room.join` before a window opens,
+    /// Joins the room of `link` (behaviours 49–51 and 92): checks the host key again and connects
+    /// with the host key algorithms narrowed to the matching key, or finds the paired path again
+    /// and connects over it; calls `room.join` before a window opens,
     /// and opens the remote project window only when the room admitted the session. `done` gets
     /// the room's answer with `joined` (a status line without the secret), or the failure.
     pub fn join_link_then(
         &mut self,
-        link: RoomLink,
+        link: JoinLink,
         done: impl FnOnce(&mut Self, Result<Value, JoinFailure>, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) {
-        if let Some(end) = link.expires
+        if let Some(end) = link.expires()
             && end <= unix_s()
         {
             done(self, Err(JoinFailure::Expired(end)), cx);
             return;
         }
-        let source = cx.try_global::<HostKeySource>().cloned();
-        let opener = cx.try_global::<JoinOpener>().map(|o| o.0.clone());
-        let base = state_dir(cx);
-        let backend_dir = self.remote_backend_dir.clone();
-        let label = link_label(&link);
-        let mut extra = self.remote_extra.clone();
-        let already = ferris_idea_remote::live::find(&label, &link.folder);
+        let by = Connector {
+            source: cx.try_global::<HostKeySource>().cloned(),
+            opener: cx.try_global::<JoinOpener>().map(|o| o.0.clone()),
+            base: state_dir(cx),
+            backend_dir: self.remote_backend_dir.clone(),
+            extra: self.remote_extra.clone(),
+        };
         let task = cx.background_executor().spawn(async move {
-            let key_type = match check_link(source.as_ref(), &link, &extra) {
-                Some(HostKeyCheck::Matches { key_type }) => key_type,
-                Some(HostKeyCheck::Different { .. }) => return Err(JoinFailure::WrongHostKey),
-                Some(HostKeyCheck::Unknown) => return Err(JoinFailure::UnknownHostKey),
-                None => {
-                    return Err(JoinFailure::Other(
-                        "Ferris IDEA cannot read your known_hosts here, so it cannot check the host"
-                            .into(),
-                    ));
-                }
-            };
-            let (live, fresh) = match already {
-                Some(live) => (live, false),
-                None => {
-                    extra.push("-o".into());
-                    extra.push(format!(
-                        "HostKeyAlgorithms={}",
-                        known_hosts::host_key_algorithms(&key_type)
-                    ));
-                    let project = match &opener {
-                        Some(open) => open(&link, &extra),
-                        None => {
-                            let recovery = base.as_deref().map(recovery_dir).ok_or_else(|| {
-                                JoinFailure::Other("no settings folder for remote projects".into())
-                            })?;
-                            let opts = ferris_idea_remote::ServeOptions {
-                                backend_dir,
-                                ..ferris_idea_remote::ServeOptions::default()
-                            };
-                            open_link(
-                                HostSpec::Ssh(label.clone()),
-                                &link.folder,
-                                opts,
-                                recovery,
-                                &extra,
-                            )
-                        }
-                    }
-                    .map_err(|e| JoinFailure::from_remote(&e))?;
-                    (LiveProject::start(project, Timing::default()), true)
-                }
+            let (live, label, fresh) = match &link {
+                JoinLink::Ssh(link) => by.ssh(link)?,
+                JoinLink::Paired(link) => by.paired(link)?,
             };
             let end = |live: &LiveProject| {
                 if fresh {
@@ -338,7 +440,7 @@ impl WorkbenchView {
                         return Err(JoinFailure::from_join(&e));
                     }
                 };
-            if answer["id"].as_str() != Some(link.room.as_str()) {
+            if answer["id"].as_str() != Some(link.room()) {
                 let _ = live.host_call("room.leave", json!({}), JOIN_LIMIT);
                 end(&live);
                 return Err(JoinFailure::OtherRoom);
@@ -353,17 +455,17 @@ impl WorkbenchView {
                         let _ = ferris_idea_remote::remember_remote(
                             &recent_file(&base),
                             &label,
-                            &link.folder,
+                            link.folder(),
                         );
                     }
-                    let role = answer["role"].as_str().unwrap_or(&link.role).to_owned();
+                    let role = answer["role"].as_str().unwrap_or(link.role()).to_owned();
                     let shown = open_live_window(live.clone(), cx);
                     answer["joined"] = json!(format!(
                         "Joined the room of {} on {label} as {role}",
-                        link.folder
+                        link.folder()
                     ));
                     answer["host"] = json!(label);
-                    answer["folder"] = json!(link.folder);
+                    answer["folder"] = json!(link.folder());
                     match shown {
                         Ok(_) => done(this, Ok(answer), cx),
                         Err(e) => done(
@@ -387,7 +489,7 @@ impl WorkbenchView {
         cx: &mut App,
     ) {
         let now = unix_s();
-        let link = match RoomLink::parse(&link, now) {
+        let link = match JoinLink::parse(&link, now) {
             Ok(l) => l,
             Err(ferris_idea_remote::LinkError::Expired(end)) => {
                 done(Err(JoinFailure::Expired(end).text("", 0, now)), cx);
@@ -402,11 +504,11 @@ impl WorkbenchView {
             done(Err("no project window is open".into()), cx);
             return;
         };
-        let (host, port) = (link.host.clone(), link.port);
+        let named = link.clone();
         bench.update(cx, |b, cx| {
             b.join_link_then(
                 link,
-                move |_, r, cx| done(r.map_err(|f| f.text(&host, port, unix_s())), cx),
+                move |_, r, cx| done(r.map_err(|f| named.explain(&f, unix_s())), cx),
                 cx,
             )
         });
@@ -418,14 +520,13 @@ impl WorkbenchView {
         let Some(r) = self.remote_project.as_ref() else {
             return;
         };
-        let Some(source) = cx.try_global::<HostKeySource>().cloned() else {
-            return;
-        };
+        // A paired host needs none: its key is pinned in this device's own list (behaviour 93).
+        let source = cx.try_global::<HostKeySource>().cloned();
         let label = r.live.host();
         let extra = self.remote_extra.clone();
         let task = cx
             .background_executor()
-            .spawn(async move { origin_of(Some(&source), &label, &extra) });
+            .spawn(async move { origin_of(source.as_ref(), &label, &extra) });
         cx.spawn(async move |this, cx| {
             let origin = task.await;
             let _ = this.update(cx, |this, cx| {
@@ -441,7 +542,7 @@ impl WorkbenchView {
                 {
                     d.origin = origin.clone();
                     if let Some(o) = origin {
-                        d.model.lead_to(&o.host, o.port, &folder, &o.fingerprint);
+                        o.lead(&mut d.model, &folder);
                     }
                 }
                 cx.notify();
@@ -547,14 +648,9 @@ impl WorkbenchView {
             body = body.child(div().text_xs().font_family("JetBrains Mono").child(step));
         }
         if m.link().is_some() {
-            body = body
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(c(p.ui_muted))
-                        .child(ACCOUNT_NOTE),
-                )
-                .child(div().text_xs().text_color(c(p.ui_muted)).child(TRUST_NOTE));
+            for note in m.notes() {
+                body = body.child(div().text_xs().text_color(c(p.ui_muted)).child(note));
+            }
         }
         let mut buttons = div().flex().gap_2().child(
             button("room-join-paste", "Paste", m.link().is_none())

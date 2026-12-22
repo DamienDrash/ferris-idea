@@ -219,6 +219,6 @@ pub use testreport::{
     read_junit_dir,
 };
 pub use watch::{
-    FileChange, FileState, Snapshot, WATCH_INTERVAL, WatchHandle, diff, settle, watch,
+    FileChange, FileState, Snapshot, WATCH_INTERVAL, WatchHandle, diff, settle, watch, watch_with,
 };
 pub use workspace::{EXCLUDED_DIRS, Workspace, WorkspaceError, sha256_hex};

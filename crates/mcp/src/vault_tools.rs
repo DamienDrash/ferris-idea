@@ -255,9 +255,9 @@ pub struct VaultStoreArgs {
     pub value: String,
     /// password, token or secret (default secret).
     pub kind: Option<String>,
-    /// Where Ferris IDEA may put the value: `database` (a connection's password),
-    /// `process-env` (a hosted agent's environment, in the sandbox), `http` (a header of
-    /// `send_http_request`) and/or `git` (the password of `git_fetch`, `git_pull`, `git_push`).
+    /// Where the value may go: `database` (connection password), `process-env` (a hosted agent's
+    /// environment, sandboxed), `http` (a `send_http_request` header), `git` (password of fetch,
+    /// pull, push).
     pub uses: Vec<String>,
     /// For `database`, `http` and `git`: the hosts, `host` (any port) or `host:port`; no
     /// wildcards.
@@ -279,7 +279,7 @@ pub struct VaultGenerateArgs {
     pub charset: Option<String>,
     /// password, token or secret (default password).
     pub kind: Option<String>,
-    /// Where Ferris IDEA may put the value: `database`, `process-env`, `http` and/or `git`.
+    /// Where the value may go: `database`, `process-env`, `http`, `git`.
     pub uses: Vec<String>,
     /// For `database`, `http` and `git`: the hosts, `host` or `host:port`; no wildcards.
     #[serde(default)]
@@ -302,7 +302,7 @@ pub struct VaultReferenceArgs {
     pub reference: String,
     /// password, token or secret (default secret).
     pub kind: Option<String>,
-    /// Where Ferris IDEA may put the value: `database`, `process-env`, `http` and/or `git`.
+    /// Where the value may go: `database`, `process-env`, `http`, `git`.
     pub uses: Vec<String>,
     /// For `database`, `http` and `git`: the hosts, `host` or `host:port`; no wildcards.
     #[serde(default)]
@@ -317,8 +317,7 @@ pub struct VaultReferenceArgs {
 pub struct VaultRotateArgs {
     /// The entry's handle (`vlt_…`): the password of `connection`.
     pub handle: String,
-    /// The connection (PostgreSQL, MySQL or MariaDB) whose profile names the entry as its
-    /// password (save_connection `vault`).
+    /// The PostgreSQL, MySQL or MariaDB connection with the entry as its password.
     pub connection: String,
 }
 
@@ -868,7 +867,7 @@ fn entry_json(meta: &EntryMeta, now: u64, uses: usize, last_used: Option<u64>) -
 #[tool_router(router = vault_router, vis = "pub(crate)")]
 impl IdeServer {
     #[tool(
-        description = "The entries of Ferris IDEA's internal vault usable in this workspace: handle (vlt_…), name, kind, uses (database, process-env, http, git), hosts, created_by, created_at, expires_at and expired, seen_by_agent (the value was once in an agent's context), use_count and last_used (from the audit log); `elsewhere` counts entries of other projects; `key_store` names where the vault key is (macOS Keychain, Secret Service, Windows Credential Manager) and `vault_dir` the folder in the user's settings. Never a value: no tool returns one. Use a handle with a hosted agent's `env_from_vault`, save_connection `vault`, `{{vault:<handle>}}` in a header of send_http_request or `vault` of git_fetch, git_pull and git_push. Needs the `vault` right."
+        description = "The entries of Ferris IDEA's internal vault usable in this workspace: handle (vlt_…), name, kind, uses (database, process-env, http, git), hosts, created_by, created_at, expires_at and expired, seen_by_agent, use_count and last_used (from the audit log); `elsewhere` counts entries of other projects; `key_store` names where the vault key is (macOS Keychain, Secret Service, Windows Credential Manager) and `vault_dir` the folder in the user's settings. Never a value: no tool returns one. Use a handle with a hosted agent's `env_from_vault`, save_connection `vault`, `{{vault:<handle>}}` in a header of send_http_request or `vault` of git_fetch, git_pull and git_push. Needs the `vault` right. Seen: the value was once in an agent's context."
     )]
     async fn vault_list(&self) -> Result<CallToolResult, McpError> {
         self.require(Grant::Vault).await?;
@@ -1008,7 +1007,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Prepare the rotation of a database role's password held in Ferris IDEA's vault; the person allows each rotation in the Ferris IDEA window (Deny is the default; no window: refused). `handle` and `connection` (PostgreSQL, MySQL or MariaDB, whose profile uses the entry through save_connection `vault`). Ferris IDEA generates a new password inside the vault, sets it for the logged-in role with the current one (PostgreSQL gets only a SCRAM verifier), checks a new login, and only then keeps it; if the login or the vault write fails, the old password goes back. No agent sees either password. Needs the `vault` right."
+        description = "Prepare the rotation of a database role's password held in Ferris IDEA's vault; the person allows each rotation in the Ferris IDEA window (Deny is the default; no window: refused). `handle` and `connection` (PostgreSQL, MySQL or MariaDB, whose profile uses the entry through save_connection `vault`). Ferris IDEA generates a new password inside the vault, sets it for the logged-in role with the current one, checks a new login, and only then keeps it; if the login or the vault write fails, the old password goes back. No agent sees either password. Needs the `vault` right. PostgreSQL: gets only a SCRAM verifier."
     )]
     async fn vault_rotate(
         &self,
@@ -1114,7 +1113,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Generate a password or token inside Ferris IDEA's internal vault and get only its handle: the value is drawn from the system's random source and is never shown to any agent. `name` (unique), `length` (16 to 128, default 24), `charset` (printable: 94 printable ASCII characters, default; alphanumeric), `kind` (default password), `uses` (database, process-env, http, git), `hosts` (required for database, http and git: host or host:port), `expires_in_days`. Use the handle with save_connection `vault`, a hosted agent's `env_from_vault` or `{{vault:<handle>}}` in a header of send_http_request; each use asks the person in the Ferris IDEA window first. Needs the `vault` right."
+        description = "Generate a password or token inside Ferris IDEA's internal vault and get only its handle: the value is drawn from the system's random source and is never shown to any agent. `name` (unique), `length` (16 to 128, default 24), `charset`, `kind` (default password), `uses` (database, process-env, http, git), `hosts` (required for database, http and git: host or host:port), `expires_in_days`. Use the handle with save_connection `vault`, a hosted agent's `env_from_vault` or `{{vault:<handle>}}` in a header of send_http_request; each use asks the person in the Ferris IDEA window first. Needs the `vault` right. `charset`: printable: 94 printable ASCII characters, default; alphanumeric."
     )]
     async fn vault_generate(
         &self,
@@ -1201,7 +1200,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "The audit log of Ferris IDEA's internal vault for this workspace: the newest records first (`limit` default 50, at most 500), each with seq, time, handle, entry, agent (session and client name), tool, form, destination, result (used, denied, refused, expired, unanswered, stored, generated, removed) and approval; `intact` says whether the authenticated chain of the whole log holds, `problem` where it breaks. Never a value. Needs the `vault` right."
+        description = "The audit log of Ferris IDEA's internal vault for this workspace: the newest records first (`limit` default 50, at most 500), each with seq, time, handle, entry, agent, result (used, denied, refused, expired, unanswered, stored, generated, removed) and approval; `intact` says whether the authenticated chain of the whole log holds, `problem` where it breaks. Never a value. Needs the `vault` right. Fields: agent (session and client name), tool, form, destination."
     )]
     async fn vault_audit(
         &self,

@@ -580,15 +580,7 @@ pub fn set_recording(dir: &Path, root: &Path, on: bool) -> std::io::Result<()> {
     if std::fs::symlink_metadata(&marker).is_ok() {
         return Ok(());
     }
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    options
-        .open(&marker)?
+    crate::private_fs::create_new(&marker)?
         .write_all(b"Session history recording is off for this workspace (SPEC-0344).\n")
 }
 
@@ -643,16 +635,9 @@ impl SessionWriter {
         prune(&folder, now_ms, &retention);
         let id = new_id(now_ms);
         let path = folder.join(format!("{id}.jsonl"));
-        let mut options = std::fs::OpenOptions::new();
         // `create_new` fails on any existing entry, a link included, so nothing is written
         // through a link (behaviour 3).
-        options.write(true).append(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-        let file = options.open(&path)?;
+        let file = crate::private_fs::create_new(&path)?;
         let mut writer = Self {
             id,
             path,

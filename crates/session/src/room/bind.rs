@@ -88,6 +88,9 @@ pub struct Rooms {
     wake: Condvar,
     /// One flush at a time, so nothing written can overtake something queued earlier.
     flushing: Mutex<()>,
+    /// The generation of the metadata last written to `room.json`; held while writing it, by the
+    /// pump and by a removal, which does not wait for the pump (`SPEC-0323` behaviour 16).
+    meta_written: Mutex<u64>,
     /// When modified documents were last saved.
     saved: AtomicU64,
 }
@@ -181,9 +184,9 @@ impl Rooms {
                         let _ = append_private(&d.join("journal.jsonl"), &line);
                     }
                 }
-                Out::Meta(text) => {
+                Out::Meta(generation, text) => {
                     if let Some(d) = &dir {
-                        let _ = write_private(&d.join("room.json"), text.as_bytes());
+                        let _ = self.write_meta(d, generation, &text);
                     }
                 }
                 Out::Rewrite(text) => {
@@ -196,6 +199,25 @@ impl Rooms {
         for (sid, why) in ends {
             backend.end_session_now(&sid, why);
         }
+    }
+
+    /// Writes the metadata of `generation` to `room.json` and syncs it, unless a newer one is
+    /// there already.
+    fn write_meta(&self, dir: &Path, generation: u64, text: &str) -> std::io::Result<()> {
+        let mut last = self.meta_written.lock().unwrap_or_else(|e| e.into_inner());
+        if generation <= *last {
+            return Ok(());
+        }
+        write_private(&dir.join("room.json"), text.as_bytes())?;
+        *last = generation;
+        Ok(())
+    }
+
+    /// Holds the pump's flush lock until the guard drops, so a test can show what does not wait
+    /// for the pump.
+    #[doc(hidden)]
+    pub fn hold_flush(&self) -> MutexGuard<'_, ()> {
+        self.flushing.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// Looks after expired links, lost participants and retention once.
@@ -340,6 +362,10 @@ impl RoomLink for Handle {
         Some((self.sink(), blobs))
     }
 
+    fn exists(&self) -> bool {
+        self.lock().room.is_some()
+    }
+
     fn guest_sessions(&self) -> Vec<String> {
         self.lock().room.as_ref().map_or_else(Vec::new, |room| {
             room.participants
@@ -437,16 +463,23 @@ fn parse_role(v: &Value) -> Result<Option<Role>, RpcError> {
     }
 }
 
-/// Sets `role` on every session of `id` and closes them, so they rejoin with it.
-fn close_sessions_of(room: &mut Room, id: &str, why: &'static str) {
+/// Takes every session of `id` and of its agents out of the room and names them.
+fn leave_sessions_of(room: &mut Room, id: &str) -> Vec<String> {
     let sids: Vec<String> = room
         .participants
         .iter()
         .filter(|(_, p)| p.person.id == id || p.person.id.ends_with(&format!(">{id}")))
         .map(|(sid, _)| sid.clone())
         .collect();
-    for sid in sids {
-        room.leave(&sid);
+    for sid in &sids {
+        room.leave(sid);
+    }
+    sids
+}
+
+/// Sets `role` on every session of `id` and closes them, so they rejoin with it.
+fn close_sessions_of(room: &mut Room, id: &str, why: &'static str) {
+    for sid in leave_sessions_of(room, id) {
         room.out.push(Out::End(sid, why));
     }
 }
@@ -460,6 +493,7 @@ pub fn bind(backend: &Backend, cfg: RoomConfig) -> Handle {
         inner: Mutex::new(Inner::default()),
         wake: Condvar::new(),
         flushing: Mutex::new(()),
+        meta_written: Mutex::new(0),
         saved: AtomicU64::new(0),
     });
     backend.attach_room(Arc::new(Arc::clone(&rooms)));
@@ -743,16 +777,44 @@ fn set_role(rooms: &Handle, backend: &Backend, call: &Call) -> Result<Value, Rpc
     Ok(json!({ "person": target, "role": role.name() }))
 }
 
+/// A removal is on disk before it is final, in a write of its own that does not wait for the
+/// pump's flush; the person's sessions end the moment it returns. A removal that cannot be saved
+/// is refused and changes nothing, so a restart never brings a removed person back.
 fn remove(rooms: &Handle, backend: &Backend, call: &Call) -> Result<Value, RpcError> {
     let target = str_of(&call.params, "person")?;
-    rooms.with(|room| {
+    let ended = {
+        let mut inner = rooms.lock();
+        let dir = inner.files.as_ref().map(|f| f.dir.clone());
+        let room = inner.room.as_mut().ok_or_else(no_room)?;
         room.need(call.session.id(), Role::Admin)?;
+        let before = room.meta.access.clone();
         room.meta.access.remove(target)?;
-        room.save_meta();
-        close_sessions_of(room, target, "removed");
-        Ok(())
-    })?;
-    rooms.flush(backend);
+        let saved = match (room.meta_snapshot(), dir) {
+            (None, _) => Err("the room's data could not be serialised".to_owned()),
+            (Some((generation, text)), Some(dir)) => {
+                match rooms.write_meta(&dir, generation, &text) {
+                    // Where private files are not supported the room keeps nothing on disk at
+                    // all, so a restart has no member to bring back.
+                    Err(e) if e.kind() == std::io::ErrorKind::Unsupported => Ok(()),
+                    other => other.map_err(|e| e.to_string()),
+                }
+            }
+            // A backend without a state folder keeps its room only in memory.
+            (Some(_), None) => Ok(()),
+        };
+        if let Err(e) = saved {
+            room.meta.access = before;
+            return Err(RpcError::new(
+                ErrorCode::Internal,
+                format!("the removal could not be saved, so {target} stays a member: {e}"),
+            ));
+        }
+        leave_sessions_of(room, target)
+    };
+    rooms.wake.notify_all();
+    for sid in ended {
+        backend.end_session_now(&sid, "removed");
+    }
     Ok(json!({ "removed": target }))
 }
 

@@ -412,6 +412,15 @@ impl ConnectionDialog {
             .flatten()
     }
 
+    /// The Driver line's library (v4 behaviour 9): the chosen system's own, so a store names its
+    /// client library and not the SQL family's (`SPEC-0310` behaviour 6, hand tests 211 and 212).
+    pub fn driver(&self) -> &'static str {
+        self.connector().map_or_else(
+            || ferris_idea_database::driver_label(self.dialect),
+            |c| c.driver_label(),
+        )
+    }
+
     /// The URL of the form as it is, never with a password (v4 behaviour 9).
     pub fn url(&self, cx: &gpui::App) -> Option<String> {
         self.form(cx).url()
@@ -1217,10 +1226,12 @@ impl Render for ConnectionDialog {
                         .text_xs()
                         .text_color(c(p.ui_muted))
                         .child(div().id("conn-url").child(format!("URL: {url}")))
-                        .child(div().id("conn-driver").child(format!(
-                            "Driver: {}",
-                            ferris_idea_database::driver_label(dialect)
-                        ))),
+                        .child({
+                            let line = format!("Driver: {}", self.driver());
+                            div().id("conn-driver").child(line.clone()).semantics(
+                                Semantics::new(Role::Label).name(line).test_id("conn-driver"),
+                            )
+                        }),
                 )
                 .child(
                     button(

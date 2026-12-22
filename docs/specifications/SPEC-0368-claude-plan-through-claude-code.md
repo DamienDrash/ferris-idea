@@ -1,6 +1,9 @@
 # SPEC-0368: Claude with the person's own plan through their installed Claude Code
 
-- **Version:** 2.7 · **Date:** 2026-12-14 (v2.7: Connect… in Settings opens the sheet over
+- **Version:** 2.8 · **Date:** 2026-12-21 (v2.8: the window's agent host takes the
+  `_ferris-idea/model` notification of its own session and the session's Model control shows the
+  model used, in the warning style with its reason when it is not the one chosen; behaviour 30,
+  AK-22) · 2026-12-14 (v2.7: Connect… in Settings opens the sheet over
   Settings, which stays open; Open in Terminal sets both aside while the private tab is in front;
   behaviour 39a; after a save the sheet stays with Close Tab as its primary button only while
   the private tab is open, behaviour 12a; the project owner's decision of 2026-12-14) · 2026-12-14 (v2.6: `agent_sign_in` answers `refused` only after a
@@ -565,7 +568,14 @@ plan through Claude Code (behaviour 14).
     shows both, the chosen one in the warning style ("Sonnet 5.5 · chosen: Haiku"). **v2.2:** A
     plan session hosted as an ACP agent (behaviour 14) sends the ACP extension notification
     `_ferris-idea/model` (`sessionId`, `modelChosen`, `modelUsed`, `header`, `warning`) whenever
-    the model chosen or used changes; hosts that do not know it ignore it. The mode
+    the model chosen or used changes; hosts that do not know it ignore it. **v2.8:** Ferris
+    IDEA's agent host (SPEC-0348) takes the notification of its agent's own session only (another
+    `sessionId` is ignored): the `header` without control codes and at most 80 characters, and
+    `warning`; an empty header clears it. The session's Model control in the window then reads
+    "Model: <header>" (with a model list) or "Model: <header> ⓘ" (without one) in place of the
+    offer's name, drawn in the warning style when `warning` is set, with the description "The
+    agent answers with another model than the one chosen" for the semantic tree and screen
+    readers; `agent_host_list` answers it as `model_header` (`text`, `warning`). The mode
     shown comes from `init` and `system` / `status`. The model popup and the mode switch change
     them in the running process through the control requests `set_model` (answered with the
     resolved model name; it applies from the next turn) and `set_permission_mode` (answered with
@@ -943,7 +953,10 @@ uses a real account.
   and `set_model` answer say Haiku and whose answers say Sonnet shows "Sonnet … · chosen: Haiku"
   in the warning style, and `claude_plan` answers both; the model popup and the mode switch send
   `set_model` and `set_permission_mode` to the running stand-in, which is not restarted; an error
-  answer keeps the old value (behaviour 30).
+  answer keeps the old value (behaviour 30). **v2.8, window:** `agent_host::tests::sign_in_modes_models_title_and_ide_tools`
+  (the host takes its own session's notification without control codes and ignores another
+  session's) and `agents_window::agents_take_modes_models_sign_in_and_context` (the Model control
+  reads "Model: large-2 · chosen: large" with the warning's description).
 - **AK-23 (v2)** The bridge answers `server/discover` within 1 s with error -32601, then
   `initialize` with protocol 2025-11-25, `notifications/initialized` and `tools/list` as Claude
   Code 2.1.334 sends them (protocol test; behaviour 20).

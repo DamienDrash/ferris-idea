@@ -6,7 +6,8 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use ferris_idea_core::agent_host::AgentHost;
-use ferris_idea_operations::org::{AiMode, Organisation};
+use ferris_idea_identity::service::{Identity, Query};
+use ferris_idea_operations::org::{AiMode, Organisation, PublicUrls};
 use ferris_idea_operations::{deprecation, export, selfhost};
 
 /// The usage of `selfhost`.
@@ -113,6 +114,77 @@ fn agent_hosts(org: &Organisation, folders: &[PathBuf]) -> Vec<Arc<AgentHost>> {
     hosts
 }
 
+/// The organisation's settings of behaviour 17 as the audit log names them: no secret, a key only
+/// by its reference.
+fn policy_values(org: &Organisation) -> Vec<(&'static str, String)> {
+    let ai = match &org.ai {
+        AiMode::Capped {
+            key,
+            per_month,
+            per_person,
+        } => format!("capped ({key}, {per_month} a month, {per_person} per person)"),
+        other => other.name().into(),
+    };
+    let public = match org.public_urls {
+        PublicUrls::Off => "off",
+        PublicUrls::Verified => "verified",
+    };
+    let b = org.budgets;
+    let hours = |v: Option<u64>| v.map_or_else(|| "none".to_owned(), |h| h.to_string());
+    let budgets = format!(
+        "vcpu {} gib {} per person vcpu {} gib {}",
+        hours(b.vcpu_hours),
+        hours(b.gib_hours),
+        hours(b.vcpu_hours_per_person),
+        hours(b.gib_hours_per_person)
+    );
+    let providers = if org.ai_providers.is_empty() {
+        "none".to_owned()
+    } else {
+        org.ai_providers.join(",")
+    };
+    vec![
+        ("ai", ai),
+        ("ai_providers", providers),
+        ("public_urls", public.into()),
+        ("budgets", budgets),
+    ]
+}
+
+/// One audit event per setting changed since the last start (behaviour 17): stage 1 changes the
+/// policy in the operator's file, so the actor is `owner`, the action `policy.<setting>` and the
+/// target `<old> -> <new>`; the old value is the newest recorded one.
+pub(crate) fn record_policy(
+    identity: &Identity,
+    org: &Organisation,
+    now: u64,
+) -> Result<usize, String> {
+    let recorded = identity
+        .query(&Query {
+            action: Some("policy.".into()),
+            limit: Some(ferris_idea_identity::service::QUERY_LIMIT),
+            ..Query::default()
+        })
+        .map_err(|e| e.to_string())?;
+    let mut written = 0;
+    for (setting, new) in policy_values(org) {
+        let action = format!("policy.{setting}");
+        let old = recorded
+            .iter()
+            .find(|r| r.action == action)
+            .and_then(|r| r.target.rsplit_once(" -> ").map(|(_, v)| v.to_owned()));
+        if old.as_deref() == Some(new.as_str()) {
+            continue;
+        }
+        let target = format!("{} -> {new}", old.as_deref().unwrap_or("(none)"));
+        identity
+            .record("owner", &action, &target, "ok", now)
+            .map_err(|e| e.to_string())?;
+        written += 1;
+    }
+    Ok(written)
+}
+
 /// `ferris-idea-serve selfhost --config <file>`: checks the file, prints the summary and runs the
 /// wss endpoint over the data folder's projects until the process ends (behaviours 1–10).
 pub fn selfhost_cli(args: &[String]) -> ExitCode {
@@ -146,12 +218,22 @@ pub fn selfhost_cli(args: &[String]) -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    // Identity and audit before anything listens (SPEC-0385 behaviours 40 and 52).
+    let identity = match crate::identity::start(&config.data_dir, config.allow_key_file) {
+        Ok(identity) => identity,
+        Err(code) => return code,
+    };
+    if let Err(e) = record_policy(&identity, &config.organisation, crate::identity::now()) {
+        eprintln!("error: the policy is not recorded in the audit log: {e}");
+        return ExitCode::from(2);
+    }
     let run_dir = ferris_idea_session::reattach::default_run_dir();
     let backend = crate::BackendConfig {
         build: ferris_idea_core::release::version_line(),
         folder: folders.first().cloned(),
         // The session audit log lies in `audit/`, which the export carries (behaviour 32).
         state_dir: Some(audit),
+        audit: Some(Arc::new(crate::identity::IdentitySink(identity))),
         run_dir: run_dir.clone(),
         peer: crate::peer(),
         registry: ferris_idea_editor::documents::DocumentRegistry::global().clone(),
@@ -176,6 +258,7 @@ pub fn selfhost_cli(args: &[String]) -> ExitCode {
             secret_file: Some(config.owner_secret_file()),
             has_folder: true,
             run_dir,
+            identity: crate::identity::opened(),
         },
     )
 }
@@ -194,16 +277,31 @@ pub fn export_cli(args: &[String]) -> ExitCode {
         Ok(c) => c,
         Err(code) => return code,
     };
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs());
-    match export::export(
+    // Each export is an audit event (behaviour 30): one that cannot be recorded does not run.
+    let identity = match crate::identity::open(&config.data_dir, config.allow_key_file) {
+        Ok(identity) => identity,
+        Err(e) => return crate::identity::refusal(&e),
+    };
+    let peer = crate::peer();
+    let target = format!(
+        "organisation {} to {}",
+        config.organisation.id.as_str(),
+        out.display()
+    );
+    if !crate::identity::record(&identity, &peer, "export", &target, "started") {
+        return ExitCode::FAILURE;
+    }
+    let now = crate::identity::now();
+    let done = export::export(
         &config.data_dir,
         config.organisation.id.as_str(),
         ferris_idea_core::release::VERSION,
         now,
         &out,
-    ) {
+    );
+    let outcome = if done.is_ok() { "ok" } else { "failed" };
+    crate::identity::record(&identity, &peer, "export", &target, outcome);
+    match done {
         Ok(manifest) => {
             for x in &manifest.excluded {
                 eprintln!("left out: {} ({})", x.path, x.reason);
@@ -237,6 +335,36 @@ mod tests {
 
     const FILE: &str = "[server]\ndata_dir = \"/d\"\ntls_cert = \"/c\"\ntls_key = \"/k\"\n\n\
                         [organisation]\nid = \"acme\"\n";
+
+    /// SPEC-0386 AK-4 (serve): a policy change since the last start is one audit event per
+    /// setting, with old and new value and no secret; an unchanged policy writes nothing.
+    #[test]
+    fn policy_changes_since_the_last_start_are_audit_events() {
+        let state = tempfile::tempdir().unwrap();
+        let identity = crate::identity::open(state.path(), false).unwrap();
+        let off = selfhost::parse(FILE).unwrap().organisation;
+        assert_eq!(record_policy(&identity, &off, 100).unwrap(), 4);
+        assert_eq!(record_policy(&identity, &off, 200).unwrap(), 0);
+        let capped = FILE.replace(
+            "id = \"acme\"",
+            "id = \"acme\"\nai = \"capped\"\nai_key = \"vault:acme-ai\"\nai_cap_per_month = 100\n\
+             ai_cap_per_person = 10\nai_providers = [\"anthropic\"]",
+        );
+        let capped = selfhost::parse(&capped).unwrap().organisation;
+        assert_eq!(record_policy(&identity, &capped, 300).unwrap(), 2);
+        let records = identity.query(&Query::default()).unwrap();
+        let ai = records.iter().find(|r| r.action == "policy.ai").unwrap();
+        assert_eq!(ai.actor, "owner");
+        assert_eq!(
+            ai.target,
+            "off -> capped (vault:acme-ai, 100 a month, 10 per person)"
+        );
+        let providers = records
+            .iter()
+            .find(|r| r.action == "policy.ai_providers")
+            .unwrap();
+        assert_eq!(providers.target, "none -> anthropic");
+    }
 
     /// SPEC-0386 v2 AK-15: `ai = "off"` reaches the agent host of every served project; with
     /// another mode the person's own switch stays in charge.

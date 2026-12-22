@@ -46,7 +46,7 @@ pub struct GanttBaselineArgs {
     pub name: Option<String>,
     /// The day to schedule for, YYYY-MM-DD (default today).
     pub today: Option<String>,
-    /// Default true; false writes and needs `ticket-write`.
+    /// Default true; false needs `ticket-write`.
     pub dry_run: Option<bool>,
 }
 

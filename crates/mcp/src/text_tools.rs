@@ -63,7 +63,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Replace text in a workspace text file as the window shows it, saved or not. `old_text` must occur exactly once unless `replace_all` is true; none or several occurrences are an error naming the count and the 1-based lines, and nothing changes. `case_sensitive` defaults to true. Returns `replacements`, the 1-based `lines` of the replaced places and `applied`. dry_run defaults to true; dry_run=false needs the `write` right and writes through the open editor as one undo step, or to the disk when the file is not open."
+        description = "Replace text in a workspace text file as the window shows it, saved or not. `old_text` must occur exactly once unless `replace_all` is true; none or several occurrences are an error naming the count and the 1-based lines, and nothing changes. `case_sensitive` defaults to true. Returns `replacements`, the 1-based `lines` of the replaced places and `applied`. Dry run by default; dry_run=false needs the `write` right and writes through the open editor as one undo step, or to the disk when the file is not open."
     )]
     pub(crate) async fn replace_text_in_file(
         &self,
@@ -124,7 +124,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Read a .properties file as java.util.Properties does: every property with its key and value (escapes resolved, continuation lines joined) and 0-based line, and the problems with the title of their fix: every place of a duplicate key (naming the other lines; fix `Remove property`, which `fix_inspection` with `properties.duplicate-key` applies to one place, SPEC-0155 v2), trailing spaces in values, and each key that other files of its resource bundle lack (`properties.missing-in-bundle`, an error naming those locales, `default` for the base file; fix `Add missing translation to <locales>`, which `fix_inspection` applies to the other files, SPEC-0163 v3)."
+        description = "Read a .properties file as java.util.Properties does: every property with its key and value and 0-based line, and the problems with the title of their fix: every place of a duplicate key (naming the other lines; fix `Remove property`, which `fix_inspection` with `properties.duplicate-key` applies to one place, SPEC-0155 v2), trailing spaces in values, and each key that other files of its resource bundle lack (`properties.missing-in-bundle`, an error naming those locales, `default` for the base file; fix `Add missing translation to <locales>`, which `fix_inspection` applies to the other files, SPEC-0163 v3). Reading: escapes resolved, continuation lines joined."
     )]
     pub(crate) async fn properties_file(
         &self,
@@ -205,7 +205,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "The resource bundle of a .properties file: the files of the bundle in its folder with their locale (from the name, as Java reads `Messages_de_AT.properties`; empty for the base file), every key with the locales that have it, the keys missing per locale, and each key's values per locale (`default` for the base file). `set` (key, locale, value) and `remove` (key) edit the bundle as its editor does: only the property's own lines change and non-ASCII text is escaped only in ASCII files; `dry_run` defaults to true and returns the bundle as it would be and the files that would change."
+        description = "The resource bundle of a .properties file: the files of the bundle in its folder with their locale, every key with the locales that have it, the keys missing per locale, and each key's values per locale (`default` for the base file). `set` (key, locale, value) and `remove` (key) edit the bundle as its editor does: only the property's own lines change and non-ASCII text is escaped only in ASCII files; dry run by default: returns the bundle as it would be and the files that would change. Locale: from the name, as Java reads `Messages_de_AT.properties`; empty for the base file."
     )]
     pub(crate) async fn resource_bundle(
         &self,
@@ -324,7 +324,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "The project dictionary of the typo check: its words, kept in `.idea/dictionaries/project.xml` of the project as the reference keeps them; `add` saves words (dry_run defaults to true and only shows the result)."
+        description = "The project dictionary of the typo check: its words, kept in `.idea/dictionaries/project.xml` of the project as the reference keeps them; `add` saves words (Dry run by default: only shows the result)."
     )]
     pub(crate) async fn project_dictionary(
         &self,
@@ -363,7 +363,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Read-only list of the typo check's English Hunspell dictionaries: code, name, licence, size, source, SHA-256, `built_in` (US and UK), which are downloaded, the `chosen` setting and those `in_use` with their word lists. Change the choice with `set_ide_settings` `spelling_dictionary`; downloading is left to the user."
+        description = "Read-only list of the typo check's English Hunspell dictionaries. Change the choice with `set_ide_settings` `spelling_dictionary`; downloading is left to the user. Fields: code, name, licence, size, source, SHA-256, `built_in` (US and UK), which are downloaded, the `chosen` setting and those `in_use` with their word lists."
     )]
     pub(crate) async fn spelling_dictionaries(&self) -> Result<CallToolResult, McpError> {
         use ferris_idea_languages::dictionaries as d;

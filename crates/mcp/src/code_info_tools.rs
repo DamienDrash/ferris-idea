@@ -37,13 +37,13 @@ pub(crate) const TOOL_CONTENT: &[(&str, &[S])] = &[
 /// Arguments of `safe_delete` (`SPEC-0095` v12 behaviour 15f).
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct SafeDeleteArgs {
-    /// Workspace-relative file path.
+    /// Workspace-relative path.
     pub path: String,
     /// 0-based line of the symbol (its declaration or a usage).
     pub line: u64,
-    /// 0-based character (Unicode scalar values).
+    /// 0-based character (Unicode scalars).
     pub character: u64,
-    /// Only report the declaration, the usages and the text after the deletion (default true).
+    /// Dry run (default true).
     pub dry_run: Option<bool>,
     /// Delete although usages were found (default false).
     pub force: Option<bool>,
@@ -52,14 +52,14 @@ pub struct SafeDeleteArgs {
 /// Arguments of `code_authors` (`SPEC-0292` v4).
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct CodeAuthorsArgs {
-    /// Workspace-relative file path.
+    /// Workspace-relative path.
     pub path: String,
 }
 
 #[tool_router(router = code_info_router, vis = "pub(crate)")]
 impl IdeServer {
     #[tool(
-        description = "Safe Delete of the symbol at a position of a workspace file: finds usages as find_usages does and removes the declaration's whole lines with the comment, doc and annotation lines above it. Returns `declaration` (0-based lines), `usages`, `source`, `applied`, `refused` and the file's resulting `text`. Locals, parameters and declarations sharing a line with other code are errors. Dry run by default; dry_run=false deletes only without usages or with `force`, as one undo step in the open editor or on disk (refused if the file changed)."
+        description = "Safe Delete of the symbol at a position of a workspace file:. Returns `declaration` (0-based lines), `usages`, `source`, `applied`, `refused` and the file's resulting `text`. Locals, parameters and declarations sharing a line with other code are errors. Dry run by default; dry_run=false deletes only without usages or with `force`, as one undo step in the open editor or on disk (refused if the file changed). How: finds usages as find_usages does and removes the declaration's whole lines with the comment, doc and annotation lines above it."
     )]
     async fn safe_delete(
         &self,
@@ -154,7 +154,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "The colours in a CSS, SCSS, Less or HTML file, as the editor's gutter swatches show them: hex, `rgb()`, `hsl()` and named colours in values, variables, `<style>` blocks and `style` attributes (never selectors, comments, strings or `url(…)`). Returns `known` (false for other languages) and `colors` with 0-based `line`, char `start`/`end`, `text` and `hex`. Open files are read as the editor shows them. Read only."
+        description = "The colours in a CSS, SCSS, Less or HTML file, as the editor's gutter swatches show them (never selectors, comments, strings or `url(…)`). Returns `known` (false for other languages) and `colors` with 0-based `line`, char `start`/`end`, `text` and `hex`. Open files are read as the editor shows them. Read only. Forms: hex, `rgb()`, `hsl()` and named colours in values, variables, `<style>` blocks and `style` attributes."
     )]
     async fn document_colors(
         &self,
@@ -196,7 +196,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Authors of the declarations of a workspace file, as the editor shows them at the end of each declaration's line: for every class, interface, method and function with committed lines, the main author (most lines in the blame at HEAD; ties go to the newer commit) with email, the number of other authors, whether a line of it changed since HEAD, and the label as drawn (`Anna Muster +1 *`). 0-based `line` of the name, `start`/`end` lines of the declaration. An open file is read as the editor shows it; an untracked file is an error."
+        description = "Authors of the declarations of a workspace file, as the editor shows them at the end of each declaration's line: for every class, interface, method and function with committed lines. 0-based `line` of the name, `start`/`end` lines of the declaration. An open file is read as the editor shows it; an untracked file is an error. Fields: the main author (most lines in the blame at HEAD; ties go to the newer commit) with email, the number of other authors, whether a line of it changed since HEAD, and the label as drawn (`Anna Muster +1 *`)."
     )]
     async fn code_authors(
         &self,

@@ -6,13 +6,11 @@ import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
-import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.LaunchedEffect
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.launch
 
 /** The Ferris IDEA Android app (ADR-0029, SPEC-0326). */
@@ -20,6 +18,8 @@ class MainActivity : ComponentActivity() {
     private val model: AppModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // The system bars' icons follow the theme, their background is the app's.
+        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         // A release build keeps project files out of screenshots and the recent-apps preview.
         if (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE == 0) {
@@ -38,16 +38,18 @@ class MainActivity : ComponentActivity() {
         )
         val selfTest = SelfTest.request(intent)
         setContent {
-            MaterialTheme(
-                colorScheme = if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()
-            ) {
-                App(model)
-            }
+            FerrisTheme { App(model) }
             LaunchedEffect(Unit) {
                 model.refreshHosts()
                 if (selfTest != null) SelfTest.run(model, selfTest, this@MainActivity)
             }
         }
+    }
+
+    /** Off the screen the app may be suspended: the host gets what was typed before that. */
+    override fun onStop() {
+        super.onStop()
+        model.viewModelScope.launch { model.handOver?.invoke() }
     }
 
     /** Back in the foreground: resume where the app left off (SPEC-0326 v4 behaviour 26). */

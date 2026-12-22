@@ -117,12 +117,7 @@ fn same_secret(a: &[u8], b: &[u8]) -> bool {
 /// Writes the session folder (0700) and its MCP configuration (0600) for `program` (the running
 /// Ferris IDEA binary by absolute path); the configuration's path.
 pub fn write_config(folder: &Path, program: &Path, token: &str) -> std::io::Result<PathBuf> {
-    std::fs::create_dir_all(folder)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o700))?;
-    }
+    ferris_idea_core::private_fs::create_dir_all(folder)?;
     let config = json!({
         "mcpServers": {
             SERVER_NAME: {
@@ -136,12 +131,7 @@ pub fn write_config(folder: &Path, program: &Path, token: &str) -> std::io::Resu
     let file = folder.join(CONFIG);
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let mut f = options.open(&file)?;
+    let mut f = ferris_idea_core::private_fs::open(&file, &mut options)?;
     std::io::Write::write_all(&mut f, config.to_string().as_bytes())?;
     Ok(file)
 }

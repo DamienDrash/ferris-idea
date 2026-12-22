@@ -54,14 +54,13 @@ pub struct WelcomeArgs {
     /// `list_recent` (default), `remove_recent`, `open_recent`, `show`, `list_ssh`, `remove_ssh`
     /// or `open_ssh`.
     pub action: Option<String>,
-    /// For `remove_recent` and `open_recent`: the folder as `list_recent` names it.
+    /// For `remove_recent` and `open_recent`: the folder.
     pub path: Option<String>,
     /// For `remove_ssh` and `open_ssh`: the host as `list_ssh` names it.
     pub host: Option<String>,
-    /// For `remove_ssh` and `open_ssh`: the folder on the host as `list_ssh` names it.
+    /// For `remove_ssh` and `open_ssh`: the folder on the host.
     pub folder: Option<String>,
-    /// For `remove_recent`, `open_recent`, `remove_ssh` and `open_ssh`: only name what would
-    /// happen (default true).
+    /// For `remove_recent`, `open_recent`, `remove_ssh` and `open_ssh`: dry run (default true).
     pub dry_run: Option<bool>,
 }
 

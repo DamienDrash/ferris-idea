@@ -325,7 +325,22 @@ impl Ide {
 
     /// [`Ide::stdio`]; `trusted: false` serves the project in safe mode (SPEC-0278).
     pub fn stdio_trusted(project: &Project, trusted: bool) -> Self {
+        Self::stdio_command(project, trusted, Command::new(binary()))
+    }
+
+    /// [`Ide::stdio`] with the Python interpreters of `path` and no others: `PATH` is `path`, and no
+    /// virtual, conda or pyenv environment of this machine is seen.
+    pub fn stdio_with_pythons(project: &Project, path: &[PathBuf]) -> Self {
         let mut command = Command::new(binary());
+        command
+            .env("PATH", std::env::join_paths(path).unwrap())
+            .env("PYENV_ROOT", project.path("no-pyenv"))
+            .env_remove("VIRTUAL_ENV")
+            .env_remove("CONDA_PREFIX");
+        Self::stdio_command(project, true, command)
+    }
+
+    fn stdio_command(project: &Project, trusted: bool, mut command: Command) -> Self {
         if trusted {
             command.env("FERRIS_IDEA_TRUST_PROJECTS", "all");
         } else {

@@ -86,8 +86,8 @@ pub struct TeamSetArgs {
     pub value: Option<bool>,
     /// For `defaults`: `person` or `agent`.
     pub of: Option<String>,
-    /// Only show what would be written (default true); false needs `ticket-write` and the person's
-    /// confirmation in the window.
+    /// Dry run (default true); false needs `ticket-write` and the person's confirmation in the
+    /// window.
     pub dry_run: Option<bool>,
 }
 
@@ -102,7 +102,7 @@ pub struct TicketReviewArgs {
     /// Optional text, written as a comment of the item (up to 64 KiB).
     #[serde(default)]
     pub text: String,
-    /// Only show what would be written (default true); false writes and needs `ticket-write`.
+    /// Dry run (default true); false needs `ticket-write`.
     pub dry_run: Option<bool>,
 }
 
@@ -216,7 +216,7 @@ fn change_of(a: &TeamSetArgs) -> Result<TeamChange, McpError> {
 #[tool_router(router = team_router, vis = "pub(crate)")]
 impl IdeServer {
     #[tool(
-        description = "The team of this workspace's ticket store (SPEC-0360): `policy` (review_before_done, review_by_person, record_host), `defaults` (roles of people and agents not named), `roles` (identity, role that counts, written role, `unconfirmed` for an agent's elevated role from an unconfirmed repository store), `agents` (program, model, tier, capabilities), the file's `problem`, and `you` (caller's identity, origin, role). Roles never grant a right; writing still needs `ticket-write`. Needs no right."
+        description = "The team of this workspace's ticket store (SPEC-0360). Roles never grant a right; writing still needs `ticket-write`. Needs no right. Fields: `policy` (review_before_done, review_by_person, record_host), `defaults` (roles of people and agents not named), `roles` (identity, role that counts, written role, `unconfirmed` for an agent's elevated role from an unconfirmed repository store), `agents` (program, model, tier, capabilities), the file's `problem`, and `you` (caller's identity, origin, role)."
     )]
     async fn team_show(
         &self,
@@ -240,7 +240,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Change the team of this workspace's ticket store (SPEC-0360): `change` is `role` (`identity`, `role`; \"\" removes), `profile` (an agent's `identity` with `program`, `model`, `tier`, `capabilities`; all empty removes), `policy` (review_before_done, review_by_person or record_host with `value`) or `defaults` (`of` person or agent, `role`). Answers the team. dry_run defaults to true; dry_run=false needs the `ticket-write` right and, every call, a person's confirmation in the window (refused without one or on Deny); an agent's elevated role in a repository store counts only after it. Logged."
+        description = "Change the team of this workspace's ticket store (SPEC-0360): `change` is `role` (`identity`, `role`; \"\" removes), `profile` (an agent's `identity` with `program`, `model`, `tier`, `capabilities`; all empty removes), `policy` (review_before_done, review_by_person or record_host with `value`) or `defaults` (`of` person or agent, `role`). Answers the team. Dry run by default; dry_run=false needs the `ticket-write` right and, every call, a person's confirmation in the window (refused without one or on Deny); an agent's elevated role in a repository store counts only after it. Logged."
     )]
     async fn team_set(
         &self,
@@ -292,7 +292,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Review a ticket of this workspace that is `in_review` (SPEC-0360): `verdict` `approve` or `changes`, optional `text` written as a comment. Needs a role that may review (owner, maintainer, reviewer). Answers whether the review would count for the gate of `done` (`counts`, else `why_not`): it counts only from someone who is not the assignee and did not move the item to in_progress or in_review, so an agent never reviews its own work. dry_run defaults to true; dry_run=false needs the user-granted `ticket-write` right. Text that looks like a secret is refused. Logged in the item's history and `.ferris-idea/agent-log.jsonl`."
+        description = "Review a ticket of this workspace that is `in_review` (SPEC-0360): `verdict` `approve` or `changes`, optional `text` written as a comment. Needs a role that may review (owner, maintainer, reviewer). Answers whether the review would count for the gate of `done` (`counts`, else `why_not`): it counts only from someone who is not the assignee and did not move the item to in_progress or in_review, so an agent never reviews its own work. Dry run by default; dry_run=false needs the user-granted `ticket-write` right. Text that looks like a secret is refused. Logged in the item's history and `.ferris-idea/agent-log.jsonl`."
     )]
     async fn ticket_review(
         &self,

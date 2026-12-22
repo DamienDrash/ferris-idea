@@ -580,8 +580,7 @@ pub struct CapabilitiesArgs {
     /// One capability by id (`workspace.read_file`) or tool name: answered with its input and
     /// output schemas.
     pub id: Option<String>,
-    /// Only the capabilities of this domain: workspace, code, execution, debug, git, database,
-    /// web, containers, remote, ui.
+    /// workspace, code, execution, debug, git, database, web, containers, remote, ui.
     pub domain: Option<String>,
     /// List the schemas too (default false; they are large).
     pub schemas: Option<bool>,

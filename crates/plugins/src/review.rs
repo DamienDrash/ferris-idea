@@ -176,6 +176,12 @@ pub fn install_reviewed(dir: &Path, review: &Review) -> Result<Manifest, PluginE
     )?;
     let io = |e: std::io::Error| PluginError::Io(name.clone(), e.to_string());
     std::fs::create_dir_all(dir).map_err(io)?;
+    // SPEC-0387 behaviours 27–29: with an allowlist, a file it does not pin waits in quarantine.
+    let policy = crate::PluginPolicy::for_plugins_dir(dir, crate::Place::Desktop)?;
+    if let Err(why) = policy.admits(&now.manifest, &now.bytes) {
+        crate::allowlist::quarantine(dir, &name, &now.bytes, Some(&now.manifest), &why, None)?;
+        return Err(PluginError::Invalid(name, format!("quarantined: {why}")));
+    }
     if !now.kind.same_plugin() {
         // A new or a different plugin starts with nothing granted, also when a grant of a
         // plugin of that file name was left behind (removed by hand).

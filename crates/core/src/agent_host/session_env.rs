@@ -138,11 +138,7 @@ pub fn open_seed(root: &Path) -> Result<Option<std::fs::File>, String> {
 /// Writes the database at `path` as a new file readable by the user only: the seed's bytes, or
 /// none.
 fn write_database(path: &Path, seed: Option<std::fs::File>) -> std::io::Result<()> {
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let mut out = options.open(path)?;
+    let mut out = crate::private_fs::create_new(path)?;
     if let Some(seed) = seed {
         std::io::copy(&mut seed.take(SEED_MAX), &mut out)?;
     }
@@ -155,11 +151,7 @@ fn write_database(path: &Path, seed: Option<std::fs::File>) -> std::io::Result<(
 pub fn prepare(runtime: &Path, root: &Path) -> Result<SessionEnv, String> {
     let seed = open_seed(root)?;
     let db = runtime.join("db");
-    let mut b = std::fs::DirBuilder::new();
-    #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
-    b.create(&db)
-        .map_err(|e| format!("its test database's folder: {e}"))?;
+    crate::private_fs::create_dir(&db).map_err(|e| format!("its test database's folder: {e}"))?;
     let env = SessionEnv {
         runtime: runtime.to_path_buf(),
         target: runtime.join("target"),

@@ -366,6 +366,69 @@ fn a_change_on_disk_merges_without_a_dialog() {
     );
 }
 
+/// The paths of `disk` entries a participant was told with `room.changed`, until `path` is there.
+fn told_from_disk(
+    c: &mut ClientSession,
+    rx: &std::sync::mpsc::Receiver<(String, Value)>,
+    path: &str,
+) -> Vec<String> {
+    let mut seen = Vec::new();
+    wait(Duration::from_secs(10), || {
+        c.pump(Duration::from_millis(10));
+        while let Ok((_, v)) = rx.try_recv() {
+            if v["actor"] == "disk" {
+                seen.extend(v["path"].as_str().map(str::to_owned));
+            }
+        }
+        seen.iter().any(|p| p == path)
+    });
+    seen
+}
+
+/// `SPEC-0323` AK-48, `SPEC-0343` AK-12: the team memory file changed outside reaches the others
+/// in the room, whether a document of it is open or not; nothing else of `.ferris-idea/` does.
+#[test]
+fn an_outside_write_of_the_team_memory_reaches_the_room_and_no_other_setting() {
+    const TEAM: &str = ".ferris-idea/memory/team.toml";
+    let dir = scratch("team-memory");
+    write(&dir, "a.txt", "a\n");
+    std::fs::create_dir_all(dir.join("project/.ferris-idea/memory")).unwrap();
+    let (clk, _) = clock();
+    let (b, _rooms) = make_backend(&dir, clk);
+    let (own, link) = room_with_link(&b, &dir, "editor");
+    let mut bob = device(&b, &dir, "bob", &editor_rights());
+    let rx = bob.listen_host("room.changed");
+    join(&bob, &link);
+    // Settings and other files first, so that they would be told by the time the team file is.
+    write(&dir, ".ferris-idea/settings.toml", "private = true\n");
+    write(&dir, ".ferris-idea/memory/other.toml", "private = true\n");
+    write(&dir, TEAM, "# one\n");
+    let mut seen = told_from_disk(&mut bob, &rx, TEAM);
+    assert!(seen.iter().any(|p| p == TEAM), "{seen:?}");
+    // Open at the second participant, the new text arrives in the document.
+    bob.open_doc(TEAM).unwrap();
+    write(&dir, ".ferris-idea/settings.toml", "private = false\n");
+    write(&dir, TEAM, "# one\n# two\n");
+    assert!(
+        wait(Duration::from_secs(10), || {
+            bob.pump(Duration::from_millis(10));
+            bob.doc(TEAM).is_some_and(|d| d.text().contains("# two"))
+        }),
+        "the team file's new text reaches the second participant"
+    );
+    // Once a later change of a project file is there, everything before it was told.
+    write(&dir, "last.txt", "x\n");
+    seen.extend(told_from_disk(&mut bob, &rx, "last.txt"));
+    assert!(seen.iter().any(|p| p == "last.txt"), "{seen:?}");
+    let local = |p: &str| p.starts_with(".ferris-idea") && p != TEAM;
+    assert!(!seen.iter().any(|p| local(p)), "{seen:?}");
+    let history = own.call("room.history", json!({})).unwrap().to_string();
+    assert!(history.contains(TEAM), "{history}");
+    for other in ["settings.toml", "other.toml"] {
+        assert!(!history.contains(other), "{history}");
+    }
+}
+
 #[test]
 fn without_a_room_the_old_behaviour_stays() {
     let dir = scratch("noroom");
@@ -479,6 +542,47 @@ fn a_lost_connection_merges_silently_and_is_shown_as_away() {
     }));
 }
 
+/// `SPEC-0385` AK-43: without a room a person signed in on the server only looks, whatever rights
+/// the connection came with, and makes no room; from the moment there is one, the room decides, in
+/// the same session. A paired device keeps its own rights.
+#[test]
+fn a_signed_in_person_only_looks_without_a_room() {
+    let dir = scratch("person-no-room");
+    write(&dir, "a.txt", "hello\n");
+    let (b, _rooms) = make_backend(&dir, clock().0);
+    let (window, server) = in_process();
+    let bb = b.clone();
+    let peer = Peer {
+        name: "person:prs_ada:Ada".into(),
+        rights: Right::ALL.to_vec(),
+    };
+    std::thread::spawn(move || bb.serve_as(server, peer));
+    let ada = ClientSession::open(window, &folder(&dir), "t", "h", None).unwrap();
+    let edit = |c: &ClientSession, text: &str| {
+        c.call("fs.write", json!({"path": "a.txt", "text": text}))
+            .map_err(|e| e.code)
+    };
+    assert!(ada.call("fs.read", json!({"path": "a.txt"})).is_ok());
+    let who = ada.call("device.whoami", json!({})).unwrap();
+    assert_eq!(who["rights"], json!(["view"]));
+    assert_eq!(edit(&ada, "x"), Err(ErrorCode::NotGranted));
+    let e = ada
+        .call("room.create", json!({"name": "mine"}))
+        .unwrap_err();
+    assert_eq!(e.code, ErrorCode::NotGranted, "{e}");
+    let phone = device(&b, &dir, "phone", &editor_rights());
+    edit(&phone, "from the phone\n").unwrap();
+
+    let (_own, link) = room_with_link(&b, &dir, "editor");
+    // Not a member yet: the room lets nobody in without its link.
+    assert_eq!(edit(&ada, "x"), Err(ErrorCode::NotGranted));
+    assert_eq!(join(&ada, &link)["role"], "editor");
+    let doc = ada.call("doc.open", json!({"path": "a.txt"})).unwrap();
+    let change = json!({"doc": "a.txt", "base": doc["revision"], "cseq": 1,
+        "ops": [{"at": 0, "insert": "Ada: "}]});
+    ada.call("doc.edit", change).unwrap();
+}
+
 #[test]
 fn roles_limit_what_a_session_can_do() {
     let dir = scratch("roles");
@@ -567,7 +671,11 @@ fn roles_limit_what_a_session_can_do() {
         .unwrap()
         .to_owned();
     let weak = device(&b, &dir, "weak", &[Right::View]);
-    assert_eq!(join(&weak, &editor_link)["role"], "commenter");
+    assert_eq!(join(&weak, &editor_link)["role"], "viewer");
+    assert_eq!(
+        code(weak.call("room.comment", json!({"doc": "a.txt", "text": "hi"}))),
+        ErrorCode::NotGranted
+    );
     assert_eq!(
         code(weak.call("fs.write", json!({"path": "a.txt", "text": "x"}))),
         ErrorCode::NotGranted
@@ -628,6 +736,92 @@ fn only_members_act_and_removal_is_final_and_quick() {
             .code,
         ErrorCode::Invalid
     );
+}
+
+/// The room's `room.json` under the backend's state folder.
+fn room_json(dir: &Path) -> PathBuf {
+    std::fs::read_dir(dir.join("state").join("rooms"))
+        .unwrap()
+        .filter_map(Result::ok)
+        .map(|e| e.path().join("room.json"))
+        .find(|p| p.exists())
+        .expect("room.json")
+}
+
+fn saved_access(dir: &Path) -> Value {
+    let text = std::fs::read_to_string(room_json(dir)).unwrap();
+    serde_json::from_str::<Value>(&text).unwrap()["access"].clone()
+}
+
+#[test]
+fn a_removal_is_saved_and_final_while_the_pump_is_busy() {
+    let dir = scratch("remove-busy");
+    write(&dir, "a.txt", "text\n");
+    let (clk, _) = clock();
+    let (b, rooms) = make_backend(&dir, clk);
+    let (own, link) = room_with_link(&b, &dir, "editor");
+    let bob = device(&b, &dir, "bob", &editor_rights());
+    join(&bob, &link);
+    // The pump's flush lock stays held for the whole removal: the removal neither waits for it
+    // nor leaves its write to it.
+    let busy = rooms.hold_flush();
+    let t0 = Instant::now();
+    own.call_within(
+        "room.remove",
+        json!({"person": "device:bob"}),
+        Duration::from_secs(1),
+    )
+    .unwrap();
+    assert!(wait(Duration::from_secs(1), || {
+        bob.call("session.ping", json!({})).is_err()
+    }));
+    assert!(t0.elapsed() < Duration::from_secs(1));
+    let access = saved_access(&dir);
+    assert!(access["members"].get("device:bob").is_none(), "{access}");
+    assert!(
+        access["removed"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("device:bob")),
+        "{access}"
+    );
+    drop(busy);
+    // The pump's later flush does not bring an older state back.
+    rooms.flush(&b);
+    assert!(saved_access(&dir)["members"].get("device:bob").is_none());
+}
+
+#[test]
+fn a_removal_that_cannot_be_saved_is_refused_and_changes_nothing() {
+    let dir = scratch("remove-unsaved");
+    write(&dir, "a.txt", "text\n");
+    let (clk, _) = clock();
+    let (b, rooms) = make_backend(&dir, clk);
+    let (own, link) = room_with_link(&b, &dir, "editor");
+    let bob = device(&b, &dir, "bob", &editor_rights());
+    join(&bob, &link);
+    rooms.flush(&b);
+    // The disk refuses the write: the temporary file `room.json` is written through is a folder
+    // (this holds for every user, root included).
+    let blocked = room_json(&dir).with_file_name(format!("room.json.tmp-{}", std::process::id()));
+    std::fs::create_dir(&blocked).unwrap();
+    let refused = own.call("room.remove", json!({"person": "device:bob"}));
+    std::fs::remove_dir(&blocked).unwrap();
+    let e = refused.unwrap_err();
+    assert_eq!(e.code, ErrorCode::Internal, "{e}");
+    assert!(e.message.contains("stays a member"), "{e}");
+    // The person stays a member with the session, in memory and on disk.
+    assert!(bob.call("fs.list", json!({"path": "."})).is_ok());
+    let status = own.call("room.status", json!({})).unwrap();
+    assert_eq!(
+        status["members"]["device:bob"]["role"], "editor",
+        "{status}"
+    );
+    assert!(saved_access(&dir)["members"].get("device:bob").is_some());
+    // Once the disk takes it, the removal goes through.
+    own.call("room.remove", json!({"person": "device:bob"}))
+        .unwrap();
+    assert!(saved_access(&dir)["members"].get("device:bob").is_none());
 }
 
 #[test]

@@ -255,7 +255,7 @@ fn to_db_error(error: &rusqlite::Error, sql: &str) -> DbError {
 
 /// The error of a statement; with `advice` a lock says what the user can do about it.
 fn db_error(error: &rusqlite::Error, sql: &str, advice: bool) -> DbError {
-    let code_name = |code: rusqlite::ErrorCode, extended: i32| {
+    let code_name = |code: rusqlite::ErrorCode, extended: std::num::NonZeroI32| {
         format!("{} ({code:?}, {extended})", code_label(code))
     };
     match error {

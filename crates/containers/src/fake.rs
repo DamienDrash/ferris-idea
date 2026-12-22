@@ -10,6 +10,8 @@ use std::sync::{Arc, Mutex};
 
 use crate::logs::rfc3339;
 
+mod workspaces;
+
 /// A fake Docker Engine API on a Unix socket with two containers (`web` running, `db` exited)
 /// and two images. Execs run in `web`: without TTY a command prints `ran: <command>` on stdout and
 /// `note` on stderr and ends with the number after `exit` in it (else 0); with TTY the session greets
@@ -87,6 +89,8 @@ struct State {
     created: Vec<(String, serde_json::Value)>,
     /// Builds (`SPEC-0371` v4 AK-6): the request path and the entry names of its context.
     builds: Vec<(String, Vec<String>)>,
+    /// Web IDE workspaces (`SPEC-0387` AK-14).
+    ws: workspaces::Workspaces,
 }
 
 fn now_nanos() -> i128 {
@@ -524,6 +528,9 @@ fn serve(
             r.push(format!("{method} {path}"));
         }
         let Ok(mut st) = state.lock() else { break };
+        if workspaces::answer(&mut st, (method, path), &body, &mut stream) {
+            continue;
+        }
         if let Some(rest) = path.strip_prefix("/exec/") {
             let id = rest.split(['/', '?']).next().unwrap_or("").to_owned();
             let Some(exec) = st.execs.iter().find(|e| e.0 == id).cloned() else {

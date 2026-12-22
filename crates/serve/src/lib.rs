@@ -8,8 +8,10 @@
 
 pub mod control;
 pub mod device;
+pub mod identity;
 pub mod operations;
 pub mod pair;
+mod people;
 pub mod wss;
 
 use std::path::PathBuf;
@@ -41,6 +43,12 @@ usage: ferris-idea serve [<folder>…] --stdio [--state-dir <dir>] [--run-dir <d
                       | --device-log | --device-log-of <fingerprint> | --access-off  [--key-file]
        ferris-idea serve --grant-workspace <fingerprint> <folder> <rights>
                       | --revoke-workspace <fingerprint> <folder>  [--key-file]
+       ferris-idea serve --people | --add-person <name>
+                      | --passkeys <person id> | --remove-person <person id>
+                      | --remove-passkey <person id> <passkey> [--last-passkey]
+                      | --enrol <person id> [--enrol-minutes <n>] [--enrol-file <file>]
+                      [--state-dir <dir>] [--key-file]
+       ferris-idea serve --audit-head [--state-dir <dir>] [--key-file]
        ferris-idea serve --help
 (ferris-idea-serve serve … takes the same arguments.)
 
@@ -63,7 +71,8 @@ options:
   --new-device                open a pairing window although devices are paired
   --grant <rights>            rights of the device paired now (default: view)
   --grant-workspaces <ids>    workspaces the device paired now may open (several folders)
-  --key-file                  keep keys in a file instead of the system keychain
+  --key-file                  keep keys in a file instead of the system keychain (pairing,
+                              identity and audit), on the same disk as the data they protect
   --qr                        also show the pairing link as a QR code
   --relay <host>:<port>       also accept paired devices through this self-hosted relay
                               (ferris-idea-relay; none unless given)
@@ -71,7 +80,9 @@ options:
   --wss-cert <file>           certificate chain (PEM)
   --wss-key <file>            private key (PEM), readable by its owner only
   --wss-origin <origin>       an https origin browsers may connect from (repeatable)
-  --wss-rights <rights>       rights of browser sessions
+  --wss-rights <rights>       rights of browser sessions (default: view). A person who signs in
+                              has view only where a folder has no project room; in a room
+                              their role decides, within these rights
   --wss-secret-file <file>    write the web access secret to this owner-only file instead of
                               the terminal (needed when standard error is not a terminal)
 devices:
@@ -83,6 +94,18 @@ devices:
   --device-log                show the newest lines of the access log
   --device-log-of <fingerprint>    the same for one device
   --access-off                switch remote access off; a running listener closes everything
+people who sign in to --wss with a passkey (only the owner of the state folder; all recorded):
+  --people                    list the people: id, passkeys, name
+  --add-person <name>         add a person and print their id
+  --passkeys <person id>      list a person's passkeys: name in the audit log, last use, own name
+  --remove-passkey <person id> <passkey>  remove one; the person is signed out everywhere at once
+  --last-passkey              with --remove-passkey: also when it is the person's only one
+  --remove-person <person id> remove a person; they are signed out at once and cannot come back
+  --enrol <person id>         show a code, once, that lets the person register one passkey
+  --enrol-minutes <n>         how long the code works, 1 to 1440 (default 60)
+  --enrol-file <file>         write the code to this owner-only file instead of the terminal
+audit (listeners and device actions are written to a sealed audit log in the state folder):
+  --audit-head                check the audit log and print its newest record's number and hash
   -h, --help                  print this help
 ";
 
@@ -111,6 +134,16 @@ struct Options {
     rights: Option<(String, Vec<ferris_idea_session::Right>)>,
     device_log: Option<Option<String>>,
     access_off: bool,
+    audit_head: bool,
+    people: bool,
+    add_person: Option<String>,
+    passkeys: Option<String>,
+    remove_passkey: Option<(String, String)>,
+    last_passkey: bool,
+    remove_person: Option<String>,
+    enrol: Option<String>,
+    enrol_minutes: Option<u64>,
+    enrol_file: Option<PathBuf>,
     wss: bool,
     wss_cert: Option<PathBuf>,
     wss_key: Option<PathBuf>,
@@ -147,6 +180,16 @@ fn parse(args: &[String]) -> Result<Options, String> {
         rights: None,
         device_log: None,
         access_off: false,
+        audit_head: false,
+        people: false,
+        add_person: None,
+        passkeys: None,
+        remove_passkey: None,
+        last_passkey: false,
+        remove_person: None,
+        enrol: None,
+        enrol_minutes: None,
+        enrol_file: None,
         wss: false,
         wss_cert: None,
         wss_key: None,
@@ -188,6 +231,23 @@ fn parse(args: &[String]) -> Result<Options, String> {
             "--revoke" => o.revoke = Some(value("--revoke")?),
             "--qr" => o.qr = true,
             "--access-off" => o.access_off = true,
+            "--audit-head" => o.audit_head = true,
+            "--people" => o.people = true,
+            "--add-person" => o.add_person = Some(value("--add-person")?),
+            "--passkeys" => o.passkeys = Some(value("--passkeys")?),
+            "--remove-passkey" => {
+                let person = value("--remove-passkey")?;
+                o.remove_passkey = Some((person, value("--remove-passkey")?));
+            }
+            "--last-passkey" => o.last_passkey = true,
+            "--remove-person" => o.remove_person = Some(value("--remove-person")?),
+            "--enrol" => o.enrol = Some(value("--enrol")?),
+            "--enrol-minutes" => {
+                let n = value("--enrol-minutes")?.parse().ok();
+                let n = n.filter(|n| (1..=1440).contains(n));
+                o.enrol_minutes = Some(n.ok_or("--enrol-minutes is between 1 and 1440")?);
+            }
+            "--enrol-file" => o.enrol_file = Some(PathBuf::from(value("--enrol-file")?)),
             "--device-log" => {
                 o.device_log = Some(None);
             }
@@ -245,6 +305,12 @@ fn parse(args: &[String]) -> Result<Options, String> {
             flag if flag.starts_with("--") => return Err(format!("unknown option {flag}")),
             folder => o.folders.push(PathBuf::from(folder)),
         }
+    }
+    if o.last_passkey && o.remove_passkey.is_none() {
+        return Err("--last-passkey belongs to --remove-passkey <person id> <passkey>".into());
+    }
+    if o.enrol.is_none() && (o.enrol_minutes.is_some() || o.enrol_file.is_some()) {
+        return Err("--enrol-minutes and --enrol-file belong to --enrol <person id>".into());
     }
     Ok(o)
 }
@@ -317,26 +383,74 @@ pub fn serve_cli(args: &[String]) -> ExitCode {
         eprintln!("error: no folder for the key store and the audit log (HOME unset)");
         return ExitCode::from(2);
     };
+    if o.audit_head {
+        return identity::print_head(&state, o.key_file);
+    }
+    if o.people {
+        return people::list(&state, o.key_file);
+    }
+    if let Some(name) = &o.add_person {
+        return people::add(&state, o.key_file, name);
+    }
+    if let Some(person) = &o.passkeys {
+        return people::passkeys(&state, o.key_file, person);
+    }
+    if let Some((person, passkey)) = &o.remove_passkey {
+        return people::remove_passkey(&state, o.key_file, person, passkey, o.last_passkey);
+    }
+    if let Some(person) = &o.remove_person {
+        return people::remove(&state, o.key_file, person);
+    }
+    if let Some(person) = &o.enrol {
+        let options = people::Enrol {
+            person: person.clone(),
+            minutes: o.enrol_minutes.unwrap_or(60),
+            file: o.enrol_file.clone(),
+        };
+        return people::enrol(&state, o.key_file, &options);
+    }
     if o.devices {
         return pair::list_devices(&state, o.key_file);
     }
+    // Device actions are records of the audit log (`SPEC-0385` behaviour 52).
+    use identity::Kind::{Gives, TakesAway};
+    let audited = |kind, action: &str, target: String, run: &dyn Fn() -> ExitCode| {
+        identity::device_action(&state, o.key_file, kind, action, &target, run)
+    };
     if let Some(fingerprint) = &o.revoke {
-        return pair::revoke(&state, fingerprint, o.key_file);
+        return audited(TakesAway, "device.revoke", fingerprint.clone(), &|| {
+            pair::revoke(&state, fingerprint, o.key_file)
+        });
     }
     if let Some((fingerprint, rights)) = &o.rights {
-        return pair::set_rights(&state, fingerprint, rights, o.key_file);
+        let target = format!("{fingerprint} rights {}", rights_text(rights));
+        return audited(Gives, "device.rights", target, &|| {
+            pair::set_rights(&state, fingerprint, rights, o.key_file)
+        });
     }
     if let Some((fingerprint, folder, rights)) = &o.grant_workspace {
-        return pair::grant_workspace(&state, fingerprint, folder, rights, o.key_file);
+        let target = format!(
+            "{fingerprint} {} rights {}",
+            folder.display(),
+            rights_text(rights)
+        );
+        return audited(Gives, "device.grant_workspace", target, &|| {
+            pair::grant_workspace(&state, fingerprint, folder, rights, o.key_file)
+        });
     }
     if let Some((fingerprint, folder)) = &o.revoke_workspace {
-        return pair::revoke_workspace(&state, fingerprint, folder, o.key_file);
+        let target = format!("{fingerprint} {}", folder.display());
+        return audited(TakesAway, "device.revoke_workspace", target, &|| {
+            pair::revoke_workspace(&state, fingerprint, folder, o.key_file)
+        });
     }
     if let Some(fingerprint) = &o.device_log {
         return pair::show_log(&state, fingerprint.as_deref());
     }
     if o.access_off {
-        return pair::switch_off(&state, o.key_file);
+        return audited(TakesAway, "access.off", String::new(), &|| {
+            pair::switch_off(&state, o.key_file)
+        });
     }
     if !o.stdio && !o.pair && !o.wss {
         eprintln!("error: ferris-idea serve needs --stdio, --pair or --wss");
@@ -368,6 +482,14 @@ pub fn serve_cli(args: &[String]) -> ExitCode {
             settings.git.ssh.allow_classic_kex_for_azure_devops,
         );
         ferris_idea_remote::set_own_proxy_command(settings.ssh.allow_own_proxy_command);
+    }
+    // A listener opens the identity first: its audit lines go to the sealed log, and without a key
+    // store it does not start (`SPEC-0385` behaviours 40 and 52).
+    if o.pair || o.wss {
+        match identity::start(&state, o.key_file) {
+            Ok(opened) => config.audit = Some(Arc::new(identity::IdentitySink(opened))),
+            Err(code) => return code,
+        }
     }
     if o.pair {
         let relay = match pair::relay_route(o.relay.as_deref(), o.relay_key.as_deref(), true) {
@@ -421,6 +543,7 @@ pub fn serve_cli(args: &[String]) -> ExitCode {
                 secret_file: o.wss_secret_file.clone(),
                 has_folder: !o.folders.is_empty(),
                 run_dir: run_dir.clone(),
+                identity: identity::opened(),
             },
         );
     }
@@ -464,6 +587,15 @@ pub fn serve_cli(args: &[String]) -> ExitCode {
     ExitCode::SUCCESS
 }
 
+/// Rights as the audit record names them.
+fn rights_text(rights: &[ferris_idea_session::Right]) -> String {
+    rights
+        .iter()
+        .map(|r| r.name())
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
 /// Opens the control socket of a listener on `port` (`SPEC-0364` v2 behaviour 19); without one
 /// the process serves its folders as given, and says why.
 fn control_socket(
@@ -487,7 +619,12 @@ fn control_socket(
     #[cfg(not(unix))]
     {
         let _ = (run_dir, port, set);
-        None::<std::fs::File>
+        eprintln!(
+            "ferris-idea serve: workspaces cannot be added while running: the control socket needs \
+             a Unix system"
+        );
+        // Any type with a destructor: there is never a socket to close here.
+        None::<Box<()>>
     }
 }
 
@@ -625,8 +762,7 @@ fn mcp_runtime() -> Result<&'static tokio::runtime::Runtime, String> {
 impl ferris_idea_host::McpBridge for ServeMcp {
     fn tools(&self, root: &std::path::Path) -> Result<serde_json::Value, String> {
         let ws = ferris_idea_core::Workspace::open(root).map_err(|e| e.to_string())?;
-        let server = ferris_idea_mcp::IdeServer::new(ws);
-        mcp_runtime()?.block_on(ferris_idea_mcp::call::list_tools(server))
+        mcp_runtime()?.block_on(ferris_idea_mcp::call::list_tools(mcp_server(ws)))
     }
 
     fn call(
@@ -638,7 +774,7 @@ impl ferris_idea_host::McpBridge for ServeMcp {
         use ferris_idea_mcp::call::{Answer, call_once};
         let ws = ferris_idea_core::Workspace::open(root).map_err(|e| e.to_string())?;
         keep_agent_host(ws.root());
-        let server = ferris_idea_mcp::IdeServer::new(ws);
+        let server = mcp_server(ws);
         match mcp_runtime()?.block_on(call_once(server, tool, arguments))? {
             Answer::Ok(v) => Ok(v),
             Answer::ToolError(m) => Err(m),
@@ -656,7 +792,7 @@ impl ferris_idea_host::McpBridge for ServeMcp {
         use ferris_idea_mcp::call::{Answer, call_response_as, interpret};
         let ws = ferris_idea_core::Workspace::open(root).map_err(|e| e.to_string())?;
         keep_agent_host(ws.root());
-        let server = ferris_idea_mcp::IdeServer::new(ws);
+        let server = mcp_server(ws);
         let response = mcp_runtime()?.block_on(call_response_as(
             server,
             caller,
@@ -694,6 +830,17 @@ impl ferris_idea_host::McpBridge for ServeMcp {
     /// capability of a tool name or of a capability id, from the registry.
     fn contract(&self, name: &str) -> Option<serde_json::Value> {
         contract_of(name)
+    }
+}
+
+/// The MCP server of `ws`, answering the identity tools from this process's identity
+/// (`SPEC-0385` behaviour 49).
+#[cfg(feature = "mcp")]
+fn mcp_server(ws: ferris_idea_core::Workspace) -> ferris_idea_mcp::IdeServer {
+    let server = ferris_idea_mcp::IdeServer::new(ws);
+    match identity::opened() {
+        Some(opened) => server.with_identity(opened),
+        None => server,
     }
 }
 

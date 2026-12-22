@@ -2378,6 +2378,12 @@ impl DebugSession {
         self.note(text);
     }
 
+    /// The other person who made the stopped program of a shared session run since the last stop
+    /// (`SPEC-0323` v20 behaviour 94). Does not wait.
+    pub fn resumed_by(&mut self) -> Option<String> {
+        self.client.resumed_by()
+    }
+
     /// Program output and debug console together, in the order they came.
     pub fn transcript(&mut self) -> &str {
         self.client.drain(Duration::from_millis(100));

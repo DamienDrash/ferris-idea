@@ -5,12 +5,12 @@ import SwiftUI
 struct EditorView: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var shell: Shell
+    @Environment(\.scenePhase) private var phase
     let project: RemoteProject
     let file: OpenFile
     private var path: String { file.path }
     @State private var editor: RemoteEditor?
-    @State private var text = ""
-    @State private var sent = ""
+    @StateObject private var typed = TypedText()
     @State private var other: String?
     @State private var pause: Task<Void, Never>?
     @State private var modified = false
@@ -21,7 +21,7 @@ struct EditorView: View {
         VStack(spacing: 0) {
             EditorBar(file: file) { actions }
             if let editor, !editor.isReadOnly() {
-                TextEditor(text: $text)
+                TextEditor(text: $typed.text)
                     .font(Theme.mono(.body))
                     .autocorrectionDisabled()
                     .textInputAutocapitalization(.never)
@@ -30,8 +30,8 @@ struct EditorView: View {
                     .scrollContentBackground(.hidden)
                     .background(Theme.editorBackground)
                     .editorFocus()
-                    .onChange(of: text) { _, now in
-                        guard now != sent else { return }
+                    .onChange(of: typed.text) {
+                        guard typed.pending else { return }
                         modified = true
                         pause?.cancel()
                         pause = Task {
@@ -41,7 +41,7 @@ struct EditorView: View {
                     }
             } else {
                 ScrollView {
-                    Text(other ?? text)
+                    Text(other ?? typed.text)
                         .font(Theme.mono(.body))
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -51,6 +51,8 @@ struct EditorView: View {
             }
         }
         .background(Theme.editorBackground)
+        // Off the screen the app may be suspended: hand over what was typed before that.
+        .onChange(of: phase) { _, now in if now == .background { Task { await flush() } } }
         .onChange(of: modified) { _, now in shell.mark(path, modified: now) }
         .sheet(isPresented: $showingProblems) {
             if let editor { ProblemsView(editor: editor) }
@@ -108,11 +110,6 @@ struct EditorView: View {
         shell.problems[path] = found?.items.filter { $0.severity != .weak }.count
     }
 
-    private func show(_ now: String) {
-        sent = now
-        text = now
-    }
-
     private func refreshModified() async {
         guard let editor else { return }
         modified = await model.run({ try editor.isModified() }) ?? modified
@@ -125,7 +122,7 @@ struct EditorView: View {
             let opened = try await Task.detached { try project.openEditor(path: path) }.value
             let shown = try await Task.detached { try opened.text() }.value
             editor = opened
-            show(shown)
+            typed.show(shown)
             if (try? await Task.detached { try opened.hasLocalVersion() }.value) == true {
                 modified = true
                 conflict = true
@@ -139,22 +136,18 @@ struct EditorView: View {
     }
 
     /// Sends what was typed since the last time; another client's change stays in the text.
-    private func flush() async {
-        guard let editor, text != sent else { return }
-        let typed = text
-        sent = typed
-        if let merged = await model.run({ try editor.setText(text: typed) }), merged != typed,
-            text == typed
-        {
-            show(merged)
+    @discardableResult
+    private func flush() async -> Bool {
+        guard let editor else { return false }
+        return await typed.flush { base, now in
+            await model.run({ try editor.typeText(base: base, text: now) })
         }
     }
 
     private func step(undo: Bool) async {
-        await flush()
-        guard let editor else { return }
+        guard await flush(), let editor else { return }
         if let now = await model.run({ try undo ? editor.undo() : editor.redo() }), let now {
-            show(now)
+            typed.show(now)
         }
         await refreshModified()
     }
@@ -162,12 +155,14 @@ struct EditorView: View {
     @discardableResult
     private func save(overwrite: Bool) async -> Bool {
         pause?.cancel()
-        await flush()
-        guard let editor else { return false }
+        guard await flush(), let editor else { return false }
         switch await model.run({ try editor.save(overwrite: overwrite) }) {
         case .saved:
-            if overwrite, let now = await model.run({ try editor.text() }) { show(now) }
-            modified = false
+            if overwrite, let now = await model.run({ try editor.text() }), !typed.pending {
+                typed.show(now)
+            }
+            // Something may have been typed while the file was written.
+            modified = typed.pending
             await countProblems()
             return true
         case .conflict:
@@ -181,7 +176,7 @@ struct EditorView: View {
     private func reload() async {
         guard let editor else { return }
         if let outcome = await model.run({ try editor.reload() }) {
-            show(outcome.text)
+            typed.show(outcome.text)
             if outcome.othersUnsaved {
                 model.notice = "Another window has unsaved changes in \(path); they stay."
             }

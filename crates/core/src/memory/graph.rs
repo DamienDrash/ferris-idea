@@ -46,6 +46,12 @@ fn source(id: &str) -> String {
 /// The entry's author as the graph's actor (SPEC-0372 behaviour 27).
 fn author(e: &Entry) -> Actor {
     match e.by {
+        // Anyone of the team may have written it, so it is not the person's (v9 behaviour 29).
+        Author::User if e.by_team() => Actor {
+            kind: ActorKind::Tool,
+            name: Some("team memory".into()),
+            version: None,
+        },
         Author::User => Actor::person(),
         Author::Agent => Actor {
             kind: ActorKind::Agent,
@@ -135,6 +141,17 @@ pub fn sync_from(
         let written = match current {
             Some((id, cur)) if cur.provenance.source != f.source => {
                 r.kept.push(id);
+                continue;
+            }
+            // The person confirmed what the team's entry still says (v9 behaviour 29).
+            Some((_, cur))
+                if e.layer == Layer::Team
+                    && workspace_trusted
+                    && cur.trust.level == Level::Confirmed
+                    && cur.retracted.is_none()
+                    && cur.text == f.text
+                    && cur.validity.until == f.valid_until =>
+            {
                 continue;
             }
             Some((id, _)) => graph.change(&id, f, &writer).map(|o| {

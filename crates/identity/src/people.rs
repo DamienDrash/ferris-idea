@@ -3,6 +3,7 @@
 //! counter, and the membership rules that decide who an OIDC sign-in admits. A provider without a
 //! rule admits nobody; someone no rule admits leaves no record.
 
+use std::fs::File;
 use std::path::{Path, PathBuf};
 
 use data_encoding::{BASE32_NOPAD, BASE64URL_NOPAD, HEXLOWER};
@@ -12,10 +13,15 @@ use zeroize::Zeroizing;
 
 use crate::oidc::Identity;
 use crate::webauthn::{Credential, SignInRefused};
-use crate::{IdentityError, KeyRing, at_rest, eq_secret, random};
+use crate::{IdentityError, KeyRing, at_rest, eq_secret, private, random};
 
 const KIND: &str = "people";
-/// How long an enrolment link works, in seconds (behaviour 12).
+const FILE: &str = "people.bin";
+
+/// Time, length and number of the store's file; every write replaces the file.
+pub(crate) type Stamp = (Option<std::time::SystemTime>, u64, u64);
+
+/// The longest an enrolment link may work, in seconds (behaviour 12).
 pub const ENROLMENT_SECONDS: u64 = 24 * 3600;
 
 fn refused(what: impl Into<String>) -> IdentityError {
@@ -108,6 +114,35 @@ pub struct Person {
     pub created: u64,
     /// Changed, Unix seconds.
     pub changed: u64,
+    /// Every session that began at this second or before has ended (behaviours 17, 22).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended: Option<u64>,
+}
+
+impl Passkey {
+    /// How the audit log and the command line name it ([`crate::passkeys::credential_label`]).
+    pub fn label(&self) -> String {
+        let id = HEXLOWER.decode(self.id.as_bytes()).unwrap_or_default();
+        crate::passkeys::credential_label(&id)
+    }
+}
+
+impl Person {
+    /// A new active person with a fresh id and user handle, not stored yet.
+    pub fn new(name: &str, admin: bool, now: u64) -> Result<Self, IdentityError> {
+        Ok(Self {
+            id: new_id()?,
+            name: name.chars().take(128).collect(),
+            handle: HEXLOWER.encode(random::<16>()?.as_ref()),
+            identities: Vec::new(),
+            passkeys: Vec::new(),
+            active: true,
+            admin,
+            created: now,
+            changed: now,
+            ended: None,
+        })
+    }
 }
 
 /// A membership rule of a provider (behaviour 28).
@@ -201,7 +236,7 @@ pub fn new_id() -> Result<String, IdentityError> {
 impl People {
     /// The store in `dir` (behaviour 47: an older copy is refused).
     pub fn load(dir: &Path, keys: KeyRing) -> Result<Self, IdentityError> {
-        let path = dir.join("people.bin");
+        let path = dir.join(FILE);
         let stored: Stored = match at_rest::read(&keys, &path, KIND, true)? {
             Some(b) => serde_json::from_slice(&b)
                 .map_err(|_| IdentityError::Corrupt("the people store is damaged".into()))?,
@@ -213,6 +248,33 @@ impl People {
             people: stored.people,
             enrolments: stored.enrolments,
         })
+    }
+
+    /// The store in `dir` as it is on disk now, for a change: the lock file beside it is held
+    /// until the answered file is dropped, so no other process's change is lost.
+    pub fn locked(dir: &Path, keys: KeyRing) -> Result<(File, Self), IdentityError> {
+        let lock = Self::lock(dir)?;
+        Ok((lock, Self::load(dir, keys)?))
+    }
+
+    /// The lock of [`People::locked`] alone, for work that rewrites the store as a file (a
+    /// rotation of the keys).
+    pub fn lock(dir: &Path) -> Result<File, IdentityError> {
+        private::create_dir_all(dir)
+            .and_then(|()| private::append(&dir.join("people.lock")))
+            .and_then(|f| f.lock().map(|()| f))
+            .map_err(crate::io)
+    }
+
+    /// What tells one state of the store in `dir` from the next without opening it; `None` when
+    /// there is none yet.
+    pub(crate) fn stamp(dir: &Path) -> Option<Stamp> {
+        let meta = std::fs::metadata(dir.join(FILE)).ok()?;
+        #[cfg(unix)]
+        let file = std::os::unix::fs::MetadataExt::ino(&meta);
+        #[cfg(not(unix))]
+        let file = 0;
+        Some((meta.modified().ok(), meta.len(), file))
     }
 
     /// Writes the store.
@@ -234,17 +296,11 @@ impl People {
 
     /// Adds a person by hand (the owner credential, behaviour 30).
     pub fn add(&mut self, name: &str, admin: bool, now: u64) -> Result<String, IdentityError> {
-        let person = Person {
-            id: new_id()?,
-            name: name.chars().take(128).collect(),
-            handle: HEXLOWER.encode(random::<16>()?.as_ref()),
-            identities: Vec::new(),
-            passkeys: Vec::new(),
-            active: true,
-            admin,
-            created: now,
-            changed: now,
-        };
+        self.insert(Person::new(name, admin, now)?)
+    }
+
+    /// Stores a [`Person::new`] and answers their id.
+    pub fn insert(&mut self, person: Person) -> Result<String, IdentityError> {
         let id = person.id.clone();
         self.people.push(person);
         self.save()?;
@@ -299,6 +355,22 @@ impl People {
         self.save()
     }
 
+    /// Makes a person an administrator or not; whoever no longer is one has to sign in again
+    /// (behaviour 22).
+    pub fn set_admin(&mut self, id: &str, admin: bool, now: u64) -> Result<(), IdentityError> {
+        let p = self
+            .people
+            .iter_mut()
+            .find(|p| p.id == id && p.active)
+            .ok_or_else(|| refused("no such person"))?;
+        if p.admin && !admin {
+            p.ended = Some(now);
+        }
+        p.admin = admin;
+        p.changed = now;
+        self.save()
+    }
+
     /// The active person and passkey of a credential id.
     pub fn by_credential(&self, credential_id: &[u8]) -> Option<(&Person, &Passkey)> {
         let hex = HEXLOWER.encode(credential_id);
@@ -306,6 +378,34 @@ impl People {
             .iter()
             .filter(|p| p.active)
             .find_map(|p| p.passkeys.iter().find(|k| k.id == hex).map(|k| (p, k)))
+    }
+
+    /// The active person with the WebAuthn user handle `handle` (behaviour 11).
+    pub fn by_handle(&self, handle: &[u8]) -> Option<&Person> {
+        let hex = HEXLOWER.encode(handle);
+        self.people
+            .iter()
+            .find(|p| p.active && eq_secret(p.handle.as_bytes(), hex.as_bytes()))
+    }
+
+    /// Stores a verified registration of the active person `id` (behaviour 13); a credential id
+    /// that anyone has already is refused.
+    pub fn add_passkey(&mut self, id: &str, key: Passkey, now: u64) -> Result<(), IdentityError> {
+        if self
+            .people
+            .iter()
+            .any(|p| p.passkeys.iter().any(|k| k.id == key.id))
+        {
+            return Err(refused("the credential is registered already"));
+        }
+        let p = self
+            .people
+            .iter_mut()
+            .find(|p| p.id == id && p.active)
+            .ok_or_else(|| refused("no such person"))?;
+        p.passkeys.push(key);
+        p.changed = now;
+        self.save()
     }
 
     /// Whether any person has this credential id (behaviour 13).
@@ -323,6 +423,16 @@ impl People {
         id: &str,
         now: u64,
     ) -> Result<Zeroizing<String>, IdentityError> {
+        self.create_enrolment_for(id, ENROLMENT_SECONDS, now)
+    }
+
+    /// [`People::create_enrolment`] for `seconds`, at most [`ENROLMENT_SECONDS`].
+    pub fn create_enrolment_for(
+        &mut self,
+        id: &str,
+        seconds: u64,
+        now: u64,
+    ) -> Result<Zeroizing<String>, IdentityError> {
         if !self.get(id).is_some_and(|p| p.active) {
             return Err(refused("no such person"));
         }
@@ -331,7 +441,7 @@ impl People {
         self.enrolments.push(Enrolment {
             digest: digest(&secret),
             person: id.into(),
-            expires: now + ENROLMENT_SECONDS,
+            expires: now + seconds.min(ENROLMENT_SECONDS),
         });
         self.save()?;
         Ok(secret)
@@ -394,7 +504,8 @@ impl People {
         }
     }
 
-    /// Removes a passkey (behaviour 17); the caller ends the sessions signed in with it.
+    /// Removes a passkey (behaviour 17). Every session of the person ends, not only those signed in
+    /// with it: a lost device may hold one that was signed in another way.
     pub fn remove_passkey(
         &mut self,
         id: &str,
@@ -413,6 +524,7 @@ impl People {
             return Err(refused("no such passkey"));
         }
         p.changed = now;
+        p.ended = Some(now);
         self.save()
     }
 

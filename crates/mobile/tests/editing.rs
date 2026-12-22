@@ -256,6 +256,36 @@ fn ak20_changes_that_cross_the_phones_keep_both() {
     project.disconnect();
 }
 
+/// Behaviour 18: typing goes on while a change is handed over, so the editor never shows the text
+/// that call returned. The other client's change in it stays.
+#[test]
+fn ak20_typing_on_while_a_change_crosses_keeps_the_others_text() {
+    let (host, _core, project) = opened(&[Right::View, Right::Edit]);
+    let editor = Arc::clone(&project)
+        .open_editor("README.md".to_owned())
+        .unwrap();
+    host.backend
+        .host_edit("README.md", "host", &[insert(0, "X")])
+        .unwrap();
+    let first = format!("{README}one\n");
+    let mut merged = String::new();
+    assert!(eventually(|| {
+        // Handing over the same text again types nothing; it returns the text with the change.
+        merged = editor.type_text(first.clone(), first.clone()).unwrap();
+        merged == format!("X{README}")
+    }));
+    let after = editor.type_text(README.to_owned(), first.clone()).unwrap();
+    assert_eq!(after, format!("X{first}"));
+    // The editor still shows `first`, with more typed at its end.
+    let after = editor
+        .type_text(first.clone(), format!("{first}two\n"))
+        .unwrap();
+    assert_eq!(after, format!("X{first}two\n"));
+    assert_eq!(editor.save(false).unwrap(), SaveOutcome::Saved);
+    assert_eq!(host.file("README.md"), format!("X{first}two\n"));
+    project.disconnect();
+}
+
 fn insert(at: usize, text: &str) -> Op {
     Op {
         at,

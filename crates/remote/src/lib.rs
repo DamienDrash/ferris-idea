@@ -33,6 +33,7 @@ mod pq_git;
 mod project;
 mod recent;
 pub mod room_link;
+pub mod room_paired;
 pub mod route;
 mod ssh;
 #[cfg(feature = "test-host")]
@@ -56,6 +57,7 @@ pub use recent::{
     remember_remote,
 };
 pub use room_link::{LinkError, RoomLink};
+pub use room_paired::{PairedRoomLink, join_paired};
 pub use route::{Engine, ExecRoute, HostSpec, Route as HostRoute};
 
 pub use backend::{

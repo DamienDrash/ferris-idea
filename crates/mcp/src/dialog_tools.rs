@@ -33,7 +33,7 @@ pub struct DialogDecisionsArgs {
 #[tool_router(router = dialog_router, vis = "pub(crate)")]
 impl IdeServer {
     #[tool(
-        description = "The modal dialogs of the IDE and how to make each of their decisions without the window: id, title, spec, whether it is a native alert or drawn by Ferris IDEA, and per answer the MCP tool with the arguments that matter, or why an answer is reserved for the user. Every tool also runs from a shell as `ferris-idea call <folder> <tool> '<json arguments>'`. With `id`, one dialog."
+        description = "The modal dialogs of the IDE and how to make each of their decisions without the window: per answer the MCP tool with the arguments that matter, or why an answer is reserved for the user. Every tool also runs from a shell as `ferris-idea call <folder> <tool> '<json arguments>'`. With `id`, one dialog. Dialog fields: id, title, spec, whether it is a native alert or drawn by Ferris IDEA, and per answer."
     )]
     async fn dialog_decisions(
         &self,

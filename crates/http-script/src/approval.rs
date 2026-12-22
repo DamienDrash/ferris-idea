@@ -94,6 +94,9 @@ pub fn revoke(file: &Path, project: &Path) -> Result<usize, String> {
 
 fn save(file: &Path, all: &[Approval]) -> Result<(), String> {
     let io = |e: std::io::Error| format!("{}: {e}", file.display());
+    if cfg!(not(unix)) {
+        return Err("script approvals cannot be stored privately on this system yet".into());
+    }
     if let Some(dir) = file.parent() {
         std::fs::create_dir_all(dir).map_err(io)?;
     }

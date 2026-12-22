@@ -69,7 +69,7 @@ fn refused(text: String) -> McpError {
 #[tool_router(router = agent_register_router, vis = "pub(crate)")]
 impl IdeServer {
     #[tool(
-        description = "The agent register (SPEC-0374): per agent and model, what this workspace measured over `days` (default 30) ending at `as_of` — sessions, turn times (median, 90th percentile), tool calls and errors from the session history; kept, rejected, undone and open change sets with the success rate; tokens and costs per currency. Every figure names its source; null with a reason where nothing was recorded, never an estimate. `agent` narrows it to one agent. Reads only."
+        description = "The agent register (SPEC-0374): per agent and model, what this workspace measured over `days` (default 30) ending at `as_of` — sessions; kept, rejected, undone and open change sets with the success rate; tokens and costs per currency. Every figure names its source; null with a reason where nothing was recorded, never an estimate. `agent` narrows it to one agent. Reads only. Turns: turn times (median, 90th percentile), tool calls and errors from the session history."
     )]
     async fn agent_register(
         &self,
@@ -84,7 +84,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Routing suggestion (SPEC-0375): the agents of the agent register ranked by `prefer` — `success` (rate of kept change sets, default), `speed` (median turn) or `cost` (cost per kept set in `currency`, never summed across currencies) — over `days` ending at `as_of`. Only agents with at least `min_decided` (default 5) decided change sets are ranked; the others are listed with their reason. Each place explains its figures and sources; same records and `as_of` give the same answer. It only suggests: a person or the granted policy decides, nothing is started. Reads only."
+        description = "Routing suggestion (SPEC-0375): the agents of the agent register ranked by `prefer` — `success` (default), `speed` (median turn) or `cost` (cost per kept set in `currency`, never summed across currencies) — over `days` ending at `as_of`. Only agents with at least `min_decided` (default 5) decided change sets are ranked; the others are listed with their reason. Each place explains its figures and sources; same records and `as_of` give the same answer. It only suggests: a person or the granted policy decides, nothing is started. Reads only. success: rate of kept change sets, default."
     )]
     async fn agent_route(
         &self,

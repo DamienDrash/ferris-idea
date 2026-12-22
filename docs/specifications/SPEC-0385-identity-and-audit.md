@@ -1,6 +1,20 @@
 # SPEC-0385: Identity and audit — OIDC sign-in, passkeys, room roles, tamper-evident audit log, encryption at rest
 
-- **Version:** 5 · **Date:** 2026-12-20 (v5: behaviours 49 and 51 say how `audit_query` filters,
+- **Version:** 10 · **Date:** 2026-12-21 (v10: behaviour 13 refuses a registration whose session has
+  ended since its options were issued, with AK-44; v9: behaviour 11 asks for a passkey sign-in of the last
+  10 minutes before a session registers another passkey, everyone else enrols with an administrator's
+  code of behaviour 12; behaviour 29 leaves a signed-in person `view` where a project has no room; with
+  AK-41 to AK-43; v8: behaviours 17, 21, 22 and 32 say that every session
+  of a person ends when they lose a passkey, that only the person's own input counts as use, and
+  that a refused attempt is recorded with its reason; behaviour 53 removes a passkey or a person
+  from the server's own command line, with AK-37 to AK-40; v7: behaviour 1 names the keys of a provider in the
+  self-host file, behaviours 2, 6, 28 and 52 say when a failed provider is asked again, what the
+  callback answers, that the rules decide at every sign-in, and what the page may ask, with AK-34 to
+  AK-36; v6: behaviour 53 gives the server's owner a command line
+  for the first people and their enrolment codes, behaviours 12, 13, 15, 21 and 22 say how long a
+  code works, that the audit entry comes before the passkey or the session, and when a live
+  connection ends with its session, with AK-31 to AK-33;
+  v5: behaviours 49 and 51 say how `audit_query` filters,
   that a tool says so where identity is not active, and that refused calls are recorded too, with
   AK-30; v4: behaviours 38, 44 and 47 say where a broken log
   goes, from when a KEK's age counts and that a vanished people store is refused, with AK-29;
@@ -44,6 +58,14 @@ is encrypted at rest under keys that can be rotated.
    name of the key store item holding the secret) and its membership rules (behaviour 28). The
    issuer must be an absolute `https` URL without query, fragment or user information; anything
    else is refused when the configuration is read. No provider is ever taken from a request.
+   **v7:** in the file of SPEC-0386 a provider is the section `[identity.provider.<id>]` (id: 1 to
+   32 lower-case letters, digits and `-`) with `issuer`, `client_id`, `client_secret`,
+   `allow_classic_tls`, `subjects`, `email_domains`, `email_tenant` (`tid=<value>` or
+   `hd=<value>`) and `claims` (`<claim>=<value>`). Any other key, a second provider with the same
+   issuer and a `client_secret` that is not a reference are refused. The reference is
+   `file:<absolute path>` of an owner-only file, read for each token request and never kept;
+   `vault:<entry>` is refused at the start, because the vault opens only for a person at its window
+   (SPEC-0353). Without such a section nothing of OIDC is served.
 2. **Discovery document.** Read from `<issuer>/.well-known/openid-configuration` (with no double
    slash when the issuer ends in `/`). It is accepted only when `issuer` equals the configured
    issuer byte for byte, `authorization_endpoint`, `token_endpoint` and `jwks_uri` are `https` URLs,
@@ -51,6 +73,7 @@ is encrypted at rest under keys that can be rotated.
    present, contains `S256`. The algorithms the provider signs ID tokens with
    (`id_token_signing_alg_values_supported`) are intersected with behaviour 8's list; an empty
    intersection refuses the provider. A document over 64 KiB is refused. It is kept for 24 hours.
+   **v7:** after a failed discovery the provider is not asked again for 10 seconds.
 3. **Key set.** The JWKS is read from `jwks_uri` (at most 64 KiB, at most 32 keys). Keys of type
    `RSA` (`n`, `e`; modulus 2048 to 8192 bits, exponent 65537), `EC` with `crv` `P-256` (`x`, `y`
    of 32 bytes, a point on the curve) and `OKP` with `crv` `Ed25519` (`x` of 32 bytes) are kept;
@@ -77,7 +100,11 @@ is encrypted at rest under keys that can be rotated.
    attempt whatever its outcome (single use). An `error` parameter ends the sign-in with the
    provider's error code shown (not its description). When the provider advertises
    `authorization_response_iss_parameter_supported`, the `iss` parameter must be present and equal
-   the provider's issuer; when it is present otherwise, it must equal it too.
+   the provider's issuer; when it is present otherwise, it must equal it too. **v7:** a successful
+   callback answers 303 to `/` with the session cookie; a refused one answers 401 with a page that
+   shows the provider's error code or no reason. The reason goes to the server's standard error (**v8:** to the audit log,
+   behaviour 32).
+   Both take the binding cookie `__Host-ferris-oidc` (`SameSite=Lax`, 10 minutes) back.
 7. **Token request.** `grant_type=authorization_code`, the `code`, the same `redirect_uri`, the
    `code_verifier`, and the client id (in the body for `none`, as HTTP Basic for
    `client_secret_basic`). The answer must be JSON of at most 64 KiB with `token_type` `Bearer`
@@ -101,16 +128,23 @@ is encrypted at rest under keys that can be rotated.
 
 10. **Relying party.** RP ID is the server's configured host name; the expected origin is
     `https://<host>` with `:<port>` unless the port is 443.
-11. **Registration options.** Only for a signed-in person (an OIDC sign-in, the owner credential, or
-    a valid enrolment link of behaviour 12): a challenge of 32 random bytes, the person's user
-    handle (16 random bytes fixed per person, never their id or name), `pubKeyCredParams` ES256
-    (−7), EdDSA (−8), RS256 (−257), `authenticatorSelection` with `residentKey: required` and
-    `userVerification: required`, `attestation: none`, and `excludeCredentials` with the person's
-    existing credentials. The challenge is bound to the person and to registration, single use,
-    5 minutes.
+11. **Registration options.** **v9:** Only with a valid enrolment link of behaviour 12, or for a
+    session that was signed in with a passkey or the owner credential less than 10 minutes ago; an
+    older one signs in again first. A session of an identity provider registers nothing. So a person
+    without a usable passkey (the first one, a lost one, one marked *possibly cloned*) enrols with an
+    administrator's code, whatever sessions they have or lack, and nobody is locked out. A refusal is a
+    record (`passkey.register`, behaviour 32) and stores nothing. The answer is a challenge of 32
+    random bytes, the person's user handle (16 random bytes fixed per person, never their id or
+    name), `pubKeyCredParams` ES256 (−7), EdDSA (−8), RS256 (−257), `authenticatorSelection` with
+    `residentKey: required` and `userVerification: required`, `attestation: none`, and
+    `excludeCredentials` with the person's existing credentials. The challenge is bound to the
+    person and to registration, single use, 5 minutes.
 12. **Enrolment link.** An administrator creates it for one person: 32 random bytes shown once,
     kept as SHA-256, valid 24 hours, used once. Opening it signs nobody in; it only allows
-    registering a passkey for that person, after which the person signs in with it.
+    registering a passkey for that person, after which the person signs in with it. **v6:** 24 hours
+    is the longest; the command line of behaviour 53 makes codes for one hour unless told otherwise.
+    The secret is handed over as a code the person types into the page, not as a web address, since
+    an address stays in the browser's history and sync (SPEC-0383 behaviour 7).
 13. **Registration check.** The client data is JSON with `type` `webauthn.create`, the challenge,
     and `origin` equal to the expected origin; `crossOrigin` true or any `topOrigin` is refused. The
     attestation object is CBOR (behaviour 18) with `fmt` `none`, an empty `attStmt` and `authData`.
@@ -120,6 +154,13 @@ is encrypted at rest under keys that can be rotated.
     with `crv` 6 and a 32-byte `x`, RSA with `n` of 2048 to 8192 bits and `e` 65537); nothing after
     the credential data. The stored passkey keeps credential id, public key, algorithm, counter,
     the BE and BS flags, the transports the browser named, created and last-used times and a name.
+    **v6:** its record (`passkey.register`) is written before the passkey is stored. When the record
+    cannot be written nothing is stored and the page gets 503; when storing fails after the record, a
+    second record says `failed`. **v10:** options issued to a session complete only while that same
+    session is live, looked at again at this check: once it was signed out, ended by the server or
+    passed a limit of behaviour 21 the registration is refused and recorded (behaviour 32), nothing is
+    stored, and a new sign-in starts again. The 10 minutes of behaviour 11 count when the options are
+    issued. Options issued for an administrator's code hang on no session.
 14. **Sign-in options.** A challenge of 32 random bytes bound to sign-in, single use, 5 minutes,
     `userVerification: required`, no `allowCredentials` (discoverable credentials).
 15. **Sign-in check.** The credential id names a registered passkey of an active person; client
@@ -127,11 +168,13 @@ is encrypted at rest under keys that can be rotated.
     37 bytes, `rpIdHash`, UP and UV set, AT and ED not set; the signature over
     `authenticatorData ‖ SHA-256(clientDataJSON)` verifies with the stored key (ECDSA in ASN.1 DER
     form, Ed25519, RSA PKCS#1 v1.5 with SHA-256). A `userHandle`, when present, is the person's.
+    **v6:** a sign-in whose record cannot be written gives no session; the page gets 503.
 16. **Counter.** When the stored or the presented signature counter is not zero and the presented
     one is not greater than the stored one, the sign-in is refused and the passkey is marked
     *possibly cloned*; it then refuses every sign-in until the person removes it or an administrator
     clears the mark. Otherwise the counter and last-used time are updated.
-17. **Removing a passkey** ends the sessions signed in with it within one second.
+17. **Removing a passkey** ends the sessions signed in with it within one second. **v8:** and every
+    other session of the person, however signed in: the device that is lost may hold one of those.
 18. **CBOR.** The decoder accepts unsigned and negative integers up to 64 bits, byte and text
     strings, arrays and maps with definite lengths, at most 4 levels deep and 1024 items per array
     or map, in at most 64 KiB; text must be UTF-8; map keys must be unique. Tags, floats, simple
@@ -147,10 +190,24 @@ is encrypted at rest under keys that can be rotated.
 20. **What a session knows:** the person, how it was signed in (`oidc:<provider>`, `passkey`,
     `owner`), when, and the last activity.
 21. **Limits.** A session ends after 30 minutes without a request or 12 hours after the sign-in.
-    At most 16 sessions per person; a 17th ends the oldest.
+    At most 16 sessions per person; a 17th ends the oldest. **v6:** what the page sends over its live
+    connection counts as a request; the server's own checks and pings do not. **v8:** of what comes
+    over the live connection only the person's input counts: the page says `active` in a text message
+    after a key, a pointer, a wheel or an input event of the person, at most every 10 seconds
+    (SPEC-0325 behaviour 15). Its calls and acknowledgements do not count, since it also sends them
+    while nobody is there. The server cannot check the claim: a changed page can keep its session up
+    to the 12 hours.
 22. **Ending.** Sign-out ends the session. Removing a person, removing one of their passkeys
     (sessions signed in with it), a lower organisation role or a revoked membership end the
-    affected sessions and their live connections within one second.
+    affected sessions and their live connections within one second. **v6:** a live connection ends
+    with its session however the session ended (sign-out and the limits of behaviour 21 included),
+    also when the page or the backend has stopped reading: nothing the page sent before is handed on
+    after the end, nothing waiting for the page is still sent, and a ticket bought before the end
+    opens nothing after it. **v8:** the running server holds its live sessions against the people
+    store at every look at a session, also when another process changed the store. A session ends
+    when its person is removed, when its passkey is gone or marked *possibly cloned*, and when it
+    began before the person lost a passkey or the administrator role. When the changed store cannot
+    be read, every session ends.
 23. **Use.** The cookie buys the single-use WebSocket ticket of SPEC-0325 behaviour 11 at
     `POST /ticket`; nothing else of the server accepts it. The session's peer is `person:<id>`.
 24. **Step-up.** A session signed in with a passkey within the last 12 hours, or with the owner
@@ -176,13 +233,18 @@ is encrypted at rest under keys that can be rotated.
     with a tenant claim (`tid`, `hd`), that claim equal to the configured value; a claim name and
     value (for example a group). A provider without a rule admits nobody. The first sign-in of
     someone a rule admits creates their record; someone no rule admits is refused and nothing is
-    stored. A rule change takes effect at the next sign-in; removing someone takes effect at once
+    stored. A rule change takes effect at the next sign-in (**v7:** also for someone who has a
+    record: the rules decide at every sign-in); removing someone takes effect at once
     (behaviour 22).
 29. **Roles.** The room roles stay those of SPEC-0323 behaviour 12. SPEC-0323 behaviour 18's
     audience `organisation` admits, besides the server's SSH users and paired devices, a person with
     an active record in a session of behaviour 19. A person's role in a room is capped by the channel
     (SPEC-0323 behaviour 13) and by the step-up of behaviour 24. Agents acting for a person are
-    capped by that person's capped role (SPEC-0323 behaviour 23).
+    capped by that person's capped role (SPEC-0323 behaviour 23). **v9:** a project without a room
+    has no roles, so there a signed-in person holds `view` at most, whatever `--wss-rights` allows;
+    everything else is `not_granted`, making the room included. The rule follows the room: from the
+    moment it exists, its membership and the person's role decide. The owner credential keeps the
+    rights of `--wss-rights` in both cases.
 30. **Administrators of the organisation** are the people the owner credential names; they add and
     remove people, create enrolment links and clear cloned marks. These actions are the person's in
     the browser or window, never an MCP tool's (behaviour 50).
@@ -199,7 +261,12 @@ is encrypted at rest under keys that can be rotated.
     `key.rotate`), `target`, `outcome` (`ok` or a refusal code) and `address` when there is one.
     A record never holds content, secrets, tokens, codes, link secrets, cookies, challenges or key
     material; a credential id appears only as the first 16 hex digits of its SHA-256. Fields are
-    limited to 1024 bytes each.
+    limited to 1024 bytes each. **v8:** a refused attempt is a record too: actor `system`, the action
+    it tried (`signin.passkey`, `signin.oidc`, `passkey.register`, `signout`, `session`), as target
+    the check that failed in words, outcome `refused` and the address; the browser gets the same
+    general answer as before. Of an address's sign-in starts over the limit of behaviour 25 only the
+    first in a row is recorded, and an address that SPEC-0325 behaviour 14 blocks makes no records
+    while it is blocked.
 33. **Segment header and lines.** A segment starts with one header line (kind `audit-segment`,
     format 1, segment number, the at-rest header of behaviour 42 for its data key). Every further
     line is one record: `seq`, `prev` (hex of the previous record's hash; 64 zeros for the first
@@ -336,15 +403,49 @@ is encrypted at rest under keys that can be rotated.
     `person:<id>`, behaviours 24, 26 and 29 in the room, writes its audit lines and journal through
     this crate; `crates/serve` reads the identity configuration, chooses the key provider, refuses
     the start of behaviour 40, prints the head with `--audit-head`, and rotates when due;
-    `crates/pairing` writes device actions through the audit log.
+    `crates/pairing` writes device actions through the audit log. **v7:** `/auth/oidc/start` is a
+    `POST` with `{"provider": <id>}` that answers the authorization URL, so that the origin check
+    applies to it; the callback comes from the provider's site and rests on behaviour 6 instead.
+    `POST /auth/status` answers the ids of the providers and whether the session cookie is live; it
+    counts neither as a sign-in attempt nor as use of the session.
+
+### The server's own command line
+
+53. **v6: the first people.** A fresh server has nobody who could sign in. `ferris-idea serve` has
+    commands for the owner of its state folder, on the server itself; any other user, root
+    included, is refused before anything of the folder is read, and so is a folder that does not
+    exist. They work beside a running server, which sees the change at the next ceremony.
+    - `--people` lists the active people: id, number of passkeys, name.
+    - `--add-person <name>` adds a person and prints their id. A name has 1 to 128 characters and no
+      control characters. The person is no administrator and cannot sign in before they enrol.
+    - `--enrol <person id>` makes one enrolment code (behaviour 12) for an active person, valid for
+      `--enrol-minutes <n>` (1 to 1440, default 60). The code is shown once, only on the controlling
+      terminal or in the owner-only file `--enrol-file <file>` names, by the rules of SPEC-0325
+      behaviour 12 for the web access secret: where it goes is settled before it is made, and a run
+      whose output is redirected without that file is refused. A code that could not be handed over
+      is taken back.
+    - **v8:** `--passkeys <person id>` lists the person's passkeys: the label of the audit log
+      (behaviour 32), days since the last use, the name the person gave it, and whether it is marked
+      *possibly cloned*.
+    - **v8:** `--remove-passkey <person id> <label>` removes one (behaviour 17), for a lost device.
+      The person's only usable passkey stays unless `--last-passkey` is given, so nobody is locked
+      out by accident; the command then names `--enrol` as the way to a new one.
+    - **v8:** `--remove-person <person id>` removes a person (behaviour 22).
+    - **v8:** Both removals write their record first; since they take access away they are done even
+      when the record cannot be written, which the command says.
+
+    Every change is a record (`person.add`, `enrolment.create`, `enrolment.withdraw`) with the
+    operating system's user as actor and `person:<id> (<name>)` as target. The first two are written
+    before the change, and without the record nothing changes; the code is in no record and no log.
+    Behaviour 50 stays: no MCP tool does any of this.
 
 ## Security (ADR-0025 §9)
 
 | Id | Covered by |
 |---|---|
 | SEC-1, SEC-2, SEC-5, SEC-6, SEC-7, SEC-11, SEC-12, SEC-13, SEC-15, SEC-17 | not applicable: no new listener, channel, relay or SSH path; sign-in runs over the existing TLS endpoint of SPEC-0325 |
-| SEC-3 (revocation) | AK-15, AK-16: removal of a passkey or a person ends sessions within one second |
-| SEC-4 (missing right) | AK-17: without a strong session `run`, `debug`, `agents`, `ports` and admin actions are `not_granted` |
+| SEC-3 (revocation) | AK-15, AK-16: removal of a passkey or a person ends sessions within one second; AK-44: a registration started before does not complete |
+| SEC-4 (missing right) | AK-17: without a strong session `run`, `debug`, `agents`, `ports` and admin actions are `not_granted`; AK-43: without a room a signed-in person holds `view` only |
 | SEC-8 (replay, tampering) | AK-3, AK-6, AK-11, AK-12: codes, states, challenges and nonces are single use; changed tokens, client data and signatures fail |
 | SEC-9 (rate limits) | AK-18 |
 | SEC-10 (secrets stay secret) | AK-24: no token, cookie, code, challenge, key or link secret in any file, log, audit record or MCP answer |
@@ -442,6 +543,50 @@ is encrypted at rest under keys that can be rotated.
   cloned, and live sessions by kind, and names no person, subject, passkey or session; the KEK's
   age and the last rotation follow a rotation; `audit_query` filters by time, actor, action
   prefix and outcome, newest first, never more than 500. (behaviour 49)
+- **AK-31** (v6) With an audit log that cannot be written, a registration answers 503 and stores no
+  passkey, and a sign-in answers 503 without a cookie. When the record is written the passkey is not
+  stored yet; a passkey that then cannot be stored leaves a second record `failed`. (behaviours 13, 15)
+- **AK-32** (v6) Over a real connection: after a sign-out the connection of that session ends within
+  one second and another session of the same person stays; a ticket bought before opens nothing; a
+  page that reads nothing is cut within the same second. (behaviours 21, 22)
+- **AK-33** (v6) `--add-person` and `--enrol` on a server's state folder: the code registers one
+  passkey for its person through the running server, once; both are records without the code; without
+  a writable audit log nobody is added and no code is made; another owner's folder, a missing folder,
+  an unknown person, an expiry outside 1 to 1440 minutes and a redirected run without
+  `--enrol-file` are refused. (behaviour 53)
+- **AK-34** (v7) Without a provider section none of the OIDC routes exists; each malformed key of a
+  section is refused by name, a secret written into the file without showing it. (behaviour 1)
+- **AK-35** (v7) Against a local provider over TLS a member's callback sets the session cookie and
+  leads to `/`; a used, foreign or refused one sets none, and no code leaves for a callback from
+  another browser. A new `kid` makes one fetch of the key set in 5 minutes. (behaviours 2, 3, 6, 52)
+- **AK-36** (v7) Someone the rules no longer admit is refused although a record exists; without
+  their audit entries neither a new person nor a session exists. (behaviours 28, 32)
+- **AK-37** (v8) Over real connections: a passkey removed by another process ends every connection of
+  its person within one second, a removed person's likewise, and another person's stays; a passkey
+  marked as cloned and a lost administrator role end sessions the same way; an unreadable store ends
+  all. (behaviours 16, 17, 22)
+- **AK-38** (v8) An open page that only acknowledges and calls is signed out at the idle limit; one
+  whose person does something stays. An event made by a script is no input. (behaviour 21)
+- **AK-39** (v8) A registration without a code or session, a request of another origin, a used
+  challenge and an unknown session cookie each leave one record with the reason and without a code,
+  cookie or challenge. (behaviour 32)
+- **AK-40** (v8) A passkey is found by its label, name and last use and removed; the only usable one
+  only when that is confirmed, naming the way to a new code; a removed person is listed no more and
+  gets no code; each is a record. (behaviour 53)
+- **AK-41** (v9) A session of an identity provider and a passkey session of 10 minutes or more get no
+  registration options; over HTTP the answer is 401, a refused `passkey.register` record names the
+  reason and no passkey is stored. After a new passkey sign-in the options come. (behaviours 11, 32)
+- **AK-42** (v9) A person without a passkey, and one whose only passkey is marked *possibly cloned*,
+  registers with an administrator's code and signs in with the new passkey, also after a refusal of
+  AK-41. (behaviours 11, 12)
+- **AK-43** (v9) With every right of an editor in `--wss-rights` and no room a signed-in person reads,
+  and an edit is `not_granted`; the owner credential edits. Once the project has a room the person joins with an
+  organisation link and edits in the same session. (behaviour 29)
+- **AK-44** (v10) A registration whose session was signed out or ended for its person after the options
+  were issued is refused, over HTTP with 401 and one refused `passkey.register` record, and
+  stores no passkey, also while another session of the person is live; with the session live it
+  completes, and one started with an administrator's code completes whatever sessions end.
+  (behaviours 11, 13, 22, 32)
 
 ## Out of scope
 

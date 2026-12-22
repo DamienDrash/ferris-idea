@@ -1,6 +1,10 @@
 # SPEC-0376: Pairing a device from the desktop window — accepting side for the local project, code or QR, digits and rights, the device list
 
-- **Version:** 1.3 · **Date:** 2026-12-16 (v1.3: a device's agent tools in the window —
+- **Version:** 1.6 · **Date:** 2026-12-21 (v1.6: the window says when a stop could not free the
+  address; behaviour 12a, AK-11); 2026-12-21 (v1.5: once a stop returns, the address refuses
+  connections, also while other processes start; behaviour 12a, AK-10); 2026-12-21 (v1.4: the reason a window pairs nothing no longer
+  names the setting *Open local projects in process*, which SPEC-0317 v19 removed; every local
+  folder opens in process, behaviour 1, ROADMAP M10.3); 2026-12-16 (v1.3: a device's agent tools in the window —
   `mcp.*` and `capabilities.*` of the window's backend run in the window's MCP server as the
   device, within the person's agent rights and the device's grants, through the window's editors,
   hybrid mode included; behaviour 9a, AK-9, ROADMAP M16.4; before v1.3 the window's backend bound
@@ -40,14 +44,13 @@ that, and nothing but `127.0.0.1` unless the person switches the network on for 
 ### Where it is offered
 1. **Only for a project the window serves itself.** "Pair a device…" (menu *Tools → Remote Access*,
    and the command palette) is enabled for a local project opened through the backend in the
-   window's own process (`local://`, SPEC-0317 v14, the setting *Open local projects in process*,
-   `system.local_projects_in_process`). For any other project the dialog opens without *Start
-   Pairing* and says why (**v1.1:** the menus are the same for every window, so the item is not
-   disabled; v1 had a disabled item with a tooltip): "Pair a device needs a local project opened
-   through the in-process backend (Settings › Appearance & Behavior › System Settings)" — or, for a
-   remote project, "This project is served by another machine; pair with that machine". While the
-   setting is off by default (until the switch of ROADMAP M10.3 is complete), so is pairing from the
-   window. [ADR-0025 §4: a device reaches one project]
+   window's own process (`local://`, SPEC-0317 v14; since SPEC-0317 v19 every local folder opens
+   so). For any other window the dialog opens without *Start Pairing* and says why (**v1.1:** the
+   menus are the same for every window, so the item is not disabled; v1 had a disabled item with a
+   tooltip): "This window has no project of this computer to pair a device with; open the folder
+   with File › Open" (**v1.4:** v1 named the setting *Open local projects in process*, which is
+   gone) — or, for a remote project, "This project is served by another machine; pair with that
+   machine". [ADR-0025 §4: a device reaches one project]
 2. **One project per listener.** The window accepts devices for the project of the window the
    item was chosen in, through that project's backend; a device can name no other folder
    (SPEC-0324 behaviour 2). A second window that wants to accept devices uses its own listener.
@@ -133,6 +136,24 @@ that, and nothing but `127.0.0.1` unless the person switches the network on for 
 12. **Ends with the window.** Closing the project's window, switching the project, or quitting
     stops its listener and closes its device sessions within a second, with `window-closed` as
     the reason in the audit log. Remote access is not started again by reopening the project.
+12a. **Nothing listens after a stop.** When a stop returns (closing the window, *Turn remote access
+    off*, and the same for `serve --pair`), the address refuses connections and can be bound again.
+    A process that is just starting holds a copy of every open socket until its `exec`, also of
+    sockets marked close-on-exec, and a closed listener goes on listening through that copy. On
+    Linux the stop therefore ends listening on the socket itself, which ends it for every copy. On
+    macOS, which refuses that for a listening socket, the stop waits until the address refuses
+    connections; if a copy is still there after two seconds, the console says that another program
+    holds the address and that nobody is answered there. Windows hands no socket to a child. [GEN,
+    ADR-0025]
+    **Not closed on macOS:** a process started exactly between the creation of the socket and its
+    close-on-exec mark would keep its copy for as long as it runs. This never happened in 65,000
+    measured rounds. The address would then go on accepting connections that nobody answers, and
+    the stop reports it but cannot end it; ending it needs a call without a safe wrapper, which the
+    workspace does not allow. The report stands on the console of `serve --pair`. A window shows it
+    as a failure in the status bar and keeps it under Notifications (v1.6): "Remote access is off,
+    but the port could not be closed: another program still holds <address>. Nobody is answered
+    there; it closes when that program ends." When the window itself has closed, another open
+    window of Ferris IDEA says it.
 
 ### Command line and MCP (ADR-0008)
 13. No MCP tool or command starts the window's listener, confirms digits, widens rights or ticks
@@ -176,6 +197,12 @@ that, and nothing but `127.0.0.1` unless the person switches the network on for 
 - **AK-4** Revoking a device in the list and *Turn remote access off* close its sessions within a
   second; closing the window does the same with `window-closed` in the audit log. (behaviours 11,
   12)
+- **AK-10 (v1.5)** 60 listeners stopped while three threads start processes without a break: after
+  each stop the address refuses a connection and can be bound. On Linux a leftover copy of the
+  socket accepts nobody and does not keep the address; on macOS a leftover copy is noticed.
+  (behaviour 12a)
+- **AK-11 (v1.6)** On macOS, with a copy of the listener's socket kept, *Turn remote access off*
+  leaves the failure of behaviour 12a under Notifications instead of only "Remote access is off".
 - **AK-5** The short code and the QR link are in no file, log line or audit line; the QR node of
   the accessibility tree names no link. (behaviours 5, 14)
 - **AK-6** For a project not opened in process, and for a remote project, "Pair a device…" opens

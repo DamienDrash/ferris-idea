@@ -70,12 +70,12 @@ impl Target {
             .map_err(|e| format!("TLS: {e}"))
     }
 
-    /// `POST /ticket`: the ticket and what it admits, or the refusal's status and body.
-    async fn ticket(&self, credential: &str) -> Result<(String, String), String> {
+    /// A `POST` of a JSON body: the status line and the answer's body, as JSON or as text.
+    async fn post(&self, path: &str, body: &Value) -> Result<(String, Value), String> {
         let mut tls = self.tls().await?;
-        let body = json!({ "credential": credential }).to_string();
+        let body = body.to_string();
         let request = format!(
-            "POST /ticket HTTP/1.1\r\nHost: {}\r\nOrigin: {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+            "POST {path} HTTP/1.1\r\nHost: {}\r\nOrigin: {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
             self.authority,
             self.origin,
             body.len()
@@ -91,10 +91,21 @@ impl Target {
         let answer = String::from_utf8_lossy(&answer);
         let status = answer.lines().next().unwrap_or_default().to_owned();
         let body = answer.split("\r\n\r\n").nth(1).unwrap_or_default();
+        let value = serde_json::from_str(body).unwrap_or_else(|_| Value::String(body.into()));
+        Ok((status, value))
+    }
+
+    /// `POST /ticket`: the ticket and what it admits, or the refusal's status and body.
+    async fn ticket(&self, credential: &str) -> Result<(String, String), String> {
+        let (status, value) = self
+            .post("/ticket", &json!({ "credential": credential }))
+            .await?;
+        let body = value
+            .as_str()
+            .map_or_else(|| value.to_string(), str::to_owned);
         if !status.starts_with("HTTP/1.1 200") {
             return Err(format!("refused: {status} {body}"));
         }
-        let value: Value = serde_json::from_str(body).map_err(|e| e.to_string())?;
         match (value["ticket"].as_str(), value["as"].as_str()) {
             (Some(t), Some(a)) => Ok((t.to_owned(), a.to_owned())),
             _ => Err(format!("no ticket in {body}")),
@@ -166,6 +177,19 @@ pub fn ticket(
 ) -> Result<(String, String), String> {
     let target = Target::new(addr, host, ca_file, origin)?;
     runtime()?.block_on(async move { target.ticket(credential).await })
+}
+
+/// A `POST` of `body` to `path` of the endpoint: the status line and the answer.
+pub fn post(
+    addr: SocketAddr,
+    host: &str,
+    ca_file: &Path,
+    origin: &str,
+    path: &str,
+    body: &Value,
+) -> Result<(String, Value), String> {
+    let target = Target::new(addr, host, ca_file, origin)?;
+    runtime()?.block_on(async move { target.post(path, body).await })
 }
 
 /// Only the upgrade, with a ticket bought before or none.

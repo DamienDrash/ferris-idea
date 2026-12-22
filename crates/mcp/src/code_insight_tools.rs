@@ -7,7 +7,7 @@ use crate::*;
 #[tool_router(router = code_insight_router, vis = "pub(crate)")]
 impl IdeServer {
     #[tool(
-        description = "Errors and warnings of workspace files from their language server (clangd, rust-analyzer, pyright, typescript-language-server, gopls), followed by Ferris IDEA's own findings (`source` `Ferris IDEA`). Positions are 0-based. `min_severity` filters. A missing server is reported with its command. `paths` (at most 50) returns `files` in order, each with `diagnostics` or `error`, plus a `failed` count; one file's error never fails the others."
+        description = "Errors and warnings of workspace files from their language server, followed by Ferris IDEA's own findings (`source` `Ferris IDEA`). Positions are 0-based. `min_severity` filters. A missing server is reported with its command. `paths` (at most 50) returns `files` in order, each with `diagnostics` or `error`, plus a `failed` count; one file's error never fails the others. Servers: clangd, rust-analyzer, pyright, typescript-language-server, gopls."
     )]
     pub(crate) async fn file_diagnostics(
         &self,
@@ -111,7 +111,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Type hierarchy of the type at (or around) a position of a Java file (from jdtls, SPEC-0082 v5), a Kotlin file (from syntax trees: project types only, a library supertype is a leaf placed where it is named) or a JavaScript/TypeScript file (without a working typescript-language-server from syntax trees, through imports and re-exports): direction `class` (default) gives the superclass chain from the topmost class down to the type (marked `*`) with all its subtypes below; `supertypes` and `subtypes` start at the type. Each node has name, kind, detail (package), location and children; at most 500 nodes. Returns null when there is no type."
+        description = "Type hierarchy of the type at (or around) a position of a Java file (from jdtls, SPEC-0082 v5), a Kotlin file or a JavaScript/TypeScript file: direction `class` (default) gives the superclass chain from the topmost class down to the type (marked `*`) with all its subtypes below; `supertypes` and `subtypes` start at the type. Each node has name, kind, detail (package), location and children; at most 500 nodes. Returns null when there is no type. Kotlin: from syntax trees: project types only, a library supertype is a leaf placed where it is named. JavaScript and TypeScript: without a working typescript-language-server from syntax trees, through imports and re-exports."
     )]
     pub(crate) async fn type_hierarchy(
         &self,
@@ -158,7 +158,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Gutter marks of a JavaScript, TypeScript, Java or Kotlin file: for each declaration that overrides, implements, is overridden, is implemented or is inherited from, its line, character, name, kind (overrides, implements, overridden, implemented, inherited) and targets (name, location). Script files without typescript-language-server, or when it fails, are answered from the project's syntax trees."
+        description = "Gutter marks of a JavaScript, TypeScript, Java or Kotlin file. Script files without typescript-language-server, or when it fails, are answered from the project's syntax trees. Fields: for each declaration that overrides, implements, is overridden, is implemented or is inherited from, its line, character, name, kind (overrides, implements, overridden, implemented, inherited) and targets (name, location)."
     )]
     pub(crate) async fn declaration_marks(
         &self,
@@ -209,7 +209,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Extract Interface for the class at (or around) a position of a TypeScript file: creates the interface before the type with the signatures of `members` and adds it to `implements` (or `extends` of an interface). dry_run defaults to true and returns the edits per file; dry_run=false writes them. Refuses with the reasons when it cannot."
+        description = "Extract Interface for the class at (or around) a position of a TypeScript file: creates the interface before the type with the signatures of `members` and adds it to `implements` (or `extends` of an interface). Dry run by default: returns the edits per file; dry_run=false writes them. Refuses with the reasons when it cannot."
     )]
     pub(crate) async fn extract_interface(
         &self,
@@ -240,7 +240,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Extract Superclass for the class at (or around) a position of a JavaScript or TypeScript file: creates `class name` before it with the chosen `members`, moves them there and makes the class extend it. dry_run defaults to true and returns the edits per file; dry_run=false writes them. Refuses with the reasons when it cannot."
+        description = "Extract Superclass for the class at (or around) a position of a JavaScript or TypeScript file: creates `class name` before it with the chosen `members`, moves them there and makes the class extend it. Dry run by default: returns the edits per file; dry_run=false writes them. Refuses with the reasons when it cannot."
     )]
     pub(crate) async fn extract_superclass(
         &self,
@@ -264,7 +264,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Pull Members Up for the class at (or around) a position of a JavaScript or TypeScript file: moves `members` to the end of the direct supertype named `target` (may be left out when there is only one), or adds their signature when it is an interface or `abstract` is true (an abstract class). dry_run defaults to true and returns the edits per file; dry_run=false writes them. Refuses with the reasons when it cannot."
+        description = "Pull Members Up for the class at (or around) a position of a JavaScript or TypeScript file: moves `members` to the end of the direct supertype named `target` (may be left out when there is only one), or adds their signature when it is an interface or `abstract` is true (an abstract class). Dry run by default: returns the edits per file; dry_run=false writes them. Refuses with the reasons when it cannot."
     )]
     pub(crate) async fn pull_members_up(
         &self,
@@ -295,7 +295,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Method hierarchy of the method at a position of a workspace .java file or of the function or property at a position of a .kt file (v6, from the project's syntax trees, overloads told apart by parameter count): the types from the topmost project supertype declaring the method down through every subtype, each with `mark` `+` (defines the method), `-` (inherits it) or `!` (concrete type that must define it). Returns {method, tree} or null outside a method."
+        description = "Method hierarchy of the method at a position of a workspace .java file or of the function or property at a position of a .kt file: the types from the topmost project supertype declaring the method down through every subtype. Returns {method, tree} or null outside a method. Marks: each with `mark` `+` (defines the method), `-` (inherits it) or `!` (concrete type that must define it). Kotlin: v6, from the project's syntax trees, overloads told apart by parameter count."
     )]
     pub(crate) async fn method_hierarchy(
         &self,
@@ -320,7 +320,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Go to Super Method for a position of a workspace .java or .kt file (SPEC-0082 v5, v6): the method the one at the position overrides or implements (searched through the project's supertypes), or on a type outside a method its superclass. Returns {name, location} (location null for a library type) or null."
+        description = "Go to Super Method for a position of a workspace .java or .kt file (SPEC-0082 v5, v6): the method the one at the position overrides or implements, or on a type outside a method its superclass. Returns {name, location} (location null for a library type) or null. Searched through the project's supertypes."
     )]
     pub(crate) async fn super_method(
         &self,
@@ -407,7 +407,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Delegate Methods for the Java class at a position (SPEC-0122 v4, through jdtls): without `add` lists its fields with the methods each can forward to (those every object has left out). With `field` and `add` (names as listed) adds forwarding methods; dry_run defaults to true and returns the new text, dry_run=false writes the file (needs the write right) and refuses if it changed meanwhile."
+        description = "Delegate Methods for the Java class at a position (SPEC-0122 v4, through jdtls): without `add` lists its fields with the methods each can forward to. With `field` and `add` (names as listed) adds forwarding methods; dry run by default: returns the new text, dry_run=false writes the file (needs the write right) and refuses if it changed meanwhile. Methods: those every object has left out."
     )]
     pub(crate) async fn delegate_methods(
         &self,
@@ -519,7 +519,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Surround With for Java: wraps whole statement lines start_line..end_line (1-based, inclusive) of a workspace .java file in `kind` (if, if_else, while, do_while, for, try_catch, try_finally, try_catch_finally, synchronized, runnable, braces), indenting them one step. A local variable declared in the lines and used after them is declared before the construct and assigned inside. dry_run defaults to true and returns the new text; dry_run=false writes the file (needs the write right) and refuses if it changed meanwhile."
+        description = "Surround With for Java: wraps whole statement lines start_line..end_line (1-based, inclusive) of a workspace .java file in `kind`, indenting them one step. A local variable declared in the lines and used after them is declared before the construct and assigned inside. Dry run by default: returns the new text; dry_run=false writes the file (needs the write right) and refuses if it changed meanwhile. Kinds: if, if_else, while, do_while, for, try_catch, try_finally, try_catch_finally, synchronized, runnable, braces."
     )]
     pub(crate) async fn surround_with(
         &self,
@@ -552,7 +552,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Signatures of the call around a position of a workspace file (parameter info), from its language server: each overload's label, documentation and parameter ranges (chars of the label), the active overload and the parameter the position is in. Lines and characters are 0-based; characters count Unicode scalar values. Returns null outside a call."
+        description = "Signatures of the call around a position of a workspace file (parameter info), from its language server. Lines and characters are 0-based; characters count Unicode scalar values. Returns null outside a call. Fields: each overload's label, documentation and parameter ranges (chars of the label), the active overload and the parameter the position is in."
     )]
     pub(crate) async fn signature_help(
         &self,

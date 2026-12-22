@@ -12,9 +12,18 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// `stable` (the 1.0 stage).
 pub const STAGE: &str = "stable";
 
-/// Version and stage as one label, e.g. `0.8.0 (alpha)`.
+/// Whether this build says that it is unsigned (ADR-0036 rule 3.9): every Windows build does, until
+/// the build that is signed sets `FERRIS_IDEA_SIGNED_BUILD` when it is compiled.
+pub const UNSIGNED: bool = cfg!(windows) && option_env!("FERRIS_IDEA_SIGNED_BUILD").is_none();
+
+/// Version and stage as one label, e.g. `0.8.0 (alpha)`, or `0.8.0 (alpha, unsigned)`.
 pub fn version_label() -> String {
-    format!("{VERSION} ({STAGE})")
+    label(UNSIGNED)
+}
+
+fn label(unsigned: bool) -> String {
+    let mark = if unsigned { ", unsigned" } else { "" };
+    format!("{VERSION} ({STAGE}{mark})")
 }
 
 /// What `ferris-idea --version` prints, e.g. `ferris-idea 0.8.0 (alpha)`. The first two words stay
@@ -73,8 +82,17 @@ mod tests {
     }
 
     #[test]
+    fn an_unsigned_build_says_so() {
+        assert_eq!(label(true), format!("{VERSION} ({STAGE}, unsigned)"));
+        // Nothing but a Windows build is marked here: other systems have their own signatures.
+        #[cfg(not(windows))]
+        assert_eq!(version_label(), label(false));
+    }
+
+    #[test]
     fn version_line_names_version_and_stage() {
-        assert_eq!(version_line(), format!("ferris-idea {VERSION} ({STAGE})"));
+        assert_eq!(label(false), format!("{VERSION} ({STAGE})"));
+        assert_eq!(version_line(), format!("ferris-idea {}", label(UNSIGNED)));
         assert!(version_line().starts_with(&format!("ferris-idea {VERSION}")));
     }
 }

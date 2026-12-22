@@ -16,7 +16,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import java.text.DateFormat
 import java.util.Date
@@ -92,7 +91,7 @@ internal fun ProblemsDialog(model: AppModel, editor: RemoteEditor, onClose: () -
                                     color =
                                         when (item.severity) {
                                             ProblemSeverity.ERROR -> MaterialTheme.colorScheme.error
-                                            ProblemSeverity.WARNING -> Color(0xFFB26A00)
+                                            ProblemSeverity.WARNING -> Theme.colours.warning
                                             ProblemSeverity.WEAK -> MaterialTheme.colorScheme.onSurfaceVariant
                                         },
                                     style = MaterialTheme.typography.labelSmall,

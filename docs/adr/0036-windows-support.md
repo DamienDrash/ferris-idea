@@ -98,7 +98,12 @@ consent C1. Until then, only the already installed `x86_64-pc-windows-gnu` targe
    Project Owner decides whether to accept this as on Linux (D1); the file stores stay
    refused on Windows.
 9. **Unsigned builds are marked.** Every unsigned Windows build says so in its file name
-   (`-unsigned`), in `--version` and in the About dialog, and is never published.
+   (`-unsigned`), in `--version` and in the About dialog. *Revised 2026-12-01* (decision of the
+   project owner; it said "and is never published"): the standalone ZIP is published unsigned until
+   there is a certificate, with these marks, a SHA-256 list and the build provenance of the release
+   workflow, and only after its window was started on Windows in that build. None is published before
+   the ZIP has started once on a real Windows and the owner-only access lists (3.1, 3.2) have been
+   tested there; neither has happened as of 2026-12-21, and the two scripts for it have never run.
 
 ### 4. Test environment
 
@@ -272,3 +277,5 @@ These are also PO-STATUS question 49. C-numbers are consents, D-numbers decision
 - v4 (2026-12-01): D3 extended by the owner's decision "A" to `crates/app/src/presence_macos.rs`.
 - v5 (2026-12-02): D3 extended by the owner's decision of 2026-12-02 to
   `crates/app/src/notify_macos.rs`.
+- v6 (2026-12-21): rule 3.9 follows the owner's decision of 2026-12-01: unsigned standalone builds
+  are published, marked; `scripts/release-windows.ps1` and `scripts/windows-start-test.ps1` added.

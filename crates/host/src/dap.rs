@@ -4,6 +4,7 @@
 //! is opened on the window's machine (`ADR-0025` §6). Output is kept so that a window can reattach
 //! after a break without losing or repeating a byte (behaviour 7).
 
+mod room;
 mod target;
 
 use std::collections::HashMap;
@@ -162,9 +163,13 @@ type Exit = (bool, Box<dyn FnOnce(&str, Option<i32>) + Send>);
 /// One connection to an adapter.
 struct Channel {
     owner: String,
+    /// The adapter's name, as `dap.start` got it.
+    adapter: String,
     group: Arc<Group>,
     output: Output,
-    input: mpsc::SyncSender<Vec<u8>>,
+    input: mpsc::SyncSender<room::In>,
+    /// How the session is shared in the project's room (`SPEC-0323` v17 behaviour 87).
+    shared: Arc<room::Shared>,
     /// Bytes from the window handed to the adapter, for an exact resend (behaviour 7).
     received: Arc<AtomicU64>,
 }
@@ -195,23 +200,27 @@ impl Channels {
 fn relay(
     call: &Call,
     channels: &Arc<Channels>,
+    adapter: &str,
     group: &Arc<Group>,
     link: Link,
     exit: Option<Exit>,
 ) -> Result<(String, u32), RpcError> {
-    let (mut reader, mut writer) = link;
+    let (mut reader, writer) = link;
     let out = call.session.open_stream().ok_or_else(|| {
         RpcError::new(ErrorCode::Unavailable, "the session has no connection now")
     })?;
     let stream = out.id();
     let id = format!("d{}", channels.next.fetch_add(1, Ordering::SeqCst) + 1);
-    let (tx, rx) = mpsc::sync_channel::<Vec<u8>>(256);
+    let (tx, rx) = mpsc::sync_channel::<room::In>(256);
     let output = Output::default();
+    let shared = Arc::new(room::Shared::default());
     let channel = Arc::new(Channel {
         owner: call.session.id().to_owned(),
+        adapter: adapter.to_owned(),
         group: Arc::clone(group),
         output: output.clone(),
         input: tx,
+        shared: Arc::clone(&shared),
         received: Arc::default(),
     });
     channels
@@ -219,13 +228,7 @@ fn relay(
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .insert(id.clone(), Arc::clone(&channel));
-    std::thread::spawn(move || {
-        while let Ok(b) = rx.recv() {
-            if writer.write_all(&b).and_then(|()| writer.flush()).is_err() {
-                break;
-            }
-        }
-    });
+    std::thread::spawn(move || room::write_loop(rx, writer));
     listen_input(&call.session, &channel, stream);
     let start_output = output.clone();
     std::thread::spawn(move || start_output.attach(out, 0));
@@ -237,9 +240,10 @@ fn relay(
             loop {
                 match reader.read(&mut buf) {
                     Ok(0) | Err(_) => break,
-                    Ok(n) => output.push(&buf[..n]),
+                    Ok(n) => shared.adapter_sent(&output, &buf[..n]),
                 }
             }
+            shared.ended(&output);
             output.end("done");
             session.drop_input(stream);
             map.map
@@ -275,7 +279,7 @@ fn listen_input(session: &SessionHandle, channel: &Arc<Channel>, stream: u32) {
         Arc::new(move |i| {
             if let StreamIn::Data(b) = i {
                 received.fetch_add(b.len() as u64, Ordering::SeqCst);
-                let _ = tx.send(b);
+                let _ = tx.send(room::In::Owner(b));
             }
         }),
     );
@@ -376,13 +380,26 @@ fn socket_parent(temporary: PathBuf) -> PathBuf {
 /// already there, so a planted folder or link is never used.
 #[cfg(unix)]
 fn private_folder() -> Result<PathBuf, RpcError> {
-    use std::os::unix::fs::DirBuilderExt;
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
+        .map(|d| u64::try_from(d.as_nanos()).unwrap_or(u64::MAX / 2))
         .unwrap_or_default();
+    private_folder_at(nanos)
+}
+
+/// The folder for a session that starts at `nanos`. The clock counts whole microseconds on macOS,
+/// so two sessions can start at the same time: the later one takes the next free number.
+#[cfg(unix)]
+fn private_folder_at(nanos: u64) -> Result<PathBuf, RpcError> {
+    use std::os::unix::fs::DirBuilderExt;
+    static LAST: Mutex<u64> = Mutex::new(0);
+    let stamp = {
+        let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+        *last = nanos.max(*last + 1);
+        *last
+    };
     let dir = socket_parent(std::env::temp_dir())
-        .join(format!("ferris-idea-dap-{}-{nanos}", std::process::id()));
+        .join(format!("ferris-idea-dap-{}-{stamp}", std::process::id()));
     std::fs::DirBuilder::new()
         .mode(0o700)
         .create(&dir)
@@ -665,7 +682,7 @@ pub fn bind(backend: &Backend, options: &HostOptions) {
                 })?;
                 connect()?
             };
-            let (session, stream) = relay(call, &c, &group, link, None)?;
+            let (session, stream) = relay(call, &c, &parent.adapter, &group, link, None)?;
             Ok(json!({ "session": session, "stream": stream }))
         },
     );
@@ -715,6 +732,7 @@ pub fn bind(backend: &Backend, options: &HostOptions) {
             Ok(json!({ "session": id, "stopped": true }))
         },
     );
+    room::bind(backend, &channels);
 }
 
 /// `dap.plan`: what a run configuration or a run marker means here (behaviour 6).
@@ -865,7 +883,7 @@ fn start_inner(
             handle.notify("dap.exited", json!({ "session": id, "code": code }));
         }),
     );
-    let (session, stream) = relay(call, channels, group, link, Some(exit))?;
+    let (session, stream) = relay(call, channels, name, group, link, Some(exit))?;
     {
         let group = Arc::clone(group);
         call.session.on_end(Box::new(move || group.end()));
@@ -972,6 +990,19 @@ mod tests {
         assert_eq!(socket_parent(short.clone()), short);
         let long = PathBuf::from(format!("/private/tmp/{}", "x".repeat(60)));
         assert_eq!(socket_parent(long), PathBuf::from("/tmp"));
+    }
+
+    /// Two members who start an adapter in the same microsecond each get a folder.
+    #[cfg(unix)]
+    #[test]
+    fn two_sessions_that_start_at_the_same_time_get_a_folder_each() {
+        let now = 1_797_000_000_000_000_000;
+        let one = private_folder_at(now).unwrap();
+        let two = private_folder_at(now).unwrap();
+        assert_ne!(one, two);
+        for dir in [one, two] {
+            std::fs::remove_dir(dir).unwrap();
+        }
     }
 
     #[test]

@@ -9,8 +9,12 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+# Owner-only files on every system (`private_fs`, ADR-0036 decision 3.2).
+ferris-idea-core.workspace = true
 # Fetching dev container features over HTTPS with the system TLS (SPEC-0371 behaviour 37).
 ferris-idea-http.workspace = true
+# A web IDE workspace's private network, egress gateway and secrets (SPEC-0387 behaviours 31-39).
+ferris-idea-netguard.workspace = true
 ferris-idea-remote.workspace = true
 serde.workspace = true
 # Kubernetes objects keep their key order when written as YAML (SPEC-0119 v7 behaviour 24).
@@ -25,7 +29,6 @@ thiserror.workspace = true
 rustix = { version = "1", features = ["termios"] }
 
 [dev-dependencies]
-ferris-idea-core.workspace = true
 # The SSH test host runs inside the test process (`ferris_idea_remote::testing`, feature `test-host`).
 ferris-idea-remote = { workspace = true, features = ["test-host"] }
 

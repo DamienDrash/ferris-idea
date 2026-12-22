@@ -5,7 +5,8 @@
 //! (`scripts/reference-env/nosql.sh`, `FERRIS_IDEA_TEST_MONGO` / `FERRIS_IDEA_TEST_REDIS` with their
 //! password files; skipped with the reason without them), expanding a store reads databases,
 //! collections, indexes, sampled fields, key groups and the "more…" row of a key page larger than
-//! 500 names in the background.
+//! 500 names in the background. The connection dialog's Driver line names a store's own client
+//! library once MongoDB or Redis is chosen (behaviour 6; hand tests 211 and 212).
 //!
 //! Passwords go into a test password folder of this process (`test_store::use_dir`), never into
 //! the user's keychain; the folder is one setting for the whole process, so the test has a process
@@ -89,6 +90,60 @@ fn until(
 
 fn position(shown: &Rows, depth: usize, name: &str) -> Option<usize> {
     shown.iter().position(|(d, n, _)| *d == depth && n == name)
+}
+
+/// The Driver line of the connection dialog as the semantic tree has it.
+fn driver_line(cx: &mut VisualTestContext) -> Option<String> {
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.draw(cx).clear();
+        let tree = ferris_idea_workbench::semantics::tree(
+            ferris_idea_workbench::semantics::window_id(window),
+        )?;
+        tree.iter()
+            .find(|n| n.test_id() == Some("conn-driver"))
+            .and_then(|n| n.name().map(str::to_owned))
+    })
+}
+
+/// SPEC-0310 behaviour 6, SPEC-0108 v4 behaviour 9: hand tests 211 and 212 saw MongoDB and Redis
+/// with the PostgreSQL driver.
+#[gpui::test]
+fn the_connection_dialog_names_a_stores_own_driver(cx: &mut TestAppContext) {
+    ferris_idea_workbench::semantics::set_consumer(
+        ferris_idea_workbench::semantics::Consumer::SelfTest,
+        true,
+    );
+    let root = folder("driver");
+    let (bench, cx) = window(&root, cx);
+    bench.update_in(cx, |b, window, cx| {
+        b.open_connection_dialog(None, window, cx)
+    });
+    cx.run_until_parked();
+    let dialog = bench
+        .read_with(cx, |b, _| b.connection_dialog())
+        .expect("the dialog is open");
+    dialog.update(cx, |d, cx| d.set_system("postgresql", cx));
+    let sql = driver_line(cx).expect("the Driver line");
+    assert_eq!(
+        sql,
+        format!(
+            "Driver: {}",
+            ferris_idea_database::driver_label(ferris_idea_workbench::Dialect::PostgreSql)
+        )
+    );
+    for (id, library) in [
+        ("mongodb", "mongodb (built in)"),
+        ("redis", "redis-rs (built in)"),
+    ] {
+        dialog.update(cx, |d, cx| d.set_system(id, cx));
+        assert_eq!(
+            driver_line(cx).as_deref(),
+            Some(format!("Driver: {library}").as_str()),
+            "{id}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[gpui::test]

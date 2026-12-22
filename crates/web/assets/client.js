@@ -99,23 +99,12 @@ let current = null;
 let canEdit = false;
 let inRoom = false;
 
-// Sign-in (behaviours 6–9). The credential lives only in `credential` until the calls that need it.
-byId("signin").addEventListener("submit", async (event) => {
-  event.preventDefault();
-  const field = byId("credential");
-  let credential = field.value.trim();
-  field.value = "";
+// Sign-in (behaviours 6–9). `admit` answers what `POST /ticket` granted and, for a guest, the room
+// link. A credential lives only in a local variable until the calls that need it.
+async function signIn(admit) {
   byId("signin-error").textContent = "";
   try {
-    const answer = await fetch("/ticket", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ credential }),
-      cache: "no-store",
-      credentials: "omit",
-    });
-    if (!answer.ok) throw new Error("refused");
-    const granted = await answer.json();
+    const { granted, link } = await admit();
     const ws = new WebSocket("wss://" + location.host + "/",
       ["ferris-idea-session", "ferris-idea-ticket." + granted.ticket]);
     ws.binaryType = "arraybuffer";
@@ -124,7 +113,8 @@ byId("signin").addEventListener("submit", async (event) => {
       ws.onclose = () => reject(new Error("refused"));
     });
     conn = new Connection(ws, note, leave);
-    await enter(granted.as === "guest" ? credential : null);
+    byId("signout").hidden = granted.as !== "person";
+    await enter(granted.as === "guest" ? link : null);
   } catch (error) {
     if (conn) {
       conn.ws.onclose = null;
@@ -135,9 +125,95 @@ byId("signin").addEventListener("submit", async (event) => {
     byId("signin-error").textContent = error.message === "refused"
       ? "Not signed in: the credential or link is wrong, expired or revoked."
       : "Not signed in: " + error.message;
-  } finally {
-    credential = null;
   }
+}
+
+// One request to the server. Only the passkey calls let the browser take and send the session
+// cookie, which no script can read.
+async function ask(path, body, credentials) {
+  const answer = await fetch(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+    cache: "no-store",
+    credentials,
+  });
+  if (answer.status === 404) throw new Error("this server has no passkey sign-in.");
+  if (answer.status === 429) throw new Error("too many attempts, wait a minute.");
+  if (answer.status === 503) throw new Error("the server cannot do this now.");
+  if (!answer.ok) throw new Error("refused");
+  return answer.json();
+}
+
+byId("signin").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const field = byId("credential");
+  let credential = field.value.trim();
+  field.value = "";
+  await signIn(async () => ({ granted: await ask("/ticket", { credential }, "omit"), link: credential }));
+  credential = null;
+});
+
+// Passkeys (SPEC-0385 behaviours 11–15, 22): bytes travel as base64url without padding.
+const bytesOf = (text) =>
+  Uint8Array.from(atob(text.replaceAll("-", "+").replaceAll("_", "/")), (c) => c.charCodeAt(0));
+const textOf = (buffer) =>
+  btoa(String.fromCharCode(...new Uint8Array(buffer))).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
+const own = "same-origin";
+
+// What the browser's own dialog refuses is said in one sentence, not in its words.
+const cancelled = () => { throw new Error("the passkey was not used."); };
+
+byId("passkey-signin").addEventListener("click", () => signIn(async () => {
+  const options = await ask("/auth/passkey/signin/options", {}, own);
+  const key = await navigator.credentials
+    .get({ publicKey: { ...options, challenge: bytesOf(options.challenge) } }).catch(cancelled);
+  await ask("/auth/passkey/signin", {
+    id: textOf(key.rawId),
+    clientDataJSON: textOf(key.response.clientDataJSON),
+    authenticatorData: textOf(key.response.authenticatorData),
+    signature: textOf(key.response.signature),
+    userHandle: key.response.userHandle ? textOf(key.response.userHandle) : null,
+  }, own);
+  return { granted: await ask("/ticket", {}, own), link: null };
+}));
+
+byId("enrol").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const field = byId("enrolment");
+  let enrolment = field.value.trim();
+  field.value = "";
+  byId("signin-error").textContent = "";
+  try {
+    const options = await ask("/auth/passkey/register/options", { enrolment }, own);
+    const key = await navigator.credentials.create({ publicKey: {
+      ...options,
+      challenge: bytesOf(options.challenge),
+      user: { ...options.user, id: bytesOf(options.user.id) },
+      excludeCredentials: options.excludeCredentials.map((c) => ({ ...c, id: bytesOf(c.id) })),
+    } }).catch(cancelled);
+    await ask("/auth/passkey/register", {
+      user: options.user.id,
+      clientDataJSON: textOf(key.response.clientDataJSON),
+      attestationObject: textOf(key.response.attestationObject),
+      transports: key.response.getTransports ? key.response.getTransports() : [],
+      name: byId("passkey-name").value.trim() || "Passkey",
+    }, own);
+    live("Passkey registered");
+    byId("signin-error").textContent = "Passkey registered. Sign in with it now.";
+    byId("passkey-signin").focus();
+  } catch (error) {
+    byId("signin-error").textContent = error.message === "refused"
+      ? "No passkey registered: the code is wrong, used or expired."
+      : "No passkey registered: " + error.message;
+  } finally {
+    enrolment = null;
+  }
+});
+
+// Signing out ends the session on the server, which closes this connection within a second.
+byId("signout").addEventListener("click", () => {
+  ask("/auth/signout", {}, own).catch(() => live("Not signed out: the server did not answer"));
 });
 
 async function enter(link) {
@@ -162,6 +238,7 @@ async function enter(link) {
   byId("project").textContent = hello.name || "Project";
   byId("room").textContent = room ? "Room " + room.name + " · " + role : "";
   byId("signin").hidden = true;
+  byId("enrol").hidden = true;
   byId("ide").hidden = false;
   showPeople(room);
   await expand(byId("tree"), ".", 1);
@@ -180,7 +257,9 @@ function leave(reason) {
   for (const id of ["tree", "tabs", "people", "project", "room"]) byId(id).replaceChildren();
   byId("doc").value = "";
   byId("ide").hidden = true;
+  byId("signout").hidden = true;
   byId("signin").hidden = false;
+  byId("enrol").hidden = false;
   byId("signin-error").textContent = "The session ended" + (reason ? ": " + reason : ".");
   byId("credential").focus();
 }
@@ -466,6 +545,17 @@ window.addEventListener("keydown", (event) => {
   event.stopPropagation();
   actions[row.action]();
 }, true);
+
+// Input of the person, and nothing the page does by itself, keeps the session past its idle limit
+// (SPEC-0385 behaviour 21).
+let told = 0;
+for (const kind of ["keydown", "pointerdown", "wheel", "input"]) {
+  window.addEventListener(kind, (event) => {
+    if (!event.isTrusted || !conn || conn.ws.readyState !== WebSocket.OPEN || Date.now() - told < 10000) return;
+    told = Date.now();
+    conn.ws.send("active");
+  }, { capture: true, passive: true });
+}
 
 // Unsent work (behaviour 19).
 window.addEventListener("beforeunload", (event) => {

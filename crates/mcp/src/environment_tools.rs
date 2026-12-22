@@ -37,37 +37,35 @@ pub(crate) const TOOL_CONTENT: &[(&str, &[S])] = &[
 /// Arguments of `package_scripts`.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct PackageScriptsArgs {
-    /// Workspace-relative `package.json` or the folder that holds it (default the root).
+    /// Workspace-relative `package.json` or its folder (default the root).
     pub path: Option<String>,
 }
 
 /// Arguments of `node_environment`.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct NodeEnvironmentArgs {
-    /// `node` executable or installation folder to use instead of the automatic choice (absolute
-    /// or workspace-relative).
+    /// `node` executable or installation folder instead of the automatic choice.
     pub runtime: Option<String>,
 }
 
 /// Arguments of `ruby_environment`.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct RubyEnvironmentArgs {
-    /// `ruby` executable or installation folder to use instead of the automatic choice (absolute
-    /// or workspace-relative).
+    /// `ruby` executable or installation folder instead of the automatic choice.
     pub ruby: Option<String>,
 }
 
 /// Arguments of `java_environment`.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct JavaEnvironmentArgs {
-    /// JDK home to use instead of the automatic choice (absolute or workspace-relative).
+    /// JDK home instead of the automatic choice.
     pub jdk: Option<String>,
 }
 
 #[tool_router(router = environment_router, vis = "pub(crate)")]
 impl IdeServer {
     #[tool(
-        description = "Java setup of the workspace without starting a JVM: installed JDKs (JAVA_HOME, system and user JVM folders, SDKMAN, Gradle JDKs, PATH) with version, feature release, vendor, compiler and architecture from their `release` files; the Java version the project states (Maven, Gradle toolchain/compatibility, `.java-version`, `.sdkmanrc`, `.idea/misc.xml`) with contradictions as problems; which JDK is selected and why, and whether it can build the project."
+        description = "Java setup of the workspace without starting a JVM. Fields: installed JDKs (JAVA_HOME, system and user JVM folders, SDKMAN, Gradle JDKs, PATH) with version, feature release, vendor, compiler and architecture from their `release` files; the Java version the project states (Maven, Gradle toolchain/compatibility, `.java-version`, `.sdkmanrc`, `.idea/misc.xml`) with contradictions as problems; which JDK is selected and why, and whether it can build the project."
     )]
     async fn java_environment(
         &self,
@@ -79,7 +77,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "The scripts of a package.json (what the ▶ markers next to them offer, SPEC-0168): name, 1-based line, command and the run configuration that runs it with the package's manager (`packageManager`, else the lockfile's, else npm) in the package's folder. Run one with `run_command`, debug one with `debug_start` and `npm_script`."
+        description = "The scripts of a package.json (what the ▶ markers next to them offer, SPEC-0168): name, 1-based line, command and the run configuration that runs it with the package's manager in the package's folder. Run one with `run_command`, debug one with `debug_start` and `npm_script`. Manager: `packageManager`, else the lockfile's, else npm."
     )]
     async fn package_scripts(
         &self,
@@ -129,7 +127,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Ruby setup of the workspace without starting ruby: runtimes from rbenv, rvm, chruby, asdf, mise and PATH with versions; the requested version from `.ruby-version`, `.tool-versions`, `mise.toml` or the Gemfile, with contradictions as problems; which Ruby is selected and why; Bundler state with locked gems; and the Ruby language server command line that would start (ruby-lsp or solargraph, through `bundle exec` when locked) or why none can."
+        description = "Ruby setup of the workspace without starting ruby: runtimes with versions; the requested version, with contradictions as problems; which Ruby is selected and why; Bundler state with locked gems; and the Ruby language server command line that would start or why none can. Runtimes: from rbenv, rvm, chruby, asdf, mise and PATH. Version from `.ruby-version`, `.tool-versions`, `mise.toml` or the Gemfile. Server: ruby-lsp or solargraph, through `bundle exec` when locked."
     )]
     async fn ruby_environment(
         &self,

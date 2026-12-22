@@ -590,6 +590,8 @@ fn run(launch: Launch, commands: &Receiver<Command>, updates: &Sender<Update>) {
     };
     let mut thread = 0;
     let mut running = true;
+    // Only a session on a host can be shared.
+    let shared = launch.remote.is_some();
     // The call stack shown, for the fields of another frame's object.
     let mut stack: Vec<Frame> = Vec::new();
     loop {
@@ -642,12 +644,16 @@ fn run(launch: Launch, commands: &Receiver<Command>, updates: &Sender<Update>) {
                     let _ = session.disconnect();
                     return;
                 }
-                Err(e) => {
-                    flush(&mut session);
-                    send(Update::Failed(e.to_string()));
-                    let _ = session.disconnect();
-                    return;
-                }
+                Err(e) => match shared.then(|| session.resumed_by()).flatten() {
+                    // Someone in the room moved on while the stop was being looked at.
+                    Some(who) => resumed_note(&who, &send),
+                    None => {
+                        flush(&mut session);
+                        send(Update::Failed(e.to_string()));
+                        let _ = session.disconnect();
+                        return;
+                    }
+                },
             }
             // Just stopped: what was sent since the stop was reported (Resume pressed at once)
             // is for the stopped program and must not be dropped below (SPEC-0132 v6
@@ -704,9 +710,26 @@ fn run(launch: Launch, commands: &Receiver<Command>, updates: &Sender<Update>) {
             }
             continue;
         }
-        let Ok(command) = commands.recv() else {
-            let _ = session.disconnect();
-            return;
+        // Someone else in the room may make the program run (SPEC-0323 v20 behaviour 94).
+        if shared && let Some(who) = session.resumed_by() {
+            resumed_note(&who, &send);
+            running = true;
+            continue;
+        }
+        let next = if shared {
+            commands.recv_timeout(Duration::from_millis(200))
+        } else {
+            commands
+                .recv()
+                .map_err(|_| std::sync::mpsc::RecvTimeoutError::Disconnected)
+        };
+        let command = match next {
+            Ok(c) => c,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                let _ = session.disconnect();
+                return;
+            }
         };
         let resumed = match command {
             Command::Continue => session.resume_continue(thread),
@@ -1030,7 +1053,13 @@ fn run(launch: Launch, commands: &Receiver<Command>, updates: &Sender<Update>) {
                             send_fields(&mut session, launch.kind, top, &object, &send);
                         }
                     }
-                    Err(e) => send(Update::Failed(e.to_string())),
+                    Err(e) => match shared.then(|| session.resumed_by()).flatten() {
+                        Some(who) => {
+                            resumed_note(&who, &send);
+                            running = true;
+                        }
+                        None => send(Update::Failed(e.to_string())),
+                    },
                 }
                 continue;
             }
@@ -1043,7 +1072,13 @@ fn run(launch: Launch, commands: &Receiver<Command>, updates: &Sender<Update>) {
                             send_fields(&mut session, launch.kind, frame, &object, &send);
                         }
                     }
-                    Err(e) => send(Update::Failed(e.to_string())),
+                    Err(e) => match shared.then(|| session.resumed_by()).flatten() {
+                        Some(who) => {
+                            resumed_note(&who, &send);
+                            running = true;
+                        }
+                        None => send(Update::Failed(e.to_string())),
+                    },
                 }
                 continue;
             }
@@ -1053,9 +1088,22 @@ fn run(launch: Launch, commands: &Receiver<Command>, updates: &Sender<Update>) {
                 running = true;
                 send(Update::Running);
             }
-            Err(e) => send(Update::Failed(e.to_string())),
+            Err(e) => match shared.then(|| session.resumed_by()).flatten() {
+                Some(who) => {
+                    resumed_note(&who, &send);
+                    running = true;
+                }
+                None => send(Update::Failed(e.to_string())),
+            },
         }
     }
+}
+
+/// Says who else made the program run.
+fn resumed_note(who: &str, send: &dyn Fn(Update)) {
+    let who: String = who.chars().filter(|c| !c.is_control()).take(80).collect();
+    send(Update::Output(format!("[Ferris IDEA] resumed by {who}\n")));
+    send(Update::Running);
 }
 
 /// Reports where steps that return stopped ended (Smart Step Into, Step Out of Code Block,

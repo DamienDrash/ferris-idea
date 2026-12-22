@@ -1,6 +1,8 @@
 # SPEC-0371: Workspaces from `devcontainer.json` — parsing, start plan, always fresh, hardened container
 
-- **Version:** 8 · **Date:** 2026-12-21 (v8: the build request carries fixed keys only, the
+- **Version:** 9 · **Date:** 2026-12-21 (v9: a web IDE workspace starts on the private network of
+  SPEC-0387 with exactly the rights of behaviour 17 and only from a finished image; behaviours 12,
+  16, 17, 21, 25 and 48 say what differs, a local start is unchanged; v8: the build request carries fixed keys only, the
   build's runtime is reported beside the container's, and `isolation: "gvisor"` refuses a start
   that would build outside gVisor; behaviours 48–50, AK-15; v7 2026-12-15: the window, Settings › Build, Execution, Deployment
   › Dev Containers, sets the switches and edits the allow list, the person's only; behaviours 27,
@@ -89,7 +91,8 @@ interface only.
     entries (a number, or `"host:container"`) are published on `127.0.0.1` only, never on all
     addresses; `forwardPorts` and a bare `appPort` get a free port chosen by the engine, an
     `appPort` with a host part asks for that port on `127.0.0.1`. A forwardPorts string with a host
-    name (`"db:5432"`) is refused in v1. [STD, GEN]
+    name (`"db:5432"`) is refused in v1. **v9:** a web IDE workspace publishes none (SPEC-0387
+    behaviour 39). [STD, GEN]
 13. **Lifecycle commands:** `onCreateCommand`, `updateContentCommand`, `postCreateCommand`,
     `postStartCommand` and `postAttachCommand` in this order; a string runs through `/bin/sh -c`,
     an array runs directly, an object runs its named commands one after the other in name order.
@@ -108,13 +111,21 @@ interface only.
     `Env`, `WorkingDir` = `workspaceFolder`, `Cmd` (keep-alive unless `overrideCommand` is false),
     `ExposedPorts`, `Labels` and a `HostConfig` with `Mounts`, `PortBindings`, `Init` and
     behaviour 17. The labels name the workspace (`dev.ferris-idea.workspace.folder` = the resolved
-    project folder, `dev.ferris-idea.workspace.config` = the resolved file). [STD]
+    project folder, `dev.ferris-idea.workspace.config` = the resolved file). **v9:** the container
+    start takes the network as a required argument: the engine's `bridge` for a local dev container,
+    or the private network of SPEC-0387 for a web IDE workspace, which then also has a label
+    `dev.ferris-idea.workspace`, its gateway as proxy, a `tmpfs` for its secrets, and its own PID,
+    UTS, IPC and cgroup namespaces, asked for by name. [STD, SPEC-0387]
 
 ### Hardening and isolation
 17. **Fixed hardening:** `Privileged` false; `CapDrop` `ALL` and `CapAdd` only `CHOWN`,
     `DAC_OVERRIDE`, `FOWNER`, `FSETID`, `KILL`, `SETGID`, `SETUID`; `SecurityOpt`
     `no-new-privileges:true`; `PidsLimit` 4096; no host network, PID, IPC or user namespace; no
-    devices; no Docker or other engine socket. A file cannot loosen any of it (behaviour 14). [GEN]
+    devices; no Docker or other engine socket. A file cannot loosen any of it (behaviour 14).
+    **v9:** these seven capabilities are the whole allow list of a web IDE workspace: when the
+    engine's answer shows any other added capability, in whatever spelling, or leaves out a field of
+    this behaviour, the start ends (SPEC-0387 behaviour 35, whose "added capability" means one
+    beyond this list). [GEN, SPEC-0387]
 18. **gVisor when present:** at start the engine's `GET /info` `Runtimes` decides: `runsc` is used
     when the engine offers it, otherwise the engine's default runtime, and the start reports which.
     A start that asks for gVisor (`isolation: "gvisor"`) is refused when the engine lacks it. [STD]
@@ -131,7 +142,8 @@ interface only.
 20. **Failure:** a failing lifecycle command stops the start; its exit code and the last 64 KiB of
     its output are reported, the container stays for inspection until the next start or stop. [GEN]
 21. **Result:** the start reports the container id, the runtime used, and each published port as
-    `127.0.0.1:<host port> → <container port>`. [GEN]
+    `127.0.0.1:<host port> → <container port>`. **v9:** and `network_isolated`: true only when the
+    engine's answers showed the private network of SPEC-0387, false for a local dev container. [GEN]
 22. **Stop:** removes the workspace's container (named volumes stay). [GEN]
 
 ### Backends
@@ -156,8 +168,10 @@ interface only.
 25. **Two switches, both off by default:** `debugger` adds `SYS_PTRACE` to the capabilities of
     behaviour 17; `sudo` leaves out `no-new-privileges`, so `sudo` and other set-user-ID programs
     work. Every other hardening of behaviour 17 stays, whichever switch is on; `capAdd`,
-    `securityOpt` and `runArgs` in the file stay refused (behaviour 14). [GEN, decision of the
-    Project Owner 2026-12-14]
+    `securityOpt` and `runArgs` in the file stay refused (behaviour 14). **v9:** a web IDE workspace
+    does not start with either switch on, and the refusal names it: `SYS_PTRACE` is not on the
+    list of behaviour 17, and with `sudo` the user could change the secrets (SPEC-0387
+    behaviour 22). [GEN, decision of the Project Owner 2026-12-14]
 26. **Stored with the person, not in the project:** the switches of a project live in the
     person's Ferris IDEA settings folder, in `devcontainer-hardening.json`, keyed by the resolved
     project folder. Nothing in the project (`devcontainer.json`, `.ferris-idea/settings.toml`) can
@@ -277,7 +291,10 @@ interface only.
     `pull`, `rm` and `forcerm` and, from the file, `target` and `buildargs`, each value encoded
     byte by byte, so no value of the file adds a key. No network mode, extra hosts, platform,
     limits, labels, outputs, builder version or other engine option is sent, and nothing in the
-    project adds one (`build.options` stays refused, behaviour 5). [STD, GEN]
+    project adds one (`build.options` stays refused, behaviour 5). **v9:** this is a local dev
+    container's build; a web IDE workspace has none, since a plan with a Dockerfile, features or an
+    image without a whole `sha256` digest is refused before anything is created (SPEC-0387
+    behaviour 36). [STD, GEN]
 49. **The build's runtime is named:** the Engine API takes no runtime, capability or security
     option for a build; its `RUN` steps and the features' `install.sh` run in the engine's default
     runtime (`GET /info` `DefaultRuntime`) with the engine's default capabilities. A start that

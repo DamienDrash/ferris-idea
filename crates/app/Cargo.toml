@@ -76,6 +76,9 @@ objc2-user-notifications = { version = "=0.3.2", default-features = false, featu
 # The window buttons' pitch (SPEC-0061 v7 behaviour 44): GPUI's own window handle version.
 raw-window-handle = "0.6"
 
+[target.'cfg(target_os = "windows")'.dependencies]
+gpui = { version = "0.2.2", default-features = false, features = ["font-kit", "windows-manifest"] }
+
 [target.'cfg(target_os = "linux")'.dependencies]
 gpui = { version = "0.2.2", default-features = false, features = ["font-kit", "x11", "wayland"] }
 

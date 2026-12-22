@@ -3,6 +3,179 @@
 
 use crate::*;
 
+/// Arguments of the room tools (`SPEC-0323`).
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct RoomArgs {
+    /// The project's host with the room.
+    pub host: String,
+    /// Its folder.
+    pub folder: String,
+}
+
+/// Arguments of `room_follow` (`SPEC-0323` v5 behaviour 36).
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct RoomFollowArgs {
+    /// The project's host with the room.
+    pub host: String,
+    /// Its folder.
+    pub folder: String,
+    /// The client number (`cN`) of the participant to follow, as `room_presence` lists it;
+    /// without it, following stops.
+    pub client: Option<String>,
+}
+
+/// Arguments of `room_create`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct RoomCreateArgs {
+    /// The project's host.
+    pub host: String,
+    /// Its folder.
+    pub folder: String,
+    /// The room's name; the folder's by default.
+    #[serde(default)]
+    pub name: Option<String>,
+}
+
+/// Arguments of `room_join`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct RoomJoinArgs {
+    /// The project's host.
+    pub host: String,
+    /// Its folder.
+    pub folder: String,
+    /// The link from an admin; not needed for a member.
+    #[serde(default)]
+    pub link: Option<String>,
+    /// Join as an agent under this name.
+    #[serde(default)]
+    pub agent: Option<String>,
+    /// An agent's role: at most the person's, never admin.
+    #[serde(default)]
+    pub role: Option<String>,
+}
+
+/// Arguments of `room_join_link`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct RoomJoinLinkArgs {
+    /// The full room link (`ferris-idea://room/<id>?host=…&port=…&path=…&fp=…#<secret>`); a bearer
+    /// secret, never logged.
+    pub link: String,
+    /// Only read the link and check the host key (default `true`); `false` joins.
+    #[serde(default)]
+    pub dry_run: Option<bool>,
+}
+
+/// Arguments of `room_share`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct RoomShareArgs {
+    /// The project's host.
+    pub host: String,
+    /// Its folder.
+    pub folder: String,
+    /// `viewer` (default), `commenter`, `editor`, `runner` or `admin`.
+    #[serde(default)]
+    pub role: Option<String>,
+    /// `organisation` (default) or `anonymous` (read-only, expires).
+    #[serde(default)]
+    pub audience: Option<String>,
+    /// Lifetime in seconds; anonymous links default to a day and last at most a week.
+    #[serde(default)]
+    pub ttl_seconds: Option<u64>,
+}
+
+/// Arguments of `room_revoke_link`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct RoomRevokeArgs {
+    /// The project's host.
+    pub host: String,
+    /// Its folder.
+    pub folder: String,
+    /// Link id, from `room_links`.
+    pub id: String,
+}
+
+/// Arguments of `room_set_role`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct RoomRoleArgs {
+    /// The project's host.
+    pub host: String,
+    /// Its folder.
+    pub folder: String,
+    /// The person's id, from `room_status`.
+    pub person: String,
+    /// The new role, or `removed` to remove the person.
+    pub role: String,
+}
+
+/// Arguments of `room_apply`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct RoomApplyArgs {
+    /// The project's host.
+    pub host: String,
+    /// Its folder.
+    pub folder: String,
+    /// Members of the change, in order: `{"kind": "edit", "path", "base"?, "ops": [{"at", "delete"?, "insert"?}]}`, `{"kind": "create", "path", "text"?, "dir"?}`, `{"kind": "rename", "from", "to"}`, `{"kind": "delete", "path"}`.
+    pub changes: serde_json::Value,
+}
+
+/// Arguments of `room_undo`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct RoomUndoArgs {
+    /// The project's host.
+    pub host: String,
+    /// Its folder.
+    pub folder: String,
+    /// Redo instead.
+    #[serde(default)]
+    pub redo: Option<bool>,
+}
+
+/// Arguments of `room_history`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct RoomHistoryArgs {
+    /// The project's host.
+    pub host: String,
+    /// Its folder.
+    pub folder: String,
+    /// Only this file.
+    #[serde(default)]
+    pub doc: Option<String>,
+    /// Entries after this sequence number.
+    #[serde(default)]
+    pub since: Option<u64>,
+    /// At most this many (up to 1000).
+    #[serde(default)]
+    pub limit: Option<u64>,
+}
+
+/// Arguments of `room_version`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct RoomVersionArgs {
+    /// The project's host.
+    pub host: String,
+    /// Its folder.
+    pub folder: String,
+    /// The name of the version.
+    pub name: String,
+}
+
+/// Arguments of `room_restore`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct RoomRestoreArgs {
+    /// The project's host.
+    pub host: String,
+    /// Its folder.
+    pub folder: String,
+    /// The file.
+    #[serde(default)]
+    pub doc: Option<String>,
+    /// Several files restored as one change (`SPEC-0323` v9), instead of `doc`: 1 to 200 paths.
+    #[serde(default)]
+    pub docs: Option<Vec<String>>,
+    /// The journal position to restore to, from `room_history`.
+    pub seq: u64,
+}
+
 #[tool_router(router = room_router, vis = "pub(crate)")]
 impl IdeServer {
     #[tool(
@@ -44,7 +217,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "The other participants of a remote project's room as its window shows them (SPEC-0323 v5, Experimental): client number, name, role, kind, away, colour, initials, document, caret, selection and whom they follow, plus `you` (the window's own client number), `following` and `widget` (the status bar's room widget: text, connection, participants). Without a window on the project, the room's participants from its status (`window` false). Read only."
+        description = "The other participants of a remote project's room as its window shows them (SPEC-0323 v5, Experimental). Without a window on the project, the room's participants from its status (`window` false). Read only. Fields: client number, name, role, kind, away, colour, initials, document, caret, selection and whom they follow, plus `you` (the window's own client number), `following` and `widget` (the status bar's room widget: text, connection, participants)."
     )]
     pub(crate) async fn room_presence(
         &self,

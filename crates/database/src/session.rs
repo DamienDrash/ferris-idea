@@ -131,6 +131,13 @@ pub(crate) fn read_private(path: &Path) -> Result<Vec<u8>, String> {
             ));
         }
     }
+    #[cfg(not(unix))]
+    if !ferris_idea_core::private_fs::is_owner_only(path).map_err(|e| format!("{shown}: {e}"))? {
+        return Err(format!(
+            "{shown} can be read by other users; leave only your own account in its access list \
+             (Properties, Security, Advanced, with inheritance off)"
+        ));
+    }
     let bytes = std::fs::read(path).map_err(|e| format!("{shown}: {e}"))?;
     if String::from_utf8_lossy(&bytes).contains("ENCRYPTED") {
         return Err(format!(

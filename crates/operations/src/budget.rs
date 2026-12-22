@@ -115,7 +115,8 @@ const HOUR: u64 = 3600;
 impl Meter {
     fn roll(&mut self, at: u64) {
         let now = Month::of(at);
-        if self.month != Some(now) {
+        // Only forwards: a late sample, or a clock set back, never gives a used-up budget again.
+        if self.month < Some(now) {
             *self = Self {
                 month: Some(now),
                 ..Self::default()

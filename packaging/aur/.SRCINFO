@@ -1,6 +1,6 @@
 pkgbase = ferris-idea-bin
 	pkgdesc = Experimental Rust-native IDE for code and databases
-	pkgver = 1.10.1
+	pkgver = 1.15.0
 	pkgrel = 1
 	url = https://github.com/DamienDrash/ferris-idea
 	arch = x86_64
@@ -22,9 +22,9 @@ pkgbase = ferris-idea-bin
 	conflicts = ferris-idea
 	options = !strip
 	options = !debug
-	source_x86_64 = ferris-idea-1.10.1-linux-x86_64-unsigned.tar.gz::https://github.com/DamienDrash/ferris-idea/releases/download/v1.10.1/ferris-idea-1.10.1-linux-x86_64-unsigned.tar.gz
-	sha256sums_x86_64 = 8969bbd1f80463f68b8687f7d0ea5173305e07e3a28106dac97343f059982415
-	source_aarch64 = ferris-idea-1.10.1-linux-aarch64-unsigned.tar.gz::https://github.com/DamienDrash/ferris-idea/releases/download/v1.10.1/ferris-idea-1.10.1-linux-aarch64-unsigned.tar.gz
-	sha256sums_aarch64 = 87053831f3104dfdf9cdbdc68eb34d833a1b27baa3b6f9deb55b42efdcd70a53
+	source_x86_64 = ferris-idea-1.15.0-linux-x86_64-unsigned.tar.gz::https://github.com/DamienDrash/ferris-idea/releases/download/v1.15.0/ferris-idea-1.15.0-linux-x86_64-unsigned.tar.gz
+	sha256sums_x86_64 = 02ef57bab70001c181ace4a38e47dd5080536b685cbcc17478bebfe68022e242
+	source_aarch64 = ferris-idea-1.15.0-linux-aarch64-unsigned.tar.gz::https://github.com/DamienDrash/ferris-idea/releases/download/v1.15.0/ferris-idea-1.15.0-linux-aarch64-unsigned.tar.gz
+	sha256sums_aarch64 = 3dff5f013b8b488a08c39304e96cc472364045f6b68aff7f8422b81ac5cd6dab
 
 pkgname = ferris-idea-bin

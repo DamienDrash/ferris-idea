@@ -30,6 +30,7 @@ use crate::effects::{AGENTS, ASKS, Change, Dry, Reach, ToolEffect, WRITE, tool};
 use crate::{Asked, CALL, IdeServer, json_result};
 
 pub(crate) mod compare;
+mod device;
 mod link;
 pub(crate) mod session_env;
 
@@ -133,6 +134,8 @@ pub struct AgentHostChangesArgs {
     pub turn: Option<u64>,
     /// Include the unified diff of the turn (default false).
     pub diff: Option<bool>,
+    /// With `diff`: one diff per file, in `files`, instead of one for the turn (default false).
+    pub per_file: Option<bool>,
     /// Undo the turn (default false); only the newest turn not undone yet.
     pub undo: Option<bool>,
     /// With `undo`: dry run (default true); false needs the `write` right too.
@@ -203,6 +206,11 @@ fn view(s: &AgentSnapshot) -> Value {
                 "cut": d.cut,
             })).collect::<Vec<_>>(),
             "similar_refused": p.similar_refused,
+            "command": p.command.as_deref().map(masked),
+            "cwd": p.cwd.as_deref().map(masked),
+            // What a paired device names to answer exactly this request (SPEC-0324 v11).
+            "seen": device::seen_mark(&s.id, p),
+            "complete": device::complete(p),
         })).collect::<Vec<_>>(),
         "exited": s.exited,
         "exit_code": s.exit_code,
@@ -392,6 +400,7 @@ impl IdeServer {
                     "state_since": s.state_since,
                     "session_ready": s.session_ready,
                     "turns": s.turns,
+                    "output_seq": s.output_seq,
                     "pending_approvals": s.pending_approvals.len(),
                     "title": s.title.as_deref().map(masked),
                     "modes": s.modes,
@@ -848,7 +857,11 @@ impl IdeServer {
             "undone": t.undone,
             "turns": turns.iter().map(|t| json!({"turn": t.turn, "files": t.files.len(), "undone": t.undone})).collect::<Vec<_>>(),
         });
-        if args.diff.unwrap_or(false) {
+        if args.diff.unwrap_or(false) && args.per_file.unwrap_or(false) {
+            for (i, d) in t.file_diffs().iter().enumerate() {
+                out["files"][i]["diff"] = json!(d.as_deref().map(masked));
+            }
+        } else if args.diff.unwrap_or(false) {
             out["diff"] = json!(masked(&t.diff()));
         }
         if args.undo.unwrap_or(false) {

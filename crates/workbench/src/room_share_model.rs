@@ -48,6 +48,14 @@ impl ShareRole {
     }
 }
 
+/// The roles an admin sets for a person in the dialog, by their names on the wire and as shown
+/// (`SPEC-0323` v23 behaviour 97).
+pub const PERSON_ROLES: [(&str, &str); 3] = [
+    ("viewer", "Viewer"),
+    ("editor", "Editor"),
+    ("runner", "Runner"),
+];
+
 /// How long a link from the dialog works (behaviour 39). There is no choice without an end
 /// (IMP-0507).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -107,6 +115,14 @@ pub struct PersonRow {
     pub here: bool,
     /// An admin may remove this person.
     pub removable: bool,
+}
+
+impl PersonRow {
+    /// Whether an admin sets this person's role here: a member other than oneself who is in the
+    /// room (`SPEC-0323` v23 behaviour 97).
+    pub fn role_changes(&self) -> bool {
+        self.removable && self.here
+    }
 }
 
 impl PersonRow {
@@ -170,6 +186,8 @@ pub struct ShareModel {
     fresh: Option<FreshLink>,
     /// The person whose removal waits for "Remove" in the row.
     confirm: Option<String>,
+    /// The person who becomes a runner only after "Make Runner".
+    runner: Option<String>,
     /// The backend's reason for the last failed call.
     pub error: Option<String>,
     /// What the last action did ("Copied the link").
@@ -255,6 +273,7 @@ impl ShareModel {
         self.links.clear();
         self.fresh = None;
         self.confirm = None;
+        self.runner = None;
     }
 
     /// The answer of `room.status` (or `room.join`, `room.create`); a malformed one changes
@@ -336,7 +355,47 @@ impl ShareModel {
         }) {
             self.confirm = None;
         }
+        if self.runner.as_ref().is_some_and(|c| {
+            !self
+                .people
+                .iter()
+                .any(|p| p.role_changes() && p.id.as_ref() == Some(c))
+        }) {
+            self.runner = None;
+        }
         true
+    }
+
+    /// A click on a role at the person `id` (`SPEC-0323` v23 behaviour 97): `true` when the host
+    /// is to be asked now. Runner only asks in the dialog first; the role a person has already
+    /// changes nothing.
+    pub fn choose_person_role(&mut self, id: &str, role: &str) -> bool {
+        self.keep();
+        let Some(p) = self
+            .people
+            .iter()
+            .find(|p| p.role_changes() && p.id.as_deref() == Some(id))
+        else {
+            return false;
+        };
+        if p.role == role {
+            return false;
+        }
+        if role == "runner" {
+            self.runner = Some(id.to_owned());
+            return false;
+        }
+        PERSON_ROLES.iter().any(|(name, _)| *name == role)
+    }
+
+    /// The person whose Runner waits for "Make Runner".
+    pub fn asking_runner(&self) -> Option<&str> {
+        self.runner.as_deref()
+    }
+
+    /// Make Runner: the person, when the dialog asked about exactly this one.
+    pub fn confirm_runner(&mut self, id: &str) -> Option<String> {
+        self.runner.take_if(|r| r == id)
     }
 
     /// The answer of `room.links` at `now` (unix ms): only links in force, newest first.
@@ -439,15 +498,17 @@ impl ShareModel {
             .any(|p| p.removable && p.id.as_deref() == Some(id))
         {
             self.confirm = Some(id.to_owned());
+            self.runner = None;
             true
         } else {
             false
         }
     }
 
-    /// Keep: the question in the row goes away.
+    /// Keep or Cancel: the question at the person goes away.
     pub fn keep(&mut self) {
         self.confirm = None;
+        self.runner = None;
     }
 
     /// The second click: the person to remove, when the row asked for exactly this person.
@@ -640,6 +701,55 @@ mod tests {
             ]
         );
         assert_eq!(m.summary(), "Room demo · you are admin");
+    }
+
+    /// SPEC-0323 v23 AK-70: only an admin sets roles, only of others who are here, and Runner
+    /// waits for a second click on exactly that person.
+    #[test]
+    fn an_admin_chooses_roles_and_runner_asks_first() {
+        let mut m = ShareModel::new("c2");
+        assert!(m.set_status(&status_admin()));
+        let offered: Vec<&str> = m
+            .people()
+            .iter()
+            .filter(|p| p.role_changes())
+            .map(|p| p.name.as_str())
+            .collect();
+        assert_eq!(offered, ["Anna", "zoe"]);
+        assert!(m.choose_person_role("ssh:anna", "editor"));
+        for (id, role) in [
+            ("ssh:anna", "viewer"),
+            ("ssh:anna", "admin"),
+            ("ssh:me", "viewer"),
+            ("device:ab", "editor"),
+            ("agent:Bob>ssh:me", "viewer"),
+        ] {
+            assert!(!m.choose_person_role(id, role), "{id} {role}");
+        }
+        // Runner asks; the answer counts only for that person and only once.
+        assert!(!m.choose_person_role("ssh:zoe", "runner"));
+        assert_eq!(m.asking_runner(), Some("ssh:zoe"));
+        assert_eq!(m.confirm_runner("ssh:anna"), None);
+        assert_eq!(m.confirm_runner("ssh:zoe").as_deref(), Some("ssh:zoe"));
+        assert_eq!(m.confirm_runner("ssh:zoe"), None);
+        // Cancel, another question and the person's leaving take the question back.
+        m.choose_person_role("ssh:zoe", "runner");
+        m.keep();
+        assert_eq!(m.asking_runner(), None);
+        m.choose_person_role("ssh:zoe", "runner");
+        assert!(m.ask_remove("ssh:anna"));
+        assert_eq!(m.asking_runner(), None);
+        m.choose_person_role("ssh:zoe", "runner");
+        let mut gone = status_admin();
+        gone["participants"].as_array_mut().unwrap().remove(0);
+        assert!(m.set_status(&gone));
+        assert_eq!(m.asking_runner(), None);
+        // Without the admin role nobody's role can be chosen.
+        let mut status = status_admin();
+        status["participants"][1]["role"] = json!("runner");
+        assert!(m.set_status(&status));
+        assert!(m.people().iter().all(|p| !p.role_changes()));
+        assert!(!m.choose_person_role("ssh:anna", "editor"));
     }
 
     /// SPEC-0323 v6 AK-22, AK-24: a member who is not admin sees no members who are absent, no

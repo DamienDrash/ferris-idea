@@ -8,13 +8,13 @@
 //! SPEC-0055 v3).
 
 use std::io::Read;
-use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
 use crate::git::{CommitInfo, GitError, MergeOutcome, Repo};
+use crate::reading::GitDir;
 
 /// Default time limit of a network operation.
 pub const REMOTE_TIMEOUT: Duration = Duration::from_secs(120);
@@ -161,9 +161,9 @@ pub struct PushPreview {
     pub dry_run: RemoteOutcome,
 }
 
-pub(crate) fn git_cmd(workdir: &Path) -> Command {
+pub(crate) fn git_cmd(workdir: GitDir<'_>) -> Command {
     let mut cmd = Command::new("git");
-    cmd.current_dir(workdir)
+    cmd.current_dir(&*workdir)
         // Never ask for anything: no terminal prompt, no askpass program, SSH in batch mode.
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GCM_INTERACTIVE", "never")
@@ -205,7 +205,7 @@ pub struct NetworkAuth {
 
 /// Runs git with a time limit; returns (status ok, stdout, stderr, timed out).
 pub(crate) fn run_git(
-    workdir: &Path,
+    workdir: GitDir<'_>,
     args: &[&str],
     timeout: Duration,
 ) -> Result<(bool, String, String, bool), GitError> {
@@ -213,7 +213,7 @@ pub(crate) fn run_git(
 }
 
 /// The command [`run_git_auth`] starts.
-fn git_cmd_auth(workdir: &Path, args: &[&str], auth: Option<&NetworkAuth>) -> Command {
+fn git_cmd_auth(workdir: GitDir<'_>, args: &[&str], auth: Option<&NetworkAuth>) -> Command {
     let mut cmd = git_cmd(workdir);
     apply_auth(&mut cmd, auth);
     cmd.args(args);
@@ -256,7 +256,7 @@ fn with_options(mut command: String, options: &[String]) -> String {
 
 /// [`run_git`] with the credential options `auth`.
 pub(crate) fn run_git_auth(
-    workdir: &Path,
+    workdir: GitDir<'_>,
     args: &[&str],
     timeout: Duration,
     auth: Option<&NetworkAuth>,
@@ -320,7 +320,7 @@ pub(crate) fn run_git_auth(
 }
 
 /// Local git command without network; fails with git's message.
-fn query(workdir: &Path, args: &[&str]) -> Result<String, GitError> {
+fn query(workdir: GitDir<'_>, args: &[&str]) -> Result<String, GitError> {
     let (ok, out, err, _) = run_git(workdir, args, Duration::from_secs(30))?;
     if ok {
         Ok(out)
@@ -473,7 +473,7 @@ fn outcome(args: &[&str], result: (bool, String, String, bool)) -> RemoteOutcome
 
 /// Lightweight tags (`refs/tags/…` naming a commit directly) on the history of `branch`; the
 /// annotated ones are left to `--follow-tags`.
-fn lightweight_tags(dir: &Path, tip: &str) -> Result<Vec<String>, GitError> {
+fn lightweight_tags(dir: GitDir<'_>, tip: &str) -> Result<Vec<String>, GitError> {
     let merged = format!("--merged={tip}");
     let text = query(
         dir,
@@ -492,9 +492,8 @@ fn lightweight_tags(dir: &Path, tip: &str) -> Result<Vec<String>, GitError> {
         .collect())
 }
 
-fn workdir(repo: &Repo) -> Result<&Path, GitError> {
-    repo.workdir()
-        .ok_or_else(|| GitError::Rejected("the repository has no working tree".into()))
+fn workdir(repo: &Repo) -> Result<GitDir<'_>, GitError> {
+    repo.for_git()
 }
 
 impl Repo {
@@ -507,7 +506,7 @@ impl Repo {
 
     fn run_network(
         &self,
-        dir: &Path,
+        dir: GitDir<'_>,
         args: &[&str],
         timeout: Duration,
     ) -> Result<(bool, String, String, bool), GitError> {
@@ -620,7 +619,7 @@ impl Repo {
         let merge = if dry_run || blocked {
             preview
         } else {
-            self.merge(&upstream, false)?
+            self.merge_as(crate::JournalAction::Pull, &upstream)?
         };
         let info = self.moved_since(before)?;
         Ok(PullOutcome {
@@ -665,12 +664,17 @@ impl Repo {
         out.replayed = self.rebase_preview(&out.upstream)?;
         if !dry_run {
             let before = self.head_id();
-            out.rebase = Some(self.rebase_autostash(&out.upstream)?);
+            out.rebase = Some(self.pull_onto(&out.upstream)?);
             if out.rebase.as_ref().is_some_and(|r| r.ok) {
                 out.info = self.moved_since(before)?;
             }
         }
         Ok(out)
+    }
+
+    fn pull_onto(&self, upstream: &str) -> Result<crate::OpOutcome, GitError> {
+        self.refuse_while_in_progress()?;
+        self.rebase_as(crate::JournalAction::Pull, upstream)
     }
 
     /// Commits of `branch` that `remote` does not have yet (as of the last fetch), newest first.
@@ -950,6 +954,8 @@ pub struct Outgoing {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use super::*;
 
     #[test]
@@ -1058,7 +1064,11 @@ mod tests {
             env_remove: vec!["GIT_TRACE_CURL".into()],
             ssh_options: Vec::new(),
         };
-        let cmd = git_cmd_auth(Path::new("."), &["fetch", "origin"], Some(&auth));
+        let cmd = git_cmd_auth(
+            GitDir::new_folder(Path::new(".")),
+            &["fetch", "origin"],
+            Some(&auth),
+        );
         let args: Vec<_> = cmd.get_args().filter_map(|a| a.to_str()).collect();
         let helper = args
             .iter()
@@ -1088,7 +1098,11 @@ mod tests {
             ],
             ..NetworkAuth::default()
         };
-        let cmd = git_cmd_auth(Path::new("."), &["fetch", "origin"], Some(&auth));
+        let cmd = git_cmd_auth(
+            GitDir::new_folder(Path::new(".")),
+            &["fetch", "origin"],
+            Some(&auth),
+        );
         let ssh = cmd
             .get_envs()
             .find(|(k, _)| *k == "GIT_SSH_COMMAND")
@@ -1101,7 +1115,11 @@ mod tests {
             ssh,
             format!("{shared} -o 'IdentityAgent=/tmp/a b/s' -o 'IdentitiesOnly=yes'")
         );
-        let plain = git_cmd_auth(Path::new("."), &["fetch"], Some(&NetworkAuth::default()));
+        let plain = git_cmd_auth(
+            GitDir::new_folder(Path::new(".")),
+            &["fetch"],
+            Some(&NetworkAuth::default()),
+        );
         assert!(
             plain
                 .get_envs()
@@ -1111,7 +1129,7 @@ mod tests {
 
     #[test]
     fn git_over_ssh_gets_the_shared_options() {
-        let cmd = git_cmd(Path::new("."));
+        let cmd = git_cmd(GitDir::new_folder(Path::new(".")));
         let env: Vec<_> = cmd.get_envs().collect();
         let ssh = env
             .iter()

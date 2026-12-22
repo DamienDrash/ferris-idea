@@ -86,7 +86,6 @@ internal fun TerminalScreen(model: AppModel, project: RemoteProject) {
     }
     Column(Modifier.fillMaxSize()) {
         Title("Terminal")
-        ErrorText(model)
         val t = terminal
         if (t == null) {
             TextButton(

@@ -8,6 +8,7 @@ use std::time::Duration;
 use serde::Serialize;
 use serde_json::Value;
 
+use super::builder::Build;
 use super::context::{ContextError, build_context, query_value};
 use super::install::{Https, Transport, feature_context, fetch};
 use super::private::{self, Network, PrivateNetwork, Ready};
@@ -24,6 +25,10 @@ pub const STEP_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 /// Output kept from a failing lifecycle command (behaviour 20).
 pub const OUTPUT_TAIL: usize = 64 * 1024;
 
+/// What a start says about the users a project names.
+const OTHER_USER: &str = "containerUser and remoteUser are not followed: everything in the \
+     workspace runs as the server's user, so its files stay the server's";
+
 /// Which isolation a start asks for (behaviour 18).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Isolation {
@@ -32,6 +37,9 @@ pub enum Isolation {
     Prefer,
     /// gVisor or no start.
     Gvisor,
+    /// The engine's default runtime, also when gVisor is offered: `workspaces.isolation =
+    /// "container"`, a loosening only the operator chooses (`SPEC-0386` behaviour 8).
+    Container,
 }
 
 /// A lifecycle command that ran.
@@ -56,7 +64,7 @@ pub struct Started {
     pub name: String,
     /// Runtime used.
     pub runtime: String,
-    /// Runtime the build ran in, the engine's default; `None` for a start from an image
+    /// Runtime the build ran in: the engine's default, for a web IDE workspace its own; `None` for a start from an image
     /// (`SPEC-0371` v8 behaviour 49).
     pub build_runtime: Option<String>,
     /// Published ports as `127.0.0.1:<host port> → <container port>`.
@@ -67,6 +75,9 @@ pub struct Started {
     pub steps: Vec<StepRun>,
     /// What installing the features did (behaviours 38–41); never a token.
     pub features: Vec<String>,
+    /// What of the configuration was not followed (`SPEC-0386` behaviour 57).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
     /// Whether the engine's answers showed the workspace on its private network behind its egress
     /// gateway (`SPEC-0387` behaviour 40); always false for a local dev container.
     pub network_isolated: bool,
@@ -92,10 +103,11 @@ pub enum UpError {
     /// The build context cannot be made (behaviours 29–31).
     #[error(transparent)]
     Context(#[from] ContextError),
-    /// The engine's build failed; its message and the last of its output (behaviour 32).
+    /// The build failed; the reason and the last of its output (behaviour 32), which is the project's
+    /// own text: shown as text, never followed.
     #[error("the image build failed: {message}")]
     Build {
-        /// The engine's error.
+        /// The engine's error, or why a contained build has no result.
         message: String,
         /// The last [`OUTPUT_TAIL`] bytes of the build output.
         output: String,
@@ -107,8 +119,8 @@ pub enum UpError {
     /// of it runs (`SPEC-0387` behaviour 31).
     #[error("the workspace cannot start: {0}")]
     Network(String),
-    /// Under the network lock a build step cannot be contained yet, so a plan that needs a build is
-    /// refused and only a pinned image starts (`SPEC-0387` behaviour 36).
+    /// Under the network lock the engine's own build is not contained, so without a builder of the
+    /// operator's only a pinned image starts (`SPEC-0387` behaviours 36, 36b).
     #[error("{0}")]
     NoBuildUnderIsolation(String),
     /// A container or network of the workspace's name belongs to something else.
@@ -197,6 +209,9 @@ pub fn up_with(
     }
     let info = host.json("/info")?;
     let gvisor = info.pointer(&format!("/Runtimes/{GVISOR}")).is_some();
+    if matches!(network, Network::Private(_)) {
+        private::check_isolation(&info, isolation, gvisor)?;
+    }
     if isolation == Isolation::Gvisor && !gvisor {
         return Err(UpError::NoGvisor);
     }
@@ -206,23 +221,37 @@ pub fn up_with(
         .unwrap_or("runc")
         .to_owned();
     let builds = matches!(source, Source::Build { .. }) || !plan.features.is_empty();
-    if builds && isolation == Isolation::Gvisor && default != GVISOR {
+    // The builder of a web IDE workspace runs in the workspace's runtime, not in the engine's default.
+    let own_builder = matches!(network, Network::Private(_));
+    if builds && !own_builder && isolation == Isolation::Gvisor && default != GVISOR {
         return Err(UpError::BuildOutsideGvisor(default));
     }
-    let build_runtime = builds.then(|| default.clone());
-    let runtime = if gvisor { GVISOR.to_owned() } else { default };
+    // A web IDE workspace names its runtime, so that the engine's inspection must repeat it; a local
+    // dev container without gVisor leaves the choice to the engine.
+    let asked = match isolation {
+        Isolation::Container => Some(default.clone()),
+        _ => gvisor.then(|| GVISOR.to_owned()),
+    };
+    let build_runtime = builds.then(|| match &asked {
+        Some(r) if own_builder => r.clone(),
+        _ => default.clone(),
+    });
+    let runtime = asked.clone().unwrap_or(default);
     let name = container_name(plan);
     remove_old(host, plan, &name)?;
-    let runsc = gvisor.then_some(GVISOR);
     let mut notes = Vec::new();
+    let mut user_notes = Vec::new();
     let mut started = |ready: Option<&Ready>| {
-        let image = image(host, plan, source, transport, ready, &mut notes)?;
-        start(host, plan, &image, runsc, ready)
+        let image = image(host, plan, source, transport, (ready, &runtime), &mut notes)?;
+        start(host, plan, &image, asked.as_deref(), ready)
     };
     let ((container, steps, ports), private_network) = match network {
         Network::Open => (started(None)?, None),
         Network::Private(p) => {
-            let ready = private::open(host, p)?;
+            if plan.container_user.is_some() || plan.remote_user.is_some() {
+                user_notes.push(OTHER_USER.to_owned());
+            }
+            let ready = private::open(host, p, &info)?;
             let done = started(Some(&ready));
             (done.map_err(|e| ready.abandon(e))?, Some(ready.report()))
         }
@@ -236,6 +265,7 @@ pub fn up_with(
         loosened: plan.loosened.clone(),
         steps,
         features: notes,
+        notes: user_notes,
         network_isolated: private_network.is_some(),
         private_network,
     })
@@ -247,9 +277,13 @@ fn image(
     plan: &Plan,
     source: &Source,
     transport: &dyn Transport,
-    ready: Option<&Ready>,
+    (ready, runtime): (Option<&Ready>, &str),
     notes: &mut Vec<String>,
 ) -> Result<String, UpError> {
+    // `check_plan` refused it already; here too, so no change of order opens such a build.
+    if ready.is_some() && !plan.features.is_empty() {
+        return Err(private::no_build("features"));
+    }
     let image = match (source, ready) {
         // A web IDE workspace runs only from a pinned image; its registry must be allowlisted.
         (Source::Image(image), Some(r)) => {
@@ -259,8 +293,6 @@ fn image(
             host.pull(image, &StopFlag::default(), |_| {})?;
             image.clone()
         }
-        // `check_plan` refused it already; here too, so no change of order opens a build.
-        (Source::Build { .. }, Some(_)) => return Err(private::no_build("a Dockerfile build")),
         (
             Source::Build {
                 dockerfile,
@@ -268,9 +300,33 @@ fn image(
                 args,
                 target,
             },
-            None,
-        ) => build(host, plan, dockerfile, context, args, target.as_deref())?,
+            ready,
+        ) => {
+            let target = target.as_deref();
+            let Some(r) = ready else {
+                let tag = build(host, plan, dockerfile, context, args, target)?;
+                return with_features(host, plan, tag, transport, notes);
+            };
+            let build = Build {
+                dockerfile,
+                context,
+                args,
+                target,
+            };
+            return r.build(&build, runtime);
+        }
     };
+    with_features(host, plan, image, transport, notes)
+}
+
+/// `image`, or the image built from it with the features.
+fn with_features(
+    host: &DockerHost,
+    plan: &Plan,
+    image: String,
+    transport: &dyn Transport,
+    notes: &mut Vec<String>,
+) -> Result<String, UpError> {
     if plan.features.is_empty() {
         Ok(image)
     } else {
@@ -302,22 +358,22 @@ fn start(
         .ok_or_else(|| DockerError::Parse("no container id".into()))?
         .to_owned();
     if let Some(r) = ready {
-        r.check(&id, false)?;
+        r.check(&id, &body, false)?;
     }
     host.call("POST", &format!("/containers/{id}/start"))?;
     if let Some(r) = ready {
-        r.check(&id, true)?;
-        r.write_secrets(&id, plan.remote_user.as_deref())?;
+        r.check(&id, &body, true)?;
+        r.settle(plan, &id)?;
     }
     let env = plan.remote_env.iter().map(|(k, v)| format!("{k}={v}"));
     let env: Vec<String> = env.collect();
-    let options = ExecOptions {
-        workdir: Some(plan.workspace_folder.clone()),
-        env: match ready {
-            Some(r) => r.proxied(env),
-            None => env,
+    let options = match ready {
+        Some(r) => r.options(plan, env),
+        None => ExecOptions {
+            workdir: Some(plan.workspace_folder.clone()),
+            env,
+            user: plan.remote_user.clone(),
         },
-        user: plan.remote_user.clone(),
     };
     let mut steps = Vec::new();
     for step in &plan.steps {
@@ -325,7 +381,8 @@ fn start(
             Run::Shell(s) => vec!["/bin/sh".to_owned(), "-c".to_owned(), s.clone()],
             Run::Exec(v) => v.clone(),
         };
-        let out = host.exec(&id, &command, &options, STEP_TIMEOUT)?;
+        let time = ready.map_or(STEP_TIMEOUT, Ready::time_left);
+        let out = host.exec(&id, &command, &options, time)?;
         let run = StepRun {
             stage: step.stage,
             name: step.name.clone(),
@@ -359,7 +416,7 @@ fn start(
 }
 
 /// The last [`OUTPUT_TAIL`] bytes of `s`, cut at a character boundary.
-fn tail(s: &str) -> String {
+pub(super) fn tail(s: &str) -> String {
     let start = s.len().saturating_sub(OUTPUT_TAIL);
     let start = (start..s.len())
         .find(|&i| s.is_char_boundary(i))

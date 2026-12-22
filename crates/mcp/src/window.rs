@@ -232,6 +232,12 @@ pub trait Window: Send + Sync {
         let _ = path;
         drop(reply);
     }
+    /// Shows the theme choice saved in the IDE settings in every window at once, as the theme
+    /// popup does (`SPEC-0060` v15.1 behaviour 18), and replies with the theme's name. A window
+    /// that cannot drops `reply`.
+    fn take_saved_theme(&self, reply: oneshot::Sender<String>) {
+        drop(reply);
+    }
     /// Opens `folder` of `host` as a remote project in a project window of its own (`SPEC-0317`
     /// v3 behaviour 20) and replies with the project's state, or why it could not. A window that
     /// cannot drops `reply`; the server then keeps the session itself.

@@ -9,8 +9,9 @@ use std::sync::Arc;
 
 use ferris_idea_identity::service::Identity;
 use ferris_idea_identity::webauthn::RelyingParty;
+use ferris_idea_operations::selfhost::ProviderSettings;
 use ferris_idea_session::{Right, WorkspaceSet};
-use ferris_idea_web::passkey::Passkeys;
+use ferris_idea_web::passkey::{Audit, Passkeys};
 use ferris_idea_web::signed_in::SignedIn;
 use ferris_idea_web::{Limits, WebConfig, listen, load_server_config, normalize_origin};
 
@@ -36,6 +37,8 @@ pub struct WssOptions {
     pub run_dir: Option<PathBuf>,
     /// The identity of the server: people sign in with passkeys (`SPEC-0385` behaviour 52).
     pub identity: Option<Arc<Identity>>,
+    /// The identity providers people may sign in through; none by default.
+    pub providers: Vec<ProviderSettings>,
 }
 
 /// The address `--wss` binds without `--listen`.
@@ -64,24 +67,32 @@ fn relying_party(origins: &[String], port: u16) -> Option<RelyingParty> {
 
 /// What the endpoint needs to admit people signed in on this server: at most `rights`, less the
 /// step-up of behaviour 24, and each sign-in an audit record.
-fn signed_in(identity: &Arc<Identity>, rp: RelyingParty, rights: Vec<Right>) -> SignedIn {
+fn signed_in(
+    identity: &Arc<Identity>,
+    rp: RelyingParty,
+    rights: Vec<Right>,
+    providers: &[ProviderSettings],
+) -> Result<SignedIn, String> {
     let (names, log) = (Arc::clone(identity), Arc::clone(identity));
     let review = Arc::clone(identity);
+    let audit: Audit = Arc::new(
+        move |actor: &str, action: &str, target: &str, outcome: &str, address: &str| {
+            crate::identity::record_as(&log, actor, address, action, target, outcome)
+        },
+    );
+    let oidc = crate::providers::open(identity, audit.clone(), &rp.origin, providers)?;
     let passkeys = Passkeys {
         desk: Arc::new(identity.desk(rp)),
-        audit: Arc::new(
-            move |actor: &str, action: &str, target: &str, outcome: &str, address: &str| {
-                crate::identity::record_as(&log, actor, address, action, target, outcome)
-            },
-        ),
+        audit,
     };
-    SignedIn::new(
+    let door = SignedIn::new(
         identity.sessions(),
         Arc::new(move || review.review_sessions()),
         Arc::new(move |id: &str| names.person_name(id)),
         rights,
         passkeys,
-    )
+    );
+    Ok(SignedIn { oidc, ..door })
 }
 
 /// Runs the endpoint until the process ends.
@@ -110,7 +121,18 @@ pub fn run(backend: WorkspaceSet, o: WssOptions) -> ExitCode {
     let rights = o.rights.unwrap_or_else(|| vec![Right::View]);
     let rp = relying_party(&origins, addr.port());
     let signed_in = match (&o.identity, &rp) {
-        (Some(identity), Some(rp)) => Some(signed_in(identity, rp.clone(), rights.clone())),
+        (Some(identity), Some(rp)) => {
+            match signed_in(identity, rp.clone(), rights.clone(), &o.providers) {
+                Ok(s) => Some(s),
+                Err(e) => return refuse(&e),
+            }
+        }
+        _ if !o.providers.is_empty() => {
+            return refuse(
+                "an identity provider needs the server's own https origin with a host name \
+                 (server.origin) to send people back to",
+            );
+        }
         _ => None,
     };
     let config = WebConfig {
@@ -299,7 +321,8 @@ fn the_endpoint_ends_the_sessions_of_a_person_removed_by_another_process() {
     let other = crate::identity::open(state.path(), true).unwrap();
     let now = crate::identity::now();
     let ada = other.add_person("Ada", now, &|_, _| true).unwrap();
-    let door = signed_in(&identity, RelyingParty::new("localhost", 1), Vec::new());
+    let rp = RelyingParty::new("localhost", 1);
+    let door = signed_in(&identity, rp, Vec::new(), &[]).unwrap();
     let method = Method::Oidc("corp".into());
     let cookie = door.sessions.create(&ada, method, now).unwrap();
     assert!(door.admit(&cookie, now).is_ok());

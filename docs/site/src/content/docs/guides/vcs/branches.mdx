@@ -98,7 +98,7 @@ Stashing single files, applying single files of a stash, and the shelf are not a
 
 ## For agents
 
-Reading branches needs no right; creating, switching, merging, deleting branches and stashing need
-the right `vcs-write`.
+Reading branches needs no right; creating, switching, merging and stashing need
+the right `vcs-write`; deleting a branch needs `vcs-history` as well.
 
 <ToolExplorer names={['git_branches', 'git_create_branch', 'git_switch_branch', 'git_branch_action', 'git_branch_favorite', 'git_stash']} />

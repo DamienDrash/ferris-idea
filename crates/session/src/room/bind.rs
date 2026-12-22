@@ -336,7 +336,7 @@ impl Rooms {
                 room.meta
                     .access
                     .join(&person, token, rights, now, Room::guest_person(bytes))?;
-            room.enter(session.clone(), &admission);
+            room.enter(session.clone(), &admission, rights);
             room.save_meta();
             Ok(admission)
         })?;
@@ -385,6 +385,19 @@ impl RoomLink for Handle {
             client: p.session.client().to_owned(),
             guest: p.is_guest(),
         })
+    }
+
+    fn while_granted(&self, sid: &str, right: Right, act: &mut dyn FnMut()) -> bool {
+        let inner = self.lock();
+        let granted = inner
+            .room
+            .as_ref()
+            .and_then(|room| room.participants.get(sid))
+            .is_some_and(|p| !p.is_guest() && p.role.rights().contains(&right));
+        if granted {
+            act();
+        }
+        granted
     }
 
     fn notify_members(&self, method: &'static str, params: Value, except: &str) {
@@ -475,13 +488,6 @@ fn leave_sessions_of(room: &mut Room, id: &str) -> Vec<String> {
         room.leave(sid);
     }
     sids
-}
-
-/// Sets `role` on every session of `id` and closes them, so they rejoin with it.
-fn close_sessions_of(room: &mut Room, id: &str, why: &'static str) {
-    for sid in leave_sessions_of(room, id) {
-        room.out.push(Out::End(sid, why));
-    }
 }
 
 /// Registers the family, attaches the room to `backend`, starts the pump and loads an existing
@@ -597,6 +603,7 @@ fn create(rooms: &Handle, backend: &Backend, call: &Call) -> Result<Value, RpcEr
                 name: person.name.clone(),
                 role: Role::Admin,
                 since: now,
+                chosen: true,
             },
         );
         let meta = Meta {
@@ -670,6 +677,11 @@ fn join(rooms: &Handle, backend: &Backend, call: &Call) -> Result<Value, RpcErro
                 },
                 now,
             );
+            // An agent never holds more than the channel of the person it acts for.
+            let channel = room
+                .participants
+                .get(call.session.id())
+                .map_or_else(|| call.rights.clone(), |p| p.channel.clone());
             room.leave(call.session.id());
             room.enter(
                 call.session.clone(),
@@ -679,6 +691,7 @@ fn join(rooms: &Handle, backend: &Backend, call: &Call) -> Result<Value, RpcErro
                     link: admission.link.clone(),
                     expires: admission.expires,
                 },
+                &channel,
             );
             Ok(())
         })?;
@@ -762,33 +775,29 @@ fn revoke_link(rooms: &Handle, backend: &Backend, call: &Call) -> Result<Value, 
     Ok(json!({ "revoked": done }))
 }
 
-fn set_role(rooms: &Handle, backend: &Backend, call: &Call) -> Result<Value, RpcError> {
-    let target = str_of(&call.params, "person")?;
-    let role = parse_role(&call.params["role"])?
-        .ok_or_else(|| RpcError::new(ErrorCode::Invalid, "`role` is missing"))?;
-    rooms.with(|room| {
-        room.need(call.session.id(), Role::Admin)?;
-        room.meta.access.set_role(target, role)?;
-        room.save_meta();
-        close_sessions_of(room, target, "role changed");
-        Ok(())
-    })?;
-    rooms.flush(backend);
-    Ok(json!({ "person": target, "role": role.name() }))
-}
-
-/// A removal is on disk before it is final, in a write of its own that does not wait for the
-/// pump's flush; the person's sessions end the moment it returns. A removal that cannot be saved
-/// is refused and changes nothing, so a restart never brings a removed person back.
-fn remove(rooms: &Handle, backend: &Backend, call: &Call) -> Result<Value, RpcError> {
-    let target = str_of(&call.params, "person")?;
+/// Changes the member `target` as an admin asked: on disk before it is final, in a write of its own
+/// that does not wait for the pump's flush; the person's sessions, and those of their agents, are
+/// out of the room when the lock is released and ended when this returns. A change that cannot be
+/// saved is refused with `kept` and changes nothing, so a restart never brings back what an admin
+/// took. `change` returns `None` when there is nothing to change.
+fn change_member(
+    rooms: &Handle,
+    backend: &Backend,
+    call: &Call,
+    target: &str,
+    why: &str,
+    kept: &str,
+    change: impl FnOnce(&mut Room) -> Result<Option<String>, RpcError>,
+) -> Result<(), RpcError> {
     let ended = {
         let mut inner = rooms.lock();
         let dir = inner.files.as_ref().map(|f| f.dir.clone());
         let room = inner.room.as_mut().ok_or_else(no_room)?;
         room.need(call.session.id(), Role::Admin)?;
         let before = room.meta.access.clone();
-        room.meta.access.remove(target)?;
+        let Some(audit) = change(room)? else {
+            return Ok(());
+        };
         let saved = match (room.meta_snapshot(), dir) {
             (None, _) => Err("the room's data could not be serialised".to_owned()),
             (Some((generation, text)), Some(dir)) => {
@@ -804,17 +813,87 @@ fn remove(rooms: &Handle, backend: &Backend, call: &Call) -> Result<Value, RpcEr
         };
         if let Err(e) = saved {
             room.meta.access = before;
-            return Err(RpcError::new(
-                ErrorCode::Internal,
-                format!("the removal could not be saved, so {target} stays a member: {e}"),
-            ));
+            return Err(RpcError::new(ErrorCode::Internal, format!("{kept}: {e}")));
         }
+        let _ = call.capability.set(audit);
         leave_sessions_of(room, target)
     };
     rooms.wake.notify_all();
     for sid in ended {
-        backend.end_session_now(&sid, "removed");
+        backend.end_session_now(&sid, why);
     }
+    Ok(())
+}
+
+/// `SPEC-0323` v23 behaviours 97 to 100.
+fn set_role(rooms: &Handle, backend: &Backend, call: &Call) -> Result<Value, RpcError> {
+    let target = str_of(&call.params, "person")?;
+    let role = parse_role(&call.params["role"])?
+        .ok_or_else(|| RpcError::new(ErrorCode::Invalid, "`role` is missing"))?;
+    let kept = format!("the change could not be saved, so {target} keeps the role");
+    change_member(
+        rooms,
+        backend,
+        call,
+        target,
+        "role changed",
+        &kept,
+        |room| {
+            let old = room
+                .meta
+                .access
+                .role(target)
+                .ok_or_else(|| invalid(format!("{target} is not a member")))?;
+            let mut here = room
+                .participants
+                .values()
+                .filter(|p| p.person.id == target)
+                .peekable();
+            if role >= Role::Runner {
+                if here.peek().is_none() {
+                    return Err(invalid(format!(
+                        "{target} is not in the room now; {} is given only to a person who is here",
+                        role.name()
+                    )));
+                }
+                let missing: Vec<&str> = role
+                    .rights()
+                    .into_iter()
+                    .filter(|r| here.clone().any(|p| !p.channel.contains(r)))
+                    .map(Right::name)
+                    .collect();
+                if !missing.is_empty() {
+                    return Err(not_granted(format!(
+                        "{target} connects without the rights {} that {} needs",
+                        missing.join(", "),
+                        role.name()
+                    ))
+                    .hint(if target.starts_with(crate::backend::SIGNED_IN) {
+                        crate::backend::NEEDS_PASSKEY
+                    } else {
+                        "give the device these rights on the host first"
+                    }));
+                }
+            }
+            if old == role && here.all(|p| p.role == role) {
+                return Ok(None);
+            }
+            room.meta.access.set_role(target, role)?;
+            Ok(Some(format!("role {} -> {}", old.name(), role.name())))
+        },
+    )?;
+    Ok(json!({ "person": target, "role": role.name() }))
+}
+
+/// Behaviour 16: the person's sessions end and no link brings them back.
+fn remove(rooms: &Handle, backend: &Backend, call: &Call) -> Result<Value, RpcError> {
+    let target = str_of(&call.params, "person")?;
+    let kept = format!("the removal could not be saved, so {target} stays a member");
+    change_member(rooms, backend, call, target, "removed", &kept, |room| {
+        let old = room.meta.access.role(target).map_or("none", Role::name);
+        room.meta.access.remove(target)?;
+        Ok(Some(format!("role {old} -> removed")))
+    })?;
     Ok(json!({ "removed": target }))
 }
 

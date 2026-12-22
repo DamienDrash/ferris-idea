@@ -329,3 +329,110 @@ fn a_passkey_or_person_is_removed_and_the_only_passkey_not_by_accident() {
     assert!(!of("Bob").active);
     assert!(id.remove_person(&bob.id, NOW, &record).is_err());
 }
+
+/// AK-46: administrators are made only with their entry; the last one is neither revoked nor
+/// removed; a removed administrator counts no more; the revoked one's sessions end.
+#[test]
+fn an_administrator_is_named_with_an_entry_and_the_last_one_stays() {
+    let (_dir, id, sessions) = setup();
+    let entries = std::cell::RefCell::new(Vec::new());
+    let of = |name: &str| {
+        let people = id.people().unwrap();
+        let p = people.people.iter().find(|p| p.name.starts_with(name));
+        p.unwrap().clone()
+    };
+    let (ada, bob) = (of("Ada"), of("Bob"));
+    let record = |target: &str, outcome: &str| {
+        let admins = id
+            .people()
+            .unwrap()
+            .people
+            .iter()
+            .filter(|p| p.admin)
+            .count();
+        entries
+            .borrow_mut()
+            .push(format!("{target} {outcome} {admins}"));
+        true
+    };
+    let unwritable = |_: &str, _: &str| false;
+    let last = |r: Result<Person, IdentityError>| {
+        let e = r.unwrap_err();
+        assert!(
+            matches!(&e, IdentityError::Refused(why) if why == LAST_ADMIN),
+            "{e}"
+        );
+    };
+    // Ada is the only one.
+    last(id.set_admin(&ada.id, false, NOW, &record));
+    last(id.remove_person(&ada.id, NOW, &record));
+    assert!(of("Ada").admin && of("Ada").active);
+    assert!(id.set_admin(&bob.id, true, NOW, &unwritable).is_err());
+    assert!(!of("Bob").admin, "nobody becomes one without the entry");
+    assert!(id.set_admin("prs_nobody", true, NOW, &record).is_err());
+    id.set_admin(&bob.id, false, NOW, &record).unwrap();
+    assert!(entries.borrow().is_empty());
+
+    id.set_admin(&bob.id, true, NOW, &record).unwrap();
+    id.set_admin(&bob.id, true, NOW, &record).unwrap();
+    let bob_is = format!("person:{} (Bob Marker)", bob.id);
+    assert_eq!(*entries.borrow(), [format!("{bob_is} ok 1")]);
+    let hers = sessions.create(&ada.id, Method::Owner, NOW).unwrap();
+    id.review_sessions();
+    assert!(sessions.check(&hers, NOW).is_some());
+    id.set_admin(&ada.id, false, NOW, &unwritable).unwrap();
+    assert!(!of("Ada").admin, "taken away also without the entry");
+    id.review_sessions();
+    assert!(sessions.check(&hers, NOW).is_none());
+    last(id.remove_person(&bob.id, NOW, &record));
+    id.set_admin(&ada.id, true, NOW, &record).unwrap();
+    id.remove_person(&bob.id, NOW, &record).unwrap();
+    last(id.set_admin(&ada.id, false, NOW, &record));
+    assert!(id.set_admin(&bob.id, true, NOW, &record).is_err());
+}
+
+/// SPEC-0385 behaviours 19, 28 and 32: an OIDC sign-in stores a new person and creates its session
+/// only after their audit entries; the session is not a strong one.
+#[test]
+fn an_oidc_sign_in_is_recorded_before_its_person_and_session_exist() {
+    use crate::oidc::{ClientAuth, ProviderConfig};
+    let (_dir, id, sessions) = setup();
+    let count = || id.people().unwrap().people.len();
+    let live = || sessions.counts(NOW).values().sum::<usize>();
+    let (before, idle) = (count(), live());
+    let provider = ProviderConfig::new("corp", "https://id.test", "ide", ClientAuth::None);
+    let dee = crate::oidc::Identity {
+        iss: "https://id.test".into(),
+        sub: "42".into(),
+        name: Some("Dee".into()),
+        email: None,
+        email_verified: false,
+        claims: serde_json::Map::new(),
+    };
+    let rules = [Rule::Subjects(vec!["42".into()])];
+    let entries = std::cell::RefCell::new(Vec::new());
+    let record = |who: &Who, action: &str, outcome: &str| {
+        let line = format!("{} {action} {outcome} {} {}", who.name, count(), live());
+        entries.borrow_mut().push(line);
+        true
+    };
+    let sign_in = |rules: &[Rule], record: &dyn Fn(&Who, &str, &str) -> bool| {
+        id.sign_in_oidc(&dee, &provider, rules, NOW, record)
+    };
+
+    assert!(sign_in(&[], &record).is_err());
+    assert!(sign_in(&rules, &|_, _, _| false).is_err());
+    assert!(entries.borrow().is_empty());
+    assert_eq!((count(), live()), (before, idle));
+    // The person's entry is written, the sign-in's is not: no session.
+    assert!(sign_in(&rules, &|_, action, _| action == "person.add").is_err());
+    assert_eq!((count(), live()), (before + 1, idle));
+
+    let (who, cookie) = sign_in(&rules, &record).unwrap();
+    let line = format!("Dee signin.oidc ok {} {idle}", before + 1);
+    assert_eq!(*entries.borrow(), [line]);
+    let session = sessions.check(&cookie, NOW).unwrap();
+    assert_eq!(session.person, who.id);
+    assert_eq!(session.method, Method::Oidc("corp".into()));
+    assert!(!session.strong(NOW));
+}

@@ -45,6 +45,60 @@ fn typescript_hint_settings() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// Every server Ferris IDEA knows.
+fn all_programs() -> Vec<&'static str> {
+    let mut all = vec![ANGULAR.program];
+    for language in LanguageId::ALL {
+        all.extend(candidates(language).iter().map(|c| c.program));
+    }
+    all.sort_unstable();
+    all.dedup();
+    all
+}
+
+/// SPEC-0278 v7 AK-5: the servers that start in safe mode are exactly these; every other one of
+/// the registry has its reason, and one nobody has checked does not start.
+#[test]
+fn only_checked_servers_start_in_safe_mode() {
+    let starting: Vec<&str> = all_programs()
+        .into_iter()
+        .filter(|p| safe_mode(p).0 != SafeMode::NotStarted)
+        .collect();
+    assert_eq!(
+        starting,
+        [
+            "bash-language-server",
+            "clangd",
+            "docker-langserver",
+            "gopls",
+            "intelephense",
+            "lemminx",
+            "marksman",
+            "pyright-langserver",
+            "taplo",
+            "tsc",
+            "typescript-language-server",
+            "vscode-css-language-server",
+            "vscode-html-language-server",
+            "vscode-json-language-server",
+            "vtsls",
+            "yaml-language-server",
+        ]
+    );
+    let unknown = safe_mode("a-server-added-later");
+    assert_eq!(unknown.0, SafeMode::NotStarted);
+    for program in all_programs() {
+        let (mode, why) = safe_mode(program);
+        assert_eq!(mode == SafeMode::NotStarted, why.is_some(), "{program}");
+        assert_ne!(
+            why, unknown.1,
+            "{program} is not in the list of checked servers"
+        );
+    }
+}
+
+/// SPEC-0278 v7 AK-5: with every server installed, each language gets one that may start or the
+/// reason, also when somebody else built the server to start.
 #[test]
 fn servers_in_safe_mode() {
     let base = std::env::temp_dir().join(format!("ferris-idea-safe-srv-{}", std::process::id()));
@@ -53,127 +107,176 @@ fn servers_in_safe_mode() {
     std::fs::create_dir_all(&bin).unwrap();
     std::fs::create_dir_all(&root).unwrap();
     let path = std::env::join_paths([&bin]).unwrap();
-
-    // rust-analyzer: no build scripts, proc macros or check, also when it asks for settings.
-    program(&bin, "rust-analyzer");
-    let full = resolve_for_mode(&path, LanguageId::Rust, &root, false).unwrap();
-    assert!(!full.safe);
-    // SPEC-0292 v8 behaviour 11: reference lenses in both modes, nothing of safe mode in full.
-    let o = full.initialization_options(std::path::Path::new("/nonexistent"));
-    assert_eq!(o["lens"]["references"]["adt"]["enable"], true);
-    assert!(o["procMacro"].is_null() && o["cargo"].is_null(), "{o}");
-    assert_eq!(full.settings(&root)["rust-analyzer"], o);
-    let safe = resolve_for_mode(&path, LanguageId::Rust, &root, true).unwrap();
-    assert!(safe.safe);
-    let o = safe.initialization_options(std::path::Path::new("/nonexistent"));
-    assert_eq!(o["cargo"]["buildScripts"]["enable"], false);
-    assert_eq!(o["procMacro"]["enable"], false);
-    assert_eq!(o["checkOnSave"], false);
-    assert_eq!(o["lens"]["references"]["method"]["enable"], true);
-    assert_eq!(safe.settings(&root)["rust-analyzer"], o);
-    assert_eq!(serde_json::to_value(&safe).unwrap()["safe_mode"], true);
-
-    // jdtls: no Gradle or Maven import, signature help kept.
-    program(&bin, "jdtls");
-    let j = resolve_for_mode(&path, LanguageId::Java, &root, true).unwrap();
-    let java = &j.initialization_options(std::path::Path::new("/nonexistent"))["settings"]["java"];
-    assert_eq!(java["import"]["gradle"]["enabled"], false);
-    assert_eq!(java["import"]["maven"]["enabled"], false);
-    assert_eq!(java["signatureHelp"]["enabled"], true);
-    assert!(java["project"].is_null(), "no roots without Java files");
-    // Inferred source roots, in safe mode and without it (`SPEC-0042` v8 behaviour 17).
-    std::fs::create_dir_all(root.join("src/main/java")).unwrap();
-    let full = resolve_for_mode(&path, LanguageId::Java, &root, false).unwrap();
-    for r in [&j, &full] {
-        // SPEC-0048 v5 behaviour 13: no Eclipse files in the project.
-        assert_eq!(
-            r.initialization_options(&root)["settings"]["java"]["import"]["generatesMetadataFilesAtProjectRoot"],
-            false
-        );
-        assert_eq!(
-            r.initialization_options(&root)["settings"]["java"]["project"]["sourcePaths"],
-            serde_json::json!(["src/main/java"])
-        );
+    for name in all_programs() {
+        if !matches!(name, "typescript-language-server" | "tsc" | "vtsls") {
+            program(&bin, name);
+        }
     }
-
-    // Servers that would run project code are skipped with the reason.
-    program(&bin, "kotlin-language-server");
-    let err = resolve_for_mode(&path, LanguageId::Kotlin, &root, true)
-        .unwrap_err()
-        .to_string();
+    let why = |language| {
+        resolve_for_mode(&path, language, &root, true)
+            .unwrap_err()
+            .to_string()
+    };
+    for (language, name) in [
+        (LanguageId::Rust, "rust-analyzer"),
+        (LanguageId::Java, "jdtls"),
+        (LanguageId::Kotlin, "kotlin-language-server"),
+        (LanguageId::Groovy, "groovy-language-server"),
+        (LanguageId::Vue, "vue-language-server"),
+        (LanguageId::Svelte, "svelteserver"),
+        (LanguageId::Ruby, "solargraph"),
+        (LanguageId::Scala, "metals"),
+        (LanguageId::Swift, "sourcekit-lsp"),
+        (LanguageId::Lua, "lua-language-server"),
+        (LanguageId::R, "R"),
+    ] {
+        let err = why(language);
+        assert!(
+            err.contains(&format!("{name} is not started in safe mode: ")),
+            "{err}"
+        );
+        assert!(err.contains("(trust the project to use it)"), "{err}");
+        let full = resolve_for_mode(&path, language, &root, false).unwrap();
+        assert!(!full.safe && full.may_run_commands(), "{name}");
+        assert_eq!(full.working_folder(&root), root);
+    }
+    let mut built = resolve_for_mode(&path, LanguageId::Rust, &root, false).unwrap();
+    built.safe = true;
+    let err = built.spawn(&root).err().unwrap().to_string();
     assert!(err.contains("not started in safe mode"), "{err}");
-    assert!(err.contains("Gradle or Maven"), "{err}");
-    assert!(resolve_for_mode(&path, LanguageId::Kotlin, &root, false).is_ok());
 
-    // typescript-language-server without its own TypeScript: not in safe mode; vtsls instead.
-    program(&bin, "typescript-language-server");
-    let err = resolve_for_mode(&path, LanguageId::TypeScript, &root, true)
-        .unwrap_err()
-        .to_string();
-    assert!(err.contains("no TypeScript is installed with it"), "{err}");
-    program(&bin, "vtsls");
-    let ts = resolve_for_mode(&path, LanguageId::TypeScript, &root, true).unwrap();
-    assert_eq!(ts.candidate.program, "vtsls");
-
-    // Angular: probes only the server's own installation.
-    let modules = base.join("node_modules");
-    let ng_bin = modules.join(".bin");
-    std::fs::create_dir_all(&ng_bin).unwrap();
-    program(&ng_bin, "ngserver");
+    // Angular templates go to the HTML server.
     std::fs::write(root.join("angular.json"), "{}").unwrap();
-    let ng_path = std::env::join_paths([&ng_bin]).unwrap();
-    let ng = resolve_for_mode(&ng_path, LanguageId::Html, &root, true).unwrap();
-    let probes = &ng.extra_args[1];
-    assert!(!probes.split(',').any(|p| Path::new(p) == root), "{probes}");
-    let ng = resolve_for_mode(&ng_path, LanguageId::Html, &root, false).unwrap();
+    let html = |safe| resolve_for_mode(&path, LanguageId::Html, &root, safe).unwrap();
+    assert_eq!(html(true).candidate.program, "vscode-html-language-server");
+    let ng = html(false);
+    assert_eq!(ng.candidate.program, "ngserver");
     assert!(ng.extra_args[1].starts_with(&root.display().to_string()));
 
-    // Python: no project interpreter in safe mode.
-    program(&bin, "pyright-langserver");
+    // Python: pyright instead of basedpyright, with a Python outside the project.
     let py = resolve_for_mode(&path, LanguageId::Python, &root, true).unwrap();
+    assert_eq!(py.candidate.program, "pyright-langserver");
     assert_eq!(py.settings(&root), serde_json::json!({"python": {}}));
-
-    // kotlin-language-server: parameter names asked for (SPEC-0291 v5 AK-2d); not started in
-    // safe mode.
-    program(&bin, "kotlin-language-server");
-    let kt = resolve_for_mode(&path, LanguageId::Kotlin, &root, false).unwrap();
-    let hints = &kt.settings(&root)["kotlin"]["inlayHints"];
-    assert_eq!(hints["parameterHints"], true);
-    assert_eq!(hints["typeHints"], false);
-    assert_eq!(hints["chainedHints"], false);
-    assert!(resolve_for_mode(&path, LanguageId::Kotlin, &root, true).is_err());
-
-    // Ruby: never through Bundler, ruby-lsp skipped.
-    let rb = base.join("rb");
-    std::fs::create_dir_all(&rb).unwrap();
-    program(&rb, "bundle");
-    program(&rb, "ruby-lsp");
-    let solargraph = program(&rb, "solargraph");
-    std::fs::write(root.join("Gemfile"), "gem 'ruby-lsp'\n").unwrap();
-    std::fs::write(
-        root.join("Gemfile.lock"),
-        "GEM\n  remote: https://rubygems.org/\n  specs:\n    ruby-lsp (0.20.0)\n\nBUNDLED WITH\n   2.5.22\n",
-    )
-    .unwrap();
-    let search = ferris_idea_core::RubySearch {
-        root: root.clone(),
-        path_var: Some(std::env::join_paths([&rb]).unwrap()),
-        ..Default::default()
-    };
-    assert_eq!(resolve_ruby(&search).unwrap().args()[0], "exec");
-    let r = resolve_ruby_mode(&search, true).unwrap();
+    let python = program(&bin, "python3");
     assert_eq!(
-        (r.command, r.prefix_args.len(), r.safe),
-        (solargraph, 0, true)
+        py.settings(&root)["python"]["pythonPath"],
+        python.display().to_string()
     );
+    assert_eq!(
+        serde_json::to_value(&py).unwrap()["safe_mode"],
+        serde_json::json!(true)
+    );
+
+    // Go: nothing beside the Go command; no command of the server either.
+    let go = resolve_for_mode(&path, LanguageId::Go, &root, true).unwrap();
+    let vars = go.environment();
+    for wanted in [
+        ("CGO_ENABLED", "0"),
+        ("GOTOOLCHAIN", "local"),
+        ("GOPROXY", "off"),
+        ("GOVCS", "*:off"),
+        ("GOFLAGS", "-buildvcs=false"),
+        ("GOPACKAGESDRIVER", "off"),
+    ] {
+        assert!(
+            vars.iter().any(|(k, v)| (*k, v.as_str()) == wanted),
+            "{vars:?}"
+        );
+    }
+    assert!(!go.may_run_commands());
+    let full = resolve_for_mode(&path, LanguageId::Go, &root, false).unwrap();
+    assert!(full.environment().is_empty() && full.may_run_commands());
+
+    // Shell: its tools by full path, or none.
+    let sh = resolve_for_mode(&path, LanguageId::Shell, &root, true).unwrap();
+    let shellcheck = |r: &Resolved| {
+        let vars = r.environment();
+        let found = vars.iter().find(|(k, _)| *k == "SHELLCHECK_PATH");
+        found.map(|(_, v)| v.clone())
+    };
+    assert_eq!(shellcheck(&sh).as_deref(), Some(""));
+    let tool = program(&bin, "shellcheck");
+    assert_eq!(shellcheck(&sh), Some(tool.display().to_string()));
 
     // The overview says what each server does in safe mode.
     let rust = overview()
         .into_iter()
         .find(|l| l.language == "rust")
         .unwrap();
-    assert_eq!(rust.candidates[0].safe_mode, SafeMode::Restricted);
-    assert_eq!(safe_mode("gopls").0, SafeMode::Unchanged);
+    assert_eq!(rust.candidates[0].safe_mode, SafeMode::NotStarted);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// SPEC-0278 v7 AK-5: typescript-language-server starts only with a TypeScript of its own and from
+/// version 3 on; else vtsls does.
+#[test]
+fn typescript_in_safe_mode() {
+    let base = std::env::temp_dir().join(format!("ferris-idea-safe-ts-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let (root, modules) = (base.join("project"), base.join("lib/node_modules"));
+    let server = modules.join("typescript-language-server");
+    for dir in [root.clone(), server.clone(), modules.join("typescript/lib")] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    program(&server, "typescript-language-server");
+    let path = std::env::join_paths([&server]).unwrap();
+    let found = || resolve_for_mode(&path, LanguageId::TypeScript, &root, true);
+    let version = |v: &str| {
+        let text = format!("{{\"version\": \"{v}\"}}");
+        std::fs::write(server.join("package.json"), text).unwrap();
+    };
+    version("5.1.0");
+    let err = found().unwrap_err().to_string();
+    assert!(err.contains("no TypeScript is installed with it"), "{err}");
+    std::fs::write(modules.join("typescript/lib/tsserver.js"), "").unwrap();
+    version("2.3.0");
+    assert!(found().is_err());
+    version("5.1.0");
+    let ts = found().unwrap();
+    assert_eq!(ts.candidate.program, "typescript-language-server");
+    let options = ts.initialization_options(&root);
+    let lib = modules.canonicalize().unwrap().join("typescript/lib");
+    assert_eq!(options["tsserver"]["path"], lib.display().to_string());
+    assert_eq!(options["disableAutomaticTypingAcquisition"], true);
+    std::fs::remove_file(server.join("package.json")).unwrap();
+    program(&server, "vtsls");
+    let ts = found().unwrap();
+    assert_eq!(ts.candidate.program, "vtsls");
+    let settings = ts.settings(&root);
+    assert_eq!(
+        settings["typescript"]["disableAutomaticTypeAcquisition"],
+        true
+    );
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// SPEC-0278 v7 behaviour 9a: neither the search nor the server goes through a relative folder or
+/// one of the project, and the server does not run in the project.
+#[test]
+fn the_search_path_and_folder_in_safe_mode() {
+    let base = std::env::temp_dir().join(format!("ferris-idea-safe-path-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let (bin, root) = (base.join("bin"), base.join("project"));
+    let inside = root.join("tools");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::create_dir_all(&inside).unwrap();
+    std::os::unix::fs::symlink(&inside, base.join("link")).unwrap();
+    program(&inside, "clangd");
+    let dirs = [
+        PathBuf::from("."),
+        inside.clone(),
+        base.join("link"),
+        bin.clone(),
+    ];
+    let path = std::env::join_paths(&dirs).unwrap();
+    assert!(resolve_for_mode(&path, LanguageId::C, &root, true).is_err());
+    let own = program(&bin, "clangd");
+    let safe = resolve_for_mode(&path, LanguageId::C, &root, true).unwrap();
+    assert_eq!(safe.command, own);
+    assert_eq!(safe.path.as_deref(), bin.to_str());
+    assert_eq!(safe.working_folder(&root), Path::new("/"));
+    let full = resolve_for_mode(&path, LanguageId::C, &root, false).unwrap();
+    assert_eq!((full.command, full.path), (inside.join("clangd"), None));
     let _ = std::fs::remove_dir_all(&base);
 }
 
@@ -273,16 +376,109 @@ fn jdtls_gets_the_folders_and_libraries_of_an_idea_project() {
             .map(Vec::len),
         Some(2)
     );
-    // Safe mode: the folders, no libraries.
-    let safe = resolve_for_mode(&path, LanguageId::Java, &root, true).unwrap();
-    let java = &safe.initialization_options_with(&root, Some(repo))["settings"]["java"];
-    assert_eq!(
-        java["project"]["sourcePaths"].as_array().map(Vec::len),
-        Some(3)
-    );
-    assert!(java["project"]["referencedLibraries"].is_null());
+    // Safe mode: jdtls does not start (SPEC-0278 v7 behaviour 9).
+    assert!(resolve_for_mode(&path, LanguageId::Java, &root, true).is_err());
     // A build file wins: neither.
     std::fs::write(root.join("pom.xml"), "<project/>").unwrap();
     assert!(crate::java_roots::referenced_libraries(&root, None).is_empty());
     let _ = std::fs::remove_dir_all(&base);
+}
+
+/// jdtls and kotlin-language-server in a trusted project: no Eclipse files in the project
+/// (`SPEC-0048` v5 behaviour 13), the inferred source roots (`SPEC-0042` v8 behaviour 17), and
+/// parameter names asked for (`SPEC-0291` v5 AK-2d); rust-analyzer's reference lenses (`SPEC-0292`
+/// v8 behaviour 11) and nothing else.
+#[test]
+fn options_in_a_trusted_project() {
+    let base = std::env::temp_dir().join(format!("ferris-idea-full-srv-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let (bin, root) = (base.join("bin"), base.join("project"));
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::create_dir_all(root.join("src/main/java")).unwrap();
+    let path = std::env::join_paths([&bin]).unwrap();
+    for name in ["rust-analyzer", "jdtls", "kotlin-language-server"] {
+        program(&bin, name);
+    }
+    let rust = resolve_for_mode(&path, LanguageId::Rust, &root, false).unwrap();
+    let o = rust.initialization_options(Path::new("/nonexistent"));
+    assert_eq!(o["lens"]["references"]["adt"]["enable"], true);
+    assert_eq!(o["lens"]["references"]["method"]["enable"], true);
+    assert!(o["procMacro"].is_null() && o["cargo"].is_null(), "{o}");
+    assert_eq!(rust.settings(&root)["rust-analyzer"], o);
+    let java = resolve_for_mode(&path, LanguageId::Java, &root, false).unwrap();
+    let o = &java.initialization_options(&root)["settings"]["java"];
+    assert_eq!(o["import"]["generatesMetadataFilesAtProjectRoot"], false);
+    assert_eq!(o["signatureHelp"]["enabled"], true);
+    assert_eq!(
+        o["project"]["sourcePaths"],
+        serde_json::json!(["src/main/java"])
+    );
+    let none = java.initialization_options(Path::new("/nonexistent"));
+    assert!(
+        none["settings"]["java"]["project"].is_null(),
+        "no roots without Java files"
+    );
+    let kt = resolve_for_mode(&path, LanguageId::Kotlin, &root, false).unwrap();
+    let hints = &kt.settings(&root)["kotlin"]["inlayHints"];
+    assert_eq!(hints["parameterHints"], true);
+    assert_eq!(hints["typeHints"], false);
+    assert_eq!(hints["chainedHints"], false);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// Ruby: through Bundler in a trusted project (`SPEC-0185` behaviour 8), not at all in safe mode.
+#[test]
+fn ruby_in_both_modes() {
+    let base = std::env::temp_dir().join(format!("ferris-idea-safe-rb-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let (rb, root) = (base.join("rb"), base.join("project"));
+    std::fs::create_dir_all(&rb).unwrap();
+    std::fs::create_dir_all(&root).unwrap();
+    for name in ["bundle", "ruby-lsp", "solargraph"] {
+        program(&rb, name);
+    }
+    std::fs::write(root.join("Gemfile"), "gem 'ruby-lsp'\n").unwrap();
+    std::fs::write(
+        root.join("Gemfile.lock"),
+        "GEM\n  remote: https://rubygems.org/\n  specs:\n    ruby-lsp (0.20.0)\n\nBUNDLED WITH\n   2.5.22\n",
+    )
+    .unwrap();
+    let search = ferris_idea_core::RubySearch {
+        root: root.clone(),
+        path_var: Some(std::env::join_paths([&rb]).unwrap()),
+        ..Default::default()
+    };
+    assert_eq!(resolve_ruby(&search).unwrap().args()[0], "exec");
+    let err = resolve_ruby_mode(&search, true).unwrap_err().to_string();
+    assert!(
+        err.contains("ruby-lsp is not started in safe mode"),
+        "{err}"
+    );
+    assert!(
+        err.contains("solargraph is not started in safe mode"),
+        "{err}"
+    );
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// SPEC-0278 v7 behaviour 9b: a code action whose server may not carry out commands is refused
+/// before the server hears of it.
+#[tokio::test(start_paused = true)]
+async fn a_command_is_refused_in_safe_mode() {
+    let (client_out, server_in) = tokio::io::duplex(1 << 16);
+    let (_server_out, client_in) = tokio::io::duplex(1 << 16);
+    let none = None::<tokio::io::DuplexStream>;
+    let client = crate::lsp::LspClient::new(client_in, client_out, none);
+    let mut o = crate::insight::Opened::over(client, Path::new("/p/a.go"), "package a\n");
+    o.may_run_commands = false;
+    let action = serde_json::json!({"title": "Run tests", "command": {"command": "x"}});
+    let err = crate::actions::action_edits(&mut o, &action, "Run tests")
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("not carried out in safe mode"), "{err}");
+    let mut server_in = server_in;
+    let heard = tokio::io::AsyncReadExt::read_u8(&mut server_in);
+    let heard = tokio::time::timeout(std::time::Duration::from_secs(1), heard).await;
+    assert!(heard.is_err(), "the server was asked: {heard:?}");
 }

@@ -178,6 +178,11 @@ fn masked(text: &str) -> String {
     ferris_idea_ai::context::mask_secrets(text).0
 }
 
+/// The name of an agent as stored: masked and cut (`SPEC-0340` behaviour 2).
+pub(crate) fn masked_agent(agent: &str) -> String {
+    masked_meta(None, agent, None, None).agent
+}
+
 /// The metadata as stored: masked and cut (`SPEC-0340` behaviour 2).
 fn masked_meta(
     task: Option<&str>,

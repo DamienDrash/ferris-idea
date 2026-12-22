@@ -288,6 +288,7 @@ struct LocalFolderView: View {
 /// Search in the project's saved files and replace in the files found (behaviour 56).
 struct LocalSearchView: View {
     @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var shell: Shell
     let project: LocalProject
     @State private var query = ""
     @State private var matchCase = false
@@ -362,6 +363,8 @@ struct LocalSearchView: View {
                     paths: paths, query: query, replacement: with, caseSensitive: matchCase)
             })
         else { return }
+        // Open editors of these files show what was written.
+        shell.changedOnDisk(paths)
         await search()
         done = "Replaced \(outcome.replacements) in \(outcome.files) files"
     }

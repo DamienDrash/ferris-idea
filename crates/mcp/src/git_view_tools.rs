@@ -102,7 +102,7 @@ pub struct GitDiffViewArgs {
 #[tool_router(router = git_view_router, vis = "pub(crate)")]
 impl IdeServer {
     #[tool(
-        description = "Git status of the workspace's repository: per path the staged change (HEAD → index) and the unstaged change. Ignored files are not listed. Each path also has its `changelist`: the name of the IDE's changelist the change is in — the active list for a change no list holds yet — and null for an untracked file. Changelists are kept by the IDE in `.ferris-idea/changelists.toml`, not by Git; reading the status writes nothing. See `changelists`. Unstaged: index → working tree; untracked files as added."
+        description = "Git status of the workspace's repository: per path the staged change (HEAD → index) and the unstaged change. Ignored files are not listed. Each path also has its `changelist`: the name of the IDE's changelist the change is in — the active list for a change no list holds yet — and null for an untracked file. Changelists are kept by the IDE in `.ferris-idea/changelists.toml`, not by Git; reading the status writes nothing. See `changelists`. Unstaged: index → working tree; untracked files as added. `staged_state`: `none`, `whole` or `partly` (`git_stage` lists the lines)."
     )]
     pub(crate) async fn git_status(&self) -> Result<CallToolResult, McpError> {
         let repo = self.repo()?;
@@ -117,6 +117,7 @@ impl IdeServer {
             let mut file = serde_json::to_value(s)
                 .map_err(|e| McpError::internal_error(e.to_string(), None))?;
             file["changelist"] = serde_json::json!(lists.list_of(&s.path));
+            file["staged_state"] = serde_json::json!(s.staged_state());
             files.push(file);
         }
         json_result(files)

@@ -106,9 +106,14 @@ fn settings_pages_of_appearance_and_behavior(cx: &mut TestAppContext) {
     keys(cx, "enter");
     assert!(saved(&file).appearance.startup_animation);
 
-    // System Settings: Tab goes there; Space switches each row and saves it (behaviour 2).
-    keys(cx, "tab");
+    // System Settings: Tab goes round and stays on the page (SPEC-0388 behaviour 67), ↓ in the
+    // page list goes there and Enter gives the keys to its rows; Space switches each row and
+    // saves it (behaviour 2).
+    keys(cx, "tab tab");
+    assert_eq!(page(&bench, cx), Page::Appearance);
+    keys(cx, "down");
     assert_eq!(page(&bench, cx), Page::SystemSettings);
+    keys(cx, "enter");
     keys(cx, "space");
     assert!(saved(&file).system.confirm_quit);
     keys(cx, "down space");
@@ -234,12 +239,17 @@ fn settings_pages_of_appearance_and_behavior(cx: &mut TestAppContext) {
     let rows: Vec<&str> =
         view.read_with(cx, |v, _| v.advanced_rows().iter().map(|a| a.key).collect());
     assert_eq!(rows, ["project_view.compact_middle_packages"]);
+    // Enter in the search only goes to the row (SPEC-0388 behaviour 27), Enter there switches it.
+    keys(cx, "enter");
+    assert!(saved(&file).project_view.compact_middle_packages);
     keys(cx, "enter");
     assert!(!saved(&file).project_view.compact_middle_packages);
     keys(cx, "delete");
     assert!(saved(&file).project_view.compact_middle_packages, "reset");
 
-    // A text row is edited in the field: an http address is refused, an https one saved.
+    // A text row is edited in the field: an http address is refused, an https one saved. ⌫ belongs
+    // to the row until Escape gives the keys back to the search (SPEC-0388 behaviour 29).
+    keys(cx, "escape");
     keys(
         cx,
         "backspace backspace backspace backspace backspace backspace backspace backspace",

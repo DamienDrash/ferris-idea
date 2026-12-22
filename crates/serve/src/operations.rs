@@ -241,7 +241,7 @@ pub fn selfhost_cli(args: &[String]) -> ExitCode {
     };
     ferris_idea_core::trust::enforce();
     let _hosts = agent_hosts(&config.organisation, &folders);
-    let set = match crate::workspace_set(&folders, &backend) {
+    let set = match crate::reading_set(&folders, &backend) {
         Ok(set) => set,
         Err(code) => return code,
     };
@@ -259,6 +259,7 @@ pub fn selfhost_cli(args: &[String]) -> ExitCode {
             has_folder: true,
             run_dir,
             identity: crate::identity::opened(),
+            providers: config.providers.clone(),
         },
     )
 }

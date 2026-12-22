@@ -11,13 +11,13 @@ use tokio_rustls::TlsAcceptor;
 
 use super::*;
 
-struct Pki {
-    roots: RootCertStore,
-    chain: Vec<CertificateDer<'static>>,
+pub(crate) struct Pki {
+    pub(crate) roots: RootCertStore,
+    pub(crate) chain: Vec<CertificateDer<'static>>,
     key: Vec<u8>,
 }
 
-fn pki() -> Pki {
+pub(crate) fn pki() -> Pki {
     let ca_key = KeyPair::generate().unwrap();
     let mut ca = CertificateParams::new(Vec::<String>::new()).unwrap();
     ca.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
@@ -37,7 +37,7 @@ fn pki() -> Pki {
     }
 }
 
-fn key(p: &Pki) -> PrivateKeyDer<'static> {
+pub(crate) fn key(p: &Pki) -> PrivateKeyDer<'static> {
     PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(p.key.clone()))
 }
 
@@ -82,14 +82,14 @@ async fn serve_once(
     (port, task)
 }
 
-fn rt() -> tokio::runtime::Runtime {
+pub(crate) fn rt() -> tokio::runtime::Runtime {
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .unwrap()
 }
 
-fn ok(body: &str) -> Vec<u8> {
+pub(crate) fn ok(body: &str) -> Vec<u8> {
     format!(
         "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
         body.len()

@@ -60,6 +60,28 @@ impl SecretRef {
         }
         Err("only a reference: vault:<entry name> or file:<absolute path>".into())
     }
+
+    /// The secret itself, for one use: one line of an owner-only file. The error names no content.
+    /// An entry of the vault opens only for a person at its window (SPEC-0353), so a server
+    /// refuses that reference instead of starting without the secret.
+    pub fn read(&self) -> Result<String, String> {
+        let path = match self {
+            Self::File(path) => path,
+            Self::Vault(_) => {
+                return Err(format!(
+                    "{self}: a server without a window cannot open the vault; \
+                     use file:<absolute path> of an owner-only file"
+                ));
+            }
+        };
+        let text = crate::selfhost::read_file(path).map_err(|m| format!("{self}: {m}"))?;
+        let secret = text.strip_suffix('\n').unwrap_or(&text);
+        let secret = secret.strip_suffix('\r').unwrap_or(secret);
+        if secret.is_empty() || secret.chars().any(char::is_control) {
+            return Err(format!("{self}: must hold the secret on one line"));
+        }
+        Ok(secret.to_owned())
+    }
 }
 
 impl fmt::Display for SecretRef {

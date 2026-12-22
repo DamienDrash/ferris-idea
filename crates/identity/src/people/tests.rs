@@ -248,3 +248,33 @@ fn a_marked_passkey_refuses_every_later_sign_in() {
     assert!(people.sign_in_credential(&[7; 16]).is_err());
     assert!(people.remove_passkey(&id, &[7; 16], NOW).is_err());
 }
+
+/// SPEC-0385 behaviour 28: a rule change takes effect at the next sign-in, also for someone who has
+/// a record; a provider's name is stored without control characters and not longer than 128.
+#[test]
+fn someone_the_rules_no_longer_admit_is_refused() {
+    let (dir, keys) = store();
+    let mut people = People::load(dir.path(), keys).unwrap();
+    let ada = identity("s-ada", "ada@corp.test", true, json!({"groups": ["ide"]}));
+    let group = |value: &str| {
+        [Rule::Claim {
+            name: "groups".into(),
+            value: value.into(),
+        }]
+    };
+    let id = people.admit(&ada, &group("ide"), NOW).unwrap();
+    for rules in [&group("admins")[..], &[]] {
+        let err = people.admit(&ada, rules, NOW + 1).unwrap_err().to_string();
+        assert!(err.contains("no membership rule"), "{err}");
+    }
+    assert_eq!(people.admit(&ada, &group("ide"), NOW + 2).unwrap(), id);
+
+    let mut eve = identity("s-eve", "eve@corp.test", true, json!({"groups": ["ide"]}));
+    eve.name = Some(format!("Eve\n{}", "x".repeat(200)));
+    let id = people.admit(&eve, &group("ide"), NOW).unwrap();
+    let name = &people.get(&id).unwrap().name;
+    assert!(
+        name.starts_with("Evex") && name.chars().count() == 128,
+        "{name}"
+    );
+}

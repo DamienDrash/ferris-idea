@@ -104,6 +104,22 @@ impl DeviceWindow {
             crate::call::Answer::ToolError(why) => Err(why),
         }
     }
+
+    /// Answers a hosted agent's waiting request for the device `caller` (`SPEC-0324` v11 behaviour
+    /// 9c).
+    pub fn answer_agent(
+        &self,
+        root: &Path,
+        caller: &str,
+        id: &str,
+        request: u64,
+        seen: &str,
+        approve: bool,
+    ) -> Result<Value, String> {
+        let server = self.server(root)?;
+        keep_agent_host(root);
+        runtime()?.block_on(server.answer_for_device(caller, id, request, seen, approve))
+    }
 }
 
 /// `{id, rights, changes}` of the capability a tool name or capability id names: the contract a

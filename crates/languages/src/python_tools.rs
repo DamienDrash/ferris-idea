@@ -87,7 +87,7 @@ fn executable(dir: &Path, program: &str) -> Option<PathBuf> {
 }
 
 /// Whether `path` lies in `root` (links resolved where the paths exist).
-fn inside(root: &Path, path: &Path) -> bool {
+pub(crate) fn inside(root: &Path, path: &Path) -> bool {
     let real = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
     real(path).starts_with(real(root)) || path.starts_with(root)
 }

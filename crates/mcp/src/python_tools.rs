@@ -210,6 +210,7 @@ impl IdeServer {
         if let Some(why) = &plan.refused {
             return Err(McpError::invalid_params(why.clone(), None));
         }
+        self.require_trusted()?;
         self.require(ferris_idea_core::Grant::Run).await?;
         let command = plan.command.clone();
         let cwd = root.clone();
@@ -258,6 +259,7 @@ impl IdeServer {
         if args.dry_run.unwrap_or(true) {
             return json_result(serde_json::json!({ "dry_run": true, "would_run": command }));
         }
+        self.require_trusted()?;
         self.require(ferris_idea_core::Grant::Run).await?;
         // The environment and `.ferris-idea/python.toml` are files of the project (SPEC-0053 v8).
         self.require(ferris_idea_core::Grant::Write).await?;

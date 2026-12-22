@@ -769,6 +769,11 @@ pub(crate) async fn action_edits(
         action.get("command").filter(|c| c.is_object()).cloned()
     };
     if let Some(command) = command {
+        if !o.may_run_commands {
+            return Err(LspError::Protocol(format!(
+                "{title} is not carried out in safe mode: the language server could run code of the project (trust the project to use it)"
+            )));
+        }
         o.lsp().take_applied_edits();
         o.ask(
             "workspace/executeCommand",

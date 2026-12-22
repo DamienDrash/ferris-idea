@@ -158,6 +158,11 @@ final class LocalDialogsUITests: XCTestCase {
         bars.name = "shell-search"
         bars.lifetime = .keepAlways
         add(bars)
+        // The open editor shows the replaced text, not the one it had loaded (SPEC-0382 P1).
+        tool("search")
+        let shown = NSPredicate(format: "value CONTAINS %@", "print('bye')")
+        let fresh = expectation(for: shown, evaluatedWith: editor)
+        XCTAssertEqual(XCTWaiter().wait(for: [fresh], timeout: 10), .completed, "the editor still shows the old text")
 
         // Started again, the project still holds what the dialogs made.
         app.terminate()

@@ -84,7 +84,6 @@ internal fun DebugScreen(model: AppModel, project: RemoteProject) {
     }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         Title("Debug")
-        ErrorText(model)
         val d = debug
         if (d == null) {
             OutlinedTextField(

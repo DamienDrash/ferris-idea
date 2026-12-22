@@ -123,6 +123,8 @@ fn write_rights_and_always_for_this_workspace() {
     let p = load_agent_permissions(&file, &ws);
     assert!(p.problem.is_none(), "{:?}", p.problem);
     assert!(p.allows(Grant::VcsWrite) && !p.allows(Grant::Write));
+    // A file written before `vcs-history` existed does not gain it (SPEC-0389 behaviour 63).
+    assert!(!p.allows(Grant::VcsHistory));
 
     let refusal = p.refusal(Grant::Write, &ws);
     assert!(refusal.starts_with("not granted:"), "{refusal}");

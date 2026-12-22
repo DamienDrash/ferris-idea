@@ -20,6 +20,9 @@ use crate::semantics::{Annotated, AxAction, Effect, Role, Semantics};
 use crate::tips::{Tipped, declared};
 use crate::workbench_view::c;
 
+#[path = "debug_view/room.rs"]
+mod room;
+
 /// Results of evaluated expressions kept in the window, newest first.
 const RESULTS: usize = 20;
 
@@ -57,6 +60,11 @@ pub enum DebugViewEvent {
     /// The answer to Quick Evaluate Expression, as the hint below the caret shows it
     /// (`SPEC-0091` v19 behaviour 44).
     Quick(String),
+    /// What the room may do with the host's session of this id: `off`, `read` or `control`
+    /// (`SPEC-0323` v22 behaviour 96).
+    Share(String, &'static str),
+    /// Open this session of another member (`SPEC-0323` v21 behaviour 95).
+    WatchShared(crate::room_debug::SharedDebug),
 }
 
 /// The menus of the Debug window (`SPEC-0091` v11).
@@ -205,6 +213,8 @@ pub struct DebugView {
     console_input: Entity<EditorView>,
     /// Sources built for hot swap whose classes can be reloaded (behaviour 37).
     code_changed: Vec<PathBuf>,
+    /// The room's part (`SPEC-0323` v21).
+    room: room::RoomPart,
 }
 
 impl EventEmitter<DebugViewEvent> for DebugView {}
@@ -270,6 +280,7 @@ impl DebugView {
             console_scroll: gpui::ScrollHandle::new(),
             console_input,
             code_changed: Vec::new(),
+            room: Default::default(),
         }
     }
 
@@ -380,6 +391,8 @@ impl DebugView {
         self.thread_infos.clear();
         self.stack_line = None;
         self.last = Some((name.to_owned(), launch.clone()));
+        self.room.own = None;
+        self.room.watching = false;
         // java-debug hides static fields unless asked; Python shows its class variables (v12
         // behaviour 34).
         if !self.filters_chosen {
@@ -1331,6 +1344,7 @@ impl DebugView {
                     self.add_result(name, result);
                 }
             }
+            Update::HostSession(id) => self.room.own = Some((id, "off")),
             Update::Failed(e) => {
                 if matches!(self.state, DebugState::Starting) {
                     self.end(format!("Cannot debug: {e}"), cx);
@@ -1352,6 +1366,8 @@ impl DebugView {
         }
         self.state = DebugState::Ended(line);
         self.controller = None;
+        self.room.own = None;
+        self.room.watching = false;
         self.set_frames(Vec::new());
         self.threads.clear();
         self.threads_open = false;
@@ -2999,6 +3015,7 @@ impl Render for DebugView {
                     .child(div().flex_1())
                     .child(div().text_color(c(p.ui_muted)).child(status)),
             )
+            .children(self.room_strip(cx))
             // Hot swap: the changed classes can be reloaded (v12 behaviour 37).
             .when(!self.code_changed.is_empty(), |d| {
                 let names: Vec<String> = self

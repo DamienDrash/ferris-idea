@@ -28,15 +28,22 @@ pub struct SignedIn {
     pub rights: Vec<Right>,
     /// The passkey routes; `None` serves none of them.
     pub passkeys: Option<crate::passkey::Passkeys>,
+    /// The identity providers; `None` when none is configured, and then none of their routes.
+    pub oidc: Option<Arc<crate::oidc::Providers>>,
 }
 
 /// The session cookie's value in a `Cookie` header; `None` without one or with more than one,
 /// since two cannot both be ours.
 pub fn session_cookie(header: &str) -> Option<&str> {
+    cookie(header, COOKIE)
+}
+
+/// The value of the cookie `name`, as [`session_cookie`].
+pub(crate) fn cookie<'a>(header: &'a str, name: &str) -> Option<&'a str> {
     let mut found = header
         .split(';')
         .filter_map(|pair| pair.trim().split_once('='))
-        .filter(|(name, _)| *name == COOKIE)
+        .filter(|(n, _)| *n == name)
         .map(|(_, value)| value);
     let value = found.next()?;
     (found.next().is_none() && !value.is_empty()).then_some(value)
@@ -59,6 +66,7 @@ impl SignedIn {
             names,
             rights,
             passkeys: Some(passkeys),
+            oidc: None,
         }
     }
 
@@ -97,8 +105,9 @@ impl SignedIn {
     /// Records a refused attempt (behaviour 32): the action it tried and the `reason`, which names
     /// the failed check and never holds a secret. The browser learns only that it was refused.
     pub(crate) fn refused(&self, action: &str, reason: &str, address: &str) {
-        if let Some(p) = &self.passkeys {
-            (p.audit)("system", action, reason, "refused", address);
+        let passkeys = self.passkeys.as_ref().map(|p| &p.audit);
+        if let Some(audit) = passkeys.or(self.oidc.as_ref().map(|o| &o.audit)) {
+            audit("system", action, reason, "refused", address);
         }
     }
 }
@@ -117,6 +126,7 @@ mod tests {
             rights: vec![Right::View, Right::Edit, Right::Run, Right::Ports],
             passkeys: None,
             review: Arc::new(|| {}),
+            oidc: None,
         }
     }
 

@@ -23,8 +23,9 @@ pub const ORGANISATION_DEFAULT_MS: u64 = 24 * HOUR_MS;
 /// The longest lifetime of an organisation link, and of a stored link without an end
 /// (`SPEC-0323` v15 behaviour 77).
 pub const ORGANISATION_MAX_MS: u64 = 30 * 24 * HOUR_MS;
-/// The highest role a link hands out (`SPEC-0323` v15 behaviour 78).
-pub const LINK_ROLE_MAX: Role = Role::Runner;
+/// The highest role a link hands out (`SPEC-0323` v24 behaviour 78): running commands is given to
+/// a person, never to whoever holds a link.
+pub const LINK_ROLE_MAX: Role = Role::Editor;
 
 /// A role in a room, in rising order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -147,6 +148,12 @@ impl Link {
             .unwrap_or_else(|| self.created.saturating_add(ORGANISATION_MAX_MS))
     }
 
+    /// The role it admits with: a `runner` or `admin` link stored by an earlier version hands out
+    /// no more than a new one (`SPEC-0323` v24 behaviour 101).
+    pub fn admits(&self) -> Role {
+        self.role.min(LINK_ROLE_MAX)
+    }
+
     fn usable(&self, now: u64) -> bool {
         !self.revoked && now < self.end()
     }
@@ -231,6 +238,9 @@ pub struct Member {
     pub role: Role,
     /// Unix milliseconds.
     pub since: u64,
+    /// An admin chose the role; no link raises it (`SPEC-0323` v23 behaviour 99).
+    #[serde(default)]
+    pub chosen: bool,
 }
 
 /// A place in the room, decided from the identity, a link and the channel.
@@ -295,7 +305,7 @@ impl Access {
         let role = role.unwrap_or(Role::Viewer);
         if role > LINK_ROLE_MAX {
             return Err(invalid(format!(
-                "a link hands out at most {}; make a member {} with room.set_role",
+                "a link hands out at most {}; an admin makes a person who is in the room {} with room.set_role (MCP: room_set_role)",
                 LINK_ROLE_MAX.name(),
                 role.name()
             )));
@@ -429,13 +439,16 @@ impl Access {
                     expires: l.expires,
                 })
             }
-            (Some(l), held) => {
+            (Some(l), _) => {
                 if !matches!(person.kind, Kind::User | Kind::Device) {
                     return Err(refuse());
                 }
-                // A stored admin link of an earlier version admits as runner (v15 behaviour 78).
-                let given = l.role.min(LINK_ROLE_MAX);
-                let role = held.map_or(given, |r| r.max(given));
+                let given = l.admits();
+                let role = match self.members.get(&person.id) {
+                    Some(m) if m.chosen => m.role,
+                    Some(m) => m.role.max(given),
+                    None => given,
+                };
                 self.members
                     .entry(person.id.clone())
                     .and_modify(|m| m.role = role)
@@ -443,6 +456,7 @@ impl Access {
                         name: person.name.clone(),
                         role,
                         since: now,
+                        chosen: false,
                     });
                 Ok(Admission {
                     person: person.clone(),
@@ -454,7 +468,7 @@ impl Access {
         }
     }
 
-    /// An admin changes a role.
+    /// An admin changes a role; from now on no link raises it.
     pub fn set_role(&mut self, id: &str, role: Role) -> Result<(), RpcError> {
         let lowers_admin = self.role(id) == Some(Role::Admin) && role != Role::Admin;
         if lowers_admin && self.admins() <= 1 {
@@ -465,6 +479,7 @@ impl Access {
             .get_mut(id)
             .ok_or_else(|| invalid(format!("{id} is not a member")))?;
         m.role = role;
+        m.chosen = true;
         Ok(())
     }
 
@@ -486,6 +501,13 @@ impl Access {
             .filter(|m| m.role == Role::Admin)
             .count()
     }
+}
+
+/// What an admin reads before `name` may run commands (`SPEC-0323` v23 behaviour 97).
+pub fn runner_warning(name: &str, host: &str) -> String {
+    format!(
+        "{name} can then run any command on {host} with the project owner's rights: terminals, programs and the debugger."
+    )
 }
 
 /// The role of an agent acting for `owner` (`SPEC-0323` behaviour 23).
@@ -526,6 +548,7 @@ mod tests {
                 name: "owner".into(),
                 role: Role::Admin,
                 since: 0,
+                chosen: true,
             },
         );
         a
@@ -694,9 +717,9 @@ mod tests {
         assert!(a.join(&user("x"), None, &Right::ALL, 3, guest()).is_err());
     }
 
-    /// `SPEC-0323` v15 AK-49.
+    /// `SPEC-0323` v15 AK-49, v24 AK-72.
     #[test]
-    fn every_link_ends_and_none_hands_out_admin() {
+    fn every_link_ends_and_none_hands_out_runner_or_admin() {
         let mut a = with_admin();
         let (l, _) = a.share(None, None, None, "o", 100, rand(1)).unwrap();
         assert_eq!(l.expires, Some(100 + ORGANISATION_DEFAULT_MS));
@@ -711,16 +734,18 @@ mod tests {
             assert_eq!(e.code, ErrorCode::Invalid, "{ttl}");
         }
         for audience in [None, Some(Audience::Anonymous)] {
-            let e = a
-                .share(Some(Role::Admin), audience, None, "o", 100, rand(4))
-                .unwrap_err();
-            assert_eq!(e.code, ErrorCode::Invalid);
-            assert!(e.message.contains("room.set_role"), "{}", e.message);
+            for role in [Role::Runner, Role::Admin] {
+                let e = a
+                    .share(Some(role), audience, None, "o", 100, rand(4))
+                    .unwrap_err();
+                assert_eq!(e.code, ErrorCode::Invalid);
+                assert!(e.message.contains("room_set_role"), "{}", e.message);
+            }
         }
         let (l, _) = a
-            .share(Some(Role::Runner), None, None, "o", 100, rand(5))
+            .share(Some(Role::Editor), None, None, "o", 100, rand(5))
             .unwrap();
-        assert_eq!(l.role, Role::Runner);
+        assert_eq!(l.role, Role::Editor);
         // Links an earlier version stored: without an end, and handing out admin.
         let old = |n: u8, role: Role| {
             let token = hex(&[n; 32]);
@@ -738,13 +763,16 @@ mod tests {
         };
         let (forever, t1) = old(8, Role::Editor);
         let (admin, t2) = old(9, Role::Admin);
-        a.links.extend([forever.clone(), admin]);
+        let (runner, t3) = old(10, Role::Runner);
+        a.links.extend([forever.clone(), admin, runner]);
         assert_eq!(forever.end(), 1_000 + ORGANISATION_MAX_MS);
-        let got = a
-            .join(&user("bob"), Some(&t2), &Right::ALL, 2_000, guest())
-            .unwrap();
-        assert_eq!(got.role, Role::Runner);
-        assert_eq!(a.role("ssh:bob"), Some(Role::Runner));
+        for (name, token) in [("bob", &t2), ("bill", &t3)] {
+            let got = a
+                .join(&user(name), Some(token), &Right::ALL, 2_000, guest())
+                .unwrap();
+            assert_eq!(got.role, Role::Editor, "{name}");
+            assert_eq!(a.role(&format!("ssh:{name}")), Some(Role::Editor));
+        }
         let late = 1_000 + ORGANISATION_MAX_MS;
         assert!(a.link_live("old8", late - 1));
         assert!(!a.link_live("old8", late));

@@ -47,6 +47,16 @@ pub const FERRIS_IDEA_DARK_SCHEME_XML: &str = include_str!("../themes/FerrisIDEA
 pub const FERRIS_IDEA_LIGHT_THEME_JSON: &str = include_str!("../themes/FerrisIDEALight.theme.json");
 /// Editor scheme `Ferris IDEA Light` (parent `Light`).
 pub const FERRIS_IDEA_LIGHT_SCHEME_XML: &str = include_str!("../themes/FerrisIDEALightScheme.xml");
+/// The classic `Darcula` theme (Apache-2.0, unchanged; `SPEC-0060` v16 behaviour 21).
+pub const DARCULA_THEME_JSON: &str = include_str!("../themes/darcula.theme.json");
+/// The `High Contrast` theme over `Darcula` (Apache-2.0, unchanged).
+pub const HIGH_CONTRAST_THEME_JSON: &str = include_str!("../themes/HighContrast.theme.json");
+/// The `High contrast` editor scheme over `Darcula` (Apache-2.0, unchanged).
+pub const HIGH_CONTRAST_SCHEME_XML: &str = include_str!("../themes/highContrastScheme.xml");
+/// The editor scheme of `High Contrast` as Ferris IDEA draws it: `High contrast` with eight
+/// terminal colours of its own (own file, `SPEC-0060` v16 behaviour 21).
+pub const HIGH_CONTRAST_TERMINAL_XML: &str =
+    include_str!("../themes/HighContrastTerminalScheme.xml");
 
 /// The bundled look-and-feel variants.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -65,17 +75,56 @@ pub enum ThemeId {
     /// `Islands Light` with scheme `Islands Light` over `Light`, the reference's default light
     /// theme (`SPEC-0060` v13 behaviour 19).
     IslandsLight,
+    /// The classic `Darcula` with the base scheme `Darcula` (`SPEC-0060` v16 behaviour 21).
+    Darcula,
+    /// `High Contrast` over `Darcula`, with scheme `High contrast` over `Darcula`.
+    HighContrast,
+    /// `Dracula`, an own theme from the Dracula palette (`SPEC-0060` v16 behaviour 21).
+    Dracula,
+    /// `Nord`, an own theme from the Nord palette.
+    Nord,
+    /// `One Dark`, an own theme from a public palette (`SPEC-0060` v16 behaviour 21).
+    OneDark,
+    /// `Solarized Dark`, an own theme from a public palette (`SPEC-0060` v16 behaviour 21).
+    SolarizedDark,
+    /// `Solarized Light`, an own theme from a public palette (`SPEC-0060` v16 behaviour 21).
+    SolarizedLight,
+    /// `Gruvbox Dark`, an own theme from a public palette (`SPEC-0060` v16 behaviour 21).
+    GruvboxDark,
+    /// `Tokyo Night`, an own theme from a public palette (`SPEC-0060` v16 behaviour 21).
+    TokyoNight,
+    /// `Catppuccin Latte`, an own theme from a public palette (`SPEC-0060` v16 behaviour 21).
+    CatppuccinLatte,
+    /// `Catppuccin Mocha`, an own theme from a public palette (`SPEC-0060` v16 behaviour 21).
+    CatppuccinMocha,
+    /// `GitHub Dark`, an own theme from a public palette (`SPEC-0060` v16 behaviour 21).
+    GitHubDark,
+    /// `GitHub Light`, an own theme from a public palette (`SPEC-0060` v16 behaviour 21).
+    GitHubLight,
 }
 
 impl ThemeId {
     /// Every bundled theme, in the order the theme popup lists them; the default comes first.
-    pub const ALL: [ThemeId; 6] = [
+    pub const ALL: [ThemeId; 19] = [
         ThemeId::FerrisIdeaDark,
         ThemeId::FerrisIdeaLight,
         ThemeId::IslandsDark,
         ThemeId::IslandsLight,
         ThemeId::Dark,
         ThemeId::Light,
+        ThemeId::Darcula,
+        ThemeId::HighContrast,
+        ThemeId::CatppuccinLatte,
+        ThemeId::CatppuccinMocha,
+        ThemeId::Dracula,
+        ThemeId::GitHubDark,
+        ThemeId::GitHubLight,
+        ThemeId::GruvboxDark,
+        ThemeId::Nord,
+        ThemeId::OneDark,
+        ThemeId::SolarizedDark,
+        ThemeId::SolarizedLight,
+        ThemeId::TokyoNight,
     ];
 
     /// The theme of a new install, and of an install whose saved choice is missing or unknown
@@ -102,6 +151,19 @@ impl ThemeId {
             ThemeId::Light => "Light",
             ThemeId::IslandsDark => "Islands Dark",
             ThemeId::IslandsLight => "Islands Light",
+            ThemeId::Darcula => "Darcula",
+            ThemeId::HighContrast => "High Contrast",
+            ThemeId::Dracula => "Dracula",
+            ThemeId::Nord => "Nord",
+            ThemeId::OneDark => "One Dark",
+            ThemeId::SolarizedDark => "Solarized Dark",
+            ThemeId::SolarizedLight => "Solarized Light",
+            ThemeId::GruvboxDark => "Gruvbox Dark",
+            ThemeId::TokyoNight => "Tokyo Night",
+            ThemeId::CatppuccinLatte => "Catppuccin Latte",
+            ThemeId::CatppuccinMocha => "Catppuccin Mocha",
+            ThemeId::GitHubDark => "GitHub Dark",
+            ThemeId::GitHubLight => "GitHub Light",
         }
     }
 
@@ -114,11 +176,68 @@ impl ThemeId {
             .find(|t| t.name().eq_ignore_ascii_case(name.trim()))
     }
 
+    /// The theme file and editor scheme of an own theme from a public palette, written in the
+    /// format of the brand themes (`SPEC-0060` v16 behaviour 21); `None` for the other themes.
+    fn palette_files(self) -> Option<(&'static str, &'static str)> {
+        Some(match self {
+            ThemeId::Dracula => (
+                include_str!("../themes/Dracula.theme.json"),
+                include_str!("../themes/DraculaScheme.xml"),
+            ),
+            ThemeId::Nord => (
+                include_str!("../themes/Nord.theme.json"),
+                include_str!("../themes/NordScheme.xml"),
+            ),
+            ThemeId::OneDark => (
+                include_str!("../themes/OneDark.theme.json"),
+                include_str!("../themes/OneDarkScheme.xml"),
+            ),
+            ThemeId::SolarizedDark => (
+                include_str!("../themes/SolarizedDark.theme.json"),
+                include_str!("../themes/SolarizedDarkScheme.xml"),
+            ),
+            ThemeId::SolarizedLight => (
+                include_str!("../themes/SolarizedLight.theme.json"),
+                include_str!("../themes/SolarizedLightScheme.xml"),
+            ),
+            ThemeId::GruvboxDark => (
+                include_str!("../themes/GruvboxDark.theme.json"),
+                include_str!("../themes/GruvboxDarkScheme.xml"),
+            ),
+            ThemeId::TokyoNight => (
+                include_str!("../themes/TokyoNight.theme.json"),
+                include_str!("../themes/TokyoNightScheme.xml"),
+            ),
+            ThemeId::CatppuccinLatte => (
+                include_str!("../themes/CatppuccinLatte.theme.json"),
+                include_str!("../themes/CatppuccinLatteScheme.xml"),
+            ),
+            ThemeId::CatppuccinMocha => (
+                include_str!("../themes/CatppuccinMocha.theme.json"),
+                include_str!("../themes/CatppuccinMochaScheme.xml"),
+            ),
+            ThemeId::GitHubDark => (
+                include_str!("../themes/GitHubDark.theme.json"),
+                include_str!("../themes/GitHubDarkScheme.xml"),
+            ),
+            ThemeId::GitHubLight => (
+                include_str!("../themes/GitHubLight.theme.json"),
+                include_str!("../themes/GitHubLightScheme.xml"),
+            ),
+            _ => return None,
+        })
+    }
+
     /// Whether the theme is dark (icons use their dark variant).
     pub fn is_dark(self) -> bool {
         !matches!(
             self,
-            ThemeId::Light | ThemeId::IslandsLight | ThemeId::FerrisIdeaLight
+            ThemeId::Light
+                | ThemeId::IslandsLight
+                | ThemeId::FerrisIdeaLight
+                | ThemeId::SolarizedLight
+                | ThemeId::CatppuccinLatte
+                | ThemeId::GitHubLight
         )
     }
 }
@@ -475,11 +594,36 @@ impl ColorScheme {
                 Self::bundled_over(ISLANDS_LIGHT_SCHEME_XML, &[LIGHT_SCHEME_XML])
             }
             ThemeId::IslandsDark => Self::bundled_over(ISLANDS_DARK_SCHEME_XML, &[]),
+            ThemeId::Darcula => {
+                let bases = base_schemes();
+                let darcula = bases.iter().find(|s| s.name == "Darcula").cloned();
+                Self::resolve(darcula.expect("bundled base scheme"), &bases)
+                    .expect("bundled parents exist")
+            }
+            // The open scheme with 16 distinguishable terminal colours (v16 behaviour 21).
+            ThemeId::HighContrast => {
+                Self::bundled_over(HIGH_CONTRAST_TERMINAL_XML, &[HIGH_CONTRAST_SCHEME_XML])
+            }
             ThemeId::FerrisIdeaDark => {
                 Self::bundled_over(FERRIS_IDEA_DARK_SCHEME_XML, &[ISLANDS_DARK_SCHEME_XML])
             }
             ThemeId::FerrisIdeaLight => {
                 Self::bundled_over(FERRIS_IDEA_LIGHT_SCHEME_XML, &[LIGHT_SCHEME_XML])
+            }
+            // Over `Darcula` or `Default`, both base schemes (v16 behaviour 21).
+            ThemeId::Dracula
+            | ThemeId::Nord
+            | ThemeId::OneDark
+            | ThemeId::SolarizedDark
+            | ThemeId::SolarizedLight
+            | ThemeId::GruvboxDark
+            | ThemeId::TokyoNight
+            | ThemeId::CatppuccinLatte
+            | ThemeId::CatppuccinMocha
+            | ThemeId::GitHubDark
+            | ThemeId::GitHubLight => {
+                let (_, scheme) = id.palette_files().expect("own palette theme");
+                Self::bundled_over(scheme, &[])
             }
         }
     }
@@ -761,13 +905,29 @@ pub struct UiTheme {
 
 /// Whether `value` is written as a colour (`#…`) without being one.
 fn malformed_colour(value: &str) -> bool {
-    value
-        .strip_prefix('#')
-        .is_some_and(|h| !matches!(h.len(), 6 | 8) || !h.bytes().all(|b| b.is_ascii_hexdigit()))
+    value.strip_prefix('#').is_some_and(|h| {
+        !matches!(h.len(), 3 | 4 | 6 | 8) || !h.bytes().all(|b| b.is_ascii_hexdigit())
+    })
 }
 
 fn flatten(prefix: &str, v: &serde_json::Value, out: &mut BTreeMap<String, String>) {
     match v {
+        // A value per operating system (`{"os.default": …, "os.windows": …}`): this system's, else
+        // the default (`SPEC-0060` v16 behaviour 21).
+        serde_json::Value::Object(map)
+            if !map.is_empty() && map.keys().all(|k| k.starts_with("os.")) =>
+        {
+            let own = if cfg!(target_os = "macos") {
+                "os.mac"
+            } else if cfg!(windows) {
+                "os.windows"
+            } else {
+                "os.linux"
+            };
+            if let Some(v) = map.get(own).or_else(|| map.get("os.default")) {
+                flatten(prefix, v, out);
+            }
+        }
         serde_json::Value::Object(map) => {
             for (k, v) in map {
                 let key = if prefix.is_empty() {
@@ -870,6 +1030,11 @@ impl UiTheme {
                     .expect("bundled theme parses");
                 Self::with_parent(ISLANDS_LIGHT_THEME_JSON, &header).expect("bundled theme parses")
             }
+            ThemeId::Darcula => Self::parse(DARCULA_THEME_JSON).expect("bundled theme parses"),
+            ThemeId::HighContrast => {
+                Self::with_parent(HIGH_CONTRAST_THEME_JSON, &Self::for_theme(ThemeId::Darcula))
+                    .expect("bundled theme parses")
+            }
             ThemeId::FerrisIdeaDark => Self::with_parent(
                 FERRIS_IDEA_DARK_THEME_JSON,
                 &Self::for_theme(ThemeId::IslandsDark),
@@ -880,6 +1045,26 @@ impl UiTheme {
                 &Self::for_theme(ThemeId::IslandsLight),
             )
             .expect("bundled theme parses"),
+            // Over `Islands Dark` or `Islands Light` (v16 behaviour 21).
+            ThemeId::Dracula
+            | ThemeId::Nord
+            | ThemeId::OneDark
+            | ThemeId::SolarizedDark
+            | ThemeId::SolarizedLight
+            | ThemeId::GruvboxDark
+            | ThemeId::TokyoNight
+            | ThemeId::CatppuccinLatte
+            | ThemeId::CatppuccinMocha
+            | ThemeId::GitHubDark
+            | ThemeId::GitHubLight => {
+                let (theme, _) = id.palette_files().expect("own palette theme");
+                let parent = if id.is_dark() {
+                    ThemeId::IslandsDark
+                } else {
+                    ThemeId::IslandsLight
+                };
+                Self::with_parent(theme, &Self::for_theme(parent)).expect("bundled theme parses")
+            }
         }
     }
 
@@ -895,6 +1080,15 @@ impl UiTheme {
 
     fn rgba(&self, value: &str, depth: usize) -> Option<Rgba> {
         if let Some(hexs) = value.strip_prefix('#') {
+            // The short forms `#RGB` and `#RGBA` stand for each digit doubled, as in the open
+            // `HighContrast.theme.json` (`SPEC-0060` v16 behaviour 21).
+            let long: String;
+            let hexs = if matches!(hexs.len(), 3 | 4) {
+                long = hexs.chars().flat_map(|c| [c, c]).collect();
+                long.as_str()
+            } else {
+                hexs
+            };
             let n = u32::from_str_radix(hexs, 16).ok()?;
             return match hexs.len() {
                 6 => Some(Rgba { rgb: n, alpha: 255 }),
@@ -2074,5 +2268,124 @@ mod tests {
                 assert_eq!(field, Some(0xc77dbb));
             }
         }
+    }
+
+    /// SPEC-0060 v16 AK-22 (behaviour 21): the catalogue in the popup's order with each theme's
+    /// kind; every name is found again in any case, and a saved name that is no theme gives the
+    /// default.
+    #[test]
+    fn catalogue_names_kinds_and_order() {
+        let listed: Vec<(&str, bool)> = ThemeId::ALL
+            .iter()
+            .map(|t| (t.name(), t.is_dark()))
+            .collect();
+        assert_eq!(
+            listed,
+            [
+                ("Ferris IDEA Dark", true),
+                ("Ferris IDEA Light", false),
+                ("Islands Dark", true),
+                ("Islands Light", false),
+                ("Dark", true),
+                ("Light", false),
+                ("Darcula", true),
+                ("High Contrast", true),
+                ("Catppuccin Latte", false),
+                ("Catppuccin Mocha", true),
+                ("Dracula", true),
+                ("GitHub Dark", true),
+                ("GitHub Light", false),
+                ("Gruvbox Dark", true),
+                ("Nord", true),
+                ("One Dark", true),
+                ("Solarized Dark", true),
+                ("Solarized Light", false),
+                ("Tokyo Night", true),
+            ]
+        );
+        for id in ThemeId::ALL {
+            assert_eq!(ThemeId::from_name(&id.name().to_uppercase()), Some(id));
+            assert_eq!(ThemeId::from_saved(Some(id.name())), id);
+            // The theme file says the same kind.
+            assert_eq!(UiTheme::for_theme(id).dark, id.is_dark(), "{id:?}");
+        }
+        for unknown in ["Monokai", "Solarized", "", "  "] {
+            assert_eq!(ThemeId::from_saved(Some(unknown)), ThemeId::DEFAULT);
+        }
+        assert_eq!(ThemeId::from_saved(None), ThemeId::DEFAULT);
+    }
+
+    /// SPEC-0060 v16 behaviour 21: an own palette theme lies over `Islands Dark` (`Islands Light`)
+    /// and its scheme over `Darcula` (`Default`); the window and the editor take the palette's text.
+    #[test]
+    fn palette_themes_over_islands_and_base_schemes() {
+        for (id, text, background) in [
+            (ThemeId::Dracula, 0xf8f8f2, 0x282a36),
+            (ThemeId::Nord, 0xd8dee9, 0x2e3440),
+            (ThemeId::OneDark, 0xabb2bf, 0x282c34),
+            (ThemeId::SolarizedDark, 0xa2aeae, 0x002b36),
+            (ThemeId::SolarizedLight, 0x4c6066, 0xfdf6e3),
+            (ThemeId::GruvboxDark, 0xebdbb2, 0x282828),
+            (ThemeId::TokyoNight, 0xa9b1d6, 0x1a1b26),
+            (ThemeId::CatppuccinLatte, 0x494c65, 0xeff1f5),
+            (ThemeId::CatppuccinMocha, 0xcdd6f4, 0x1e1e2e),
+            (ThemeId::GitHubDark, 0xe1e4e8, 0x24292e),
+            (ThemeId::GitHubLight, 0x24292e, 0xffffff),
+        ] {
+            let scheme = ColorScheme::for_theme(id);
+            let base = if id.is_dark() { "Darcula" } else { "Default" };
+            assert_eq!(scheme.chain()[..2], [id.name(), base], "{id:?}");
+            assert_eq!(scheme.attributes("TEXT").foreground, Some(text), "{id:?}");
+            assert_eq!(
+                scheme.attributes("TEXT").background,
+                Some(background),
+                "{id:?}"
+            );
+            let ui = UiTheme::for_theme(id);
+            assert_eq!(
+                ui.color("*.foreground").map(|c| c.rgb),
+                Some(text),
+                "{id:?}"
+            );
+            assert!(ui.notes().is_empty() && scheme.notes().is_empty(), "{id:?}");
+        }
+    }
+
+    /// SPEC-0060 v16 behaviour 21: the classics keep their own colours: `Darcula`'s grey panels
+    /// and editor, no islands; `High Contrast` black with white text, over `Darcula`.
+    #[test]
+    fn classics_draw_their_own_colours() {
+        let darcula = UiTheme::for_theme(ThemeId::Darcula);
+        assert_eq!(darcula.color("*.background").map(|c| c.rgb), Some(0x3c3f41));
+        assert_eq!(darcula.color("*.foreground").map(|c| c.rgb), Some(0xbbbbbb));
+        let scheme = ColorScheme::for_theme(ThemeId::Darcula);
+        assert_eq!(scheme.chain(), ["Darcula", "Default"]);
+        assert_eq!(scheme.attributes("TEXT").background, Some(0x2b2b2b));
+        let hc = UiTheme::for_theme(ThemeId::HighContrast);
+        assert_eq!(hc.color("*.background").map(|c| c.rgb), Some(0x000000));
+        assert_eq!(hc.color("*.foreground").map(|c| c.rgb), Some(0xffffff));
+        // Inherited from `Darcula` where `High Contrast` sets nothing.
+        assert_eq!(
+            hc.color("Link.background").map(|c| c.rgb),
+            darcula.color("Link.background").map(|c| c.rgb)
+        );
+        let scheme = ColorScheme::for_theme(ThemeId::HighContrast);
+        // The own terminal colours over the unchanged open scheme.
+        assert_eq!(
+            scheme.chain()[..3],
+            ["High Contrast", "High contrast", "Darcula"]
+        );
+        assert_eq!(
+            scheme.attributes("CONSOLE_DARKGRAY_OUTPUT").foreground,
+            Some(0x999999)
+        );
+        assert_eq!(scheme.attributes("TEXT").background, Some(0x131314));
+        // A short `#777` reads as `#777777`.
+        assert_eq!(
+            hc.color("Code.Inline.borderColor").map(|c| c.rgb),
+            Some(0x777777)
+        );
+        // A value per operating system is read as this system's.
+        assert!(darcula.color("*.selectionBackground").is_some());
     }
 }

@@ -4,10 +4,12 @@
 mod capabilities_stdio;
 mod every_host;
 mod help_cli;
+mod oidc_process;
 mod operations_cli;
 mod people_cli;
 mod relay_serve;
 mod room_stdio;
+mod selfhost_programs;
 mod workspaces_cli;
 mod wss_serve;
 

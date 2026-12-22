@@ -92,7 +92,7 @@ impl SettingsView {
             .gap_2()
             .rounded(px(4.))
             .cursor_pointer()
-            .when(on, |d| d.bg(c(p.tree_selection)))
+            .when(on, |d| d.bg(c(p.tree_selection)).child(self.row_in_view()))
             .when(!on, |d| d.hover(|s| s.bg(c(p.tree_hover))))
             .child(div().flex_none().child(mark.glyph()))
             .child(
@@ -127,6 +127,8 @@ impl SettingsView {
         self.row_chosen = true;
         self.list_keys = true;
         self.list_has_keys = false;
+        self.search_keys = false;
+        self.header_at = None;
         self.query_marked = false;
         window.focus(&self.focus);
     }

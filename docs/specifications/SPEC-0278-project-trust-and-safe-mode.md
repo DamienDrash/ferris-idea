@@ -1,6 +1,10 @@
 # SPEC-0278: Project trust and safe mode
 
-- **Version:** 5 · **Date:** 2026-12-04 (v5: behaviour 1 names the one exception SPEC-0094 v10
+- **Version:** 7 · **Date:** 2026-12-22 (v7: a language server starts in safe mode only when it is
+  known to run nothing of the project, behaviours 9 to 9b, AK-13, AK-14; until v6 rust-analyzer,
+  jdtls, the Vue and Svelte servers and basedpyright started and could run a program the project
+  names); 2026-12-22 (v6: Git starts no program an untrusted repository names,
+  behaviours 5a to 5c, AK-10 to AK-12; until v5 Git worked as in a trusted project); 2026-12-04 (v5: behaviour 1 names the one exception SPEC-0094 v10
   behaviour 14 made on 2026-11-18: a folder New Project has just made is trusted without the question;
   no change of behaviour); 2026-11-19 (v4: after *Don't Open* in the only project window the Welcome window comes, as after the last Close Project, behaviour 2, AK-9; OBS-0102 W1); 2026-11-14 (v3: Trusted Locations under Appearance & Behavior, SPEC-0337 behaviour 1, OBS-0048 S2; v1 2026-11-04; v2: in safe mode agents use no database connection of the project, and revoking trust through MCP needs the right `trust` — security review 2026-11-14, SPEC-0012 v3, SPEC-0053 v8)
 - **Sources:** PO decision 2026-11-04 (PO-STATUS question 20: always ask, as the reference does);
@@ -52,18 +56,38 @@ until then opens it in safe mode: files open and can be edited, nothing of the p
 
 ### Safe mode
 5. **Nothing of the project runs** in an untrusted project:
-   - language servers start without build execution where the server supports it, and do not start
-     where it does not (behaviour 9);
+   - language servers start only when they are known to run nothing of the project (behaviour 9);
    - no build-tool sync: Maven and Gradle dependency resolution (SPEC-0149) is refused;
    - no run configurations, tests, tasks, profiling or debugging (SPEC-0087), no ESLint or Prettier
      from the project's `node_modules`, no package installation into the project's environment;
-   - opening, editing, searching, Git, the terminal and the database tools work as in a trusted
-     project for the person at the window. [PO 2026-11-04, DOC]
+   - opening, editing, searching, the terminal and the database tools work as in a trusted
+     project for the person at the window. [PO 2026-11-04, DOC] v6: Git no longer does; it reads
+     only (behaviours 5a to 5c).
    - v2: agents (MCP clients) use no database connection or store of the project: a connection
      file is a file of the project, and its host, database file, keychain entry, tunnel and
      startup script are whatever the repository says (SPEC-0012 v3 behaviour 12). [rule 12]
    A refused action says why and how to trust: `Safe mode: <root> is not trusted, so Ferris IDEA
    runs none of its code. Trust it with "Trust Project…" in the banner …`. [IMP-0006]
+   **5a. Git reads only (v6).** A repository's own configuration can name programs: content
+   filters, a file system monitor, converters and programs for differences, merge drivers, hooks,
+   helpers for credentials, the `ssh` command, the signing program. In an untrusted project the
+   status, file colours, gutter, differences, annotations, the log, commits and the list of
+   branches are read with the Git library and the describing part of the configuration only
+   (SPEC-0318 v12 behaviour 49), so none of them starts. A file that goes through a content filter
+   (Git LFS) may show as modified, and changes inside a submodule are not shown. What only the
+   `git` executable answers is left out of a view that shows more than that: commits ahead and
+   behind, upstreams, tags and recent branches. [STD, GEN, rule 12]
+   **5b. Git changes nothing (v6).** Everything that starts the `git` executable or changes the
+   repository is refused before anything is written, in the window, over MCP and on a host:
+   commit, stage, roll back, switch, create and other branch actions, merge, rebase, cherry-pick,
+   stash (also its list), tags, undo, fetch, pull, push, remotes, outgoing commits, patches, and
+   agents' worktrees. The refusal says why and how to trust: `Safe mode: <root> is not trusted, so
+   Ferris IDEA only reads its repository …`. The source of merge-conflict events reports nothing.
+   Cloning and New Project are not affected: the new folder has no configuration of its own yet.
+   [STD, rule 12]
+   **5c. The default (v6).** Opening a repository asks for the project's trust itself, and starting
+   `git` needs a repository opened with trust; a new caller gets the reading form without doing
+   anything. A trusted project works as before. [rule 12]
 6. **Remembered per path.** Trusted locations are kept in `trusted-projects.toml` in the user's
    settings folder (SPEC-0053), never in the project, written atomically when they change
    (SPEC-0262). Each entry is a path and whether it was trusted as a project or as a folder; a
@@ -78,21 +102,52 @@ until then opens it in safe mode: files open and can be edited, nothing of the p
    entries (path, project or folder) and whether the current project is trusted and through which
    entry; Delete removes the selected entry. Windows check their trust again when they become
    active, so a removed entry puts its projects back into safe mode. [DOC]
-9. **Language servers in safe mode** (SPEC-0042):
-   - rust-analyzer: build scripts, procedural macros and check on save off (initialization
-     options and `workspace/configuration`);
-   - jdtls: Gradle and Maven import off, build configuration updates disabled;
-   - typescript-language-server: uses the TypeScript installed with the server (`tsserver.path`),
-     never the project's; without one it is not started in safe mode;
-   - Angular language server: probes only its own installation, not the project;
-   - pyright, basedpyright: not given the project's interpreter;
-   - Ruby: never started through `bundle exec`; ruby-lsp not started (it runs Bundler);
-   - not started: kotlin-language-server (runs Gradle or Maven), metals (imports sbt builds),
-     sourcekit-lsp (runs `Package.swift`), lua-language-server (runs workspace plugins), the R
-     language server (reads `.Rprofile`);
-   - all others start as usual (they read files, they run nothing of the project).
-   A server not started says so: `<program> is not started in safe mode: it would run project
-   code …`. The MCP tool `language_servers` reports `safe_mode` per server. [OSS, GEN]
+9. **Language servers in safe mode (v7)** (SPEC-0042). A server starts in an untrusted project only
+   when it is known to run no program, script or module of the project; a server nobody has checked
+   does not start, so one added later stays off until it is in the list below. [rule 12]
+   - **Started, with these limits:**
+     - typescript-language-server: the TypeScript installed with the server (`tsserver.path`), never
+       the project's; from version 3 on, because older ones do not take that setting; no automatic
+       download of type packages. TypeScript loads plugins of a `tsconfig.json` only from its own
+       installation. vtsls (its own TypeScript) and TypeScript 7's `tsc --lsp` (which has no
+       plugins): the same without the download;
+     - pyright: the first Python on the search path of behaviour 9a, never the project's; an
+       environment named in the project's configuration is read, not started;
+     - gopls: the Go command starts no compiler, version control, other Go version, download or
+       package driver (`CGO_ENABLED=0`, `GOVCS=*:off`, `-buildvcs=false`, `GOTOOLCHAIN=local`,
+       `GOPROXY=off`, `GOPACKAGESDRIVER=off`); packages that are not on the machine stay unknown;
+     - bash-language-server: ShellCheck and shfmt only by the full path found under behaviour 9a.
+   - **Started as usual**, because they only read files: clangd (starts a project's compiler only
+     when told with `--query-driver`, which Ferris IDEA never does, and leaves compiler plugins
+     out), intelephense, the HTML, CSS, JSON, YAML and Dockerfile servers, lemminx, marksman, taplo.
+   - **Not started**, with the reason in the message:
+     - rust-analyzer: runs Cargo and rustup, whose settings in the project can name the compiler, a
+       wrapper or a toolchain folder; its own settings file in the project can name programs too;
+     - jdtls: runs annotation processors named in the project's Eclipse settings;
+     - vue-language-server and svelteserver: load plugins and configuration scripts of the project;
+     - Angular language server: older versions run the project's Angular compiler; templates go to
+       the HTML server instead;
+     - basedpyright: starts the interpreter of a `.venv` it finds in the project (pyright is used
+       when it is installed);
+     - pylsp, phpactor, solargraph: their configuration in the project names plugins or programs;
+     - groovy-language-server: its compiler runs code that annotations in the sources name;
+     - kotlin-language-server (Gradle or Maven), metals (sbt), sourcekit-lsp (`Package.swift`),
+       lua-language-server (workspace plugins), the R language server (`.Rprofile`), ruby-lsp
+       (Bundler), as before.
+   Highlighting, folding, structure and search of Ferris IDEA itself work without a server.
+   A server not started says so in the status bar when a file of its language opens, in the answer
+   of what was asked, and over MCP and on a host: `<program> is not started in safe mode: <reason>
+   (trust the project to use it)`; the button is in the banner (behaviour 7). The MCP tool
+   `language_servers` reports `safe_mode` per server, and `selected` is the one that would start in
+   this project. [OSS, DOC, GEN; own checks 2026-12-22 with programs that only leave a mark]
+   **9a. Where a server looks (v7).** In safe mode the search path for a server, and the one the
+   server gets, has no relative folder and none inside the project, and the server's working folder
+   is the root of the file system (Windows: the system folder), not the project: programs, modules
+   and version files a tool looks up in its working folder are not the project's. The project is
+   given to the server as its workspace. [GEN, rule 12]
+   **9b. Commands of a server (v7).** A code action that has the server carry out a command is
+   refused in safe mode unless the server is one of TypeScript, Python or clangd, whose commands
+   only change text: gopls offers to run tests and generators this way. [OSS, rule 12]
 
 ### Without a window
 10. **Non-interactive trust.** Headless and test runs never ask:
@@ -131,9 +186,9 @@ until then opens it in safe mode: files open and can be edited, nothing of the p
   none (`trust::tests`).
 - **AK-4** Safe mode refuses run configurations, streamed runs and Maven/Gradle resolution with the
   safe-mode message; trusted projects run (`crates/core/tests/trust.rs`).
-- **AK-5** Language servers in safe mode: rust-analyzer and jdtls options, Angular probes, Ruby
-  without `bundle exec`, servers not started in safe mode skipped with the reason
-  (`servers::tests`).
+- **AK-5** Language servers in safe mode (v7): which start, with which limits, and which do not, with
+  the reason; every server of the table is named, an unknown one does not start; Angular templates
+  go to the HTML server; Ruby without `bundle exec` (`servers::safe_mode_tests`).
 - **AK-6** MCP: `project_trust` reports state and findings; `trust_project` dry run without right,
   refusal without `trust` right, trust with it (entry written, log line); `revoke_project_trust`;
   `run_configuration` refused in an untrusted workspace with enforcement on
@@ -147,10 +202,29 @@ until then opens it in safe mode: files open and can be edited, nothing of the p
   Don't Open in the only project window shows the Welcome window, with others open only that
   window goes, without a Welcome window (harness) the app quits. In the window (macOS, window
   check): start with an untrusted project, Don't Open or Escape: the Welcome window appears.
+- **AK-10 (v6, behaviours 5a to 5c)** Over MCP, with a repository whose configuration names a
+  program wherever Git takes one: no Git tool starts one in safe mode, the reading tools answer,
+  the others refuse and name `trust_project`, the working file stays as it is; trusted, the
+  filters run and nothing is refused for its trust (`crates/mcp/tests/it/safe_mode_git.rs`).
+- **AK-11 (v6, behaviours 5a and 5b)** The same in the window: opening, gutter, annotations, a
+  difference, the log, the history, the branches, the push dialog and the branch widget start
+  nothing, and rolling back is refused (`crates/workbench/tests/safe_mode_git.rs`).
+- **AK-12 (v6, behaviour 5b)** What Git carries out with the journal of SPEC-0389 (reset, merge,
+  rebase, cherry-pick, revert, stash, pull), undo and redo are refused in safe mode, start no
+  program the repository names and write nothing, the journal and Git's own folder included
+  (`crates/vcs/tests/it/safe_mode.rs`).
+- **AK-13 (v7, behaviours 9 and 9a)** With projects that name a program or module wherever a server
+  takes one, no installed server runs one in safe mode, and no compiler starts
+  (`crates/languages/tests/safe_mode_servers.rs`).
+- **AK-14 (v7, behaviours 9 to 9b)** Over MCP and on a host in safe mode none of the servers of
+  behaviour 9 that are not started runs, the answer names the reason, `selected` leaves them out,
+  and trusting the project starts them (`crates/mcp/tests/it/safe_mode_servers.rs`; the search path,
+  working folder and refused commands in `servers::safe_mode_tests`).
 
 ## Out of scope
-Git hooks (SPEC-0230) run in trusted and untrusted projects alike: a clone brings no hooks, and the
-hooks folder is not part of the project. Plugins are trusted by the user, not by the project
+v6: Git hooks (SPEC-0230) run in trusted projects only; until v5 they ran in untrusted ones too,
+because a clone brings none, but a project can also come as an archive or a copied folder with its
+`.git`. Plugins are trusted by the user, not by the project
 (SPEC-0126). The terminal is the user's own typing. Adding a trusted location by hand in Settings
 (use the banner or `ferris-idea trust add`). Projects created by Ferris IDEA being trusted automatically
 (Ferris IDEA has no project wizard yet).

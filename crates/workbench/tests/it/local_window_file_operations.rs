@@ -638,6 +638,110 @@ fn a_file_moved_by_someone_else_is_saved_where_its_tab_says(cx: &mut TestAppCont
     done(&dir);
 }
 
+/// SPEC-0317 v26 AK-49: the file moved behind the window's back is saved before the backend heard
+/// of it, and after. Both ask in the same words and write nothing; saving again writes the file
+/// where the tab says.
+#[gpui::test]
+fn a_file_moved_by_someone_else_is_asked_about_in_both_orders(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    for noticed in [false, true] {
+        let dir = scratch(&format!("moved-order-{noticed}"), cx);
+        let root = dir.join("project");
+        let (bench, vcx) = open_window(&dir, true, cx);
+        open_file(&bench, &root.join("a.txt"), vcx);
+        vcx.simulate_input("typed ");
+        vcx.run_until_parked();
+        let live = bench.read_with(vcx, |b, _| b.remote_live()).unwrap();
+        assert!(live.with(|l| l.session().settle(Duration::from_secs(5))));
+        std::fs::rename(root.join("a.txt"), root.join("dir/a.txt")).unwrap();
+        if noticed {
+            wait(vcx, "the backend saw the file go", |_| {
+                live.with(|l| l.session().doc("a.txt").unwrap().disk_changed)
+            });
+        }
+        key(vcx, "cmd-s");
+        wait(vcx, "the save asks", |cx| {
+            status(&bench, cx).contains("save again to overwrite it")
+        });
+        assert!(!root.join("a.txt").exists(), "nothing is written");
+        let modified = |cx: &mut VisualTestContext| {
+            bench.read_with(cx, |b, cx| {
+                b.active_editor_entity().unwrap().read(cx).is_modified()
+            })
+        };
+        assert!(modified(vcx));
+        if noticed {
+            // Longer than a note stands (SPEC-0070 behaviour 4d): the next save overwrites, so
+            // the question is still there.
+            let time = ferris_idea_workbench::status_note_model::NOTE_TIME;
+            let end = std::time::Instant::now() + time + Duration::from_secs(1);
+            while std::time::Instant::now() < end {
+                vcx.executor().advance_clock(Duration::from_millis(500));
+                vcx.run_until_parked();
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            let note = status(&bench, vcx);
+            assert!(note.contains("save again to overwrite it"), "{note:?}");
+        }
+        key(vcx, "cmd-s");
+        wait(vcx, "the second save writes", |cx| {
+            root.join("a.txt").is_file() && !modified(cx)
+        });
+        assert_eq!(read(&root, "a.txt"), "typed alpha\n");
+        assert_eq!(read(&root, "dir/a.txt"), "alpha\n");
+        done(&dir);
+    }
+}
+
+/// SPEC-0317 v26 AK-48: another member moves the open file through the backend. Saved at once, by
+/// a window that has not looked yet, and again afterwards, it is written at its new place without
+/// a question; the tabs follow in both groups, and Undo still reaches the text typed before.
+#[gpui::test]
+fn a_file_moved_by_another_member_is_saved_at_its_new_place(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let dir = scratch("moved-member", cx);
+    let root = dir.join("project");
+    let (bench, vcx) = open_window(&dir, true, cx);
+    open_file(&bench, &root.join("a.txt"), vcx);
+    bench.update_in(vcx, |b, window, cx| {
+        b.menu_action("SplitVertically", window, cx)
+    });
+    vcx.run_until_parked();
+    vcx.simulate_input("typed ");
+    vcx.run_until_parked();
+    let live = bench.read_with(vcx, |b, _| b.remote_live()).unwrap();
+    live.call(
+        "fs.rename",
+        serde_json::json!({"from": "a.txt", "to": "dir/a.txt"}),
+    )
+    .unwrap();
+    key(vcx, "cmd-s");
+    let new = root.join("dir/a.txt");
+    wait(vcx, "the tab follows and is saved", |cx| {
+        read(&root, "dir/a.txt") == "typed alpha\n"
+            && bench.read_with(cx, |b, cx| {
+                b.active_path().as_ref() == Some(&new)
+                    && !b.active_editor_entity().unwrap().read(cx).is_modified()
+            })
+    });
+    let titles = bench.read_with(vcx, |b, _| {
+        let ids = b.group_ids();
+        ids.iter().map(|id| b.group_titles(*id)).collect::<Vec<_>>()
+    });
+    assert_eq!(titles.len(), 2);
+    assert!(titles.iter().all(|t| t.len() == 1), "{titles:?}");
+    edit_and_save(&bench, &root, "dir/a.txt", vcx).unwrap();
+    assert!(!root.join("a.txt").exists(), "nothing at the old place");
+    key(vcx, "cmd-z");
+    key(vcx, "cmd-z");
+    let shown = bench.read_with(vcx, |b, cx| {
+        let editor = b.active_editor_entity().unwrap();
+        editor.read(cx).state.buffer.text()
+    });
+    assert_eq!(shown, "alpha\n");
+    done(&dir);
+}
+
 /// A document the backend no longer has open: the save says that it failed, and the tab stays
 /// modified.
 #[gpui::test]

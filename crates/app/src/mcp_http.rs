@@ -44,6 +44,7 @@ enum Request {
     Close(Vec<String>, QuitMode, oneshot::Sender<Result<(), String>>),
     Tooltips(oneshot::Sender<TooltipReport>),
     ShowImport(PathBuf, oneshot::Sender<Result<String, String>>),
+    TakeSavedTheme(oneshot::Sender<String>),
     PairRemote(String, String, oneshot::Sender<Result<String, String>>),
     Welcome(
         String,
@@ -167,6 +168,10 @@ impl Window for Bridge {
 
     fn show_import(&self, path: PathBuf, reply: oneshot::Sender<Result<String, String>>) {
         self.push(Request::ShowImport(path, reply));
+    }
+
+    fn take_saved_theme(&self, reply: oneshot::Sender<String>) {
+        self.push(Request::TakeSavedTheme(reply));
     }
 
     fn open_remote_project(
@@ -359,6 +364,18 @@ impl ferris_idea_host::McpBridge for DeviceBridge {
         arguments: serde_json::Value,
     ) -> Result<serde_json::Value, String> {
         Self::window()?.call_as(root, caller, tool, arguments)
+    }
+
+    fn answer_agent(
+        &self,
+        root: &Path,
+        caller: &str,
+        id: &str,
+        request: u64,
+        seen: &str,
+        approve: bool,
+    ) -> Result<serde_json::Value, String> {
+        Self::window()?.answer_agent(root, caller, id, request, seen, approve)
     }
 
     fn capability(&self, name: &str) -> Option<serde_json::Value> {
@@ -650,6 +667,11 @@ fn handle(request: Request, asking: Arc<std::sync::atomic::AtomicBool>, cx: &mut
         // `import_file` with `show` and `ferris-idea open <file>` (SPEC-0303 behaviour 17).
         Request::ShowImport(path, reply) => {
             let _ = reply.send(WorkbenchView::show_import_in_front(&path, cx));
+        }
+        // `themes` with `set` or `sync_with_os` (SPEC-0060 v15.1 behaviour 18).
+        Request::TakeSavedTheme(reply) => {
+            let shown = ferris_idea_workbench::appearance::take_saved_theme(cx);
+            let _ = reply.send(shown.name().to_string());
         }
         // `remote_project_open` opens a project window on the remote project (SPEC-0317 v3
         // behaviour 20).

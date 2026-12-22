@@ -13,6 +13,7 @@ has these files. `<v>` is the version without the `v`.
 |---|---|---|---|
 | `FerrisIDEA-<v>-macos-arm64.dmg` and its `.sha256` | macOS on Apple silicon | the maintainer's Mac: `scripts/release-macos.sh` ([RELEASE_MACOS.md](RELEASE_MACOS.md)) | Developer ID, notarized and stapled |
 | `ferris-idea-<v>-linux-x86_64-unsigned.tar.gz`, `…-aarch64-unsigned.tar.gz` | Linux, glibc 2.39 or later | the Release workflow: `scripts/release-linux.sh --unsigned` | none (see below) |
+| `ferris-idea-serve-<v>-linux-x86_64-unsigned.tar.gz`, `…-aarch64-unsigned.tar.gz` | Linux server for self-hosting, glibc 2.39 or later, no window libraries (SPEC-0354 behaviour 10a) | the same | none |
 | `ferris-idea-<v>-x86_64-unsigned.AppImage`, `…-aarch64-unsigned.AppImage` | the same | the same | none |
 | `ferris-idea-<v>-x86_64-unsigned.AppImage.zsync`, `…-aarch64-unsigned.AppImage.zsync` | update tools for the AppImage (see below) | the same | none |
 | `ferris-idea_<v>_amd64-unsigned.deb`, `…_arm64-unsigned.deb` | Debian 13, Ubuntu 24.04 or later | the same | none |
@@ -99,7 +100,7 @@ the release can change.
    gh workflow run release.yml --repo DamienDrash/ferris-idea --ref vX.Y.Z -f action=finalize -f tag=vX.Y.Z -f publish=true
    ```
 
-   It checks that the draft holds exactly the expected files (the DMG and its `.sha256`, the six
+   It checks that the draft holds exactly the expected files (the DMG and its `.sha256`, the eight
    Linux files and their two `.sha256` lists, the MCP Bundle and its `.sha256`, the provenance
    file), checks every `.sha256` file and the provenance of every file the workflow built, writes
    `SHA256SUMS` over all of them and attests it (`SHA256SUMS.intoto.jsonl`). Without `publish` the

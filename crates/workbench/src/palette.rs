@@ -970,7 +970,7 @@ mod tests {
     /// listed here as they are; a pair that gets worse or a new one fails the test.
     #[test]
     fn contrast_table() {
-        const KNOWN: [(ThemeId, &[&str]); 6] = [
+        const KNOWN: [(ThemeId, &[&str]); 19] = [
             (ThemeId::FerrisIdeaDark, &[]),
             (ThemeId::FerrisIdeaLight, &[]),
             (
@@ -1008,6 +1008,43 @@ mod tests {
                     "syntax `attribute`: 9e880d on ffffff is 3.51 (< 4.5)",
                 ],
             ),
+            (
+                ThemeId::Darcula,
+                &[
+                    "links on islands: 589df6 on 3c3f41 is 3.82 (< 4.5)",
+                    "links on popups: 589df6 on 3c3f41 is 3.82 (< 4.5)",
+                    "text on the accent: bbbbbb on 365880 is 3.82 (< 4.5)",
+                    "UI text on the tree selection: bbbbbb on 2f65ca is 2.85 (< 4.5)",
+                    "UI text on the selected tab: bbbbbb on 4e5254 is 4.11 (< 4.5)",
+                    "UI text on a hovered toolbar button: bbbbbb on 505354 is 4.04 (< 4.5)",
+                    "tooltip shortcut: 919191 on 4b4d4d is 2.70 (< 4.5)",
+                    "editor text on a deleted row: a9b7c6 on 484a4a is 4.37 (< 4.5)",
+                    "editor text on a changed row: a9b7c6 on 385570 is 3.80 (< 4.5)",
+                    "syntax `keyword`: cc7832 on 2b2b2b is 4.25 (< 4.5)",
+                    "syntax `string`: 6a8759 on 2b2b2b is 3.52 (< 4.5)",
+                    "syntax `comment`: 808080 on 2b2b2b is 3.59 (< 4.5)",
+                    "syntax `comment.documentation`: 629755 on 2b2b2b is 4.10 (< 4.5)",
+                    "syntax `string.escape`: cc7832 on 2b2b2b is 4.25 (< 4.5)",
+                    "syntax `property`: 9876aa on 2b2b2b is 3.71 (< 4.5)",
+                    "syntax `constant`: 9876aa on 2b2b2b is 3.71 (< 4.5)",
+                ],
+            ),
+            (
+                ThemeId::HighContrast,
+                &["tooltip shortcut: 919191 on 450073 is 4.44 (< 4.5)"],
+            ),
+            // The own palette themes reach the limits in every pair (v16 behaviour 21).
+            (ThemeId::CatppuccinLatte, &[]),
+            (ThemeId::CatppuccinMocha, &[]),
+            (ThemeId::Dracula, &[]),
+            (ThemeId::GitHubDark, &[]),
+            (ThemeId::GitHubLight, &[]),
+            (ThemeId::GruvboxDark, &[]),
+            (ThemeId::Nord, &[]),
+            (ThemeId::OneDark, &[]),
+            (ThemeId::SolarizedDark, &[]),
+            (ThemeId::SolarizedLight, &[]),
+            (ThemeId::TokyoNight, &[]),
         ];
         for (id, known) in KNOWN {
             let found = violations(id);
@@ -1122,18 +1159,72 @@ mod tests {
         }
     }
 
-    /// SPEC-0060 v10 AK-14: the bundled themes are complete but for two labels the reference's
-    /// classic themes leave out; nothing else is made up.
+    /// SPEC-0060 v16 AK-23 (behaviour 21): in every bundled theme the editor text on the editor
+    /// background and the UI text on islands, the window and popups read at WCAG AA.
+    #[test]
+    fn every_theme_reads_text_at_aa() {
+        use ferris_idea_ui::theme::contrast;
+        for id in ThemeId::ALL {
+            let p = Palette::bundled(id);
+            for (what, fg, bg) in [
+                ("editor text", p.text, p.background),
+                ("UI text on islands", p.ui_text.rgb, p.island.rgb),
+                ("UI text on the window", p.ui_text.rgb, p.window.rgb),
+                ("UI text on popups", p.ui_text.rgb, p.popup.rgb),
+            ] {
+                let ratio = contrast(fg, bg);
+                assert!(
+                    ratio >= TEXT_CONTRAST,
+                    "{id:?}: {what} {fg:06x} on {bg:06x} is {ratio:.2} : 1"
+                );
+            }
+            assert_eq!(p.dark, id.is_dark(), "{id:?}");
+        }
+    }
+
+    /// The keys the classic `Darcula` file leaves out, in the order the palette notes them.
+    const DARCULA_LEAVES_OUT: &[&str] = &[
+        "Label.errorForeground",
+        "Label.successForeground",
+        "EditorTabs.underlinedBorderColor",
+        "*.inactiveForeground",
+        "EditorTabs.underTabsBorderColor",
+        "EditorTabs.hoverBackground",
+        "Tree.hoverBackground",
+        "EditorTabs.underlineColor",
+        "ToolWindow.Button.selectedBackground",
+        "ToolWindow.HeaderTab.underlineColor",
+        "ToolWindow.HeaderTab.inactiveUnderlineColor",
+        "ToolWindow.HeaderTab.hoverInactiveBackground",
+    ];
+
+    /// The notes of a theme whose file leaves out `keys`.
+    fn derived(id: ThemeId, keys: &[&str]) -> Vec<String> {
+        keys.iter()
+            .map(|k| {
+                format!(
+                    "theme `{}`: `{k}` is not set; a colour derived from the theme's background \
+                     and text is used",
+                    id.name()
+                )
+            })
+            .collect()
+    }
+
+    /// SPEC-0060 v10 AK-14: the bundled themes are complete but for the keys the reference's
+    /// older files leave out (a label in `Dark` and `Light`, New UI keys in the classics, v16);
+    /// nothing else is made up.
     #[test]
     fn bundled_themes_note_only_what_their_files_leave_out() {
         for id in ThemeId::ALL {
             let notes = Palette::bundled(id).notes().to_vec();
             let expected: Vec<String> = match id {
-                ThemeId::Dark | ThemeId::Light => vec![format!(
-                    "theme `{}`: `Label.successForeground` is not set; a colour derived from \
-                     the theme's background and text is used",
-                    id.name()
-                )],
+                ThemeId::Dark | ThemeId::Light => derived(id, &["Label.successForeground"]),
+                // The classic file predates these keys of the New UI (measured 2026-12-22).
+                ThemeId::Darcula => derived(id, DARCULA_LEAVES_OUT),
+                ThemeId::HighContrast => {
+                    derived(id, &["EditorTabs.hoverBackground", "Tree.hoverBackground"])
+                }
                 _ => Vec::new(),
             };
             assert_eq!(notes, expected, "{id:?}");

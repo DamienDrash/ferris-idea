@@ -1,6 +1,7 @@
 # SPEC-0326: Mobile core, iOS and Android clients (M17.2, M17.3)
 
-- **Version:** 11 · **Date:** 2026-12-16 (v11: the M17.3 slice SQLite and a SQL console of
+- **Version:** 12 · **Date:** 2026-12-22 (v12: agents from the phone in the core, behaviours 70–75 and
+  AK-64 to AK-68; the views of both apps follow); 2026-12-16 (v11: the M17.3 slice SQLite and a SQL console of
   behaviour 48, behaviours 66–69 and AK-60 to AK-63; v10 2026-12-16: part of the rest of M17.2, behaviours 62–65 and
   AK-57 to AK-59: the host's notices and the problems of the open file on the phone, in both apps;
   v9 2026-12-16: the Android app's screens for the local mode,
@@ -566,11 +567,48 @@ system or is downloaded).
     `selftest_problems.py`, which `scripts/mobile-selftest.py` adds to the project with a bare
     `except:` on line 4. [GEN]
 
+### Agents from the phone (v12)
+
+Every action goes to the paired host, which checks the device's rights (SPEC-0324 behaviours 9a to
+9d). `may_order` and `may_approve` only let the app grey out a button.
+
+70. **Overview.** `RemoteProject.agents()` returns the hosted agents of the project with name, title,
+    state, one sentence, the last message and the number of waiting requests, those that wait for
+    the person first, and the agents that can be started (`kinds`). States: **working**; **waits
+    for you** (a permission request, a question, a sign-in); **done, not looked at** (a turn ended
+    and this phone has not opened the agent since, counted per open project; after the app starts
+    again every ended turn counts as not looked at); **ready**; **failed**; **ended**. An app with
+    several projects open asks each. A message is fetched again only when the agent's output
+    moved. A host without the family `agent` answers that it is too old. [GEN]
+71. **One agent.** `RemoteProject.agent(id, since)` returns the state, the transcript after `since`
+    and every waiting request with title, kind, command, folder, proposed edits, whether it is
+    complete, and its mark `seen`; it marks the agent as looked at. [GEN]
+72. **Orders.** `start_agent(kind, task)`, `tell_agent(id, text)`, `answer_request(id, request, seen,
+    approve)` and `stop_agent(id)`. An answer always carries the mark of the request the app showed.
+    Starting an agent that speaks ACP and giving it the task are two orders: when only the first
+    worked, the outcome says the agent runs without its task. [GEN]
+73. **Not twice, and an unclear outcome is said.** Every order has its own key (SPEC-0324 behaviour
+    9d). Without a connection nothing is sent and the error says so. When the connection ends or
+    times out while an order is under way, the outcome is **unclear**; the core never sends it
+    again by itself, `unclear_orders()` lists it, and a further order for the same agent is refused
+    until `check_order(key)` asked the host: carried out, refused with the reason, still running,
+    or it never arrived — then it will not run later either and may be given again. After a new
+    session on the host (it was started again) the order's fate cannot be asked; the core says so
+    and lets go of it. [GEN]
+74. **Changes.** `agent_changes(id, turn)` returns the files of a turn (the newest without `turn`) with
+    kind, added and removed lines and each file's own diff; a file whose diff is not there says
+    so (binary, or past the host's size limit). [GEN]
+75. **Untrusted text.** Titles, messages, commands, paths and diffs are the agent's words: the core
+    removes control characters and the invisible marks that reorder or hide text, cuts at a
+    length and says when it cut; the app shows them as plain text, never as Markdown or a link. A
+    command or edit the core had to change or cut makes the request incomplete, so it cannot be
+    approved on the phone. [SEC-4; GEN]
+
 ## Not in this slice
 
 A Play Store or App Store build and its signing keys (the project owner's accounts, GO-4; M17.4), an
-x86_64 or 32-bit Android build, agents from the phone (the rest of M17.2, after several projects
-behind one listener), notices while the app is in the background (no push service), problems of
+x86_64 or 32-bit Android build, an agent's sign-in, mode and model, undoing its turn and a session on the
+person's Claude plan from the phone, notices while the app is in the background (no push service), problems of
 files not open in the editor and jumping to a problem's line, a terminal with screen emulation, debugging other kinds than Python and native
 programs, attaching to a process, changing values and evaluating expressions while debugging,
 force push, merge, rebase and stash from the phone, trusting a project from the phone; of the
@@ -709,3 +747,14 @@ keeping a session across an app the system ended (the resume token stays in memo
   before it; a long statement is cancelled and the database stays usable.
 - **AK-63 (v11)** The debug apps in an iOS simulator and an Android emulator run the v11 local
   self-test (behaviour 69).
+- **AK-64 (v12)** The states of behaviour 70 come from the host's words; an ended turn is "not looked
+  at" until the agent is opened. (`agents::ak64_…`; behaviours 70, 71)
+- **AK-65 (v12)** Over a paired connection, an approval carries the mark that was shown; a request
+  changed on the host is not approved and keeps waiting; a device without `run` is refused by the
+  host. (`agents::ak65_…`; behaviour 72)
+- **AK-66 (v12)** A connection cut while an order runs gives "unclear"; the next order for that agent
+  is refused; after reconnecting the check says it was carried out, and the host ran it once.
+  (`agents::ak66_…`; behaviour 73)
+- **AK-67 (v12)** The changes come per file, also without `edit`. (`agents::ak67_…`; behaviour 74)
+- **AK-68 (v12)** Escape sequences and reordering marks never reach the app, and a command that held
+  one cannot be approved. (`agents::ak68_…`; behaviour 75)

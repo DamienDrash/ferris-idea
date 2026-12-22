@@ -21,7 +21,9 @@ use ferris_idea_remote::{
     Workspace,
 };
 use ferris_idea_session::{ErrorCode, RecoveryCopy, RpcError};
-use gpui::{AnyWindowHandle, App, AppContext, Context, Global, Window, div, prelude::*, px};
+use gpui::{
+    AnyWindowHandle, App, AppContext, Context, Entity, Global, Window, div, prelude::*, px,
+};
 use serde_json::{Value, json};
 
 use super::{WorkbenchView, c, status_widget};
@@ -238,6 +240,14 @@ pub fn open_live_window(live: LiveProject, cx: &mut App) -> Result<AnyWindowHand
     Ok(handle.into())
 }
 
+/// A save found the file changed or gone (`SPEC-0317` v26 detail 30): the same words whether the
+/// window had heard of it before or the backend found it while saving.
+fn asks_to_overwrite(id: &str, host: &str) -> String {
+    format!(
+        "{id} changed on {host} since this text was based on it: save again to overwrite it (the host keeps its version in the local history)"
+    )
+}
+
 fn rpc_text(e: &RpcError) -> String {
     e.message.clone()
 }
@@ -380,6 +390,36 @@ impl WorkbenchView {
         {
             r.on_disk.insert(new.to_path_buf());
         }
+    }
+
+    /// The backend moved the open document `from` to `to` for another member (`SPEC-0317` v26
+    /// detail 29): its views follow in every group with their text, undo steps and unsaved changes.
+    fn remote_doc_moved(&mut self, from: &str, to: &str, cx: &mut Context<Self>) {
+        let Some(new) = self.remote_local_path(to) else {
+            return;
+        };
+        let taken = self.editors.contains_key(&new);
+        let Some(r) = self.remote_project.as_mut() else {
+            return;
+        };
+        let old = r.docs.iter().find(|(_, d)| d.sync.doc == from);
+        let Some(old) = old.map(|(p, _)| p.clone()) else {
+            return;
+        };
+        let Some(mut d) = r.docs.remove(&old).filter(|_| !taken) else {
+            // A project room moved it over a deleted file this window still shows: that tab is the
+            // document's now, and this one keeps its text and says so when it is saved.
+            return;
+        };
+        d.sync.doc = to.to_owned();
+        r.docs.insert(new.clone(), d);
+        self.follow_renamed_file(&old, &new, cx);
+        let view = self.editors.get(&new).cloned();
+        for view in view.into_iter().chain(self.twins(&new)) {
+            view.update(cx, |e, cx| e.redetect_language(cx));
+        }
+        self.recent.touch(&new);
+        self.recent.save(&self.root);
     }
 
     /// The document of `from`, whose editor already goes by `to`, becomes the store's document of
@@ -1197,6 +1237,12 @@ impl WorkbenchView {
         let Some(r) = self.remote_project.as_mut() else {
             return;
         };
+        for (from, to) in r.live.take_doc_renames() {
+            self.remote_doc_moved(&from, &to, cx);
+        }
+        let Some(r) = self.remote_project.as_mut() else {
+            return;
+        };
         if let Some(states) = r.live.doc_states() {
             r.states = states;
         }
@@ -1299,6 +1345,16 @@ impl WorkbenchView {
         .detach();
     }
 
+    /// Whether `note` is the question of a save that the next one answers by overwriting: it does
+    /// not go by itself (`SPEC-0317` v26 detail 30).
+    pub(super) fn save_question_stands(&self, note: &str) -> bool {
+        self.remote_project.as_ref().is_some_and(|r| {
+            let host = r.live.host();
+            let mut asked = r.docs.values().filter(|d| d.overwrite);
+            asked.any(|d| asks_to_overwrite(&d.sync.doc, &host) == note)
+        })
+    }
+
     /// ⌘S on a remote document (behaviour 10): saved on the host; a conflict or a host file that
     /// changed since asks for a second save; while disconnected the save waits and says so.
     pub(super) fn remote_save(&mut self, path: &Path, cx: &mut Context<Self>) {
@@ -1322,9 +1378,7 @@ impl WorkbenchView {
         let changed = r.states.get(&id).is_some_and(|s| s.disk_changed) || d.confirm;
         if changed && !d.overwrite {
             d.overwrite = true;
-            self.status = Some(format!(
-                "{id} changed on {host} since this text was based on it: save again to overwrite it (the host keeps its version in the local history)"
-            ));
+            self.status = Some(asks_to_overwrite(&id, &host));
             cx.notify();
             return;
         }
@@ -1333,40 +1387,47 @@ impl WorkbenchView {
         self.status = Some(format!("Saving {id} on {host}…"));
         let task = cx.background_executor().spawn({
             let id = id.clone();
-            async move { live.save(&id, overwrite) }
+            async move { live.save(&id, overwrite).map(|_| live.take_history_gap()) }
         });
-        let local = path.to_path_buf();
+        let asked = path.to_path_buf();
+        let editor = self.editors.get(path).map(gpui::Entity::entity_id);
         cx.spawn(async move |this, cx| {
             let saved = task.await;
             let _ = this.update(cx, |this, cx| {
                 let on_host = saved.is_ok();
+                let plain = matches!(saved, Ok(None));
+                // The file may have moved meanwhile, and its editor with it.
+                let now = |(_, e): &(&PathBuf, &Entity<_>)| Some(e.entity_id()) == editor;
+                let local = this.editors.iter().find(now);
+                let local = local.map_or(asked, |(p, _)| p.clone());
                 let doc = this
                     .remote_project
                     .as_mut()
                     .and_then(|r| r.docs.get_mut(&local));
                 this.status = Some(match saved {
-                    Ok(_) => {
+                    Ok(gap) => {
                         if let Some(d) = doc {
                             d.overwrite = false;
                             d.confirm = false;
                         }
-                        "Saved on host".to_owned()
+                        match gap {
+                            Some(gap) => format!("Not in the local history: {gap}"),
+                            None => "Saved on host".to_owned(),
+                        }
                     }
                     Err(e) if e.code == ErrorCode::Conflict => {
                         if let Some(d) = doc {
                             d.overwrite = true;
                         }
-                        format!(
-                            "{id} changed on {host} since it was loaded: nothing was written. Save again to overwrite it"
-                        )
+                        asks_to_overwrite(&id, &host)
                     }
                     Err(e) if e.code == ErrorCode::Unavailable => e.message,
                     Err(e) => format!("Could not save {id} on {host}: {}", e.message),
                 });
                 let said = this.status.clone();
                 this.remote_sync(&local, cx);
-                if !on_host {
-                    // Why the save failed stays in the status bar.
+                if !plain {
+                    // Why the save or its history entry failed stays in the status bar.
                     this.status = said;
                 }
                 if on_host {
@@ -2351,6 +2412,8 @@ impl WorkbenchView {
                 "room.changed" => self.room_history_changed(),
                 // Another member's run started or ended (`SPEC-0323` v13 behaviour 75).
                 "room.run" => self.room_run_event(&p, cx),
+                // Another member shares a debug session, or stopped (`SPEC-0323` v21).
+                "room.debug" => self.room_debug_event(&p, cx),
                 // The host's workspace set changed (`SPEC-0364` v2 behaviour 24).
                 WORKSPACE_CHANGED => self.remote_load_workspaces(cx),
                 _ => {}

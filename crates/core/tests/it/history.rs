@@ -4,7 +4,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use ferris_idea_core::{
-    COMPACT_AT, FileChange, LocalHistory, MAX_RECORDED_BYTES, MAX_REVISIONS_PER_FILE, RevisionKind,
+    COMPACT_AT, FileChange, HISTORY_DIR, LocalHistory, MAX_RECORDED_BYTES, MAX_REVISIONS_PER_FILE,
+    RevisionKind,
 };
 
 struct Dir(PathBuf);
@@ -265,4 +266,23 @@ fn refresh_sees_other_holders() {
     b.refresh().unwrap();
     assert_eq!(b.revisions("f.txt"), a.revisions("f.txt"));
     assert!(b.revisions("f.txt").len() <= COMPACT_AT);
+}
+
+/// `SPEC-0317/AK-43`: a damaged log names a file outside the history; it is not read.
+#[test]
+fn an_entry_names_only_stored_contents() {
+    let dir = std::env::temp_dir().join(format!("ferris-idea-history-name-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join(HISTORY_DIR)).unwrap();
+    std::fs::write(dir.join("secret"), "secret").unwrap();
+    let entry = r#"{"id":0,"path":"a.txt","time":1,"hash":"../../../secret","kind":"change"}"#;
+    std::fs::write(
+        dir.join(HISTORY_DIR).join("revisions.jsonl"),
+        format!("{entry}\n"),
+    )
+    .unwrap();
+    let history = LocalHistory::open(&dir).unwrap();
+    assert_eq!(history.revisions("a.txt").len(), 1);
+    assert!(history.content("a.txt", 0).is_err());
+    let _ = std::fs::remove_dir_all(dir);
 }

@@ -978,3 +978,85 @@ fn audit_lines_go_to_the_servers_sink_and_not_to_a_plain_file() {
     drop(s);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// `SPEC-0317` v26 AK-48: a file another client moves, then the folder it is in, while its document
+/// is open with unsaved changes. What the first client sends before it hears of the move reaches
+/// the file at its new place.
+#[test]
+fn a_document_follows_a_file_another_client_moves() {
+    let dir = scratch("member-move");
+    let at = |rel: &str| dir.join("project").join(rel);
+    std::fs::create_dir_all(at("sub")).unwrap();
+    std::fs::write(at("a.txt"), "alpha\n").unwrap();
+    std::fs::write(at("held.txt"), "held\n").unwrap();
+    let b = backend(&dir);
+    let recovery = Recovery {
+        dir: dir.join("recovery"),
+        host: "testhost".into(),
+        folder: "p".into(),
+    };
+    let mut mine = open(&b, &dir, Some(recovery));
+    let mut other = open(&b, &dir, None);
+    mine.open_doc("a.txt").unwrap();
+    other.open_doc("a.txt").unwrap();
+    mine.edit("a.txt", &[op(0, 0, "one ")]).unwrap();
+    assert!(mine.settle(Duration::from_secs(5)));
+    assert!(mine.has_recovery("a.txt"));
+
+    other
+        .call("fs.rename", json!({"from": "a.txt", "to": "sub/a.txt"}))
+        .unwrap();
+    // `mine` has read nothing since: it edits and saves by the old name.
+    assert!(mine.doc_renames.is_empty());
+    mine.edit("a.txt", &[op(0, 0, "two ")]).unwrap();
+    mine.save("a.txt", false).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(at("sub/a.txt")).unwrap(),
+        "two one alpha\n"
+    );
+    assert!(!at("a.txt").exists(), "nothing at the old place");
+    let moved = vec![("a.txt".to_owned(), "sub/a.txt".to_owned())];
+    assert_eq!(std::mem::take(&mut mine.doc_renames), moved);
+    let doc = mine.doc("sub/a.txt").unwrap();
+    assert!(!doc.modified && !doc.disk_changed);
+    assert!(!mine.has_recovery("a.txt") && !mine.has_recovery("sub/a.txt"));
+
+    // The folder moves; unsaved text goes along, with its recovery copy, and both clients agree.
+    mine.edit("sub/a.txt", &[op(0, 0, "three ")]).unwrap();
+    assert!(mine.settle(Duration::from_secs(5)));
+    mine.call("fs.rename", json!({"from": "sub", "to": "new"}))
+        .unwrap();
+    for s in [&mut mine, &mut other] {
+        assert!(wait_until(Duration::from_secs(5), || {
+            s.pump(Duration::from_millis(10));
+            s.doc("new/a.txt")
+                .is_some_and(|d| d.doc == "new/a.txt" && d.text() == "three two one alpha\n")
+        }));
+    }
+    assert!(mine.doc("new/a.txt").unwrap().modified);
+    assert!(mine.has_recovery("new/a.txt") && !mine.has_recovery("sub/a.txt"));
+    // The watcher sees the move as well, which is no change of the document.
+    std::thread::sleep(Duration::from_millis(600));
+    other.save("new/a.txt", false).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(at("new/a.txt")).unwrap(),
+        "three two one alpha\n"
+    );
+    assert!(!at("sub").exists());
+
+    // The name of a document that is still open is not free, though its file is gone.
+    mine.open_doc("held.txt").unwrap();
+    std::fs::remove_file(at("held.txt")).unwrap();
+    let e = other
+        .call("fs.rename", json!({"from": "new/a.txt", "to": "held.txt"}))
+        .unwrap_err();
+    assert_eq!(e.code, ErrorCode::Conflict, "{e}");
+    assert!(at("new/a.txt").exists());
+
+    // The old name is a new file's now: it is a document of its own.
+    std::fs::write(at("a.txt"), "again\n").unwrap();
+    assert_eq!(mine.open_doc("a.txt").unwrap().text(), "again\n");
+    mine.close_doc("a.txt").unwrap();
+    assert!(mine.doc("new/a.txt").is_some());
+    let _ = std::fs::remove_dir_all(dir);
+}

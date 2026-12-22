@@ -125,7 +125,9 @@ impl SettingsView {
                 .gap_2()
                 .px_2()
                 .rounded(px(4.))
-                .when(selected, |d| d.bg(c(p.tree_selection_inactive)))
+                .when(selected, |d| {
+                    d.bg(c(p.tree_selection_inactive)).child(self.row_in_view())
+                })
                 .cursor_pointer()
                 .relative()
                 .semantics(

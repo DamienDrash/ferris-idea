@@ -40,7 +40,7 @@ internal fun BranchesPanel(model: AppModel, project: RemoteProject, changed: sus
         changed()
     }
     suspend fun report(work: () -> GitOutcome) {
-        model.run(work)?.let { o ->
+        model.run(work = work)?.let { o ->
             var text = (if (o.ok) "" else "Not done. ") + o.output.ifEmpty { "Done." }
             if (o.conflicts.isNotEmpty()) text += "\nConflicts: ${o.conflicts.joinToString(", ")}"
             result = text

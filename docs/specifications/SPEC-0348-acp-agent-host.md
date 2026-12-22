@@ -291,7 +291,8 @@ it.
     after the turn). An undone turn is marked `undone`, and an output entry says so. [IMP-0548]
 29. The diff of a turn is a unified diff per text file with three lines of context; binary or
     unrecorded files are named only; at most 200 KiB per answer, cut with a mark. [GEN]
-30. `agent_host_changes` takes `id`, `turn` (default the newest kept), `diff` (default false),
+30. `agent_host_changes` takes `id`, `turn` (default the newest kept), `diff` (default false; with
+    `per_file` each file carries its own diff instead of one for the turn, SPEC-0326 behaviour 74),
     `undo` (default false) and `dry_run` (default true) and needs `agents`; it answers the turn's
     prompt (first 80 characters), files, `truncated`, `undone` and the kept turns, the diff when
     asked, and with `undo` what would be put back or the blockers. `undo` with `dry_run: false`

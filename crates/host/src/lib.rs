@@ -15,6 +15,7 @@ use std::time::Duration;
 use ferris_idea_session::{Backend, Call, ErrorCode, Handler, Right, RpcError};
 use serde_json::Value;
 
+mod agents;
 pub mod dap;
 pub mod git;
 pub mod git_ops;
@@ -26,6 +27,7 @@ mod ring;
 pub mod run;
 pub mod search;
 pub mod term;
+pub mod workspace;
 
 pub use mcp::{McpBridge, agent_rights_of, device_grants};
 
@@ -92,6 +94,90 @@ pub fn bind(backend: &Backend, options: HostOptions) {
     mcp::bind_window_ui(backend, &options);
 }
 
+/// The rights that run something by themselves: programs, debug adapters, Git hooks, agents. Only a
+/// session with one of them starts a program of any kind (`SPEC-0318` v12 behaviour 48).
+pub(crate) const PROGRAM_RIGHTS: [Right; 5] = [
+    Right::Run,
+    Right::Debug,
+    Right::VcsWrite,
+    Right::Push,
+    Right::Agents,
+];
+
+/// Whether the call may start a program: the session's rights say so, and the server is not one
+/// that starts none ([`bind_without_programs`]).
+pub(crate) fn may_start_programs(call: &Call) -> bool {
+    call.rights.iter().any(|r| PROGRAM_RIGHTS.contains(r))
+        && call.session.backend_now().is_some_and(|b| !b.is_limited())
+}
+
+/// The methods [`bind_without_programs`] leaves on: they read files, the repository (without the
+/// programs it names) and the room, and start nothing. A method that is not listed is refused, so a
+/// new one is off here until someone has checked it and added it.
+pub const WITHOUT_PROGRAMS: &[&str] = &[
+    "dap.list",
+    "git.base",
+    "git.branches",
+    "git.commit_diff",
+    "git.commits_touching",
+    "git.diff",
+    "git.log",
+    "git.show",
+    "git.status",
+    "git.text_at",
+    "git.worktree_text",
+    "lsp.inspect",
+    "port.list",
+    "room.apply",
+    "room.comment",
+    "room.comments",
+    "room.create",
+    "room.delete_comment",
+    "room.diff",
+    "room.history",
+    "room.join",
+    "room.leave",
+    "room.links",
+    "room.presence",
+    "room.redo",
+    "room.remove",
+    "room.resolve_comment",
+    "room.restore",
+    "room.revoke_link",
+    "room.set_role",
+    "room.share",
+    "room.since",
+    "room.status",
+    "room.undo",
+    "room.version",
+    "run.configs",
+    "run.list",
+    "search.everywhere",
+    "search.excerpt",
+    "search.files",
+    "search.text",
+    "term.list",
+    "workspace.list",
+];
+
+/// Binds the families for a server that holds the projects of several people and has no isolation
+/// between a project's code and itself (`SPEC-0386` v3.6 behaviour 10b): nobody, whatever their
+/// rights and whatever the host trusts, starts a program for a project. Reading stays.
+pub fn bind_without_programs(backend: &Backend) {
+    backend.allow_only(
+        WITHOUT_PROGRAMS,
+        "this server runs no programs for a project until each project has an isolated workspace",
+    );
+    bind(
+        backend,
+        HostOptions {
+            // Else opening a document would start its language server.
+            language_servers: false,
+            ..HostOptions::default()
+        },
+    );
+}
+
 /// A handler from a closure.
 pub(crate) fn handler(
     f: impl Fn(&Call) -> Result<Value, RpcError> + Send + Sync + 'static,
@@ -108,10 +194,14 @@ pub(crate) fn add(
     audit: bool,
     f: impl Fn(&Call) -> Result<Value, RpcError> + Send + Sync + 'static,
 ) {
+    let f = handler(f);
+    if workspace::capture(family, method, right, audit, &f) {
+        return;
+    }
     if audit {
-        backend.register_audited(family, method, right, handler(f));
+        backend.register_audited(family, method, right, f);
     } else {
-        backend.register(family, method, right, handler(f));
+        backend.register(family, method, right, f);
     }
 }
 

@@ -1,6 +1,7 @@
 # SPEC-0042: Language server registry
 
-- **Version:** 29 · **Date:** 2026-12-09 (v29: bash-language-server gets the opened texts again
+- **Version:** 30 · **Date:** 2026-12-22 (v30: which servers start in safe mode is SPEC-0278 v7
+  behaviour 9; jdtls and rust-analyzer no longer do, behaviours 17 and 17a); 2026-12-09 (v29: bash-language-server gets the opened texts again
   only after its background read of the saved files has ended, which its log says and its
   diagnostics do not, behaviour 34, AK-34; found by the server CI, where completion after a
   change lacked the document's function twice); 2026-11-24 (v28: jdtls in a project of the reference IDE without a build
@@ -219,8 +220,8 @@ one — instead of failing with "command not found" in the middle of a feature.
     The search skips hidden folders and `target`, `build`, `out`, `bin` and `node_modules`, and
     stops after 5,000 `.java` files and 20 folder levels. The roots are inferred when the server
     starts (a restart picks up new folders). Nothing is written into the project: no `.project`,
-    `.classpath` or settings file. With a build file nothing changes: jdtls imports the build. In
-    safe mode the same roots are given (reading files runs no project code). [STD, GEN]
+    `.classpath` or settings file. With a build file nothing changes: jdtls imports the build.
+    v30: in safe mode jdtls does not start (SPEC-0278 v7 behaviour 9). [STD, GEN]
 17a. **Projects of the reference IDE (v28):** in a project without a build file that SPEC-0049 reads
     (`.idea` or `.ipr`), the source and test folders its modules declare are the roots, in module
     order, once each — folders below the project that exist, never the project folder itself; only
@@ -231,7 +232,7 @@ one — instead of failing with "command not found" in the middle of a feature.
     which stands for the local Maven repository `~/.m2/repository` when it exists — the path the
     reference uses for libraries it downloads from Maven. Jars outside both, other macros, folders of
     classes and missing files are left out, so a project file cannot hand the server arbitrary files
-    of the machine. In safe mode no libraries are given (the roots are). The libraries count like the
+    of the machine. v30: in safe mode jdtls does not start. The libraries count like the
     roots for the workspace data of behaviour 18: other libraries, renewed data. [OSS, STD, GEN;
     F-004 comparison of 2026-11-24]
 18. **Workspace data of jdtls (v9):** jdtls keeps what it imported for a project in its workspace
@@ -395,8 +396,7 @@ one — instead of failing with "command not found" in the middle of a feature.
     pooled rust-analyzer therefore answers with the last diagnostics published once that check has
     ended — a progress whose token starts with `rust-analyzer/flycheck` — waiting at most the
     request's time limit. When no check has begun within 3 seconds after the server said it was
-    ready (the project is in safe mode, where the check is switched off, or the check is turned
-    off in the project), the diagnostics published so far are the answer. The editor is unchanged:
+    ready (the check is turned off in the project), the diagnostics published so far are the answer. The editor is unchanged:
     it shows every publication as it comes. [OSS, STD]
 28. **A class or an id leads to its rules (v17, OBS-0039 W1):** in an HTML file (`.html`, `.htm`),
     Go to Declaration (SPEC-0071) and the MCP tool `find_symbol_locations` with kind `definition`
@@ -779,7 +779,7 @@ one — instead of failing with "command not found" in the middle of a feature.
   By hand: `ferris-idea call <folder> format_file` on a Rust file of a project whose toolchain has
   rust-analyzer while the default toolchain has not, and the other way round.
 - **AK-24 (v16)** `servers::tests::rustup_proxy_is_asked_in_the_project_folder`: with a rustup
-  stand-in that has the component only in one folder, the server resolves for that folder (also in
+  stand-in that has the component only in one folder, the server resolves for that folder (v30: not in
   safe mode) and not for another; the message names the toolchain, the folder and the command with
   `--toolchain`; rustup was never run without `RUSTUP_AUTO_INSTALL=0`. Headless on this Mac
   (default toolchain without the component, project with `rust-toolchain.toml` naming `stable`):
@@ -970,7 +970,7 @@ one — instead of failing with "command not found" in the middle of a feature.
   `.idea` project gives `sourcePaths` `core/src`, `core/test`, `app/src` (a missing folder left
   out) and `referencedLibraries` with the project library's and the module library's jars and the
   jar below the Maven repository; a missing jar, `$USER_HOME$` and a jar outside the project are
-  left out; without the repository its jar is left out; in safe mode the folders without libraries;
+  left out; without the repository its jar is left out; in safe mode jdtls does not start (v30);
   with a `pom.xml` no libraries.
 
 ## Out of scope

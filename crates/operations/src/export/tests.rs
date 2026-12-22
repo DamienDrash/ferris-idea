@@ -257,3 +257,40 @@ fn verify_refuses_changes_strays_gaps_and_escapes() {
         assert!(e.to_string().contains(why), "{why}: {e}");
     }
 }
+
+/// SPEC-0317 AK-42: a project's program swaps a folder for a link at 40 moments of an export.
+#[test]
+fn a_folder_swapped_for_a_link_never_brings_outside_files_into_an_export() {
+    let data = data_folder();
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (outside, out) = (dir.path().join("outside"), dir.path().join("acme.tar"));
+    let project = data.path().join("projects/shop");
+    for (folder, text) in [(&outside, "outside"), (&project.join("swap"), "in")] {
+        fs::create_dir_all(folder).expect("mkdir");
+        // The first file, equal in both, takes nearly all the time; the swap falls into it.
+        fs::write(folder.join("0"), vec![0; 2 << 20]).expect("write");
+        fs::write(folder.join("1"), text).expect("write");
+    }
+    std::os::unix::fs::symlink(&outside, project.join("link")).expect("link");
+    let mv = |a: &str, b: &str| fs::rename(project.join(a), project.join(b)).expect("swap");
+    let run = || export(data.path(), "acme", "1.13.0", 1_798_000_000, &out);
+    let begun = std::time::Instant::now();
+    run().expect("an export nobody disturbs");
+    let whole = begun.elapsed();
+    for i in 0..40 {
+        let _ = fs::remove_file(&out);
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                std::thread::sleep(whole * i / 40);
+                mv("swap", "real");
+                mv("link", "swap");
+            });
+            if let Ok(m) = run() {
+                let mut swapped = m.entries.iter().filter(|e| e.path.ends_with("swap/1"));
+                assert!(swapped.all(|e| e.size == 2), "round {i}: {:?}", paths(&m));
+            }
+        });
+        mv("swap", "link");
+        mv("real", "swap");
+    }
+}

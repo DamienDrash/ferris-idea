@@ -49,7 +49,7 @@ class MainActivity : ComponentActivity() {
     /** Off the screen the app may be suspended: the host gets what was typed before that. */
     override fun onStop() {
         super.onStop()
-        model.viewModelScope.launch { model.handOver?.invoke() }
+        for (send in model.handOver.values) model.viewModelScope.launch { send() }
     }
 
     /** Back in the foreground: resume where the app left off (SPEC-0326 v4 behaviour 26). */

@@ -1,6 +1,7 @@
 # SPEC-0354: Linux packages
 
-- **Version:** 2 · **Date:** 2026-12-21 (v2: the AppImage carries update information for update
+- **Version:** 3 · **Date:** 2026-12-22 (v3: a separate archive with the headless server
+  `ferris-idea-serve` for self-hosting, behaviour 10a; v2: the AppImage carries update information for update
   tools the user runs, a `.zsync` file and `X-AppImage-*` keys, after public issue
   DamienDrash/idecraft#38; Ferris IDEA itself still never looks for updates)
 - **Sources:** STD (freedesktop.org Desktop Entry, Icon Theme and Shared MIME-info specifications;
@@ -107,6 +108,20 @@ nothing; publishing the packages is a separate step that needs the project owner
     and says when `<prefix>/bin` is not on the `PATH`; `install.sh --uninstall [--prefix
     <folder>]` removes exactly the files it installed. Written with sorted names, owner and group
     0, the fixed time of behaviour 5 and `gzip -n`. [GEN]
+10a. **v3: Server archive.** A self-hoster needs the headless server (SPEC-0386 behaviour 1),
+    not the window. `ferris-idea-serve-<v>-linux-<a><u>.tar.gz` has one top folder
+    `ferris-idea-serve-<v>-linux-<a>/` with `bin/ferris-idea-serve` (stripped, built with the
+    path remapping of behaviour 5), `README.md` (first steps, what it needs, how to verify the download),
+    `selfhost.toml` (a sample configuration that sets only the required keys, so that everything
+    else keeps its secure default), `LICENSE.md`, `NOTICE`, `THIRD-PARTY-NOTICES.md` and
+    `LICENSES/`, and nothing else. It holds no systemd unit, since SPEC-0386 defines none. The
+    binary links to no library but the C and C++ runtime (no X11, xkbcommon, Wayland or Vulkan).
+    It is written like the archive of behaviour 10, stands in the same checksum list and signature
+    (behaviour 14) and is renamed by `--sign` like the others (behaviour 16). The desktop packages
+    do not change. The script fails unless the archive, unpacked, holds exactly these files, the
+    binary is executable and its `--version` prints `ferris-idea <v>`, and `selfhost --config`
+    with the sample (its paths moved into a temporary folder) loads it and is refused only because
+    that folder has no project. [GEN, SPEC-0386]
 11. **AppImage.** Type 2, made with the pinned `appimagetool` and runtime, the contents of
     behaviour 6 under `usr/`, the desktop entry and the SVG icon at its root, and an `AppRun` that
     starts `usr/bin/ferris-idea` with the given arguments, or `ferris-idea launch` when there are none
@@ -209,6 +224,10 @@ nothing; publishing the packages is a separate step that needs the project owner
   holds the `.zsync`. After `--sign`, the `.zsync` names the renamed AppImage.
 - **AK-9 (v2, open)** AppImageUpdate updates an AppImage of one release to the next from the
   public releases.
+- **AK-10 (v3)** `scripts/packaging/serve_archive_test.py`: the check of behaviour 10a accepts a
+  well-formed server archive and refuses a missing or extra file, a binary that is not executable,
+  another version and a server that does not refuse the empty data folder. The release script runs
+  the same check on the real archive on x86_64 and aarch64.
 
 ## Out of scope
 Flatpak and `.rpm` (open points: Flatpak needs a runtime choice and a Flathub or own repository;
@@ -216,7 +235,7 @@ Flatpak and `.rpm` (open points: Flatpak needs a runtime choice and a Flathub or
 repository; automatic updates, and any update check by Ferris IDEA itself (v2: the update
 information of behaviour 11 is read only by update tools the user runs); packages for systems older than the build host's C library
 (glibc 2.39, Ubuntu 24.04, Debian 13, Fedora 40 or later; an older build base is an open point);
-cross-compiling; uploading or publishing the packages; a server-only package without the window.
+cross-compiling; uploading or publishing the packages; an AppImage or Debian package of the server alone (behaviour 10a has the archive).
 
 ## Known deviations from the reference
 The reference ships a tarball with its own runtime and an update service. Ferris IDEA's packages are

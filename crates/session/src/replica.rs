@@ -580,11 +580,18 @@ pub struct ClientSession {
     last_ack: Instant,
     docs: BTreeMap<String, RemoteDoc>,
     edits: HashMap<u64, (String, u64)>,
+    /// Former names of documents that moved, by the name they have now: a caller that has not
+    /// heard of the move still means the same document (`SPEC-0317` v26 detail 29).
+    former: HashMap<String, String>,
+    /// Documents the backend moved (`doc.renamed`: old and new name), for the window to drain.
+    pub doc_renames: Vec<(String, String)>,
     next_cseq: u64,
     /// File tree events received (`fs.changed`), for the tree to drain.
     pub tree_events: Vec<Value>,
     /// Paths from the backend that were refused because they leave the project.
     pub refused: Vec<String>,
+    /// Why the last save is missing in the host's local history, for the window to say.
+    pub history_gap: Option<String>,
     /// The connection log.
     pub log: Vec<String>,
     /// The file tree must be read again (after `session.resync`).
@@ -681,8 +688,11 @@ impl ClientSession {
             docs: BTreeMap::new(),
             edits: HashMap::new(),
             next_cseq: 0,
+            former: HashMap::new(),
+            doc_renames: Vec::new(),
             tree_events: Vec::new(),
             refused: Vec::new(),
+            history_gap: None,
             tree_stale: false,
             host_events: Vec::new(),
             host_listeners: Vec::new(),
@@ -719,9 +729,40 @@ impl ClientSession {
         self.docs.values()
     }
 
-    /// One open document.
+    /// One open document, by its name or a former one.
     pub fn doc(&self, id: &str) -> Option<&RemoteDoc> {
-        self.docs.get(id)
+        self.docs.get(&self.current(id))
+    }
+
+    /// The name the document `id` has now.
+    fn current(&self, id: &str) -> String {
+        let moved = || self.former.get(id).cloned();
+        let open = self.docs.contains_key(id);
+        (!open).then(moved).flatten().unwrap_or_else(|| id.into())
+    }
+
+    /// The backend moved the document `from` to `to`: its text, edits in flight and recovery copy
+    /// go by the new name.
+    fn doc_moved(&mut self, from: &str, to: &str) {
+        let Some(mut d) = self.docs.remove(from) else {
+            return;
+        };
+        d.doc = to.to_owned();
+        self.docs.insert(to.to_owned(), d);
+        for (doc, _) in self.edits.values_mut().filter(|(doc, _)| doc == from) {
+            *doc = to.to_owned();
+        }
+        for now in self.former.values_mut().filter(|now| *now == from) {
+            *now = to.to_owned();
+        }
+        self.former.remove(to);
+        self.former.insert(from.to_owned(), to.to_owned());
+        // The copy under the new name first: a crash in between leaves two, not none.
+        self.write_recovery(to);
+        if let Some(r) = &self.recovery {
+            r.remove(from);
+        }
+        self.doc_renames.push((from.to_owned(), to.to_owned()));
     }
 
     /// Takes the window's own text kept as a local version of `doc` (after a new backend or a
@@ -729,7 +770,7 @@ impl ClientSession {
     /// document stays marked as changed on the host, so saving asks first (`SPEC-0317` v3
     /// behaviour 15).
     pub fn take_local_version(&mut self, doc: &str) -> Option<String> {
-        let d = self.docs.get_mut(doc)?;
+        let d = self.docs.get_mut(&self.current(doc))?;
         let v = d.local_version.take();
         if v.is_some() {
             d.disk_changed = true;
@@ -853,6 +894,7 @@ impl ClientSession {
             &text,
             v["modified"].as_bool().unwrap_or(false),
         );
+        self.former.remove(&id);
         self.docs.insert(id.clone(), doc);
         Ok(&self.docs[&id])
     }
@@ -869,6 +911,7 @@ impl ClientSession {
     /// The user's edit of `doc`: `ops` are ranges of the window's current text. Applied at once;
     /// sent when possible.
     pub fn edit(&mut self, doc: &str, ops: &[Op]) -> Result<(), RpcError> {
+        let doc = &self.current(doc);
         let d = self
             .docs
             .get_mut(doc)
@@ -932,7 +975,7 @@ impl ClientSession {
                 {
                     return;
                 }
-                let doc = params["doc"].as_str().unwrap_or_default().to_owned();
+                let doc = self.current(params["doc"].as_str().unwrap_or_default());
                 let result = match method.as_str() {
                     "doc.changed" => {
                         let ops: Vec<Op> =
@@ -977,6 +1020,15 @@ impl ClientSession {
                             d.disk_changed = true;
                         }
                         None
+                    }
+                    "doc.renamed" => {
+                        let to = params["to"].as_str().unwrap_or_default();
+                        if check_relative(to).is_ok() {
+                            self.doc_moved(&doc, to);
+                        } else {
+                            self.refused.push(to.to_owned());
+                        }
+                        return;
                     }
                     "fs.changed" => {
                         for e in params["events"].as_array().cloned().unwrap_or_default() {
@@ -1103,6 +1155,7 @@ impl ClientSession {
     /// Saves `doc` on the host after its edits are acknowledged. While disconnected the save is
     /// remembered and carried out after the resume, and the answer says so.
     pub fn save(&mut self, doc: &str, overwrite: bool) -> Result<u64, RpcError> {
+        let doc = &self.current(doc);
         if !self.docs.contains_key(doc) {
             return Err(RpcError::new(
                 ErrorCode::NotFound,
@@ -1127,11 +1180,14 @@ impl ClientSession {
                 format!("{doc}: edits not acknowledged yet"),
             ));
         }
-        let rev = self.docs[doc].server_rev;
+        // Waiting may have brought a move of the document, the save another one.
+        let doc = &self.current(doc);
+        let rev = self.docs.get(doc).ok_or_else(gone)?.server_rev;
         let saved = self.call(
             "doc.save",
             json!({"doc": doc, "revision": rev, "overwrite": overwrite}),
         );
+        let doc = &self.current(doc);
         let d = self.docs.get_mut(doc).ok_or_else(gone)?;
         match saved {
             Ok(v) => {
@@ -1139,6 +1195,7 @@ impl ClientSession {
                 d.save_requested = false;
                 d.disk_changed = false;
                 d.saved_hash = text_hash(&d.server_text);
+                self.history_gap = v["history_gap"].as_str().map(str::to_owned);
                 if let Some(r) = &self.recovery {
                     r.remove(doc);
                 }
@@ -1155,8 +1212,9 @@ impl ClientSession {
 
     /// Closes a document.
     pub fn close_doc(&mut self, doc: &str) -> Result<(), RpcError> {
+        let doc = self.current(doc);
         self.call("doc.close", json!({ "doc": doc }))?;
-        self.docs.remove(doc);
+        self.docs.remove(&self.current(&doc));
         Ok(())
     }
 
@@ -1263,6 +1321,15 @@ impl ClientSession {
         for id in ids {
             let since = self.docs.get(&id).map_or(0, |d| d.server_rev);
             let changes = self.call("doc.changes", json!({ "doc": id, "since": since }));
+            let mut id = id;
+            if let Some(now) = changes.as_ref().ok().and_then(|v| v["doc"].as_str())
+                && now != id
+                && check_relative(now).is_ok()
+            {
+                // It moved during the break.
+                self.doc_moved(&id, now);
+                id = now.to_owned();
+            }
             let d = self.docs.get_mut(&id).ok_or_else(gone)?;
             let merged = changes.map_err(|e| Diverged(err_text(&e))).and_then(|v| {
                 for c in v["changes"].as_array().cloned().unwrap_or_default() {
@@ -1336,6 +1403,9 @@ impl ClientSession {
         ));
         log.append(&mut fresh.log);
         fresh.log = log;
+        // Moves the window has not taken yet.
+        fresh.former = std::mem::take(&mut self.former);
+        fresh.doc_renames = std::mem::take(&mut self.doc_renames);
         for id in fresh.docs.keys().cloned().collect::<Vec<_>>() {
             fresh.write_recovery(&id);
         }

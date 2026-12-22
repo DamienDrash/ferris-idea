@@ -65,7 +65,7 @@ fn themes_switch_at_once_and_survive_a_restart(cx: &mut TestAppContext) {
             assert_eq!(current_theme(), theme, "{theme:?} after a restart");
         }
         // The loop ends with the last theme of the list.
-        let chosen = ThemeId::Light;
+        let chosen = *ThemeId::ALL.last().unwrap();
         assert_eq!(current_theme(), chosen);
 
         // Sync with OS: the theme for the system's appearance, at once.

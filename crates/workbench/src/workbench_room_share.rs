@@ -7,6 +7,7 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use ferris_idea_remote::ConnState;
+use ferris_idea_session::room::access::runner_warning;
 use ferris_idea_session::{ErrorCode, RpcError};
 use gpui::{
     AnyElement, ClipboardItem, Context, FocusHandle, KeyDownEvent, Window, div, prelude::*, px,
@@ -15,7 +16,9 @@ use serde_json::{Value, json};
 
 use super::{WorkbenchView, c, status_widget};
 use crate::palette::Palette;
-use crate::room_share_model::{Connection, Lifetime, ShareModel, ShareRole, Widget, remaining};
+use crate::room_share_model::{
+    Connection, Lifetime, PERSON_ROLES, ShareModel, ShareRole, Widget, remaining,
+};
 use crate::semantics::{Annotated, AxAction, Role, Semantics};
 use crate::tips::Tipped;
 
@@ -363,6 +366,45 @@ impl WorkbenchView {
         );
     }
 
+    /// A click on a role at a person (`SPEC-0323` v23 behaviour 97); Runner asks first.
+    pub fn share_choose_person_role(
+        &mut self,
+        id: &str,
+        role: &'static str,
+        cx: &mut Context<Self>,
+    ) {
+        if self
+            .share_mut()
+            .is_some_and(|d| d.model.choose_person_role(id, role))
+        {
+            self.share_set_role(id, role, cx);
+        }
+        cx.notify();
+    }
+
+    /// Make Runner under the person's row.
+    pub fn share_confirm_runner(&mut self, id: &str, cx: &mut Context<Self>) {
+        if let Some(person) = self.share_mut().and_then(|d| d.model.confirm_runner(id)) {
+            self.share_set_role(&person, "runner", cx);
+        }
+        cx.notify();
+    }
+
+    /// Asks the host, which decides; the dialog then shows the role the host says.
+    fn share_set_role(&mut self, person: &str, role: &'static str, cx: &mut Context<Self>) {
+        self.share_call(
+            "room.set_role",
+            json!({ "person": person, "role": role }),
+            cx,
+            |this, answer, cx| {
+                if let Some(d) = this.share_mut() {
+                    d.model.error = answer.err().map(|e| reason(&e));
+                }
+                this.share_refresh(cx);
+            },
+        );
+    }
+
     fn share_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if event.keystroke.key == "escape" {
             self.close_share_dialog(window, cx);
@@ -625,6 +667,26 @@ impl WorkbenchView {
                         .flex()
                         .items_center(),
                 );
+                if let (true, Some(id)) = (person.role_changes(), &person.id) {
+                    let key = crate::room_share_model::key_of(id);
+                    for (role, label) in PERSON_ROLES {
+                        let id = id.clone();
+                        row = row.child(
+                            row_button(
+                                format!("room-share-person-{role}-{key}"),
+                                label,
+                                person.role == role,
+                            )
+                            .on_click(cx.listener(
+                                move |this, _, _, cx| this.share_choose_person_role(&id, role, cx),
+                            )),
+                        );
+                    }
+                }
+                let asks = person
+                    .id
+                    .clone()
+                    .filter(|i| person.role_changes() && m.asking_runner() == Some(i.as_str()));
                 if let (true, Some(id)) = (person.removable, person.id.clone()) {
                     let key = crate::room_share_model::key_of(&id);
                     if m.confirming() == Some(id.as_str()) {
@@ -655,6 +717,37 @@ impl WorkbenchView {
                     }
                 }
                 body = body.child(row);
+                if let Some(id) = asks {
+                    let key = crate::room_share_model::key_of(&id);
+                    body = body.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .id("room-share-runner-warning")
+                                    .flex_1()
+                                    .min_w_0()
+                                    .text_color(c(p.error_text))
+                                    .child(runner_warning(&person.name, &host)),
+                            )
+                            .child(
+                                row_button(
+                                    format!("room-share-runner-yes-{key}"),
+                                    "Make Runner",
+                                    false,
+                                )
+                                .on_click(cx.listener(
+                                    move |this, _, _, cx| this.share_confirm_runner(&id, cx),
+                                )),
+                            )
+                            .child(
+                                row_button(format!("room-share-runner-no-{key}"), "Cancel", true)
+                                    .on_click(cx.listener(|this, _, _, cx| this.share_keep(cx))),
+                            ),
+                    );
+                }
             }
         }
         // The room's history, reachable from the room widget's dialog (v9 behaviour 61).

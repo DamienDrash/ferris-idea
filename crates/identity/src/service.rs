@@ -13,7 +13,7 @@ use zeroize::Zeroizing;
 use crate::at_rest;
 use crate::audit::{self, AuditLog, Head, Record, Verification};
 use crate::passkeys::{Desk, Who};
-use crate::people::{Passkey, People, Person, Stamp};
+use crate::people::{Passkey, People, Person, Rule, Stamp};
 use crate::sessions::{Method, Sessions};
 use crate::webauthn::RelyingParty;
 use crate::{IdentityError, KeyRing};
@@ -81,6 +81,15 @@ pub struct Query {
 /// Why the only passkey of a person stays unless its removal is confirmed.
 pub const LAST_PASSKEY: &str = "this is the person's only usable passkey; without it they need a new \
                             enrolment code to sign in with a passkey again";
+
+/// Why the last administrator keeps the role and stays (behaviour 30).
+pub const LAST_ADMIN: &str =
+    "this is the organisation's last administrator; name another one first";
+
+fn last_admin(people: &People, person: &Person) -> bool {
+    let mut others = people.people.iter().filter(|p| p.id != person.id);
+    person.admin && !others.any(|p| p.active && p.admin)
+}
 
 /// Does `change` once its audit entry is written; a change that then fails gets a second entry,
 /// `failed`.
@@ -197,6 +206,33 @@ impl Identity {
         recorded(&target, record, || people.insert(person))
     }
 
+    /// Signs in the person of the verified `id` of `provider` (behaviours 9, 19 and 28) and answers
+    /// them with the session cookie's value. `record` gets the person, the action and the outcome of
+    /// an audit entry and answers whether it is written; a new record (`person.add`) and the
+    /// session (`action`) exist only after their entry.
+    pub fn sign_in_oidc(
+        &self,
+        id: &crate::oidc::Identity,
+        provider: &crate::oidc::ProviderConfig,
+        rules: &[Rule],
+        now: u64,
+        record: &dyn Fn(&Who, &str, &str) -> bool,
+    ) -> Result<(Who, Zeroizing<String>), IdentityError> {
+        let (_lock, mut people) = People::locked(&self.root, self.keys.clone())?;
+        let (person, new) = people.admitted(id, rules, now)?;
+        let who = Who::of(&person);
+        if new {
+            let added = |_: &str, outcome: &str| record(&who, "person.add", outcome);
+            recorded(&who.id, &added, || people.insert(person))?;
+        }
+        let signed = |_: &str, outcome: &str| record(&who, provider.audit_action(), outcome);
+        let cookie = recorded(&who.id, &signed, || {
+            let method = Method::Oidc(provider.id.clone());
+            self.sessions.create(&who.id, method, now)
+        })?;
+        Ok((who, cookie))
+    }
+
     /// An enrolment secret of the active person `id` that works once and for `seconds`
     /// (behaviours 12, 53); `record` as for [`Identity::add_person`]. The secret is in no record.
     pub fn enrolment(
@@ -280,9 +316,45 @@ impl Identity {
         let (_lock, mut people) = People::locked(&self.root, self.keys.clone())?;
         let person = people.get(id).filter(|p| p.active).cloned();
         let person = person.ok_or_else(|| IdentityError::Refused("no such person".into()))?;
+        if last_admin(&people, &person) {
+            return Err(IdentityError::Refused(LAST_ADMIN.into()));
+        }
         let target = Who::of(&person).actor();
         record(&target, "ok");
         people.remove(id, now).inspect_err(|_| {
+            record(&target, "failed");
+        })?;
+        Ok(person)
+    }
+
+    /// Makes the active person `id` an administrator of the organisation, or with `admin` false no
+    /// longer one, which ends their sessions (behaviours 22, 30, 53); answers the person as they
+    /// were. The last administrator stays one. `record` as for [`Identity::add_person`] when the
+    /// role is given and as for [`Identity::remove_passkey`] when it is taken; a person who is
+    /// what `admin` says already is left alone, without an entry.
+    pub fn set_admin(
+        &self,
+        id: &str,
+        admin: bool,
+        now: u64,
+        record: &dyn Fn(&str, &str) -> bool,
+    ) -> Result<Person, IdentityError> {
+        let (_lock, mut people) = People::locked(&self.root, self.keys.clone())?;
+        let person = people.get(id).filter(|p| p.active).cloned();
+        let person = person.ok_or_else(|| IdentityError::Refused("no such person".into()))?;
+        let target = Who::of(&person).actor();
+        if person.admin == admin {
+            return Ok(person);
+        }
+        if admin {
+            recorded(&target, record, || people.set_admin(id, true, now))?;
+            return Ok(person);
+        }
+        if last_admin(&people, &person) {
+            return Err(IdentityError::Refused(LAST_ADMIN.into()));
+        }
+        record(&target, "ok");
+        people.set_admin(id, false, now).inspect_err(|_| {
             record(&target, "failed");
         })?;
         Ok(person)
@@ -302,6 +374,15 @@ impl Identity {
     /// Replaces what is known about the providers.
     pub fn set_providers(&self, providers: Vec<ProviderInfo>) {
         *self.providers.lock().unwrap_or_else(|e| e.into_inner()) = providers;
+    }
+
+    /// Replaces what is known about the provider `info` names.
+    pub fn set_provider(&self, info: ProviderInfo) {
+        let mut all = self.providers.lock().unwrap_or_else(|e| e.into_inner());
+        match all.iter_mut().find(|p| p.id == info.id) {
+            Some(known) => *known = info,
+            None => all.push(info),
+        }
     }
 
     /// Writes one record (behaviour 51); `actor` is for example `agent:<name>`.

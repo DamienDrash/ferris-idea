@@ -139,8 +139,10 @@ fn nobody_is_added_without_the_audit_log() {
     let keys = state.path().join("identity-keys");
     std::fs::create_dir(&keys).unwrap();
     std::fs::set_permissions(&keys, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let out = serve(state.path(), &["--add-person", "Ada"]);
-    assert_eq!(out.status.code(), Some(78), "{}", said(&out));
+    for args in [["--add-person", "Ada"], ["--make-admin", "prs_ada"]] {
+        let out = serve(state.path(), &args);
+        assert_eq!(out.status.code(), Some(78), "{}", said(&out));
+    }
     assert!(!state.path().join("identity/people.bin").exists());
 }
 
@@ -224,4 +226,52 @@ fn the_owner_removes_a_lost_passkey_and_a_person() {
         assert!(found, "{action} {target}: {audit}");
     }
     assert_eq!(audit.matches("passkey.remove").count(), 2);
+}
+
+/// AK-46: the owner names administrators; the last one is neither revoked nor removed; without the
+/// audit log nobody becomes one; each change is one record.
+#[test]
+fn the_owner_names_administrators_and_the_last_one_stays() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path();
+    let add = |name: &str| {
+        let added = serve(state, &["--add-person", name]);
+        String::from_utf8(added.stdout).unwrap().trim().to_owned()
+    };
+    let (ada, bob) = (add("Ada"), add("Bob"));
+    let done = |args: &[&str]| {
+        let out = serve(state, args);
+        assert!(out.status.success(), "{args:?}: {}", said(&out));
+        said(&out)
+    };
+    let last = |args: &[&str]| {
+        let out = serve(state, args);
+        assert!(!out.status.success(), "{args:?}: {}", said(&out));
+        assert!(said(&out).contains("last administrator"), "{}", said(&out));
+        assert!(said(&out).contains("--make-admin"), "{}", said(&out));
+    };
+    assert!(!done(&["--people"]).contains("administrator"));
+    done(&["--make-admin", &ada]);
+    done(&["--make-admin", &ada]);
+    assert!(done(&["--people"]).contains("Ada  administrator"));
+    last(&["--revoke-admin", &ada]);
+    last(&["--remove-person", &ada]);
+    done(&["--make-admin", &bob]);
+    done(&["--revoke-admin", &ada]);
+    let people = done(&["--people"]);
+    assert!(people.contains("Bob  administrator") && !people.contains("Ada  administrator"));
+    last(&["--remove-person", &bob]);
+    done(&["--remove-person", &ada]);
+    for who in [ada.as_str(), "prs_nobody"] {
+        assert!(!serve(state, &["--make-admin", who]).status.success());
+    }
+    let missing = state.join("missing");
+    assert!(!serve(&missing, &["--make-admin", &bob]).status.success());
+    assert!(!missing.exists());
+
+    let audit = crate::sealed_audit(state);
+    let count = |action: &str| audit.matches(&format!("\"action\":\"{action}\"")).count();
+    assert_eq!(count("person.admin"), 2, "{audit}");
+    assert_eq!(count("person.admin_revoke"), 1, "{audit}");
+    assert_eq!(count("person.remove"), 1, "{audit}");
 }

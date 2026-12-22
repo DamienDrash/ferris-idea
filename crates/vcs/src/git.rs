@@ -13,6 +13,10 @@ pub enum GitError {
     /// No repository at or above the path.
     #[error("{0} is not inside a Git repository")]
     NotARepository(String),
+    /// Refused because the project is not trusted (`SPEC-0278` v6 behaviour 5b): Git may start
+    /// programs the repository names.
+    #[error("{0}")]
+    SafeMode(String),
     /// The request was refused before anything was written.
     #[error("{0}")]
     Rejected(String),
@@ -37,7 +41,7 @@ pub enum GitError {
     },
 }
 
-fn git<E: std::fmt::Display>(e: E) -> GitError {
+pub(crate) fn git<E: std::fmt::Display>(e: E) -> GitError {
     GitError::Git(e.to_string())
 }
 
@@ -423,10 +427,10 @@ pub struct MergeOutcome {
 }
 
 /// Files of a tree: path → (blob id, kind).
-type Flat = BTreeMap<String, (gix::ObjectId, gix::object::tree::EntryKind)>;
+pub(crate) type Flat = BTreeMap<String, (gix::ObjectId, gix::object::tree::EntryKind)>;
 
 /// Files of a tree, sub-trees flattened.
-fn flat_tree(repo: &gix::Repository, id: gix::ObjectId) -> Result<Flat, GitError> {
+pub(crate) fn flat_tree(repo: &gix::Repository, id: gix::ObjectId) -> Result<Flat, GitError> {
     let mut recorder = gix::traverse::tree::Recorder::default();
     repo.find_tree(id)
         .map_err(git)?
@@ -473,18 +477,39 @@ pub fn differing_committer(author: (&str, &str), committer: (&str, &str)) -> Opt
 
 /// An opened repository.
 pub struct Repo {
-    repo: gix::Repository,
+    pub(crate) repo: gix::Repository,
     /// Credential options of the network commands (`SPEC-0353` v4 behaviour 12c).
     pub(crate) auth: Option<crate::NetworkAuth>,
+    /// Who acts through this value, for the journal (`SPEC-0389` behaviour 19).
+    pub(crate) actor: crate::Actor,
+    /// Set for a repository opened for reading only, with the path it was looked for from: no
+    /// program starts, nothing is changed, and a submodule's own changes are not looked at.
+    pub(crate) reading: Option<std::path::PathBuf>,
 }
 
 impl Repo {
-    /// Finds the repository containing `path` (`SPEC-0032` behaviour 1).
+    /// Finds the repository containing `path` (`SPEC-0032` behaviour 1); for reading only while
+    /// the project there is not trusted (`SPEC-0278` v6 behaviour 5a).
     pub fn discover(path: &Path) -> Result<Self, GitError> {
+        if ferris_idea_core::trust::allows_project_code(path) {
+            Self::discover_whole(path)
+        } else {
+            Self::discover_reading(path)
+        }
+    }
+
+    /// The repository with its whole configuration, whatever the trust: only for
+    /// [`Repo::discover`] and [`Repo::discover_reading`], which cuts it.
+    pub(crate) fn discover_whole(path: &Path) -> Result<Self, GitError> {
         let mut repo = gix::discover(path)
             .map_err(|_| GitError::NotARepository(path.display().to_string()))?;
         fallback_identity(&mut repo);
-        Ok(Self { repo, auth: None })
+        Ok(Self {
+            repo,
+            auth: None,
+            actor: crate::Actor::default(),
+            reading: None,
+        })
     }
 
     /// Working tree root.
@@ -508,10 +533,19 @@ impl Repo {
         use gix::status::index_worktree::iter::Summary;
         let mut by_path: BTreeMap<String, FileStatus> = BTreeMap::new();
         let mut renames = Vec::new();
+        let submodules = if self.reading.is_some() {
+            gix::status::Submodule::Given {
+                ignore: gix::submodule::config::Ignore::Dirty,
+                check_dirty: false,
+            }
+        } else {
+            gix::status::Submodule::default()
+        };
         let iter = self
             .repo
             .status(gix::progress::Discard)
             .map_err(git)?
+            .index_worktree_submodules(submodules)
             .untracked_files(gix::status::UntrackedFiles::Files)
             .into_iter(Vec::<gix::bstr::BString>::new())
             .map_err(git)?;
@@ -1137,6 +1171,7 @@ impl Repo {
         options: &CommitOptions,
         content: Option<(&str, &[u8])>,
     ) -> Result<CommitOutcome, GitError> {
+        self.may_change()?;
         use gix::object::tree::EntryKind;
         let reject = |m: String| Err(GitError::Rejected(m));
         let verify = options.verify;
@@ -1325,6 +1360,7 @@ impl Repo {
             }
             changes.sort_by(|a, b| a.path.cmp(&b.path));
         }
+        let before = self.head_state()?;
         let id = if options.amend || author.is_some() {
             self.write_commit(tree, &message, head.as_ref(), options.amend, author)?
         } else {
@@ -1334,6 +1370,7 @@ impl Repo {
                 .map_err(git)?
                 .detach()
         };
+        self.record_commit(before, id, options.amend);
         // Bring the index in line for the committed paths only.
         let mut index: gix::index::File = (**self.repo.index_or_empty().map_err(git)?).clone();
         let removed: Vec<&str> = index_updates.iter().map(|(p, _)| p.as_str()).collect();
@@ -1374,9 +1411,7 @@ impl Repo {
         verify: bool,
         amend: bool,
     ) -> Result<(gix::ObjectId, String, Vec<crate::hooks::HookRun>), GitError> {
-        let workdir = self
-            .workdir()
-            .ok_or_else(|| GitError::Rejected("the repository has no working tree".into()))?;
+        let workdir = self.for_git()?;
         let work = self.git_dir().join("ferris-idea");
         std::fs::create_dir_all(&work).map_err(git)?;
         let index = work.join(format!("commit-index-{}", std::process::id()));
@@ -1389,7 +1424,7 @@ impl Repo {
         let _remove = Remove(&index);
         let git_with_index = |args: &[&str]| -> Result<String, GitError> {
             let out = std::process::Command::new("git")
-                .current_dir(workdir)
+                .current_dir(&*workdir)
                 .env("GIT_INDEX_FILE", &index)
                 .args(args)
                 .stdin(std::process::Stdio::null())
@@ -1530,6 +1565,7 @@ impl Repo {
         delete_added: bool,
         dry_run: bool,
     ) -> Result<RollbackOutcome, GitError> {
+        self.may_change()?;
         let reject = |m: String| Err(GitError::Rejected(m));
         if paths.is_empty() {
             return reject("no files selected".into());
@@ -1566,7 +1602,7 @@ impl Repo {
         }
         let run = |args: Vec<&str>| -> Result<(), GitError> {
             let (ok, _, err, timed_out) =
-                crate::remote::run_git(&workdir, &args, crate::LOCAL_TIMEOUT)?;
+                crate::remote::run_git(self.for_git()?, &args, crate::LOCAL_TIMEOUT)?;
             if timed_out {
                 return Err(GitError::Git("git timed out".into()));
             }
@@ -1603,7 +1639,10 @@ impl Repo {
     }
 
     /// Id and kind of `path` in HEAD's tree.
-    fn head_entry(&self, path: &str) -> Option<(gix::ObjectId, gix::object::tree::EntryKind)> {
+    pub(crate) fn head_entry(
+        &self,
+        path: &str,
+    ) -> Option<(gix::ObjectId, gix::object::tree::EntryKind)> {
         let tree = self.repo.head_tree().ok()?;
         let entry = tree.lookup_entry_by_path(path).ok()??;
         Some((entry.oid().to_owned(), entry.mode().kind()))
@@ -1611,6 +1650,7 @@ impl Repo {
 
     /// Creates branch `name` at `start` (default HEAD) without switching (`SPEC-0034` behaviour 6).
     pub fn create_branch(&self, name: &str, start: Option<&str>) -> Result<Branch, GitError> {
+        self.may_change()?;
         let target = self
             .repo
             .rev_parse_single(start.unwrap_or("HEAD"))
@@ -1637,6 +1677,7 @@ impl Repo {
                 format!("branch: Created from {}", start.unwrap_or("HEAD")),
             )
             .map_err(|e| GitError::Rejected(format!("invalid branch name {name}: {e}")))?;
+        self.record_branch(name, None, Some(target.to_string()), Vec::new());
         Ok(Branch {
             name: name.to_owned(),
             remote: false,
@@ -1673,7 +1714,10 @@ impl Repo {
         let mut index: gix::index::File = (**self.repo.index_or_empty().map_err(git)?).clone();
         let touched: Vec<&str> = changes.iter().map(|c| c.path.as_str()).collect();
         index.remove_entries(|_, p, _| touched.iter().any(|t| p == t.as_bytes()));
-        for change in changes {
+        // A file that goes may make room for a folder of its name, and the other way round.
+        let (gone, written): (Vec<_>, Vec<_>) =
+            changes.iter().partition(|c| !new.contains_key(&c.path));
+        for change in gone.into_iter().chain(written) {
             let file = workdir.join(&change.path);
             if file.symlink_metadata().is_ok() {
                 std::fs::remove_file(&file).map_err(git)?;
@@ -1727,8 +1771,61 @@ impl Repo {
         Ok(())
     }
 
+    /// Index and working files as [`Self::write_tree_changes`] leaves them, for the journal.
+    fn files_of(
+        &self,
+        changes: &[CommitChange],
+        new: &Flat,
+    ) -> Result<crate::journal::Files, GitError> {
+        let ignores_case = self
+            .repo
+            .config_snapshot()
+            .boolean("core.ignoreCase")
+            .unwrap_or(false);
+        let mut names = std::collections::BTreeSet::new();
+        let mut out = BTreeMap::new();
+        for CommitChange { path, .. } in changes {
+            if ignores_case && !names.insert(path.to_lowercase()) {
+                return Err(GitError::Rejected(format!(
+                    "{path} only changed between upper and lower case"
+                )));
+            }
+            let entry = match new.get(path) {
+                Some((_, gix::object::tree::EntryKind::Commit)) => {
+                    return Err(GitError::Rejected(format!("{path} is a repository")));
+                }
+                Some((id, kind)) => Some((
+                    u32::from(gix::objs::tree::EntryMode::from(*kind).value()),
+                    *id,
+                )),
+                None => None,
+            };
+            let work = entry.map(|(mode, id)| (self.mode_on_disk(mode), id));
+            out.insert(path.clone(), (entry, work));
+        }
+        Ok(out)
+    }
+
     /// Merges `source` into HEAD (`SPEC-0036`).
     pub fn merge(&self, source: &str, dry_run: bool) -> Result<MergeOutcome, GitError> {
+        self.may_change()?;
+        if dry_run {
+            return self.merge_now(source, true);
+        }
+        self.merge_as(crate::JournalAction::Merge, source)
+    }
+
+    pub(crate) fn merge_as(
+        &self,
+        action: crate::JournalAction,
+        source: &str,
+    ) -> Result<MergeOutcome, GitError> {
+        self.journaled(action, self.reach_of_merge(source), || {
+            self.merge_now(source, false)
+        })
+    }
+
+    fn merge_now(&self, source: &str, dry_run: bool) -> Result<MergeOutcome, GitError> {
         let head = self
             .repo
             .head_commit()
@@ -1887,6 +1984,7 @@ impl Repo {
 
     /// Switches to local branch `name` (`SPEC-0035`).
     pub fn switch_branch(&self, name: &str, dry_run: bool) -> Result<SwitchOutcome, GitError> {
+        self.may_change()?;
         let full = format!("refs/heads/{name}");
         let mut target_ref = self
             .repo
@@ -1931,6 +2029,11 @@ impl Repo {
         if dry_run {
             return Ok(outcome);
         }
+        let before = self.head_state()?;
+        // Read before anything is written: also an ignored file in the way comes back with undo.
+        let kept = self
+            .files_now(&mut outcome.changes.iter().map(|c| &c.path), true)
+            .and_then(|old| Ok((old, self.files_of(&outcome.changes, &new)?)));
         self.write_tree_changes(&outcome.changes, &new)?;
         let from = head_name
             .as_ref()
@@ -1953,27 +2056,45 @@ impl Repo {
                 deref: false,
             })
             .map_err(git)?;
-        // gix keeps no reflog for symbolic updates; Git records checkouts in HEAD's log.
-        if let Some(Ok(who)) = self.repo.committer() {
-            let previous = old_id.unwrap_or_else(|| gix::ObjectId::null(self.repo.object_hash()));
-            let line = format!(
-                "{previous} {target} {} <{}> {}\tcheckout: moving from {from} to {name}\n",
-                who.name, who.email, who.time
-            );
-            let log = self.repo.git_dir().join("logs").join("HEAD");
-            if let Some(dir) = log.parent() {
-                std::fs::create_dir_all(dir).map_err(git)?;
-            }
-            use std::io::Write;
-            std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(log)
-                .and_then(|mut f| f.write_all(line.as_bytes()))
-                .map_err(git)?;
-        }
+        let message = format!("checkout: moving from {from} to {name}");
+        self.log_checkout(old_id, Some(target), &message)?;
+        self.record_switch(before, kept);
         outcome.switched = true;
         Ok(outcome)
+    }
+
+    /// `gix` keeps no reflog for symbolic updates; Git records checkouts in HEAD's log.
+    pub(crate) fn log_checkout(
+        &self,
+        old: Option<gix::ObjectId>,
+        new: Option<gix::ObjectId>,
+        message: &str,
+    ) -> Result<(), GitError> {
+        let Some(Ok(who)) = self.repo.committer() else {
+            return Ok(());
+        };
+        let id = |id: Option<gix::ObjectId>| {
+            id.unwrap_or_else(|| gix::ObjectId::null(self.repo.object_hash()))
+        };
+        let line = format!(
+            "{} {} {} <{}> {}\t{message}\n",
+            id(old),
+            id(new),
+            who.name,
+            who.email,
+            who.time
+        );
+        let log = self.repo.git_dir().join("logs").join("HEAD");
+        if let Some(dir) = log.parent() {
+            std::fs::create_dir_all(dir).map_err(git)?;
+        }
+        use std::io::Write;
+        std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(log)
+            .and_then(|mut f| f.write_all(line.as_bytes()))
+            .map_err(git)
     }
 
     /// Checks out a branch for the branch popup (`SPEC-0068` behaviour 4): a local branch is switched
@@ -1981,6 +2102,7 @@ impl Repo {
     /// at the remote branch first when missing; with `create`, `name` is first created at HEAD.
     /// Local changes in the way refuse the switch as in `switch_branch`.
     pub fn checkout(&self, name: &str, create: bool) -> Result<SwitchOutcome, GitError> {
+        self.may_change()?;
         let local = if create {
             self.create_branch(name, None)?;
             name.to_owned()
@@ -2065,16 +2187,14 @@ impl Repo {
     /// Writes the resolved `text` of `path` and marks the conflict resolved, as `git add` does
     /// (`SPEC-0101` behaviour 4).
     pub fn resolve_conflict(&self, path: &str, text: &str) -> Result<(), GitError> {
-        let workdir = self
-            .workdir()
-            .ok_or_else(|| GitError::Git("a bare repository has no working tree".into()))?;
+        let workdir = self.for_git()?;
         if !self.conflicts()?.iter().any(|c| c.path == path) {
             return Err(GitError::Rejected(format!("{path} has no merge conflict")));
         }
         std::fs::write(workdir.join(path), text).map_err(git)?;
         let out = std::process::Command::new("git")
             .args(["add", "--", path])
-            .current_dir(workdir)
+            .current_dir(&*workdir)
             .env("GIT_TERMINAL_PROMPT", "0")
             .output()
             .map_err(git)?;
@@ -2174,12 +2294,12 @@ fn set_executable(_: &Path) -> Result<(), GitError> {
 }
 
 #[cfg(unix)]
-fn write_symlink(target: &str, link: &Path) -> Result<(), GitError> {
+pub(crate) fn write_symlink(target: &str, link: &Path) -> Result<(), GitError> {
     std::os::unix::fs::symlink(target, link).map_err(git)
 }
 
 #[cfg(not(unix))]
-fn write_symlink(target: &str, link: &Path) -> Result<(), GitError> {
+pub(crate) fn write_symlink(target: &str, link: &Path) -> Result<(), GitError> {
     std::fs::write(link, target).map_err(git)
 }
 
@@ -2347,7 +2467,12 @@ mod tests {
         assert!(repo.committer().is_none());
         fallback_identity(&mut repo);
         assert!(repo.committer().is_some() && repo.author().is_some());
-        let repo = Repo { repo, auth: None };
+        let repo = Repo {
+            repo,
+            auth: None,
+            actor: Default::default(),
+            reading: None,
+        };
         assert_eq!(repo.create_branch("feature", None).unwrap().name, "feature");
         assert_eq!(repo.checkout("test", true).unwrap().branch, "test");
         let _ = std::fs::remove_dir_all(&dir);

@@ -1,1 +1,0 @@
-| SPEC-0386/AK-27 (rules) | `crates/operations/src/workspace/limits.rs` (`Workspaces::tick`, `observe`), `crates/operations/src/budget.rs` (`Meter`) | `workspace::tests::only_real_work_delays_the_idle_stop`, `workspace::tests::the_longest_runtime_and_a_long_start_end`, `workspace::tests::a_used_up_budget_or_a_silent_meter_stops` |

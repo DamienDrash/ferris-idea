@@ -7,6 +7,8 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use crate::git::{GitError, Repo, SwitchOutcome};
+use crate::journal::JournalAction;
+use crate::journaled::{Local, Reach};
 use crate::remote::run_git;
 
 /// One stash entry.
@@ -166,7 +168,7 @@ impl Repo {
     }
 
     pub(crate) fn git_run(&self, args: &[&str]) -> Result<OpOutcome, GitError> {
-        let dir = self.dir()?;
+        let dir = self.for_git()?;
         let mut all = vec!["-c", "core.editor=true"];
         all.extend_from_slice(args);
         let (ok, out, err, timed_out) = run_git(dir, &all, LOCAL_TIMEOUT)?;
@@ -190,7 +192,7 @@ impl Repo {
 
     fn unmerged_paths(&self) -> Result<Vec<String>, GitError> {
         let (_, out, _, _) = run_git(
-            self.dir()?,
+            self.for_git()?,
             &["diff", "--name-only", "--diff-filter=U"],
             LOCAL_TIMEOUT,
         )?;
@@ -225,7 +227,7 @@ impl Repo {
     /// The stash list, newest first (behaviour 1).
     pub fn stashes(&self) -> Result<Vec<Stash>, GitError> {
         let (ok, out, err, _) = run_git(
-            self.dir()?,
+            self.for_git()?,
             &["stash", "list", "--format=%gs"],
             LOCAL_TIMEOUT,
         )?;
@@ -255,7 +257,14 @@ impl Repo {
         if let Some(m) = message.filter(|m| !m.trim().is_empty()) {
             args.extend(["--message", m]);
         }
-        self.git_run(&args)
+        let local = if include_untracked {
+            Local::All
+        } else {
+            Local::Tracked
+        };
+        self.journaled(JournalAction::StashPush, Ok(Reach::of(local)), || {
+            self.git_run(&args)
+        })
     }
 
     /// Applies stash `index`; with `pop` it is dropped when it applied without conflicts
@@ -263,13 +272,18 @@ impl Repo {
     pub fn stash_apply(&self, index: usize, pop: bool) -> Result<OpOutcome, GitError> {
         let name = format!("stash@{{{index}}}");
         self.stash_exists(index)?;
-        self.git_run(&["stash", if pop { "pop" } else { "apply" }, &name])
+        let reach = self.reach_of_stash(&name);
+        self.journaled(JournalAction::StashApply, reach, || {
+            self.git_run(&["stash", if pop { "pop" } else { "apply" }, &name])
+        })
     }
 
     /// Deletes stash `index` (behaviour 3).
     pub fn stash_drop(&self, index: usize) -> Result<OpOutcome, GitError> {
         self.stash_exists(index)?;
-        self.git_run(&["stash", "drop", &format!("stash@{{{index}}}")])
+        self.journaled(JournalAction::StashDrop, Ok(Reach::default()), || {
+            self.git_run(&["stash", "drop", &format!("stash@{{{index}}}")])
+        })
     }
 
     fn stash_exists(&self, index: usize) -> Result<(), GitError> {
@@ -297,27 +311,43 @@ impl Repo {
     /// Applies the change of commit `rev` onto the current branch as a new commit (behaviour 4).
     pub fn cherry_pick(&self, rev: &str) -> Result<OpOutcome, GitError> {
         self.refuse_while_in_progress()?;
-        self.git_run(&["cherry-pick", rev])
+        self.journaled(JournalAction::CherryPick, self.reach_of_change(rev), || {
+            self.git_run(&["cherry-pick", rev])
+        })
     }
 
     /// Replays the current branch's own commits onto `onto` (behaviour 5).
     pub fn rebase(&self, onto: &str) -> Result<OpOutcome, GitError> {
         self.refuse_while_in_progress()?;
-        self.git_run(&["rebase", onto])
+        self.journaled(
+            JournalAction::Rebase,
+            self.reach_of_rebase(onto, "HEAD"),
+            || self.git_run(&["rebase", onto]),
+        )
     }
 
     /// Like [`Repo::rebase`], but local changes are stashed before and restored after
     /// (`--autostash`), as Update Project with rebase needs (`SPEC-0144`).
     pub fn rebase_autostash(&self, onto: &str) -> Result<OpOutcome, GitError> {
         self.refuse_while_in_progress()?;
-        self.git_run(&["rebase", "--autostash", onto])
+        self.rebase_as(JournalAction::Rebase, onto)
+    }
+
+    pub(crate) fn rebase_as(
+        &self,
+        action: JournalAction,
+        onto: &str,
+    ) -> Result<OpOutcome, GitError> {
+        self.journaled(action, self.reach_of_rebase(onto, "HEAD"), || {
+            self.git_run(&["rebase", "--autostash", onto])
+        })
     }
 
     /// Subjects of the commits `rebase(onto)` would replay, oldest first (its preview).
     pub fn rebase_preview(&self, onto: &str) -> Result<Vec<String>, GitError> {
         let range = format!("{onto}..HEAD");
         let (ok, out, err, _) = run_git(
-            self.dir()?,
+            self.for_git()?,
             &["log", "--reverse", "--format=%h %s", &range],
             LOCAL_TIMEOUT,
         )?;
@@ -331,7 +361,7 @@ impl Repo {
     /// included (`SPEC-0145`).
     pub fn stash_files(&self, index: usize) -> Result<Vec<StashFile>, GitError> {
         self.stash_exists(index)?;
-        let dir = self.dir()?;
+        let dir = self.for_git()?;
         let name = format!("stash@{{{index}}}");
         let show = |args: &[&str]| -> Result<Option<String>, GitError> {
             let (ok, out, _, _) = run_git(dir, args, LOCAL_TIMEOUT)?;
@@ -371,7 +401,7 @@ impl Repo {
         if onto.starts_with('-') || onto.trim().is_empty() {
             return Err(GitError::Rejected(format!("{onto} is not a revision")));
         }
-        let dir = self.dir()?;
+        let dir = self.for_git()?;
         let range = format!("{onto}..HEAD");
         let (ok, merges, err, _) =
             run_git(dir, &["rev-list", "--merges", &range, "--"], LOCAL_TIMEOUT)?;
@@ -433,7 +463,7 @@ impl Repo {
             )));
         }
         let (_, git_dir, _, _) = run_git(
-            self.dir()?,
+            self.for_git()?,
             &["rev-parse", "--absolute-git-dir"],
             LOCAL_TIMEOUT,
         )?;
@@ -480,14 +510,16 @@ impl Repo {
         let todo_file = work.join("todo");
         std::fs::write(&todo_file, todo).map_err(io)?;
         let editor = format!("sequence.editor=cp '{}'", todo_file.display());
-        let done = self.git_run(&[
+        let args = [
             "-c",
             &editor,
             "rebase",
             "--interactive",
             "--autostash",
             onto,
-        ])?;
+        ];
+        let reach = self.reach_of_rebase(onto, "HEAD");
+        let done = self.journaled(JournalAction::Rebase, reach, || self.git_run(&args))?;
         if done.in_progress.is_none() {
             let _ = std::fs::remove_dir_all(&work);
         }
@@ -497,6 +529,10 @@ impl Repo {
     /// Continues the stopped operation once its conflicts are resolved and staged (behaviour 6);
     /// when it ends, a smart checkout's stash comes back (`SPEC-0231` behaviour 4).
     pub fn continue_operation(&self) -> Result<OpOutcome, GitError> {
+        self.journaled_on(false, || self.continue_waiting())
+    }
+
+    fn continue_waiting(&self) -> Result<OpOutcome, GitError> {
         let done = match self.operation_in_progress() {
             Some(Operation::Rebase) => self.git_run(&["rebase", "--continue"]),
             Some(Operation::CherryPick) => self.git_run(&["cherry-pick", "--continue"]),
@@ -508,6 +544,10 @@ impl Repo {
 
     /// Aborts the stopped operation and restores the state before it (behaviour 6).
     pub fn abort_operation(&self) -> Result<OpOutcome, GitError> {
+        self.journaled_on(true, || self.abort_waiting())
+    }
+
+    fn abort_waiting(&self) -> Result<OpOutcome, GitError> {
         let done = match self.operation_in_progress() {
             Some(Operation::Rebase) => self.git_run(&["rebase", "--abort"]),
             Some(Operation::CherryPick) => self.git_run(&["cherry-pick", "--abort"]),
@@ -520,6 +560,10 @@ impl Repo {
     /// Drops the commit a rebase or cherry-pick stopped on and goes on (`SPEC-0106` v2
     /// behaviour 12).
     pub fn skip_operation(&self) -> Result<OpOutcome, GitError> {
+        self.journaled_on(false, || self.skip_waiting())
+    }
+
+    fn skip_waiting(&self) -> Result<OpOutcome, GitError> {
         let done = match self.operation_in_progress() {
             Some(Operation::Rebase) => self.git_run(&["rebase", "--skip"]),
             Some(Operation::CherryPick) => self.git_run(&["cherry-pick", "--skip"]),
@@ -533,7 +577,9 @@ impl Repo {
     /// repository merging for the merge view (`SPEC-0036` v2 behaviour 7).
     pub fn merge_stopping(&self, source: &str) -> Result<OpOutcome, GitError> {
         self.refuse_while_in_progress()?;
-        let done = self.git_run(&["merge", "--no-edit", source])?;
+        let done = self.journaled(JournalAction::Merge, self.reach_of_merge(source), || {
+            self.git_run(&["merge", "--no-edit", source])
+        })?;
         if !done.ok && done.conflicts.is_empty() && done.in_progress.is_none() {
             // Git refused before merging, e.g. because local changes would be overwritten.
             return Err(GitError::Rejected(local_changes_message(&done.output)));
@@ -562,13 +608,19 @@ impl Repo {
     /// Puts all local changes aside in a stash named `message` and records it; `None` when there
     /// was nothing to stash (`SPEC-0231` behaviour 2).
     pub fn smart_stash(&self, message: &str) -> Result<Option<SmartStash>, GitError> {
+        self.journaled(JournalAction::StashPush, Ok(Reach::of(Local::All)), || {
+            self.put_aside(message)
+        })
+    }
+
+    fn put_aside(&self, message: &str) -> Result<Option<SmartStash>, GitError> {
         if let Some(id) = self.pending_smart_stash() {
             return Err(GitError::Rejected(format!(
                 "changes of an earlier smart checkout ({id}) are still put aside"
             )));
         }
         let before = self.stash_ids()?;
-        let done = self.stash_push(Some(message), true)?;
+        let done = self.git_run(&["stash", "push", "--include-untracked", "--message", message])?;
         if !done.ok {
             return Err(GitError::Git(done.output));
         }
@@ -594,7 +646,7 @@ impl Repo {
     /// Commit ids of the stashes, newest first.
     fn stash_ids(&self) -> Result<Vec<String>, GitError> {
         let (ok, out, err, _) = run_git(
-            self.dir()?,
+            self.for_git()?,
             &["stash", "list", "--format=%H"],
             LOCAL_TIMEOUT,
         )?;
@@ -607,6 +659,14 @@ impl Repo {
     /// Brings back the recorded smart stash by its id: applied, then dropped when it applied
     /// cleanly, else kept in the list (`SPEC-0231` behaviour 3). `None` without one.
     pub fn restore_smart_stash(&self) -> Result<Option<SmartStash>, GitError> {
+        let Some(id) = self.pending_smart_stash() else {
+            return Ok(None);
+        };
+        let reach = self.reach_of_stash(&id);
+        self.journaled(JournalAction::StashApply, reach, || self.bring_back())
+    }
+
+    fn bring_back(&self) -> Result<Option<SmartStash>, GitError> {
         let Some(id) = self.pending_smart_stash() else {
             return Ok(None);
         };
@@ -647,7 +707,7 @@ impl Repo {
     fn after_operation(&self, mut done: OpOutcome) -> Result<OpOutcome, GitError> {
         if done.in_progress.is_none()
             && done.conflicts.is_empty()
-            && let Some(stash) = self.restore_smart_stash()?
+            && let Some(stash) = self.bring_back()?
         {
             if stash.restored {
                 done.output
@@ -692,8 +752,13 @@ impl Repo {
     /// merge waits on conflicts (`SPEC-0231` behaviour 4).
     pub fn smart_merge(&self, source: &str) -> Result<SmartOutcome<OpOutcome>, GitError> {
         self.refuse_while_in_progress()?;
+        let reach = self.reach_of_merge(source).map(|r| r.with(Local::All));
+        self.journaled(JournalAction::Merge, reach, || self.merge_around(source))
+    }
+
+    fn merge_around(&self, source: &str) -> Result<SmartOutcome<OpOutcome>, GitError> {
         let into = self.current_branch_name().unwrap_or_else(|| "HEAD".into());
-        let stash = self.smart_stash(&format!("Ferris IDEA smart merge: {source} → {into}"))?;
+        let stash = self.put_aside(&format!("Ferris IDEA smart merge: {source} → {into}"))?;
         match self.git_run(&["merge", "--no-edit", source]) {
             Ok(done) if done.in_progress.is_some() || !done.conflicts.is_empty() => {
                 Ok(SmartOutcome {
@@ -703,13 +768,13 @@ impl Repo {
             }
             Ok(done) if !done.ok => {
                 if stash.is_some() {
-                    self.restore_smart_stash()?;
+                    self.bring_back()?;
                 }
                 Err(GitError::Git(done.output))
             }
             Ok(done) => {
                 let stash = match stash {
-                    Some(_) => self.restore_smart_stash()?,
+                    Some(_) => self.bring_back()?,
                     None => None,
                 };
                 Ok(SmartOutcome {
@@ -719,7 +784,7 @@ impl Repo {
             }
             Err(e) => {
                 if stash.is_some() {
-                    self.restore_smart_stash()?;
+                    self.bring_back()?;
                 }
                 Err(e)
             }
@@ -742,7 +807,7 @@ impl Repo {
             .as_ref()
             .and_then(|b| {
                 let (ok, out, _, _) = run_git(
-                    self.dir().ok()?,
+                    self.for_git().ok()?,
                     &[
                         "rev-list",
                         "--left-right",

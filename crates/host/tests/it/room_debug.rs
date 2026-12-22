@@ -138,6 +138,17 @@ fn dap(seq: u64, command: &str) -> Vec<u8> {
     format!("Content-Length: {}\r\n\r\n{body}", body.len()).into_bytes()
 }
 
+/// The member `name`, made a runner by the owner and back in the room.
+fn made_runner(b: &Backend, dir: &Path, own: &ClientSession, name: &str) -> ClientSession {
+    let here = open(b, dir, Some(name));
+    call(&here, "room.join", json!({})).unwrap();
+    let role = json!({"person": format!("device:{name}"), "role": "runner"});
+    call(own, "room.set_role", role).unwrap();
+    let s = open(b, dir, Some(name));
+    assert_eq!(call(&s, "room.join", json!({})).unwrap()["role"], "runner");
+    s
+}
+
 /// A room with an owner, a viewer, a runner and a guest, and the owner's debug session.
 struct Room {
     dir: PathBuf,
@@ -161,7 +172,8 @@ fn room(tag: &str) -> Room {
         s
     };
     let viewer = join("vera", link(json!({"role": "viewer"})));
-    let runner = join("rita", link(json!({"role": "runner"})));
+    drop(join("rita", link(json!({"role": "editor"}))));
+    let runner = made_runner(&b, &dir, &own, "rita");
     let guest = join(
         "visitor",
         link(json!({"audience": "anonymous", "ttl_seconds": 3600})),

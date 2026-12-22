@@ -1,6 +1,6 @@
 # SPEC-0141: Vue, Svelte and Angular language servers
 
-- **Version:** 4 · **Date:** 2026-11-10 (v1 2026-11-02; v2: script and style blocks in their own
+- **Version:** 5 · **Date:** 2026-12-22 (v5: safe mode follows SPEC-0278 v7, behaviour 3; v1 2026-11-02; v2: script and style blocks in their own
   colours; v3: SCSS and Less coloured like CSS, hand test Nr. 95; v4: Vue diagnostics asked by
   pull, hover at the start of a template name, findings of the hand test Nr. 67 window run)
 - **Sources:** GEN (IDEs understand Vue single-file components, Svelte components and Angular
@@ -25,7 +25,8 @@ The front-end frameworks SPEC-0133 recognises get their language intelligence in
 3. **Angular:** in a workspace with `angular.json`, HTML files go to `ngserver` when it is
    installed (else to the HTML server as before); it gets the workspace and the server's own
    `node_modules` as probe locations, so the project's TypeScript and Angular language service win
-   and the installed ones are the fallback. [STD]
+   and the installed ones are the fallback. In safe mode none of the three servers starts, and
+   Angular templates go to the HTML server (SPEC-0278 v7 behaviour 9). [STD]
 4. **Installation:** `js.sh install-servers` of the reference environment installs the three servers
    (pinned versions, `--ignore-scripts`); svelte-language-server pulls one package from GitHub, so
    that command alone runs with `--allow-git=all` (approved by the project owner, 2026-11-02); the global npm

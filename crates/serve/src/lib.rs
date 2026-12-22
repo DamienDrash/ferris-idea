@@ -12,6 +12,7 @@ pub mod identity;
 pub mod operations;
 pub mod pair;
 mod people;
+mod providers;
 pub mod wss;
 
 use std::path::PathBuf;
@@ -46,6 +47,7 @@ usage: ferris-idea serve [<folder>…] --stdio [--state-dir <dir>] [--run-dir <d
        ferris-idea serve --people | --add-person <name>
                       | --passkeys <person id> | --remove-person <person id>
                       | --remove-passkey <person id> <passkey> [--last-passkey]
+                      | --make-admin <person id> | --revoke-admin <person id>
                       | --enrol <person id> [--enrol-minutes <n>] [--enrol-file <file>]
                       [--state-dir <dir>] [--key-file]
        ferris-idea serve --audit-head [--state-dir <dir>] [--key-file]
@@ -95,12 +97,14 @@ devices:
   --device-log-of <fingerprint>    the same for one device
   --access-off                switch remote access off; a running listener closes everything
 people who sign in to --wss with a passkey (only the owner of the state folder; all recorded):
-  --people                    list the people: id, passkeys, name
+  --people                    list the people: id, passkeys, name, administrator or not
   --add-person <name>         add a person and print their id
   --passkeys <person id>      list a person's passkeys: name in the audit log, last use, own name
   --remove-passkey <person id> <passkey>  remove one; the person is signed out everywhere at once
   --last-passkey              with --remove-passkey: also when it is the person's only one
   --remove-person <person id> remove a person; they are signed out at once and cannot come back
+  --make-admin <person id>    make a person an administrator of the organisation
+  --revoke-admin <person id>  take that back; they are signed out at once. The last one stays
   --enrol <person id>         show a code, once, that lets the person register one passkey
   --enrol-minutes <n>         how long the code works, 1 to 1440 (default 60)
   --enrol-file <file>         write the code to this owner-only file instead of the terminal
@@ -141,6 +145,7 @@ struct Options {
     remove_passkey: Option<(String, String)>,
     last_passkey: bool,
     remove_person: Option<String>,
+    admin: Option<(String, bool)>,
     enrol: Option<String>,
     enrol_minutes: Option<u64>,
     enrol_file: Option<PathBuf>,
@@ -187,6 +192,7 @@ fn parse(args: &[String]) -> Result<Options, String> {
         remove_passkey: None,
         last_passkey: false,
         remove_person: None,
+        admin: None,
         enrol: None,
         enrol_minutes: None,
         enrol_file: None,
@@ -241,6 +247,8 @@ fn parse(args: &[String]) -> Result<Options, String> {
             }
             "--last-passkey" => o.last_passkey = true,
             "--remove-person" => o.remove_person = Some(value("--remove-person")?),
+            "--make-admin" => o.admin = Some((value("--make-admin")?, true)),
+            "--revoke-admin" => o.admin = Some((value("--revoke-admin")?, false)),
             "--enrol" => o.enrol = Some(value("--enrol")?),
             "--enrol-minutes" => {
                 let n = value("--enrol-minutes")?.parse().ok();
@@ -401,6 +409,9 @@ pub fn serve_cli(args: &[String]) -> ExitCode {
     if let Some(person) = &o.remove_person {
         return people::remove(&state, o.key_file, person);
     }
+    if let Some((person, admin)) = &o.admin {
+        return people::set_admin(&state, o.key_file, person, *admin);
+    }
     if let Some(person) = &o.enrol {
         let options = people::Enrol {
             person: person.clone(),
@@ -544,6 +555,7 @@ pub fn serve_cli(args: &[String]) -> ExitCode {
                 has_folder: !o.folders.is_empty(),
                 run_dir: run_dir.clone(),
                 identity: identity::opened(),
+                providers: Vec::new(),
             },
         );
     }
@@ -690,6 +702,22 @@ pub(crate) fn workspace_set(
     })
 }
 
+/// [`workspace_set`] for `selfhost`: its projects are read, and nobody starts a program for one
+/// (`SPEC-0386` v3.6 behaviour 10b).
+pub(crate) fn reading_set(
+    folders: &[PathBuf],
+    config: &BackendConfig,
+) -> Result<WorkspaceSet, ExitCode> {
+    let bind = |backend: &Backend| {
+        ferris_idea_host::bind_without_programs(backend);
+        ferris_idea_session::room::bind(backend, ferris_idea_session::room::RoomConfig::default());
+    };
+    WorkspaceSet::build(folders, config, bind).map_err(|e| {
+        eprintln!("error: {e}");
+        ExitCode::from(2)
+    })
+}
+
 /// Binds the host's method families and the project room to `backend` (SPEC-0318, SPEC-0323).
 fn bind_host(backend: &Backend) {
     // Language servers, search, Git, terminals, runs, ports, the debug-adapter start and the
@@ -804,6 +832,22 @@ impl ferris_idea_host::McpBridge for ServeMcp {
             Answer::Ok(v) => Ok(v),
             Answer::ToolError(m) => Err(m),
         }
+    }
+
+    /// A device's answer to a hosted agent's request (`SPEC-0324` v11 behaviour 9c).
+    fn answer_agent(
+        &self,
+        root: &std::path::Path,
+        caller: &str,
+        id: &str,
+        request: u64,
+        seen: &str,
+        approve: bool,
+    ) -> Result<serde_json::Value, String> {
+        let ws = ferris_idea_core::Workspace::open(root).map_err(|e| e.to_string())?;
+        keep_agent_host(ws.root());
+        let server = mcp_server(ws);
+        mcp_runtime()?.block_on(server.answer_for_device(caller, id, request, seen, approve))
     }
 
     /// A capability id or alias through the registry (`SPEC-0361` v2 behaviours 17 and 19); a tool

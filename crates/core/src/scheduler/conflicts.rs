@@ -73,6 +73,11 @@ impl MergeConflictSource {
     /// The conflicts now: of the working tree, and of the branch with its upstream.
     fn conflicts(&self) -> Vec<(String, Vec<String>)> {
         let dir = &self.root;
+        // Comparing files and merging start the filters and merge drivers the repository names
+        // (`SPEC-0278` v6 behaviour 5b).
+        if !crate::trust::allows_project_code(dir) {
+            return Vec::new();
+        }
         if ok(dir, &["rev-parse", "--is-inside-work-tree"]).is_none() {
             return Vec::new();
         }

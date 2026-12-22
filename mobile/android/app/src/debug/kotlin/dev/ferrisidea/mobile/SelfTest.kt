@@ -115,7 +115,7 @@ object SelfTest {
         if (!gitAndDebug(model, project, request.branch)) return
         if (!noticesAndProblems(model, project)) return fail("v10")
         // Leave the file on screen for the screenshot.
-        model.screen = files.copy(file = request.file)
+        files.shell.open(request.file)
         say("PASS")
     }
 

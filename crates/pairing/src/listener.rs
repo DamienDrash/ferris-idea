@@ -145,6 +145,123 @@ struct Rate {
     until: Option<Instant>,
 }
 
+/// Sources the rate table keeps at most (`SPEC-0321` v11 behaviour 21): blocking a new source
+/// takes this many sources that are all inside their minute or their wait.
+const RATE_SOURCES: usize = 4096;
+
+/// The attempts and waits per source (`SPEC-0321` behaviour 21), for at most [`RATE_SOURCES`]
+/// sources besides the relay.
+#[derive(Default)]
+struct RateTable {
+    map: HashMap<Source, Rate>,
+    /// No source of a full table can be forgotten before this time.
+    next_room: Option<Instant>,
+    /// When a full table last refused a new source with a console line.
+    full_said: Option<Instant>,
+    /// A full table refused a new source and no line has been said for it yet.
+    full_unsaid: bool,
+}
+
+impl Rate {
+    /// From this time on the source is idle and may be forgotten: its minute has passed and its
+    /// last wait ended at least the longest wait ago.
+    fn idle_from(&self, timing: &Timing) -> Instant {
+        let minute = self.start + MINUTE;
+        self.until
+            .map_or(minute, |u| minute.max(u + timing.backoff_cap))
+    }
+}
+
+impl RateTable {
+    /// Whether a connection from `src` may start its handshake now; counts it.
+    fn admit(&mut self, src: Source, now: Instant, timing: &Timing) -> bool {
+        // The relay is one source and always keeps its place (`SPEC-0324` behaviour 7g).
+        if src != Source::Relay && !self.map.contains_key(&src) && !self.make_room(now, timing) {
+            if self
+                .full_said
+                .is_none_or(|t| now.duration_since(t) >= MINUTE)
+            {
+                self.full_said = Some(now);
+                self.full_unsaid = true;
+            }
+            return false;
+        }
+        let r = self.map.entry(src).or_insert(Rate {
+            start: now,
+            count: 0,
+            failures: 0,
+            until: None,
+        });
+        if r.until.is_some_and(|u| u > now) {
+            return false;
+        }
+        if now.duration_since(r.start) >= MINUTE {
+            r.start = now;
+            r.count = 0;
+        }
+        r.count += 1;
+        r.count <= timing.attempts_per_minute
+    }
+
+    /// A handshake from `src` ended: a failure doubles its wait, a success clears it.
+    fn record(&mut self, src: Source, ok: bool, now: Instant, timing: &Timing) {
+        let Some(r) = self.map.get_mut(&src) else {
+            return;
+        };
+        if ok {
+            r.failures = 0;
+            if r.until.take().is_some() {
+                // The source may be idle sooner than the table last found.
+                self.next_room = None;
+            }
+            return;
+        }
+        r.failures += 1;
+        let factor = 1u32 << r.failures.saturating_sub(1).min(16);
+        let wait = timing
+            .backoff
+            .saturating_mul(factor)
+            .min(timing.backoff_cap);
+        r.until = Some(now + wait);
+    }
+
+    /// Whether there is room for one more source, forgetting idle ones if the table is full.
+    /// A source inside its minute or its wait is never forgotten, so nobody resets its own limit
+    /// by filling the table; with none idle the new source is refused (rule 12: refusal over
+    /// growth).
+    fn make_room(&mut self, now: Instant, timing: &Timing) -> bool {
+        let addresses = self.map.len() - usize::from(self.map.contains_key(&Source::Relay));
+        if addresses < RATE_SOURCES {
+            return true;
+        }
+        if self.next_room.is_some_and(|t| now < t) {
+            return false;
+        }
+        self.map
+            .retain(|src, r| *src == Source::Relay || now < r.idle_from(timing));
+        let room =
+            self.map.len() - usize::from(self.map.contains_key(&Source::Relay)) < RATE_SOURCES;
+        // Only a table that stays full keeps the time: a source added later may be idle sooner.
+        self.next_room = if room {
+            None
+        } else {
+            self.map
+                .iter()
+                .filter(|(src, _)| **src != Source::Relay)
+                .map(|(_, r)| r.idle_from(timing))
+                .min()
+        };
+        room
+    }
+
+    /// Whether a refusal by a full table waits for its console line (at most one a minute).
+    fn take_full_note(&mut self) -> bool {
+        std::mem::take(&mut self.full_unsaid)
+    }
+}
+
+const MINUTE: Duration = Duration::from_secs(60);
+
 struct PairingWindow {
     key: Zeroizing<[u8; 32]>,
     deadline: Instant,
@@ -160,7 +277,7 @@ struct Inner {
     addr: SocketAddr,
     timing: Timing,
     limits: Limits,
-    rates: Mutex<HashMap<Source, Rate>>,
+    rates: Mutex<RateTable>,
     pairing: Mutex<Option<PairingWindow>>,
     live: Mutex<HashMap<String, Vec<(u64, Closer)>>>,
     /// The waiting hops at a relay, each slot ended when the listener stops.
@@ -340,7 +457,7 @@ pub fn listen(
         addr,
         timing: options.timing,
         limits: options.limits,
-        rates: Mutex::new(HashMap::new()),
+        rates: Mutex::new(RateTable::default()),
         pairing: Mutex::new(pairing),
         live: Mutex::new(HashMap::new()),
         relay_hops: Mutex::new(Vec::new()),
@@ -438,15 +555,30 @@ fn accept_until_stopped(listener: &TcpListener, inner: &Arc<Inner>) {
 
 fn revocation_loop(inner: Arc<Inner>) {
     let mut announced = HashSet::new();
+    let mut unreadable = false;
     while !inner.stop.load(Ordering::SeqCst) {
         std::thread::sleep(inner.timing.poll);
-        if inner.store.access_off().unwrap_or(false) {
-            inner.shut_down("access-off");
-            return;
-        }
-        inner.apply_rights();
-        let Ok(revoked) = inner.store.revoked() else {
-            continue;
+        let read = inner.store.access_off().and_then(|off| {
+            if off {
+                return Ok(None);
+            }
+            inner.apply_rights()?;
+            inner.store.revoked().map(Some)
+        });
+        let revoked = match read {
+            Ok(None) => {
+                inner.shut_down("access-off");
+                return;
+            }
+            Ok(Some(revoked)) => {
+                unreadable = false;
+                revoked
+            }
+            // Fails closed (`SPEC-0321` v11 behaviour 19): without the list no device is checked.
+            Err(e) => {
+                inner.list_unreadable(&e, !std::mem::replace(&mut unreadable, true));
+                continue;
+            }
         };
         let live: Vec<(String, Vec<Closer>)> = {
             let map = inner.live.lock().unwrap_or_else(|e| e.into_inner());
@@ -507,13 +639,7 @@ impl Inner {
         if self.stop.swap(true, Ordering::SeqCst) {
             return;
         }
-        let conns: Vec<Closer> = {
-            let map = self.live.lock().unwrap_or_else(|e| e.into_inner());
-            map.values()
-                .flat_map(|v| v.iter().map(|(_, c)| Arc::clone(c)))
-                .collect()
-        };
-        conns.iter().for_each(|close| close());
+        self.close_live();
         let hops: Vec<Closer> = self
             .relay_hops
             .lock()
@@ -532,6 +658,33 @@ impl Inner {
         self.console.show(&format!("remote access closed: {why}"));
         if !refuses_connections(&self.wake_address()) {
             self.console.address_held(self.addr);
+        }
+    }
+
+    /// Closes every live device connection.
+    fn close_live(&self) {
+        let conns: Vec<Closer> = {
+            let map = self.live.lock().unwrap_or_else(|e| e.into_inner());
+            map.values()
+                .flat_map(|v| v.iter().map(|(_, c)| Arc::clone(c)))
+                .collect()
+        };
+        conns.iter().for_each(|close| close());
+    }
+
+    /// The device list cannot be read, so no revocation or right can be checked: every device
+    /// session ends; new connections are refused meanwhile, as no device is found
+    /// (`SPEC-0321` v11 behaviour 19). Said once until the list can be read again.
+    fn list_unreadable(&self, e: &KeyError, first: bool) {
+        self.close_live();
+        self.backend
+            .end_sessions_why("device:", "device-list-unreadable");
+        if first {
+            self.console.show(&format!(
+                "the device list cannot be read ({e}); every device session ended and devices are refused until it can be read again"
+            ));
+            self.backend
+                .audit_event("device.list_unreadable", None, "sessions_ended");
         }
     }
 
@@ -598,10 +751,8 @@ impl Inner {
     }
 
     /// Applies a changed rights list to the live sessions (`SPEC-0324` behaviour 8).
-    fn apply_rights(&self) {
-        let Ok(devices) = self.store.devices() else {
-            return;
-        };
+    fn apply_rights(&self) -> Result<(), KeyError> {
+        let devices = self.store.devices()?;
         for d in devices {
             let rights: Vec<Right> = Right::ALL
                 .iter()
@@ -625,6 +776,7 @@ impl Inner {
                 closers.iter().for_each(|close| close());
             }
         }
+        Ok(())
     }
 
     /// The grants a device paired now gets (`SPEC-0364` behaviour 13): the one workspace of a set
@@ -664,43 +816,22 @@ impl Inner {
     }
 
     fn admit(&self, ip: Source) -> bool {
-        let mut rates = self.rates.lock().unwrap_or_else(|e| e.into_inner());
-        let now = Instant::now();
-        let r = rates.entry(ip).or_insert(Rate {
-            start: now,
-            count: 0,
-            failures: 0,
-            until: None,
-        });
-        if r.until.is_some_and(|u| u > now) {
-            return false;
+        let (ok, full) = {
+            let mut rates = self.rates.lock().unwrap_or_else(|e| e.into_inner());
+            let ok = rates.admit(ip, Instant::now(), &self.timing);
+            (ok, rates.take_full_note())
+        };
+        if full {
+            self.console.show(&format!(
+                "refused a connection from {ip}: the rate limit already counts {RATE_SOURCES} active addresses; new addresses are refused until some are idle"
+            ));
         }
-        if now.duration_since(r.start) >= Duration::from_secs(60) {
-            r.start = now;
-            r.count = 0;
-        }
-        r.count += 1;
-        r.count <= self.timing.attempts_per_minute
+        ok
     }
 
     fn record(&self, ip: Source, ok: bool) {
         let mut rates = self.rates.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(r) = rates.get_mut(&ip) else {
-            return;
-        };
-        if ok {
-            r.failures = 0;
-            r.until = None;
-            return;
-        }
-        r.failures += 1;
-        let factor = 1u32 << r.failures.saturating_sub(1).min(16);
-        let wait = self
-            .timing
-            .backoff
-            .saturating_mul(factor)
-            .min(self.timing.backoff_cap);
-        r.until = Some(Instant::now() + wait);
+        rates.record(ip, ok, Instant::now(), &self.timing);
     }
 
     /// Takes the pairing key if a window is open and free; marks it busy.
@@ -948,6 +1079,63 @@ impl Inner {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
+    fn v6(i: u32) -> Source {
+        let [a, b, c, d] = i.to_be_bytes();
+        Source::Ip(IpAddr::V6(std::net::Ipv6Addr::new(
+            0x2001,
+            0xdb8,
+            0,
+            0,
+            0,
+            0,
+            u16::from_be_bytes([a, b]),
+            u16::from_be_bytes([c, d]),
+        )))
+    }
+
+    /// `SPEC-0321` v11 behaviour 21, AK-32: the table keeps at most `RATE_SOURCES` sources, never
+    /// forgets an active one, refuses a new source while all are active and forgets idle ones.
+    #[test]
+    fn ak32_the_rate_table_is_bounded_and_forgets_idle_sources() {
+        let timing = Timing::default();
+        let mut t = RateTable::default();
+        let t0 = Instant::now();
+        // One source blocked by its longest wait, one at its limit for this minute.
+        let (blocked, busy) = (v6(1_000_000), v6(1_000_001));
+        assert!(t.admit(blocked, t0, &timing));
+        for _ in 0..10 {
+            t.record(blocked, false, t0, &timing);
+        }
+        for _ in 0..timing.attempts_per_minute {
+            assert!(t.admit(busy, t0, &timing));
+        }
+        let admitted = (0..5000).filter(|&i| t.admit(v6(i), t0, &timing)).count();
+        assert!(t.map.len() <= RATE_SOURCES, "{} sources kept", t.map.len());
+        assert_eq!(admitted, RATE_SOURCES - 2);
+        assert!(!t.admit(v6(4999), t0, &timing));
+        assert!(t.take_full_note(), "a refusal at a full table is said once");
+        assert!(!t.admit(v6(5000), t0, &timing));
+        assert!(!t.take_full_note(), "and not again within the minute");
+        // Half a minute later the active sources are still counted, a new one still refused.
+        let t30 = t0 + Duration::from_secs(30);
+        assert!(!t.admit(blocked, t30, &timing));
+        assert!(!t.admit(busy, t30, &timing));
+        assert!(!t.admit(v6(6000), t30, &timing));
+        assert_eq!(t.map.len(), RATE_SOURCES);
+        // The relay is one source and keeps its place at a full table.
+        assert!(t.admit(Source::Relay, t30, &timing));
+        assert_eq!(t.map.len(), RATE_SOURCES + 1);
+        // After the minute and the longest wait the idle sources go; the blocked one stays
+        // until its wait ended the longest wait ago.
+        let later = t0 + MINUTE + timing.backoff_cap + Duration::from_secs(1);
+        assert!(t.admit(v6(7000), later, &timing));
+        assert!(t.map.len() <= RATE_SOURCES);
+        assert!(t.map.contains_key(&blocked));
+        assert!(t.map.contains_key(&Source::Relay));
+        assert!(!t.map.contains_key(&busy));
+        assert!(t.admit(v6(7001), later, &timing));
+    }
 
     /// `SPEC-0376` behaviour 12, AK-4: a copy of the socket that another process kept (here a
     /// duplicate, which shares the socket in the same way) accepts nobody after the listener was

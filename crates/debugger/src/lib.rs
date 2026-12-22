@@ -46,8 +46,8 @@ pub use session::{
     EvaluatedBy, Event, FieldWatchpoint, Frame, FunctionBreakpoint, HitCondition,
     LanguageExceptions, PendingBreakpoint, SourceBreakpoint, SpecialBreakpoints, StopState,
     Stopped, Suspend, Variable, breakpoint_place, completion_texts, exception_filters,
-    exception_language, exception_types, java_method_name, set_variable_supported, step_targets,
-    supported, target_method, truth, unbound_hint,
+    exception_language, exception_types, java_method_name, parse_frames, parse_variables,
+    set_variable_supported, step_targets, supported, target_method, truth, unbound_hint,
 };
 
 /// What went wrong talking to a debug adapter.

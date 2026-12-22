@@ -790,6 +790,11 @@ impl LiveProject {
         self.with(|l| l.session().save(doc, overwrite))
     }
 
+    /// Why the last save is missing in the host's local history; answers once.
+    pub fn take_history_gap(&self) -> Option<String> {
+        self.with(|l| l.session().history_gap.take())
+    }
+
     /// A request to the backend (`fs.*`).
     pub fn call(&self, method: &str, params: Value) -> Result<Value, RpcError> {
         self.with(|l| l.session_ref().call(method, params))
@@ -808,6 +813,13 @@ impl LiveProject {
             let stale = std::mem::replace(&mut s.tree_stale, false);
             (events, stale)
         })
+    }
+
+    /// Documents the backend moved since the last call, each with its old and new name
+    /// (`SPEC-0317` v26 detail 29).
+    pub fn take_doc_renames(&self) -> Vec<(String, String)> {
+        self.try_with(|l| std::mem::take(&mut l.session().doc_renames))
+            .unwrap_or_default()
     }
 
     /// The recovery copies of this project left by an earlier window (`SPEC-0317` behaviour 13).

@@ -1,6 +1,9 @@
 # SPEC-0317: Remote project — session and window
 
-- **Version:** 25 · **Date:** 2026-12-22 (v25: in a `local://` window typing, saving and
+- **Version:** 26 · **Date:** 2026-12-22 (v26: a file moved by another member takes its open
+  document along, and a save asks the same question before and after the backend saw a file go; see
+  "Details fixed in v26", AK-48 and AK-49; the origin of Python members in a `local://` window,
+  AK-50); 2026-12-22 (v25: in a `local://` window typing, saving and
   opening a file of the folder start what they start in a local window, and Quick Definition, Go
   to Test, Go to Related, Header/Source and Test… work on its documents; see "Details fixed in
   v25", AK-44 to AK-47; v22 to v24: behaviour 18b); 2026-12-21 (v21: in a `local://` window a refactoring and an agent's
@@ -152,6 +155,36 @@ network break or a closed laptop lid does not lose a single unsaved character.
     `NUL`, `CONIN$`, `CONOUT$`, `COM1`–`COM9`, `LPT1`–`LPT9` and the superscript forms `COM¹`–`COM³`,
     `LPT¹`–`LPT³`). The error names the rule. On other systems such names stay valid. [GEN, ADR-0036
     decision 3, docs/architecture/WINDOWS_PORT.md area 8]
+18b. **(v22) The check and the use are one step.** Another program on the backend's machine can replace
+    a file or folder with a link after behaviour 18's check. So `fs.list`, `fs.stat`, `fs.read`,
+    `fs.write`, `fs.create`, `fs.rename` and `fs.delete` look the name up once, links that stay in
+    the project included (relative, absolute or several in a row), and then open the folder found
+    beneath the project folder without following any link; everything happens in that open folder. On
+    Linux one kernel call does this (`openat2` with `RESOLVE_BENEATH`, `RESOLVE_NO_SYMLINKS` and
+    `RESOLVE_NO_MAGICLINKS`); on macOS, other Unix systems and a Linux without that call each folder
+    is opened from the one before it and a link is refused, which is as strict. A link swapped in
+    between makes the call fail; asking again works. Where a system has no calls relative to an open
+    folder (Windows), the checked path of behaviour 18 stays, and such a backend must not serve a
+    project whose programs are not trusted.
+    What changes: a pipe, socket or device is refused as `invalid` at once, instead of waiting for
+    somebody to write to it or being replaced; a link that leads nowhere counts as existing for
+    `fs.rename`; on macOS a folder on the way must be readable, not only passable; a folder with
+    more than 512 folders within each other is not deleted.
+    **(v23)** Opening and saving a document, the file changes of a room with their undo, the look at
+    the disk after a change and the watch's listing work the same way, and so does the export of a
+    self-hosted server (SPEC-0386 behaviour 30) in its data folder. When a room deletes a folder, its
+    links and pipes go without a copy for undo: until v22 the contents of a link's target were kept,
+    also from outside the project. A folder that is swapped while the watch lists it is looked at
+    again at the next tick; an export during which a folder is swapped fails and says so.
+    **(v24)** A save outside a room records its text in the local history (SPEC-0044) the same way:
+    its folder is looked up once beneath the project folder and every file of it is opened there,
+    and the history keeps the saved text, not what the file holds a moment later. A save that
+    overwrites a text another program wrote records that text first, as the window's question
+    before the overwrite already promised. A save whose entry cannot be written is still a save,
+    but never silently: the answer to `doc.save` names it (`history_gap`), the window says "Not in
+    the local history: …" in the status bar, and every session gets a notice of kind `history`
+    (SPEC-0324 behaviour 13). An entry whose contents name is not a hash is not read. Saves of the
+    host's own language servers and the desktop's local history still open by path. [GEN, rule 12]
 19. **Rights:** the SSH session has the user's own rights on the host. Agent rights on the host
     stay those of the host project (SPEC-0053, SPEC-0158 behaviour 3). Opening, resuming, saving,
     tree changes and ending the session are written to `remote/audit.jsonl` in the user state
@@ -956,6 +989,35 @@ closing the window did not ask about it.
   tab stays modified; a file moved by another program is saved where its tab says; closing the
   window asks about an unsaved Latin-1 file, and Save All writes it. (detail 21)
 
+## Acceptance criteria added in v22
+
+Version 21 with AK-35 to AK-37 is reserved for M10.3.
+
+- **AK-38 (v22)** Unit (Unix): while a second thread keeps swapping a folder of the project with a
+  link to a folder outside, 14,000 reads, writes, creations, renames, deletions and listings leave
+  the outside folder as it was and never return anything of it. (behaviour 18b)
+- **AK-39 (v22)** Unit (Unix): links inside the project work, relative, absolute and in a chain, also
+  for creating below missing folders; links outside are refused; deleting a folder leaves what its
+  links name; a named pipe is refused within 1 s. (behaviour 18b)
+
+## Acceptance criteria added in v23
+
+- **AK-40 (v23)** Unit (Unix): while a second thread keeps swapping a folder of the project with a
+  link to a folder outside, opening, saving and re-reading documents, the file changes of a room with
+  their undo and the watch's listing leave the outside folder as it was and never show or keep
+  anything of it. (behaviour 18b)
+- **AK-41 (v23)** Unit (Unix): deleting a folder with links and a pipe in a room neither waits nor
+  keeps what the links name; the folder is gone and the link's target is not. (behaviour 18b)
+- **AK-42 (v23)** Unit (Unix, `crates/operations/src/export/tests.rs`): a folder swapped for a link at
+  40 moments of an export never brings a file from outside into the archive. (behaviour 18b)
+
+## Acceptance criteria added in v24
+
+- **AK-43 (v24)** Unit (Unix): while a second thread keeps swapping the folder the local history
+  lies in with a link to a folder outside, 1,500 saves leave the outside folder as it was; each save
+  either has its entry or names the gap, and both happen. An overwrite records the replaced text
+  first; an entry naming `../../../secret` as its contents is not read. (behaviour 18b)
+
 ## Details fixed in v21 — one undo step and tabs in place (with reasons)
 
 Three differences between a `local://` window and the local window it replaced, found while
@@ -1050,6 +1112,58 @@ for diagnostics (v15.5 detail 8), and a document of the folder is saved through 
   (detail 27)
 - **AK-47 (v25)** Window (same file, on both kinds): Go to Test from a class opens its test; with
   `clangd`, Quick Definition shows the source of a function defined in another file. (detail 28)
+
+## Details fixed in v26 — a moved file is saved where it is (with reasons)
+
+Until v25 the outcome of a save depended on who was faster. The backend learns of a file that left
+its place from its file watcher, some time after it happened. A save before that was refused as a
+conflict; a save after it, from a window that had not heard yet, wrote the file at its old place
+without a word. `fs.rename` of another client, which the backend carries out itself, went the same
+way: the document stayed at the old name, and saving again put a second copy of the file there.
+
+29. **A member's move takes the document along.** `fs.rename` moves the file and its open document,
+    or the documents below a folder, in one step: no save and no edit comes between. The document
+    keeps its text, revision, unsaved changes and clients, and each client gets `doc.renamed {doc,
+    to}`, as in a project room (SPEC-0323). The old name stays valid for requests already on their
+    way, so an edit or a save sent before the client heard of the move reaches the file at its new
+    place. The client's recovery copy goes by the new name. The window's tabs follow in every editor
+    group, with views, undo steps and unsaved changes (detail 24). A target name another open
+    document still has (its file was deleted) is refused with `conflict`: its unsaved text would be
+    lost. This holds for every window with a backend: `local://`, SSH and paired, with a project
+    room and without. *Reason:* the backend made the move, so nothing has to be guessed; the text
+    belongs to the file, not to its former name.
+30. **A file that is gone is asked about, whoever notices first.** A move the backend did not make
+    (a terminal, an agent's `move_file` or `rename_file`, which work on the disk) looks like a
+    deleted and a new file; the tab keeps its name (AK-34). A save that finds the document's file
+    gone writes nothing and asks, before the watcher told the backend as after it, and in the same
+    words; saving again writes the file where the tab says, and the moved one is not touched. The
+    question stands in the status bar until it is answered or a newer note replaces it, also past
+    the 10 s of SPEC-0070 behaviour 4d: the next save overwrites, so what it will do stays in view.
+    *Reason:* creating the file again at a place it was moved away from is the user's decision, and
+    must not depend on timing.
+
+31. **Completion as in a local window.** The completion list on a document of a `local://` folder
+    asks the language server pool of this process on the editor's text, as Quick Definition does
+    (detail 28), not `lsp.complete` of the backend. So the list names the class each Python member
+    comes from (SPEC-0072 v10 behaviours 44 and 45), has the types, documentation and import edits a
+    server gives only when asked for one item (SPEC-0072 v8 behaviour 28), and the entries of the
+    plugins and of the configuration files. A project on another machine keeps `lsp.complete` and
+    has no origins, as before. *Reason:* the answer of `lsp.complete` leaves out the server's own
+    item, without which none of these can be asked for; the server is the same one.
+
+- **AK-48 (v26)** Session (`crates/session/tests/it/session.rs`): one client has a document open with
+  unsaved changes, another moves the file, then its folder; an edit and a save the first one sends
+  before it hears of the move reach the file at its new place, without a conflict and with nothing
+  written at the old one; a target name of an open document is refused. Window
+  (`crates/workbench/tests/it/local_window_file_operations.rs`): the tab follows such a move, also
+  when it is saved before the window looked. (detail 29)
+- **AK-49 (v26)** Unit (`crates/session/src/docs.rs`): a save of a document whose file is gone is a
+  `conflict` before and after the backend noticed. Window (same file as AK-48): in both orders the
+  first save says "save again to overwrite it", which still stands after 10 s, writes nothing and
+  leaves the tab modified; the second writes the file where the tab says. (detail 30)
+- **AK-50 (v26)** Window (`crates/workbench/tests/it/local_window_services.rs`, on both kinds of
+  windows, with pyright): after `item.` a method of the class shows its type and names the
+  class, and one of a base class in another file names that one. (detail 31)
 
 ## Out of scope
 Language servers, search, index, Git, terminal, run configurations, build tools and database

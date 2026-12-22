@@ -20,6 +20,10 @@ use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest};
 
 use super::*;
+use dex::Dex;
+
+#[path = "dex.rs"]
+mod dex;
 
 const PATHS: [&str; 5] = [
     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
@@ -41,6 +45,14 @@ struct Browser {
 
 impl Drop for Browser {
     fn drop(&mut self) {
+        // Asked to close, it ends its helper processes; killed, it leaves them behind.
+        let close = json!({"id": 0, "method": "Browser.close"}).to_string();
+        let _ = self.rt.block_on(self.ws.send(Message::text(close)));
+        let asked = Instant::now();
+        while asked.elapsed() < Duration::from_secs(5) && matches!(self.child.try_wait(), Ok(None))
+        {
+            std::thread::sleep(Duration::from_millis(50));
+        }
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
@@ -214,6 +226,7 @@ fn a_passkey_in_a_real_browser() {
             desk: Arc::new(desk),
             audit: Arc::new(|_: &str, _: &str, _: &str, _: &str, _: &str| true),
         }),
+        oidc: None,
     };
     let config = WebConfig {
         addr,
@@ -279,4 +292,179 @@ fn a_passkey_in_a_real_browser() {
     page.click("passkey-signin");
     page.until(&format!("{said}.startsWith('Not signed in')"), SOON);
     assert_eq!(page.eval(SIGNED_OUT), true);
+}
+
+fn free_port() -> u16 {
+    let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    free.local_addr().unwrap().port()
+}
+
+/// A throwaway password or client secret of one run.
+fn throwaway() -> String {
+    let random = ring::rand::generate::<[u8; 24]>(&ring::rand::SystemRandom::new());
+    b64(&random.unwrap().expose())
+}
+
+/// `SPEC-0385` AK-35, AK-36 and `SPEC-0383` AK-9 against a real provider in a real browser: the page
+/// offers the provider, its own sign-in page takes the password, the callback leads back into the
+/// project; signed out, someone the rules do not admit is refused although the provider knows them.
+#[test]
+#[ignore = "needs an installed Chromium and a container engine; pulls the Dex image"]
+fn a_real_provider_in_a_real_browser() {
+    use ferris_idea_identity::oidc::{ClientAuth, ProviderConfig};
+    use ferris_idea_identity::people::Rule;
+    use ferris_idea_web::oidc::{CALLBACK, Providers, Settings};
+    use rustls::pki_types::{CertificateDer, pem::PemObject};
+    const SOON: Duration = Duration::from_secs(20);
+    let f = fixture();
+    let keys = KeyRing::new(Arc::new(MemoryProvider::default()));
+    let mut roots = rustls::RootCertStore::empty();
+    roots
+        .add(CertificateDer::from_pem_file(&f.ca).unwrap())
+        .unwrap();
+    let addr = SocketAddr::from(([127, 0, 0, 1], free_port()));
+    let origin = format!("https://localhost:{}", addr.port());
+    let port = free_port();
+    let (password, secret) = (throwaway(), throwaway());
+    let dex = Dex::start(
+        (&f.cert, &f.key),
+        port,
+        &format!("{origin}{CALLBACK}"),
+        &password,
+        &secret,
+    );
+
+    let records = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let kept = Arc::clone(&records);
+    let audit: ferris_idea_web::passkey::Audit = Arc::new(
+        move |who: &str, action: &str, target: &str, outcome: &str, _: &str| {
+            let line = format!("{who} {action} {target} {outcome}");
+            kept.lock().unwrap().push(line);
+            true
+        },
+    );
+    // Both providers are the same Dex; only the first one's rules admit its user.
+    let settings = |id: &str, domain: &str| Settings {
+        config: ProviderConfig::new(
+            id,
+            &format!("https://localhost:{port}/dex"),
+            "ide",
+            ClientAuth::SecretBasic {
+                item: "file:/client".into(),
+            },
+        ),
+        rules: vec![Rule::EmailDomains {
+            domains: vec![domain.to_owned()],
+            tenant: None,
+        }],
+    };
+    let sessions = Arc::new(Sessions::default());
+    let state = f.state.join("identity");
+    let identity = Arc::new(Identity::new(&state, keys, Arc::clone(&sessions)));
+    let client_secret = secret.clone();
+    let providers = Providers::new(
+        Arc::clone(&identity),
+        audit.clone(),
+        Arc::new(move |_: &str| Ok(zeroize::Zeroizing::new(client_secret.clone()))),
+        &origin,
+        vec![
+            settings("dex", "kilgore.trout"),
+            settings("strict", "example.test"),
+        ],
+        &roots,
+    )
+    .unwrap();
+    let (review, names) = (Arc::clone(&identity), Arc::clone(&identity));
+    let signed_in = SignedIn {
+        sessions: Arc::clone(&sessions),
+        review: Arc::new(move || review.review_sessions()),
+        names: Arc::new(move |id: &str| names.person_name(id)),
+        rights: vec![Right::View, Right::Run],
+        passkeys: Some(Passkeys {
+            desk: Arc::new(identity.desk(RelyingParty::new("localhost", addr.port()))),
+            audit: audit.clone(),
+        }),
+        oidc: Some(Arc::new(providers)),
+    };
+    let config = WebConfig {
+        addr,
+        allow_network: false,
+        origins: Vec::new(),
+        tls: load_server_config(&f.cert, &f.key).unwrap(),
+        owner_rights: vec![Right::View],
+        signed_in: Some(signed_in),
+        limits: Limits::default(),
+    };
+    let _running = listen(config, backend_for(&f)).unwrap();
+
+    let started = Instant::now();
+    while !dex.log().contains("listening on") {
+        assert!(started.elapsed() < SOON, "{}", dex.log());
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let mut page = Browser::start(&f);
+    page.call("Page.navigate", json!({"url": origin}));
+    // The button of the provider `at`, then the provider's own page.
+    let sign_in = |page: &mut Browser, at: usize| {
+        page.until(
+            "document.querySelectorAll('#providers button').length === 2",
+            SOON,
+        );
+        page.eval(&format!(
+            "document.querySelectorAll('#providers button')[{at}].id = 'provider'"
+        ));
+        page.click("provider");
+        let form =
+            format!("location.port === '{port}' && Boolean(document.getElementById('login'))");
+        page.until(&form, SOON);
+        page.fill("login", "user");
+        page.fill("password", &password);
+        page.click("submit-login");
+    };
+    sign_in(&mut page, 0);
+    page.until(
+        &format!(
+            "location.port === '{}' && Boolean(document.getElementById('ide')) && {SIGNED_IN}",
+            addr.port()
+        ),
+        SOON,
+    );
+    assert_eq!(page.eval("location.href"), json!(format!("{origin}/")));
+    assert_eq!(
+        page.eval("document.cookie"),
+        "",
+        "no script sees the cookie"
+    );
+    let people = identity.people().unwrap().people;
+    assert_eq!(people.len(), 1, "the first sign-in made the person");
+    let reloaded = "location.reload()";
+    page.eval(reloaded);
+    page.until(
+        &format!("Boolean(document.getElementById('ide')) && {SIGNED_IN}"),
+        SOON,
+    );
+
+    page.click("signout");
+    page.until(SIGNED_OUT, Duration::from_secs(5));
+    page.call("Page.navigate", json!({"url": origin}));
+    sign_in(&mut page, 1);
+    let refused =
+        format!("location.pathname === '{CALLBACK}' && document.title === 'Not signed in'");
+    page.until(&refused, SOON);
+    assert_eq!(identity.people().unwrap().people.len(), 1);
+    assert!(sessions.counts(now()).values().all(|n| *n == 0));
+
+    let records = records.lock().unwrap().join("\n");
+    assert_eq!(
+        records.matches("signin.oidc provider dex ok").count(),
+        1,
+        "{records}"
+    );
+    assert!(
+        records.contains("system signin.oidc provider `strict`"),
+        "{records}"
+    );
+    for hidden in [&password, &secret] {
+        assert!(!records.contains(hidden.as_str()), "a secret in the audit");
+    }
 }

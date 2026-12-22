@@ -153,6 +153,8 @@ pub const TRUST: Check = Check::Right(Grant::Trust);
 pub const WRITE: Check = Check::Right(Grant::Write);
 /// The `vcs-write` right.
 pub const VCS_WRITE: Check = Check::Right(Grant::VcsWrite);
+/// The right to rewrite Git history, asked in addition to [`VCS_WRITE`].
+pub const VCS_HISTORY: Check = Check::Right(Grant::VcsHistory);
 /// The `quit` right.
 pub const QUIT: Check = Check::Right(Grant::Quit);
 /// The `terminal-read` right.
@@ -305,12 +307,12 @@ pub(crate) const TOOL_EFFECTS: &[ToolEffect] = &[
     tool("format_file", &[Change::Files], Dry::DryRun(true), &[Reach::Process], &[WRITE, TRUSTED]),
     tool("generate_ddl", &[], Dry::None, &[Reach::Database, Reach::Network], &[SSH, DATABASE, TRUSTED]),
     tool("git_blame", &[], Dry::None, &[], &[]),
-    tool("git_branch_action", &[Change::Files, Change::Repository], Dry::DryRun(true), &[Reach::Process], &[VCS_WRITE]),
+    tool("git_branch_action", &[Change::Files, Change::Repository], Dry::DryRun(true), &[Reach::Process], &[VCS_HISTORY, VCS_WRITE]),
     tool("git_branch_favorite", &[Change::Files, Change::Settings], Dry::None, &[], &[WRITE]),
     tool("git_branches", &[], Dry::None, &[], &[]),
     tool("git_cherry_pick", &[Change::Files, Change::Repository], Dry::DryRun(true), &[Reach::Process], &[VCS_WRITE]),
     tool("git_commit", &[Change::Repository], Dry::DryRun(true), &[Reach::Process], &[VCS_WRITE]),
-    tool("git_commit_action", &[Change::Files, Change::Repository], Dry::DryRun(true), &[Reach::Process, Reach::Network], &[REMOTE, VCS_WRITE]),
+    tool("git_commit_action", &[Change::Files, Change::Repository], Dry::DryRun(true), &[Reach::Process, Reach::Network], &[REMOTE, VCS_HISTORY, VCS_WRITE]),
     tool("git_conflicts", &[], Dry::None, &[], &[]),
     tool("git_create_branch", &[Change::Repository], Dry::None, &[], &[VCS_WRITE]),
     tool("git_diff", &[], Dry::None, &[], &[]),
@@ -319,9 +321,9 @@ pub(crate) const TOOL_EFFECTS: &[ToolEffect] = &[
     tool("git_log", &[], Dry::None, &[Reach::Process], &[]),
     tool("git_merge", &[Change::Files, Change::Repository], Dry::DryRun(true), &[Reach::Process], &[VCS_WRITE]),
     tool("git_outgoing", &[], Dry::None, &[Reach::Process], &[]),
-    tool("git_pull", &[Change::Files, Change::Repository, Change::Remote], Dry::DryRun(true), &[Reach::Process, Reach::Network], &[REMOTE, VCS_WRITE]),
+    tool("git_pull", &[Change::Files, Change::Repository, Change::Remote], Dry::DryRun(true), &[Reach::Process, Reach::Network], &[REMOTE, VCS_HISTORY, VCS_WRITE]),
     tool("git_push", &[Change::Repository, Change::Remote], Dry::DryRun(true), &[Reach::Process, Reach::Network], &[REMOTE, VCS_WRITE]),
-    tool("git_rebase", &[Change::Files, Change::Repository], Dry::DryRun(true), &[Reach::Process], &[VCS_WRITE]),
+    tool("git_rebase", &[Change::Files, Change::Repository], Dry::DryRun(true), &[Reach::Process], &[VCS_HISTORY, VCS_WRITE]),
     tool("git_remotes", &[], Dry::None, &[], &[]),
     tool("git_repositories", &[], Dry::None, &[], &[]),
     tool("git_resolve_conflict", &[Change::Files, Change::Repository], Dry::DryRun(true), &[], &[VCS_WRITE]),

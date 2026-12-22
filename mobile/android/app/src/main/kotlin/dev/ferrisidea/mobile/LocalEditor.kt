@@ -11,7 +11,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
@@ -26,7 +25,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -50,24 +48,23 @@ import uniffi.ferris_idea_mobile.SearchMatch
  * and the file's local history (SPEC-0326 v9 behaviour 60, as v8 behaviour 57).
  */
 @Composable
-internal fun LocalEditorScreen(model: AppModel, project: LocalProject, path: String, line: UInt?) {
+internal fun LocalEditorScreen(model: AppModel, shell: Shell, project: LocalProject, file: OpenFile) {
+    val path = file.path
     val scope = rememberCoroutineScope()
     var editor by remember(project, path) { mutableStateOf<LocalEditor?>(null) }
     val typed =
         remember(project, path) {
-            TypedText { _, now -> editor?.let { e -> model.run { e.setText(now) } }?.let { now } }
+            TypedText { _, now -> editor?.let { e -> model.run(quiet = true) { e.setText(now); now } } }
         }
     var other by remember(project, path) { mutableStateOf<String?>(null) }
-    var modified by remember(project, path) { mutableStateOf(false) }
     var conflict by remember(project, path) { mutableStateOf(false) }
-    var leaving by remember(project, path) { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     var finding by remember { mutableStateOf(false) }
     var history by remember { mutableStateOf(false) }
 
     suspend fun refreshModified() {
         val e = editor ?: return
-        modified = withContext(Dispatchers.IO) { e.isModified() }
+        shell.mark(path, withContext(Dispatchers.IO) { e.isModified() })
     }
 
     suspend fun save(overwrite: Boolean): Boolean {
@@ -76,7 +73,7 @@ internal fun LocalEditorScreen(model: AppModel, project: LocalProject, path: Str
         when (model.run { e.save(overwrite) }) {
             SaveOutcome.SAVED -> {
                 // Something may have been typed while the file was written.
-                modified = typed.pending
+                shell.mark(path, typed.pending)
                 return true
             }
             SaveOutcome.CONFLICT -> conflict = true
@@ -106,22 +103,21 @@ internal fun LocalEditorScreen(model: AppModel, project: LocalProject, path: Str
     }
     LaunchedEffect(typed.text) {
         if (!typed.pending || editor == null) return@LaunchedEffect
-        modified = true
         delay(300)
         typed.flush()
     }
     DisposableEffect(project, path) {
-        model.handOver = { typed.flush() }
-        model.leaveEditor = { if (modified || typed.pending) { leaving = true; false } else true }
+        model.handOver[path] = { typed.flush() }
         onDispose {
-            model.leaveEditor = null
-            model.handOver = null
-            editor?.close()
+            model.handOver.remove(path)
+            val closing = editor
+            editor = null  // a handover on its way ends without a call to the closed editor
+            closing?.close()
         }
     }
 
     Column(Modifier.fillMaxSize()) {
-        Title(if (line != null) "$path:$line" else path) {
+        EditorBar(file) {
             if (editor != null) {
                 Row {
                     TextButton(onClick = { scope.launch { step(true) } }) { Text("Undo") }
@@ -129,7 +125,7 @@ internal fun LocalEditorScreen(model: AppModel, project: LocalProject, path: Str
                     TextButton(onClick = { scope.launch { save(false) } }, Modifier.testTag("save")) {
                         Text("Save")
                     }
-                    TextButton(onClick = { menu = true }) { Text("⋮") }
+                    IconButton(R.drawable.more, "More") { menu = true }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                         DropdownMenuItem(text = { Text("Find and replace") }, onClick = { menu = false; finding = true })
                         DropdownMenuItem(text = { Text("Local history") }, onClick = { menu = false; history = true })
@@ -137,11 +133,14 @@ internal fun LocalEditorScreen(model: AppModel, project: LocalProject, path: Str
                 }
             }
         }
-        ErrorText(model)
         if (editor != null) {
             OutlinedTextField(
                 typed.text,
-                { typed.text = it },
+                {
+                    typed.text = it
+                    // At once, not after a pause: closing the tab right after the last key asks.
+                    if (typed.pending) shell.mark(path, true)
+                },
                 textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = Mono),
                 keyboardOptions =
                     KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false),
@@ -177,30 +176,8 @@ internal fun LocalEditorScreen(model: AppModel, project: LocalProject, path: Str
             },
         )
     }
-    if (leaving) {
-        AlertDialog(
-            onDismissRequest = { leaving = false },
-            title = { Text("Unsaved changes") },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        leaving = false
-                        scope.launch {
-                            if (save(false)) {
-                                modified = false
-                                model.back()
-                            }
-                        }
-                    }
-                ) { Text("Save") }
-            },
-            dismissButton = {
-                Row {
-                    TextButton(onClick = { leaving = false; modified = false; model.back() }) { Text("Discard") }
-                    TextButton(onClick = { leaving = false }) { Text("Cancel") }
-                }
-            },
-        )
+    if (shell.closing == path) {
+        UnsavedDialog(shell, path) { scope.launch { if (save(false) && path !in shell.modified) shell.close(path) } }
     }
     val e = editor
     if (finding && e != null) {
@@ -211,10 +188,9 @@ internal fun LocalEditorScreen(model: AppModel, project: LocalProject, path: Str
     }
     if (history && e != null) {
         LocalHistoryDialog(project, path, onClose = { history = false }) { id ->
-            typed.flush()
-            model.run { e.restore(id) }?.let {
+            if (typed.flush()) model.run { e.restore(id) }?.let {
                 typed.show(it)
-                modified = true
+                shell.mark(path, true)
             }
         }
     }
@@ -244,10 +220,7 @@ private fun FindReplaceDialog(
             Column {
                 OutlinedTextField(query, { query = it }, label = { Text("Find") }, singleLine = true)
                 OutlinedTextField(replacement, { replacement = it }, label = { Text("Replace with") }, singleLine = true)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(matchCase, { matchCase = it })
-                    Text("Match case")
-                }
+                CheckRow("Match case", matchCase, { matchCase = it })
                 Text("${matches.size} matches", style = MaterialTheme.typography.titleSmall)
                 LazyColumn(Modifier.heightIn(max = 200.dp)) {
                     items(matches.take(100)) { m ->

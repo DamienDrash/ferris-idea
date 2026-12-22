@@ -72,7 +72,8 @@ pub struct RoomShareArgs {
     pub host: String,
     /// Its folder.
     pub folder: String,
-    /// `viewer` (default), `commenter`, `editor`, `runner` or `admin`.
+    /// `viewer` (default), `commenter` or `editor`; `runner` and `admin` go to a person with
+    /// `room_set_role`.
     #[serde(default)]
     pub role: Option<String>,
     /// `organisation` (default) or `anonymous` (read-only, expires).
@@ -105,6 +106,10 @@ pub struct RoomRoleArgs {
     pub person: String,
     /// The new role, or `removed` to remove the person.
     pub role: String,
+    /// Must be true for `runner` and `admin`: they can run any command on the host with the
+    /// project owner's rights.
+    #[serde(default)]
+    pub allow_commands: bool,
 }
 
 /// Arguments of `room_apply`.
@@ -402,7 +407,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Make a link to the room of a remote project (SPEC-0323, Experimental): role viewer and audience organisation unless given; `anonymous` is read-only, always expires and never runs anything. The link's secret appears only in this answer and in no log. Needs the `ssh` right and the admin role."
+        description = "Make a link to the room of a remote project (SPEC-0323, Experimental): role viewer and audience organisation unless given, at most editor (runner and admin go to a person with room_set_role); `anonymous` is read-only, always expires and never runs anything. The link's secret appears only in this answer and in no log. Needs the `ssh` right and the admin role."
     )]
     pub(crate) async fn room_share(
         &self,
@@ -452,12 +457,22 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Change a person's role in a room, or remove them with role `removed` (SPEC-0323, Experimental); takes effect within a second by closing their session, and a removed person cannot return through a link. Needs the `ssh` right and the admin role."
+        description = "Change a person's role in a room, or remove them with role `removed` (SPEC-0323, Experimental); takes effect at once by closing their session, and a removed person cannot return through a link. `runner` and `admin` let that person run any command on the host with the project owner's rights: they need `allow_commands: true`, the person in the room and a device with those rights. Needs the `ssh` right and the admin role."
     )]
     pub(crate) async fn room_set_role(
         &self,
         Parameters(args): Parameters<RoomRoleArgs>,
     ) -> Result<CallToolResult, McpError> {
+        // Said before anything else, as the window's dialog does (v23 behaviour 100).
+        if matches!(args.role.as_str(), "runner" | "admin") && !args.allow_commands {
+            return Err(McpError::invalid_params(
+                format!(
+                    "{} Say `allow_commands: true` if that is wanted.",
+                    ferris_idea_session::room::access::runner_warning(&args.person, &args.host)
+                ),
+                None,
+            ));
+        }
         self.require(ferris_idea_core::Grant::Ssh).await?;
         let (method, params) = if args.role == "removed" {
             ("room.remove", serde_json::json!({ "person": args.person }))
@@ -566,5 +581,44 @@ impl IdeServer {
             params,
         )
         .await
+    }
+}
+
+#[cfg(test)]
+mod role_tests {
+    use super::*;
+
+    /// SPEC-0323 v23 AK-71: the sentence comes before anything else happens; with the consent the
+    /// next check decides (here the missing `ssh` right).
+    #[tokio::test]
+    async fn giving_runner_needs_the_consent_in_the_call() {
+        let dir = std::env::temp_dir().join(format!("idc-room-role-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let server = IdeServer::new(ferris_idea_core::Workspace::open(&dir).unwrap());
+        let ask = async |role: &str, allow_commands: bool| {
+            server
+                .room_set_role(Parameters(RoomRoleArgs {
+                    host: "box".into(),
+                    folder: "/srv/p".into(),
+                    person: "ssh:rita".into(),
+                    role: role.into(),
+                    allow_commands,
+                }))
+                .await
+                .unwrap_err()
+                .message
+                .into_owned()
+        };
+        for role in ["runner", "admin"] {
+            let e = ask(role, false).await;
+            assert!(
+                e.contains("ssh:rita can then run any command on box"),
+                "{e}"
+            );
+            assert!(e.contains("allow_commands"), "{e}");
+            assert!(!ask(role, true).await.contains("allow_commands"));
+        }
+        assert!(!ask("editor", false).await.contains("allow_commands"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

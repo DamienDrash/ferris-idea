@@ -3,7 +3,7 @@ import UIKit
 
 /// A bar's text grows to the first accessibility size; beyond it, pressing a button long shows it
 /// large, as in the system's own bars.
-private let barSizes = ...DynamicTypeSize.accessibility1
+let barSizes = ...DynamicTypeSize.accessibility1
 
 /// The header: project, branch and run widgets, as at the top of the desktop's window.
 struct ShellHeader: View {
@@ -278,6 +278,11 @@ struct StatusBar: View {
                 if let n = shell.problems[path], n > 0 {
                     Icon("problem.warning", size: 13)
                     Text("\(n)").accessibilityLabel("\(n) problems")
+                }
+                if let caret = shell.carets[path] {
+                    Text("\(caret.line):\(caret.column)")
+                        .accessibilityLabel("Line \(caret.line), column \(caret.column)")
+                        .accessibilityIdentifier("status-caret")
                 }
                 if !isDatabaseName(name: path) { Text("UTF-8") }
             }

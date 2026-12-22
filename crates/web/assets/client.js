@@ -138,8 +138,9 @@ async function ask(path, body, credentials) {
     cache: "no-store",
     credentials,
   });
-  if (answer.status === 404) throw new Error("this server has no passkey sign-in.");
+  if (answer.status === 404) throw new Error("this server has no such sign-in.");
   if (answer.status === 429) throw new Error("too many attempts, wait a minute.");
+  if (answer.status === 502) throw new Error("the identity provider cannot be used now.");
   if (answer.status === 503) throw new Error("the server cannot do this now.");
   if (!answer.ok) throw new Error("refused");
   return answer.json();
@@ -175,8 +176,34 @@ byId("passkey-signin").addEventListener("click", () => signIn(async () => {
     signature: textOf(key.response.signature),
     userHandle: key.response.userHandle ? textOf(key.response.userHandle) : null,
   }, own);
-  return { granted: await ask("/ticket", {}, own), link: null };
+  return asPerson();
 }));
+
+// The ticket the browser's session cookie buys, for a person who is signed in already.
+const asPerson = async () => ({ granted: await ask("/ticket", {}, own), link: null });
+
+// Identity providers (SPEC-0385 behaviours 5, 6): the provider's page takes over and its answer
+// comes back to the server, which sets the session cookie and opens this page again.
+async function through(provider) {
+  byId("signin-error").textContent = "";
+  try {
+    location.assign((await ask("/auth/oidc/start", { provider }, own)).url);
+  } catch (error) {
+    byId("signin-error").textContent = "Not signed in: " + (error.message === "refused"
+      ? "the server refused the attempt." : error.message);
+  }
+}
+
+ask("/auth/status", {}, own).then(({ providers, signed_in: signedIn }) => {
+  byId("providers").replaceChildren(...providers.map((provider) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = "Sign in with " + provider;
+    button.addEventListener("click", () => through(provider));
+    return button;
+  }));
+  return signedIn && !conn ? signIn(asPerson) : null;
+}).catch(() => {});
 
 byId("enrol").addEventListener("submit", async (event) => {
   event.preventDefault();

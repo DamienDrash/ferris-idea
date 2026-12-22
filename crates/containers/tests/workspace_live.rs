@@ -8,8 +8,11 @@
 //!   (`registry-1.docker.io` is allowlisted for the pull),
 //! - `FERRIS_IDEA_TEST_CONTROL`: a running container on an ordinary bridge,
 //! - `FERRIS_IDEA_TEST_TARGETS`: `<name>=<host> <port>`, comma separated,
-//! - `FERRIS_IDEA_TEST_PROJECTS`: a folder the engine can mount under the same path.
+//! - `FERRIS_IDEA_TEST_PROJECTS`: a folder the engine can mount under the same path,
+//! - `FERRIS_IDEA_TEST_ISOLATION`: `gvisor`, or `container` (also when unset).
 #![cfg(unix)]
+
+mod common;
 
 use std::io::{Read, Write};
 use std::path::Path;
@@ -17,6 +20,7 @@ use std::time::Duration;
 
 use ferris_idea_containers::devcontainer::plan;
 use ferris_idea_containers::devcontainer::private::{Network, Private};
+use ferris_idea_containers::devcontainer::session::Inner;
 use ferris_idea_containers::devcontainer::up::{Isolation, UpError, down, up};
 use ferris_idea_containers::{ContainerAction, DockerHost, ExecOptions};
 use ferris_idea_netguard::SecretFiles;
@@ -75,6 +79,10 @@ fn a_workspace_reaches_its_gateway_and_nothing_else() {
     let image = var("WORKSPACE_IMAGE").unwrap();
     let control = var("CONTROL").unwrap();
     let given = var("TARGETS").unwrap();
+    let isolation = match var("ISOLATION").as_deref() {
+        Ok("gvisor") => Isolation::Gvisor,
+        _ => Isolation::Container,
+    };
     let mut targets: Vec<(String, String)> = given
         .split(',')
         .map(|t| t.split_once('=').unwrap())
@@ -97,8 +105,14 @@ fn a_workspace_reaches_its_gateway_and_nothing_else() {
         let mut secrets = SecretFiles::default();
         secrets.add("npmrc", VALUE.into()).unwrap();
         secrets.add("oidc/aws", b"x".to_vec()).unwrap();
-        let private = Private::new(ws, egress.collect(), Some(&gateway_image), secrets).unwrap();
-        let started = up(&host, &p, Isolation::Prefer, &Network::Private(private));
+        let inner = Inner {
+            vcpus: 1,
+            memory_mib: 512,
+            ..common::inner_in(Path::new(&var("PROJECTS").unwrap()))
+        };
+        let private =
+            Private::new(ws, egress.collect(), Some(&gateway_image), secrets, inner).unwrap();
+        let started = up(&host, &p, isolation, &Network::Private(private));
         (p, started)
     };
     let start = |ws: &str, list: &[(&str, u16)]| {
@@ -160,9 +174,13 @@ fn a_workspace_reaches_its_gateway_and_nothing_else() {
         assert!(before && after && closed(&how), "{target}: {how}");
     }
 
-    // The workspace cannot forge raw frames: the kernel gives it the seven capabilities of
-    // SPEC-0371 behaviour 17 and no other, and a raw socket is refused (AK-20, the enforcement
-    // side).
+    // The workspace cannot forge raw frames: the kernel gives it at most the seven capabilities of
+    // SPEC-0371 behaviour 17, and a raw socket is refused (AK-20, the enforcement side). The
+    // server's user, as whom it runs on an engine as root, holds none of them (SPEC-0386 b57).
+    let rootless = ask(&socket, "/info")["SecurityOptions"]
+        .to_string()
+        .contains("name=rootless");
+    let held = if rootless { 0xfb } else { 0 };
     let caps = sh(
         &host,
         id,
@@ -177,7 +195,7 @@ fn a_workspace_reaches_its_gateway_and_nothing_else() {
     };
     assert_eq!(
         (field("CapBnd"), field("CapEff"), field("NoNewPrivs")),
-        (0xfb, 0xfb, 1),
+        (0xfb, held, 1),
         "{caps}"
     );
     let raw = sh(
@@ -210,14 +228,23 @@ fn a_workspace_reaches_its_gateway_and_nothing_else() {
         "{said}"
     );
 
-    // The secrets: readable by the user, who can change neither them nor their mode. (The image's
-    // user is root here; a workspace whose user is non-root cannot, which the fake-engine tests
-    // and the design cover.)
+    // The secrets: readable by the workspace's user, who can change neither them nor their mode,
+    // except as user 0 of a rootless engine.
     assert_eq!(sh(&host, id, None, &format!("cat {FILE}")).1, VALUE);
     assert_eq!(
         sh(&host, id, None, "cat /run/ferris-idea/secrets/oidc/aws").1,
         "x"
     );
+    if !rootless {
+        for change in [
+            format!("echo x > {FILE}"),
+            format!("chmod 666 {FILE}"),
+            format!("rm -f {FILE}"),
+        ] {
+            assert_ne!(sh(&host, id, None, &change).0, Some(0), "{change}");
+        }
+        assert_eq!(sh(&host, id, None, &format!("cat {FILE}")).1, VALUE);
+    }
     let inspect = ask(&socket, &format!("/containers/{id}/json")).to_string();
     assert!(!inspect.contains(VALUE));
 

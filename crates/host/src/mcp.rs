@@ -48,6 +48,20 @@ pub trait McpBridge: Send + Sync {
     ) -> Result<Value, String> {
         self.call(root, tool, arguments)
     }
+    /// Answers the waiting permission request `request` of the hosted agent `id` for the device
+    /// `caller`, when it still is the one marked `seen` (`SPEC-0324` v11 behaviour 9c). A bridge
+    /// without agents refuses.
+    fn answer_agent(
+        &self,
+        _root: &Path,
+        _caller: &str,
+        _id: &str,
+        _request: u64,
+        _seen: &str,
+        _approve: bool,
+    ) -> Result<Value, String> {
+        Err("denied: this host answers no agent".into())
+    }
     /// Calls a UI driver tool of the window for the device `caller` with its `grants`
     /// (`SPEC-0324` v10 behaviour 8b): the grants are the call's only rights, an action whose
     /// effect needs a grant the device lacks is refused, and nothing is asked in the window. A
@@ -245,6 +259,8 @@ pub fn bind(backend: &Backend, options: &HostOptions) {
         return;
     };
     capabilities(backend, &bridge);
+    let orders = std::sync::Arc::new(crate::agents::Orders::default());
+    crate::agents::bind(backend, &bridge, &orders);
     let b = bridge.clone();
     add(
         backend,
@@ -273,7 +289,7 @@ pub fn bind(backend: &Backend, options: &HostOptions) {
                 _ => return Err(crate::invalid("`arguments` must be an object")),
             };
             admit(call, bridge.as_ref(), tool)?;
-            match run(call, bridge.as_ref(), tool, arguments) {
+            orders.once(call, || match run(call, bridge.as_ref(), tool, arguments) {
                 Ok(v) => {
                     watch_agent(call, &bridge, &v);
                     Ok(json!({ "tool": tool, "result": v }))
@@ -281,7 +297,7 @@ pub fn bind(backend: &Backend, options: &HostOptions) {
                 Err(e) => Err(RpcError::new(ErrorCode::Denied, e).hint(
                     "the tool refused or failed on the host, with the host project's rights",
                 )),
-            }
+            })
         },
     );
 }

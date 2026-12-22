@@ -9,7 +9,7 @@
 #
 # 1. draft (a tag vX.Y.Z is pushed): builds the Linux packages for x86_64 and aarch64 with
 #    scripts/release-linux.sh (portable archive, AppImage with its .zsync file for update tools,
-#    Debian package) and the MCP Bundle with
+#    Debian package, and the archive of the headless server ferris-idea-serve) and the MCP Bundle with
 #    scripts/mcpb/build.py, attests their build provenance and adds them, with the provenance as
 #    ferris-idea-<v>.intoto.jsonl, to the draft release of the tag (created when there is none).
 #    A release of the tag that is already published is refused.
@@ -367,6 +367,7 @@ jobs:
           printf '%s\n' \
             "FerrisIDEA-$v-macos-arm64.dmg" "FerrisIDEA-$v-macos-arm64.dmg.sha256" \
             "ferris-idea-$v-linux-x86_64-unsigned.tar.gz" "ferris-idea-$v-linux-aarch64-unsigned.tar.gz" \
+            "ferris-idea-serve-$v-linux-x86_64-unsigned.tar.gz" "ferris-idea-serve-$v-linux-aarch64-unsigned.tar.gz" \
             "ferris-idea-$v-x86_64-unsigned.AppImage" "ferris-idea-$v-aarch64-unsigned.AppImage" \
             "ferris-idea-$v-x86_64-unsigned.AppImage.zsync" "ferris-idea-$v-aarch64-unsigned.AppImage.zsync" \
             "ferris-idea_${v}_amd64-unsigned.deb" "ferris-idea_${v}_arm64-unsigned.deb" \

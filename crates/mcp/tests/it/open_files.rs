@@ -25,6 +25,8 @@ use tokio::sync::oneshot;
 use super::effects::{code_of, functions};
 use super::protocol::{connect_custom, error_message, is_error, json_text};
 
+mod git_stage;
+
 /// Calls in a tool's code that refuse a file with unsaved changes, or write through the buffer
 /// (which refuses what it cannot take).
 const REFUSALS: [&str; 7] = [

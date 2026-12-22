@@ -8,7 +8,8 @@
 //! (one change of a file, changed words, unified rows), `SPEC-0055` (remotes, fetch, pull, push), `SPEC-0230`
 //! (commit hooks) and `SPEC-0231` (smart checkout) with
 //! `gix` for repository access, the `git` executable for network operations
-//! and `similar` for line diffs; `SPEC-0340` (change sets of agents, [`change_set`]).
+//! and `similar` for line diffs; `SPEC-0340` (change sets of agents, [`change_set`]);
+//! `SPEC-0389` (staging single lines, the journal of Git actions, exact undo, discarding lines).
 
 pub mod agent_register;
 pub mod agent_route;
@@ -19,13 +20,21 @@ pub mod change_set;
 mod clone;
 mod credentials;
 mod diff;
+mod discard;
 mod git;
 mod hooks;
+mod index_swap;
+mod journal;
+mod journaled;
 mod log_actions;
 mod merge3;
 mod ops;
+mod reading;
 mod remote;
 mod resolve;
+mod stage;
+mod undo;
+mod undo_files;
 
 pub use authors::{
     AUTHOR_CHARS, CodeAuthor, DeclarationLines, author_label, changed_within, declaration_authors,
@@ -45,6 +54,7 @@ pub use diff::{
     change_of_rows, change_starts, changed_words, line_changes, map_lines, old_text, revert_change,
     row_changes, side_by_side, take_change, unified_hunks, unified_rows,
 };
+pub use discard::Discard;
 pub use git::{
     BlameCommit, BlameRange, Branch, Branches, ChangeKind, CommitChange, CommitDetails, CommitInfo,
     CommitOptions, CommitOutcome, Conflict, FileDiff, FileStatus, GitError, HeadBlame, MergeKind,
@@ -52,6 +62,9 @@ pub use git::{
     nested_repositories, parse_author,
 };
 pub use hooks::{COMMIT_HOOKS, HOOK_TIMEOUT, HookRun};
+pub use journal::{
+    Actor, EntryState, HeadState, JOURNAL_ENTRIES, JournalAction, JournalEntry, RefMove, StashMove,
+};
 pub use log_actions::{
     ActionState, CommitAction, CommitFacts, ResetMode, commit_actions, unavailable,
 };
@@ -67,3 +80,5 @@ pub use remote::{
 pub use resolve::{
     ConflictRegion, Outcome, Side, merge_model, merge_open, merge_outcome, merge_result,
 };
+pub use stage::{ChangedLine, FileLines, LineRef, LineSide, StagedState};
+pub use undo::{JournalRow, UndoReport, UndoStep};

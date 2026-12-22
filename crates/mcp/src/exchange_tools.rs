@@ -349,7 +349,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "List the bundled themes, the chosen and shown one, the chosen theme's UI `metrics`, and Sync with OS with its preferred dark and light themes. `set` chooses a theme; while Sync with OS is on it becomes the preferred theme of its kind (`saved_as` says which). `sync_with_os` switches syncing, applied before `set`. Changes need the `settings` right and hold for every project; a running window switches when chosen in its theme popup, otherwise at next start. Themes: `Ferris IDEA Dark` default, `Ferris IDEA Light`, `Islands Dark`/`Light`, `Dark`, `Light`."
+        description = "List the bundled themes (`dark`, `brand`), the chosen and shown one, the chosen theme's UI `metrics`, and Sync with OS with its preferred dark and light themes. `set` chooses a theme; while Sync with OS is on it becomes the preferred theme of its kind (`saved_as` says which). `sync_with_os` switches syncing, applied before `set`. Changes need the `settings` right and hold for every project; the window serving the call switches at once, a window started later at its start. Themes: `Ferris IDEA Dark` default, `Ferris IDEA Light`, `Islands Dark`/`Light`, `Dark`, `Light`, `Darcula`, `High Contrast`, `Catppuccin Latte`/`Mocha`, `Dracula`, `GitHub Dark`/`Light`, `Gruvbox Dark`, `Nord`, `One Dark`, `Solarized Dark`/`Light`, `Tokyo Night`."
     )]
     async fn themes(
         &self,
@@ -402,6 +402,13 @@ impl IdeServer {
                     .map_err(io)?;
                     saved_as = Some("theme");
                 }
+            }
+            // A window that serves this call shows the choice at once, as its theme popup does
+            // (SPEC-0060 v15.1 behaviour 18).
+            if let Some(window) = self.window.clone() {
+                let (reply, answer) = tokio::sync::oneshot::channel();
+                window.take_saved_theme(reply);
+                let _ = answer.await;
             }
         }
         // A missing or unknown choice means the default, Ferris IDEA Dark (SPEC-0060 v6).

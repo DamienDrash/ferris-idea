@@ -143,6 +143,11 @@ pub fn start(
         send(Update::Output(text.to_owned()));
     }
     let info = debug.adapter;
+    // js-debug runs the program in a second session the owner's window opens, which a share of
+    // this one would not show (`SPEC-0323` v22 behaviour 96).
+    if adapter != "js-debug" {
+        send(Update::HostSession(info.session.clone()));
+    }
     let mut client = debug.client;
     let id = launch_id(launch);
     if launch.kind == Kind::Java {

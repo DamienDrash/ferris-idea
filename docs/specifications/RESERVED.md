@@ -41,3 +41,4 @@ decision 6).
 | SPEC-0387 | Workspace network and previews: outgoing traffic denied with an allowlist, metadata addresses blocked, private authenticated ports, preview domain per workspace and port, forwarding proxy, secrets as files and short-lived OIDC credentials, plugin allowlist with quarantine (M18.5) | m18-5-network | 2026-12-21 |
 | SPEC-0388 | Settings dialog rebuilt: page tree, search that lands on the control, filters such as "Lowers security", agent rights table per project (M25.2, M25.3) | m25-2-settings-spec | 2026-12-21 |
 | SPEC-0389 | Git workspace: one view for branches, graph and changes, staging of single lines, undo of Git operations, repeatable flows with a preview, pipelines, pull requests (M28) | m28-1-git-workspace-spec | 2026-12-22 |
+| ADR-0046 | Version 2.0: what it stands for, its conditions, beta and release candidate, compatibility and removals, upgrade (M29) | version-2-0-plan | 2026-12-22 |

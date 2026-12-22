@@ -1333,3 +1333,65 @@ async fn agent_host_start_is_refused_while_ai_features_are_off() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// `SPEC-0324` v11 AK-27: a device answers exactly the request it was shown, once, and the
+/// transcript names it.
+#[tokio::test(flavor = "multi_thread")]
+async fn v11_a_device_answers_the_request_it_saw() {
+    if !hostable() {
+        return;
+    }
+    let (mut client, root) = connect_exact(&[Grant::Agents], |s, _| s).await;
+    configure(&root);
+    let started = json_text(
+        &client
+            .call(
+                "agent_host_start",
+                json!({"agent": "fake", "dry_run": false}),
+            )
+            .await,
+    );
+    let id = started["hosted"]["id"].as_str().unwrap().to_owned();
+    let asked = json_text(
+        &client
+            .call(
+                "agent_host_prompt",
+                json!({"id": id, "text": "needs-approval", "wait_seconds": 10}),
+            )
+            .await,
+    );
+    let request = &asked["hosted"]["pending_approvals"][0];
+    assert_eq!(request["complete"], true, "{asked}");
+    let (number, seen) = (
+        request["request"].as_u64().unwrap(),
+        request["seen"].as_str().unwrap(),
+    );
+    let mut permissions = ferris_idea_core::AgentPermissions::default();
+    permissions.allow.insert(Grant::Agents);
+    let ws = ferris_idea_core::Workspace::open(&root).unwrap();
+    let server = ferris_idea_mcp::IdeServer::with_permissions(ws, permissions);
+    let peer = "device:ab12:phone";
+    let wrong = server
+        .answer_for_device(peer, &id, number, "0", true)
+        .await
+        .unwrap_err();
+    assert!(wrong.contains("look at it again"), "{wrong}");
+    server
+        .answer_for_device(peer, &id, number, seen, true)
+        .await
+        .unwrap();
+    let again = server
+        .answer_for_device(peer, &id, number, seen, true)
+        .await
+        .unwrap_err();
+    assert!(again.contains("no longer waits"), "{again}");
+    let read = json_text(
+        &client
+            .call("agent_host_read", json!({"id": id, "wait_seconds": 10}))
+            .await,
+    );
+    let all = read["entries"].to_string();
+    assert!(all.contains("mcp:device-ab12-phone allowed once"), "{all}");
+    assert!(all.contains("approved"), "{all}");
+    client.call("agent_host_stop", json!({"id": id})).await;
+}

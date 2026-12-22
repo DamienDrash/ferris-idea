@@ -67,20 +67,8 @@ struct Known {
 
 /// The adapters of this host.
 fn adapters(options: &HostOptions) -> Vec<Known> {
-    let mut out: Vec<Known> = ferris_idea_debugger::known_adapters()
-        .into_iter()
-        .map(|a| Known {
-            name: a.name.to_owned(),
-            transport: Transport::of(a.name),
-            command: a.command,
-        })
-        .collect();
-    out.push(Known {
-        name: "java-debug".into(),
-        transport: Transport::Jdtls,
-        command: ferris_idea_languages::java_debug::java_debug_plugin()
-            .map(|p| vec![p.display().to_string()]),
-    });
+    // The options' own come first: one of them stands in for the known adapter of its name.
+    let mut out: Vec<Known> = Vec::new();
     for (id, cmd) in &options.extra_adapters {
         out.push(Known {
             name: id.clone(),
@@ -95,6 +83,21 @@ fn adapters(options: &HostOptions) -> Vec<Known> {
             command: Some(cmd.clone()),
         });
     }
+    out.extend(
+        ferris_idea_debugger::known_adapters()
+            .into_iter()
+            .map(|a| Known {
+                name: a.name.to_owned(),
+                transport: Transport::of(a.name),
+                command: a.command,
+            }),
+    );
+    out.push(Known {
+        name: "java-debug".into(),
+        transport: Transport::Jdtls,
+        command: ferris_idea_languages::java_debug::java_debug_plugin()
+            .map(|p| vec![p.display().to_string()]),
+    });
     out
 }
 

@@ -336,6 +336,99 @@ fn files_and_the_data_folder_must_be_owner_only() {
     assert!(problems[0].message.contains("0755"), "{problems:?}");
 }
 
+/// SPEC-0385 behaviours 1, 4 and 28: no provider by default; one is https only, its secret a
+/// reference, its rules read, an unknown key and a value that is a secret refused.
+#[test]
+fn identity_providers_are_off_strict_and_never_hold_a_secret() {
+    let c = parse(MINIMAL).unwrap();
+    assert!(c.providers.is_empty());
+    let none = "identity.provider = none: nobody signs in through a provider (default)";
+    assert!(c.summary().contains(&none.to_string()), "{:?}", c.summary());
+
+    let provider = |body: &str| parse(&format!("{MINIMAL}\n[identity.provider.corp]\n{body}"));
+    let base = "issuer = \"https://id.example/realms/a\"\nclient_id = \"ide\"\n";
+    let c = provider(base).unwrap();
+    assert!(!c.providers[0].allow_classic_tls && c.providers[0].client_secret.is_none());
+    assert!(c.summary().iter().any(|l| l.contains("admits nobody")));
+    let c = provider(&format!(
+        "{base}client_secret = \"file:/etc/ferris/oidc\"\nallow_classic_tls = true\n\
+         subjects = [\"42\"]\nemail_domains = [\"example.org\"]\nemail_tenant = \"tid=t1\"\n\
+         claims = [\"groups=ide\"]"
+    ))
+    .unwrap();
+    let p = &c.providers[0];
+    assert_eq!(
+        p.client_secret,
+        Some(SecretRef::File("/etc/ferris/oidc".into()))
+    );
+    assert_eq!(
+        p.admits,
+        [
+            Admits::Subjects(vec!["42".into()]),
+            Admits::EmailDomains {
+                domains: vec!["example.org".into()],
+                tenant: Some(("tid".into(), "t1".into())),
+            },
+            Admits::Claim {
+                name: "groups".into(),
+                value: "ide".into(),
+            },
+        ]
+    );
+    let loosened = "identity.provider.corp.allow_classic_tls = true (loosened)";
+    assert!(c.summary().contains(&loosened.to_string()));
+
+    for (body, key) in [
+        ("client_id = \"ide\"".to_owned(), "issuer"),
+        (base.replace("https", "http"), "issuer"),
+        (base.replace("id.example", "u@id.example"), "issuer"),
+        (base.replace("realms/a", "a?x=1"), "issuer"),
+        (base.replace("\"ide\"", "\"\""), "client_id"),
+        (
+            format!("{base}client_secret = \"hunter2\""),
+            "client_secret",
+        ),
+        (format!("{base}scope = \"x\""), "scope"),
+        (format!("{base}subjects = []"), "subjects"),
+        (
+            format!("{base}email_domains = [\"*.org\"]"),
+            "email_domains",
+        ),
+        (format!("{base}email_tenant = \"tid=1\""), "email_tenant"),
+        (format!("{base}claims = [\"groups\"]"), "claims[0]"),
+    ] {
+        let problems = provider(&body).expect_err(&body);
+        let key = format!("identity.provider.corp.{key}");
+        assert_eq!(keys(&problems), [key.as_str()], "{body}");
+        assert!(!problems[0].to_string().contains("hunter2"));
+    }
+    let twice = format!("{base}[identity.provider.other]\n{base}");
+    let problems = provider(&twice).expect_err("one issuer, two providers");
+    assert_eq!(keys(&problems), ["identity.provider.other.issuer"]);
+}
+
+/// SPEC-0385 behaviour 7: a secret is read from an owner-only file for each use; a file others can
+/// read, an empty or a longer one and a vault entry are refused without showing content.
+#[cfg(unix)]
+#[test]
+fn a_secret_is_read_only_from_an_owner_only_file() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("oidc");
+    let write = |text: &str, mode: u32| {
+        std::fs::write(&path, text).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
+        SecretRef::File(path.clone()).read()
+    };
+    assert_eq!(write("s3cret\n", 0o600).unwrap(), "s3cret");
+    for (text, mode) in [("s3cret\n", 0o640), ("\n", 0o600), ("s3cret\nmore", 0o600)] {
+        let e = write(text, mode).unwrap_err();
+        assert!(e.starts_with("file:/") && !e.contains("s3cret"), "{e}");
+    }
+    let e = SecretRef::Vault("oidc/corp".into()).read().unwrap_err();
+    assert!(e.contains("vault:oidc/corp") && e.contains("file:"), "{e}");
+}
+
 /// SPEC-0386 AK-17: the gateway's image is pinned by digest and named in the summary as unused.
 #[test]
 fn the_gateway_image_is_pinned_by_digest() {

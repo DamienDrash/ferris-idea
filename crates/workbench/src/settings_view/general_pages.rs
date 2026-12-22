@@ -71,10 +71,10 @@ impl SettingsView {
                 (Page::SystemSettings, 1) => {
                     s.system.reopen_last_project = !s.system.reopen_last_project
                 }
-                (Page::SystemSettings, _) => {
+                (Page::SystemSettings, 2) => {
                     s.system.save_on_frame_deactivation = !s.system.save_on_frame_deactivation
                 }
-                (Page::Notifications, _) => s.notifications.log_info = !s.notifications.log_info,
+                (Page::Notifications, 0) => s.notifications.log_info = !s.notifications.log_info,
                 _ => {}
             },
             cx,
@@ -123,6 +123,10 @@ impl SettingsView {
     /// differs from the defaults (`SPEC-0105` v7 behaviour 8).
     pub(super) fn page_header(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let p = Palette::current();
+        let on = match self.key_zone() {
+            super::KeyZone::Header(i) => self.header_buttons().get(i).copied(),
+            _ => None,
+        };
         let button = |id: &'static str, label: &'static str| {
             div()
                 .id(id)
@@ -132,7 +136,7 @@ impl SettingsView {
                 // White with a grey border on the dialog colour (SPEC-0060 v15 behaviour 20).
                 .bg(c(p.island))
                 .border_1()
-                .border_color(c(p.separator))
+                .border_color(c(if on == Some(id) { p.focus } else { p.separator }))
                 .text_xs()
                 .cursor_pointer()
                 .hover(|s| s.bg(c(p.tree_hover)))
@@ -141,6 +145,7 @@ impl SettingsView {
                     Semantics::new(Role::Button)
                         .name(label)
                         .test_id(id)
+                        .selected(on == Some(id))
                         .action(AxAction::Click)
                         .effects(&[Effect::Write]),
                 )
@@ -336,6 +341,7 @@ impl SettingsView {
             .pt_2()
             .child(
                 row(("settings-theme", i), i == self.selected, p)
+                    .when(i == self.selected, |d| d.child(self.row_in_view()))
                     .child(div().w(px(150.)).child(super::hit_label(
                         ferris_idea_i18n::t!("settings-appearance-editor-scheme"),
                         &self.query,
@@ -434,6 +440,7 @@ impl SettingsView {
                 };
                 let number = matches!(a.kind, Kind::Number { .. });
                 row(("settings-advanced-row", i), i == selected, p)
+                    .when(i == selected, |d| d.child(self.row_in_view()))
                     .flex_col()
                     .items_start()
                     .py_1()

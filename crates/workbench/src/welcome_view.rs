@@ -539,6 +539,8 @@ impl WelcomeView {
             }
             SettingsEvent::PluginsChanged => self.reload(cx),
             SettingsEvent::Ide(settings) => self.save_settings((**settings).clone(), cx),
+            // Offered only with a project (SPEC-0388 behaviour 26).
+            SettingsEvent::SearchActions(_) => {}
             SettingsEvent::Close => {
                 self.settings = None;
                 window.focus(&self.focus);

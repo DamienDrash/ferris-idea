@@ -5,7 +5,7 @@
 use crate::*;
 
 use crate::capabilities::{Split, bound, split};
-use crate::effects::{Change as C, Dry, REMOTE, Reach as R, VCS_WRITE};
+use crate::effects::{Change as C, Dry, REMOTE, Reach as R, VCS_HISTORY, VCS_WRITE};
 
 /// What the changing Git operations change.
 const CHANGES: &[C] = &[C::Files, C::Repository];
@@ -18,10 +18,10 @@ const GIT: &[R] = &[R::Process];
 #[rustfmt::skip]
 pub(crate) const TOOL_SPLITS: &[Split] = &[
     split("git_branch_action", "action", &[
-        bound("delete", Some("delete"), CHANGES, Dry::DryRun(true), GIT, &[VCS_WRITE]),
+        bound("delete", Some("delete"), CHANGES, Dry::DryRun(true), GIT, &[VCS_HISTORY, VCS_WRITE]),
         bound("rename", Some("rename"), CHANGES, Dry::DryRun(true), GIT, &[VCS_WRITE]),
         bound("checkout_revision", Some("checkout_revision"), CHANGES, Dry::DryRun(true), GIT, &[VCS_WRITE]),
-        bound("checkout_and_rebase", Some("checkout_and_rebase"), CHANGES, Dry::DryRun(true), GIT, &[VCS_WRITE]),
+        bound("checkout_and_rebase", Some("checkout_and_rebase"), CHANGES, Dry::DryRun(true), GIT, &[VCS_HISTORY, VCS_WRITE]),
         bound("is_merged", Some("is_merged"), &[], Dry::None, GIT, &[]),
         bound("compare", Some("compare"), &[], Dry::None, GIT, &[]),
         bound("diff_worktree", Some("diff-worktree"), &[], Dry::None, GIT, &[]),
@@ -33,22 +33,22 @@ pub(crate) const TOOL_SPLITS: &[Split] = &[
         bound("copy_patch", Some("copy-patch"), &[], Dry::None, GIT, &[]),
         bound("cherry_pick", Some("cherry-pick"), CHANGES, Dry::None, GIT, &[VCS_WRITE]),
         bound("checkout", Some("checkout"), CHANGES, Dry::None, GIT, &[VCS_WRITE]),
-        bound("reset", Some("reset"), CHANGES, Dry::None, GIT, &[VCS_WRITE]),
+        bound("reset", Some("reset"), CHANGES, Dry::None, GIT, &[VCS_HISTORY, VCS_WRITE]),
         bound("revert", Some("revert"), CHANGES, Dry::None, GIT, &[VCS_WRITE]),
-        bound("undo", Some("undo"), CHANGES, Dry::None, GIT, &[VCS_WRITE]),
-        bound("edit_message", Some("edit-message"), CHANGES, Dry::None, GIT, &[VCS_WRITE]),
+        bound("undo", Some("undo"), CHANGES, Dry::None, GIT, &[VCS_HISTORY, VCS_WRITE]),
+        bound("edit_message", Some("edit-message"), CHANGES, Dry::None, GIT, &[VCS_HISTORY, VCS_WRITE]),
         bound("fixup", Some("fixup"), CHANGES, Dry::DryRun(true), GIT, &[VCS_WRITE]),
         bound("squash", Some("squash"), CHANGES, Dry::DryRun(true), GIT, &[VCS_WRITE]),
-        bound("drop", Some("drop"), CHANGES, Dry::None, GIT, &[VCS_WRITE]),
+        bound("drop", Some("drop"), CHANGES, Dry::None, GIT, &[VCS_HISTORY, VCS_WRITE]),
         bound("push_up_to", Some("push-up-to"), &[C::Repository], Dry::None, &[R::Process, R::Network], &[REMOTE, VCS_WRITE]),
         bound("new_branch", Some("new-branch"), &[C::Repository], Dry::None, GIT, &[VCS_WRITE]),
         bound("new_tag", Some("new-tag"), &[C::Repository], Dry::None, GIT, &[VCS_WRITE]),
     ]),
     split("git_rebase", "action", &[
-        bound("onto", None, CHANGES, Dry::DryRun(true), GIT, &[VCS_WRITE]),
-        bound("continue", Some("continue"), CHANGES, Dry::None, GIT, &[VCS_WRITE]),
-        bound("abort", Some("abort"), CHANGES, Dry::None, GIT, &[VCS_WRITE]),
-        bound("skip", Some("skip"), CHANGES, Dry::None, GIT, &[VCS_WRITE]),
+        bound("onto", None, CHANGES, Dry::DryRun(true), GIT, &[VCS_HISTORY, VCS_WRITE]),
+        bound("continue", Some("continue"), CHANGES, Dry::None, GIT, &[VCS_HISTORY, VCS_WRITE]),
+        bound("abort", Some("abort"), CHANGES, Dry::None, GIT, &[VCS_HISTORY, VCS_WRITE]),
+        bound("skip", Some("skip"), CHANGES, Dry::None, GIT, &[VCS_HISTORY, VCS_WRITE]),
     ]),
     split("git_stash", "action", &[
         bound("list", Some("list"), &[], Dry::None, GIT, &[]),
@@ -367,6 +367,16 @@ impl IdeServer {
         }))
     }
 
+    /// The right to change the repository and, with `history`, the one to rewrite a branch
+    /// (`SPEC-0053` v16 behaviour 6).
+    pub(crate) async fn require_vcs(&self, history: bool) -> Result<(), McpError> {
+        self.require(ferris_idea_core::Grant::VcsWrite).await?;
+        if history {
+            self.require(ferris_idea_core::Grant::VcsHistory).await?;
+        }
+        Ok(())
+    }
+
     #[tool(
         description = "Merge a branch or revision into the current branch: up-to-date, fast-forward or a merge commit; refuses (listing paths) on merge conflicts or local changes in the way. Dry run by default: reports kind, changes and conflicts without writing anything. With dry_run=false, allow_conflicts=true runs `git merge` and lets a conflicting merge stop for git_conflicts / git_resolve_conflict and git_rebase continue or abort; smart=true also puts local changes in the way aside in a stash and brings them back once the merge is done (result: outcome and stash)."
     )]
@@ -388,8 +398,10 @@ impl IdeServer {
             return json_result(repo.merge(&args.source, dry_run).map_err(vcs_error)?);
         }
         let root = self.workspace.root().to_path_buf();
+        let actor = self.actor();
         tokio::task::spawn_blocking(move || {
-            let repo = ferris_idea_vcs::Repo::discover(&root).map_err(vcs_error)?;
+            let mut repo = ferris_idea_vcs::Repo::discover(&root).map_err(vcs_error)?;
+            repo.set_actor(actor);
             if smart {
                 json_result(repo.smart_merge(&args.source).map_err(vcs_error)?)
             } else {
@@ -416,8 +428,10 @@ impl IdeServer {
         }
         let root = self.workspace.root().to_path_buf();
         let index = args.index.unwrap_or(0);
+        let actor = self.actor();
         tokio::task::spawn_blocking(move || {
-            let repo = ferris_idea_vcs::Repo::discover(&root).map_err(vcs_error)?;
+            let mut repo = ferris_idea_vcs::Repo::discover(&root).map_err(vcs_error)?;
+            repo.set_actor(actor);
             let outcome = match args.action.as_deref().unwrap_or("list") {
                 "list" => None,
                 "push" => Some(repo.stash_push_with(&ferris_idea_vcs::StashOptions {
@@ -454,7 +468,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "The Git log's commit menu. Without `action`: the entries for the commit with `enabled` and the disabling `reason`, plus branches at it. Actions: show-repository, compare-local, copy-patch, cherry-pick, checkout (detached), reset (`hard` stashes uncommitted changes first), revert (aborted on conflict), undo, edit-message, fixup/squash (dry run by default), drop, push-up-to, new-branch, new-tag. Disabled entries are refused with the same reason. All but listing and copy-patch need the vcs-write right; push-up-to also `remote`. Undo entry: latest unpushed commit, changes stay staged."
+        description = "The Git log's commit menu. Without `action`: the entries for the commit with `enabled` and the disabling `reason`, plus branches at it. Actions: show-repository, compare-local, copy-patch, cherry-pick, checkout (detached), reset (`hard` stashes uncommitted changes first), revert (aborted on conflict), undo, edit-message, fixup/squash (dry run by default), drop, push-up-to, new-branch, new-tag. Disabled entries are refused with the same reason. All but listing and copy-patch need the vcs-write right; reset, undo, edit-message and drop also `vcs-history`; push-up-to also `remote`. Undo entry: latest unpushed commit, changes stay staged."
     )]
     pub(crate) async fn git_commit_action(
         &self,
@@ -472,8 +486,10 @@ impl IdeServer {
             matches!(a, A::CopyPatch | A::ShowRepository | A::CompareLocal)
                 || (matches!(a, A::Fixup | A::SquashInto) && args.dry_run.unwrap_or(true))
         };
-        if action.is_some_and(|a| !reads(a)) {
-            self.require(ferris_idea_core::Grant::VcsWrite).await?;
+        // Replaying or taking away commits rewrites the branch (SPEC-0389 behaviour 63).
+        let rewrites = |a: A| matches!(a, A::Reset | A::Undo | A::EditMessage | A::Drop);
+        if let Some(a) = action.filter(|a| !reads(*a)) {
+            self.require_vcs(rewrites(a)).await?;
             // Changes the working tree: refused while an editor has unsaved changes (SPEC-0220 v2
             // behaviour 9).
             self.refuse_unsaved_under(self.workspace.root())?;
@@ -482,9 +498,10 @@ impl IdeServer {
             // A push reaches the remote (SPEC-0055, SPEC-0053 v8 behaviour 13).
             self.require(ferris_idea_core::Grant::Remote).await?;
         }
-        let root = self.workspace.root().to_path_buf();
+        let (root, actor) = (self.workspace.root().to_path_buf(), self.actor());
         tokio::task::spawn_blocking(move || {
-            let repo = ferris_idea_vcs::Repo::discover(&root).map_err(vcs_error)?;
+            let mut repo = ferris_idea_vcs::Repo::discover(&root).map_err(vcs_error)?;
+            repo.set_actor(actor);
             let commit = args.commit.as_str();
             let Some(action) = action else {
                 let facts = repo.commit_facts(commit).map_err(vcs_error)?;
@@ -632,8 +649,10 @@ impl IdeServer {
             self.refuse_unsaved_under(self.workspace.root())?;
         }
         let root = self.workspace.root().to_path_buf();
+        let actor = self.actor();
         tokio::task::spawn_blocking(move || {
-            let repo = ferris_idea_vcs::Repo::discover(&root).map_err(vcs_error)?;
+            let mut repo = ferris_idea_vcs::Repo::discover(&root).map_err(vcs_error)?;
+            repo.set_actor(actor);
             if args.dry_run.unwrap_or(true) {
                 let details = repo.commit_details(&args.rev).map_err(vcs_error)?;
                 return json_result(serde_json::json!({ "dry_run": true, "commit": details }));
@@ -645,22 +664,37 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Rebase: replay the current branch's own commits onto another branch or revision, or `continue`/`abort` a stopped rebase, cherry-pick or merge (after resolving and staging the conflicts), or `skip` the commit a rebase or cherry-pick stopped on; finishing brings back changes a smart checkout or merge put aside. Stops on conflicts and reports the files. Dry run by default: lists the commits that would be replayed, oldest first. interactive=true: the dry run returns the todo list (pick each commit, oldest first); send it back reordered with actions pick/reword (with message)/squash/fixup/drop as `todo` and dry_run=false to run it."
+        description = "Rebase: replay the current branch's own commits onto another branch or revision, or `continue`/`abort` a stopped rebase, cherry-pick or merge (after resolving and staging the conflicts), or `skip` the commit a rebase or cherry-pick stopped on; finishing brings back changes a smart checkout or merge put aside. Stops on conflicts and reports the files. Dry run by default: lists the commits that would be replayed, oldest first. interactive=true: the dry run returns the todo list (pick each commit, oldest first); send it back reordered with actions pick/reword (with message)/squash/fixup/drop as `todo` and dry_run=false to run it. Rebasing needs `vcs-write` and `vcs-history`; finishing a merge or cherry-pick only `vcs-write`."
     )]
     pub(crate) async fn git_rebase(
         &self,
         Parameters(args): Parameters<GitRebaseArgs>,
     ) -> Result<CallToolResult, McpError> {
         // Changing the repository needs the user-granted right (SPEC-0053 v4 behaviour 6).
+        // A rebase rewrites the branch (SPEC-0389 behaviour 63); finishing or giving up a merge or
+        // cherry-pick that stopped does not.
+        let rebasing = |repo: &ferris_idea_vcs::Repo| {
+            repo.operation_in_progress() == Some(ferris_idea_vcs::Operation::Rebase)
+        };
+        let history = args.action.is_none() || rebasing(&self.repo()?);
         if args.action.is_some() || !args.dry_run.unwrap_or(true) {
-            self.require(ferris_idea_core::Grant::VcsWrite).await?;
+            self.require_vcs(history).await?;
             // Changes the working tree: refused while an editor has unsaved changes (SPEC-0220 v2
             // behaviour 9).
             self.refuse_unsaved_under(self.workspace.root())?;
         }
         let root = self.workspace.root().to_path_buf();
+        let actor = self.actor();
         tokio::task::spawn_blocking(move || {
-            let repo = ferris_idea_vcs::Repo::discover(&root).map_err(vcs_error)?;
+            let mut repo = ferris_idea_vcs::Repo::discover(&root).map_err(vcs_error)?;
+            repo.set_actor(actor);
+            // Looked at again: a rebase may have started while the person was asked.
+            if !history && rebasing(&repo) {
+                return Err(McpError::invalid_params(
+                    "a rebase has started meanwhile: call again",
+                    None,
+                ));
+            }
             match (args.action.as_deref(), args.onto.as_deref()) {
                 (Some("continue"), None) => {
                     json_result(repo.continue_operation().map_err(vcs_error)?)
@@ -875,7 +909,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Pull the current branch: fetch, then merge the upstream (fast-forward or merge commit); a conflicting merge is reported, not attempted. `rebase=true` replays own commits onto it (conflicts stop for `git_rebase`); `reset=true` moves the branch to it, dropping own commits (`dropped`), keeping local changes. `info` lists incoming commits and files. Dry run by default: previews offline against the last fetch; dry_run=false needs the `remote` right and is logged. `vault` (use `git`: an HTTPS password, or an SSH key without passphrase, which signs once) goes to Git once the person allows it; you never see it. The result's `vault` says whether Git took it."
+        description = "Pull the current branch: fetch, then merge the upstream (fast-forward or merge commit); a conflicting merge is reported, not attempted. `rebase=true` replays own commits onto it (conflicts stop for `git_rebase`); `reset=true` moves the branch to it, dropping own commits (`dropped`), keeping local changes. `info` lists incoming commits and files. Dry run by default: previews offline against the last fetch; dry_run=false needs `remote` and `vcs-write` (`rebase` and `reset` also `vcs-history`) and is logged. `vault` (use `git`: an HTTPS password, or an SSH key without passphrase, which signs once) goes to Git once the person allows it; you never see it. The result's `vault` says whether Git took it."
     )]
     pub(crate) async fn git_pull(
         &self,
@@ -931,7 +965,9 @@ impl IdeServer {
         }
         self.require(ferris_idea_core::Grant::Remote).await?;
         self.apply_git_ssh_setting();
-        self.require(ferris_idea_core::Grant::VcsWrite).await?;
+        // Replaying or giving up own commits rewrites the branch (SPEC-0389 behaviour 63).
+        let rewrites = args.rebase.unwrap_or(false) || args.reset.unwrap_or(false);
+        self.require_vcs(rewrites).await?;
         // Changes the working tree: refused while an editor has unsaved changes (SPEC-0220 v2
         // behaviour 9).
         self.refuse_unsaved_under(self.workspace.root())?;
@@ -943,8 +979,10 @@ impl IdeServer {
         let dir = root.clone();
         let rebase = args.rebase.unwrap_or(false);
         let reset = args.reset.unwrap_or(false);
+        let actor = self.actor();
         let outcome = tokio::task::spawn_blocking(move || {
-            let repo = with_auth(ferris_idea_vcs::Repo::discover(&dir)?, auth);
+            let mut repo = with_auth(ferris_idea_vcs::Repo::discover(&dir)?, auth);
+            repo.set_actor(actor);
             if reset {
                 repo.reset_to_upstream(false, ferris_idea_vcs::REMOTE_TIMEOUT)
             } else if rebase {
@@ -1217,7 +1255,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Branch operations of the branch popup: `delete` (merged local branches only, never the current one, never forced), `rename`, `checkout_revision` (detached HEAD; refused when local changes would be overwritten), `checkout_and_rebase` (stops on conflicts for git_rebase continue/abort), `is_merged`, `compare` (`ahead`/`behind` commits) or `diff-worktree`. Dry run unless `dry_run` false: only reports whether a changing action would be allowed."
+        description = "Branch operations of the branch popup: `delete` (merged local branches only, never the current one, never forced), `rename`, `checkout_revision` (detached HEAD; refused when local changes would be overwritten), `checkout_and_rebase` (stops on conflicts for git_rebase continue/abort), `is_merged`, `compare` (`ahead`/`behind` commits) or `diff-worktree`. Dry run unless `dry_run` false: only reports whether a changing action would be allowed. Real changes need `vcs-write`; `delete` and `checkout_and_rebase` also `vcs-history`."
     )]
     pub(crate) async fn git_branch_action(
         &self,
@@ -1230,15 +1268,18 @@ impl IdeServer {
             "is_merged" | "compare" | "diff-worktree" | "diff_worktree"
         );
         if !reads && !dry_run {
-            // Changing the repository needs the user-granted right (SPEC-0053 v4 behaviour 6).
-            self.require(ferris_idea_core::Grant::VcsWrite).await?;
+            // Changing the repository needs the user-granted right (SPEC-0053 v4 behaviour 6),
+            // deleting a branch and rebasing the one that rewrites (SPEC-0389 behaviour 63).
+            let rewrites = matches!(args.action.as_str(), "delete" | "checkout_and_rebase");
+            self.require_vcs(rewrites).await?;
             // Changes the working tree: refused while an editor has unsaved changes (SPEC-0220 v2
             // behaviour 9).
             self.refuse_unsaved_under(self.workspace.root())?;
         }
-        let root = self.workspace.root().to_path_buf();
+        let (root, actor) = (self.workspace.root().to_path_buf(), self.actor());
         tokio::task::spawn_blocking(move || {
-            let repo = ferris_idea_vcs::Repo::discover(&root).map_err(vcs_error)?;
+            let mut repo = ferris_idea_vcs::Repo::discover(&root).map_err(vcs_error)?;
+            repo.set_actor(actor);
             let name = args.name.as_str();
             let current = repo.current_branch().map_err(vcs_error)?;
             let local = repo

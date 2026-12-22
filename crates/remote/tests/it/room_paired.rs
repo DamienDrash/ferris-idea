@@ -97,7 +97,7 @@ fn a_paired_device_joins_a_room_by_link() {
     let short = owner
         .call_within(
             "room.share",
-            json!({"role": "runner"}),
+            json!({"role": "editor"}),
             Duration::from_secs(10),
         )
         .unwrap()["link"]
@@ -129,7 +129,7 @@ fn a_paired_device_joins_a_room_by_link() {
     let address = running.addr.to_string();
 
     // The sharer's window pinned the host's key; it composes the link from it.
-    let link = PairedRoomLink::compose(&short, &host_key, &folder, "runner", None).unwrap();
+    let link = PairedRoomLink::compose(&short, &host_key, &folder, "editor", None).unwrap();
     assert_eq!(link.key, key_hash(&host_key));
 
     // A device paired with the code and six digits, granted view, edit and vcs-write.
@@ -163,23 +163,23 @@ fn a_paired_device_joins_a_room_by_link() {
     assert_eq!(edit, "hello\n");
     let _ = p.close(ferris_idea_remote::Unsaved::Discard);
 
-    // A device the host granted every right joins as a runner, never as an admin.
-    let desk = window(&root, "desk");
-    let desk_id = desk.identity().unwrap();
-    Store::open_file(Side::Serve, &state.join("remote"))
-        .unwrap()
-        .add_device(
-            &desk_id.public,
-            "desk",
-            &Right::ALL
-                .iter()
-                .map(|r| r.name().to_owned())
-                .collect::<Vec<_>>(),
-        )
-        .unwrap();
-    desk.add_host(&address, &host_key).unwrap();
-    let (_q, answer) = join_paired(&link, desk, desk_id, None).unwrap();
-    assert_eq!(answer["role"], "runner", "{answer}");
+    // A device the host granted every right joins as the link says and no further (v24); one that
+    // may only look stays a viewer with the same link.
+    for (name, rights, role) in [
+        ("desk", Right::ALL.to_vec(), "editor"),
+        ("tablet", vec![Right::View], "viewer"),
+    ] {
+        let store = window(&root, name);
+        let id = store.identity().unwrap();
+        let rights: Vec<_> = rights.iter().map(|r| r.name().to_owned()).collect();
+        Store::open_file(Side::Serve, &state.join("remote"))
+            .unwrap()
+            .add_device(&id.public, name, &rights)
+            .unwrap();
+        store.add_host(&address, &host_key).unwrap();
+        let (_q, answer) = join_paired(&link, store, id, None).unwrap();
+        assert_eq!(answer["role"], role, "{name}: {answer}");
+    }
 
     // A window not paired with the host is refused before anything connects and keeps no pin.
     let stranger = window(&root, "stranger");
@@ -197,7 +197,7 @@ fn a_paired_device_joins_a_room_by_link() {
     );
 
     // A link naming another key finds no paired path either, though the laptop is paired.
-    let other = PairedRoomLink::compose(&short, &[9u8; 32], &folder, "runner", None).unwrap();
+    let other = PairedRoomLink::compose(&short, &[9u8; 32], &folder, "editor", None).unwrap();
     let e = join_paired(&other, window(&root, "laptop"), laptop_id, None)
         .err()
         .unwrap()

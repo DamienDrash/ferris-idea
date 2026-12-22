@@ -16,7 +16,7 @@ use ferris_idea_vcs::{
 };
 use serde_json::{Value, json};
 
-use crate::git::{git_error, open, out, to_repo};
+use crate::git::{git_error, open, open_to_read, out, to_repo};
 use crate::{add, backend_of, invalid, text};
 
 /// `Denied` with the trust message unless the host project's code may run (behaviour 39).
@@ -166,8 +166,16 @@ fn configured_remote(repo: &Repo, params: &Value) -> Result<Option<String>, RpcE
     }
 }
 
-/// The repository and the prefix, after the trust check.
+/// The repository and the prefix for a method that starts a `git` process, after the checks of the
+/// session (`SPEC-0318` v12 behaviour 49) and of the project's trust.
 fn opened(call: &Call) -> Result<(Repo, String, Backend), RpcError> {
+    if !crate::may_start_programs(call) {
+        return Err(RpcError::new(
+            ErrorCode::NotGranted,
+            "not granted: this starts `git`, which may run programs the repository names",
+        )
+        .hint("it needs a right that runs programs, such as `run` or `vcs-write`"));
+    }
     need_trust(call)?;
     let backend = backend_of(call)?;
     let (repo, _, prefix) = open(&backend)?;
@@ -479,7 +487,7 @@ fn log_actions(backend: &Backend) {
         Right::View,
         false,
         |call| {
-            let (repo, prefix, _) = opened(call)?;
+            let (repo, _, prefix) = open_to_read(call)?;
             let id = revision(&call.params, "id")?;
             let path = repo_path(call, "path", &prefix)?;
             let rows = repo.side_by_side_in_commit(id, &path).map_err(git_error)?;
@@ -512,7 +520,7 @@ fn log_actions(backend: &Backend) {
         Ok(json!({ "files": files }))
     });
     add(backend, "git", "git.text_at", Right::View, false, |call| {
-        let (repo, prefix, _) = opened(call)?;
+        let (repo, _, prefix) = open_to_read(call)?;
         let id = revision(&call.params, "id")?;
         let path = repo_path(call, "path", &prefix)?;
         let text = repo.text_at(id, &path).map_err(git_error)?;

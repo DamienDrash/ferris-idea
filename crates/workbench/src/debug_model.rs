@@ -185,6 +185,8 @@ pub enum Update {
     FieldWatch(Result<String, String>),
     /// The session could not start or broke.
     Failed(String),
+    /// The host's id of a session on the host of a remote project (`SPEC-0323` v22 behaviour 96).
+    HostSession(String),
 }
 
 pub use ferris_idea_debugger::Kind;
@@ -234,6 +236,12 @@ pub struct Controller {
 }
 
 impl Controller {
+    /// A session that runs elsewhere (`SPEC-0323` v21): its commands go to the other end of
+    /// `commands`, its updates come from `updates`.
+    pub(crate) fn from_parts(commands: Sender<Command>, updates: Receiver<Update>) -> Self {
+        Self { commands, updates }
+    }
+
     /// Starts the adapter and the program on a thread of their own.
     pub fn start(launch: Launch) -> Self {
         let (commands, command_rx) = channel();

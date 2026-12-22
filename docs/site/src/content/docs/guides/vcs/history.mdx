@@ -87,8 +87,10 @@ available.
 
 ## For agents
 
-Reading history needs no right. Commit actions that change something (reset, revert, cherry-pick,
-reword, tag) need the right `vcs-write`; `git_commit_action` without an action lists the entries for
+Reading history needs no right. Commit actions that change something (revert, cherry-pick, tag) need
+the right `vcs-write`; those that rewrite history (reset, undo, reword, drop) need
+`vcs-history` as well, which is off by default. `git_undo` lists the Git actions made in Ferris IDEA
+and takes them back; an agent's own newest unpushed work needs only `vcs-write`. `git_commit_action` without an action lists the entries for
 a commit with the reason any is disabled.
 
-<ToolExplorer names={['git_log', 'git_show', 'git_blame', 'git_commit_action']} />
+<ToolExplorer names={['git_log', 'git_show', 'git_blame', 'git_commit_action', 'git_undo']} />

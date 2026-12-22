@@ -1,4 +1,6 @@
 // The Ferris IDEA Android app (ADR-0029, SPEC-0326): Jetpack Compose over the Rust core.
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -12,10 +14,43 @@ val workspaceVersion: String =
         ?.groupValues?.get(1)
         ?: error("no version in the workspace Cargo.toml")
 
+// X.Y.Z becomes X*1000000 + Y*1000 + Z, so every daily version is a higher versionCode; the iOS
+// build number is the same (scripts/release-ios.sh).
+val workspaceVersionCode: Int = run {
+    val (major, minor, patch) = Regex("""^(\d+)\.(\d+)\.(\d+)$""").find(workspaceVersion)
+        ?.destructured?.toList()?.map(String::toInt)
+        ?: error("workspace version $workspaceVersion is not X.Y.Z")
+    require(minor < 1000 && patch < 1000) { "minor and patch must stay below 1000 for versionCode" }
+    major * 1_000_000 + minor * 1_000 + patch
+}
+
 // A debug build is signed only with a throwaway key that scripts/build-mobile.sh makes in a temp
-// folder, never with the shared ~/.android/debug.keystore. The release APK stays unsigned.
+// folder, never with the shared ~/.android/debug.keystore.
 val throwawayStore: String? = providers.environmentVariable("FERRIS_IDEA_ANDROID_STORE").orNull
 val throwawayPassword: String? = providers.environmentVariable("FERRIS_IDEA_ANDROID_STORE_PASSWORD").orNull
+
+// The release (upload) key, only for scripts/release-android.sh: from FERRIS_IDEA_ANDROID_RELEASE_*
+// variables or a properties file whose path FERRIS_IDEA_ANDROID_RELEASE_PROPERTIES names. Neither
+// the file nor the keystore may lie inside the repository. Without them the release stays unsigned.
+val repositoryRoot: File = rootDir.resolve("../..").canonicalFile
+fun outsideRepository(path: String, what: String): File {
+    val file = File(path).canonicalFile
+    require(!file.startsWith(repositoryRoot)) { "$what must lie outside the repository" }
+    return file
+}
+val releaseProperties = Properties().apply {
+    providers.environmentVariable("FERRIS_IDEA_ANDROID_RELEASE_PROPERTIES").orNull?.let { path ->
+        outsideRepository(path, "FERRIS_IDEA_ANDROID_RELEASE_PROPERTIES").inputStream().use { load(it) }
+    }
+}
+fun releaseSetting(variable: String, property: String): String? =
+    providers.environmentVariable("FERRIS_IDEA_ANDROID_RELEASE_$variable").orNull
+        ?: releaseProperties.getProperty(property)
+val releaseStore: String? = releaseSetting("STORE", "storeFile")
+val releaseAlias: String? = releaseSetting("ALIAS", "keyAlias")
+val releaseStorePassword: String? = releaseSetting("STORE_PASSWORD", "storePassword")
+val releaseKeyPassword: String? = releaseSetting("KEY_PASSWORD", "keyPassword") ?: releaseStorePassword
+val releaseSigned = releaseStore != null && releaseAlias != null && releaseStorePassword != null
 
 android {
     namespace = "dev.ferrisidea.mobile"
@@ -26,7 +61,7 @@ android {
         // 28: Keystore keys that need an unlocked device (KeystoreVault).
         minSdk = 28
         targetSdk = 35
-        versionCode = 1
+        versionCode = workspaceVersionCode
         versionName = workspaceVersion
         ndk { abiFilters += "arm64-v8a" }
     }
@@ -43,6 +78,14 @@ android {
                 storeFile = file("missing-throwaway-key-use-scripts-build-mobile-sh.keystore")
             }
         }
+        if (releaseSigned) {
+            create("release") {
+                storeFile = outsideRepository(releaseStore!!, "the release keystore")
+                storePassword = releaseStorePassword
+                keyAlias = releaseAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
     }
 
     buildTypes {
@@ -50,7 +93,7 @@ android {
             signingConfig = signingConfigs.getByName("debug")
         }
         release {
-            signingConfig = null
+            signingConfig = if (releaseSigned) signingConfigs.getByName("release") else null
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")

@@ -19,6 +19,16 @@ The upstream files in crates/ui/keymaps/ and crates/ui/themes/ and the icons in
 crates/ui/icons/ (all folders except ferris-idea/) are unchanged copies and remain
 under the Apache License, Version 2.0; the README of each folder names them.
 
+Theme palettes: the own themes Catppuccin, Dracula, GitHub, Gruvbox Dark, Nord,
+One Dark, Solarized and Tokyo Night (crates/ui/themes/) take colour values from
+Catppuccin (Copyright (c) 2021 Catppuccin), GitHub's VS Code theme (Copyright
+(c) 2020 Primer), the Dracula palette (Copyright (c) 2023 and 2018 Dracula Theme), Gruvbox (Copyright
+(c) 2018 Pavel Pertsev), the Nord palette (Copyright (c) 2016-present Sven
+Greb), the One Dark syntax theme (Copyright (c) 2016 GitHub Inc.), Solarized
+(Copyright (c) 2011 Ethan Schoonover) and Tokyo Night (Copyright (c)
+2018-present Enkia), each under the MIT License, whose text lies beside the files (LICENSE-*.txt); sources and pinned
+versions are in crates/ui/themes/README.md.
+
 Font: JetBrains Mono (crates/workbench/fonts/), Copyright 2020 The JetBrains
 Mono Project Authors (https://github.com/JetBrains/JetBrainsMono), SIL Open
 Font License 1.1 (LICENSES/OFL-1.1.txt).

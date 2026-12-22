@@ -1,6 +1,12 @@
 # SPEC-0060: Themes and editor colour schemes
 
-- **Version:** 15 · **Date:** 2026-11-24 (v15: `Islands Light` outside the editor next to the reference, OBS-0122 L6
+- **Version:** 16.1 · **Date:** 2026-12-22 (v16.1: an own palette theme takes a value of its own
+  where its palette has none or one below the limit, behaviour 21); 2026-12-21 (v16: a catalogue of clearly different themes — the classics
+  `Darcula` and `High Contrast` from the open sources, eleven own themes from public MIT palettes —
+  with their names, kind and order in the popup, text contrast for every theme, a saved unknown name
+  falls back as before, and a window check that a chosen theme reaches the whole window; behaviour
+  21, AK-22 to AK-24); 2026-12-22 (v15.1: `themes` served by a window switches that
+  window at once, the way its theme popup does, behaviour 18, AK-16); 2026-11-24 (v15: `Islands Light` outside the editor next to the reference, OBS-0122 L6
   and L7: Search Everywhere marks matches in the theme's pale match colour and draws its header and footer in the
   theme's inline popup grey, L8: the Settings dialog on the theme's dialog colour with white fields and buttons,
   L9: Java annotations in one colour from `@` without waiting for the language server, L10: the current row and
@@ -20,7 +26,13 @@
   v11: `Islands Dark` next to the reference, OBS-0047 T1–T3 and T6: frame, islands and selection as
   the open theme defines them, pinned by a test, the toolbar's project colour in SPEC-0061 v14; doc comments and fields in SPEC-0027 v10; static
   fields in the brand schemes)
-- **Sources:** OSS (`JetBrains/intellij-community` at `750ce16`: New UI themes `expUI_dark.theme.json` and
+- **Sources:** v16: OSS (`JetBrains/intellij-community` at `750ce16`: `darcula.theme.json`,
+  `HighContrast.theme.json`, `highContrastScheme.xml` in `platform/platform-resources/src/themes`,
+  Apache-2.0, unchanged), OSS (colour values only, MIT, each at a pinned version: Dracula, Nord,
+  Solarized, Gruvbox, One Dark, Catppuccin, Tokyo Night, GitHub themes; the licence of each checked
+  before use, `crates/ui/themes/README.md`), GEN (WCAG 2.2 contrast), project owner 2026-12-21 (the
+  dark and light themes hardly differed: `Dark` and `Islands Dark` only in the editor background,
+  `Islands Light` with no colours of its own over `Light`); earlier: OSS (`JetBrains/intellij-community` at `750ce16`: New UI themes `expUI_dark.theme.json` and
   `expUI_light.theme.json`, editor schemes `expUI_darkScheme.xml` and `expUI_lightScheme.xml`, base schemes in
   `DefaultColorSchemesManager.xml`, bundled unchanged as assets; fallback keys of
   `DefaultLanguageHighlighterColors` and the lookup order of `AbstractColorsScheme`/`EditorColorsSchemeImpl`
@@ -253,7 +265,10 @@ from the reference's own open theme files instead of hand-picked values.
     `light_theme`). Both changes need the `settings` right. Until v12 `themes` named only
     `chosen`, which with Sync with OS on is not what is shown, and `set` wrote `chosen` there, so an
     agent's choice changed nothing on screen until Sync with OS was switched off; an agent could
-    not switch Sync with OS at all. [GEN, ADR-0008]
+    not switch Sync with OS at all. When a running window serves the call (MCP over HTTP), it
+    shows the saved choice in all its windows at once, through the same path as its theme popup
+    (behaviour 10); until v15.1 the window kept the old theme until its next start, so an agent
+    could not see or check its choice. [GEN, ADR-0008]
 
 19. **`Islands Light` next to the reference (v13, OBS-0079 L1, L2):**
     - **Method declarations (L1):** the theme draws its editors with an own scheme `Islands Light`
@@ -322,6 +337,60 @@ from the reference's own open theme files instead of hand-picked values.
       lands.
     [OBS, OSS]
 
+21. **A catalogue of clearly different themes (v16):** besides the six themes of behaviour 12, Ferris
+    IDEA bundles two classics of the reference's open sources and eleven own themes, so that a user
+    who wants a different look finds one that is not a shade of the default.
+    - **Classics, unchanged copies [OSS]:** `Darcula` (the open `darcula.theme.json`, no parent
+      theme, editor scheme `Darcula`, the base scheme of behaviour 2) and `High Contrast` (the open
+      `HighContrast.theme.json` over `Darcula`, editor scheme `High Contrast`: an own file over the
+      unchanged `High contrast` of `highContrastScheme.xml`, which is over `Darcula`). They are
+      drawn with the classic frame: no islands, since their files define no island values
+      (behaviour 17 does not apply).
+    - **High Contrast's terminal (deviation, IMP-0611):** the open scheme gives every bright
+      terminal colour the value of its normal one and leaves grey and dark grey to `Darcula`, so a
+      terminal shows only ten different colours and dark grey (`#595959`) is below 4.5 : 1 on black.
+      The own scheme `High Contrast` sets only these eight colours: grey `#C0C0C0`, dark grey
+      `#999999`, and bright red `#FF7A7A`, green `#8CE67A`, yellow `#FFE699`, blue `#99E6FF`,
+      magenta `#FFCCFF`, cyan `#8CF2F2`, each lighter than its normal colour and at 7 : 1 or more on
+      black, so the terminal shows 16 distinguishable colours. Every other key is the open file's.
+    - **Own themes from public palettes [OSS, colour values only]:** `Catppuccin Latte`,
+      `Catppuccin Mocha`, `Dracula`, `GitHub Dark`, `GitHub Light`, `Gruvbox Dark`, `Nord`,
+      `One Dark`, `Solarized Dark`, `Solarized Light`, `Tokyo Night`. Each is a theme file and an
+      editor scheme of Ferris IDEA's own, written in the format of the brand themes (behaviour 11):
+      a dark one over `Islands Dark` with its scheme over `Darcula`, a light one over `Islands
+      Light` with its scheme over `Default`. Only the colour values come from the palette's official
+      source at a pinned version, under the MIT licence or one as permissive; the licence text and
+      copyright line of each ship beside the files. A palette whose licence is not that permissive
+      is left out. No Monokai (project owner, 2026-12-21).
+    - **Values of their own (v16.1):** a palette names a few colours, a theme needs about ninety. The
+      surfaces between the palette's colours (borders, hovered and selected rows, tinted
+      backgrounds) are mixes of two palette colours; a syntax colour that reads below 4.5 : 1 on the
+      editor background is mixed toward white (black in a light theme) just until it reads, which
+      keeps its hue (comments in every dark palette); bright terminal colours a palette does not name are its normal ones mixed toward
+      white, so the terminal shows 14 or more different colours. Line numbers keep the palette's
+      value (they are not text content, as in the brand themes). `crates/ui/themes/README.md` lists
+      each value that is not the palette's.
+    - **Kind:** `Darcula`, `High Contrast`, `Catppuccin Mocha`, `Dracula`, `GitHub Dark`,
+      `Gruvbox Dark`, `Nord`, `One Dark`, `Solarized Dark` and `Tokyo Night` are dark; `Catppuccin
+      Latte`, `GitHub Light` and `Solarized Light` are light. The kind sets the icon variant
+      (behaviour 8), the theme Sync with OS takes for that kind (SPEC-0131) and `dark` in `themes`.
+    - **Order:** the popup and Settings › Appearance list the six themes of behaviour 12 first in
+      their order, then `Darcula`, `High Contrast`, then the own themes in alphabetical order. The
+      digits 1–9 choose the first nine rows; the others are reached with Up/Down or a click
+      (behaviour 10).
+    - **Saved choice:** a saved name is matched to the list ignoring case; a name that is no bundled
+      theme gives `Ferris IDEA Dark` as before (behaviour 12), with Sync with OS the default of its
+      kind. A name saved by a later version that is unknown here therefore never breaks the window.
+    - **Reading:** in every bundled theme the editor text on the editor background, and the UI text
+      (`*.foreground`) on the islands, the window and popups, reads at 4.5 : 1 or more (WCAG 2.2
+      AA). The limit binds the own themes; the copies of the reference keep their values, and all of
+      them are above it in these pairs.
+    - **Whole window:** choosing a theme redraws every part of every window with it at once: the
+      toolbar, the tool windows and their headers, the editor tabs, the editor and its gutter, the
+      status bar and popups. No part keeps the colours of the previous theme.
+    - **MCP:** `themes` lists every bundled theme with `dark` and `brand`, and `set` accepts each of
+      their names (ADR-0008). [GEN, ADR-0008]
+
 **Contrast, all bundled themes (v10; WCAG 2.2, AA = 4.5 : 1 for text, 3 : 1 for marks; checked
 2026-11-13 by `palette::tests::contrast_table`, 70 pairs per theme):** UI text and muted text on
 islands, the window and popups; links and the four status texts on islands and popups; error and
@@ -338,9 +407,12 @@ text; the 16 terminal colours; the four problem marks on the editor and on islan
 | `Islands Light` | comments and doc comments 3.36; annotations 3.51 |
 | `Dark` | text on the accent 4.28; tooltip shortcut 4.28; editor text on a changed diff row 4.18; comments 4.04; doc comments 3.84 |
 | `Light` | text on the accent 4.28; comments and doc comments 3.36; annotations 3.51 |
+| `Darcula` (v16) | links on islands and popups 3.82; text on the accent 3.82; UI text on the tree selection 2.85, the selected tab 4.11, a hovered toolbar button 4.04; tooltip shortcut 2.70; editor text on a deleted diff row 4.37, a changed one 3.80; keywords and escapes 4.25; strings 3.52; comments 3.59; doc comments 4.10; properties and constants 3.71 |
+| `High Contrast` (v16) | tooltip shortcut 4.44 |
+| `Catppuccin Latte`, `Catppuccin Mocha`, `Dracula`, `GitHub Dark`, `GitHub Light`, `Gruvbox Dark`, `Nord`, `One Dark`, `Solarized Dark`, `Solarized Light`, `Tokyo Night` (v16.1) | none |
 
 The limit binds the brand themes, which are Ferris IDEA's own. The four themes of the reference are
-bundled unchanged (behaviour 1), so the pairs their files leave below the limit stay and are
+bundled unchanged (behaviour 1), and so are the two classics (v16, values measured 2026-12-22), so the pairs their files leave below the limit stay and are
 listed; the test fails when one gets worse or a new one appears. Before v10 the terminal colours
 were below the limit in every theme (black on the dark backgrounds 1.2 to 1.7, bright black 1.8 to
 2.5, bright yellow and bright white on the light ones 1.4 to 1.7; in `Ferris IDEA Dark` ten of
@@ -423,7 +495,11 @@ error text on the dark window background (3.97, used on islands only).
   unchanged exactly when it reads (`palette::tests::every_theme_colours_every_surface_in_its_kind`).
   Chosen in an application context, every bundled theme is the palette the views draw with at
   once, is saved, and is the theme after a restart; a saved name that is no theme gives the default
-  (`crates/workbench/tests/theme_switch.rs`). On screen: hand test 28.
+  (`crates/workbench/tests/theme_switch.rs`). On screen: hand test 28. v15.1: in a running window
+  (`crates/app/tests/it/theme_reach.rs`, run on the Mac with `--ignored`) with a file, the Problems
+  tool window and the ⌥↩ list shown, `Light` and then `Dark` set through `themes` over the window's
+  MCP are photographed by the window itself; in a 16 × 10 grid over the whole window the colour
+  covering most of each cell has changed in every cell.
 
 - **AK-17 (v11)** For `Islands Dark` the five frame keys give `#26282C`, the islands and the editor
   `#191A1C`, the focused and unfocused tree and list selections `#2A4371` and `#33353B`, and the
@@ -466,11 +542,25 @@ error text on the dark window background (3.97, used on islands only).
   `@GetMapping` are one annotation span each without the server's tokens. In the window next to
   the reference's values: OBS-0122, check of 2026-11-24 after v15.
 
+- **AK-22 (v16, behaviour 21)** `theme::tests::catalogue_names_kinds_and_order`: the popup order
+  of behaviour 21, each name found again by `ThemeId::from_name` in any case, `is_dark` as listed,
+  every theme's files read without a note of a missing file, and a saved unknown name gives
+  `Ferris IDEA Dark`; `crates/workbench/tests/theme_switch.rs` chooses every theme in an application
+  context (AK-16) and the MCP test of `themes` lists all of them.
+- **AK-23 (v16, behaviour 21)** `palette::tests::every_theme_reads_text_at_aa`: for every bundled
+  theme, editor text on the editor background and UI text on islands, the window and popups are at
+  4.5 : 1 or more.
+- **AK-24 (v16, behaviour 21)** Window test `theme_reach` (`crates/app/tests/it/theme_reach.rs`, a
+  real window in the background, run on the Mac with `--ignored`), as in AK-16 (v15.1): with a file,
+  the Problems tool window and the ⌥↩ list shown, `Light` and then `Dark` set through `themes` over
+  the window's MCP, which switches the window the way its theme popup does (behaviour 18), are
+  photographed by the window itself; in a 16 × 10 grid over the whole window, the colour covering
+  most of each cell has changed in every cell.
+
 ## Out of scope
 Brand typography (Inter) in the application, a brand splash or about screen, a window icon on
 Linux through GPUI, an app bundle or installer (packaging), choosing an editor scheme apart from the theme, the other levels of Quick Switch Scheme (code style,
-keymap, view mode), following the system appearance, Islands themes, high
-contrast, colour-blind variants (`deuteranopia`/`protanopia` values), language-specific attribute keys
+keymap, view mode), following the system appearance, Islands themes, colour-blind variants (`deuteranopia`/`protanopia` values), language-specific attribute keys
 of plugins, own icons for languages whose icons are not open, the UI font (system font, as the
 reference on macOS), Jewel metrics.
 
@@ -490,3 +580,6 @@ compared; the contrast figures are computed from the open scheme files.
 Quick Switch Scheme opens the theme list directly instead of the reference's first-level menu of
 scheme kinds, since themes are the only scheme Ferris IDEA switches; the change applies without the
 reference's restart prompts for some theme changes.
+(v16) `Darcula` and `High Contrast` are drawn with the New UI icons in their dark variant, since
+the classic icon set is not bundled; their colours are the reference's own. The reference ships
+none of the own palette themes of behaviour 21; they are an addition, not a copy.

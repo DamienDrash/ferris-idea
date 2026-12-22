@@ -1,6 +1,6 @@
 # SPEC-0321: Every host
 
-- **Version:** 10 · **Date:** 2026-12-14 (v10: the pairing window is claimed only by a message 1 that can pair, behaviour 17, AK-30); 2026-12-03 (v9: the single-file path on Windows hosts, behaviour 7a; a backend without a reattach socket ends with its connection, behaviour 8; UTF-16 output of host programs, behaviour 11a; the host's MCP family on Windows, behaviour 2; AK-26 to AK-29, after the Windows VM run of 2026-12-03); 2026-12-03 (v8: the upload to a Windows host as Base64 lines through PowerShell's `$input`, behaviour 5b, after the Windows VM run of 2026-12-03); 2026-11-26 (v7: window check of the macOS part attempted, section "Window check of 2026-11-26 (v7)"); 2026-11-18 (v6: `--help` and `-h` for every command, behaviour 1a, AK-23; off Unix nothing runs with less protection than on Unix, behaviour 8a, AK-24); 2026-11-11 (v5: a used pairing code closes the pairing window however the confirmation ends, and each side still reads the other's `no` when its own answer can no longer be sent, behaviour 17, AK-13; v4, Project Owner's decisions of 2026-11-09 evening: the host confirms storing a paired device before the window pins it, behaviour 17, AK-21; the Secret Service on Linux, debug builds on Linux keep keys in files too, behaviour 20, AK-22; v3: debug builds on macOS keep keys in the file store; v2: a backend older than the window is refused when connecting, behaviour 5a)
+- **Version:** 11 · **Date:** 2026-12-21 (v11, hardening: a device list that cannot be read ends every device session, behaviour 19, AK-31; the rate table of the pairing listener is bounded and forgets idle addresses, behaviour 21, AK-32); 2026-12-14 (v10: the pairing window is claimed only by a message 1 that can pair, behaviour 17, AK-30); 2026-12-03 (v9: the single-file path on Windows hosts, behaviour 7a; a backend without a reattach socket ends with its connection, behaviour 8; UTF-16 output of host programs, behaviour 11a; the host's MCP family on Windows, behaviour 2; AK-26 to AK-29, after the Windows VM run of 2026-12-03); 2026-12-03 (v8: the upload to a Windows host as Base64 lines through PowerShell's `$input`, behaviour 5b, after the Windows VM run of 2026-12-03); 2026-11-26 (v7: window check of the macOS part attempted, section "Window check of 2026-11-26 (v7)"); 2026-11-18 (v6: `--help` and `-h` for every command, behaviour 1a, AK-23; off Unix nothing runs with less protection than on Unix, behaviour 8a, AK-24); 2026-11-11 (v5: a used pairing code closes the pairing window however the confirmation ends, and each side still reads the other's `no` when its own answer can no longer be sent, behaviour 17, AK-13; v4, Project Owner's decisions of 2026-11-09 evening: the host confirms storing a paired device before the window pins it, behaviour 17, AK-21; the Secret Service on Linux, debug builds on Linux keep keys in files too, behaviour 20, AK-22; v3: debug builds on macOS keep keys in the file store; v2: a backend older than the window is refused when connecting, behaviour 5a)
 - **Sources:** [`ADR-0025`](../adr/0025-network-security-for-remote-connections.md) (`GEN`, `STD`: Noise rev. 34, FIPS 203),
   [`ADR-0026`](../adr/0026-session-protocol-window-and-serve.md) (`GEN`),
   [`REMOTE_AND_MOBILE.md`](../architecture/REMOTE_AND_MOBILE.md) section M6.14 (`GEN`),
@@ -214,6 +214,13 @@ without SSH, by starting `ferris-idea serve --pair` there and pairing it with th
     <fingerprint>` revokes one: its key is removed, the fingerprint joins the revocation list and a
     running listener closes its sessions within one second. A revoked key cannot handshake, even
     if an old device list is restored. [ADR-0025 §4, SEC-3]
+
+    **(v11)** The check fails closed: when the running listener cannot read the device list
+    (damaged, replaced by a symbolic link, wrong owner or mode), it closes every live device
+    connection, ends their sessions and writes one console line and one audit line
+    (`device.list_unreadable`) until the list can be read again; new connections stay refused
+    meanwhile. Before v11 the check was skipped while the list could not be read, so a device revoked
+    or switched off in that time kept its open sessions. [GEN, ADR-0025 §4, SEC-3]
 20. **Keys** (ADR-0025 §3, §3a): in a debug build on macOS or Linux, however it is started, they
     stay in the file store, so development and the test suites (which start real backends and
     windows) never prompt for, read or write the login keychain or the Secret Service of the person
@@ -239,6 +246,15 @@ without SSH, by starting `ferris-idea serve --pair` there and pairing it with th
 21. **Limits:** a handshake completes within 10 s; at most 10 handshake attempts per minute per source
     address; after a failure that address waits 1 s, doubling to 5 minutes. A plain JSON, HTTP or SSH
     banner gets no reply. [ADR-0025 §8, SEC-5, SEC-9]
+
+    **(v11)** The listener keeps these counts for at most 4096 addresses; a relay is one source and
+    always keeps its place. When a new address arrives at a full table, sources are forgotten whose
+    minute has passed and whose last wait ended at least the longest wait (5 minutes) ago; a source
+    still inside its minute or its wait is never forgotten, so no source can reset its own limit by
+    filling the table. When nothing can be forgotten, the new address is refused (no reply) until
+    something can, and the console says so at most once a minute; blocking a new address so takes
+    4096 addresses active at once. Before v11 the table never forgot a source, so many source
+    addresses (an IPv6 prefix) grew the memory without bound. [GEN, ADR-0025 §8, SEC-9]
 22. A window connects to a paired host only with the key pinned at pairing; another key fails
     the handshake and is named as a changed host key with what to do. [ADR-0025 §1b, SEC-1]
 23. A broken paired channel is resumed by a new handshake and `session.resume` on the same backend
@@ -374,6 +390,13 @@ without SSH, by starting `ferris-idea serve --pair` there and pairing it with th
 - **AK-30** (v10, behaviour 17) A connection that sends nothing and one that stalls inside the length
   prefix of message 1 are open while a device pairs with the code: the pairing succeeds at once
   (`crates/pairing/tests/it/pairing_window.rs`).
+- **AK-31** (v11, behaviour 19) A paired device is connected; the device list is replaced by a
+  damaged file: the connection ends within one second, the console and the audit log say why, and a
+  new connection of the device is refused.
+- **AK-32** (v11, behaviour 21) 5000 sources one after the other leave at most 4096 in the table; a
+  source blocked by its backoff and one inside its minute stay counted while the table is full; a
+  new source at a full table of active sources is refused; after the minute and the longest wait the
+  idle sources are forgotten and a new source is admitted.
 - **AK-28** (v9, behaviour 11a) `console::tests`: `wsl.exe`'s message in UTF-16LE, with and
   without a byte order mark and with letters outside ASCII, is decoded; UTF-8 and binary output
   with scattered NULs stay as they are.

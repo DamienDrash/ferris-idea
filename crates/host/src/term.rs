@@ -102,19 +102,32 @@ impl Term {
         Some(start)
     }
 
-    /// Hands what another member typed to the shell while the owner allows typing; dropped
-    /// otherwise. A full queue is waited for without the lock, so the owner can always unshare.
-    fn typed(&self, mut bytes: Vec<u8>) {
+    /// Hands what another member typed to the shell while the owner allows typing and the
+    /// member's role grants `run`; dropped otherwise. Neither unsharing nor a change of the role
+    /// comes between the check and the hand-over (`SPEC-0323` v18 behaviour 71, v23 behaviour
+    /// 99). A full queue is waited for without the locks, so the owner can always do both.
+    fn typed(&self, session: &SessionHandle, mut bytes: Vec<u8>) {
         loop {
+            let Some(b) = session.backend_now() else {
+                return;
+            };
             {
                 let now = self.mode.lock().unwrap_or_else(|e| e.into_inner());
                 if *now != "write" {
                     return;
                 }
-                match self.input.try_send(bytes) {
-                    Err(mpsc::TrySendError::Full(back)) => bytes = back,
-                    Ok(()) | Err(mpsc::TrySendError::Disconnected(_)) => return,
-                }
+                let (mut chunk, mut full) = (Some(bytes), None);
+                b.while_granted(session.id(), Right::Run, &mut || {
+                    if let Some(c) = chunk.take()
+                        && let Err(mpsc::TrySendError::Full(back)) = self.input.try_send(c)
+                    {
+                        full = Some(back);
+                    }
+                });
+                let Some(back) = full else {
+                    return;
+                };
+                bytes = back;
             }
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
@@ -125,6 +138,10 @@ impl Term {
 /// yet; a test lets the owner act at exactly this point.
 #[cfg(test)]
 static BEFORE_LOCK: Mutex<Option<Box<dyn FnOnce() + Send>>> = Mutex::new(None);
+
+/// How many typed chunks of members have been handed over or dropped after their first checks.
+#[cfg(test)]
+static HANDED_OVER: AtomicU64 = AtomicU64::new(0);
 
 fn before_lock() {
     #[cfg(test)]
@@ -245,7 +262,9 @@ fn watch(
                 })
             {
                 before_lock();
-                t.typed(bytes);
+                t.typed(&session, bytes);
+                #[cfg(test)]
+                HANDED_OVER.fetch_add(1, Ordering::SeqCst);
             }
         }),
     );

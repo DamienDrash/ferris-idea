@@ -77,6 +77,45 @@ pub struct Egress {
     pub port: u16,
 }
 
+/// Whom a provider's sign-ins admit (SPEC-0385 behaviour 28); any one rule is enough.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Admits {
+    /// These subjects.
+    Subjects(Vec<String>),
+    /// Verified e-mail addresses of these domains, with this claim and value when named.
+    EmailDomains {
+        /// Lower-case domains.
+        domains: Vec<String>,
+        /// `tid` or `hd` and its value.
+        tenant: Option<(String, String)>,
+    },
+    /// A claim that is, or as a list contains, this value.
+    Claim {
+        /// The claim's name.
+        name: String,
+        /// Its value.
+        value: String,
+    },
+}
+
+/// One identity provider, `[identity.provider.<id>]` (SPEC-0385 behaviours 1, 4 and 28). Without
+/// one nobody signs in through a provider.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProviderSettings {
+    /// The section's name.
+    pub id: String,
+    /// `issuer`, an https URL; the provider must name itself exactly so.
+    pub issuer: String,
+    /// `client_id`.
+    pub client_id: String,
+    /// `client_secret`, only as a reference; none for a public client.
+    pub client_secret: Option<SecretRef>,
+    /// `allow_classic_tls` (a loosening for this provider alone).
+    pub allow_classic_tls: bool,
+    /// `subjects`, `email_domains` with `email_tenant`, `claims`; empty admits nobody.
+    pub admits: Vec<Admits>,
+}
+
 /// A checked self-host configuration.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SelfHostConfig {
@@ -119,6 +158,8 @@ pub struct SelfHostConfig {
     /// `identity.allow_key_file` (SPEC-0385 behaviour 40 v2): the keys of identity and audit
     /// may lie in an owner-only file where the machine has no key store. Off by default.
     pub allow_key_file: bool,
+    /// `[identity.provider.<id>]`, in id order; none by default.
+    pub providers: Vec<ProviderSettings>,
     set: BTreeSet<String>,
 }
 
@@ -281,6 +322,26 @@ impl SelfHostConfig {
             self.allow_key_file.to_string(),
             self.allow_key_file,
         );
+        if self.providers.is_empty() {
+            line(
+                "identity.provider",
+                "none: nobody signs in through a provider".into(),
+                false,
+            );
+        }
+        for p in &self.providers {
+            let who = match p.admits.len() {
+                0 => "admits nobody: it has no membership rule".into(),
+                n => format!("{n} membership rules"),
+            };
+            let key = |k: &str| format!("identity.provider.{}.{k}", p.id);
+            line(&key("issuer"), format!("{}, {who}", p.issuer), false);
+            line(
+                &key("allow_classic_tls"),
+                p.allow_classic_tls.to_string(),
+                p.allow_classic_tls,
+            );
+        }
         out
     }
 }
@@ -301,6 +362,14 @@ pub fn load(path: &Path) -> Result<SelfHostConfig, Vec<Problem>> {
         && let Err(m) = owner_only_file(p)
     {
         problems.push(Problem::new("organisation.ai_key", m));
+    }
+    for p in &config.providers {
+        if let Some(SecretRef::File(file)) = &p.client_secret
+            && let Err(m) = owner_only_file(file)
+        {
+            let key = format!("identity.provider.{}.client_secret", p.id);
+            problems.push(Problem::new(key, m));
+        }
     }
     if problems.is_empty()
         && let Err(m) = prepare_data_dir(&config.data_dir)
@@ -442,7 +511,16 @@ fn parse_for(text: &str, enforced: bool) -> Result<SelfHostConfig, Vec<Problem>>
         set: &mut set,
     };
     let allow_key_file = i.bool("allow_key_file").unwrap_or(false);
+    let providers = match i.table.remove("provider") {
+        None => Table::new(),
+        Some(Value::Table(t)) => t,
+        Some(_) => {
+            i.problem("provider", "must be sections [identity.provider.<id>]");
+            Table::new()
+        }
+    };
     i.finish();
+    let providers = parse_providers(providers, &mut problems, &mut set);
 
     match (tls_cert, tls_key, data_dir, organisation) {
         (Some(tls_cert), Some(tls_key), Some(data_dir), Some((organisation, max_role)))
@@ -468,6 +546,7 @@ fn parse_for(text: &str, enforced: bool) -> Result<SelfHostConfig, Vec<Problem>>
                 organisation,
                 max_role,
                 allow_key_file,
+                providers,
                 set,
             })
         }
@@ -608,9 +687,140 @@ fn parse_organisation(
     Some((organisation, max_role))
 }
 
+/// `[identity.provider.<id>]` (SPEC-0385 behaviours 1, 4 and 28).
+fn parse_providers(
+    sections: Table,
+    problems: &mut Vec<Problem>,
+    set: &mut BTreeSet<String>,
+) -> Vec<ProviderSettings> {
+    let mut out: Vec<ProviderSettings> = Vec::new();
+    for (id, section) in sections {
+        let name = format!("identity.provider.{id}");
+        let Value::Table(table) = section else {
+            problems.push(Problem::new(name, "must be a section"));
+            continue;
+        };
+        let known = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-';
+        if id.is_empty() || id.len() > 32 || !id.bytes().all(known) {
+            let what = "the id is 1 to 32 lower-case letters, digits and '-'";
+            problems.push(Problem::new(name.as_str(), what));
+        }
+        let mut p = Section {
+            name: &name,
+            table,
+            problems: &mut *problems,
+            set: &mut *set,
+        };
+        let issuer = p.required("issuer");
+        if let Some(issuer) = &issuer {
+            if !is_issuer(issuer) {
+                p.problem(
+                    "issuer",
+                    "must be an https:// URL without user, query or fragment",
+                );
+            } else if out.iter().any(|o| o.issuer == *issuer) {
+                p.problem("issuer", "is used by another provider already");
+            }
+        }
+        let client_id = p.required("client_id");
+        if client_id.as_deref().is_some_and(|c| !is_plain(c)) {
+            p.problem("client_id", "must not be empty or have control characters");
+        }
+        let client_secret = p.string("client_secret").and_then(|v| {
+            SecretRef::parse(&v)
+                .map_err(|m| p.problem("client_secret", &m))
+                .ok()
+        });
+        let allow_classic_tls = p.bool("allow_classic_tls").unwrap_or(false);
+        let admits = parse_admits(&mut p);
+        p.finish();
+        if let (Some(issuer), Some(client_id)) = (issuer, client_id) {
+            out.push(ProviderSettings {
+                id,
+                issuer,
+                client_id,
+                client_secret,
+                allow_classic_tls,
+                admits,
+            });
+        }
+    }
+    out
+}
+
+/// The membership rules of a provider (SPEC-0385 behaviour 28).
+fn parse_admits(p: &mut Section) -> Vec<Admits> {
+    let mut admits = Vec::new();
+    if let Some(subjects) = p.strings("subjects") {
+        if subjects.is_empty() || !subjects.iter().all(|s| is_plain(s)) {
+            p.problem("subjects", "must name at least one subject, none empty");
+        }
+        admits.push(Admits::Subjects(subjects));
+    }
+    let domains = p.strings("email_domains");
+    let tenant = p.string("email_tenant").and_then(|t| {
+        let pair = claim(&t).filter(|(name, _)| name == "tid" || name == "hd");
+        if pair.is_none() {
+            p.problem("email_tenant", "must be \"tid=<value>\" or \"hd=<value>\"");
+        }
+        pair
+    });
+    match domains {
+        Some(domains) => {
+            if domains.is_empty() || !domains.iter().all(|d| is_domain(d)) {
+                p.problem(
+                    "email_domains",
+                    "must be lower-case domains without '@' or wildcard",
+                );
+            }
+            admits.push(Admits::EmailDomains { domains, tenant });
+        }
+        None if p.set.contains(&format!("{}.email_tenant", p.name)) => {
+            p.problem("email_tenant", "is used only with email_domains");
+        }
+        None => {}
+    }
+    for (i, text) in p.strings("claims").unwrap_or_default().iter().enumerate() {
+        match claim(text) {
+            Some((name, value)) => admits.push(Admits::Claim { name, value }),
+            None => p.problem(&format!("claims[{i}]"), "must be \"<claim>=<value>\""),
+        }
+    }
+    admits
+}
+
+fn claim(text: &str) -> Option<(String, String)> {
+    let (name, value) = text.split_once('=')?;
+    (is_plain(name) && is_plain(value)).then(|| (name.to_owned(), value.to_owned()))
+}
+
+/// Not empty, no control characters, no space at either end.
+fn is_plain(s: &str) -> bool {
+    !s.is_empty() && s.trim() == s && !s.chars().any(char::is_control)
+}
+
+fn is_domain(d: &str) -> bool {
+    d.len() <= 253
+        && d.contains('.')
+        && d.split('.').all(|l| !l.is_empty() && l.len() <= 63)
+        && d.bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'.')
+}
+
+/// An absolute https URL without user information, query or fragment (SPEC-0385 behaviour 1).
+fn is_issuer(s: &str) -> bool {
+    let Some(rest) = s.strip_prefix("https://") else {
+        return false;
+    };
+    let authority = rest.split('/').next().unwrap_or("");
+    is_https_origin(&format!("https://{authority}"))
+        && !s.contains(['?', '#', '@', '\\'])
+        && !s.chars().any(|c| c.is_whitespace() || c.is_control())
+}
+
 /// One section being read: known keys are taken out, what is left is unknown (behaviour 3).
 struct Section<'a> {
-    name: &'static str,
+    name: &'a str,
     table: Table,
     problems: &'a mut Vec<Problem>,
     set: &'a mut BTreeSet<String>,
@@ -636,6 +846,14 @@ impl Section<'_> {
                 None
             }
         }
+    }
+
+    /// A string that must be there.
+    fn required(&mut self, key: &str) -> Option<String> {
+        if !self.table.contains_key(key) {
+            self.problem(key, "is required");
+        }
+        self.string(key)
     }
 
     fn bool(&mut self, key: &str) -> Option<bool> {
@@ -887,7 +1105,7 @@ pub fn parse_egress(s: &str) -> Result<Egress, &'static str> {
 }
 
 #[cfg(unix)]
-fn read_file(path: &Path) -> Result<String, String> {
+pub(crate) fn read_file(path: &Path) -> Result<String, String> {
     let meta =
         std::fs::metadata(path).map_err(|e| format!("cannot read the file: {}", e.kind()))?;
     if !meta.is_file() {
@@ -902,7 +1120,7 @@ fn read_file(path: &Path) -> Result<String, String> {
 }
 
 #[cfg(not(unix))]
-fn read_file(_: &Path) -> Result<String, String> {
+pub(crate) fn read_file(_: &Path) -> Result<String, String> {
     Err("self-hosting needs a Unix host until owner-only checks exist here".into())
 }
 

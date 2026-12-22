@@ -95,6 +95,7 @@ pub mod quit_model;
 pub mod result_model;
 pub mod room_comment_popup;
 pub mod room_comments_model;
+pub mod room_debug;
 pub mod room_history_model;
 pub mod room_join_model;
 pub mod room_model;
@@ -336,7 +337,7 @@ pub use services_view::{
 };
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub use session_history_view::SessionHistoryToolView;
-pub use settings_view::{AiRow, SettingsEvent, SettingsView};
+pub use settings_view::{AiRow, KeyZone, SettingsEvent, SettingsView};
 pub use spring_view::{BeanFilter, SpringEvent, SpringView};
 pub use stash_view::{StashDialog, StashDialogEvent, StashEvent, StashView};
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]

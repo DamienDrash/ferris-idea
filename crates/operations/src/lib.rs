@@ -8,6 +8,7 @@
 //! here is plain logic with tests, so the serve and identity crates call it rather than repeat it.
 
 pub mod activity;
+mod beneath;
 pub mod budget;
 pub mod control_plane;
 pub mod deprecation;

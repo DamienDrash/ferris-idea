@@ -1,6 +1,8 @@
 # SPEC-0324: Remote control of the local machine (first slice of M16)
 
-- **Version:** 10 · **Date:** 2026-12-16 (v10: the device right `ui`, asked for on its own —
+- **Version:** 11 · **Date:** 2026-12-22 (v11: what a phone needs to conduct agents — `agent.changes`,
+  `agent.answer` bound to the request as shown, and orders that run at most once; behaviours 9c, 9d,
+  AK-26 to AK-28; before v11 no device could answer a permission request at all); 2026-12-16 (v10: the device right `ui`, asked for on its own —
   a device operates the window that serves its project through the UI driver, and every effect of
   an action still needs its own right; behaviours 8, 8b, 9a, AK-24, AK-25; before v10 no device
   had `ui`); 2026-12-16 (v9: a device's agent tasks — the agents it starts outlive
@@ -208,6 +210,38 @@ part of it (see "Out of scope").
    user calls as before. The host keeps each project's agent host for the life of its process,
    so an agent outlives the call that started it (an agent host stops its agents with its last
    holder, and each call's MCP server ends with the call). [ADR-0025 §4; GEN]
+9c. **(v11) A device sees an agent's changes and answers its permission requests.** Two methods of
+   the family `agent`, for paired devices only (the window's own session is refused), each needing
+   `agents`, checked on the host, run as the device's MCP client (behaviour 9b) and within the host
+   project's agent rights:
+   - `agent.changes {id, turn?}` answers what a turn changed with its diff, as `agent_host_changes`
+     does. The host builds the call itself without `undo`, so it changes nothing and needs no
+     `edit`.
+   - `agent.answer {id, request, seen, approve}` answers a waiting permission request. `seen` is
+     the mark of the request as it was shown: `agent_host_read` gives every waiting request a
+     `seen` (SHA-256 over the agent's id and everything the request holds, unmasked, with the time
+     it was asked). If the request that waits now has another mark, nothing is answered and the
+     device is told to look again; so a request of a host started again under the same number is
+     never approved by an old look.
+   - **Approving** also needs `edit` and `run`, whatever kind the agent says the request is: the kind
+     is the agent's own word, and with these two grants the device may already change files and run
+     any command (`term.open`), so its approval gives the agent nothing the device could not do
+     itself. **Refusing** needs `agents` only. The host picks the option: `allow_once` for
+     approving, never `allow_always`; `reject_once`, else cancelling, for refusing.
+   - A request the host does not hold in full (`complete: false`: a cut text, as many edits as are
+     kept at most, a command to run without its text) can be refused from a device, not approved.
+   - A session on the person's Claude plan stays the window's (SPEC-0368 behaviour 36).
+   The device's person decides here instead of the window's (deviation from SPEC-0349 behaviour 7,
+   which asks in the window what an MCP client sends): the host's owner gave this device `agents`,
+   `edit` and `run`. `agent_host_respond` stays refused for every device. The agent's transcript
+   and the audit log name the device. [ADR-0025 §4; SEC-4; GEN]
+9d. **(v11) An order runs at most once.** `mcp.call` and `agent.answer` of a device take `once`, a key
+   the device chooses (1 to 64 characters). The first request with a key runs; a later one with the
+   same key by the same device runs nothing and gets the first one's outcome, or `conflict` while
+   that is still running. `agent.order {once}` (right `agents`) tells the outcome of a key: `running`,
+   `done`, `refused` with the reason, or `never_arrived` — and a key that never arrived is burned by
+   the question: a request with it that arrives late is refused. The host keeps the last 256 keys of
+   its process per project. [GEN]
 10. **Every request of a device is logged** in `remote/audit.jsonl` (time, `device:<fingerprint>:
     <name>`, method, target, outcome; never content), including refused ones and handlers that
     run later. **(v8)** A line of `mcp.call` or `capabilities.call` also names the capability
@@ -348,6 +382,18 @@ part of it (see "Out of scope").
   only their own agent rights, never `ssh`, `http`, `settings`, `trust`, `quit`, `vault` or
   `secret-read`. (`device_mcp::the_ui_family_is_bound_only_in_the_window_and_checked_like_mcp_call`,
   `device_mcp::a_device_grants_give_only_their_own_agent_rights`; behaviour 8b)
+
+- **AK-26 (v11)** `agent.answer`: a device with `view` and `agents` refuses a request but its
+  approval answers `not_granted` naming `edit` or `run`; with them it approves; the window's own
+  session is refused; `agent.changes` works without `edit` and never passes `undo`.
+  (`device_mcp::v11_a_device_answers_only_within_its_grants`; behaviour 9c)
+- **AK-27 (v11)** With a real hosted agent: a wrong `seen` answers nothing and the request keeps
+  waiting; the right one approves with `allow_once` and the transcript names the device; an
+  incomplete request is not approved. (`agent_host::v11_a_device_answers_the_request_it_saw`,
+  `agent_host::device::tests`; behaviour 9c)
+- **AK-28 (v11)** Two calls with one key run once and answer the same; a key asked for before it
+  arrived is refused afterwards; another device's same key is its own.
+  (`device_mcp::v11_an_order_runs_at_most_once`; behaviour 9d)
 
 ## Out of scope
 

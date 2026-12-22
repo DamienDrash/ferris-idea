@@ -22,8 +22,11 @@ mod completion_uses_section;
 mod devcontainers_page;
 mod edit_actions;
 mod general_pages;
+mod key_zones;
+pub use key_zones::KeyZone;
 mod language_row;
 mod options;
+mod search_miss;
 use options::help_line;
 
 use crate::palette::{Palette, current_theme};
@@ -67,6 +70,8 @@ pub enum SettingsEvent {
     TrustChanged,
     /// The project's inspection profile changed: inspect the open editors again (`SPEC-0315`).
     InspectionsChanged,
+    /// Close the dialog and look for this text among the actions (`SPEC-0388` behaviour 26).
+    SearchActions(String),
     /// Close the dialog.
     Close,
 }
@@ -99,6 +104,20 @@ pub struct SettingsView {
     /// The keymap list has the keys: a row was clicked or Tab left the search (v10 behaviour
     /// 16). ⌫ removes then, and Escape gives the keys back to the search.
     list_keys: bool,
+    /// The person went into the search (click, typing, Tab, Escape on a row): Space, Enter and
+    /// ⌫ then leave the page's rows alone also while the search is empty (`SPEC-0388`
+    /// behaviour 69).
+    search_keys: bool,
+    /// The page shown when the search was empty: a miss shows it again after the pages its first
+    /// letters found (`SPEC-0388` behaviour 26).
+    page_before: Page,
+    /// The header button that has the keys (`SPEC-0388` behaviour 67).
+    header_at: Option<usize>,
+    /// The selected row rolls into view in the frames that follow (`SPEC-0388` behaviour 70).
+    reveal_row: std::rc::Rc<std::cell::Cell<bool>>,
+    /// The roll of the lists that Keymap, Inspections and Grammar keep themselves.
+    keymap_scroll: gpui::UniformListScrollHandle,
+    table_scroll: gpui::ScrollHandle,
     /// Note under the keymap list: conflicts or what was changed.
     note: Option<String>,
     /// The user's plugins folder and what it holds (Plugins page).
@@ -237,6 +256,12 @@ impl SettingsView {
             recording: false,
             row_chosen: false,
             list_keys: false,
+            search_keys: false,
+            page_before: page,
+            header_at: None,
+            reveal_row: Default::default(),
+            keymap_scroll: gpui::UniformListScrollHandle::new(),
+            table_scroll: gpui::ScrollHandle::new(),
             note: None,
             plugins_dir,
             plugins: Vec::new(),
@@ -809,7 +834,9 @@ impl SettingsView {
                 .items_center()
                 .gap_2()
                 .rounded(px(4.))
-                .when(row_selected, |d| d.bg(c(p.tree_selection_inactive)))
+                .when(row_selected, |d| {
+                    d.bg(c(p.tree_selection_inactive)).child(self.row_in_view())
+                })
                 .child(
                     div()
                         .w(px(132.))
@@ -2240,7 +2267,10 @@ impl SettingsView {
             self.ai_key_removing = false;
         }
         self.list_keys = false;
+        self.search_keys = !self.query.is_empty();
+        self.header_at = None;
         self.page = page;
+        self.page_before = page;
         self.reveal_page = true;
         self.selected = 0;
         self.recording = false;
@@ -2257,13 +2287,16 @@ impl SettingsView {
     }
 
     fn count(&self) -> usize {
+        if self.misses() {
+            return self.miss_offers().len();
+        }
         match self.page {
             // The themes, the editor scheme (SPEC-0337), Sync with OS (SPEC-0131), Compact
             // mode (SPEC-0165), the startup animation (SPEC-0355) and the language (SPEC-0369).
             Page::Appearance => ThemeId::ALL.len() + 5,
-            // Confirm before quitting, Reopen the last project, Save on focus loss (SPEC-0337), local
-            // projects in process (SPEC-0317 v14).
-            Page::SystemSettings => 4,
+            // Confirm before quitting, Reopen the last project, Save on focus loss (SPEC-0337): the
+            // rows drawn, no more (SPEC-0388 behaviour 69).
+            Page::SystemSettings => 3,
             Page::Notifications => 1,
             Page::Advanced => self.advanced_rows().len(),
             Page::Keymap => self.rows.len(),
@@ -2353,7 +2386,9 @@ impl SettingsView {
             Page::Ai if self.selected == 6 => self.toggle_ui_driver_external(cx),
             Page::Ai if self.selected == 7 => self.toggle_claude_backend(cx),
             Page::Ai if self.selected == 8 => self.cycle_completion_api(cx),
-            Page::Ai => self.toggle_ai(cx),
+            // Only its own row: Enter on Terminal lines to attach has nothing to do (SPEC-0388
+            // behaviour 69).
+            Page::Ai if self.selected == 0 => self.toggle_ai(cx),
             _ => {}
         }
     }
@@ -2603,7 +2638,12 @@ impl SettingsView {
         // The text itself arrives through the input handler (`SPEC-0105` v3 behaviour 3a).
         // After a click on an option the page has the keys: Space switches it (v11 behaviour 17).
         if k.key_char.as_deref().is_some_and(|ch| {
-            options::types_into_search(&self.query, ch, m.control || m.platform, self.list_keys)
+            options::types_into_search(
+                &self.query,
+                ch,
+                m.control || m.platform,
+                self.list_keys || self.list_has_keys && k.key == "space",
+            )
         }) {
             return;
         }
@@ -2647,13 +2687,22 @@ impl SettingsView {
             && (self.page == Page::Keymap || !self.query.is_empty())
             && k.key == "escape"
             && !self.list_has_keys
+            && self.header_at.is_none()
         {
-            self.list_keys = false;
+            self.take_search_keys();
             cx.stop_propagation();
             cx.notify();
             return;
         }
         let key = list_key(&k.key, &self.query, on_row);
+        // Tab, the search and the header's buttons first (SPEC-0388 behaviours 27, 67, 69).
+        if let Some(done) = self.zone_key(key, m, window, cx) {
+            if done {
+                cx.stop_propagation();
+                cx.notify();
+            }
+            return;
+        }
         let n = self.count();
         if key != "delete" {
             self.removing = None;
@@ -2664,20 +2713,22 @@ impl SettingsView {
         let handled = if self.list_has_keys {
             match key {
                 "down" | "up" => {
-                    let list = self.pages();
+                    let list = self.listed();
                     if let Some(next) =
                         crate::settings_model::step_page(&list, self.page, key == "down")
                     {
-                        self.show(next, cx);
+                        self.show_from_list(next, cx);
                     }
                     true
                 }
                 "enter" | "right" => {
                     self.list_has_keys = false;
+                    self.list_keys = true;
+                    self.reveal_row.set(true);
                     true
                 }
                 "left" | "space" | "delete" | "-" | "+" | "=" => true,
-                "escape" | "tab" => self.on_page_key(key, m, n, window, cx),
+                "escape" => self.on_page_key(key, m, n, window, cx),
                 "backspace" => {
                     self.query.pop();
                     self.after_query(cx);
@@ -2690,6 +2741,7 @@ impl SettingsView {
             self.on_page_key(key, m, n, window, cx)
         };
         if handled {
+            self.reveal_row.set(true);
             cx.stop_propagation();
             cx.notify();
         }
@@ -2807,18 +2859,6 @@ impl SettingsView {
             }
             "enter" => self.activate(cx),
             "escape" => cx.emit(SettingsEvent::Close),
-            // Tab from the search gives the keys to the keymap list (v10 behaviour 16).
-            "tab" if self.page == Page::Keymap && !self.query.is_empty() && !self.list_keys => {
-                self.list_keys = true;
-                self.row_chosen = true;
-            }
-            "tab" => {
-                let list = self.pages();
-                let at = list.iter().position(|p| *p == self.page).unwrap_or(0);
-                if let Some(next) = list.get((at + 1) % list.len().max(1)).copied() {
-                    self.show(next, cx);
-                }
-            }
             "delete" if self.page == Page::Plugins && m.shift => self.revoke_plugin_network(cx),
             "delete" if self.page == Page::Plugins => self.remove_plugin(cx),
             "delete" if self.page == Page::NaturalLanguages => self.remove_dictionary(cx),
@@ -2855,14 +2895,21 @@ impl SettingsView {
         let before = self.page;
         self.reveal_page = true;
         if !self.query.is_empty() {
-            // A page found by its name or keywords before the keymap that always searches.
-            self.page = list
-                .iter()
-                .copied()
-                .find(|p| *p != Page::Keymap)
-                .unwrap_or(Page::Keymap);
+            // A page found by its name or keywords before the keymap that always searches; the
+            // keymap only with actions that match, and no other page on a miss (SPEC-0388
+            // behaviour 26).
+            if let Some(found) = list.iter().copied().find(|p| *p != Page::Keymap) {
+                self.page = found;
+            } else if !self.keymap_misses() {
+                self.page = Page::Keymap;
+            } else {
+                self.page = self.page_before;
+            }
         } else if !list.contains(&self.page) {
             self.page = list.first().copied().unwrap_or(Page::Keymap);
+        }
+        if self.query.is_empty() {
+            self.page_before = self.page;
         }
         if self.page != before {
             self.page_scroll.set_offset(gpui::Point::default());
@@ -2870,6 +2917,9 @@ impl SettingsView {
         }
         // Editing the search gives the keys back to it (v10 behaviour 16).
         self.list_keys = false;
+        self.list_has_keys = false;
+        self.header_at = None;
+        self.search_keys = true;
         self.selected = 0;
         self.row_chosen = false;
         self.refresh();
@@ -2919,6 +2969,10 @@ impl EntityInputHandler for SettingsView {
     ) {
         let reviewing = self.page == Page::Plugins && self.plugin_review.is_some();
         if self.recording || reviewing || !searchable_text(text) {
+            return;
+        }
+        // After a search the keys on a row belong to its control (`SPEC-0388` behaviour 29).
+        if self.list_keys && !self.query.is_empty() {
             return;
         }
         // A search never starts with a space: Space on a row that switches nothing no longer
@@ -3120,7 +3174,7 @@ impl Render for SettingsView {
         let mut last_group = None;
         let mut page_list = Vec::new();
         let mut shown_row = None;
-        for pg in self.pages() {
+        for pg in self.listed() {
             if pg.group() != last_group
                 && let Some(g) = pg.group()
             {
@@ -3180,8 +3234,8 @@ impl Render for SettingsView {
                         )
                     })
                     .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
+                        this.show_from_list(pg, cx);
                         this.list_has_keys = true;
-                        this.show(pg, cx)
                     }))
                     .semantics(
                         Semantics::new(Role::ListItem)
@@ -3194,6 +3248,8 @@ impl Render for SettingsView {
                     .into_any_element(),
             );
         }
+        // Clones, not `self`: some pages change the dialog while they are drawn.
+        let (reveal, page_scroll) = (self.reveal_row.clone(), self.page_scroll.clone());
         let row = |id: (&'static str, usize), on: bool| {
             div()
                 .id(id)
@@ -3203,7 +3259,10 @@ impl Render for SettingsView {
                 .items_center()
                 .gap_2()
                 .rounded(px(4.))
-                .when(on, |d| d.bg(c(p.tree_selection)))
+                .when(on, |d| {
+                    d.bg(c(p.tree_selection))
+                        .child(key_zones::row_in_view(reveal.clone(), page_scroll.clone()))
+                })
                 .when(!on, |d| d.hover(|s| s.bg(c(p.tree_hover))))
         };
         let small_button = |id: (&'static str, usize), label: &'static str| {
@@ -3242,6 +3301,7 @@ impl Render for SettingsView {
         let ide = self.ide.clone();
         let query = self.query.clone();
         let content = match page {
+            _ if self.misses() => self.miss_page(cx),
             Page::EditorTabs => {
                 let rows = crate::settings_model::tab_setting_rows(&ide.editor.tabs);
                 div()
@@ -3556,6 +3616,7 @@ impl Render for SettingsView {
                 let chosen = rows.get(selected).cloned();
                 let list = div()
                     .id("settings-inspections")
+                    .track_scroll(&self.table_scroll)
                     .w(px(340.))
                     .flex_none()
                     .h_full()
@@ -3687,6 +3748,7 @@ impl Render for SettingsView {
                 let rows = grammar_rows();
                 let list = div()
                     .id("settings-grammar")
+                    .track_scroll(&self.table_scroll)
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
@@ -3880,6 +3942,8 @@ impl Render for SettingsView {
                             .flex()
                             .items_center()
                             .gap_2()
+                            .relative()
+                            .when(selected == 2, |d| d.child(self.row_in_view()))
                             .child(
                                 div()
                                     .w(px(160.))
@@ -4222,7 +4286,9 @@ impl Render for SettingsView {
                             .items_center()
                             .gap_2()
                             .rounded(px(4.))
-                            .when(i == selected, |d| d.bg(c(p.tree_selection)))
+                            .when(i == selected, |d| {
+                                d.bg(c(p.tree_selection)).child(self.row_in_view())
+                            })
                             .when(i != selected, |d| d.hover(|s| s.bg(c(p.tree_hover))))
                             .child(div().w(px(14.)).child(if t == now { "●" } else { "○" }))
                             .child(t.name())
@@ -4355,6 +4421,7 @@ impl Render for SettingsView {
                             .collect::<Vec<_>>()
                     }),
                 )
+                .track_scroll(self.keymap_scroll.clone())
                 .flex_1();
                 div()
                     .flex()
@@ -4478,7 +4545,9 @@ impl Render for SettingsView {
                             .flex()
                             .gap_2()
                             .rounded(px(4.))
-                            .when(i == selected, |d| d.bg(c(p.tree_selection)))
+                            .when(i == selected, |d| {
+                                d.bg(c(p.tree_selection)).child(self.row_in_view())
+                            })
                             .when(i != selected, |d| d.hover(|s| s.bg(c(p.tree_hover))))
                             .child(div().w(px(14.)).child(mark))
                             .child(
@@ -4531,7 +4600,8 @@ impl Render for SettingsView {
         );
         let thumb = c(p.ui_dim).opacity(0.6);
         // A page taller than its area rolls as a whole; Keymap and Inspections roll their lists.
-        let body = if crate::settings_model::page_rolls_itself(page) {
+        self.reveal_in_table();
+        let body = if crate::settings_model::page_rolls_itself(page) && !self.misses() {
             div()
                 .flex_1()
                 .min_h_0()
@@ -4643,10 +4713,10 @@ impl Render for SettingsView {
                                     // (SPEC-0060 v15 behaviour 20, OBS-0122 L8).
                                     .bg(c(p.island))
                                     .border_1()
-                                    .border_color(c(if self.query.is_empty() || self.list_keys {
-                                        p.separator
-                                    } else {
+                                    .border_color(c(if self.key_zone() == KeyZone::Search {
                                         p.accent
+                                    } else {
+                                        p.separator
                                     }))
                                     .child(div().text_color(c(p.ui_dim)).child("⌕"))
                                     .child(
@@ -4674,7 +4744,7 @@ impl Render for SettingsView {
                                     .on_click(cx.listener(
                                         |this, _: &gpui::ClickEvent, window, cx| {
                                             this.query_marked = false;
-                                            this.list_keys = false;
+                                            this.take_search_keys();
                                             window.focus(&this.focus);
                                             cx.notify();
                                         },
@@ -4725,9 +4795,10 @@ impl Render for SettingsView {
                             .on_mouse_down(
                                 gpui::MouseButton::Left,
                                 cx.listener(|this, _: &gpui::MouseDownEvent, _, cx| {
-                                    if std::mem::take(&mut this.list_has_keys) {
-                                        cx.notify();
-                                    }
+                                    this.header_at = None;
+                                    this.list_has_keys = false;
+                                    this.list_keys = true;
+                                    cx.notify();
                                 }),
                             )
                             .child(self.page_header(cx))

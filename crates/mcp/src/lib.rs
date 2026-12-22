@@ -61,7 +61,9 @@ mod file_read_tools;
 mod file_tools;
 mod formatter_helpers;
 mod git_change_tools;
+mod git_stage_tools;
 mod git_tools;
+mod git_undo_tools;
 mod git_view_tools;
 pub mod groups;
 pub mod http;
@@ -283,6 +285,8 @@ struct SessionAnswers {
     memory: ferris_idea_core::memory::SessionMemory,
     /// The change set this session's writes are collected into (`SPEC-0340` v5 behaviour 44).
     collecting: Option<String>,
+    /// This session's name in the journal of Git actions (`SPEC-0389` behaviour 19).
+    journal: Option<String>,
 }
 
 /// The client and action of the tool call being served, for the question in the window.
@@ -3368,8 +3372,10 @@ impl IdeServer {
     }
 
     fn repo(&self) -> Result<ferris_idea_vcs::Repo, McpError> {
-        ferris_idea_vcs::Repo::discover(self.workspace.root())
-            .map_err(|e| McpError::invalid_params(e.to_string(), None))
+        let mut repo = ferris_idea_vcs::Repo::discover(self.workspace.root())
+            .map_err(|e| McpError::invalid_params(e.to_string(), None))?;
+        repo.set_actor(self.actor());
+        Ok(repo)
     }
 
     /// The key of `repo` in the favourites store of the workspace at `root` (`SPEC-0068` v8).
@@ -5580,7 +5586,9 @@ fn rows_with_words(rows: &[ferris_idea_vcs::DiffRow]) -> Vec<serde_json::Value> 
 /// Refusals are the caller's fault, other Git errors are internal.
 fn vcs_error(e: ferris_idea_vcs::GitError) -> McpError {
     match e {
-        ferris_idea_vcs::GitError::Rejected(m) => McpError::invalid_params(m, None),
+        ferris_idea_vcs::GitError::Rejected(m) | ferris_idea_vcs::GitError::SafeMode(m) => {
+            McpError::invalid_params(m, None)
+        }
         ferris_idea_vcs::GitError::HookFailed {
             hook,
             status,

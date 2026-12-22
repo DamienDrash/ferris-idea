@@ -180,6 +180,8 @@ mod remote_project;
 mod room;
 #[path = "workbench_room_comments.rs"]
 mod room_comments;
+#[path = "workbench_room_debug.rs"]
+mod room_debug;
 #[path = "workbench_room_history.rs"]
 mod room_history;
 #[path = "workbench_room_join.rs"]
@@ -7714,6 +7716,9 @@ impl WorkbenchView {
         let Some(note) = self.status.clone() else {
             return;
         };
+        if self.save_question_stands(&note) {
+            return;
+        }
         let age = {
             let mut seen = self.status_seen.borrow_mut();
             match seen.as_ref() {
@@ -8574,6 +8579,14 @@ impl WorkbenchView {
                                 e.reload_editorconfig();
                                 cx.notify();
                             });
+                        }
+                    }
+                    // The text no setting matches, among the actions (SPEC-0388 behaviour 26).
+                    crate::SettingsEvent::SearchActions(text) => {
+                        this.settings = None;
+                        this.open_everywhere(Filter::Actions, window, cx);
+                        if let Some(v) = this.everywhere.clone() {
+                            v.update(cx, |v, cx| v.set_query(text, cx));
                         }
                     }
                     crate::SettingsEvent::Close => {

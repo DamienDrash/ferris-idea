@@ -11,6 +11,8 @@ use std::{
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::beneath::{self, Found};
+
 /// The manifest's name, the archive's first entry (behaviour 31).
 pub const MANIFEST: &str = "ferris-idea-export.json";
 /// The manifest's format.
@@ -142,25 +144,24 @@ fn walk(
     entries: &mut Vec<Entry>,
     excluded: &mut Vec<Excluded>,
 ) -> io::Result<()> {
-    let mut names: Vec<_> = fs::read_dir(root.join(rel))?.collect::<Result<Vec<_>, _>>()?;
-    names.sort_by_key(|e| e.file_name());
-    for e in names {
-        let Some(name) = e.file_name().to_str().map(str::to_owned) else {
+    let mut names = beneath::list(root, Path::new(rel))?;
+    names.sort_by(|a, b| a.0.cmp(&b.0));
+    for (name, found) in names {
+        let Some(name) = name.to_str().map(str::to_owned) else {
             excluded.push(Excluded {
-                path: format!("{rel}{}", e.file_name().to_string_lossy()),
+                path: format!("{rel}{}", name.to_string_lossy()),
                 reason: "name is not UTF-8".into(),
             });
             continue;
         };
         let path = format!("{rel}{name}");
-        let meta = fs::symlink_metadata(e.path())?;
         if rel.is_empty() && SECRET_FOLDERS.contains(&name.as_str()) {
             excluded.push(Excluded {
                 path,
                 reason: "secret".into(),
             });
-        } else if meta.file_type().is_symlink() {
-            let target = fs::read_link(e.path())?.to_string_lossy().into_owned();
+        } else if let Found::Link(target) = &found {
+            let target = target.to_string_lossy().into_owned();
             if safe_target(&path, &target) {
                 entries.push(Entry {
                     path,
@@ -175,7 +176,7 @@ fn walk(
                     reason: "outside link".into(),
                 });
             }
-        } else if meta.is_dir() {
+        } else if matches!(found, Found::Dir) {
             entries.push(Entry {
                 path: path.clone(),
                 kind: Kind::Dir,
@@ -184,9 +185,10 @@ fn walk(
                 target: None,
             });
             walk(root, &format!("{path}/"), entries, excluded)?;
-        } else if meta.is_file() {
+        } else if matches!(found, Found::File) {
             let mut hasher = Sha256::new();
-            let size = io::copy(&mut fs::File::open(e.path())?, &mut HashWriter(&mut hasher))?;
+            let mut file = beneath::file(root, Path::new(&path))?;
+            let size = io::copy(&mut file, &mut HashWriter(&mut hasher))?;
             entries.push(Entry {
                 path,
                 kind: Kind::File,
@@ -255,7 +257,7 @@ fn write_archive(root: &Path, manifest: &Manifest, file: fs::File) -> Result<(),
             Kind::File => {
                 // The file is read again: hash and size must still match what the manifest says.
                 let mut hasher = Sha256::new();
-                let src = fs::File::open(root.join(&e.path))?.take(e.size);
+                let src = beneath::file(root, Path::new(&e.path))?.take(e.size);
                 let mut reader = HashReader {
                     inner: src,
                     hasher: &mut hasher,

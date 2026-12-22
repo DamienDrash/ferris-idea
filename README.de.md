@@ -1,4 +1,4 @@
-<!-- translation-of: README.md blob: 9aaaf267d51ca5b8f81f50021c4860d08433c3e3 review: needed -->
+<!-- translation-of: README.md blob: 7c3d5ab7358297fc133fa7e5bffefcfb3e441e7a review: needed -->
 <!-- Diese Datei ist eine deutsche Übersetzung von README.md. Wo beide voneinander abweichen, gilt die englische Fassung. Die Zeile darüber hält fest, welche englische Fassung (Git-Blob) übersetzt wurde. -->
 <p align="center">
   <picture>
@@ -25,7 +25,8 @@
 <!-- /language-switcher -->
 
 <p align="center">
-  Eine Rust-native IDE mit eingebautem SQL-Client, in der du und die KI deiner Wahl gemeinsam Software baut.
+  <b>Der Umfang von IntelliJ IDEA Ultimate als Ziel, 53 von 57 Funktionsbereichen direkt verglichen,<br>
+  und eine IDE, die dein KI-Agent bedienen kann, mit Rechten, die du vergibst.</b>
 </p>
 
 <p align="center">
@@ -33,32 +34,20 @@
   <a href="https://github.com/DamienDrash/ferris-idea/actions/workflows/ci.yml"><img alt="CI des öffentlichen Repositorys" src="https://github.com/DamienDrash/ferris-idea/actions/workflows/ci.yml/badge.svg?branch=main"></a>
   <a href="https://github.com/DamienDrash/ferris-idea/releases/latest"><img alt="Neuestes Release" src="https://img.shields.io/github/v/release/DamienDrash/ferris-idea?style=flat-square&label=release&color=88C0D0"></a>
   <a href="https://github.com/DamienDrash/ferris-idea/releases"><img alt="Downloads aller Releases" src="https://img.shields.io/github/downloads/DamienDrash/ferris-idea/total?style=flat-square&label=downloads&color=88C0D0"></a>
+  <a href="https://github.com/DamienDrash/ferris-idea"><img alt="GitHub-Sterne" src="https://img.shields.io/github/stars/DamienDrash/ferris-idea?style=flat-square&color=4C566A"></a>
   <a href="#license"><img alt="Lizenz: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-4C566A?style=flat-square"></a>
   <a href="#platforms-and-requirements"><img alt="Desktop-Fenster geprüft auf macOS, Apple Silicon" src="https://img.shields.io/badge/desktop-macOS%20(Apple%20Silicon)-4C566A?style=flat-square"></a>
   <a href="#what-an-agent-can-do-with-it"><img alt="MCP-Server" src="https://img.shields.io/badge/MCP-server-4C566A?style=flat-square"></a>
-  <br>
-  <a href="https://registry.modelcontextprotocol.io/v0/servers?search=io.github.DamienDrash/ferris-idea"><img alt="Offizielle MCP Registry: io.github.DamienDrash/ferris-idea" src="https://img.shields.io/badge/MCP%20Registry-io.github.DamienDrash%2Fferris--idea-4C566A?style=flat-square"></a>
-  <a href="https://lobehub.com/mcp/damiendrash-ferris-idea"><img alt="Gelistet bei LobeHub MCP" src="https://lobehub.com/badge/mcp/damiendrash-ferris-idea"></a>
-  <a href="https://glama.ai/mcp/servers/DamienDrash/ferris-idea"><img alt="MCP-Server DamienDrash/ferris-idea bei Glama" src="https://glama.ai/mcp/servers/DamienDrash/ferris-idea/badges/score.svg"></a>
-  <a href="https://mcpservers.org/servers/damiendrash/ferris-idea"><img alt="Gelistet bei mcpservers.org" src="https://mcpservers.org/badge.svg"></a>
-  <a href="https://github.com/jaywcjlove/awesome-mac#ide"><img alt="Gelistet in Awesome Mac, IDEs" src="https://img.shields.io/badge/Awesome%20Mac-listed-4C566A?style=flat-square"></a>
-  <a href="https://github.com/zed-industries/awesome-gpui#developer-tools"><img alt="In Awesome GPUI gelistet, Entwicklerwerkzeuge" src="https://img.shields.io/badge/Awesome%20GPUI-listed-4C566A?style=flat-square"></a>
-  <a href="https://scorecard.dev/viewer/?uri=github.com/DamienDrash/ferris-idea"><img alt="OpenSSF Scorecard" src="https://api.scorecard.dev/projects/github.com/DamienDrash/ferris-idea/badge"></a>
-  <a href="https://www.bestpractices.dev/projects/17348"><img alt="OpenSSF Best Practices" src="https://www.bestpractices.dev/projects/17348/badge"></a>
-  <a href="https://github.com/DamienDrash/ferris-idea/actions/workflows/reuse.yml"><img alt="REUSE-Konformitätsprüfung" src="https://github.com/DamienDrash/ferris-idea/actions/workflows/reuse.yml/badge.svg?branch=main"></a>
-  <a href="https://github.com/DamienDrash/ferris-idea"><img alt="GitHub-Sterne" src="https://img.shields.io/github/stars/DamienDrash/ferris-idea?style=flat-square&color=4C566A"></a>
-  <a href="https://github.com/sponsors/DamienDrash"><img alt="Auf GitHub sponsern" src="https://img.shields.io/github/sponsors/DamienDrash?style=flat-square&label=sponsor&color=4C566A"></a>
 </p>
 
 <p align="center">
+  <a href="#install-in-one-line">Installation</a> ·
+  <a href="#parity-and-beyond">Parität und mehr</a> ·
+  <a href="#ferris-idea-and-openidea">Vergleich mit OpenIDEA</a> ·
   <a href="#what-an-agent-can-do-with-it">KI-Harness</a> ·
-  <a href="#install">Installation</a> ·
-  <a href="#try-it-in-five-minutes">Ausprobieren</a> ·
   <a href="#features">Funktionen</a> ·
   <a href="#development-status">Stand</a> ·
-  <a href="docs/COMPARISON.md">Vergleich (Englisch)</a> ·
   <a href="#the-story">Geschichte</a> ·
-  <a href="#build-from-source">Bauen</a> ·
   <a href="docs/README.md">Doku (Englisch)</a> ·
   <a href="#support-ferris-idea"><b>Sponsern</b></a>
 </p>
@@ -69,17 +58,30 @@
 
 <p align="center"><sub>Ein Java-Programm, angehalten an einem Breakpoint, mit Inline-Werten und dem Debug-Toolfenster · Demoprojekt · Theme Ferris IDEA Dark · Debug-Build von Commit <code>970f18e3</code>, 2026-11-14</sub></p>
 
-Ferris IDEA ist eine in Rust geschriebene Desktop-IDE: Editor, Code-Insight über Language Server,
-Debugger, Git, Datenbankwerkzeuge, HTTP-Client und Terminal in einem Fenster. Sie ist außerdem das,
-was wir ein **IDE AI harness** (KI-Harness für die IDE) nennen: mehr als 400 ihrer Operationen sind
-typisierte MCP-Werkzeuge. Ein Agent, den du mitbringst, kann also über die IDE statt über eine Shell
-ein Symbol umbenennen, an einem Breakpoint anhalten oder SQL ausführen, und jedes Werkzeug, das etwas
-ändert, prüft eines von 18 Rechten, die du pro Workspace vergibst, oder eine Datenbankberechtigung,
-die du pro Verbindung vergibst. Der erste Commit stammt vom 2026-10-30; der Code wurde fast vollständig
-von KI-Agenten geschrieben, und kein Mensch hat ihn ganz gelesen. Ein menschlicher Projektverantwortlicher
-entscheidet über Umfang und Freigaben. Das funktionale Ziel ist der Umfang von IntelliJ IDEA Ultimate,
-einschließlich der Datenbankwerkzeuge; heute ersetzt Ferris IDEA IntelliJ IDEA nicht, die Lücken stehen
-unter [Entwicklungsstand](#development-status).
+Ferris IDEA ist eine quelloffene Desktop-IDE, geschrieben in Rust: Editor, Code-Insight, Refactoring,
+Debugger, Git, Datenbankwerkzeuge, HTTP-Client und Terminal in einem nativen Fenster. Das Ziel ist der
+funktionale Umfang von IntelliJ IDEA Ultimate, einschließlich der Datenbankwerkzeuge. Wo sich die Arbeit
+verändert hat, geht Ferris IDEA weiter: Es ist auch das, was wir ein **IDE AI harness** (KI-Harness für
+die IDE) nennen. Mehr als 500 seiner Operationen sind typisierte MCP-Werkzeuge. Der Agent, den du
+mitbringst, kann also über die IDE statt über eine Shell ein Symbol umbenennen, an einem Breakpoint
+anhalten oder SQL ausführen. Jedes Werkzeug, das etwas ändert, prüft ein Recht, das du vergibst.
+
+<a id="install-in-one-line"></a>
+### Installation in einer Zeile
+
+macOS auf Apple Silicon, signiert und notarisiert:
+
+```sh
+brew install --cask damiendrash/tap/ferris-idea
+```
+
+Gib deinem Agenten die IDE, hier Claude Code; dafür muss kein Fenster offen sein:
+
+```sh
+claude mcp add ferris-idea -- ferris-idea mcp /path/to/project
+```
+
+Linux-Pakete, das Container-Image und alle anderen Wege: [Installation](#install).
 
 <sub>Unabhängiges Projekt: nicht mit JetBrains verbunden, nicht von JetBrains unterstützt oder gesponsert. Vollständiger Hinweis: <a href="#independent-project-notice">Hinweis zum unabhängigen Projekt</a>.</sub>
 
@@ -91,20 +93,88 @@ unter [Entwicklungsstand](#development-status).
 > willkommen ([CONTRIBUTING.md](CONTRIBUTING.md)).
 
 > [!WARNING]
-> **Stufe stable (die 1.0-Stufe, seit v1.0.0), für zwei Workflows; aktuelles Release v1.8.0.** Ein
-> signierter und notarisierter Download für macOS auf Apple Silicon liegt im
-> [neuesten Release](https://github.com/DamienDrash/ferris-idea/releases/latest); dort gibt es auch
-> unsignierte Linux-Pakete; einen Windows-Build gibt es nicht. Das Fenster ist nur auf macOS auf Apple
-> Silicon geprüft. Von 57 Funktionszeilen sind 53 im direkten Vergleich mit der Referenz geprüft; viele
-> neuere Funktionen, darunter alles Neue aus 1.5 bis 1.8, haben nur automatisierte Tests. Kein externes
-> Security-Review. Alle bekannten Lücken: [Entwicklungsstand](#development-status).
+> **Stufe stable (die 1.0-Stufe, seit v1.0.0) für zwei Workflows:** ein Projekt in einer vorrangigen
+> Sprache und SQL auf PostgreSQL oder MySQL. Das Fenster ist nur auf macOS auf Apple Silicon geprüft;
+> Linux-Pakete gibt es, Windows ist Planned. Der Code wurde seit dem 2026-10-30 fast vollständig von
+> KI-Agenten geschrieben, kein Mensch hat ihn ganz gelesen, und es gab kein externes Security-Review.
+> Viele Funktionen, die neuer sind als v1.4, haben nur automatisierte Tests. Alle bekannten Lücken:
+> [Entwicklungsstand](#development-status).
 
 > [!TIP]
 > **Ferris IDEA ist Open Source und kostenlos, und das bleibt so: kein Abo, kein Konto, keine
 > Lizenzprüfung.** Eine Lizenz von IntelliJ IDEA Ultimate für eine Organisation kostet laut Liste €719
 > pro Entwickler und Jahr, €21,570 über drei Jahre für ein Team von zehn
-> ([Vergleich](docs/COMPARISON.md), Englisch). Wenn Ferris IDEA dir nützt, denk über eine
-> [Unterstützung des Projekts](https://github.com/sponsors/DamienDrash) nach.
+> ([Vergleich](docs/COMPARISON.md), Englisch). Wenn Ferris IDEA dir nützt, hilft ein Stern anderen, es zu
+> finden, und [Sponsoring](https://github.com/sponsors/DamienDrash) hält das Projekt am Laufen.
+
+<a id="parity-and-beyond"></a>
+## Parität und mehr
+
+### Parität: gemessen, nicht behauptet
+
+Der Umfang von IntelliJ IDEA Ultimate ist als Checkliste mit 57 Funktionsbereichen aufgeschrieben. Ein
+Bereich gilt erst dann als geprüft, wenn Ferris IDEA neben dem Original bedient wurde und die
+Unterschiede festgehalten sind.
+
+| Teil der IDE | Direkt verglichen | Noch offen |
+|---|---|---|
+| Projekte, Einstellungen, Editor, Suche, Tabs, lokale Historie | 14 von 15 | die kompatible Keymap des Originals |
+| Code-Insight, Inspektionen, Quick Fixes, Navigation, Sprachen und Frameworks | 11 von 11 | |
+| Datenbankwerkzeuge: SQL-Konsole, Datenbearbeitung, ER-Diagramme, Schemavergleich, Abfrageplan | 11 von 11 | |
+| Debugger, Refactoring, Git, Terminal, Ausführen und Testen, HTTP-Client, Plugins, KI | 14 von 17 | KI-Assistent; Profiler, Container und Remote; Zusammenarbeit |
+| Themes, Icons, Fensteraufbau | 3 von 3 | |
+| **Alle Bereiche** | **53 von 57** | alle vier sind nutzbar, aber noch nicht verglichen |
+
+Gewichtet danach, wie sehr ein Bereich im Alltag fehlen würde, ergibt das einen Feature-Presence-Score
+von **98.5 %**. Der Score ist das eigene Maß dieses Projekts dafür, ob eine Funktion vorhanden und nutzbar
+ist. Er misst weder Tiefe noch Feinschliff, und eine Zeile kann für viel stehen, etwa für ganz Java und
+Kotlin. Die Zeilen, ihre Gewichte und die festgehaltenen Unterschiede:
+[PARITY.md](docs/research/PARITY.md) (Deutsch).
+
+### Mehr: was Ferris IDEA ergänzt
+
+| Ergänzung | Was du davon hast | Status |
+|---|---|---|
+| **Die IDE als Werkzeuge für jeden Agenten** | Code-Insight, Debugger, Datenbanken, Git, Container und das Fenster selbst über MCP; auch ohne Fenster, über stdio oder als Container | Experimental |
+| **Rechte, die ein Agent sich nicht selbst geben kann** | 21 Rechte pro Workspace und 4 pro Datenbankverbindung, alle außerhalb des Projekts; jeder ändernde Aufruf hinterlässt eine Zeile in einem lokalen Log | Experimental |
+| **Agenten im Fenster** | Claude Code und Agenten über ACP in einer Sandbox und einem eigenen Git-Worktree, mit Change-Set-Review pro Hunk, Budgets und Zeitplänen | Experimental |
+| **Planung neben dem Code** | Tickets als Textdateien mit Kanban-, Scrum-, Gantt-, Eisenhower-, Flow- und To-do-Boards, gemeinsam genutzt von Menschen und Agenten; Abgleich mit GitHub, GitLab, Jira und Linear | Experimental |
+| **Projekt-Cockpit** | Flow, Agenten, Kosten und Pull Requests auf einer Seite, mit Schwellenwerten | Experimental |
+| **Jede Fähigkeit als Befehl** | `ferris-idea <domain> <verb>` mit JSON-Ausgabe, stabilen IDs und einem Rust-SDK | Experimental |
+| **Git-Aktionen, die du zurücknehmen kannst** | Reset, Merge, Rebase, Stash und Pull exakt rückgängig machen und wiederholen, einschließlich Stashes und lokaler Änderungen | Experimental |
+| **Keine Bedingungen** | Apache-2.0, kein Konto, keine Testphase, keine Lizenzprüfung | Works |
+
+<a id="ferris-idea-and-openidea"></a>
+## Ferris IDEA und OpenIDEA
+
+[OpenIDEA](https://github.com/l0ng-ai/openidea) ist ein weiteres Open-Source-Projekt, das die Arbeitsweise
+von IntelliJ rund um Rust neu baut. Beide stehen unter Apache-2.0, beide sind jung, beide sind für die
+Arbeit mit Agenten gebaut. Sie haben sich unterschiedlich entschieden:
+
+| | Ferris IDEA | OpenIDEA |
+|---|---|---|
+| **Fenster** | nativ von Rust auf der GPU gezeichnet (GPUI), keine Web-Ansicht | Kern in Rust; die Oberfläche ist React und CodeMirror in der Web-Ansicht des Systems (Tauri) |
+| **Gemessen an IntelliJ IDEA** | eine öffentliche Checkliste, 53 von 57 Bereichen direkt verglichen | ein veröffentlichter Benchmark für Tempo und Speicher; keine Funktions-Checkliste gefunden |
+| **MCP-Werkzeuge für externe Agenten** | 505 | 69 dokumentiert |
+| **MCP ohne laufende IDE** | ja: stdio oder ein Container | die App muss laufen; sie kann Projekte ohne Fenster bereitstellen |
+| **Was ein Agent darf** | 21 Rechte pro Workspace, 4 pro Datenbankverbindung, Dry Runs, ein lokales Log ändernder Aufrufe | Server und einzelne Werkzeuge an oder aus, Projektvertrauen, eine Rückfrage vor Ausführen, Bauen und SQL |
+| **SQL durch einen Agenten** | Lesen und Schreiben, jeweils mit eigener Berechtigung; Schreiben zeigt zuerst eine Vorschau | nur lesende Anweisungen, jede einzeln bestätigt |
+| **Datenbanken** | ER-Diagramme, Abfrageplan, **Schemavergleich mit Migrationsskript**; MongoDB und Redis (Experimental) | ER-Diagramme, Abfrageplan, jeder JDBC-Treiber; keine nativen Treiber für MongoDB oder Redis |
+| **Kubernetes** | eingebaut, über `kubectl` (Experimental) | über ein Plugin |
+| **Tickets und Boards** | Kanban, Scrum, Gantt und mehr (Experimental) | keine gefunden |
+| **Live zusammenarbeiten** | Projekträume mit Rollen und Rückgängig pro Person (In progress) | nichts gefunden |
+| **Agenten im Fenster** | Claude Code und ACP-Agenten, Worktrees, Zeitpläne (Experimental) | Kommandozeilen- und ACP-Agenten, Worktrees, Automatisierungen |
+| **Plattformen** | macOS auf Apple Silicon signiert; Linux-Pakete; Windows Planned | **macOS, Windows und Linux**, x64 und arm64 |
+| **Sprachwerkzeuge** | Server und Debugger installierst du | **aus der IDE installiert, über 60 Sprachen** |
+| **Plugins** | WebAssembly-Sandbox, kein Marktplatz | WebAssembly-Sandbox, **mit Plugin-Katalog** |
+| **Außerdem dabei** | | Coverage-Ansicht, Jupyter-Notebooks, Vim-Modus, Perforce, Updates aus der App heraus |
+
+**Nimm Ferris IDEA**, wenn du Datenbankwerkzeuge und Refactorings willst, die mit dem Original verglichen
+sind, einen Agenten, der die ganze IDE unter nachlesbaren Rechten bedient, und die Planung im selben
+Fenster. **Nimm OpenIDEA**, wenn du heute Windows brauchst, Sprachwerkzeuge, die sich selbst installieren,
+oder einen Plugin-Katalog.
+
+<sub>Gelesen am 2026-12-22 in README, Dokumentation und Quellcode von OpenIDEA bei Commit <a href="https://github.com/l0ng-ai/openidea/tree/b6a312223af44b14614c632310bc2d0ef60f8f22">b6a3122</a> (v0.1.62). „Nicht gefunden“ heißt: Die Dokumentation erwähnt es nicht. Die Zahl der Werkzeuge sagt nichts über die Tiefe. Ferris IDEA wurde nicht im Benchmark von OpenIDEA gemessen, deshalb vergleicht diese Seite kein Tempo. Quellen pro Zeile: <a href="docs/COMPARISON.md#ferris-idea-and-openidea">docs/COMPARISON.md</a> (Englisch). Etwas ist falsch oder veraltet? <a href="https://github.com/DamienDrash/ferris-idea/issues">Eröffne ein Issue</a>.</sub>
 
 <a id="highlights"></a>
 ## Highlights
@@ -120,10 +190,6 @@ Jede Zeile trägt ein Statuswort; die Wörter sind unter [Funktionen](#features)
   Abfrageplan, im direkten Vergleich geprüft: **Works**; 13 Datenbank-Konnektoren live getestet: **Experimental**
 - All das als MCP-Werkzeuge für einen Agenten, unter Rechten: **Experimental**
 - Remote-Projekte über SSH mit einem Backend auf dem Host: **Experimental**
-- Tickets mit List-, Kanban-, Scrum-, Gantt- und Eisenhower-Boards, gemeinsam genutzt von Menschen und
-  Agenten: **Experimental**
-- Ein Agents-Tab, der Claude Code und andere Agenten im Fenster ausführt und standardmäßig vor
-  Änderungen fragt: **Experimental**
 - Kein Konto und keine Lizenzprüfung im Produkt; beim statischen Lesen des Codes wurden weder Telemetrie
   noch eine Update-Prüfung gefunden
 
@@ -132,16 +198,18 @@ Jede Zeile trägt ein Statuswort; die Wörter sind unter [Funktionen](#features)
 
 **Probier Ferris IDEA aus, wenn**
 
-- du Agenten baust und sehen willst, was sie mit einem Debugger, einer Datenbanksitzung und
-  Refactorings statt mit einer Shell anfangen;
+- du die Arbeitsweise von IntelliJ mit Code und Datenbanken in einem quelloffenen, nativen Fenster willst;
+- du mit Agenten baust und willst, dass sie einen Debugger, eine Datenbanksitzung und Refactorings statt
+  einer Shell nutzen;
 - du eine von Agenten geschriebene, spezifikationsgetriebene Codebasis lesen willst;
 - du mit macOS auf Apple Silicon arbeitest (signierter Download oder Homebrew), oder mit Linux und
   ein Fenster akzeptierst, das dort noch nicht geprüft ist.
 
 **Nutze es noch nicht, wenn**
 
-- du eine IDE für die tägliche Arbeit brauchst;
-- du Windows nutzt (es gibt keinen Windows-Build) oder Linux und ein geprüftes Fenster brauchst;
+- du eine IDE brauchst, die sich über Jahre im Alltag bewährt hat, oder eine Sprache außerhalb der beiden
+  stabilen Workflows ohne Ecken und Kanten;
+- du Windows nutzt (Planned, noch kein Build) oder Linux und ein geprüftes Fenster brauchst;
 - du einen Screenreader brauchst;
 - du eine auditierte Sicherheitsgrenze zwischen einem Agenten und deinem Rechner brauchst.
 
@@ -156,7 +224,7 @@ Jede Zeile trägt ein Statuswort; die Wörter sind unter [Funktionen](#features)
 | Open Source | **Apache-2.0** | nein | nein | Quellcode MIT, Produkt unter einer Microsoft-Lizenz; Copilot nein | nein | GPL-3.0-or-later |
 | Konto | **keins** | für das Abo | für das Abo | für Copilot | ja | für gehostete KI |
 | Telemetrie | **keine gefunden** im Code | standardmäßig aus, außer Fehlerberichten | erhoben unter der nichtkommerziellen Lizenz | an, bis man sie abschaltet | *unbekannt* | abschaltbar |
-| KI | der Agent oder das Modell, das du mitbringst, über 447 MCP-Werkzeuge oder deinen eigenen Endpunkt | JetBrains AI (AI Pro €100 pro Jahr), eigene Schlüssel, Agenten | wie IntelliJ IDEA | Copilot, gehostet | gehostet | gehostet oder eigene Schlüssel |
+| KI | der Agent oder das Modell, das du mitbringst, über 505 MCP-Werkzeuge oder deinen eigenen Endpunkt | JetBrains AI (AI Pro €100 pro Jahr), eigene Schlüssel, Agenten | wie IntelliJ IDEA | Copilot, gehostet | gehostet | gehostet oder eigene Schlüssel |
 | Datenbankwerkzeuge | eingebaut; SQL auf PostgreSQL und MySQL **Works** | eingebaut | Zweck des Produkts | *nicht geprüft* | *nicht geprüft* | *nicht geprüft* |
 
 Preise, Pläne und Bedingungen, wie die Anbieter sie am 3. Dezember 2026 veröffentlicht haben: JetBrains in
@@ -171,13 +239,37 @@ hat. Jeder Preis mit seiner Quelle, das All Products Pack, JetBrains AI, Eclipse
 **[docs/COMPARISON.md](docs/COMPARISON.md)** (Englisch).
 
 <a id="whats-new-in-15"></a>
-## Neu in 1.5
+<a id="whats-new"></a>
+## Was ist neu
 
-Die Versionen 1.3.0 bis 1.5.1 (2026-11-24 bis 2026-12-01) haben die folgenden Funktionen hinzugefügt.
-Jede hat automatisierte Tests; keine ist bisher Teil des direkten Vergleichs, deshalb ist jede
-**Experimental**. Vollständige Listen: [CHANGELOG.md](CHANGELOG.md) (Englisch).
+Das aktuelle Release ist v1.15.1 (2026-12-22), ein Sicherheitsrelease: Aktualisiere darauf, wenn du eine
+frühere Version nutzt. Was die Versionen seit 1.6 hinzugefügt haben, hat automatisierte Tests und ist noch
+nicht Teil des direkten Vergleichs, deshalb ist jede Zeile **Experimental**. Vollständige Listen:
+[CHANGELOG.md](CHANGELOG.md) (Englisch).
 
-Die Animationen sind mit dem notarisierten Release-Build von v1.5.1 auf einem Demoprojekt aufgenommen.
+- **Git, das du zurücknehmen kannst** (1.15): Reset, Merge, Rebase, Cherry-Pick, Stash und Pull werden
+  exakt rückgängig gemacht und wiederholt; Agenten nehmen ihre eigenen Git-Aktionen zurück, und das
+  Umschreiben der Historie braucht ein eigenes Recht.
+- **Line Authors** (1.15): neben jeder Zeile, welcher Agent sie geschrieben hat, oder du, oder unbekannt.
+- **Themes** (1.15): Darcula, High Contrast und elf bekannte Farbpaletten, darunter Catppuccin, Dracula,
+  Gruvbox, Nord, Solarized und Tokyo Night.
+- **Abgleich mit Trackern** (1.14): Issues aus GitHub, GitLab, Jira Cloud und Linear neben deinen Tickets;
+  zurückgeschrieben wird erst, nachdem du bestätigt hast.
+- **Selbst hosten** (1.14, 1.15): eine einzige Konfigurationsdatei, ein Web-Client zum gemeinsamen
+  Bearbeiten, Passkeys und OpenID Connect.
+- **Budgets und Zeitpläne für Agenten** (1.10 bis 1.13): Obergrenzen für das, was Agenten zusammen
+  ausgeben, und Aufgaben, die nach Uhrzeit, bei einem fehlgeschlagenen CI-Lauf oder bei einem
+  Merge-Konflikt starten.
+- **Change-Set-Review** (1.10): Nimm an oder lehne ab, was ein Agent geschrieben hat, pro Hunk, Datei oder
+  Set; jeder gehostete Agent arbeitet in seinem eigenen Git-Worktree.
+- **Tresor** (1.10 bis 1.12): Agenten nutzen Zugangsdaten, ohne sie zu sehen, auch aus 1Password und
+  KeePassXC, und du erlaubst jede Nutzung.
+- **Befehle und SDK** (1.7, 1.8): jede Fähigkeit als `ferris-idea <domain> <verb>`, Shell-Vervollständigung
+  und ein Rust-SDK.
+
+### Tickets und Boards in Bewegung
+
+Die Animationen dieser Seite sind mit dem notarisierten Release-Build von v1.5.1 auf einem Demoprojekt aufgenommen.
 Ein Skript hat das Fenster über dessen eigenen UI-Treiber gesteuert, und jedes Bild ist ein
 `ferris-idea drive screenshot` des Fensters; nachträglich wurde nichts gezeichnet oder bearbeitet. Wie
 sie entstanden sind: [docs/media/demos](docs/media/demos/README.md) (Englisch).
@@ -187,6 +279,8 @@ sie entstanden sind: [docs/media/demos](docs/media/demos/README.md) (Englisch).
 </p>
 
 <p align="center"><sub>List, Kanban, Scrum, Gantt und Eisenhower auf denselben 18 Demo-Tickets · <code>ferris-idea drive click id=tickets-view-…</code> · Release-Build v1.5.1, Ferris IDEA Dark, IDE-Zoom 80 %, 2026-12-01</sub></p>
+
+**Aus 1.3 bis 1.5:**
 
 - **Tickets und Boards:** View › Tool Windows › Tickets speichert die Tickets des Projekts als
   Textdateien und zeigt sie als Liste oder auf vier Boards: Kanban mit einer Spalte pro Zustand, Scrum
@@ -216,7 +310,7 @@ sie entstanden sind: [docs/media/demos](docs/media/demos/README.md) (Englisch).
 - **Installation:** Homebrew-Cask für macOS und Linux-Pakete (AppImage, Debian-Paket, Archiv) bei jedem
   Release.
 
-Weitere Neuerungen mit Animationen: [What's New in 1.5](README.md#whats-new-in-15) (Englisch).
+Weitere Animationen: [What's New](README.md#whats-new) (Englisch).
 
 <a id="what-an-agent-can-do-with-it"></a>
 ## Was ein Agent damit tun kann
@@ -355,21 +449,21 @@ Fensterbefehle, Screenshots sowie Klicks und Tasten auf Elementen, die ihre Effe
 
 Gruppiert nach den Domänen der Capability Registry: `ferris-idea capabilities <domain>` listet sie mit
 Schemas, Effekten und Rechten. Jedes Werkzeug gehört zu einer Domäne, und die Domänen ergeben zusammen die
-unter [Entwicklungsstand](#development-status) gezählten Werkzeuge. Gezählt mit v1.8.0 am 2026-12-07.
+unter [Entwicklungsstand](#development-status) gezählten Werkzeuge. Gezählt mit v1.15.1 am 2026-12-22.
 Eine Anzahl sagt nichts über die Tiefe.
 
 | Domäne | Inhalt | Werkzeuge |
 |---|---|---|
 | `workspace` | Dateien, Suche, lokale Historie, Lesezeichen, TODO | 33 |
-| `code` | Code-Insight und Inspektionen über die Language Server, die du installiert hast, Refactoring, Code-Aktionen, Formatierung, Change Sets | 77 |
-| `git` | von Status bis Rebase, mit Hooks und Konflikten | 28 |
+| `code` | Code-Insight und Inspektionen über die Language Server, die du installiert hast, Refactoring, Code-Aktionen, Formatierung, Change Sets | 80 |
+| `git` | von Status bis Rebase, mit Hooks und Konflikten | 40 |
 | `debug` | Breakpoints, Schrittweise Ausführung, Variablen, Auswerten | 27 |
 | `database` | Schemas, SQL, Daten, Vergleich, Export | 42 |
 | `execution` | Run Configurations, Build, Terminal, Umgebungen, Profiler | 39 |
 | `web` | HTTP-Client, Endpunkte | 7 |
-| `containers` | Docker und Kubernetes | 15 |
-| `remote` | SSH-Hosts, Remote-Projekte, Pairing, Projekträume | 54 |
-| `ui` | das Fenster und seine Toolfenster, Tickets und Planung, das Cockpit, der Agents-Tab und der KI-Assistent, Einstellungen, Plugins, der UI-Treiber (`ui_*`) | 125 |
+| `containers` | Docker und Kubernetes | 18 |
+| `remote` | SSH-Hosts, Remote-Projekte, Pairing, Projekträume | 60 |
+| `ui` | das Fenster und seine Toolfenster, Tickets und Planung, das Cockpit, der Agents-Tab und der KI-Assistent, Einstellungen, Plugins, der UI-Treiber (`ui_*`) | 159 |
 
 Wenn ein MCP-Client startet, zeigt `tools/list` einen Kern von neun Werkzeugen, darunter `find_tools`,
 das die anderen nach Aufgabe findet; `?tools=all` in der HTTP-Adresse oder `--tools all` auf der
@@ -380,12 +474,14 @@ Kommandozeile listet alle Werkzeuge auf einmal.
 
 - **Rechte pro Workspace.** Dateien des Workspace lesen und Vorschauen sind frei. Jedes Werkzeug, das
   etwas ändert (Projektdateien, das Repository, deine Einstellungen, den Zustand des Fensters, einen
-  Prozess, eine Datenbank), prüft eines von 18 Rechten: `write`, `vcs-write`, `run`, `http`, `debug`,
+  Prozess, eine Datenbank), prüft eines von 21 Rechten: `write`, `vcs-write`, `run`, `http`, `debug`,
   `remote`, `ssh`, `trust`, `quit`, `terminal-read`, `ports`, `ui`, `secret-read`, `settings`,
   `recent-projects` (die Ordner deiner anderen zuletzt genutzten Projekte lesen), `agents` (die
   Coding-Agenten starten und steuern, die du für den Agent-Host eingerichtet hast), `vault` (Einträge im
   internen Tresor ablegen, nie einen Wert lesen), `ticket-write` (Tickets anlegen, kommentieren und
-  verschieben). Eine Tabelle hat pro Werkzeug eine Zeile, die nennt, was es ändert und welche Rechte es
+  verschieben), `portfolio` (die wichtigsten Werte der anderen Projekte deines Portfolios lesen,
+  standardmäßig aus), `audit-read` (das Audit-Log eines Servers lesen, standardmäßig aus), `vcs-history`
+  (die Git-Historie umschreiben: Reset, Rebase, Branches löschen; standardmäßig aus). Eine Tabelle hat pro Werkzeug eine Zeile, die nennt, was es ändert und welche Rechte es
   prüft, und Tests schlagen fehl für ein Werkzeug ohne Zeile und für eine Änderung ohne Recht
   ([SPEC-0053](docs/specifications/SPEC-0053-agent-permissions.md)).
 - **Eine Projektdatei gibt einem Agenten nie etwas.** Rechte und Datenbankberechtigungen liegen in
@@ -518,8 +614,7 @@ Listen pro Version: [CHANGELOG.md](CHANGELOG.md) (Englisch). Belege pro Zeile:
 | Remote-Entwicklung | Experimental |
 | Plugins | Works, ohne Marktplatz |
 | KI-Assistent, Agents-Tab, Inline-Vervollständigung | Experimental |
-| Zusammenarbeit, Mobil-Apps | In progress |
-| Web-IDE | Planned |
+| Zusammenarbeit, Mobil-Apps, Web-Client | In progress |
 
 <p align="center">
   <img src="docs/images/shot-2-database.png" width="100%" alt="Fenster von Ferris IDEA mit einer SQL-Konsole, die orders und customers verknüpft, darunter die Ergebnistabelle mit vier Zeilen aus customer, orders und spent, rechts das Database-Toolfenster mit einem SQLite-Schemabaum mit Tabellen, Spalten, Schlüsseln, einem Index und Views">
@@ -639,11 +734,11 @@ Datenbankschema längst kennt. Ferris IDEA behandelt den Agenten heute als vollw
 Jede Funktion, die wir bauen, bekommt ein Werkzeug; ein Werkzeug, das etwas ändert, prüft ein Recht, und
 ein Teil der Werkzeuge zeigt standardmäßig zuerst eine Vorschau. Fenster und Rechte bleiben bei den
 Menschen. Diese Richtung ist in [ADR-0023](docs/adr/0023-ferris-idea-as-agent-harness.md) festgehalten,
-angenommen am 2026-11-17. 31 getaggte Versionen von 2026-10-30 bis 2026-12-07; die Chronik Version für
+angenommen am 2026-11-17. 40 getaggte Versionen von 2026-10-30 bis 2026-12-22; die Chronik Version für
 Version: [Timeline](README.md#timeline). Was als Nächstes kommt: [Roadmap](ROADMAP.md) (beides
 Englisch).
 
-**Rund 790,000 Zeilen Rust in etwa einem Monat. Wer hat das gelesen?** Niemand vollständig. Der Code wurde
+**Rund eine Million Zeilen Rust in weniger als zwei Monaten. Wer hat das gelesen?** Niemand vollständig. Der Code wurde
 fast vollständig von KI-Agenten geschrieben; Änderungen prüft und merged ein koordinierender Agent nach
 schriftlichen Regeln. Behandle den Code entsprechend. An die Stelle eines zeilenweisen menschlichen
 Reviews treten: eine Spezifikation pro Funktion, geschrieben vor dem Code, mit Tests, die ihren
@@ -676,7 +771,7 @@ Nichts davon zeigt Codequalität, Wartbarkeit oder Fehlerfreiheit. Mehr dazu:
   Apache-2.0: [Portierungsregeln](docs/legal/APACHE_PORTING.md), [Herkunft](docs/legal/PROVENANCE.md).
 - **Nachverfolgbarkeit.** Die Regel lautet: Jede Funktion hat eine Spezifikation, und jedes
   Akzeptanzkriterium ist in [TRACEABILITY.md](docs/specifications/TRACEABILITY.md) einem Test zugeordnet.
-  Es gibt 269 [Spezifikationen](docs/specifications/README.md), 38 Entscheidungsdokumente und 126
+  Es gibt 293 [Spezifikationen](docs/specifications/README.md), 45 Entscheidungsdokumente und 126
   Beobachtungsprotokolle; die Beobachtungsprotokolle bleiben im Arbeits-Repository des Projekts und
   werden nicht veröffentlicht.
 - **Fünf Prüfebenen.** Unit- und Integrationstests; Funktionstests von außen für 55 von 57
@@ -691,9 +786,9 @@ Nichts davon zeigt Codequalität, Wartbarkeit oder Fehlerfreiheit. Mehr dazu:
 
 **Zu Rust:**
 
-- Edition 2024, Stable-Toolchain, Rust 1.89 oder neuer; 34 Workspace-Crates.
+- Edition 2024, Stable-Toolchain, Rust 1.89 oder neuer; 39 Workspace-Crates.
 - Das Fenster nutzt GPUI 0.2.2. Sprachintelligenz kommt über LSP, Debugging über DAP, Agenten über MCP.
-- `unsafe` ist in 31 von 34 Crates per Workspace-Lint verboten. Die Ausnahmen sind `crates/mobile`
+- `unsafe` ist in 36 von 39 Crates per Workspace-Lint verboten. Die Ausnahmen sind `crates/mobile`
   (generierte UniFFI-Bindings), das Binary-Crate `crates/app`, das die Workspace-Lints nicht anwendet und
   `unsafe` für den Prozessstart und Aufrufe von macOS AppKit nutzt, und `crates/win-acl` (Windows-ACLs),
   das es außerhalb dokumentierter Aufrufe der Windows-API verbietet.
@@ -707,7 +802,7 @@ Nichts davon zeigt Codequalität, Wartbarkeit oder Fehlerfreiheit. Mehr dazu:
 <a id="development-status"></a>
 ## Entwicklungsstand
 
-**Stufe: stable, die 1.0-Stufe, seit v1.0.0 (2026-11-17); aktuelle Version v1.8.0 (2026-12-07). Die
+**Stufe: stable, die 1.0-Stufe, seit v1.0.0 (2026-11-17); aktuelle Version v1.15.1 (2026-12-22). Die
 Stufe gilt für beide vorrangigen Workflows:** ein Projekt in einer vorrangigen Sprache (öffnen,
 bearbeiten, navigieren, ausführen oder debuggen, mit Git committen) und SQL gegen PostgreSQL oder MySQL.
 Jeder Handtest beider Workflows hat in einem Agentenlauf bestanden, der Fenster-Selbsttest ist auf dem
@@ -720,10 +815,10 @@ die KI-native Phase ist; das Repository verzeichnet es als am 2026-11-16 erreich
 
 | | |
 |---|---|
-| Version und Stufe | v1.8.0, `stable` (die 1.0-Stufe, seit v1.0.0) |
-| Alter | erster Commit 2026-10-30; 31 getaggte Versionen bis 2026-12-07 |
-| Größe | 34 Crates, etwa 790,000 Zeilen Rust in 1,327 Dateien |
-| Für Agenten | 447 MCP-Werkzeuge, 18 Workspace-Rechte, 4 Berechtigungen pro Datenbankverbindung |
+| Version und Stufe | v1.15.1, `stable` (die 1.0-Stufe, seit v1.0.0) |
+| Alter | erster Commit 2026-10-30; 40 getaggte Versionen bis 2026-12-22 |
+| Größe | 39 Crates, etwa 1,005,000 Zeilen Rust in 1,863 Dateien |
+| Für Agenten | 505 MCP-Werkzeuge, 21 Workspace-Rechte, 4 Berechtigungen pro Datenbankverbindung |
 | Tests | 3,703 bestanden und 32 übersprungen im Linux-Lauf des Workspace am 2026-11-15, einschließlich Tests, die ohne ihr externes Werkzeug früh zurückkehren |
 | Im direkten Vergleich geprüfte Funktionszeilen | 53 von 57; die anderen 4 im Fenster oder über MCP nutzbar |
 | Feature-Presence-Score (eigenes gewichtetes Maß, keine Qualitätsaussage) | 98.5 %; 94.9 % des Gewichts im direkten Vergleich geprüft (das Quality Gate verlangt 85 % und 50 %) |
@@ -743,7 +838,8 @@ Was fehlt oder schwach ist:
   einem echten Linux-Desktop ist nicht geprüft. Es gibt keinen Windows-Desktop-Build.
 - **Signierter Download nur für macOS.** Das DMG für macOS auf Apple Silicon ist signiert und
   notarisiert. Die Linux-Pakete (seit v1.5.1) sind unsigniert, abgedeckt durch `SHA256SUMS` und Build
-  Provenance; das Fenster ist nur auf macOS geprüft. Es gibt keine Windows-Pakete und kein Auto-Update.
+  Provenance; das Fenster ist nur auf macOS geprüft. Es gibt keine Windows-Pakete. Ferris IDEA
+  sucht nicht selbst nach Updates; Homebrew und AppImageUpdate tun das.
 - **Die Sprachwerkzeuge installierst du.** Language Server und Debug-Adapter werden nicht mitgeliefert.
 - **Vier Zeilen sind noch nicht im direkten Vergleich geprüft:** die kompatible Keymap der Referenz, der
   KI-Assistent, der Profiler mit Containern und Remote sowie die Zusammenarbeit. 28 von 41
@@ -753,7 +849,7 @@ Was fehlt oder schwach ist:
   Plattformen sind nicht gemessen.
 - **Agentenseite.** Siehe [Was das Modell nicht abdeckt](#what-the-model-does-not-cover).
 - **Umgesetzt ohne Nachweis im Fenster:** Remote-Debugging, weitere Host-Typen, gekoppelte Geräte.
-  Projekträume haben Fensterteile, die nicht von Hand getestet sind. Die Web-IDE hat keinen Client. Die
+  Projekträume haben Fensterteile, die nicht von Hand getestet sind. Der Web-Client ist neu. Die
   Mobil-Apps laufen nur in einem Simulator und einem Emulator.
 - **Barrierefreiheit.** Die genutzte Version des UI-Toolkits liefert keinen Baum für Screenreader;
   Systemdialoge wie die Löschfrage erreichen VoiceOver. Der beschlossene Weg ist ein Wechsel zu
@@ -768,7 +864,8 @@ Was fehlt oder schwach ist:
   offiziellen, zeitlich begrenzten Testversion.
 - **Einige Tracking-Dokumente sind auf Deutsch** (der Score, die Feature-Matrix, ein Teil der
   Traceability-Matrix, die Forschungsregeln).
-- **Die Oberfläche ist nur auf Englisch.** Die Anwendung hat keine deutsche Oberfläche.
+- **Die Oberfläche ist erst zum Teil auf Deutsch.** Das Willkommensfenster und Settings › Appearance gibt
+  es auf Deutsch; der Rest ist Englisch und folgt Bereich für Bereich.
 
 <a id="platforms-and-requirements"></a>
 ## Plattformen und Voraussetzungen
@@ -783,7 +880,7 @@ Windows cross-kompiliert ([WINDOWS_PORT.md](docs/architecture/WINDOWS_PORT.md), 
 |---|---|
 | Desktop-Fenster, macOS auf Apple Silicon | Experimental: gebaut, selbstgetestet, von Hand getestet |
 | Desktop-Fenster, Linux (X11, Wayland) | In progress: Headless-Tests laufen; Fenster-Selbsttest hat einmal auf einem virtuellen X-Display bestanden; auf einem echten Desktop nicht geprüft |
-| Desktop-Fenster, Windows | Planned: noch kein Windows-Build ([ADR-0036](docs/adr/0036-windows-support.md), vorgeschlagen) |
+| Desktop-Fenster, Windows | Planned: kommt, sobald alles bis Meilenstein M20 fertig ist ([ADR-0036](docs/adr/0036-windows-support.md), vorgeschlagen) |
 | Headless-Backend `ferris-idea serve`, macOS, Linux, Windows | In progress: Build-Skript existiert; nicht jedes Ziel ist gelaufen |
 | macOS-App-Bundle | Works: das Release-DMG ist mit einer Developer ID signiert, notarisiert und gestapelt; ein selbst gebautes Bundle ist ad hoc für deinen Rechner signiert |
 | iOS- und Android-Apps | In progress: nur Simulator und Emulator; nicht in einem App Store |
@@ -997,7 +1094,8 @@ Programme als du. Lies zuerst [Was das Modell nicht abdeckt](#what-the-model-doe
 <details>
 <summary><b>Gibt es die Anwendung auf Deutsch?</b></summary>
 
-Noch nicht. Die Benutzeroberfläche der Anwendung ist heute nur auf Englisch. Übersetzt sind diese README
+Zum Teil. Das Willkommensfenster und Settings › Appearance gibt es auf Deutsch, der Rest der
+Benutzeroberfläche ist Englisch und folgt Bereich für Bereich. Übersetzt sind außerdem diese README
 und einige Seiten der Dokumentations-Website; maßgeblich ist die englische Fassung.
 
 </details>
@@ -1038,7 +1136,7 @@ verbindest, nutzt sein eigenes Modell, unabhängig von Ferris IDEA.
 Teilweise (**Experimental**), standardmäßig aus und hinter einem eigenen Recht `ui`. Fensterbefehle
 öffnen Dateien, Toolfenster und Einstellungsseiten und lösen erlaubte Aktionen aus; Klicks und Tasten
 erreichen die Elemente, die ihre Effekte deklarieren; Text geht in Editoren und Popup-Felder;
-Screenshots des Fensters funktionieren auf macOS. Die Animationen unter [Neu in 1.5](#whats-new-in-15)
+Screenshots des Fensters funktionieren auf macOS. Die Animationen unter [Was ist neu](#whats-new)
 sind so entstanden.
 
 </details>
@@ -1086,6 +1184,22 @@ Spezifikationen und Tests liegen im Repository, und die Regeln, denen die Agente
 [AGENTS.md](AGENTS.md) (Englisch).
 
 </details>
+
+<a id="listings-and-checks"></a>
+## Verzeichnisse und Prüfungen
+
+<p align="center">
+  <a href="https://registry.modelcontextprotocol.io/v0/servers?search=io.github.DamienDrash/ferris-idea"><img alt="Offizielle MCP Registry: io.github.DamienDrash/ferris-idea" src="https://img.shields.io/badge/MCP%20Registry-io.github.DamienDrash%2Fferris--idea-4C566A?style=flat-square"></a>
+  <a href="https://lobehub.com/mcp/damiendrash-ferris-idea"><img alt="Gelistet bei LobeHub MCP" src="https://lobehub.com/badge/mcp/damiendrash-ferris-idea"></a>
+  <a href="https://glama.ai/mcp/servers/DamienDrash/ferris-idea"><img alt="MCP-Server DamienDrash/ferris-idea bei Glama" src="https://glama.ai/mcp/servers/DamienDrash/ferris-idea/badges/score.svg"></a>
+  <a href="https://mcpservers.org/servers/damiendrash/ferris-idea"><img alt="Gelistet bei mcpservers.org" src="https://mcpservers.org/badge.svg"></a>
+  <a href="https://github.com/jaywcjlove/awesome-mac#ide"><img alt="Gelistet in Awesome Mac, IDEs" src="https://img.shields.io/badge/Awesome%20Mac-listed-4C566A?style=flat-square"></a>
+  <a href="https://github.com/zed-industries/awesome-gpui#developer-tools"><img alt="Gelistet in Awesome GPUI, Entwicklerwerkzeuge" src="https://img.shields.io/badge/Awesome%20GPUI-listed-4C566A?style=flat-square"></a>
+  <a href="https://scorecard.dev/viewer/?uri=github.com/DamienDrash/ferris-idea"><img alt="OpenSSF Scorecard" src="https://api.scorecard.dev/projects/github.com/DamienDrash/ferris-idea/badge"></a>
+  <a href="https://www.bestpractices.dev/projects/17348"><img alt="OpenSSF Best Practices" src="https://www.bestpractices.dev/projects/17348/badge"></a>
+  <a href="https://github.com/DamienDrash/ferris-idea/actions/workflows/reuse.yml"><img alt="REUSE-Konformitätsprüfung" src="https://github.com/DamienDrash/ferris-idea/actions/workflows/reuse.yml/badge.svg?branch=main"></a>
+  <a href="https://github.com/sponsors/DamienDrash"><img alt="Auf GitHub sponsern" src="https://img.shields.io/github/sponsors/DamienDrash?style=flat-square&label=sponsor&color=4C566A"></a>
+</p>
 
 <a id="who-decides"></a>
 ## Wer entscheidet

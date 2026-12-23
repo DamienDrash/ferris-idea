@@ -4,10 +4,9 @@
 //! cap reached.
 
 use std::collections::BTreeMap;
-use std::fs::{File, OpenOptions, TryLockError};
+use std::fs::File;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
@@ -18,7 +17,7 @@ pub const SUMS_FILE: &str = "agent-budget.json";
 /// The newest hosted agents whose caller is kept per workspace.
 pub const AGENTS_KEPT: usize = 500;
 /// The longest wait for the lock of the sums file (v10 behaviour 68).
-pub const LOCK_WAIT: Duration = Duration::from_secs(2);
+pub use crate::file_lock::LOCK_WAIT;
 
 /// The sums of one workspace.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -186,61 +185,10 @@ pub fn next_file(path: &Path) -> PathBuf {
     path.with_extension("json.next")
 }
 
-/// Opens the lock file `at`, owner-only when it makes it.
-fn open_lock(at: &Path) -> Result<File, String> {
-    crate::private_fs::open(at, OpenOptions::new().read(true).write(true).create(true))
-        .map_err(|e| format!("the lock {} cannot be opened: {e}", at.display()))
-}
-
-/// Whether `f`, the lock file `at`, could be locked without waiting.
-fn try_locked(f: &File, at: &Path) -> Result<bool, String> {
-    match f.try_lock() {
-        Ok(()) => Ok(true),
-        Err(TryLockError::WouldBlock) => Ok(false),
-        Err(TryLockError::Error(e)) => {
-            Err(format!("the lock {} cannot be taken: {e}", at.display()))
-        }
-    }
-}
-
-/// Takes the advisory lock beside `path`, waiting at most [`LOCK_WAIT`]; the system frees it when
-/// the returned file is closed or its process ends. The wait blocks in the system rather than
-/// polling (v10.2 behaviour 68a): a helper thread waits, and hands the locked file back, or drops
-/// it, and the lock with it, when the wait is over. The lock belongs to the open file, not to the
-/// process, so threads of one process take turns by it too and no other lock comes before it: the
-/// whole wait is this one (v10.3 behaviour 68).
-///
-/// The system wakes who waits but does not hand the lock over: a process changing the sums back
-/// to back took it again before the woken one ran. So whoever wants it first takes the lock of
-/// [`next_file`] and keeps it until the sums are its own; the process that just changed them
-/// stands behind it (v10.4).
+/// Takes the lock beside `path` ([`crate::file_lock::take`]); who waits goes before the process
+/// that just changed the sums (v10.4).
 pub(super) fn locked(path: &Path) -> Result<File, String> {
-    let (at, next_at) = (lock_file(path), next_file(path));
-    let (f, next) = (open_lock(&at)?, open_lock(&next_at)?);
-    let is_next = try_locked(&next, &next_at)?;
-    if is_next && try_locked(&f, &at)? {
-        return Ok(f);
-    }
-    let (tx, rx) = std::sync::mpsc::sync_channel(1);
-    std::thread::Builder::new()
-        .name("budget-lock".into())
-        .spawn(move || {
-            let turn = if is_next { Ok(()) } else { next.lock() };
-            let taken = turn.and_then(|()| f.lock()).map(|()| f);
-            drop(next);
-            // Past the wait no one receives it: the file is dropped and the lock freed.
-            let _ = tx.send(taken);
-        })
-        .map_err(|e| format!("the lock {} cannot be waited for: {e}", at.display()))?;
-    match rx.recv_timeout(LOCK_WAIT) {
-        Ok(Ok(f)) => Ok(f),
-        Ok(Err(e)) => Err(format!("the lock {} cannot be taken: {e}", at.display())),
-        Err(_) => Err(format!(
-            "the lock {} was not free within {} s",
-            at.display(),
-            LOCK_WAIT.as_secs()
-        )),
-    }
+    crate::file_lock::take(&lock_file(path), &next_file(path))
 }
 
 /// Changes the sums of workspace `root` and writes the whole file again, under the lock;

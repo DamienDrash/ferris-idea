@@ -34,6 +34,7 @@ pub mod context_pack;
 pub mod depanalysis;
 mod deptree;
 pub mod editorconfig;
+pub mod file_lock;
 pub mod file_ops;
 pub mod file_properties;
 pub mod file_undo;

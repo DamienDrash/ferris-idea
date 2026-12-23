@@ -115,13 +115,18 @@ impl WorkbenchView {
         let Some(device) = d.devices.iter().find(|x| x.fingerprint == fp) else {
             return;
         };
-        let mut rights = device.rights.clone();
-        if let Some(at) = rights.iter().position(|x| x == r.name()) {
-            rights.remove(at);
-        } else {
-            rights.push(r.name().to_owned());
-        }
-        let done = accept::store(&d.config).and_then(|s| s.set_rights(fp, &rights));
+        // The click means this one right; the others stay as they are in the list by now.
+        let on = !device.rights.iter().any(|x| x == r.name());
+        let done = accept::store(&d.config).and_then(|s| {
+            s.change_rights(fp, |now| {
+                let mut rights = now.to_vec();
+                rights.retain(|x| x != r.name());
+                if on {
+                    rights.push(r.name().to_owned());
+                }
+                Ok(rights)
+            })
+        });
         if let Err(e) = done {
             d.note = Some(e.to_string());
         }

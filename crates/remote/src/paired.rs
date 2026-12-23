@@ -321,21 +321,20 @@ fn restrict(
     fingerprint: &str,
     rights: &[String],
 ) -> Result<Vec<String>, RemoteError> {
-    let list = store.devices().map_err(key_error)?;
-    let device = list
-        .iter()
-        .find(|d| d.fingerprint == fingerprint)
-        .ok_or_else(|| RemoteError::Failed(format!("device {fingerprint} is not paired")))?;
-    if let Some(extra) = rights.iter().find(|r| !device.rights.contains(r)) {
-        return Err(RemoteError::Failed(format!(
-            "`{extra}` is not among this device's rights; only the user can widen them with \
-             `ferris-idea serve --rights`"
-        )));
-    }
-    let mut kept: Vec<String> = vec!["view".to_owned()];
-    kept.extend(rights.iter().filter(|r| *r != "view").cloned());
-    store.set_rights(fingerprint, &kept).map_err(key_error)?;
-    Ok(kept)
+    // Checked against the rights it has now: one taken away meanwhile must not come back.
+    let kept = store.change_rights(fingerprint, |now| {
+        if let Some(extra) = rights.iter().find(|r| !now.contains(r)) {
+            return Err(KeyError(format!(
+                "`{extra}` is not among this device's rights; only the user can widen them with \
+                 `ferris-idea serve --rights`"
+            )));
+        }
+        let mut kept: Vec<String> = vec!["view".to_owned()];
+        kept.extend(rights.iter().filter(|r| *r != "view").cloned());
+        Ok(kept)
+    });
+    kept.map_err(key_error)?
+        .ok_or_else(|| RemoteError::Failed(format!("device {fingerprint} is not paired")))
 }
 
 /// Revokes a device; a running listener closes its sessions within a second.

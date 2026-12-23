@@ -5,6 +5,7 @@
 use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::RecvTimeoutError;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
@@ -34,8 +35,11 @@ pub struct Timing {
     pub backoff: Duration,
     /// Longest wait after failures (5 minutes).
     pub backoff_cap: Duration,
-    /// Revocation check period (250 ms).
+    /// Revocation check period (100 ms).
     pub poll: Duration,
+    /// How long the end of device sessions waits for its audit lines (250 ms, `SPEC-0321` v12
+    /// behaviour 19): with one `poll` it stays within the second a revocation may take.
+    pub record_wait: Duration,
 }
 
 impl Default for Timing {
@@ -46,7 +50,8 @@ impl Default for Timing {
             attempts_per_minute: 10,
             backoff: Duration::from_secs(1),
             backoff_cap: Duration::from_secs(300),
-            poll: Duration::from_millis(250),
+            poll: Duration::from_millis(100),
+            record_wait: Duration::from_millis(250),
         }
     }
 }
@@ -558,21 +563,14 @@ fn revocation_loop(inner: Arc<Inner>) {
     let mut unreadable = false;
     while !inner.stop.load(Ordering::SeqCst) {
         std::thread::sleep(inner.timing.poll);
-        let read = inner.store.access_off().and_then(|off| {
-            if off {
-                return Ok(None);
-            }
-            inner.apply_rights()?;
-            inner.store.revoked().map(Some)
-        });
-        let revoked = match read {
-            Ok(None) => {
+        let list = match inner.store.look() {
+            Ok(list) if list.access_off => {
                 inner.shut_down("access-off");
                 return;
             }
-            Ok(Some(revoked)) => {
+            Ok(list) => {
                 unreadable = false;
-                revoked
+                list
             }
             // Fails closed (`SPEC-0321` v11 behaviour 19): without the list no device is checked.
             Err(e) => {
@@ -583,7 +581,7 @@ fn revocation_loop(inner: Arc<Inner>) {
         let live: Vec<(String, Vec<Closer>)> = {
             let map = inner.live.lock().unwrap_or_else(|e| e.into_inner());
             map.iter()
-                .filter(|(fp, _)| revoked.contains(*fp))
+                .filter(|(fp, _)| list.revoked.contains(*fp))
                 .map(|(fp, conns)| {
                     (
                         fp.clone(),
@@ -592,21 +590,32 @@ fn revocation_loop(inner: Arc<Inner>) {
                 })
                 .collect()
         };
-        for (fp, conns) in live {
-            for close in conns {
-                close();
-            }
-            inner.backend.end_sessions_of(&peer_name_prefix(&fp));
-            if announced.insert(fp.clone()) {
-                // Through the server's sealed audit log when it has one (`SPEC-0385` behaviour 52).
-                inner
-                    .backend
-                    .audit_event("device.revoked", Some(&fp), "sessions_ended");
-                inner
-                    .backend
-                    .post_notice("device", &format!("Device revoked: {fp}"), None);
-            }
+        let news: Vec<String> = live
+            .iter()
+            .map(|(fp, _)| fp.clone())
+            .filter(|fp| announced.insert(fp.clone()))
+            .collect();
+        let conns: Vec<Closer> = live
+            .iter()
+            .flat_map(|(_, conns)| conns.iter().map(Arc::clone))
+            .collect();
+        let lines: Vec<_> = news
+            .iter()
+            .map(|fp| ("device.revoked", Some(fp.as_str())))
+            .collect();
+        inner.record_first(&lines, conns.clone());
+        // Every connection first: ending a session writes to the audit log too, which may hang.
+        conns.iter().for_each(|close| close());
+        for (fp, _) in &live {
+            inner.backend.end_sessions_of(&peer_name_prefix(fp));
         }
+        for fp in news {
+            inner
+                .backend
+                .post_notice("device", &format!("Device revoked: {fp}"), None);
+        }
+        // After the revoked devices are cut off: it waits for the backend, which may be busy.
+        inner.apply_rights(&list.devices);
     }
 }
 
@@ -661,21 +670,53 @@ impl Inner {
         }
     }
 
+    /// What closes the live device connections.
+    fn live_closers(&self) -> Vec<Closer> {
+        let map = self.live.lock().unwrap_or_else(|e| e.into_inner());
+        map.values()
+            .flat_map(|v| v.iter().map(|(_, c)| Arc::clone(c)))
+            .collect()
+    }
+
     /// Closes every live device connection.
     fn close_live(&self) {
-        let conns: Vec<Closer> = {
-            let map = self.live.lock().unwrap_or_else(|e| e.into_inner());
-            map.values()
-                .flat_map(|v| v.iter().map(|(_, c)| Arc::clone(c)))
-                .collect()
-        };
-        conns.iter().for_each(|close| close());
+        self.live_closers().iter().for_each(|close| close());
+    }
+
+    /// Writes the audit lines `(method, target)` of the sessions on `conns`, which are about to
+    /// end, before anyone can see them end (`SPEC-0321` v12 behaviour 19), through the server's
+    /// sealed audit log when it has one (`SPEC-0385` behaviour 52). A log that hangs keeps no
+    /// device connected: past [`Timing::record_wait`] a guard closes `conns` without it.
+    fn record_first(&self, lines: &[(&str, Option<&str>)], conns: Vec<Closer>) {
+        if lines.is_empty() {
+            return;
+        }
+        let (writing, written) = std::sync::mpsc::channel::<()>();
+        let (guarded, limit) = (conns.clone(), self.timing.record_wait);
+        let guard = std::thread::Builder::new()
+            .name("revocation-guard".into())
+            .spawn(move || {
+                if written.recv_timeout(limit) == Err(RecvTimeoutError::Timeout) {
+                    guarded.iter().for_each(|close| close());
+                }
+            });
+        if guard.is_err() {
+            // Nothing would watch the log: the device goes first.
+            conns.iter().for_each(|close| close());
+        }
+        for (method, target) in lines {
+            self.backend.audit_event(method, *target, "sessions_ended");
+        }
+        drop(writing);
     }
 
     /// The device list cannot be read, so no revocation or right can be checked: every device
     /// session ends; new connections are refused meanwhile, as no device is found
     /// (`SPEC-0321` v11 behaviour 19). Said once until the list can be read again.
     fn list_unreadable(&self, e: &KeyError, first: bool) {
+        if first {
+            self.record_first(&[("device.list_unreadable", None)], self.live_closers());
+        }
         self.close_live();
         self.backend
             .end_sessions_why("device:", "device-list-unreadable");
@@ -683,8 +724,6 @@ impl Inner {
             self.console.show(&format!(
                 "the device list cannot be read ({e}); every device session ended and devices are refused until it can be read again"
             ));
-            self.backend
-                .audit_event("device.list_unreadable", None, "sessions_ended");
         }
     }
 
@@ -751,8 +790,7 @@ impl Inner {
     }
 
     /// Applies a changed rights list to the live sessions (`SPEC-0324` behaviour 8).
-    fn apply_rights(&self) -> Result<(), KeyError> {
-        let devices = self.store.devices()?;
+    fn apply_rights(&self, devices: &[Device]) {
         for d in devices {
             let rights: Vec<Right> = Right::ALL
                 .iter()
@@ -763,7 +801,7 @@ impl Inner {
             // other connections stay, they belong to sessions of other workspaces (`SPEC-0364`).
             if self
                 .backend
-                .apply_device(&peer_name_prefix(&d.fingerprint), &rights, &grants_of(&d))
+                .apply_device(&peer_name_prefix(&d.fingerprint), &rights, &grants_of(d))
                 && self.backend.workspaces().len() == 1
             {
                 let closers: Vec<Closer> = self
@@ -776,7 +814,6 @@ impl Inner {
                 closers.iter().for_each(|close| close());
             }
         }
-        Ok(())
     }
 
     /// The grants a device paired now gets (`SPEC-0364` behaviour 13): the one workspace of a set

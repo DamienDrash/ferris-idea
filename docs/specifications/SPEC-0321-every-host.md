@@ -1,6 +1,6 @@
 # SPEC-0321: Every host
 
-- **Version:** 11 · **Date:** 2026-12-21 (v11, hardening: a device list that cannot be read ends every device session, behaviour 19, AK-31; the rate table of the pairing listener is bounded and forgets idle addresses, behaviour 21, AK-32); 2026-12-14 (v10: the pairing window is claimed only by a message 1 that can pair, behaviour 17, AK-30); 2026-12-03 (v9: the single-file path on Windows hosts, behaviour 7a; a backend without a reattach socket ends with its connection, behaviour 8; UTF-16 output of host programs, behaviour 11a; the host's MCP family on Windows, behaviour 2; AK-26 to AK-29, after the Windows VM run of 2026-12-03); 2026-12-03 (v8: the upload to a Windows host as Base64 lines through PowerShell's `$input`, behaviour 5b, after the Windows VM run of 2026-12-03); 2026-11-26 (v7: window check of the macOS part attempted, section "Window check of 2026-11-26 (v7)"); 2026-11-18 (v6: `--help` and `-h` for every command, behaviour 1a, AK-23; off Unix nothing runs with less protection than on Unix, behaviour 8a, AK-24); 2026-11-11 (v5: a used pairing code closes the pairing window however the confirmation ends, and each side still reads the other's `no` when its own answer can no longer be sent, behaviour 17, AK-13; v4, Project Owner's decisions of 2026-11-09 evening: the host confirms storing a paired device before the window pins it, behaviour 17, AK-21; the Secret Service on Linux, debug builds on Linux keep keys in files too, behaviour 20, AK-22; v3: debug builds on macOS keep keys in the file store; v2: a backend older than the window is refused when connecting, behaviour 5a)
+- **Version:** 13 · **Date:** 2026-12-22 (v13: one change of the device list at a time across processes, and a revocation that needs no lock, behaviour 19, AK-34 to AK-36); 2026-12-22 (v12: the audit line of a revocation is written before the device's sessions end, and a log that hangs keeps no device connected, behaviour 19, AK-33); 2026-12-21 (v11, hardening: a device list that cannot be read ends every device session, behaviour 19, AK-31; the rate table of the pairing listener is bounded and forgets idle addresses, behaviour 21, AK-32); 2026-12-14 (v10: the pairing window is claimed only by a message 1 that can pair, behaviour 17, AK-30); 2026-12-03 (v9: the single-file path on Windows hosts, behaviour 7a; a backend without a reattach socket ends with its connection, behaviour 8; UTF-16 output of host programs, behaviour 11a; the host's MCP family on Windows, behaviour 2; AK-26 to AK-29, after the Windows VM run of 2026-12-03); 2026-12-03 (v8: the upload to a Windows host as Base64 lines through PowerShell's `$input`, behaviour 5b, after the Windows VM run of 2026-12-03); 2026-11-26 (v7: window check of the macOS part attempted, section "Window check of 2026-11-26 (v7)"); 2026-11-18 (v6: `--help` and `-h` for every command, behaviour 1a, AK-23; off Unix nothing runs with less protection than on Unix, behaviour 8a, AK-24); 2026-11-11 (v5: a used pairing code closes the pairing window however the confirmation ends, and each side still reads the other's `no` when its own answer can no longer be sent, behaviour 17, AK-13; v4, Project Owner's decisions of 2026-11-09 evening: the host confirms storing a paired device before the window pins it, behaviour 17, AK-21; the Secret Service on Linux, debug builds on Linux keep keys in files too, behaviour 20, AK-22; v3: debug builds on macOS keep keys in the file store; v2: a backend older than the window is refused when connecting, behaviour 5a)
 - **Sources:** [`ADR-0025`](../adr/0025-network-security-for-remote-connections.md) (`GEN`, `STD`: Noise rev. 34, FIPS 203),
   [`ADR-0026`](../adr/0026-session-protocol-window-and-serve.md) (`GEN`),
   [`REMOTE_AND_MOBILE.md`](../architecture/REMOTE_AND_MOBILE.md) section M6.14 (`GEN`),
@@ -221,6 +221,42 @@ without SSH, by starting `ferris-idea serve --pair` there and pairing it with th
     (`device.list_unreadable`) until the list can be read again; new connections stay refused
     meanwhile. Before v11 the check was skipped while the list could not be read, so a device revoked
     or switched off in that time kept its open sessions. [GEN, ADR-0025 §4, SEC-3]
+
+    **(v12)** The record comes first: the audit line (`device.revoked`, `device.list_unreadable`)
+    is written before the first connection is closed, so whoever sees a session end finds its reason
+    in the log, and a server that stops in between has the record. The end does not depend on the
+    log: when the line is not written within 0.25 seconds, the connections are closed all the same,
+    within the one second, and the line follows. All connections of all devices concerned are closed
+    before the first of their sessions is ended, which writes to the log as well. Before v12 the
+    line was written after the close, so it could be missing for a moment, or for good when the
+    server stopped then. The listener looks at the list every 0.1 seconds, with one read of it
+    (before v12 every 0.25 seconds with three), so the record takes nothing of the second; devices
+    revoked are cut off before changed rights are applied. [GEN, CLAUDE.md rule 12]
+
+    **(v13)** The device list (and the window's list of paired hosts) is changed by several
+    processes: windows, servers, the command line, MCP tools. The rules:
+
+    - **One change at a time.** Every change reads the list afresh, changes it and writes it whole
+      (a new owner-only file, synced, renamed into place) under one lock between processes, the
+      advisory lock of `<list>.lock` with `<list>.next` for who comes next (SPEC-0348 behaviours 68
+      and 68a), at most 2 seconds. No keychain is called under that lock. Reading takes no lock.
+    - **What was taken away wins.** A change of some rights (a click in Devices…, `device_restrict`)
+      is applied to the rights the device has at that moment, not to those shown before;
+      `device_restrict` is refused when it names a right the device no longer has. Only `--rights`,
+      a full list the person states, replaces them all. A device revoked while it pairs is not
+      stored.
+    - **A revocation needs no lock.** It is first appended to `paired-keys.revoked` beside the
+      list, one fingerprint per line, and holds from then on for every reader, whatever the list
+      says; then the list is changed. A process that hangs with the lock therefore keeps no
+      revoked device connected, and a list written back by an older version brings none back.
+      Switching remote access off works in the same way with the file `paired-keys.off`, which
+      goes once the list says it or access is switched on again.
+    - **It fails closed.** Without the lock every other change is refused with the reason and
+      changes nothing. A list or record that is there but cannot be read counts as unreadable (v11),
+      never as empty.
+    - The key of a first start is made under a lock of its own (`<key>.lock`), so two processes
+      starting at once have the same identity. The times in `last-seen.toml` only inform and are
+      written without a lock. [GEN, CLAUDE.md rule 12]
 20. **Keys** (ADR-0025 §3, §3a): in a debug build on macOS or Linux, however it is started, they
     stay in the file store, so development and the test suites (which start real backends and
     windows) never prompt for, read or write the login keychain or the Secret Service of the person
@@ -397,6 +433,18 @@ without SSH, by starting `ferris-idea serve --pair` there and pairing it with th
   source blocked by its backoff and one inside its minute stay counted while the table is full; a
   new source at a full table of active sources is refused; after the minute and the longest wait the
   idle sources are forgotten and a new source is admitted.
+- **AK-33** (v12, behaviour 19) A paired device is connected and revoked: when the audit log is asked
+  for the line `device.revoked`, the session is still connected. With a log that hangs in that call
+  the connection ends within one second all the same, and the line is written once the log goes on.
+- **AK-34** (v13, behaviour 19) While another process changes the rights of the same devices without
+  a pause, devices are revoked, lose a right or a workspace: none of it comes back, also in the list
+  file. Six processes that start for the first time at once have one key.
+- **AK-35** (v13, behaviour 19) Another process hangs with the lock: a revoked device is refused
+  before `--revoke` returns and its session ends within one second; remote access can be switched
+  off; new rights and a new device are refused and the list stays as it is. When the process is gone
+  the next change writes the revocation and the switch into the list.
+- **AK-36** (v13, behaviour 19) An older list written back whole brings no revoked device back; a
+  record of revocations that cannot be read gives no device access.
 - **AK-28** (v9, behaviour 11a) `console::tests`: `wsl.exe`'s message in UTF-16LE, with and
   without a byte order mark and with letters outside ASCII, is decoded; UTF-8 and binary output
   with scattered NULs stay as they are.

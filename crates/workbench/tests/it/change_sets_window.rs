@@ -8,7 +8,7 @@
 #![cfg(target_os = "macos")]
 
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use ferris_idea_ui::tool_windows::ToolWindow;
 use ferris_idea_workbench::semantics::{self, Effect, Reserved};
@@ -20,6 +20,18 @@ use serde_json::{Value, json};
 
 /// The calls the fake source was given.
 static CALLS: Mutex<Vec<(String, Value)>> = Mutex::new(Vec::new());
+
+/// Held by a test of this file from its first line to its last: the source and `CALLS` belong to
+/// the whole process, so the window of another test would add its calls to this one's.
+static TURN: Mutex<()> = Mutex::new(());
+
+/// Waits until no other test of this file runs, and starts with an empty `CALLS`. A test that
+/// failed gives its turn on.
+fn turn() -> MutexGuard<'static, ()> {
+    let turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
+    CALLS.lock().unwrap_or_else(PoisonError::into_inner).clear();
+    turn
+}
 
 fn temp() -> PathBuf {
     let dir = std::env::temp_dir().join(format!("ferris-idea-cs-win-{}", std::process::id()));
@@ -110,6 +122,7 @@ fn last_call(tool: &str) -> Value {
 /// SPEC-0340 v3 AK-8.
 #[gpui::test]
 fn the_change_sets_window_reviews_through_the_tools(cx: &mut TestAppContext) {
+    let _turn = turn();
     semantics::set_consumer(semantics::Consumer::SelfTest, true);
     set_change_set_source(Arc::new(fake));
     let root = temp();
@@ -262,6 +275,7 @@ fn click(cx: &mut VisualTestContext, name: &str) {
 #[gpui::test]
 fn the_hybrid_switch_is_the_persons(cx: &mut TestAppContext) {
     use ferris_idea_core::hybrid_mode;
+    let _turn = turn();
     semantics::set_consumer(semantics::Consumer::SelfTest, true);
     set_change_set_source(Arc::new(fake));
     let base = std::env::temp_dir().join(format!("ferris-idea-cs-hybrid-{}", std::process::id()));

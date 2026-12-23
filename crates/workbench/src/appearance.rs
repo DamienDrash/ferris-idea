@@ -104,7 +104,8 @@ pub fn theme_log_lines(notes: &[String], time: std::time::SystemTime) -> Vec<Str
 /// the system it becomes the theme for the system's light or dark appearance, whichever it is
 /// (`SPEC-0131` behaviour 3).
 pub fn choose_theme(theme: ThemeId, cx: &mut App) -> std::io::Result<()> {
-    let mut settings = ide_settings(cx);
+    let before = ide_settings(cx);
+    let mut settings = before.clone();
     if settings.appearance.sync_with_os {
         if theme.is_dark() {
             settings.appearance.dark_theme = theme.name().into();
@@ -120,16 +121,38 @@ pub fn choose_theme(theme: ThemeId, cx: &mut App) -> std::io::Result<()> {
     // (SPEC-0303 behaviour 14).
     settings.appearance.theme = Some(theme.name().into());
     cx.set_global(CurrentIdeSettings(settings.clone()));
-    match ide_settings_file(cx) {
-        Some(f) => {
-            ferris_idea_core::save_ide_settings(&f, &settings)?;
-            match theme_file(cx) {
-                Some(old) => ferris_idea_core::format::retire(&old),
-                None => Ok(()),
-            }
-        }
-        None => Ok(()),
+    keep_change(before, &settings, cx)?;
+    match (ide_settings_file(cx), theme_file(cx)) {
+        (Some(_), Some(old)) => ferris_idea_core::format::retire(&old),
+        _ => Ok(()),
     }
+}
+
+/// The settings the file had when a change could not be saved: the next change writes that one
+/// too, so what is in effect and what is kept come together again.
+struct NotSaved(ferris_idea_core::IdeSettings);
+
+impl Global for NotSaved {}
+
+/// Writes what a window changed from `before` to `after` into the settings file, and only that:
+/// what others changed in the file meanwhile stays (`SPEC-0129` v9 behaviour 12).
+fn keep_change(
+    before: ferris_idea_core::IdeSettings,
+    after: &ferris_idea_core::IdeSettings,
+    cx: &mut App,
+) -> std::io::Result<()> {
+    let Some(file) = ide_settings_file(cx) else {
+        return Ok(());
+    };
+    let before = match cx.has_global::<NotSaved>() {
+        true => cx.remove_global::<NotSaved>().0,
+        false => before,
+    };
+    let saved = ferris_idea_core::save_ide_changes(&file, &before, after);
+    if saved.is_err() {
+        cx.set_global(NotSaved(before));
+    }
+    saved.map(drop)
 }
 
 /// The IDE settings file in use (`SPEC-0129`); the self-test points it into its own folder.
@@ -244,7 +267,8 @@ pub fn watch_os_appearance(window: &gpui::Window) {
         .detach();
 }
 
-/// Applies `settings` to every window at once and saves them (`SPEC-0129` behaviour 1).
+/// Applies `settings` to every window at once and saves what differs from the settings in effect
+/// (`SPEC-0129` behaviours 1 and 12): start from [`ide_settings`], not from an older copy.
 pub fn set_ide_settings(
     settings: ferris_idea_core::IdeSettings,
     cx: &mut App,
@@ -276,8 +300,5 @@ pub fn set_ide_settings(
         show_theme(t, cx);
     }
     cx.refresh_windows();
-    match ide_settings_file(cx) {
-        Some(f) => ferris_idea_core::save_ide_settings(&f, &settings),
-        None => Ok(()),
-    }
+    keep_change(before, &settings, cx)
 }

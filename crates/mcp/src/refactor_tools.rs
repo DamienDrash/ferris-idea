@@ -251,9 +251,10 @@ impl IdeServer {
                     .ide_settings_file
                     .clone()
                     .ok_or_else(|| McpError::internal_error("no settings folder", None))?;
-                let mut all = ferris_idea_core::load_ide_settings(&file);
+                let before = ferris_idea_core::load_ide_settings(&file);
+                let mut all = before.clone();
                 all.intentions = settings.clone();
-                ferris_idea_core::save_ide_settings(&file, &all)
+                ferris_idea_core::save_ide_changes(&file, &before, &all)
                     .map_err(|e| McpError::internal_error(e.to_string(), None))?;
             }
             return json_result(serde_json::json!({

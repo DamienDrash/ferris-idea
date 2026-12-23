@@ -1,0 +1,176 @@
+//! A change in a window keeps what somebody else changed in `settings.toml` meanwhile (`SPEC-0129`
+//! v9 behaviour 12, AK-12): by hand, through the agents' settings tool, in a second project window,
+//! or with a file that cannot be read. The settings files are the test's own.
+
+#![cfg(target_os = "macos")]
+
+use std::path::PathBuf;
+
+use ferris_idea_core::{load_ide_settings, save_ide_settings};
+use ferris_idea_workbench::WorkbenchView;
+use ferris_idea_workbench::appearance::{self, IdeSettingsFile, ThemeFile, ide_settings};
+use ferris_idea_workbench::keymaps::UserKeymapFile;
+use ferris_idea_workbench::settings_model::Page;
+use gpui::{Entity, TestAppContext, VisualTestContext, px};
+
+struct Folder(PathBuf);
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+impl Folder {
+    fn file(&self) -> PathBuf {
+        self.0.join("settings.toml")
+    }
+
+    fn text(&self) -> String {
+        std::fs::read_to_string(self.file()).unwrap()
+    }
+}
+
+/// Throwaway settings, holding `text`, that the application has read at its start, and two projects.
+fn started(tag: &str, text: &str, cx: &mut TestAppContext) -> Folder {
+    let dir = std::env::temp_dir().join(format!(
+        "ferris-idea-settings-elsewhere-{tag}-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    for project in ["one", "two"] {
+        std::fs::create_dir_all(dir.join(project)).unwrap();
+    }
+    let dir = dir.canonicalize().unwrap();
+    std::fs::write(dir.join("settings.toml"), text).unwrap();
+    cx.update(|cx| {
+        cx.set_global(UserKeymapFile(dir.join("keymaps/FerrisIDEA.toml")));
+        cx.set_global(IdeSettingsFile(dir.join("settings.toml")));
+        cx.set_global(ThemeFile(dir.join("theme")));
+        appearance::apply_saved_settings(cx);
+    });
+    Folder(dir)
+}
+
+fn window(
+    dir: &Folder,
+    project: &str,
+    cx: &TestAppContext,
+) -> (Entity<WorkbenchView>, VisualTestContext) {
+    let mut cx = cx.clone();
+    let root = dir.0.join(project);
+    let window = cx.add_window(move |_, cx| WorkbenchView::new(&root, cx));
+    let bench = window.root(&mut cx).unwrap();
+    let cx = VisualTestContext::from_window(window.into(), &cx);
+    cx.simulate_resize(gpui::size(px(1372.), px(860.)));
+    cx.run_until_parked();
+    (bench, cx)
+}
+
+/// Opens Settings › Editor › General in `bench`.
+fn open(bench: &Entity<WorkbenchView>, cx: &mut VisualTestContext) {
+    bench.update_in(cx, |b, window, cx| {
+        b.open_settings(Page::Editor, window, cx)
+    });
+    cx.run_until_parked();
+}
+
+/// Presses Space on row `row` of the open dialog of `bench`: 0 trailing spaces, 1 final line break.
+fn switch(bench: &Entity<WorkbenchView>, row: usize, cx: &mut VisualTestContext) {
+    let view = bench.read_with(cx, |b, _| b.settings_dialog()).unwrap();
+    view.update_in(cx, |v, window, cx| {
+        v.select_row(row, cx);
+        window.focus(&v.focus());
+    });
+    cx.simulate_keystrokes("space");
+    cx.run_until_parked();
+}
+
+const HEAD: &str = "[ferris-idea]\nkind = \"ide-settings\"\nformat = 1\n";
+
+/// By hand in the file, while the dialog is open: the key, the comment and a key this version does
+/// not know are still there after a switch in the dialog and after a zoom without it.
+#[gpui::test]
+fn a_change_by_hand_stays(cx: &mut TestAppContext) {
+    let dir = started("hand", HEAD, cx);
+    let (bench, mut cx) = window(&dir, "one", cx);
+    open(&bench, &mut cx);
+    std::fs::write(
+        dir.file(),
+        format!(
+            "{HEAD}\n# my own Claude\n[ai]\nclaude_program = \"/opt/claude\"\nof_tomorrow = 7\n"
+        ),
+    )
+    .unwrap();
+    switch(&bench, 0, &mut cx);
+    let saved = load_ide_settings(&dir.file());
+    assert!(saved.editor.strip_trailing_spaces, "the switch is saved");
+    assert_eq!(saved.ai.claude_program, "/opt/claude", "{}", dir.text());
+    bench.update(&mut cx, |b, cx| b.set_ide_zoom(110, cx));
+    let saved = load_ide_settings(&dir.file());
+    assert_eq!(saved.appearance.ide_zoom, 110);
+    assert_eq!(saved.ai.claude_program, "/opt/claude");
+    let text = dir.text();
+    assert!(text.contains("of_tomorrow = 7"), "{text}");
+    assert!(text.contains("# my own Claude"), "{text}");
+}
+
+/// Through the agents' settings tool, which reads the file, changes a value and saves.
+#[gpui::test]
+fn a_change_of_an_agent_stays(cx: &mut TestAppContext) {
+    let dir = started("agent", HEAD, cx);
+    let (bench, mut cx) = window(&dir, "one", cx);
+    open(&bench, &mut cx);
+    let mut by_agent = load_ide_settings(&dir.file());
+    by_agent.vcs.protected_branches = "main, release/*".into();
+    by_agent.vcs.allow_force_push = false;
+    save_ide_settings(&dir.file(), &by_agent).unwrap();
+    switch(&bench, 0, &mut cx);
+    let saved = load_ide_settings(&dir.file());
+    assert!(saved.editor.strip_trailing_spaces);
+    assert_eq!(saved.vcs.protected_branches, "main, release/*");
+    assert!(!saved.vcs.allow_force_push);
+}
+
+/// Two project windows with their dialogs open: neither puts back what the other changed.
+#[gpui::test]
+fn two_windows_keep_each_others_changes(cx: &mut TestAppContext) {
+    let dir = started("windows", HEAD, cx);
+    let (one, mut cx1) = window(&dir, "one", cx);
+    let (two, mut cx2) = window(&dir, "two", cx);
+    open(&one, &mut cx1);
+    open(&two, &mut cx2);
+    switch(&one, 0, &mut cx1);
+    switch(&two, 1, &mut cx2);
+    let saved = load_ide_settings(&dir.file());
+    assert!(saved.editor.ensure_line_break_at_end, "the second window's");
+    assert!(saved.editor.strip_trailing_spaces, "the first window's");
+    let now = cx.update(|cx| ide_settings(cx));
+    assert!(now.editor.strip_trailing_spaces && now.editor.ensure_line_break_at_end);
+}
+
+/// A file that cannot be read as TOML is left as it is, and the person is told.
+#[gpui::test]
+fn a_file_with_a_typing_error_is_not_overwritten(cx: &mut TestAppContext) {
+    let dir = started("typo", HEAD, cx);
+    let (bench, mut cx) = window(&dir, "one", cx);
+    let broken = format!("{HEAD}\n[ai]\nclaude_program = \"/opt/claude\n");
+    std::fs::write(dir.file(), &broken).unwrap();
+    bench.update(&mut cx, |b, cx| b.set_ide_zoom(110, cx));
+    assert_eq!(dir.text(), broken);
+    let said = bench.read_with(&cx, |b, cx| b.status_message(cx)).unwrap();
+    assert!(
+        said.contains("not saved") && said.contains("settings.toml"),
+        "{said}"
+    );
+    assert!(said.contains("line 6"), "{said}");
+
+    // Repaired by hand: the next change writes the one that could not be saved too.
+    let repaired = format!("{HEAD}\n[ai]\nclaude_program = \"/opt/claude\"\n");
+    std::fs::write(dir.file(), &repaired).unwrap();
+    bench.update(&mut cx, |b, cx| b.toggle_compact_mode(cx));
+    let saved = load_ide_settings(&dir.file());
+    assert!(saved.appearance.compact_mode);
+    assert_eq!(saved.appearance.ide_zoom, 110);
+    assert_eq!(saved.ai.claude_program, "/opt/claude");
+}

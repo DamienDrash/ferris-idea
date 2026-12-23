@@ -1166,15 +1166,6 @@ fn read_values(table: toml::Table) -> IdeSettings {
     read(&kept).unwrap_or_default()
 }
 
-/// Saves `settings` to `file` with the envelope, creating its folder; a file without envelope is
-/// kept once as `.bak`, one of a newer format is not replaced (`SPEC-0303` behaviours 3, 15).
-pub fn save_ide_settings(file: &Path, settings: &IdeSettings) -> std::io::Result<()> {
-    crate::format::prepare_write(file, "ide-settings")?;
-    let text = crate::format::write(&crate::format::Envelope::current("ide-settings"), settings)
-        .map_err(std::io::Error::other)?;
-    crate::write_atomic(file, text)
-}
-
 /// The edits saving makes to `text` (behaviour 4), as byte ranges and replacements in order:
 /// trailing spaces and tabs removed from every line but `keep_line` (0-based, the caret's), and a
 /// final line break added, as `settings` ask.
@@ -1220,6 +1211,7 @@ pub fn on_save(text: &str, settings: &EditorSettings, keep_line: Option<usize>) 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::save_ide_settings;
 
     /// SPEC-0076 v11 AK-12: disabled intentions are kept sorted, once each, and round-trip
     /// through the settings file; an empty list is not written.

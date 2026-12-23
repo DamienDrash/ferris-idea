@@ -194,7 +194,8 @@ impl IdeServer {
             ));
         }
         let sets_shell = args.shell.is_some();
-        let mut s = ferris_idea_core::load_ide_settings(&file);
+        let before = ferris_idea_core::load_ide_settings(&file);
+        let mut s = before.clone();
         if let Some(patch) = &args.editor_tabs {
             s.editor.tabs = s
                 .editor
@@ -464,7 +465,7 @@ impl IdeServer {
             if sets_shell {
                 self.require(ferris_idea_core::Grant::Run).await?;
             }
-            ferris_idea_core::save_ide_settings(&file, &s)
+            ferris_idea_core::save_ide_changes(&file, &before, &s)
                 .map_err(|e| McpError::internal_error(e.to_string(), None))?;
         }
         json_result(serde_json::json!({ "dry_run": dry_run, "settings": s }))

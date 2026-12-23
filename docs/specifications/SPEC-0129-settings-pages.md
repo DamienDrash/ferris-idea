@@ -1,6 +1,7 @@
 # SPEC-0129: Editor, Font, Build Tools, Languages and Terminal settings
 
-- **Version:** 8 · **Date:** 2026-11-16 (v8: the pages' fields take Select All and the clipboard
+- **Version:** 9 · **Date:** 2026-12-23 (v9: a change writes only what it changed, behaviour 12,
+  AK-12; v8, 2026-11-16: the pages' fields take Select All and the clipboard
   actions also from the menu bar, a page taller than its area rolls, behaviour 11, OBS-0062 S6,
   S7; v7: the Font page with a list of families, fields for size and line spacing and a preview of one's own text, behaviour 10, OBS-0062 S4; v6: the Font page's controls in the semantic tree, behaviour 9; AK-9, the steps of hand tests 56 and 76 that needed a real window, in a window test; v5: the outline with Appearance & Behavior and Advanced Settings, SPEC-0337; v4: the font size by action, behaviour 8, AK-6 to AK-8;
   v3: a value of the wrong kind costs its setting alone,
@@ -35,6 +36,7 @@ next start.
    Terminal (v5: with Appearance & Behavior first and Advanced Settings last, SPEC-0337
    behaviour 1); the search also finds pages by their words (e.g. "font size", "jdk", "shell") and by
    the labels of their settings (SPEC-0105 v5 behaviour 3b). [GEN]
+   (v9) What a save writes, and what it leaves alone, is behaviour 12.
    (v3) The fallback is per value: a value of the wrong kind in the file (a text where a number
    belongs, a choice that does not exist, a section that is no table) leaves its own setting at the
    default, and every other value of the file counts. Until v3 one such value made the whole file
@@ -99,6 +101,40 @@ next start.
     so the Font page's preview and the last lines of each page stay reachable in a low window;
     the Build Tools and Languages lines roll with their page. [OBS, GEN]
 
+12. **A change writes only what it changed (v9).** `settings.toml` has many writers: the Settings
+    dialog of each project window and of the Welcome window, the actions that change a setting
+    without the dialog (theme, zoom, font size, compact mode, Compact Middle Packages, the method
+    of Update Project, an intention switched off, the emergency stop of window automation), the
+    import of a settings or theme file, the MCP tools (`set_ide_settings`, `ai_settings_sessions`,
+    `themes`, `context_actions`, `ui_driver_stop`), in this process and in others, and the person's
+    own editor. For each of them but the last:
+    - **Only the difference.** The writer compares the settings it changed with the settings it
+      started from, reads the file as it is now, sets the values that differ and replaces the file
+      in one step. A value changed by someone else meanwhile stays; where both changed the same
+      value, the later change counts. Of a list, entries are added and removed one by one. The
+      three values of one language's indentation are written together (behaviour 1).
+    - **The rest of the text stays:** keys this version does not know, comments, the order and the
+      way a value is written. An exception are the names and keys that older versions wrote
+      (SPEC-0303 behaviour 16, SPEC-0317 detail 19, SPEC-0356 behaviours 7 and 10): any change
+      writes the names of today. A file that is not there gets every value
+      that differs from its default, so one deleted while a window is open loses nothing either.
+    - **One at a time.** Reading, changing and replacing happen under a lock beside the file
+      (`settings.toml.lock`, `settings.toml.next`), which threads and processes respect alike. A
+      writer waits at most two seconds for it; then the change is not saved, and it says so. The
+      person's own editor knows no lock: what it saves in the milliseconds between the two is lost,
+      which no program can prevent.
+    - **A file that cannot be read is never replaced:** one with a TOML error, of another kind or
+      of a newer format stays as it is, byte for byte. The change is not saved, and the person
+      reads the file, the line and the reason ("Settings not saved: …"); an MCP tool answers with
+      the same error.
+    - **A change that could not be saved** is in effect until the program ends, as before, and the
+      next change that can be saved writes it too.
+    - A dialog that is open starts each change from the settings in effect, not from the copy it
+      made when it opened, so two project windows do not put each other's changes back.
+
+    Until v8 every writer wrote all settings as it had read them, a window those of its start.
+    [GEN]
+
 ## Acceptance criteria
 - **AK-1** Reading, saving and clamping; saving's edits including the caret line and CRLF
   (`ide_settings::tests`); page search (`settings_model::tests`).
@@ -148,6 +184,17 @@ next start.
   selects the field's text, "20" typed and Enter set and save the size 20, and the open editor
   keeps its caret without a selection; in a window of 1300 × 460 points the Font page's preview
   is cut at first and in view after the wheel over the page.
+
+- **AK-12 (v9)** `settings_file::tests`: a change alters one value and leaves comments, unknown
+  keys, order and hand-written forms; a writer with an old copy puts back no value, no list entry
+  and no value taken away; a file with a TOML error, of another kind or of a newer format is
+  unchanged after a refused save that names file and place; forty changes by eight writers at
+  once are all in the file. In windows of the test harness
+  (`crates/workbench/tests/it/settings_changed_elsewhere.rs`): a key added by hand and a change by
+  an agent while Settings is open are still in the file after a switch in the dialog and after a
+  zoom without it; two project windows with Settings open keep each other's changes; a file with a
+  typing error is not overwritten and the status bar says so; a change that could not be saved is
+  saved with the next one.
 
 ## Out of scope
 Font family choice, ligatures, the console font, code style, soft wraps, whitespace display, project

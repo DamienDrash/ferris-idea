@@ -900,10 +900,11 @@ impl IdeServer {
     ) -> Result<CallToolResult, McpError> {
         // The setting goes off even without a window to tell (behaviour 37).
         if let Some(file) = self.ui_settings_file() {
-            let mut s = ferris_idea_core::load_ide_settings(&file);
-            if s.ui.driver.external {
+            let before = ferris_idea_core::load_ide_settings(&file);
+            if before.ui.driver.external {
+                let mut s = before.clone();
                 s.ui.driver.external = false;
-                ferris_idea_core::save_ide_settings(&file, &s).map_err(|e| {
+                ferris_idea_core::save_ide_changes(&file, &before, &s).map_err(|e| {
                     McpError::internal_error(
                         format!("the setting could not be switched off: {e}"),
                         None,

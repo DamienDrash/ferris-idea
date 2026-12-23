@@ -122,6 +122,7 @@ mod run_debug_actions_keymap;
 mod save_all_every_editor;
 mod schema_diff_confirmation;
 mod session_history_window;
+mod settings_changed_elsewhere;
 mod settings_pages;
 mod settings_scope_and_exchange;
 mod settings_search_and_keys;

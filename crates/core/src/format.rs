@@ -227,7 +227,7 @@ pub const ENVELOPE_KEY: &str = "ferris-idea";
 
 /// The envelope's name in files written under the product's former name (`SPEC-0356`
 /// behaviour 10).
-const FORMER_ENVELOPE_KEY: &str = "idecraft"; // rebrand:keep
+pub(crate) const FORMER_ENVELOPE_KEY: &str = "idecraft"; // rebrand:keep
 
 /// Renames an envelope written under the product's former name to today's name, when `table`
 /// has none of today's (`SPEC-0356` behaviour 10). Every reader of a file with an envelope calls
@@ -238,6 +238,16 @@ pub fn adopt_former_envelope(table: &mut toml::Table) {
         && let Some(envelope) = table.remove(FORMER_ENVELOPE_KEY)
     {
         table.insert(ENVELOPE_KEY.into(), envelope);
+    }
+}
+
+/// [`adopt_former_envelope`] for a file changed in place.
+pub(crate) fn adopt_former_envelope_edit(table: &mut toml_edit::Table) {
+    if FORMER_ENVELOPE_KEY != ENVELOPE_KEY
+        && !table.contains_key(ENVELOPE_KEY)
+        && let Some(envelope) = table.remove(FORMER_ENVELOPE_KEY)
+    {
+        table.insert(ENVELOPE_KEY, envelope);
     }
 }
 

@@ -13,6 +13,7 @@ mod no_display;
 mod open_file;
 mod remote_backend;
 mod remote_project;
+mod settings_by_agent;
 mod shell_env;
 mod start_link;
 mod theme_reach;

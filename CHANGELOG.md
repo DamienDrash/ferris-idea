@@ -11,6 +11,14 @@ are pull requests; a short hash marks a commit made without one.
 
 ## Unreleased
 
+## Ferris IDEA v1.15.3 — 2026-12-24
+
+Stage: stable
+
+### Security
+- Severity moderate. A project room shared with `ferris-idea serve --pair` (v0.18.0 to v1.15.2) did not keep a guest's role: within a tenth of a second after joining, a paired device had all the rights again that its owner gave it at pairing. A guest whose role was Viewer, or whose role an admin had lowered, could change files and start programs if the device was paired with those rights. A device never got more than it was given at pairing; rooms over SSH and people signed in with a passkey are not affected. The role now holds until the connection ends. Until you update: pair devices only with the rights their person may use, or take the rights from the device (SPEC-0323)
+- Severity low. Settings no longer lose what was changed elsewhere, among it the protection of a branch. An open window wrote its own copy of all settings back at its next change. Lost without a word was what had changed in `settings.toml` meanwhile: by hand, through an AI agent, or in the Settings of a second project window. A branch added to Protected branches in one of these ways could lose its protection from a force push. A `settings.toml` with a typing error was replaced as a whole by the settings of the window. Every version from v0.4.0 to v1.15.2 is affected, with protected branches since v0.5.0. Update, then look once at Protected branches in Settings › Version Control, and at values you had set by hand. A change now writes only itself, one writer at a time; everything else in the file stays, comments included. A file that cannot be read is left as it is, and the status bar names the line (SPEC-0129)
+
 ## Ferris IDEA v1.15.2 — 2026-12-23
 
 Stage: stable

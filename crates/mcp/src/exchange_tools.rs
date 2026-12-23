@@ -375,12 +375,14 @@ impl IdeServer {
             self.require(ferris_idea_core::Grant::Settings).await?;
             let io = |e: std::io::Error| McpError::internal_error(e.to_string(), None);
             if let Some(on) = args.sync_with_os {
-                let mut s = ferris_idea_core::load_ide_settings(file);
+                let before = ferris_idea_core::load_ide_settings(file);
+                let mut s = before.clone();
                 s.appearance.sync_with_os = on;
-                ferris_idea_core::save_ide_settings(file, &s).map_err(io)?;
+                ferris_idea_core::save_ide_changes(file, &before, &s).map_err(io)?;
             }
             if let Some(theme) = theme {
-                let mut s = ferris_idea_core::load_ide_settings(file);
+                let before = ferris_idea_core::load_ide_settings(file);
+                let mut s = before.clone();
                 if s.appearance.sync_with_os {
                     // While the theme follows the system, a chosen theme becomes the preferred
                     // theme of its kind, as in the window's popup (SPEC-0131 behaviour 3).
@@ -391,7 +393,7 @@ impl IdeServer {
                         s.appearance.light_theme = theme.name().into();
                         saved_as = Some("light_theme");
                     }
-                    ferris_idea_core::save_ide_settings(file, &s).map_err(io)?;
+                    ferris_idea_core::save_ide_changes(file, &before, &s).map_err(io)?;
                 } else {
                     // `appearance.theme` of the IDE settings (SPEC-0303 behaviour 14).
                     ferris_idea_core::save_chosen_theme(

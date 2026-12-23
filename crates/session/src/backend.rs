@@ -311,6 +311,9 @@ struct Session {
     watch: Option<Vec<String>>,
     socket: Option<(PathBuf, Arc<AtomicBool>)>,
     on_end: Vec<Box<dyn FnOnce() + Send>>,
+    /// The most a room's role leaves this session (`SPEC-0323` behaviours 13 and 14); `None`
+    /// outside a room. The device's rights, read again, never go beyond it.
+    limit: Option<Vec<Right>>,
 }
 
 struct Workspace {
@@ -544,6 +547,7 @@ impl Backend {
     pub fn narrow_session(&self, sid: &str, rights: &[Right]) {
         if let Some(s) = self.state().sessions.get_mut(sid) {
             s.rights.retain(|r| rights.contains(r));
+            s.limit = Some(s.rights.clone());
         }
     }
 
@@ -949,28 +953,31 @@ impl Backend {
 
     /// Gives the live sessions of a device new rights (`SPEC-0324` behaviour 8). A session that
     /// loses a right ends, so that no open stream keeps it; one that only gains rights keeps
-    /// running and is told. Answers whether any session ended.
+    /// running and is told. What a room's role took stays taken until the session ends
+    /// (`SPEC-0323` behaviours 13 and 14). Answers whether any session ended.
     pub fn set_rights_of(&self, prefix: &str, rights: &[Right]) -> bool {
         let mut st = self.state();
-        let peers: Vec<(String, bool, bool)> = st
+        let peers: Vec<(String, bool, Vec<Right>)> = st
             .sessions
             .iter()
             .filter(|(_, s)| s.peer.as_deref().is_some_and(|p| p.starts_with(prefix)))
-            .map(|(id, s)| {
-                let narrowed = s.rights.iter().any(|r| !rights.contains(r));
-                let changed = narrowed || rights.iter().any(|r| !s.rights.contains(r));
-                (id.clone(), narrowed, changed)
+            .filter_map(|(id, s)| {
+                let within = |r: &Right| s.limit.as_ref().is_none_or(|l| l.contains(r));
+                let now: Vec<Right> = rights.iter().copied().filter(within).collect();
+                let narrowed = s.rights.iter().any(|r| !now.contains(r));
+                let changed = narrowed || now.iter().any(|r| !s.rights.contains(r));
+                changed.then(|| (id.clone(), narrowed, now))
             })
             .collect();
         let mut ended = false;
-        for (id, narrowed, changed) in peers {
+        for (id, narrowed, now) in peers {
             if narrowed {
                 self.end_session(&mut st, &id, "rights-reduced");
                 ended = true;
-            } else if changed {
-                let names: Vec<&str> = rights.iter().map(|r| r.name()).collect();
+            } else {
+                let names: Vec<&str> = now.iter().map(|r| r.name()).collect();
                 if let Some(session) = st.sessions.get_mut(&id) {
-                    session.rights = rights.to_vec();
+                    session.rights = now;
                 }
                 st.notify(
                     &id,
@@ -1742,6 +1749,7 @@ impl Backend {
                 watch: None,
                 socket,
                 on_end: Vec::new(),
+                limit: None,
             },
         );
         st.by_client.insert(client, sid.clone());

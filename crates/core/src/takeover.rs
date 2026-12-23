@@ -32,7 +32,7 @@ pub const BRAND_DARK_THEME: &str = "Ferris IDEA Dark";
 /// See [`BRAND_DARK_THEME`].
 pub const BRAND_LIGHT_THEME: &str = "Ferris IDEA Light";
 const FORMER_DARK_THEME: &str = "IDECraft Dark"; // rebrand:keep
-const FORMER_LIGHT_THEME: &str = "IDECraft Light"; // rebrand:keep
+pub(crate) const FORMER_LIGHT_THEME: &str = "IDECraft Light"; // rebrand:keep
 
 /// The name of the user keymap.
 pub const USER_KEYMAP_NAME: &str = "Ferris IDEA";

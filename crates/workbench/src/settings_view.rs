@@ -329,6 +329,10 @@ impl SettingsView {
         };
         view.opened = view.ide.clone();
         view.sync_fields(cx);
+        // What another window or an action changed is in the next change of this dialog, so that
+        // it is not put back (SPEC-0129 v9 behaviour 12).
+        cx.observe_global::<crate::appearance::CurrentIdeSettings>(Self::reload_ide)
+            .detach();
         // The page's own search follows its field as one types (SPEC-0337 v2 behaviour 5b).
         cx.observe(&view.advanced_search, |this: &mut Self, f, cx| {
             let text = f.read(cx).state.buffer.text();

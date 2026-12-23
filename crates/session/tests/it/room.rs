@@ -293,6 +293,33 @@ impl UndoAll for ClientSession {
     }
 }
 
+/// The paired listener reads the device list again all the time and gives live sessions the rights in it
+/// (`SPEC-0324` behaviour 8). That never undoes what a role took away (`SPEC-0323` behaviours 13, 14).
+#[test]
+fn a_role_holds_when_the_devices_rights_are_read_again() {
+    let dir = scratch("role-holds");
+    write(&dir, "a.txt", "mine\n");
+    let (clk, _) = clock();
+    let (b, _rooms) = make_backend(&dir, clk);
+    let (_own, link) = room_with_link(&b, &dir, "viewer");
+    let bob = device(&b, &dir, "bob", &Right::ALL);
+    assert_eq!(join(&bob, &link)["role"], "viewer");
+    let writing = |c: &ClientSession| {
+        c.call("fs.write", json!({"path": "a.txt", "text": "bob's\n"}))
+            .map_err(|e| e.code)
+    };
+    assert_eq!(writing(&bob), Err(ErrorCode::NotGranted));
+    // The same rights as at the pairing, and then fewer and more again.
+    let some = [Right::View, Right::Edit, Right::VcsWrite];
+    for rights in [&Right::ALL[..], &some, &[Right::View], &Right::ALL] {
+        assert!(!b.set_rights_of("device:bob", rights), "nothing was taken");
+        assert_eq!(writing(&bob), Err(ErrorCode::NotGranted), "{rights:?}");
+        let run = bob.call("term.open", json!({})).map_err(|e| e.code);
+        assert!(run.is_err());
+    }
+    assert_eq!(read(&dir, "a.txt"), "mine\n");
+}
+
 #[test]
 fn undo_takes_back_only_ones_own_work() {
     let dir = scratch("undo");

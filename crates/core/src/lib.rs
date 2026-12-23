@@ -81,6 +81,7 @@ mod run_tasks;
 pub mod scheduler;
 mod search;
 pub mod session_history;
+mod settings_file;
 pub mod shell_env;
 pub mod source_roots;
 pub mod spawn;
@@ -119,7 +120,7 @@ pub use ide_settings::{
     McpSettings, NO_SIGN_OF_LIFE_SECS, NotificationSettings, ProjectViewSettings, SshSettings,
     SystemSettings, TAB_LIMITS, TabLimitRule, TabPlacement, TabRows, TerminalSettings,
     UiDriverSettings, UiSettings, UpdateMethod, VcsSettings, font_size_step, ide_settings_file,
-    load_ide_settings, on_save, save_edits, save_ide_settings,
+    load_ide_settings, on_save, save_edits,
 };
 pub use ideadatasources::{IdeaDataSource, read_idea_data_sources};
 pub use ideaproject::{
@@ -210,6 +211,7 @@ pub use search::{
     SearchScope, WorkspaceSearch, left_out_line, matches_mask, not_replaceable, not_searched_line,
     search_candidates, search_scope, search_workspace, searchable_text,
 };
+pub use settings_file::{save_ide_changes, save_ide_settings};
 pub use takeover::{product_var, product_var_os};
 pub use test_history::{
     HISTORY_LENGTH, HistoryEntry, history_dir, history_file, load_history, record_history,

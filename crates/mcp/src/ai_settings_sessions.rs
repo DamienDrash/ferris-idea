@@ -72,8 +72,8 @@ impl IdeServer {
         let file = self.ide_settings_file.clone().ok_or_else(|| {
             McpError::internal_error("no settings folder (HOME is not set)", None)
         })?;
-        let mut all = ferris_idea_core::load_ide_settings(&file);
-        let before = all.ai.sessions.clone();
+        let read = ferris_idea_core::load_ide_settings(&file);
+        let before = read.ai.sessions.clone();
         let mut after = before.clone();
         let mut to_pointer = false;
         if let Some(k) = &args.keyboard_approval {
@@ -124,8 +124,9 @@ impl IdeServer {
             Some(after.clone())
         };
         if let Some(w) = write {
+            let mut all = read.clone();
             all.ai.sessions = w;
-            ferris_idea_core::save_ide_settings(&file, &all.clamped())
+            ferris_idea_core::save_ide_changes(&file, &read, &all.clamped())
                 .map_err(|e| McpError::internal_error(e.to_string(), None))?;
         }
         json_result(json!({

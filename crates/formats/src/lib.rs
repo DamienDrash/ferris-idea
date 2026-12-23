@@ -117,6 +117,8 @@ enum Plan {
     },
     Sources(Vec<ConnectionProfile>),
     Settings {
+        /// The settings the preview was made from.
+        before: Box<IdeSettings>,
         settings: Box<IdeSettings>,
         keymap: Option<BTreeMap<String, Vec<Shortcut>>>,
     },
@@ -740,6 +742,7 @@ fn plan_settings(
         actions
     });
     Ok(Plan::Settings {
+        before: Box::new(current),
         settings: Box::new(settings),
         keymap,
     })
@@ -770,12 +773,13 @@ pub fn apply(preview: &Preview, targets: &Targets) -> Result<Vec<String>, String
         }
         Plan::Theme { name, compact } => {
             let file = targets.settings_file.as_ref().ok_or("no settings folder")?;
-            let mut s = targets.settings();
+            let before = targets.settings();
+            let mut s = before.clone();
             s.appearance.theme = Some(name.clone());
             if let Some(c) = compact {
                 s.appearance.compact_mode = *c;
             }
-            ferris_idea_core::save_ide_settings(file, &s).map_err(io)?;
+            ferris_idea_core::save_ide_changes(file, &before, &s).map_err(io)?;
             if let Some(old) = &targets.legacy_theme_file {
                 format::retire(old).map_err(io)?;
             }
@@ -794,13 +798,18 @@ pub fn apply(preview: &Preview, targets: &Targets) -> Result<Vec<String>, String
                 .map_err(|e| e.to_string())?;
             Ok(vec![ferris_idea_database::PROFILE_FILE.into()])
         }
-        Plan::Settings { settings, keymap } => {
+        Plan::Settings {
+            before,
+            settings,
+            keymap,
+        } => {
             let file = targets.settings_file.as_ref().ok_or("no settings folder")?;
             // Whether agents may operate the window is never taken from a file: only the user
             // switches it on in Settings (SPEC-0319 behaviour 32).
             let mut settings = (**settings).clone();
-            settings.ui = targets.settings().ui;
-            ferris_idea_core::save_ide_settings(file, &settings).map_err(io)?;
+            settings.ui = before.ui.clone();
+            // What was changed since the preview was shown stays (SPEC-0129 v9 behaviour 12).
+            ferris_idea_core::save_ide_changes(file, before, &settings).map_err(io)?;
             if let Some(old) = &targets.legacy_theme_file
                 && settings.appearance.theme.is_some()
             {

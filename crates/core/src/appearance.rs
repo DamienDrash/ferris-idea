@@ -54,9 +54,10 @@ pub fn save_chosen_theme(
     legacy: Option<&Path>,
     name: &str,
 ) -> std::io::Result<()> {
-    let mut settings = crate::load_ide_settings(settings_file);
-    settings.appearance.theme = Some(name.to_owned());
-    crate::save_ide_settings(settings_file, &settings)?;
+    let before = crate::load_ide_settings(settings_file);
+    let mut after = before.clone();
+    after.appearance.theme = Some(name.to_owned());
+    crate::save_ide_changes(settings_file, &before, &after)?;
     match legacy {
         Some(old) => crate::format::retire(old),
         None => Ok(()),

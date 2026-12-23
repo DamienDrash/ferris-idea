@@ -6,4 +6,5 @@ mod pairing_window;
 mod paths;
 mod relay;
 mod secret_service;
+mod store_processes;
 mod workspaces;

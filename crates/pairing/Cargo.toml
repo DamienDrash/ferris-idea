@@ -11,6 +11,8 @@ publish.workspace = true
 [dependencies]
 getrandom = "0.4"
 hkdf = "0.13"
+# The lock of the device list and owner-only files (`file_lock`, `private_fs`).
+ferris-idea-core.workspace = true
 ferris-idea-session.workspace = true
 keyring.workspace = true
 # Pre-release, so pinned exactly (ADR-0025 section 10).
@@ -27,10 +29,6 @@ zeroize = "1"
 libc = "0.2"
 nix = { version = "0.32", default-features = false, features = ["user", "fs", "socket"] }
 
-# Owner-only files where there are no modes (`private_fs`, ADR-0036 decision 3.2).
-[target."cfg(not(unix))".dependencies]
-ferris-idea-core.workspace = true
-
 # Secret Service over D-Bus in pure Rust (zbus), `SPEC-0321` behaviour 20. The same release and
 # runtime feature as GPUI's Linux build (async-io, not tokio: oo7 refuses both at once), so the
 # window links one copy and the backend adds nothing GPUI does not already bring.
@@ -40,7 +38,6 @@ oo7.workspace = true
 
 [dev-dependencies]
 curve25519-dalek = "5.1"
-ferris-idea-core.workspace = true
 ml-kem = { version = "0.3", features = ["getrandom"] }
 tempfile = "3"
 

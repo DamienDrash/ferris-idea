@@ -258,6 +258,15 @@ fn save_locations(file: &Path, list: &[TrustedLocation]) -> Result<(), String> {
     crate::write_atomic(file, text).map_err(|e| format!("{}: {e}", file.display()))
 }
 
+/// The lock a change of `file` reads, changes and writes it under, so that a trust taken away in
+/// another process does not come back with this one's list.
+fn locked(file: &Path) -> Result<std::fs::File, String> {
+    if let Some(dir) = file.parent().filter(|d| !d.as_os_str().is_empty()) {
+        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    crate::file_lock::beside(file)
+}
+
 /// Remembers `path` as trusted in `file` (behaviour 6); returns the entry. An entry for the same
 /// path is replaced.
 pub fn add_location(file: &Path, path: &Path, kind: TrustKind) -> Result<TrustedLocation, String> {
@@ -265,6 +274,7 @@ pub fn add_location(file: &Path, path: &Path, kind: TrustKind) -> Result<Trusted
     if !path.is_absolute() {
         return Err(format!("not an absolute path: {}", path.display()));
     }
+    let _held = locked(file)?;
     let mut list = load_locations(file)?;
     list.retain(|l| l.path != path);
     let entry = TrustedLocation { path, kind };
@@ -277,6 +287,7 @@ pub fn add_location(file: &Path, path: &Path, kind: TrustKind) -> Result<Trusted
 /// Removes the entry for `path` from `file`; returns whether there was one (behaviour 8, 14).
 pub fn remove_location(file: &Path, path: &Path) -> Result<bool, String> {
     let path = canonical(path);
+    let _held = locked(file)?;
     let mut list = load_locations(file)?;
     let before = list.len();
     list.retain(|l| l.path != path && canonical(&l.path) != path);
@@ -443,6 +454,39 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         canonical(&dir)
+    }
+
+    /// SPEC-0278/AK-15: changes made at once lose nothing: no trust taken away comes back.
+    #[test]
+    fn a_removal_beside_other_changes_holds() {
+        const EACH: usize = 60;
+        let dir = scratch("at-once");
+        let file = dir.join("config").join(TRUST_FILE);
+        let path = |who: &str, n: usize| dir.join(format!("{who}{n}"));
+        for n in 0..EACH {
+            add_location(&file, &path("old", n), TrustKind::Project).unwrap();
+        }
+        // Each call opens the lock anew, so threads stand for processes here.
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                for n in 0..EACH {
+                    add_location(&file, &path("new", n), TrustKind::Project).unwrap();
+                }
+            });
+            s.spawn(|| {
+                for n in 0..EACH {
+                    assert!(remove_location(&file, &path("old", n)).unwrap());
+                }
+            });
+        });
+        let left = load_locations(&file).unwrap();
+        assert_eq!(left.len(), EACH);
+        let new = canonical(&dir).join("new");
+        let new = new.to_string_lossy();
+        for l in &left {
+            assert!(l.path.to_string_lossy().starts_with(&*new), "{l:?}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

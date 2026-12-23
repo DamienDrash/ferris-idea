@@ -1,6 +1,7 @@
 # SPEC-0278: Project trust and safe mode
 
-- **Version:** 7 · **Date:** 2026-12-22 (v7: a language server starts in safe mode only when it is
+- **Version:** 8 · **Date:** 2026-12-22 (v8: one change of the trusted locations at a time across
+  processes, behaviour 6a, AK-15); 2026-12-22 (v7: a language server starts in safe mode only when it is
   known to run nothing of the project, behaviours 9 to 9b, AK-13, AK-14; until v6 rust-analyzer,
   jdtls, the Vue and Svelte servers and basedpyright started and could run a program the project
   names); 2026-12-22 (v6: Git starts no program an untrusted repository names,
@@ -93,6 +94,11 @@ until then opens it in safe mode: files open and can be edited, nothing of the p
    (SPEC-0262). Each entry is a path and whether it was trusted as a project or as a folder; a
    path is trusted when it equals an entry or lies below one (paths compared after resolving
    links). A trust file inside the checked project is ignored. [DOC, IMP-0004, IMP-0028]
+6a. **(v8) One change at a time.** Adding and removing an entry reads the file afresh, changes it
+   and writes it under one lock between processes (`trusted-projects.toml.lock`, with the rules of
+   SPEC-0348 behaviours 68 and 68a), so a trust taken away in one process is not written back by
+   another. Without the lock within 2 seconds nothing is changed and the reason is shown.
+   [GEN, CLAUDE.md rule 12]
 7. **Banner.** A window in safe mode shows a banner above the editors: that the project is in safe
    mode, what it would run (behaviour 3) and a *Trust Project…* button, which asks behaviour 2's
    question again without *Don't Open*. Trusting removes the banner at once and restarts the
@@ -220,6 +226,9 @@ until then opens it in safe mode: files open and can be edited, nothing of the p
   behaviour 9 that are not started runs, the answer names the reason, `selected` leaves them out,
   and trusting the project starts them (`crates/mcp/tests/it/safe_mode_servers.rs`; the search path,
   working folder and refused commands in `servers::safe_mode_tests`).
+- **AK-15 (v8, behaviour 6a)** While one side adds 60 locations and another removes 60, no removed
+  one is back and no added one is missing
+  (`trust::tests::a_removal_beside_other_changes_holds`).
 
 ## Out of scope
 v6: Git hooks (SPEC-0230) run in trusted projects only; until v5 they ran in untrusted ones too,

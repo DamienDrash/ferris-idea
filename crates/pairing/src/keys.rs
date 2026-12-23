@@ -85,7 +85,7 @@ pub struct PairedHost {
     pub paired_on: u64,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 struct List {
     #[serde(default)]
     kind: String,
@@ -327,6 +327,13 @@ pub fn has_session_bus() -> bool {
     std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_some()
 }
 
+/// One look of the running listener at the list ([`Store::look`]).
+pub(crate) struct Look {
+    pub access_off: bool,
+    pub devices: Vec<Device>,
+    pub revoked: BTreeSet<String>,
+}
+
 impl Store {
     /// The store of `side` in `dir` (normally `<settings>/remote`): the system keychain on macOS
     /// and Windows; on Linux with a session bus the Secret Service; else the checked file store.
@@ -468,6 +475,19 @@ impl Store {
 
     /// The installation's static key, created on first use.
     pub fn identity(&self) -> Result<Identity, KeyError> {
+        if let Some(id) = self.stored_identity()? {
+            return Ok(id);
+        }
+        // Two processes starting for the first time agree on one key: the second finds it.
+        let _held = self.lock(&self.dir.join(self.side.key_name()))?;
+        if let Some(id) = self.stored_identity()? {
+            return Ok(id);
+        }
+        self.new_identity()
+    }
+
+    /// The installation's static key, when there is one.
+    fn stored_identity(&self) -> Result<Option<Identity>, KeyError> {
         let Some(secrets) = self.secrets() else {
             return self.file_identity();
         };
@@ -475,23 +495,33 @@ impl Store {
         if let Some(v) = secrets.get(name)? {
             if v.len() == 64 {
                 return Identity::from_bytes(&v[..32], &v[32..])
+                    .map(Some)
                     .ok_or_else(|| KeyError("the key in the system keychain is damaged".into()));
             }
             return Err(KeyError(
                 "the key in the system keychain has the wrong length".into(),
             ));
         }
+        Ok(None)
+    }
+
+    /// Makes and stores the static key.
+    fn new_identity(&self) -> Result<Identity, KeyError> {
         let id =
             Identity::generate().map_err(|e| KeyError(format!("no key could be made: {e}")))?;
+        let Some(secrets) = self.secrets() else {
+            self.create_key_file(&id)?;
+            return Ok(id);
+        };
         let mut blob = Zeroizing::new(Vec::with_capacity(64));
         blob.extend_from_slice(&id.public);
         blob.extend_from_slice(id.private.as_ref());
-        secrets.set(name, &blob)?;
+        secrets.set(self.side.key_name(), &blob)?;
         Ok(id)
     }
 
     #[cfg(unix)]
-    fn file_identity(&self) -> Result<Identity, KeyError> {
+    fn file_identity(&self) -> Result<Option<Identity>, KeyError> {
         let path = self.dir.join(self.side.key_name());
         if let Some(text) = unix_files::read_checked(&path, 32)? {
             let text = Zeroizing::new(text);
@@ -522,35 +552,70 @@ impl Store {
                 .and_then(toml::Value::as_str)
                 .and_then(unhex32)
                 .ok_or_else(bad)?;
-            return Identity::from_bytes(&public, &private).ok_or_else(bad);
+            return Identity::from_bytes(&public, &private)
+                .map(Some)
+                .ok_or_else(bad);
         }
-        let id =
-            Identity::generate().map_err(|e| KeyError(format!("no key could be made: {e}")))?;
+        Ok(None)
+    }
+
+    #[cfg(unix)]
+    fn create_key_file(&self, id: &Identity) -> Result<(), KeyError> {
         let body = Zeroizing::new(format!(
             "kind = \"{KEY_KIND}\"\nformat = {FORMAT}\npublic = \"{}\"\nkey = \"{}\"\n",
             hex(&id.public),
             hex(id.private.as_ref())
         ));
-        unix_files::create_private(&path, body.as_bytes())?;
-        Ok(id)
+        unix_files::write_private(&self.dir.join(self.side.key_name()), body.as_bytes())
     }
 
     #[cfg(not(unix))]
-    fn file_identity(&self) -> Result<Identity, KeyError> {
+    fn file_identity(&self) -> Result<Option<Identity>, KeyError> {
         Err(KeyError("the file store is only offered on Unix".into()))
     }
 
-    fn load(&self) -> Result<List, KeyError> {
-        let path = self.list_path();
+    #[cfg(not(unix))]
+    fn create_key_file(&self, _id: &Identity) -> Result<(), KeyError> {
+        Err(KeyError("the file store is only offered on Unix".into()))
+    }
+
+    /// The lock for a change of `file`, one of this store's.
+    fn lock(&self, file: &Path) -> Result<std::fs::File, KeyError> {
+        ferris_idea_core::file_lock::beside(file).map_err(KeyError)
+    }
+
+    /// The text of `path`, checked like the key file where the store is; `None` only when there
+    /// is no such file. Any other failure is an error, never an empty list.
+    fn read_text(&self, path: &Path) -> Result<Option<String>, KeyError> {
         #[cfg(unix)]
-        let text = if self.checked {
-            unix_files::read_checked(&path, 0)?
-        } else {
-            std::fs::read_to_string(&path).ok()
-        };
-        #[cfg(not(unix))]
-        let text = std::fs::read_to_string(&path).ok();
-        let Some(text) = text else {
+        if self.checked {
+            return unix_files::read_checked(path, 0);
+        }
+        match std::fs::read_to_string(path) {
+            Ok(text) => Ok(Some(text)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(KeyError(format!("{}: {e}", path.display()))),
+        }
+    }
+
+    /// The list as it counts: the file with the revocations and the switch-off recorded beside it
+    /// ([`Self::revoked_path`], [`Self::off_path`]), which hold whatever the file says.
+    fn load(&self) -> Result<List, KeyError> {
+        self.with_records(self.load_file()?)
+    }
+
+    fn with_records(&self, mut list: List) -> Result<List, KeyError> {
+        list.revoked.extend(self.recorded_revoked()?);
+        let revoked = &list.revoked;
+        list.devices.retain(|d| !revoked.contains(&d.fingerprint));
+        list.access_off |= self.read_text(&self.off_path())?.is_some();
+        Ok(list)
+    }
+
+    /// The list file alone.
+    fn load_file(&self) -> Result<List, KeyError> {
+        let path = self.list_path();
+        let Some(text) = self.read_text(&path)? else {
             return Ok(List {
                 kind: LIST_KIND.into(),
                 format: FORMAT,
@@ -572,37 +637,76 @@ impl Store {
         Ok(list)
     }
 
+    /// Changes the list: read afresh, changed and written under the lock between processes, so
+    /// that no process writes back what another one took away (`SPEC-0321` v13 behaviour 19).
+    /// Every change goes through here. Without the lock or a readable list nothing is changed.
+    /// `change` calls no keychain: it may wait for a person, and the lock with it.
+    fn update<T>(
+        &self,
+        change: impl FnOnce(&mut List) -> Result<T, KeyError>,
+    ) -> Result<T, KeyError> {
+        let _held = self.lock(&self.list_path()).map_err(|KeyError(e)| {
+            KeyError(format!(
+                "nothing was changed: {e}. Revoking a device and switching remote access off work \
+                 all the same."
+            ))
+        })?;
+        let file = self.load_file()?;
+        let mut list = self.with_records(file.clone())?;
+        let out = change(&mut list)?;
+        if list != file {
+            self.save(&list)?;
+        }
+        Ok(out)
+    }
+
     fn save(&self, list: &List) -> Result<(), KeyError> {
-        let path = self.list_path();
         let mut body = list.clone();
         body.kind = LIST_KIND.into();
         body.format = FORMAT;
         let text = toml::to_string(&body).map_err(|e| KeyError(e.to_string()))?;
-        #[cfg(unix)]
-        if self.checked {
-            return unix_files::replace_private(&path, text.as_bytes());
-        }
         // Synced before the rename and the folder after it: a device is reported as stored only
         // once a crash cannot lose it (`SPEC-0321` behaviour 17).
-        let tmp = path.with_extension("tmp");
-        #[cfg(unix)]
-        let created = std::fs::File::create(&tmp);
-        // Who may pair is decided by this file: elsewhere only the user may change it.
-        #[cfg(not(unix))]
-        let created = {
-            let _ = std::fs::remove_file(&tmp);
-            ferris_idea_core::private_fs::create_new(&tmp)
-        };
-        let written = created.and_then(|mut f| {
-            use std::io::Write;
-            f.write_all(text.as_bytes())?;
-            f.sync_all()
-        });
-        written
-            .and_then(|()| std::fs::rename(&tmp, &path))
+        write_private(&self.list_path(), text.as_bytes())
+    }
+
+    /// The record of revocations beside the list: one fingerprint per line, only ever appended to,
+    /// so a revocation needs no lock and no process can take it back with an old list.
+    fn revoked_path(&self) -> PathBuf {
+        self.list_path().with_extension("revoked")
+    }
+
+    fn recorded_revoked(&self) -> Result<BTreeSet<String>, KeyError> {
+        let text = self.read_text(&self.revoked_path())?.unwrap_or_default();
+        Ok(text
+            .lines()
+            .filter(|l| !l.is_empty())
+            .map(str::to_owned)
+            .collect())
+    }
+
+    fn record_revoked(&self, fp: &str) -> Result<(), KeyError> {
+        if self.recorded_revoked()?.contains(fp) {
+            return Ok(());
+        }
+        // The line break before it ends a line a crash left unfinished.
+        self.append(&self.revoked_path(), &format!("\n{fp}\n"))
+    }
+
+    /// Exists while remote access was switched off and the list could not be changed to say so.
+    fn off_path(&self) -> PathBuf {
+        self.list_path().with_extension("off")
+    }
+
+    /// Appends `text` to the owner-only file `path` and syncs it.
+    fn append(&self, path: &Path, text: &str) -> Result<(), KeyError> {
+        use std::io::Write;
+        let mut options = std::fs::OpenOptions::new();
+        ferris_idea_core::private_fs::open(path, options.append(true).create(true))
+            .and_then(|mut f| f.write_all(text.as_bytes()).and_then(|()| f.sync_all()))
             .map_err(|e| KeyError(format!("{}: {e}", path.display())))?;
         #[cfg(unix)]
-        if let Some(Ok(d)) = path.parent().map(std::fs::File::open) {
+        if let Ok(d) = std::fs::File::open(&self.dir) {
             let _ = d.sync_all();
         }
         Ok(())
@@ -623,6 +727,17 @@ impl Store {
     /// The paired devices (serving side).
     pub fn devices(&self) -> Result<Vec<Device>, KeyError> {
         Ok(self.load()?.devices)
+    }
+
+    /// The devices, the revoked fingerprints and whether remote access is off, in one read, so
+    /// that a look at the list sees one state of it.
+    pub(crate) fn look(&self) -> Result<Look, KeyError> {
+        let list = self.load()?;
+        Ok(Look {
+            access_off: list.access_off,
+            devices: list.devices,
+            revoked: list.revoked,
+        })
     }
 
     /// Whether `fp` has been revoked.
@@ -674,33 +789,58 @@ impl Store {
         workspaces: Option<Vec<WorkspaceGrant>>,
     ) -> Result<(), KeyError> {
         let fp = fingerprint(public);
-        let mut list = self.load()?;
-        if list.revoked.contains(&fp) {
-            return Err(KeyError(format!("device {fp} was revoked")));
+        let refused = || KeyError(format!("device {fp} was revoked"));
+        if self.is_revoked(&fp)? {
+            return Err(refused());
         }
         let hexed = self.store_public(&fp, public)?;
-        list.devices.retain(|d| d.fingerprint != fp);
-        list.devices.push(Device {
-            name: name.to_owned(),
-            fingerprint: fp,
-            public: hexed,
-            rights: rights.to_vec(),
-            paired_on: now(),
-            workspaces,
-        });
-        self.save(&list)
+        let added = self.update(|list| {
+            // Again under the lock: it may have been revoked while it was pairing.
+            if list.revoked.contains(&fp) {
+                return Ok(false);
+            }
+            list.devices.retain(|d| d.fingerprint != fp);
+            list.devices.push(Device {
+                name: name.to_owned(),
+                fingerprint: fp.clone(),
+                public: hexed,
+                rights: rights.to_vec(),
+                paired_on: now(),
+                workspaces,
+            });
+            Ok(true)
+        })?;
+        if !added {
+            if let Some(secrets) = self.secrets() {
+                let _ = secrets.delete(&Self::pin_name(&fp));
+            }
+            return Err(refused());
+        }
+        Ok(())
     }
 
-    /// Revokes a device: its key is removed and its fingerprint is remembered.
+    /// Revokes a device: its key is removed and its fingerprint is remembered. The revocation is
+    /// recorded first, without the lock, and holds from then on: a process that hangs with the
+    /// lock cannot keep the device connected (`SPEC-0321` v13 behaviour 19).
     pub fn revoke(&self, fp: &str) -> Result<bool, KeyError> {
-        let mut list = self.load()?;
-        let known = list.devices.iter().any(|d| d.fingerprint == fp);
-        list.devices.retain(|d| d.fingerprint != fp);
-        list.revoked.insert(fp.to_owned());
-        if let Some(secrets) = self.secrets() {
-            secrets.delete(&Self::pin_name(fp))?;
+        let listed = |l: &List| l.devices.iter().any(|d| d.fingerprint == fp);
+        let known = self.load_file().is_ok_and(|l| listed(&l));
+        let recorded = self.record_revoked(fp);
+        let changed = self.update(|list| {
+            list.devices.retain(|d| d.fingerprint != fp);
+            list.revoked.insert(fp.to_owned());
+            Ok(())
+        });
+        if changed.is_err() {
+            recorded?;
         }
-        self.save(&list)?;
+        if let Some(secrets) = self.secrets() {
+            secrets.delete(&Self::pin_name(fp)).map_err(|e| {
+                KeyError(format!(
+                    "{fp} is revoked, but its key could not be removed: {e}"
+                ))
+            })?;
+        }
         Ok(known)
     }
 
@@ -718,18 +858,7 @@ impl Store {
         let mut seen = self.last_seen();
         seen.insert(fp.to_owned(), now());
         let text = toml::to_string(&Seen { seen }).map_err(|e| KeyError(e.to_string()))?;
-        let path = self.seen_path();
-        #[cfg(unix)]
-        return unix_files::replace_private(&path, text.as_bytes());
-        #[cfg(not(unix))]
-        {
-            let tmp = path.with_extension("tmp");
-            let _ = std::fs::remove_file(&tmp);
-            ferris_idea_core::private_fs::create_new(&tmp)
-                .and_then(|mut f| std::io::Write::write_all(&mut f, text.as_bytes()))
-                .and_then(|()| std::fs::rename(&tmp, &path))
-                .map_err(|e| KeyError(format!("{}: {e}", path.display())))
-        }
+        write_private(&self.seen_path(), text.as_bytes())
     }
 
     /// When each device last connected, as Unix time by fingerprint; empty when nothing was
@@ -742,15 +871,28 @@ impl Store {
             .unwrap_or_default()
     }
 
-    /// Replaces a device's rights (`SPEC-0324` behaviour 8); `false` when it is not paired.
+    /// Replaces a device's rights (`SPEC-0324` behaviour 8); `false` when it is not paired. For
+    /// a full list a person states; a change of some rights is [`Self::change_rights`].
     pub fn set_rights(&self, fp: &str, rights: &[String]) -> Result<bool, KeyError> {
-        let mut list = self.load()?;
-        let Some(d) = list.devices.iter_mut().find(|d| d.fingerprint == fp) else {
-            return Ok(false);
-        };
-        d.rights = rights.to_vec();
-        self.save(&list)?;
-        Ok(true)
+        self.change_rights(fp, |_| Ok(rights.to_vec()))
+            .map(|kept| kept.is_some())
+    }
+
+    /// Changes a device's rights from those it has now, so that a right taken away meanwhile does
+    /// not come back with an older view of the list; the new rights, or `None` when it is not
+    /// paired.
+    pub fn change_rights(
+        &self,
+        fp: &str,
+        change: impl FnOnce(&[String]) -> Result<Vec<String>, KeyError>,
+    ) -> Result<Option<Vec<String>>, KeyError> {
+        self.update(|list| {
+            let Some(d) = list.devices.iter_mut().find(|d| d.fingerprint == fp) else {
+                return Ok(None);
+            };
+            d.rights = change(&d.rights)?;
+            Ok(Some(d.rights.clone()))
+        })
     }
 
     /// Adds or replaces the device's grant for `folder` (`SPEC-0364` behaviour 14); `false` when
@@ -761,32 +903,31 @@ impl Store {
         folder: &str,
         rights: &[String],
     ) -> Result<bool, KeyError> {
-        let mut list = self.load()?;
-        let Some(d) = list.devices.iter_mut().find(|d| d.fingerprint == fp) else {
-            return Ok(false);
-        };
-        let grants = d.workspaces.get_or_insert_with(Vec::new);
-        grants.retain(|g| g.folder != folder);
-        grants.push(WorkspaceGrant {
-            folder: folder.to_owned(),
-            rights: rights.to_vec(),
-        });
-        self.save(&list)?;
-        Ok(true)
+        self.update(|list| {
+            let Some(d) = list.devices.iter_mut().find(|d| d.fingerprint == fp) else {
+                return Ok(false);
+            };
+            let grants = d.workspaces.get_or_insert_with(Vec::new);
+            grants.retain(|g| g.folder != folder);
+            grants.push(WorkspaceGrant {
+                folder: folder.to_owned(),
+                rights: rights.to_vec(),
+            });
+            Ok(true)
+        })
     }
 
     /// Removes the device's grant for `folder`; `false` when it had none.
     pub fn revoke_workspace(&self, fp: &str, folder: &str) -> Result<bool, KeyError> {
-        let mut list = self.load()?;
-        let Some(d) = list.devices.iter_mut().find(|d| d.fingerprint == fp) else {
-            return Ok(false);
-        };
-        let grants = d.workspaces.get_or_insert_with(Vec::new);
-        let before = grants.len();
-        grants.retain(|g| g.folder != folder);
-        let removed = grants.len() < before;
-        self.save(&list)?;
-        Ok(removed)
+        self.update(|list| {
+            let Some(d) = list.devices.iter_mut().find(|d| d.fingerprint == fp) else {
+                return Ok(false);
+            };
+            let grants = d.workspaces.get_or_insert_with(Vec::new);
+            let before = grants.len();
+            grants.retain(|g| g.folder != folder);
+            Ok(grants.len() < before)
+        })
     }
 
     /// Whether remote access was switched off (`SPEC-0324` behaviour 11).
@@ -794,30 +935,55 @@ impl Store {
         Ok(self.load()?.access_off)
     }
 
-    /// Switches remote access off or on again.
+    /// Switches remote access off or on again. Off holds at once, also while another process
+    /// hangs with the lock.
     pub fn set_access_off(&self, off: bool) -> Result<(), KeyError> {
-        let mut list = self.load()?;
-        if list.access_off == off {
+        if self.access_off()? == off {
             return Ok(());
         }
-        list.access_off = off;
-        self.save(&list)
+        let mark = self.off_path();
+        let unmark = || match std::fs::remove_file(&mark) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                Err(KeyError(format!("{}: {e}", mark.display())))
+            }
+            _ => Ok(()),
+        };
+        let marked = if off {
+            self.append(&mark, "off\n")
+        } else {
+            Ok(())
+        };
+        let changed = self.update(|list| {
+            list.access_off = off;
+            Ok(())
+        });
+        match changed {
+            Ok(()) if off => {
+                // The list says it now; a mark left behind says the same.
+                let _ = unmark();
+                Ok(())
+            }
+            Ok(()) => unmark(),
+            // Again: a process that changed the list meanwhile may have removed the mark.
+            Err(_) if off => marked.and_then(|()| self.append(&mark, "off\n")),
+            Err(e) => Err(e),
+        }
     }
 
     /// Copies the pin of `address` to `path`; `false` when `address` is not paired. The next
     /// handshake proves the key (`SPEC-0324` behaviour 7).
     pub fn add_path(&self, address: &str, path: &str) -> Result<bool, KeyError> {
-        let mut list = self.load()?;
-        let Some(h) = list.hosts.iter().find(|h| h.address == address).cloned() else {
-            return Ok(false);
-        };
-        list.hosts.retain(|x| x.address != path);
-        list.hosts.push(PairedHost {
-            address: path.to_owned(),
-            ..h
-        });
-        self.save(&list)?;
-        Ok(true)
+        self.update(|list| {
+            let Some(h) = list.hosts.iter().find(|h| h.address == address).cloned() else {
+                return Ok(false);
+            };
+            list.hosts.retain(|x| x.address != path);
+            list.hosts.push(PairedHost {
+                address: path.to_owned(),
+                ..h
+            });
+            Ok(true)
+        })
     }
 
     /// The paired hosts (window side).
@@ -842,31 +1008,50 @@ impl Store {
     /// Pins `public` for `address` after both sides confirmed.
     pub fn add_host(&self, address: &str, public: &[u8; 32]) -> Result<(), KeyError> {
         let fp = fingerprint(public);
-        let mut list = self.load()?;
         let hexed = self.store_public(&fp, public)?;
-        list.hosts.retain(|h| h.address != address);
-        list.hosts.push(PairedHost {
-            address: address.to_owned(),
-            fingerprint: fp,
-            public: hexed,
-            paired_on: now(),
-        });
-        self.save(&list)
+        self.update(|list| {
+            list.hosts.retain(|h| h.address != address);
+            list.hosts.push(PairedHost {
+                address: address.to_owned(),
+                fingerprint: fp,
+                public: hexed,
+                paired_on: now(),
+            });
+            Ok(())
+        })
     }
 
     /// Removes the pin of `address`.
     pub fn forget_host(&self, address: &str) -> Result<bool, KeyError> {
-        let mut list = self.load()?;
-        let Some(h) = list.hosts.iter().find(|h| h.address == address).cloned() else {
-            return Ok(false);
-        };
-        list.hosts.retain(|x| x.address != address);
-        if let Some(secrets) = self.secrets() {
+        let gone = self.update(|list| {
+            let at = list.hosts.iter().position(|h| h.address == address);
+            Ok(at.map(|at| list.hosts.remove(at)))
+        })?;
+        if let (Some(h), Some(secrets)) = (&gone, self.secrets()) {
             secrets.delete(&Self::pin_name(&h.fingerprint))?;
         }
-        self.save(&list)?;
-        Ok(true)
+        Ok(gone.is_some())
     }
+}
+
+/// Replaces the file `path` with an owner-only one holding `bytes`, whole or not at all.
+#[cfg(unix)]
+fn write_private(path: &Path, bytes: &[u8]) -> Result<(), KeyError> {
+    unix_files::write_private(path, bytes)
+}
+
+/// Who may connect is decided by these files: only the user may change them.
+#[cfg(not(unix))]
+fn write_private(path: &Path, bytes: &[u8]) -> Result<(), KeyError> {
+    let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
+    let _ = std::fs::remove_file(&tmp);
+    ferris_idea_core::private_fs::create_new(&tmp)
+        .and_then(|mut f| std::io::Write::write_all(&mut f, bytes).and_then(|()| f.sync_all()))
+        .and_then(|()| std::fs::rename(&tmp, path))
+        .map_err(|e| {
+            let _ = std::fs::remove_file(&tmp);
+            KeyError(format!("{}: {e}", path.display()))
+        })
 }
 
 #[cfg(target_os = "linux")]
@@ -1196,7 +1381,8 @@ pub(crate) mod unix_files {
         Ok(Some(text))
     }
 
-    fn write_new(path: &Path, bytes: &[u8]) -> Result<(), KeyError> {
+    /// Writes `path` whole or not at all, mode 0600, synced; callers take turns.
+    pub fn write_private(path: &Path, bytes: &[u8]) -> Result<(), KeyError> {
         let parent = path.parent().unwrap_or(Path::new("."));
         let tmp = parent.join(format!(
             ".{}.{}",
@@ -1205,6 +1391,8 @@ pub(crate) mod unix_files {
                 .unwrap_or("ferris-idea"),
             std::process::id()
         ));
+        // Left by a process that ended in between and had the same number.
+        let _ = std::fs::remove_file(&tmp);
         let mut f = File::options()
             .write(true)
             .create_new(true)
@@ -1224,14 +1412,6 @@ pub(crate) mod unix_files {
             let _ = d.sync_all();
         }
         Ok(())
-    }
-
-    pub fn create_private(path: &Path, bytes: &[u8]) -> Result<(), KeyError> {
-        write_new(path, bytes)
-    }
-
-    pub fn replace_private(path: &Path, bytes: &[u8]) -> Result<(), KeyError> {
-        write_new(path, bytes)
     }
 }
 

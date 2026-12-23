@@ -11,6 +11,22 @@ are pull requests; a short hash marks a commit made without one.
 
 ## Unreleased
 
+## Ferris IDEA v1.15.2 — 2026-12-23
+
+Stage: stable
+
+### Security
+- Severity moderate. A paired device whose access you revoked, or whose rights you reduced, could get them back when another window, server or command changed the list of paired devices at the same moment; remote access you had switched off could come back on in the same way. Every version from v0.12.0 to v1.15.1 is affected when devices are paired. Update every installation that shares the list, then look through Devices… (or `ferris-idea serve --devices`) and revoke again what should not be there. Changes are now made one after the other, and a revocation holds even while another process hangs or an older version writes the list back. The list of trusted locations had the same flaw (v0.6.0 to v1.15.1): a folder you no longer trust could count as trusted again; its changes are now made one after the other too, so look through it as well (SPEC-0321, SPEC-0278) (#2055)
+- Revoking a paired device writes its audit line before the device is disconnected; an audit log that hangs still cannot keep it connected (SPEC-0321) (#2040)
+
+### Changed
+- The German README follows v1.15.1: parity and additions, the comparison with OpenIDEA, and what is new since 1.6 (#2051)
+- The README opens with a one-line install, what is checked side by side with IntelliJ IDEA Ultimate, what Ferris IDEA adds, and a sourced comparison with OpenIDEA; its numbers are those of v1.15.1 (#2049)
+
+### Fixed
+- The documentation website builds again: its build tools use the patched `domutils` 4.1.2 and `css-select` 7.0.0 (#2050)
+- Two windows or hosts that count agent costs at the same time take turns fairly, so a busy one no longer makes the other's budget count as used up (SPEC-0348) (#2041)
+
 ## Ferris IDEA v1.15.1 — 2026-12-22
 
 Stage: stable

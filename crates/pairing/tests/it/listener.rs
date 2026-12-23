@@ -5,6 +5,7 @@
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::os::unix::fs::PermissionsExt;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -12,6 +13,7 @@ use ferris_idea_pairing::{
     Console, Identity, Limits, ListenError, ListenOptions, PairError, Pipe, Side, Store, Timing,
     connect_known, connect_known_on, fingerprint, listen, start_pairing, start_pairing_on,
 };
+use ferris_idea_session::audit_sink::{AuditLine, AuditSink};
 use ferris_idea_session::{Backend, BackendConfig, ClientSession, Connection, ErrorCode, Right};
 use serde_json::json;
 
@@ -68,6 +70,17 @@ fn start_slow(
     new_device: bool,
     slow_rights: Duration,
 ) -> Host {
+    start_audited(confirm, grant, timing, new_device, slow_rights, None)
+}
+
+fn start_audited(
+    confirm: bool,
+    grant: Vec<Right>,
+    timing: Timing,
+    new_device: bool,
+    slow_rights: Duration,
+    audit: Option<Arc<dyn AuditSink>>,
+) -> Host {
     let (dir, root) = scratch();
     let project = root.join("project");
     std::fs::create_dir(&project).unwrap();
@@ -80,6 +93,7 @@ fn start_slow(
         state_dir: Some(state.clone()),
         folder: Some(project.clone()),
         peer: "listener".into(),
+        audit,
         ..BackendConfig::default()
     });
     let console = Arc::new(TestConsole {
@@ -579,6 +593,128 @@ fn ak9_sec3_revocation_closes_the_session_and_blocks_new_ones() {
             .any(|l| l.contains("device.revoked") && l.contains(&fp)),
         "{audit}"
     );
+}
+
+/// SPEC-0321/AK-35: another process hangs with the lock of the list; the revoked device's session
+/// ends within the second all the same.
+#[test]
+fn ak35_a_held_lock_keeps_no_revoked_session() {
+    let h = start(true, vec![Right::View], Timing::default(), false);
+    let (_t, store, id) = window_store();
+    pair(&h, &store, &id);
+    let mut s = open(&h, &store, &id);
+    assert!(s.connected());
+    let host_store = Store::open_file(Side::Serve, &h.state.join("remote")).unwrap();
+    let held = ferris_idea_core::file_lock::beside(&host_store.list_path()).unwrap();
+    let fp = fingerprint(&id.public);
+    let revoking = std::thread::spawn(move || host_store.revoke(&fp).unwrap());
+    assert!(wait(Duration::from_millis(1000), || {
+        s.pump(Duration::from_millis(10));
+        !s.connected()
+    }));
+    assert!(revoking.join().unwrap());
+    drop(held);
+}
+
+/// An audit log that looks, when it is asked for the line of a revocation, whether the device's
+/// session is still connected.
+#[derive(Default)]
+struct LookingAudit {
+    session: Mutex<Option<ClientSession>>,
+    connected_when_asked: Mutex<Option<bool>>,
+}
+
+impl AuditSink for LookingAudit {
+    fn record(&self, line: &AuditLine<'_>) {
+        if line.method != "device.revoked" {
+            return;
+        }
+        if let Some(s) = self.session.lock().unwrap().as_mut() {
+            s.pump(Duration::from_millis(100));
+            *self.connected_when_asked.lock().unwrap() = Some(s.connected());
+        }
+    }
+}
+
+/// `SPEC-0321` v12 behaviour 19, AK-33: the audit line of a revocation is written while the session
+/// still runs, so nobody sees the end before it.
+#[test]
+fn ak33_a_revocation_is_recorded_before_the_session_ends() {
+    let audit = Arc::new(LookingAudit::default());
+    // Only the order counts here, so the log may take its time.
+    let timing = Timing {
+        record_wait: Duration::from_secs(60),
+        ..Timing::default()
+    };
+    let h = start_audited(
+        true,
+        vec![Right::View],
+        timing,
+        false,
+        Duration::ZERO,
+        Some(audit.clone()),
+    );
+    let (_t, store, id) = window_store();
+    pair(&h, &store, &id);
+    let s = open(&h, &store, &id);
+    assert!(s.connected());
+    *audit.session.lock().unwrap() = Some(s);
+    let host_store = Store::open_file(Side::Serve, &h.state.join("remote")).unwrap();
+    assert!(host_store.revoke(&fingerprint(&id.public)).unwrap());
+    assert!(wait(Duration::from_secs(10), || {
+        audit.connected_when_asked.lock().unwrap().is_some()
+    }));
+    assert_eq!(
+        *audit.connected_when_asked.lock().unwrap(),
+        Some(true),
+        "the session ended before its record"
+    );
+}
+
+/// An audit log that hangs in the line of a revocation until it is let go.
+#[derive(Default)]
+struct HangingAudit {
+    go: AtomicBool,
+    written: AtomicBool,
+}
+
+impl AuditSink for HangingAudit {
+    fn record(&self, line: &AuditLine<'_>) {
+        if line.method == "device.revoked" {
+            wait(Duration::from_secs(20), || self.go.load(Ordering::SeqCst));
+            self.written.store(true, Ordering::SeqCst);
+        }
+    }
+}
+
+/// `SPEC-0321` v12 behaviour 19, AK-33: an audit log that hangs keeps a revoked device connected no
+/// longer than the second, and the line follows.
+#[test]
+fn ak33_an_audit_log_that_hangs_keeps_no_revoked_device() {
+    let audit = Arc::new(HangingAudit::default());
+    let h = start_audited(
+        true,
+        vec![Right::View],
+        Timing::default(),
+        false,
+        Duration::ZERO,
+        Some(audit.clone()),
+    );
+    let (_t, store, id) = window_store();
+    pair(&h, &store, &id);
+    let mut s = open(&h, &store, &id);
+    assert!(s.connected());
+    let host_store = Store::open_file(Side::Serve, &h.state.join("remote")).unwrap();
+    assert!(host_store.revoke(&fingerprint(&id.public)).unwrap());
+    assert!(wait(Duration::from_millis(1000), || {
+        s.pump(Duration::from_millis(10));
+        !s.connected()
+    }));
+    assert!(!audit.written.load(Ordering::SeqCst), "the log still hangs");
+    audit.go.store(true, Ordering::SeqCst);
+    assert!(wait(Duration::from_secs(3), || {
+        audit.written.load(Ordering::SeqCst)
+    }));
 }
 
 /// `SPEC-0321` v11 behaviour 19, AK-31: a device list that cannot be read ends the device

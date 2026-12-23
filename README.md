@@ -230,7 +230,7 @@ All Products Pack, JetBrains AI, Eclipse and Fleet: **[docs/COMPARISON.md](docs/
 
 ## What's New
 
-The current release is v1.15.1 (2026-12-22), a security release: update to it if you use an earlier
+The current release is v1.15.2 (2026-12-23), a security release: update to it if you use an earlier
 version. What the versions since 1.6 added has automated tests and is not part of the side-by-side
 comparison yet, so each line is **Experimental**. Complete lists: [CHANGELOG.md](CHANGELOG.md).
 
@@ -631,7 +631,7 @@ commands, screenshots, and clicks and keys on the elements that declare their ef
 
 Grouped by the domains of the capability registry: `ferris-idea capabilities <domain>` lists them
 with their schemas, effects and rights. Each tool is in one domain, and the domains add up to the
-tools counted in [Development Status](#development-status). Counted with v1.15.1 on 2026-12-22. A
+tools counted in [Development Status](#development-status). Counted with v1.15.2 on 2026-12-23. A
 count says nothing about depth.
 
 | Domain | What it holds | Tools |
@@ -1109,6 +1109,7 @@ which the repository records as reached on 2026-11-16, with named limits
 | 2026-12-13 to 12-16 | v1.11.0, v1.12.0, v1.13.0 | Session history with costs, 1Password and KeePassXC references, budgets across agents, a knowledge graph of the project |
 | 2026-12-21 | v1.14.0 | Tracker sync with GitHub, GitLab, Jira and Linear; team memory; self-hosting from one file; a web client that edits |
 | 2026-12-22 | v1.15.0, v1.15.1 | Line Authors, exact undo of Git actions, new themes, shared debug sessions, passkeys; v1.15.1 closes security gaps of safe mode and of the server |
+| 2026-12-23 | v1.15.2 | A revoked device stays revoked when several windows or servers change the device list at once |
 
 Sources: [CHANGELOG.md](CHANGELOG.md), `scripts/parity.sh`. The score is the project's own
 weighted measure at each date.
@@ -1225,7 +1226,7 @@ comparison. Ferris IDEA is not a substitute for the reference.
 
 ## Development Status
 
-**Stage: stable, the 1.0 stage, since v1.0.0 (2026-11-17); current version v1.15.1 (2026-12-22). The
+**Stage: stable, the 1.0 stage, since v1.0.0 (2026-11-17); current version v1.15.2 (2026-12-23). The
 stage holds for both priority workflows:** a project in a priority
 language (open, edit, navigate, run or debug, commit with Git) and SQL against PostgreSQL or MySQL.
 Every hand test of both workflows passed in an agent run, the window self-test is green on the
@@ -1238,7 +1239,7 @@ named in the [gate report](docs/quality/QG-1-REPORT.md). The gate is not a stage
 
 | | |
 |---|---|
-| Version and stage | v1.15.1, `stable` (the 1.0 stage, since v1.0.0) |
+| Version and stage | v1.15.2, `stable` (the 1.0 stage, since v1.0.0) |
 | Age | first commit 2026-10-30; 40 tagged versions up to 2026-12-22 |
 | Size | 39 crates, about 1,005,000 lines of Rust in 1,863 files |
 | For agents | 505 MCP tools, 21 workspace rights, 4 permissions per database connection |

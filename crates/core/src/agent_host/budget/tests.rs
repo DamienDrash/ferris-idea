@@ -496,11 +496,45 @@ fn two_processes_add_at_once_and_none_is_lost() {
     }
 }
 
+/// v10.4 behaviour 68a: who waits for the sums has them before the one that holds them, however
+/// soon that one asks again.
+#[test]
+fn who_waits_goes_before_who_just_changed() {
+    let (root, settings) = folders();
+    let sums = kept::sums_file(&settings.join(crate::agent_host::HOST_FILE));
+    for round in 0..50 {
+        let order = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let held = kept::locked(&sums).unwrap();
+        let (path, seen) = (sums.clone(), order.clone());
+        let waiter = std::thread::spawn(move || {
+            let _held = kept::locked(&path).unwrap();
+            seen.lock().unwrap().push("waited");
+        });
+        // Asks again once the other is next in line.
+        let line = std::fs::File::open(kept::next_file(&sums)).unwrap();
+        while line.try_lock().is_ok() {
+            line.unlock().unwrap();
+            assert!(!waiter.is_finished(), "the waiter passed the holder");
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        drop(held);
+        let again = kept::locked(&sums).unwrap();
+        order.lock().unwrap().push("again");
+        drop(again);
+        waiter.join().unwrap();
+        assert_eq!(*order.lock().unwrap(), ["waited", "again"], "round {round}");
+    }
+    for d in [&root, &settings] {
+        let _ = std::fs::remove_dir_all(d);
+    }
+}
+
 /// The most changes of a writer changing back to back while one other change waits for the lock
 /// (v10.2 behaviour 68a). Every free moment wakes the waiter; on Linux it still races the writer's
 /// next try, and up to 41 passed it in 900 waits of a probe beside up to 18 busy processes. Up to
 /// v10.2 a change first waited for a lock of the whole process, which other tests of this binary
-/// held while they waited for their own sums files: 282 changes passed then (v10.3).
+/// held while they waited for their own sums files: 282 changes passed then (v10.3). Since v10.4
+/// the waiter is next in line: 17 at most in 3364 waits, nearly always one.
 const SLIPPED_MAX: u64 = 100;
 
 /// The writer of `a_writer_changing_back_to_back_keeps_no_one_out`: the sums file, the workspace

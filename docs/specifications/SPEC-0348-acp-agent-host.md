@@ -1,6 +1,7 @@
 # SPEC-0348: Agent host over ACP
 
-- **Version:** 10.3 · **Date:** 2026-12-16 (v10.3 2026-12-16: the lock of the sums file is the
+- **Version:** 10.4 · **Date:** 2026-12-22 (v10.4 2026-12-22: who waits for the lock of the sums
+  file is next in line, before the process that just changed them, behaviour 68a, AK-34; v10.3 2026-12-16: the lock of the sums file is the
   whole wait, also between threads of one process, behaviour 68, AK-34; v10.2 2026-12-15: the wait for the lock of the kept
   sums blocks instead of polling, so a process changing them back to back keeps no other out,
   behaviour 68a, AK-34; v10.1 2026-12-15: the running confined terminal's
@@ -881,6 +882,14 @@ it.
     once. v10 tried again every 10 ms, which let a busy process keep the other out for the whole
     wait, so the other's use counted as the cap. [GEN, CLAUDE.md rule 12]
 
+    **(v10.4)** Who waits is next in line. The system wakes a waiting process but does not hand it
+    the lock, so a process that asked again at once still took it first, up to 50 times during one
+    wait. A change therefore first takes the lock of a second owner-only file beside the sums
+    (`agent-budget.json.next`), keeps it while it waits for the lock of behaviour 68 and lets it go
+    once it has that one; a process that asks again stands behind it. The 2 seconds cover both. The
+    sums are still guarded by the lock of behaviour 68 alone, so a version before v10.4 running
+    beside this one cannot lose a change, it only does not queue. [GEN]
+
 ## Acceptance criteria
 - **AK-1** Given a fake ACP agent (a shell script, no model, no network), when it is started, then
   `initialize` and `session/new` are spoken, the agent is `waiting_for_input` with an open session
@@ -1138,7 +1147,9 @@ it.
   while a second process changes the sums back to back, it changes them at most 100 times while
   one of 30 changes of this process waits, counted, not timed
   (`agent_host::budget::tests::a_writer_changing_back_to_back_keeps_no_one_out`; with the v10
-  polling up to 277 times) (behaviour 68a); v10.3: while one thread is in the middle of a change
+  polling up to 277 times) (behaviour 68a); v10.4: who waits while another holds the lock has it
+  before that one, which asks again at once, 50 times out of 50
+  (`agent_host::budget::tests::who_waits_goes_before_who_just_changed`) (behaviour 68a); v10.3: while one thread is in the middle of a change
   of one sums file, a change of another sums file in the same process goes through at once and
   one of the same file waits for its lock alone
   (`agent_host::budget::tests::a_change_waits_for_its_own_files_lock_alone`) (behaviour 68).

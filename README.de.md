@@ -242,7 +242,7 @@ hat. Jeder Preis mit seiner Quelle, das All Products Pack, JetBrains AI, Eclipse
 <a id="whats-new"></a>
 ## Was ist neu
 
-Das aktuelle Release ist v1.15.3 (2026-12-23), ein Sicherheitsrelease: Aktualisiere darauf, wenn du eine
+Das aktuelle Release ist v1.15.3 (2026-12-24), ein Sicherheitsrelease: Aktualisiere darauf, wenn du eine
 frühere Version nutzt. Was die Versionen seit 1.6 hinzugefügt haben, hat automatisierte Tests und ist noch
 nicht Teil des direkten Vergleichs, deshalb ist jede Zeile **Experimental**. Vollständige Listen:
 [CHANGELOG.md](CHANGELOG.md) (Englisch).
@@ -802,7 +802,7 @@ Nichts davon zeigt Codequalität, Wartbarkeit oder Fehlerfreiheit. Mehr dazu:
 <a id="development-status"></a>
 ## Entwicklungsstand
 
-**Stufe: stable, die 1.0-Stufe, seit v1.0.0 (2026-11-17); aktuelle Version v1.15.3 (2026-12-23). Die
+**Stufe: stable, die 1.0-Stufe, seit v1.0.0 (2026-11-17); aktuelle Version v1.15.3 (2026-12-24). Die
 Stufe gilt für beide vorrangigen Workflows:** ein Projekt in einer vorrangigen Sprache (öffnen,
 bearbeiten, navigieren, ausführen oder debuggen, mit Git committen) und SQL gegen PostgreSQL oder MySQL.
 Jeder Handtest beider Workflows hat in einem Agentenlauf bestanden, der Fenster-Selbsttest ist auf dem

@@ -230,7 +230,7 @@ All Products Pack, JetBrains AI, Eclipse and Fleet: **[docs/COMPARISON.md](docs/
 
 ## What's New
 
-The current release is v1.15.3 (2026-12-23), a security release: update to it if you use an earlier
+The current release is v1.15.3 (2026-12-24), a security release: update to it if you use an earlier
 version. What the versions since 1.6 added has automated tests and is not part of the side-by-side
 comparison yet, so each line is **Experimental**. Complete lists: [CHANGELOG.md](CHANGELOG.md).
 
@@ -1109,7 +1109,7 @@ which the repository records as reached on 2026-11-16, with named limits
 | 2026-12-13 to 12-16 | v1.11.0, v1.12.0, v1.13.0 | Session history with costs, 1Password and KeePassXC references, budgets across agents, a knowledge graph of the project |
 | 2026-12-21 | v1.14.0 | Tracker sync with GitHub, GitLab, Jira and Linear; team memory; self-hosting from one file; a web client that edits |
 | 2026-12-22 | v1.15.0, v1.15.1 | Line Authors, exact undo of Git actions, new themes, shared debug sessions, passkeys; v1.15.1 closes security gaps of safe mode and of the server |
-| 2026-12-23 | v1.15.3 | Settings keep what was changed elsewhere, among it the protection of a branch |
+| 2026-12-24 | v1.15.3 | A guest's role in a project room holds on a paired device; settings keep what was changed elsewhere, among it the protection of a branch |
 | 2026-12-23 | v1.15.2 | A revoked device stays revoked when several windows or servers change the device list at once |
 
 Sources: [CHANGELOG.md](CHANGELOG.md), `scripts/parity.sh`. The score is the project's own
@@ -1227,7 +1227,7 @@ comparison. Ferris IDEA is not a substitute for the reference.
 
 ## Development Status
 
-**Stage: stable, the 1.0 stage, since v1.0.0 (2026-11-17); current version v1.15.3 (2026-12-23). The
+**Stage: stable, the 1.0 stage, since v1.0.0 (2026-11-17); current version v1.15.3 (2026-12-24). The
 stage holds for both priority workflows:** a project in a priority
 language (open, edit, navigate, run or debug, commit with Git) and SQL against PostgreSQL or MySQL.
 Every hand test of both workflows passed in an agent run, the window self-test is green on the

@@ -10,9 +10,10 @@
 # draft is published later by the Release workflow's finalize step, which needs the project
 # owner's approval. One-time setup and the release steps: docs/RELEASE_MACOS.md.
 #
+#   CARGO_BUILD_TARGET=x86_64-apple-darwin selects the Intel download (see docs/RELEASE_MACOS.md).
 #   release-macos.sh             build, sign, notarize, staple, check; prints commit, version, SHA-256
 #   release-macos.sh --check     only the preconditions: clean tree, identity, notary credentials
-#                                (with --upload also: the release is a draft without a DMG)
+#                                (with --upload also: the release is a draft without this DMG)
 #   release-macos.sh --upload    as the first form, then add the DMG to the draft release
 #   release-macos.sh --out DIR   where the DMG goes (default: <target>/release-macos)
 #
@@ -50,6 +51,12 @@ fail() { echo "error: $*" >&2; exit 1; }
 step() { printf '\n== %s\n' "$*"; }
 
 [ "$(uname -s)" = Darwin ] || fail "the macOS download is built on macOS"
+case "${CARGO_BUILD_TARGET:-}" in
+  "") expected_arch=$(uname -m) ;;
+  x86_64-apple-darwin) expected_arch=x86_64 ;;
+  aarch64-apple-darwin) expected_arch=arm64 ;;
+  *) fail "unsupported macOS target: $CARGO_BUILD_TARGET" ;;
+esac
 for tool in codesign hdiutil ditto shasum spctl security; do
   command -v "$tool" >/dev/null || fail "$tool not found"
 done
@@ -111,7 +118,7 @@ notarytool() { # notarytool <subcommand> [args …], with the credentials added
 # 4. With --upload: the release v<version> must be a draft (SPEC-0282 v6 behaviour 16). Once a
 #    release is published it is immutable: no file can be added or replaced, its tag cannot move.
 repo="${FERRIS_IDEA_RELEASE_REPO:-DamienDrash/ferris-idea}"
-draft_check() { # draft_check <DMG name pattern>: fails unless v$version on $repo is a draft without it
+draft_check() { # draft_check <DMG name>: fails unless v$version on $repo is a draft without it
   [ "$(git rev-parse -q --verify "refs/tags/v$version^{commit}" 2>/dev/null || true)" = "$commit" ] ||
     fail "--upload: tag v$version is not on this commit; the DMG of a release is built from the tagged commit"
   is_draft=$(gh release view "v$version" --repo "$repo" --json isDraft --jq .isDraft 2>/dev/null) ||
@@ -125,19 +132,19 @@ draft_check() { # draft_check <DMG name pattern>: fails unless v$version on $rep
     fail "--upload: cannot list the files of release v$version"
   for name in $names; do
     case "$name" in
-      $1) fail "--upload: the draft v$version already has $name; delete it from the draft first (gh release delete-asset v$version $name --repo $repo)" ;;
+      "$1" | "$1.sha256") fail "--upload: the draft v$version already has $name; delete it from the draft first (gh release delete-asset v$version $name --repo $repo)" ;;
     esac
   done
 }
 upload_note="nothing uploaded"
 if [ "$upload" = 1 ]; then
   command -v gh >/dev/null || fail "--upload needs the GitHub CLI (gh)"
-  draft_check "FerrisIDEA-$version-macos-*.dmg"
+  draft_check "FerrisIDEA-$version-macos-$expected_arch.dmg"
 fi
 
 printf 'commit %s, version %s (%s)\n' "$commit" "$version" "$tag_note"
 printf 'identity: %s (from FERRIS_IDEA_SIGN_IDENTITY), notary: %s\n' "$kind" "$notary_kind"
-[ "$upload" = 0 ] || printf 'upload: release v%s on %s is a draft without a DMG\n' "$version" "$repo"
+[ "$upload" = 0 ] || printf 'upload: release v%s on %s is a draft without the %s DMG\n' "$version" "$expected_arch" "$repo"
 if [ "$check_only" = 1 ]; then
   echo "preconditions met; --check builds, signs and sends nothing"
   exit 0
@@ -156,7 +163,7 @@ notarize() {
 }
 
 # Only the script's own working folder is replaced; other files in --out stay.
-work="$out/work"
+work="$out/work-$expected_arch"
 rm -rf "$work"
 mkdir -p "$work"
 
@@ -164,12 +171,9 @@ mkdir -p "$work"
 step "build and sign FerrisIDEA.app"
 FERRIS_IDEA_SIGN_IDENTITY="$identity" scripts/bundle-macos.sh --out "$work"
 app="$work/FerrisIDEA.app"
-case "$(lipo -archs "$app/Contents/MacOS/ferris-idea")" in
-  arm64) arch=arm64 ;;
-  x86_64) arch=x86_64 ;;
-  *x86_64*arm64* | *arm64*x86_64*) arch=universal ;;
-  *) fail "unknown architecture of the binary" ;;
-esac
+arch=$(lipo -archs "$app/Contents/MacOS/ferris-idea")
+[ "$arch" = "$expected_arch" ] ||
+  fail "expected $expected_arch, got $arch"
 
 # 6. Notarize and staple the app, so a copy outside the DMG opens offline too (behaviour 12).
 ditto -c -k --keepParent "$app" "$work/FerrisIDEA.zip"

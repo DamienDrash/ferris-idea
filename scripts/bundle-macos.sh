@@ -12,6 +12,7 @@
 #   bundle-macos.sh --no-build    bundle the binary that is already built
 #   bundle-macos.sh --out DIR     put FerrisIDEA.app into DIR (default: <target>/bundle/macos)
 #
+#   CARGO_BUILD_TARGET=x86_64-apple-darwin builds an Intel app on Apple silicon.
 #   FERRIS_IDEA_SIGN_IDENTITY=<name or SHA-1 of a signing identity in the keychain>
 #   FERRIS_IDEA_TEST_SIGN_IDENTITY=<name or SHA-1>, or "-" for ad hoc; read only without
 #       FERRIS_IDEA_SIGN_IDENTITY. Default: the first "Apple Development" identity that
@@ -42,9 +43,17 @@ while [ $# -gt 0 ]; do
   shift
 done
 [ "$(uname -s)" = Darwin ] || { echo "error: app bundles are built on macOS" >&2; exit 1; }
-out="${out:-$target/bundle/macos}"
-
 fail() { echo "error: $*" >&2; exit 1; }
+
+# Keep explicit targets separate from the native app, including with --no-build.
+case "${CARGO_BUILD_TARGET:-}" in
+  "") expected_arch=$(uname -m) ;;
+  x86_64-apple-darwin) expected_arch=x86_64 ;;
+  aarch64-apple-darwin) expected_arch=arm64 ;;
+  *) fail "unsupported macOS target: $CARGO_BUILD_TARGET" ;;
+esac
+target="$target${CARGO_BUILD_TARGET:+/$CARGO_BUILD_TARGET}"
+out="${out:-$target/bundle/macos}"
 
 if [ "$build" = 1 ]; then
   if [ "$profile" = release ]; then cargo build -q --release -p ferris-idea; else cargo build -q -p ferris-idea; fi
@@ -52,11 +61,19 @@ fi
 binary="$target/$profile/ferris-idea"
 [ -x "$binary" ] || fail "no binary at $binary (build it or leave out --no-build)"
 
+arch=$(lipo -archs "$binary")
+[ "$arch" = "$expected_arch" ] || fail "expected $expected_arch, got $arch"
+
 # Version of the ferris-idea package in Cargo (behaviour 3).
 version=$(cargo pkgid -p ferris-idea | sed 's/.*[#@]//')
 case "$version" in [0-9]*.[0-9]*.[0-9]*) ;; *) fail "cannot read the version from Cargo: $version" ;; esac
 # The oldest macOS the binary was linked for, read from its load commands.
-min_os=$(otool -l "$binary" | awk '/LC_BUILD_VERSION/{b=1} b && $1=="minos"{print $2; exit}')
+# Intel binaries targeting macOS before 10.14 can use LC_VERSION_MIN_MACOSX.
+min_os=$(otool -l "$binary" | awk '
+  $1 == "cmd" { cmd = $2 }
+  (cmd == "LC_BUILD_VERSION" && $1 == "minos") ||
+  (cmd == "LC_VERSION_MIN_MACOSX" && $1 == "version") { print $2; exit }
+')
 [ -n "$min_os" ] || fail "cannot read the minimum macOS version of $binary"
 
 app="$out/FerrisIDEA.app"

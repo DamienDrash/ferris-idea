@@ -63,12 +63,35 @@ scripts/release-macos.sh           # build, sign, notarize, staple, check
 ```
 
 For a release, add `--upload` to both: the check then also asks GitHub whether the release `vX.Y.Z`
-of `DamienDrash/ferris-idea` (or `FERRIS_IDEA_RELEASE_REPO`) is a draft without a DMG, and the
+of `DamienDrash/ferris-idea` (or `FERRIS_IDEA_RELEASE_REPO`) is a draft without the requested architecture’s DMG, and the
 build ends by adding the DMG and its `.sha256` file to that draft with `gh`. Releases are
 immutable once published, so a published release is refused before anything is built; so are a
 missing release (push the tag first: the Release workflow creates the draft), a tag that is not on
 the commit, and a draft that already has the DMG. After the upload the script prints the commands
 of the finalize step ([PACKAGING.md](PACKAGING.md), "How a release is made").
+
+### Optional Intel download (Experimental)
+
+On Apple silicon, keep the arm64 upload and run these commands on the same tagged commit
+before finalizing. The Mac needs Rosetta to run the Intel launch and MCP checks. To try a
+local build without release credentials, stop after the bundle command.
+
+```sh
+rustup target add x86_64-apple-darwin
+CARGO_BUILD_TARGET=x86_64-apple-darwin scripts/bundle-macos.sh
+CARGO_BUILD_TARGET=x86_64-apple-darwin scripts/release-macos.sh --check --upload
+CARGO_BUILD_TARGET=x86_64-apple-darwin scripts/release-macos.sh --upload
+```
+
+The Intel app is in `target/x86_64-apple-darwin/bundle/macos/FerrisIDEA.app`. The native
+app stays in `target/bundle/macos/`. With `--out`, choose a different directory for each build.
+Each executable must contain only the requested architecture.
+
+The Intel DMG goes through the same Developer ID signing, notarization and Gatekeeper checks.
+Verify that the window opens on an Intel Mac before publishing. Finalization accepts the Intel
+DMG and its checksum together or neither file.
+
+### Build output
 
 The run takes the release build's time plus two notarization rounds of usually a few minutes each
 (the app, then the DMG). It ends with the commit, the version, the DMG's path
